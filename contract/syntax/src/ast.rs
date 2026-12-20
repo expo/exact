@@ -365,7 +365,7 @@ pub struct StyleDecl {
     /// The rows, as attributes (literal for static styles; may reference `params` when parameterized).
     pub attrs: Vec<Attr>,
     /// Optional `@media (prefers-reduced-motion: reduce)` rows.
-    pub reduced_motion: Vec<Attr>,
+    pub media: Vec<Attr>,
     /// Where.
     pub span: Span,
 }

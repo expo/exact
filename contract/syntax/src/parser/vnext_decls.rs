@@ -353,14 +353,14 @@ impl Parser<'_> {
                 );
             }
             self.eat_block_colon_newline()?;
-            let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, true)?;
+            let (attrs, media) = self.parse_indented_style_rows(&owner, true)?;
             unique_attrs(&attrs, &owner)?;
             file.styles.push(StyleDecl {
                 name,
                 base: Some(base),
                 params: Vec::new(),
                 attrs,
-                reduced_motion,
+                media,
                 span,
             });
             self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
@@ -391,14 +391,14 @@ impl Parser<'_> {
                 );
             }
             self.eat_block_colon_newline()?;
-            let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, true)?;
+            let (attrs, media) = self.parse_indented_style_rows(&owner, true)?;
             unique_attrs(&attrs, &owner)?;
             file.styles.push(StyleDecl {
                 name,
                 base: None,
                 params,
                 attrs,
-                reduced_motion,
+                media,
                 span,
             });
             self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
@@ -413,14 +413,14 @@ impl Parser<'_> {
             );
         }
         self.eat_block_colon_newline()?;
-        let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, false)?;
+        let (attrs, media) = self.parse_indented_style_rows(&owner, false)?;
         unique_attrs(&attrs, &owner)?;
         file.styles.push(StyleDecl {
             name,
             base: None,
             params: Vec::new(),
             attrs,
-            reduced_motion,
+            media,
             span,
         });
         self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
@@ -441,7 +441,7 @@ impl Parser<'_> {
         allow_expr: bool,
     ) -> R<(Vec<Attr>, Vec<Attr>)> {
         let mut attrs = Vec::new();
-        let mut reduced_motion = Vec::new();
+        let mut media = Vec::new();
         self.block(|p| {
             if p.at_slashdash() {
                 let sm = p.mark();
@@ -479,10 +479,10 @@ impl Parser<'_> {
                 }
                 Ok(())
             } else if p.at_ident("when") {
-                p.parse_slate_style_when(owner, allow_expr, &mut reduced_motion)?;
+                p.parse_slate_style_when(owner, allow_expr, &mut media)?;
                 Ok(())
-            } else if p.at_punct("@") && matches!(p.peek2(), TokenKind::Ident(w) if w == "media") {
-                p.parse_media_style_block(owner, allow_expr, &mut reduced_motion)?;
+            } else if p.at_media() {
+                p.parse_media_style_block(owner, allow_expr, false, &mut media)?;
                 if matches!(p.peek_kind(), TokenKind::Newline) {
                     p.next();
                 }
@@ -500,7 +500,7 @@ impl Parser<'_> {
                 Ok(())
             }
         })?;
-        Ok((attrs, reduced_motion))
+        Ok((attrs, media))
     }
 
     fn parse_one_style_row(&mut self, owner: &str, allow_expr: bool) -> R<Attr> {
@@ -596,26 +596,62 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn parse_media_style_block(
+    /// Whether the line starts `@media`.
+    pub(super) fn at_media(&self) -> bool {
+        self.at_punct("@") && matches!(self.peek2(), TokenKind::Ident(w) if w == "media")
+    }
+
+    /// `@media (feature: value):` and its rows. A `min-width` or `max-width`
+    /// row is carried under [`width_attr`](crate::normalize_vnext::width_attr)'s
+    /// name; a reduced-motion row under its own. An element (`width_only`)
+    /// takes width queries only.
+    pub(super) fn parse_media_style_block(
         &mut self,
         owner: &str,
         allow_expr: bool,
+        width_only: bool,
         out: &mut Vec<Attr>,
     ) -> R<()> {
         let mm = self.mark();
         self.next(); // `@`
         self.expect_word("media")?;
         self.expect_punct("(")?;
-        // Parse `(prefers-reduced-motion: reduce)` or any bounded feature pair.
         let (feat, fspan) = self.ident()?;
         self.expect_punct(":")?;
+        if feat == "min-width" || feat == "max-width" {
+            let px = match *self.peek_kind() {
+                TokenKind::Unit(n, "px") | TokenKind::Number(n) if n.is_finite() && n >= 0.0 => n,
+                _ => {
+                    return Err(SyntaxError {
+                        id: "syntax-media-unsupported",
+                        message: format!(
+                            "`@media ({feat}: …)` takes a width in pixels: write `@media ({feat}: 900px)`"
+                        ),
+                        span: self.peek().span,
+                    })
+                }
+            };
+            self.next();
+            self.expect_punct(")")?;
+            self.eat_block_colon_newline()?;
+            let (rows, _) =
+                self.parse_indented_style_rows(&format!("{owner} @media"), allow_expr)?;
+            self.finish(mm, crate::cst::SyntaxKind::MediaBlock);
+            out.extend(rows.into_iter().map(|row| Attr {
+                name: crate::normalize_vnext::width_attr(&feat, px, &row.name),
+                ..row
+            }));
+            return Ok(());
+        }
         let (val, _) = self.ident()?;
         self.expect_punct(")")?;
-        if feat != "prefers-reduced-motion" || val != "reduce" {
+        if width_only || feat != "prefers-reduced-motion" || val != "reduce" {
             let hint = if feat == "prefers-color-scheme" {
                 "use `light-dark(lightVal, darkVal)` for color-scheme adaptation"
+            } else if width_only {
+                "an element takes `@media (min-width: …)` and `@media (max-width: …)`; put reduced motion in a `style`"
             } else {
-                "use `@media (prefers-reduced-motion: reduce)`"
+                "use `@media (prefers-reduced-motion: reduce)`, `(min-width: …)` or `(max-width: …)`"
             };
             return Err(SyntaxError {
                 id: "syntax-media-unsupported",

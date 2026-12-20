@@ -353,7 +353,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.params(&mut style.params)?;
         let mark = r.bind(style.params.iter().map(|p| p.name.clone()));
         r.attrs(&mut style.attrs)?;
-        r.attrs(&mut style.reduced_motion)?;
+        r.attrs(&mut style.media)?;
         r.unbind(mark);
     }
     for decoration in decorations {

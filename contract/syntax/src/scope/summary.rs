@@ -27,7 +27,7 @@ pub fn summary(file: &File) -> FileRefSummary {
             .extend(style.params.iter().map(|p| p.name.clone()));
         collect_attrs(&style.attrs, false, &mut out.bound, &mut out.called);
         collect_attrs(
-            &style.reduced_motion,
+            &style.media,
             false,
             &mut out.bound,
             &mut out.called,

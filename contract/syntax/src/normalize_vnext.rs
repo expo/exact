@@ -5,10 +5,11 @@
 //! - Reorders explicit `app Root uses [...]` to `file.components[0]`.
 //! - Resolves inferred `resource`/`mutation` shapes (`TypeExpr::Infer`) from `source_shapes`.
 //! - Resolves shorthand string-vocabulary `enum Sort = *"a" | "b"` across all files.
-//! - Resolves `style Child = Base with` inheritance (including `reduced_motion`) across `file.styles`.
+//! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
 //! - Synthesizes root `resource @exact_rm = exactViewport() as shape @ExactRM` if and only if
-//!   at least one applied style carries `@media (prefers-reduced-motion: reduce)` (`0 B` when unused).
+//!   an applied style carries `@media` rows or an element carries width rows (`0 B` when unused),
+//!   and folds those rows into conditions on it.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
 //!   drops `Node::Empty`, and performs lexically hygienic `Outcome` rewriting + gated `when` hoisting.
@@ -29,9 +30,9 @@ mod view;
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
 
-/// Synthesized root resource name for `@media (prefers-reduced-motion: reduce)` (`LLP 1223.001` D2).
+/// Synthesized root viewport resource that `@media` rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
-/// Synthesized 1-field shape for `@exact_rm` (`LLP 1223.001` D2).
+/// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_SHAPE: &str = "@ExactRM";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
@@ -88,7 +89,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     }
 
     // 4. Resolve `style Child = Base with ...` inheritance across unified `file.styles`
-    //    (including inherited `reduced_motion` rows and nested host-state refusal).
+    //    (including inherited `media` rows and nested host-state refusal).
     resolve_style_inheritance(file)?;
 
     // Only invoked fragments can contribute styles or an outlet.
@@ -106,10 +107,10 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         }
     }
 
-    // 5. Synthesize root `@exact_rm = exactViewport()` if and only if an applied style
-    //    declares `@media (prefers-reduced-motion: reduce)` (`0 B` when unused, `P9`).
-    if let Some(rm_res) = ensure_reduced_motion_resource(file) {
-        fold_reduced_motion_styles(file, &rm_res);
+    // 5. Synthesize root `@exact_rm = exactViewport()` if and only if an applied style declares
+    //    `@media` rows or an element declares width rows (`0 B` when unused, `P9`).
+    if let Some(rm_res) = ensure_media_resource(file) {
+        fold_media(file, &rm_res);
     }
 
     let empty = VNextSyntax::default();
@@ -149,7 +150,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn style_needs_normalization(s: &StyleDecl) -> bool {
-    s.base.is_some() || !s.params.is_empty() || !s.reduced_motion.is_empty()
+    s.base.is_some() || !s.params.is_empty() || !s.media.is_empty()
 }
 
 fn component_needs_normalization(c: &Component) -> bool {
@@ -157,9 +158,9 @@ fn component_needs_normalization(c: &Component) -> bool {
         Node::Empty(_) | Node::WithStyle { .. } | Node::Section { .. } | Node::MatchArms { .. } => {
             true
         }
-        Node::Element { attrs, .. } => attrs
-            .iter()
-            .any(|a| a.name == STYLE_LIST_ATTR || a.name == "bind"),
+        Node::Element { attrs, .. } => attrs.iter().any(|a| {
+            a.name == STYLE_LIST_ATTR || a.name == "bind" || width_query(&a.name).is_some()
+        }),
         _ => false,
     });
     let has_vnext_stmt = c.actions.iter().any(|a| stmts_have_match_arms(&a.body));
@@ -457,16 +458,17 @@ fn rewrite_type_vocabs(ty: &mut TypeExpr, vocabs: &BTreeMap<String, crate::ast::
 }
 
 /// Resolve `style Child = Base with ...` across unified `file.styles`, merging both
-/// `attrs` and `reduced_motion`, and refuse host-literal states nested inside `@media`.
+/// `attrs` and `media`, and refuse host-literal states nested inside `@media`.
 fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
     for s in &file.styles {
-        for rm in &s.reduced_motion {
-            if let Some((state, _)) = crate::state::state_of(&rm.name) {
+        for rm in &s.media {
+            let property = width_query(&rm.name).map_or(rm.name.as_str(), |(_, _, p)| p);
+            if let Some((state, _)) = crate::state::state_of(property) {
                 if matches!(state, "hover" | "focus-visible") {
                     return Err(SyntaxError {
                         id: "lower-media-state-literal",
                         message: format!(
-                            "`:{state}` cannot be nested inside `@media (prefers-reduced-motion: reduce)` in `style {}`: host-literal look rows are static",
+                            "`:{state}` cannot be nested inside `@media` in `style {}`: host-literal look rows are static",
                             s.name
                         ),
                         span: rm.span,
@@ -495,7 +497,7 @@ fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
         if let Some(r) = resolved.get(&s.name) {
             s.base = None;
             s.attrs = r.attrs.clone();
-            s.reduced_motion = r.reduced_motion.clone();
+            s.media = r.media.clone();
         }
     }
     Ok(())
@@ -568,13 +570,13 @@ fn resolve_one_style(
         });
     }
     let merged_attrs = merge_attrs(&base_decl.attrs, &decl.attrs);
-    let merged_rm = merge_attrs(&base_decl.reduced_motion, &decl.reduced_motion);
+    let merged_media = merge_attrs(&base_decl.media, &decl.media);
     resolved.insert(
         name.to_string(),
         StyleDecl {
             base: None,
             attrs: merged_attrs,
-            reduced_motion: merged_rm,
+            media: merged_media,
             ..decl
         },
     );
@@ -634,29 +636,100 @@ fn collect_applied_styles(file: &File) -> BTreeSet<String> {
     out
 }
 
-/// If any applied style carries non-empty `reduced_motion`, reuse or synthesize
-/// `resource @exact_rm = exactViewport() as shape @ExactRM` on `file.components[0]`.
-fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
-    if !file.styles.iter().any(|s| !s.reduced_motion.is_empty()) {
-        return None;
+/// The attribute a `@media (min-width: …)` or `(max-width: …)` row is carried
+/// as until it is folded: `@min-width 900 padding`, a name no author can write.
+pub(crate) fn width_attr(feature: &str, px: f64, property: &str) -> String {
+    format!("@{feature} {px} {property}")
+}
+
+/// A width row's comparison with the viewport's width, its bound and its property.
+fn width_query(name: &str) -> Option<(BinOp, f64, &str)> {
+    let rest = name.strip_prefix('@')?;
+    let (feature, rest) = rest.split_once(' ')?;
+    let (px, property) = rest.split_once(' ')?;
+    let op = match feature {
+        "min-width" => BinOp::Ge,
+        "max-width" => BinOp::Le,
+        _ => return None,
+    };
+    Some((op, px.parse().ok()?, property))
+}
+
+/// A `@media` row's condition on the viewport resource `res`, and the property it sets.
+fn media_condition<'a>(row: &'a Attr, res: &str) -> (Expr, &'a str) {
+    let span = row.span;
+    let field = |name: &str| {
+        Box::new(Expr::Member(
+            Box::new(Expr::Ident(res.to_string(), span)),
+            name.into(),
+            span,
+        ))
+    };
+    match width_query(&row.name) {
+        Some((op, px, property)) => (
+            Expr::Binary(op, field("width"), Box::new(Expr::Number(px, span)), span),
+            property,
+        ),
+        None => (
+            Expr::Binary(
+                BinOp::Eq,
+                field("prefersReducedMotion"),
+                Box::new(Expr::Bool(true, span)),
+                span,
+            ),
+            &row.name,
+        ),
     }
+}
+
+/// The viewport fields that `@media` rows read, as `(prefersReducedMotion, width)`, or
+/// `None` when no applied style and no element has one.
+fn media_fields(file: &File) -> Option<(bool, bool)> {
     let applied = collect_applied_styles(file);
-    let needed = file
-        .styles
-        .iter()
-        .any(|s| !s.reduced_motion.is_empty() && applied.contains(&s.name));
-    if !needed {
+    let element_width = file
+        .authored_attributes()
+        .any(|a| width_query(&a.attribute().name).is_some());
+    if !element_width
+        && !file
+            .styles
+            .iter()
+            .any(|s| !s.media.is_empty() && applied.contains(&s.name))
+    {
         return None;
     }
+    // Every style is folded, applied or not, so the shape answers every style's rows.
+    let rows = file.styles.iter().flat_map(|s| &s.media);
+    let mut fields = (false, element_width);
+    for row in rows {
+        match width_query(&row.name) {
+            Some(_) => fields.1 = true,
+            None => fields.0 = true,
+        }
+    }
+    Some(fields)
+}
+
+/// If an applied style carries `@media` rows or a view carries width rows, reuse or
+/// synthesize `resource @exact_rm = exactViewport() as shape @ExactRM` on
+/// `file.components[0]`, its shape declaring only the fields those rows read.
+fn ensure_media_resource(file: &mut File) -> Option<String> {
+    let (motion, width) = media_fields(file)?;
+    let needed: Vec<&str> = [(motion, "prefersReducedMotion"), (width, "width")]
+        .into_iter()
+        .filter_map(|(used, field)| used.then_some(field))
+        .collect();
     let root = file.components.first()?;
-    // Reuse an existing root `exactViewport` resource if its shape already declares `prefersReducedMotion: bool`.
+    // Reuse an existing root `exactViewport` resource if its shape already declares every field.
     for r in &root.resources {
         if r.source == "exactViewport" {
             if let TypeExpr::Named(sname, _) = &r.shape {
-                let has_field = file.shapes.iter().any(|sh| {
-                    sh.name == *sname && sh.fields.iter().any(|f| f.name == "prefersReducedMotion")
+                let has_fields = file.shapes.iter().any(|sh| {
+                    sh.name == *sname
+                        && needed
+                            .iter()
+                            .all(|n| sh.fields.iter().any(|f| f.name == *n))
                 });
-                if has_field {
+                if has_fields {
                     return Some(r.name.clone());
                 }
             }
@@ -664,13 +737,17 @@ fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
     }
     let span = root.span;
     if !file.shapes.iter().any(|sh| sh.name == EXACT_RM_SHAPE) {
+        let ty = |field: &str| if field == "width" { "number" } else { "bool" };
         file.shapes.push(ShapeDecl {
             name: EXACT_RM_SHAPE.into(),
-            fields: vec![Field {
-                name: "prefersReducedMotion".into(),
-                ty: TypeExpr::Named("bool".into(), span),
-                span,
-            }],
+            fields: needed
+                .iter()
+                .map(|n| Field {
+                    name: (*n).into(),
+                    ty: TypeExpr::Named(ty(n).into(), span),
+                    span,
+                })
+                .collect(),
             span,
         });
     }
@@ -694,46 +771,58 @@ fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
     Some(EXACT_RM_RESOURCE.into())
 }
 
-/// Fold each style's `reduced_motion` rows into `(@exact_rm.prefersReducedMotion == true) ? v_red : v_base`.
-fn fold_reduced_motion_styles(file: &mut File, rm_res: &str) {
-    for style in &mut file.styles {
-        if style.reduced_motion.is_empty() {
-            continue;
-        }
-        let rms = std::mem::take(&mut style.reduced_motion);
-        for rm in rms {
-            let cond = Expr::Binary(
-                BinOp::Eq,
-                Box::new(Expr::Member(
-                    Box::new(Expr::Ident(rm_res.to_string(), rm.span)),
-                    "prefersReducedMotion".into(),
-                    rm.span,
-                )),
-                Box::new(Expr::Bool(true, rm.span)),
-                rm.span,
+/// Fold each `@media` row into `cond ? v_media : v_base` over the rows before it, so a
+/// later block wins where both match, as in CSS. Without a base declaration, `v_base` is absent.
+fn fold_media_rows(attrs: &mut Vec<Attr>, rows: Vec<Attr>, res: &str) {
+    for row in rows {
+        let (cond, property) = media_condition(&row, res);
+        let property = property.to_string();
+        if let Some(existing) = attrs.iter_mut().find(|a| a.name == property) {
+            let base = std::mem::replace(&mut existing.value, Expr::None(row.span));
+            existing.value = Expr::Ternary(
+                Box::new(cond),
+                Box::new(row.value),
+                Box::new(base),
+                row.span,
             );
-            if let Some(existing) = style.attrs.iter_mut().find(|a| a.name == rm.name) {
-                let v_base = existing.value.clone();
-                existing.value = Expr::Ternary(
+        } else {
+            attrs.push(Attr {
+                name: property,
+                value: Expr::Ternary(
                     Box::new(cond),
-                    Box::new(rm.value),
-                    Box::new(v_base),
-                    rm.span,
-                );
-            } else {
-                style.attrs.push(Attr {
-                    name: rm.name,
-                    value: Expr::Ternary(
-                        Box::new(cond),
-                        Box::new(rm.value),
-                        Box::new(Expr::None(rm.span)),
-                        rm.span,
-                    ),
-                    span: rm.span,
-                    written: rm.written,
-                });
+                    Box::new(row.value),
+                    Box::new(Expr::None(row.span)),
+                    row.span,
+                ),
+                span: row.span,
+                written: row.written,
+            });
+        }
+    }
+}
+
+/// Fold each style's `@media` rows and each element's width rows into its attributes.
+fn fold_media(file: &mut File, rm_res: &str) {
+    fn fold_view(nodes: &mut [Node], res: &str) {
+        for node in nodes {
+            if let Node::Element { attrs, .. } = node {
+                let (rows, own) = std::mem::take(attrs)
+                    .into_iter()
+                    .partition(|a| width_query(&a.name).is_some());
+                *attrs = own;
+                fold_media_rows(attrs, rows, res);
+            }
+            for list in node.child_lists_mut() {
+                fold_view(list, res);
             }
         }
+    }
+    for style in &mut file.styles {
+        let rows = std::mem::take(&mut style.media);
+        fold_media_rows(&mut style.attrs, rows, rm_res);
+    }
+    for c in &mut file.components {
+        fold_view(&mut c.view, rm_res);
     }
 }
 

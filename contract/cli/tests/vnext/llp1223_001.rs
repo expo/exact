@@ -1212,3 +1212,53 @@ component App:
         assert!(r.kernel().find_by_test_id("empty").is_empty(), "{section}");
     }
 }
+
+/// `@media (min-width: …)` and `(max-width: …)` in a style and on an element fold into
+/// conditions on the root viewport's width, re-answered when the viewport resizes; a later
+/// block wins where both match, and a width on an element refuses other queries.
+#[test]
+fn width_media_follows_the_viewport() {
+    let src = r##"
+style Card:
+  opacity=0.2
+  @media (min-width: 600px):
+    opacity=0.6
+  @media (min-width: 900px):
+    opacity=0.9
+component App:
+  view:
+    column(testId="root"):
+      text("card", class=Card, testId="card")
+      text("narrow", opacity=1, testId="narrow"):
+        @media (max-width: 599px):
+          opacity=0.5
+"##;
+    let file = contract_syntax::parse(src).unwrap();
+    let shape = file
+        .shapes
+        .iter()
+        .find(|s| s.name == contract_syntax::EXACT_RM_SHAPE)
+        .expect("a width block reads the viewport");
+    let fields: Vec<&str> = shape.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(fields, ["width"], "only the width is read");
+    let (_plan, mut r) = boot(src, EmptySource);
+    let opacity = |r: &Runner<EmptySource>, id: &str| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style.opacity
+    };
+    for (width, card, narrow) in [(400.0, 0.2, 0.5), (700.0, 0.6, 1.0), (1000.0, 0.9, 1.0)] {
+        r.set_viewport(width, 800.0).unwrap();
+        assert_eq!(opacity(&r, "card"), card, "card at {width}");
+        assert_eq!(opacity(&r, "narrow"), narrow, "narrow at {width}");
+    }
+
+    let element_motion = r##"
+component App:
+  view:
+    text("a"):
+      @media (prefers-reduced-motion: reduce):
+        opacity=0.5
+"##;
+    let err = contract::compile(element_motion).unwrap_err();
+    assert_eq!(err.id, "syntax-media-unsupported", "{err}");
+}
