@@ -5177,8 +5177,15 @@ incremental cost, stable identity for surviving nodes or Narrator support.
 
 The private [Notes document](../apps/notes/document/app.contract) uses
 one fixed textarea. A build with `documents` can load a companion plan
-named after the executable. Only the path chosen at launch can supply
-the document. The plan has no file operations. Admit a regular UTF-8
+named after the executable. [Accept](../host/windows/form/src/files.rs)
+up to eight distinct Markdown paths from the launch arguments or the
+Windows file picker. Check the count and extensions before opening
+any note. Use the first path in the launching process and start
+the same executable with one path per additional note. Each process
+owns its window, edit history and file lock. [Check](../host/windows/form/tests/desktop/files.rs)
+the single and multiple selection formats, duplicate arguments and
+refusal before a partial launch. Only the chosen path can supply
+each document. The plan has no file operations. Admit a regular UTF-8
 Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
