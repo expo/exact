@@ -73,6 +73,26 @@ impl AppleIbexCarrier {
         }
     }
 
+    /// Both output slots must be writable. The returned bytes live until the next call.
+    unsafe fn write_reply(&mut self, reply: Reply, out: *mut *const u8, len: *mut usize) -> bool {
+        match reply {
+            Reply::Called(Ok(bytes)) => {
+                self.reply = bytes;
+                self.error.clear();
+                *out = self.reply.as_ptr();
+                *len = self.reply.len();
+                true
+            }
+            Reply::Called(Err(failure)) => {
+                self.error = failure.message;
+                *out = std::ptr::null();
+                *len = 0;
+                false
+            }
+            _ => false,
+        }
+    }
+
     pub fn carrier(&self) -> Option<&IbexAppCarrier> {
         self.carrier.as_ref()
     }
@@ -126,22 +146,8 @@ pub unsafe extern "C" fn exact_ibex_carrier_call(
     } else {
         slice::from_raw_parts(args, args_len)
     };
-    match holder.call(name, arg_bytes) {
-        Reply::Called(Ok(bytes)) => {
-            holder.reply = bytes;
-            holder.error.clear();
-            *out_ptr = holder.reply.as_ptr();
-            *out_len = holder.reply.len();
-            true
-        }
-        Reply::Called(Err(failure)) => {
-            holder.error = failure.message;
-            *out_ptr = std::ptr::null();
-            *out_len = 0;
-            false
-        }
-        _ => false,
-    }
+    let reply = holder.call(name, arg_bytes);
+    holder.write_reply(reply, out_ptr, out_len)
 }
 
 /// # Safety
@@ -182,7 +188,6 @@ pub unsafe extern "C" fn exact_ibex_carrier_pump_session(
 #[cfg(feature = "app-modules")]
 mod local_background {
     use super::AppleIbexCarrier;
-    use exact_engine_api::Reply;
     use exact_js_value::Shape;
     use std::collections::{BTreeMap, VecDeque};
     use std::ffi::c_void;
@@ -363,20 +368,7 @@ mod local_background {
                 return false;
             }
             if let Some(reply) = job.take_reply() {
-                return match reply {
-                    Reply::Called(Ok(bytes)) => {
-                        holder.reply = bytes;
-                        holder.error.clear();
-                        *out_ptr = holder.reply.as_ptr();
-                        *out_len = holder.reply.len();
-                        true
-                    }
-                    Reply::Called(Err(failure)) => {
-                        holder.error = failure.message;
-                        false
-                    }
-                    _ => false,
-                };
+                return holder.write_reply(reply, out_ptr, out_len);
             }
             let mut completed_inline = false;
             for req in job.take_requests() {

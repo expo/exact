@@ -86,10 +86,8 @@ impl Jobs {
                 .lines()
                 .any(|n| n == call.source)
             {
-                answers.push((
-                    call.capability,
-                    runtime.call(None, &call.source, &call.args),
-                ));
+                let reply = runtime.call(None, &call.source, &call.args);
+                answers.push((call.capability, reply));
                 continue;
             }
             let Some(ibex) = runtime.ibex.as_ref().ok().and_then(|vm| vm.carrier()) else {
