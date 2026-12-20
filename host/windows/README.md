@@ -1406,11 +1406,18 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
-`exact-windows` omits the editor. The default `exact-windows-form` build
-opens fixed forms. Enable `apps` for routes, conditional fields and
-the general display.
-Images, application functions, HTTP, host commands, native modules and
-explicit link targets remain outside the preview.
+The loose display rejects text inputs. The default `exact-windows-form`
+build opens fixed forms. Enable `apps` for routes, conditional fields
+and the general display. Loose plans cannot supply native providers
+or call `copyText`. A user can still copy selected text from a form.
+
+The form links the carrier's `fields` feature. Its
+[field control](src/field/control.rs) owns the live text and handles
+text services, keyboard input, clipboard transfer and UI Automation.
+The [window](form/src/desktop.rs) implements `FieldHost` to deliver
+edits in order, move focus and reveal the caret. Keep the control
+while its mount survives. Recreating it on a new frame discards
+the user's selection, composition and undo history.
 
 DirectWrite, text services, UI Automation, GPU composition and signed
 app delivery still need qualification under
