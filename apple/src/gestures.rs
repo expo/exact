@@ -6,10 +6,10 @@
 use core::ffi::c_void;
 use exact_motion::gesture::reorder::ReorderViewport;
 use exact_motion::gesture::{
-    format_reorder_drop_payload, EdgeDistances, GestureCommit, GestureCommitKind, GestureEventKind,
-    GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel,
-    PointerPhase, PointerSample, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase,
-    ReorderSlot, ReorderStepAction, ScrollAxes,
+    EdgeDistances, GestureCommit, GestureCommitKind, GestureEventKind, GestureId,
+    GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel, PointerPhase,
+    PointerSample, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
+    ReorderStepAction, ScrollAxes,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -598,13 +598,8 @@ fn with_commit_payload(kind: &GestureCommitKind, emit: impl FnOnce(&[u8])) -> bo
             vy,
             vscale,
         } => write!(buf, "{x},{y},{scale},{vx},{vy},{vscale}").is_ok(),
-        GestureCommitKind::ReorderDrop(drop) => {
-            let s = format_reorder_drop_payload(
-                &drop.item_key,
-                drop.before_key.as_deref(),
-                &drop.from_list_id,
-                &drop.to_list_id,
-            );
+        GestureCommitKind::ReorderDrop(_) => {
+            let s = kind.format_payload();
             if s.len() > exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES {
                 return false;
             }
@@ -706,7 +701,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
     };
     let session = &mut *raw.cast::<AppleGestureSession>();
     struct Collected {
-        rows: Vec<(crate::ExactReorderRow, u32, u32)>,
+        rows: Vec<(crate::ExactReorderRow, core::ops::Range<usize>)>,
         text: String,
         list_count: usize,
         handle_count: usize,
@@ -727,24 +722,23 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
             return;
         }
         let out = &mut *ctx.cast::<Collected>();
-        let off = out.text.len() as u32;
-        let len = if text_len == 0 || text.is_null() {
-            0u32
-        } else {
+        let start = out.text.len();
+        if text_len != 0 && !text.is_null() {
             let Ok(valid) = core::str::from_utf8(core::slice::from_raw_parts(text, text_len))
             else {
                 return;
             };
-            out.text.push_str(valid);
-            valid.len() as u32
-        };
+            if (*row).role != 2 {
+                out.text.push_str(valid);
+            }
+        }
         let r = *row;
         if r.role == 0 {
             out.list_count += 1;
         } else if r.role == 2 {
             out.handle_count += 1;
         }
-        out.rows.push((r, off, len));
+        out.rows.push((r, start..out.text.len()));
     }
     visit(snapshot_raw, (&raw mut collected).cast(), Some(collect));
     if collected.rows.is_empty() && !session.runtime.reorder().has_lists() {
@@ -752,11 +746,11 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
     }
     let mut lists: Vec<ReorderListDesc> = Vec::with_capacity(collected.list_count);
     let mut handles: Vec<ReorderHandleDesc> = Vec::with_capacity(collected.handle_count);
-    for &(row, off, len) in &collected.rows {
+    for (row, range) in &collected.rows {
         if row.role == 0 && row.row_y.is_finite() {
             // Keep covered lists mounted so a later input can measure them again.
             let port = reorder_viewport(query_list, ctx, row.node).unwrap_or_default();
-            let text = &collected.text[off as usize..(off + len) as usize];
+            let text = &collected.text[range.clone()];
             let split = (row.id_len as usize).min(text.len());
             lists.push(ReorderListDesc {
                 list_node: u64::from(row.node),
@@ -774,7 +768,8 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 max_scroll_y: port.maximum,
                 content_extent: port.extent,
                 total_count: row.index as usize,
-                slots: Vec::with_capacity((row.index as usize).min(collected.rows.len())),
+                // Only mounted rows need slots. The logical count includes offscreen rows.
+                slots: Vec::new(),
             });
         } else if row.role == 2 {
             let disabled = row.flags != 0;
@@ -784,13 +779,10 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 list_node: u64::from(row.parent_list),
                 disabled,
             });
-            if let Some(emit) = emit_handle {
-                emit(ctx, row.node, disabled);
-            }
         }
     }
     let mut last_list: Option<usize> = None;
-    for &(row, off, len) in &collected.rows {
+    for (row, range) in collected.rows {
         if row.role != 1
             || !row.row_y.is_finite()
             || !row.row_height.is_finite()
@@ -807,7 +799,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
             lists[i].slots.push(ReorderSlot {
                 row_node: u64::from(row.row_node),
                 logical_index: row.index as usize,
-                key: collected.text[off as usize..(off + len) as usize].to_owned(),
+                key: collected.text[range].to_owned(),
                 y: f64::from(row.row_y),
                 height: f64::from(row.row_height),
             });
@@ -815,6 +807,11 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
     }
     for list in &mut lists {
         list.slots.sort_unstable_by_key(|s| s.logical_index);
+    }
+    if let Some(emit) = emit_handle {
+        for handle in &handles {
+            emit(ctx, handle.handle_node as u32, handle.disabled);
+        }
     }
     let evs = session
         .runtime

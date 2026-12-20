@@ -313,12 +313,10 @@ impl NodeCache {
     fn insert_slot_slow(
         &mut self,
         kind: CacheKind,
-        solver: crate::Solver,
         key: Key,
-        id: FragmentId,
+        entry: CacheEntry,
     ) -> Option<FragmentId> {
-        let packed = CacheEntry::pack(solver, key.0);
-        let entry = CacheEntry::new(solver, key, id);
+        let packed = entry.space_and_solver;
         let over = self.overflow.get_or_insert_with(Box::default);
         match kind {
             CacheKind::Layout => {
@@ -359,8 +357,9 @@ impl NodeCache {
 
     #[inline]
     fn insert_slot(&mut self, kind: CacheKind, solver: crate::Solver, key: Key, id: FragmentId) {
+        let entry = CacheEntry::new(solver, key, id);
         let evicted = if kind == CacheKind::Layout {
-            let packed = CacheEntry::pack(solver, key.0);
+            let packed = entry.space_and_solver;
             if let Some(pos) = self
                 .layouts
                 .iter()
@@ -368,7 +367,7 @@ impl NodeCache {
             {
                 let old = self.layouts[pos].map(|e| e.fragment);
                 self.layouts[..=pos].rotate_right(1);
-                self.layouts[0] = Some(CacheEntry::new(solver, key, id));
+                self.layouts[0] = Some(entry);
                 old
             } else if self
                 .overflow
@@ -378,13 +377,13 @@ impl NodeCache {
                 && self.layouts[1].is_none()
             {
                 self.layouts[1] = self.layouts[0];
-                self.layouts[0] = Some(CacheEntry::new(solver, key, id));
+                self.layouts[0] = Some(entry);
                 None
             } else {
-                self.insert_slot_slow(kind, solver, key, id)
+                self.insert_slot_slow(kind, key, entry)
             }
         } else {
-            self.insert_slot_slow(kind, solver, key, id)
+            self.insert_slot_slow(kind, key, entry)
         };
         if let Some(old) = evicted {
             self.arena.release(old)

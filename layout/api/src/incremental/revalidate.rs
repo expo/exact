@@ -1,5 +1,5 @@
 //! Revalidate the dirty boundaries against their accepted questions.
-use super::observe::ObservedQuestions;
+use super::observe::{ObservedQuestions, MAX_QUESTIONS};
 use super::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -115,11 +115,6 @@ impl LayoutJob {
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
         let result: Result<(), LayoutRefusal> = async {
-            let mut questions = ObservedQuestions::Empty;
-            let mut updated = HeldAnswers {
-                arena: self.state.arena.clone(),
-                answers: ObservedQuestions::Empty,
-            };
             while let Some((_, node)) = heap.pop() {
                 slices.charge().await;
                 if !self.tree.contains(node) {
@@ -208,11 +203,7 @@ impl LayoutJob {
                     (!refused).then_some(parent)
                 });
                 let parent = match isolated {
-                    Some(parent) if self.isolates(node, slices).await => {
-                        let obs = self.state.caches.observation(&node);
-                        questions = obs.expect("read above").questions.clone();
-                        Some(parent)
-                    }
+                    Some(parent) if self.isolates(node, slices).await => Some(parent),
                     _ => None,
                 };
 
@@ -242,7 +233,9 @@ impl LayoutJob {
                 let mut all_equal = true;
                 let mut layout_diff: Option<(FragmentId, FragmentId)> = None;
                 let mut layout_run_serial: u64 = 0;
-                for ans in questions.as_slice() {
+                let obs = self.state.caches.observation(&node).expect("read above");
+                let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions);
+                for ans in updated.answers.iter_mut().flatten() {
                     let solver = ans.solver();
                     let qkind = match *ans {
                         ObservedEntry::Box(CacheKind::Layout, _, space, _) => {
@@ -261,7 +254,7 @@ impl LayoutJob {
                         .run_isolated(node, solver, qkind, slices, &mut out)
                         .await?;
                     let style = self.tree.style(node);
-                    match (ans, new_ans) {
+                    *ans = match (&*ans, new_ans) {
                         (
                             ObservedEntry::Box(ck, _, space, old_frag),
                             FrameAnswer::Layout(new_frag),
@@ -284,9 +277,7 @@ impl LayoutJob {
                                 layout_diff = Some((*old_frag, new_frag));
                                 layout_run_serial = serial;
                             }
-                            updated
-                                .answers
-                                .push(ObservedEntry::Box(*ck, solver, *space, new_frag));
+                            ObservedEntry::Box(*ck, solver, *space, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
                             if new_sizes != old.sizes {
@@ -295,10 +286,10 @@ impl LayoutJob {
                             }
                             let mut input = old.input();
                             input.epoch = node_epoch;
-                            updated.answers.push(ObservedEntry::Intrinsic(
+                            ObservedEntry::Intrinsic(
                                 solver,
                                 alloc::rc::Rc::new(IntrinsicAnswer::new(solver, input, new_sizes)),
-                            ));
+                            )
                         }
                         (_, FrameAnswer::Layout(id)) => {
                             self.state.arena.release(id);
@@ -309,7 +300,8 @@ impl LayoutJob {
                             all_equal = false;
                             break;
                         }
-                    }
+                    };
+                    updated.held += 1;
                 }
 
                 if all_equal {
@@ -376,7 +368,7 @@ impl LayoutJob {
                     self.mark_patched_ancestors(node, Some(parent), slices)
                         .await;
                 } else {
-                    updated.clear();
+                    drop(updated);
                     self.child_changed(node);
                     self.touch_local_with_undo(parent);
                     if self.state.txn.scratch_queued.insert(parent) {
@@ -388,7 +380,7 @@ impl LayoutJob {
             Ok(())
         }
         .await;
-        if heap.capacity() > 64 {
+        if heap.capacity() > KEPT {
             heap = Default::default();
         } else {
             heap.clear();
@@ -409,22 +401,36 @@ impl Drop for HeldFragment {
     }
 }
 
-/// An observation admits at most six questions. A refusal or an abandoned
-/// poll returns each answer that has not yet been installed in the job.
+/// Replay overwrites each question with its new answer. Only the completed
+/// prefix owns arena references if a poll is abandoned or the boundary fails.
 struct HeldAnswers {
     arena: FragmentArena,
-    answers: ObservedQuestions,
+    answers: [Option<ObservedEntry>; MAX_QUESTIONS],
+    held: usize,
 }
 impl HeldAnswers {
-    fn clear(&mut self) {
-        self.answers.drain_from(0, &self.arena);
+    fn new(arena: &FragmentArena, questions: &ObservedQuestions) -> Self {
+        let entries = questions.as_slice();
+        debug_assert!(entries.len() <= MAX_QUESTIONS);
+        Self {
+            arena: arena.clone(),
+            answers: core::array::from_fn(|i| entries.get(i).cloned()),
+            held: 0,
+        }
     }
-    fn install_into(&mut self, target: &mut ObservedQuestions) {
-        core::mem::replace(target, core::mem::take(&mut self.answers)).drain_from(0, &self.arena);
+    fn install_into(mut self, target: &mut ObservedQuestions) {
+        debug_assert_eq!(self.held, target.len());
+        for (i, slot) in self.answers[..self.held].iter_mut().enumerate() {
+            target
+                .replace_at(i, slot.take().unwrap())
+                .release(&self.arena);
+        }
     }
 }
 impl Drop for HeldAnswers {
     fn drop(&mut self) {
-        self.clear();
+        for answer in self.answers[..self.held].iter().flatten() {
+            answer.release(&self.arena);
+        }
     }
 }

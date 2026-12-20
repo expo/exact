@@ -363,10 +363,19 @@ fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
         ));
         assert!(offsets.iter().any(|&(r, dy)| r == 102 && dy < -1.0));
 
+        (*raw.cast::<AppleGestureSession>())
+            .pending_haptics
+            .reserve(64);
         let mut cues = [0; 8];
         let take = |buf: &mut [u32]| exact_gesture_take_haptics(raw, buf.as_mut_ptr(), buf.len());
         assert_eq!(take(&mut cues), 2);
         assert_eq!(&cues[..2], &[2, 0]);
+        assert!(
+            (*raw.cast::<AppleGestureSession>())
+                .pending_haptics
+                .capacity()
+                <= 16
+        );
         // Cross ten gaps without another pointer event, then release the row.
         for step in 1..=10 {
             let n = f64::from(step);
@@ -415,5 +424,39 @@ fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
         assert_eq!(commits[0].2, r#"["b","a","tasks","tasks"]"#);
 
         exact_gesture_session_free(raw);
+    }
+}
+
+#[test]
+fn numeric_releases_match_the_wire_format_and_never_emit_a_partial_tuple() {
+    use GestureCommitKind::*;
+    for kind in [
+        PanRelease { vx: -0.5, vy: 2. },
+        HeightRelease {
+            height: 64.,
+            velocity: -7.,
+        },
+        DetentRelease {
+            target: -120.,
+            velocity: 0.,
+        },
+        TransformRelease {
+            x: 1.,
+            y: 2.,
+            scale: 3.,
+            vx: -4.,
+            vy: 5.,
+            vscale: -0.125,
+        },
+        PanRelease {
+            vx: f64::MAX,
+            vy: 0.,
+        },
+    ] {
+        let expected = kind.format_payload();
+        let mut received = None;
+        let sent = with_commit_payload(&kind, |bytes| received = Some(bytes.to_vec()));
+        assert_eq!(sent, expected.len() <= 256);
+        assert_eq!(received.as_deref(), sent.then_some(expected.as_bytes()));
     }
 }

@@ -565,6 +565,16 @@ mod tests {
         records[0].glyphs = vec![glyph; 1_000];
         records[1].text_ranges = vec![interval; 300];
         records[1].atomics = vec![atomic; 300];
+        // Resume partway into a slice and stop charging at the first difference.
+        let mut other = records.clone();
+        other[1].text_ranges[40].source = 1..2;
+        let mut lookup = LineIntern::of(records.clone());
+        let mut first = 1 + 1_000 + 1 + 30;
+        assert_eq!(lookup.compare(&other, &mut first), None);
+        let mut next = 20;
+        assert_eq!(lookup.compare(&other, &mut next), Some(false));
+        assert_eq!(next, 9);
+
         let polls = |table: &mut InternedLines, mut lookup: LineIntern| {
             let mut polls = 0;
             loop {

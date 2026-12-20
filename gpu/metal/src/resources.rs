@@ -110,16 +110,16 @@ macro_rules! access {
     ($name:ident,$kind:ident,$variant:ident,$t:ty) => {
         #[inline]
         pub fn $name(&self, index: u32) -> &$t {
-            let k = (Kind::$kind as u32, index);
-            let Object::$variant(v) = (if self.staged.is_empty() {
-                None
+            let key = (Kind::$kind as u32, index);
+            let object = if self.staged.is_empty() {
+                &self.live[&key]
             } else {
-                self.staged.get(&k)
-            })
-            .unwrap_or_else(|| &self.live[&k]) else {
+                self.staged.get(&key).unwrap_or_else(|| &self.live[&key])
+            };
+            let Object::$variant(value) = object else {
                 unreachable!("validated resource kind")
             };
-            v
+            value
         }
     };
 }
