@@ -78,6 +78,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   writing Unicode text. Grant no read access. Verify [admission and
   order](../host/windows/tests/window.rs) and [copying values and
   formulas](../host/windows/tests/sheet/app.rs).
+- **Audio.** A packaged display can select `desktop-audio` for the
+  built-in audio element. [Admit](../engine/core-plan/src/admission_tests.rs)
+  only a source, pause state, identifiers and end or error handlers.
+  Publish a paused track unless playback is explicit. Deliver source
+  and pause changes even when [no pixels change](../engine/core-engine/src/terminal_companion/tests/carried.rs).
+  Check the mounted node, generation and source before dispatch.
+  The presenter also checks the load identity so a late event cannot
+  finish a second play of the same track. Keep video, native controls
+  and loose plans outside this selection.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check

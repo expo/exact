@@ -326,6 +326,8 @@ macro_rules! native_readers {
     ($( $(#[$attr:meta])* $field:ident: $ty:ty = $bit:ident => $reader:path; )*) => {
         #[derive(Clone, Copy)]
         pub struct NativeTables {
+            #[cfg(feature = "desktop-audio")]
+            pub(crate) desktop_audio: bool,
             #[cfg(feature = "gtk-live")]
             pub(crate) live_delivery: bool,
             mask: u8,
@@ -348,6 +350,8 @@ macro_rules! native_readers {
         impl NativeTables {
             pub const fn select<const MASK: u8>() -> Self {
                 Self {
+                    #[cfg(feature = "desktop-audio")]
+                    desktop_audio: false,
                     #[cfg(feature = "gtk-live")]
                     live_delivery: false,
                     mask: MASK,
@@ -424,6 +428,13 @@ impl NativeTables {
         self.selection_groups = groups;
         self
     }
+
+    /// A portable listener for the audio element's source and pause state.
+    #[cfg(feature = "desktop-audio")]
+    pub const DESKTOP_AUDIO: Self = Self {
+        desktop_audio: true,
+        ..Self::select::<0>()
+    };
 
     /// The desktop resolves scroll spacing on the same computed boxes as native hosts.
     pub const GTK: Self = Self {
@@ -1135,6 +1146,26 @@ pub fn is_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 
 pub fn uses_audio(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| is_audio(plan, &node))
+}
+
+#[cfg(feature = "desktop-audio")]
+pub(crate) fn desktop_audio(plan: &Plan, n: &exact_plan::NodesRow) -> bool {
+    use crate::vocab::PropId::*;
+    is_audio(plan, n)
+        && n.bindings.iter().all(|id| {
+            let b = plan.binding(id);
+            b.kind != BindingKind::Prop
+                || matches!(
+                    crate::vocab::PropId::from_wire(b.id),
+                    Some(SemanticTag | Src | Paused | Id | TestId)
+                )
+        })
+        && n.handlers.iter().all(|id| {
+            matches!(
+                plan.handler(id).event,
+                exact_plan::EventKind::Ended | exact_plan::EventKind::Error
+            )
+        })
 }
 
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {

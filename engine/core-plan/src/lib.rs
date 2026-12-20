@@ -518,6 +518,13 @@ impl Links {
             }
             let selected = SELECT & self.property_mask;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
+            #[cfg(feature = "desktop-audio")]
+            if host == AdmissionHost::Portable
+                && self.native.is_some_and(|tables| tables.desktop_audio)
+                && matches!(key, "handlers.event.ended" | "handlers.event.error")
+            {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
