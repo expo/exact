@@ -45,8 +45,7 @@ internal sealed class SheetDetent {
     data class Points(val dp: Double) : SheetDetent()
 }
 
-internal fun isGrabberVisible(grabberMode: Int, detentCount: Int): Boolean =
-    grabberMode == GRABBER_VISIBLE || (grabberMode == GRABBER_AUTO && detentCount > 1)
+private const val GRABBER_HEIGHT_DP = 28f
 
 internal fun grabberPillArgb(onSurfaceArgb: Int): Int =
     (onSurfaceArgb and 0x00FFFFFF) or 0x66000000
@@ -333,18 +332,21 @@ internal class SheetDetentState {
         private set
     var grabberMode: Int = GRABBER_AUTO
         private set
+    var canDismiss: Boolean = false
+        private set
 
     val grabberVisible: Boolean
-        get() = isGrabberVisible(grabberMode, detents.size)
+        get() = grabberMode == GRABBER_VISIBLE ||
+            (grabberMode == GRABBER_AUTO && (detents.size > 1 || implicitDefault && canDismiss))
 
-    val canDragDetents: Boolean
-        get() = detents.size > 1
+    val canDrag: Boolean
+        get() = detents.size > 1 || grabberVisible && canDismiss
 
-    fun sync(detentsRaw: String, grabber: Int): Boolean {
-        val prevGrabberVisible = grabberVisible
-        val prevGrabberMode = grabberMode
-        grabberMode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
-        var changed = grabberMode != prevGrabberMode || grabberVisible != prevGrabberVisible
+    fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true): Boolean {
+        val mode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
+        var changed = mode != grabberMode || this.canDismiss != canDismiss
+        grabberMode = mode
+        this.canDismiss = canDismiss
         if (appliedRaw != detentsRaw) {
             val prevSelected = detents.getOrNull(selectedIndex)
             val parsed = parseSheetDetents(detentsRaw)
@@ -365,15 +367,22 @@ internal class SheetDetentState {
         return changed
     }
 
-    fun resolveStopsPx(contentHeightDp: Float, availHeightPx: Int, density: Float): IntArray =
-        IntArray(detents.size) { i ->
-            resolveDetentHeightPx(detents[i], contentHeightDp, availHeightPx, density, implicitDefault)
-        }
-
-    fun currentHeightPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int {
-        val detent = detents.getOrElse(selectedIndex) { SheetDetent.FitContent }
-        return resolveDetentHeightPx(detent, contentHeightDp, availHeightPx, density, implicitDefault)
+    // Give the default handle its own space without pushing content below the window.
+    fun handleInsetPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int {
+        if (!implicitDefault || !grabberVisible || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
+        val room = availHeightPx - ceil(contentHeightDp * density).toInt()
+        return min((GRABBER_HEIGHT_DP * density).roundToInt(), room.coerceAtLeast(0))
     }
+
+    private fun heightPx(index: Int, contentHeightDp: Float, availHeightPx: Int, density: Float): Int =
+        resolveDetentHeightPx(detents[index], contentHeightDp, availHeightPx, density, implicitDefault) +
+            handleInsetPx(contentHeightDp, availHeightPx, density)
+
+    fun resolveStopsPx(contentHeightDp: Float, availHeightPx: Int, density: Float): IntArray =
+        IntArray(detents.size) { heightPx(it, contentHeightDp, availHeightPx, density) }
+
+    fun currentHeightPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int =
+        heightPx(selectedIndex, contentHeightDp, availHeightPx, density)
 
     fun selectIndex(index: Int): Boolean {
         if (detents.isEmpty()) return false
@@ -385,8 +394,8 @@ internal class SheetDetentState {
 
     fun canCycle(contentHeightDp: Float, availHeightPx: Int, density: Float): Boolean {
         // Detents are ordered. Capping or rounding can make several resolve to one height.
-        fun height(stop: SheetDetent) = resolveDetentHeightPx(stop, contentHeightDp, availHeightPx, density, implicitDefault)
-        return detents.size > 1 && height(detents.first()) != height(detents.last())
+        return detents.size > 1 && heightPx(0, contentHeightDp, availHeightPx, density) !=
+            heightPx(detents.lastIndex, contentHeightDp, availHeightPx, density)
     }
 
     fun cycleNext(stopsPx: IntArray): Boolean {
@@ -525,13 +534,18 @@ internal class SheetCardLayout(
             grabberContainer,
             LayoutParams(
                 (72f * density).roundToInt(),
-                (28f * density).roundToInt(),
+                (GRABBER_HEIGHT_DP * density).roundToInt(),
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ),
         )
     }
 
-    fun syncGrabber(visible: Boolean, pillArgb: Int, canCycle: Boolean) {
+    fun syncGrabber(visible: Boolean, pillArgb: Int, canCycle: Boolean, insetPx: Int = 0) {
+        val params = content.layoutParams as LayoutParams
+        if (params.topMargin != insetPx) {
+            params.topMargin = insetPx
+            content.layoutParams = params
+        }
         if (visible) {
             if (pillArgb != lastGrabberArgb) {
                 grabberPillDrawable.setColor(pillArgb)
@@ -722,6 +736,12 @@ internal class SheetCardLayout(
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        // A down in the space above the canvas targets the card itself. Android
+        // stops calling onInterceptTouchEvent once no child owns the stream.
+        if (trackingDrag && !isDraggingDetent) {
+            if (ev.actionMasked != MotionEvent.ACTION_DOWN) onInterceptTouchEvent(ev)
+            return true
+        }
         if (!isDraggingDetent) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {

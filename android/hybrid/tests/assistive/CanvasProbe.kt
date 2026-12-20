@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.EditText
 import exact.android.images.ImageStore
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 // Run in a separate process so the test reads the tree through Android's accessibility service.
@@ -80,6 +81,7 @@ class CanvasProbe : Instrumentation() {
             var fields: Result<Unit>? = null
             runOnMainSync {
                 fields = runCatching {
+                    checkDefaultSheetDrag(targetContext)
                     checkFieldScrolling(targetContext)
                     checkFieldScrolling(targetContext, sheet = true)
                 }
@@ -136,6 +138,48 @@ class CanvasProbe : Instrumentation() {
         }
         return null
     }
+}
+
+internal fun checkDefaultSheetDrag(context: Context) {
+    val density = context.resources.displayMetrics.density
+    fun px(dp: Int) = (dp * density).roundToInt()
+    val state = SheetDetentState().apply { sync("", GRABBER_AUTO) }
+    val available = px(800)
+    val stops = state.resolveStopsPx(106f, available, density)
+    var height = stops.single()
+    var requests = 0
+    val card = SheetCardLayout(
+        context, state, canDrag = { state.canDrag }, canDismiss = { state.canDismiss },
+        isBlockedByPredictiveBack = { false },
+        resolveStopsPx = { stops },
+        availableHeightPx = { available },
+        onApplyHeightPx = { height = it },
+        onDragDismiss = { requests++ },
+    )
+    card.isClickable = true
+    card.syncGrabber(
+        state.grabberVisible, android.graphics.Color.BLACK, false,
+        state.handleInsetPx(106f, available, density),
+    )
+    fun exact(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+    card.measure(exact(px(390)), exact(height))
+    card.layout(0, 0, px(390), height)
+    check(card.content.top == px(28) && card.content.height == ceil(106f * density).toInt())
+    val start = SystemClock.uptimeMillis()
+    fun send(action: Int, ms: Long, y: Int) {
+        val event = MotionEvent.obtain(start, start + ms, action, card.width / 2f, px(y).toFloat(), 0)
+        try {
+            check(card.dispatchTouchEvent(event))
+        } finally {
+            event.recycle()
+        }
+    }
+    send(MotionEvent.ACTION_DOWN, 0, 10)
+    send(MotionEvent.ACTION_MOVE, 40, 50)
+    check(abs(height - (stops.single() - px(40))) <= 1 && requests == 0)
+    send(MotionEvent.ACTION_MOVE, 80, 100)
+    send(MotionEvent.ACTION_UP, 100, 100)
+    check(requests == 1)
 }
 
 internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
