@@ -5271,8 +5271,13 @@ In a file-backed window, Ctrl+S queues a save behind pending input.
 Give the text service first refusal and ignore held-key repeats.
 On failure, pause automatic saves and keep the draft available for
 copying. Retry on Ctrl+S or close with the same conflict checks.
-Resume automatic saves after a successful retry. Discard requires
-an explicit choice.
+Resume automatic saves after a successful retry. On a failed save
+while editing, offer a new Markdown path. Keep the original lease
+while the worker acquires the new lease, publishes the draft without
+replacement and checks the saved text. Move the binding only on
+success. Keep the field and undo history mounted. Autosave subsequent
+edits to the new file. Cancellation and failure leave the original
+binding paused. Discard requires an explicit choice.
 
 [Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
 a second writer, conflicting content and invalid input. [Hold the file

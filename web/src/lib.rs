@@ -1210,6 +1210,7 @@ fn prepare_inner(
             census.paint.is_some(),
         );
         plan.facts.replies.style(&mut layout_css);
+        active::events::refresh_style(&plan, &mut layout_css);
         for rule in census.control_paint.values() {
             layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
         }

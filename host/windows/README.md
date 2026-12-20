@@ -436,11 +436,13 @@ Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.
 
-If a save fails, automatic saving pauses. Copy the draft to a safe
-place. After resolving a file lock, press Ctrl+S to retry. A successful
-save resumes automatic saving. If another program changed the file,
-the editor refuses to overwrite it. Closing retries the save and asks
-before discarding unsaved text.
+If a save fails, automatic saving pauses. Choose **Yes** to save
+under a new name. Pick an unused Markdown path. After saving, the
+window shows the new name and automatic saving continues there.
+Choose **No** to keep editing the draft. Press Ctrl+S to retry
+after resolving a file lock. If another program changed the file,
+the editor refuses to overwrite it. Closing retries the save and
+asks before discarding unsaved text.
 An interruption can lose changes since the last save. The document
 preview works offline and independently of the Notes account.
 
