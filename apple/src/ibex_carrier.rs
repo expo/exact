@@ -68,6 +68,18 @@ impl AppleIbexCarrier {
         }
     }
 
+    /// Route `exact:http` through the host's registered sender, when there is one.
+    pub fn with_host_transport(mut self) -> Result<Self, String> {
+        if let Some(transport) = crate::url_session::transport() {
+            self.carrier = self
+                .carrier
+                .take()
+                .map(|carrier| carrier.with_http_transport(transport))
+                .transpose()?;
+        }
+        Ok(self)
+    }
+
     pub fn carrier(&self) -> Option<&IbexAppCarrier> {
         self.carrier.as_ref()
     }

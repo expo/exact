@@ -64,6 +64,7 @@ final class IbexCarrierHost: @unchecked Sendable {
   }
 
   func reload(plan: Data, ibc: Data) {
+    HttpSender.installOnce()
     lock.withLock {
       if let raw { exact_mac_calls_close(raw) }
       let wake = Wake()

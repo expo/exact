@@ -60,7 +60,8 @@ impl Runtime {
                 plan,
                 bytecode,
                 exact_js_api::EngineConfig::default(),
-            ),
+            )
+            .and_then(crate::ibex_carrier::AppleIbexCarrier::with_host_transport),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
         }
