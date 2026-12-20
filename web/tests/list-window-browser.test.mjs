@@ -1,3 +1,4 @@
+import { inlineDevelopment } from './support/route-scripts.mjs';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,7 +49,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -98,13 +99,12 @@ beforeAll(async () => {
       ].join('\n'));
     }
     if (selection.startsWith('-fragment-')) {
-      authored = once(authored, '          row height=40:', [
-        '          row height=40:',
-        '            link href="#row-769" testId="far-fragment":',
-        '              text "Far row"',
-      ].join('\n'));
+      authored = once(authored, 'row height=40:', 'row height=40:\n' +
+        '            link href="#row-769" testId="far-fragment":\n              text "Far row"');
     }
-    if (selection === '-fragment-baked' && port === 'document') {
+    const stable = selection === '-fragment-stable-baked';
+    if (stable) authored = once(authored, 'key=position - prepended:', 'key=position:');
+    if ((stable || selection === '-fragment-baked') && port === 'document') {
       authored = once(authored, ' id=`row-${position - prepended}`', '');
       authored = once(authored, '                for card in ', '                if position >= 0:\n                  text "Anchor" id=`row-${position - prepended}`\n                for card in ');
     }
@@ -220,9 +220,9 @@ test('a uniform measured element window observes its port and rows together', ()
       observe(node, options) { this.targets.push(node); super.observe(node, options); }
     };
   }));
-function changeDocument(key, name, change) {
-  const [home, ...pages] = published(key);
-  documents.set(key + name, [change(home), ...pages]);
+function changeDocument(key, name, change, source = key) {
+  const [home, ...pages] = published(source);
+  documents.set(key + name, [change(inlineDevelopment(join(work, source), home)), ...pages]);
 }
 async function withPage(port, mode, run, suffix = '', setup, hash = '', deviceScaleFactor = 1) {
   if (!browser.browser.isConnected()) browser = await suiteBrowser(engine);
@@ -359,8 +359,7 @@ for (const mode of ['release','development']) {
 }
 function seed(port, mode, name, pivot, substitute, source = '') {
   const key = port + '-' + mode;
-  const [home, detail] = published(key + source);
-  documents.set(key + '-' + name, [once(home, pivot, substitute), detail]);
+  changeDocument(key, '-' + name, html => once(html, pivot, substitute), key + source);
 }
 const measuredSeed = (...args) => seed(...args, '-variable');
 test('a full-band seed fails the mounted-row acceptance after publication', async () => {
@@ -1145,8 +1144,16 @@ for (const mode of ['release','development']) {
     withPage('element',mode,prependAtZero));
   test.serial('' + mode + ' re-arms a laid-out edge when it leaves the band', () =>
     withPage('element',mode,edgeRearm,'-tall'));
-  for (const port of ['document','element']) test('' + mode + ' realizes fragments in a ' + port + ' port', () =>
-    withPage(port,mode,page=>fragments(page,port),'-fragment-baked'));
+  for (const port of ['document','element']) test(mode + ' realizes fragments in a ' + port + ' port', async () => {
+    await withPage(port,mode,page=>fragments(page,port),'-fragment-baked');
+    const suffix = '-fragment-stable-baked';
+    changeDocument(port+'-'+mode+suffix,'-probe',html => once(html,'windowLists=new WeakMap()',
+      'windowLists=new WeakMap(),bindings=window.bindingCount=()=>bindingCache.size'));
+    await withPage(port,mode,async page => {
+      await fragments(page,port);
+      expect(await page.evaluate(() => window.bindingCount()),'a search retains only mounted bindings').toBeLessThan(840);
+    },suffix+'-probe');
+  });
 }
 
 function observeRowReads(html, seedWalk = false) {
@@ -1388,11 +1395,12 @@ for (const [port, suffix, anchor, replacement, hash] of [
 
 test('omits the fragment door without item-dependent ids',()=>{
   for(const mode of ['release','development']) {
-    const [html]=published('element-'+mode+'-no-ids');
+    const source = key => inlineDevelopment(join(work, key), published(key)[0]);
+    const html = source('element-'+mode+'-no-ids');
     expect(html).not.toContain('function windowQueueFragment');
     expect(html).not.toContain('scrollIntoView');
     expect(html).toContain('function windowBand');
-    const [noRoutes]=published('element-'+mode+'-fragment-cold-baked');
+    const noRoutes = source('element-'+mode+'-fragment-cold-baked');
     expect(noRoutes).not.toContain('function windowAnchor');
     expect(noRoutes).not.toContain('function windowOffset');
   }

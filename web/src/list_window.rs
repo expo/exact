@@ -983,9 +983,10 @@ pub(crate) fn runtime(
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.
             // https://drafts.csswg.org/css-scroll-anchoring/#suppression-triggers
             ("anchor-active", anchor_active),
+            ("saved-pixel", keep("if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;")),
             ("key-offset", if kept {
-                // A fresh document has a saved pixel but no measured row to anchor yet.
-                "if(state.pixelEntry!==routeScrollWaiting){offset=windowOffset(state,key,offset-top)??offset;}"
+                // Until the reader moves or edits the list, measurements respect a pixel-only restore.
+                "if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}"
             } else if record_scroll {
                 "offset=windowOffset(state,key,offset-top,rows)??offset;"
             } else {
@@ -1182,7 +1183,15 @@ pub(crate) fn runtime(
             &[
                 (
                     "fragment-read",
-                    counter("state.node.windowRowWork.fragments++;"),
+                    // Retire the preview scope so searches do not cache unmounted rows.
+                    &format!("{}{}",
+                        counter("state.node.windowRowWork.fragments++;"),
+                        when(selection.lazy)(if scoped {
+                            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
+                        } else {
+                            "if(row._w)row=row._r||windowResolve(null,{...row});"
+                        }),
+                    ),
                 ),
                 ("fragment-match", test),
                 ("fragment-target", target),
