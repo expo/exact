@@ -215,7 +215,13 @@ pub(crate) fn open_document(
     } else {
         r#"<link rel="icon" href="data:,">"#
     };
-    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>{markup}{launch}{scripts}", escape(lang), escape(title), page.host_head)
+    let mut html = format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
+    // Leave room for the closing tags before retaining the document for assembly.
+    html.reserve_exact(page.html.len() + launch.len() + DOCUMENT_END.len());
+    html.push_str(markup);
+    html.push_str(launch);
+    html.push_str(scripts);
+    html
 }
 
 #[cfg(test)]

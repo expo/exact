@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { cdpBrowser, chromium } from '../../tools/browser/launch.mjs';
+import { routeScripts } from './support/route-scripts.mjs';
 import { fixtureReady } from './support/browser.mjs';
 
 const sizes = [0, 8, 64, 512];
@@ -26,7 +27,9 @@ beforeAll(async () => {
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname === '/cold-start-rows') {
+      const path = new URL(request.url).pathname;
+      if (path.startsWith('/regions/')) return routeScripts().region(dirname(fixture), path);
+      if (path === '/cold-start-rows') {
         coldRequests++;
         return Response.json([37]);
       }
