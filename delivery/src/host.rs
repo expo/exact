@@ -11,7 +11,7 @@ use crate::{
 use exact_trust::{TrustError, TrustState};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
@@ -328,13 +328,7 @@ impl HostSession {
     /// Reads and verifies `name` from the pinned active generation.
     pub fn open_asset(&self, name: &str) -> Result<Vec<u8>> {
         let generation = self.generation.as_ref().ok_or(Error::StaleRelease)?;
-        let mut reader = generation.open_asset(name)?;
-        let len = usize::try_from(reader.seek(SeekFrom::End(0))?).map_err(|_| Error::BlobLength)?;
-        reader.rewind()?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(len).map_err(io::Error::other)?;
-        reader.read_to_end(&mut bytes)?;
-        Ok(bytes)
+        generation.asset_bytes(name)
     }
 
     /// Records the first healthy rendered frame on the monotonic host clock (ms)

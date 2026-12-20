@@ -183,7 +183,7 @@ fn project_record(
 }
 
 fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
-    let fl = if facts.format_locale.is_empty() {
+    let format_locale = if facts.format_locale.is_empty() {
         &facts.locale
     } else {
         &facts.format_locale
@@ -193,7 +193,7 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
             "epochAtZero" => Value::Number(facts.epoch_at_zero),
             "utcOffset" => Value::Number(facts.utc_offset),
             "locale" => Value::str(&facts.locale),
-            "formatLocale" => Value::str(fl),
+            "formatLocale" => Value::str(format_locale),
             "resolvedLocale" => Value::str(&facts.resolved_locale),
             "timeZone" => Value::str(&facts.time_zone),
             "seed" => Value::Number(facts.seed),
@@ -475,7 +475,7 @@ impl<'a> JsonReader<'a> {
                 self.items[base + i] = Value::Bool(val);
             }
         }
-        // Most records fit the mask; small ignored/extra objects stay on the stack.
+        // Keep up to eight borrowed keys outside the field mask before spilling.
         let mut mask = 0u64;
         let (mut small, mut small_len) = ([""; 8], 0usize);
         let mut extras = BTreeSet::new();
@@ -499,7 +499,9 @@ impl<'a> JsonReader<'a> {
                         return None;
                     }
                     mask |= 1u64 << i;
-                } else if let Some(s) = span.filter(|_| extras.is_empty() && small_len < 8) {
+                } else if let Some(s) =
+                    span.filter(|_| extras.is_empty() && small_len < small.len())
+                {
                     if small[..small_len].contains(&s) {
                         return None;
                     }
@@ -539,11 +541,7 @@ impl<'a> JsonReader<'a> {
                     mask & (1u64 << i) != 0
                 } else {
                     let name = self.plan.str(field.name);
-                    if extras.is_empty() {
-                        small[..small_len].contains(&name)
-                    } else {
-                        extras.contains(name)
-                    }
+                    small[..small_len].contains(&name) || extras.contains(name)
                 };
                 if !set {
                     self.items[base + i] = zero(self.plan, field.ty)?;

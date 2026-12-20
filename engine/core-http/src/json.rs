@@ -51,9 +51,7 @@ impl<I: Iterator<Item = u8>> Json<I> {
     }
     pub fn take(&mut self, b: u8) -> bool {
         self.space();
-        (self.peek() == Some(b))
-            .then(|| self.next().unwrap())
-            .is_some()
+        self.peek() == Some(b) && self.next().is_ok()
     }
     pub fn expect(&mut self, b: u8) -> Result<(), CoreFault> {
         self.take(b).then_some(()).ok_or(Bad)

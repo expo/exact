@@ -285,6 +285,8 @@ impl Routes {
             .collect();
         let mut typed_params = Vec::with_capacity(p.route_params.len());
         let mut identity_queries = Vec::new();
+        // A plain spelling already matches the location codec. Every ancestor
+        // must also accept the path without typing it or requiring a query.
         let mut node_plain: Vec<bool> = table
             .routes
             .iter()
@@ -658,9 +660,8 @@ impl Routes {
         }
         let ft = |r: exact_plan::FieldsRange, i| p.field(exact_plan::FieldsId(r.start + i)).ty;
         let list = |id| {
-            (p.type_(id).kind == List)
-                .then_some(p.type_(id).elem)
-                .flatten()
+            let row = p.type_(id);
+            (row.kind == List).then_some(row.elem).flatten()
         };
         let ok = (|| -> Option<()> {
             let r = rec(p, p.slot(p.router?).ty, "Router", &["tab", "tabs", "next"])?;
@@ -791,32 +792,24 @@ impl Routes {
     pub fn router(&self, value: &Value) -> Option<Router> {
         self.router_rc(value).map(|r| (*r).clone())
     }
-    fn find_tab(value: &Value) -> Option<(&str, Selected<'_>)> {
-        let [tab, Value::List(tabs), _] = fields(value)? else {
-            return None;
-        };
-        let tab = tab.as_str()?;
-        let mut before = 0;
-        for held in tabs.iter() {
-            let [name, Value::List(stack)] = fields(held)? else {
-                return None;
-            };
-            if name.as_str()? == tab {
-                return Some((tab, Selected { before, stack }));
-            }
-            before += stack.len();
-        }
-        None
-    }
     /// A router value's selected tab, read where the value holds it: none where the tab is
     /// not a declared one. `read` is told each declaration read.
     pub fn selected<'a>(&self, value: &'a Value, read: impl Fn()) -> Option<Selected<'a>> {
-        let (tab, selected) = Self::find_tab(value)?;
+        let (tab, tabs, _) = router_fields(value)?;
         let declared = |route: &exact_route::Route| {
             read();
             route.tab && route.name == tab
         };
-        self.table.routes.iter().any(declared).then_some(selected)
+        self.table.routes.iter().any(declared).then_some(())?;
+        let mut before = 0;
+        for held in tabs {
+            let (name, stack) = tab_fields(held)?;
+            if name == tab {
+                return Some(Selected { before, stack });
+            }
+            before += stack.len();
+        }
+        None
     }
     /// Only a retained secondary root can return to the first tab without a pop.
     pub fn tab_return<'a>(&'a self, value: &Value) -> Option<(u64, &'a str)> {
@@ -832,7 +825,10 @@ impl Routes {
     }
 
     fn current_stack(value: &Value) -> Option<&[Value]> {
-        Self::find_tab(value).map(|(_, s)| s.stack)
+        let (tab, tabs, _) = router_fields(value)?;
+        tabs.iter()
+            .filter_map(tab_fields)
+            .find_map(|(name, stack)| (tab == name).then_some(stack))
     }
     /// Read the selected visit without cloning the router on every drag update.
     pub fn top_visit(&self, value: &Value) -> Option<u64> {
@@ -887,19 +883,14 @@ impl Routes {
         Some(spelling)
     }
     fn read(&self, value: &Value) -> Option<Router> {
-        let [tab, Value::List(raw_tabs), next] = fields(value)? else {
-            return None;
-        };
+        let (tab, raw_tabs, next) = router_fields(value)?;
         let next = integer(next)?;
         const SMALL: usize = 32;
         let (mut names, mut ids, mut total, mut seen) =
             (BTreeSet::new(), [0; SMALL], 0, BTreeSet::new());
         let mut tabs = Vec::<Tab>::with_capacity(raw_tabs.len());
         for value in raw_tabs.iter() {
-            let [name, Value::List(entries)] = fields(value)? else {
-                return None;
-            };
-            let name = name.as_str()?;
+            let (name, entries) = tab_fields(value)?;
             let duplicate = if raw_tabs.len() <= SMALL {
                 tabs.iter().any(|t| t.name == name)
             } else {
@@ -964,7 +955,7 @@ impl Routes {
             });
         }
         let r = Router {
-            tab: tab.as_str()?.into(),
+            tab: tab.into(),
             tabs,
             next,
         };
@@ -993,6 +984,18 @@ fn collect_items(mut it: impl ExactSizeIterator<Item = Value>) -> Items {
         4 => Items::from([next(), next(), next(), next()]),
         _ => Items::from(it.collect::<Vec<_>>()),
     }
+}
+fn router_fields(value: &Value) -> Option<(&str, &[Value], &Value)> {
+    let [tab, Value::List(tabs), next] = fields(value)? else {
+        return None;
+    };
+    Some((tab.as_str()?, tabs, next))
+}
+fn tab_fields(value: &Value) -> Option<(&str, &[Value])> {
+    let [name, Value::List(stack)] = fields(value)? else {
+        return None;
+    };
+    Some((name.as_str()?, stack))
 }
 fn visit_id(value: &Value) -> Option<u64> {
     fields(value)?.first().and_then(integer)

@@ -201,7 +201,6 @@ impl<'a> StreamingJsonDecoder<'a> {
                             if let (WireKind::Utf8, Scalar::Utf8(out)) =
                                 (desc.wire_kind, &mut *slot)
                             {
-                                json.space();
                                 out.clear();
                                 json.string_into(desc.max_len as usize, out)?;
                             } else {

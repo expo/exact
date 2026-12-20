@@ -4,6 +4,7 @@
 use crate::RollbackEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use std::io::Write;
 
 /// E8 release identity tuple attached to every fault envelope and sidecar symbol archive.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -167,8 +168,8 @@ pub fn symbolicate(
                 let mut key_buf = [0u8; 24];
                 for &offset in bytecode_offsets {
                     let mut cur = std::io::Cursor::new(&mut key_buf[..]);
-                    let _ =
-                        std::io::Write::write_fmt(&mut cur, format_args!("{module_id}:{offset}"));
+                    write!(cur, "{module_id}:{offset}")
+                        .expect("two u32 values and a colon fit in 21 bytes");
                     let len = cur.position() as usize;
                     let key = std::str::from_utf8(&key_buf[..len]).unwrap();
                     let loc = archive.ibex_offsets.get(key).cloned().ok_or_else(|| {

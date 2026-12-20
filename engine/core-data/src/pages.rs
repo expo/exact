@@ -294,7 +294,7 @@ impl Pages {
             state.tail_failure = None;
             Request {
                 generation: state.committed.as_ref().unwrap().generation,
-                index: self.count(&delta),
+                index,
                 cursor,
             }
         };

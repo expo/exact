@@ -4,7 +4,6 @@ use crate::parse::{Error as ParseError, Items, Members, Parser, Visit};
 use crate::Shape;
 use exact_plan::{FetchesRow, Plan, TypeKind, TypesId, Value};
 use serde_json::Value as Json;
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -16,57 +15,52 @@ pub enum Error {
 
 const READ_SERDE_FLOAT: fn(&str) -> Option<f64> = |text| serde_json::from_str(text).ok();
 
-enum Reason {
-    Root,
-    Field,
+enum Text {
+    Member(&'static str),
+    Value,
 }
 
-impl Visit for Reason {
-    type Out = String;
-
-    // HTTP failures use the same numeric range as the declared reply reader.
+impl Visit for Text {
+    type Out = Option<String>;
     const READ_FLOAT: fn(&str) -> Option<f64> = READ_SERDE_FLOAT;
 
-    fn null(self) -> String {
-        String::new()
+    fn null(self) -> Self::Out {
+        None
     }
-    fn bool(self, _: bool) -> String {
-        String::new()
+    fn bool(self, _: bool) -> Self::Out {
+        None
     }
-    fn number(self, _: Number) -> String {
-        String::new()
+    fn number(self, _: Number) -> Self::Out {
+        None
     }
-    fn string(self, value: &str) -> String {
-        match self {
-            Self::Field => value.to_owned(),
-            Self::Root => String::new(),
-        }
+    fn string(self, value: &str) -> Self::Out {
+        matches!(self, Self::Value).then(|| value.to_owned())
     }
-    fn array(self, items: &mut Items<'_, '_>) -> Result<String, ParseError> {
+    fn array(self, items: &mut Items<'_, '_>) -> Result<Self::Out, ParseError> {
         items.skip_remaining(Self::READ_FLOAT)?;
-        Ok(String::new())
+        Ok(None)
     }
-    fn object(self, members: &mut Members<'_, '_>) -> Result<String, ParseError> {
-        if !matches!(self, Self::Root) {
+    fn object(self, members: &mut Members<'_, '_>) -> Result<Self::Out, ParseError> {
+        let Self::Member(name) = self else {
             members.skip_remaining(Self::READ_FLOAT)?;
-            return Ok(String::new());
-        }
-        let mut reason = String::new();
+            return Ok(None);
+        };
+        let mut text = None;
         while let Some(key) = members.key()? {
-            if key == "reason" {
-                reason = members.value(Self::Field)?;
+            if key == name {
+                text = members.value(Self::Value)?;
             } else {
                 members.skip_value(Self::READ_FLOAT)?;
             }
         }
-        Ok(reason)
+        Ok(text)
     }
 }
 
 /// A failed HTTP status keeps its diagnostic even when the body is malformed.
 pub fn http_reason(body: &[u8]) -> String {
     let mut parser = Parser::new(body);
-    let Ok(reason) = parser.value(Reason::Root) else {
+    let Ok(Some(reason)) = parser.value(Text::Member("reason")) else {
         return String::new();
     };
     if parser.end().is_ok() {
@@ -76,123 +70,81 @@ pub fn http_reason(body: &[u8]) -> String {
     }
 }
 
-enum Found {
-    Value(Result<Value, String>),
-    MissingType,
-}
-
+// Only stream shapes whose fields have one unambiguous destination. The tree
+// reader owns diagnostics for invalid plans and handles repeated field names.
 struct PlanTypeCheck<'a> {
     plan: &'a Plan,
-    small: [(TypesId, usize, bool); 16],
-    small_len: usize,
-    spill: HashMap<TypesId, (usize, bool)>,
+    small: [(TypesId, usize); 16],
+    len: usize,
+    spill: HashMap<TypesId, usize>,
     visiting: [TypesId; crate::MAX_DEPTH + 1],
-    visiting_len: usize,
 }
 
 impl<'a> PlanTypeCheck<'a> {
-    fn check(plan: &'a Plan, ty: TypesId) -> Result<bool, String> {
-        let mut checker = Self {
+    fn check(plan: &'a Plan, ty: TypesId) -> bool {
+        Self {
             plan,
-            small: [(TypesId(0), 0, false); 16],
-            small_len: 0,
+            small: [(TypesId(0), 0); 16],
+            len: 0,
             spill: HashMap::new(),
             visiting: [TypesId(0); crate::MAX_DEPTH + 1],
-            visiting_len: 0,
-        };
-        Ok(checker.visit(ty, 0)?.1)
+        }
+        .visit(ty, 0)
+        .is_some()
     }
 
-    fn get(&self, ty: TypesId) -> Option<(usize, bool)> {
-        if self.spill.is_empty() {
-            self.small[..self.small_len]
-                .iter()
-                .find(|&&(id, _, _)| id == ty)
-                .map(|&(_, d, u)| (d, u))
-        } else {
-            self.spill.get(&ty).copied()
+    // Cache the longest suffix so sharing a type at a deeper site still
+    // checks the entire path against the plan's depth limit.
+    fn visit(&mut self, ty: TypesId, depth: usize) -> Option<usize> {
+        if depth > crate::MAX_DEPTH || self.visiting[..depth].contains(&ty) {
+            return None;
         }
-    }
-
-    fn insert(&mut self, ty: TypesId, val: (usize, bool)) {
-        if self.spill.is_empty() && self.small_len < self.small.len() {
-            self.small[self.small_len] = (ty, val.0, val.1);
-            self.small_len += 1;
-        } else {
-            if self.small_len > 0 {
-                self.spill.reserve(self.small_len + 1);
-                for &(id, d, u) in &self.small[..self.small_len] {
-                    self.spill.insert(id, (d, u));
-                }
-                self.small_len = 0;
-            }
-            self.spill.insert(ty, val);
+        let cached = self.small[..self.len]
+            .iter()
+            .find(|(id, _)| *id == ty)
+            .map(|&(_, d)| d)
+            .or_else(|| self.spill.get(&ty).copied());
+        if let Some(d) = cached {
+            return (depth + d <= crate::MAX_DEPTH).then_some(d);
         }
-    }
-
-    fn visit(&mut self, ty: TypesId, depth: usize) -> Result<(usize, bool), String> {
-        if depth > crate::MAX_DEPTH {
-            return Err("a shape nests deeper than 64".into());
-        }
-        if let Some((sub_depth, unique)) = self.get(ty) {
-            if depth + sub_depth > crate::MAX_DEPTH {
-                return Err("a shape nests deeper than 64".into());
-            }
-            return Ok((sub_depth, unique));
-        }
-        if self.visiting[..self.visiting_len].contains(&ty) {
-            return Err("a shape nests deeper than 64".into());
-        }
-        let row = self
-            .plan
-            .types
-            .get(ty.0 as usize)
-            .ok_or_else(|| format!("no type row {}", ty.0))?;
-        self.visiting[self.visiting_len] = ty;
-        self.visiting_len += 1;
-        let built = match row.kind {
-            TypeKind::Number | TypeKind::Bool | TypeKind::String | TypeKind::Unit => Ok((0, true)),
-            TypeKind::Option | TypeKind::List => row
-                .elem
-                .ok_or_else(|| "an option or list without an element type".to_string())
-                .and_then(|e| {
-                    let (d, u) = self.visit(e, depth + 1)?;
-                    Ok((d + 1, u))
-                }),
+        self.visiting[depth] = ty;
+        let row = self.plan.types.get(ty.0 as usize)?;
+        let height = match row.kind {
+            TypeKind::Number | TypeKind::Bool | TypeKind::String | TypeKind::Unit => 0,
+            TypeKind::Option | TypeKind::List => self.visit(row.elem?, depth + 1)? + 1,
             TypeKind::Record => {
                 let start = row.fields.start as usize;
-                let end = start + row.fields.len as usize;
-                self.plan
+                let rows = self
+                    .plan
                     .fields
-                    .get(start..end)
-                    .ok_or_else(|| "a record's fields run past the table".to_string())
-                    .and_then(|rows| {
-                        let mut max_child = 0usize;
-                        let mut unique = true;
-                        for (i, f) in rows.iter().enumerate() {
-                            let (d, u) = self.visit(f.ty, depth + 1)?;
-                            max_child = max_child.max(d + 1);
-                            let name =
-                                self.plan.strings.get(f.name.0 as usize).ok_or_else(|| {
-                                    "a record's field name runs past the string table".to_string()
-                                })?;
-                            if unique
-                                && rows[..i]
-                                    .iter()
-                                    .any(|other| self.plan.str(other.name) == name)
-                            {
-                                unique = false;
-                            }
-                            unique &= u;
-                        }
-                        Ok((max_child, unique))
-                    })
+                    .get(start..)?
+                    .get(..row.fields.len as usize)?;
+                let mut height = 0;
+                let mut names = std::collections::HashSet::new();
+                for (i, field) in rows.iter().enumerate() {
+                    let name = self.plan.strings.get(field.name.0 as usize)?;
+                    let repeated = if rows.len() <= 16 {
+                        rows[..i]
+                            .iter()
+                            .any(|other| self.plan.str(other.name) == name)
+                    } else {
+                        !names.insert(name)
+                    };
+                    if repeated {
+                        return None;
+                    }
+                    height = height.max(self.visit(field.ty, depth + 1)? + 1);
+                }
+                height
             }
         };
-        self.visiting_len -= 1;
-        let res = built?;
-        self.insert(ty, res);
-        Ok(res)
+        if self.len < self.small.len() {
+            self.small[self.len] = (ty, height);
+            self.len += 1;
+        } else {
+            self.spill.insert(ty, height);
+        }
+        Some(height)
     }
 }
 
@@ -299,25 +251,18 @@ impl Visit for PlanProject<'_> {
         }
         let elem = row.elem.unwrap();
         let base = items.value_scratch_len();
-        let mut error = None;
         while let Some(res) = items.next(PlanProject {
             plan: self.plan,
             ty: elem,
         })? {
-            if error.is_none() {
-                match res {
-                    Ok(v) => items.push_value(v),
-                    Err(e) => {
-                        items.truncate_values(base);
-                        error = Some(e);
-                        items.skip_remaining(Self::READ_FLOAT)?;
-                        break;
-                    }
+            match res {
+                Ok(v) => items.push_value(v),
+                Err(e) => {
+                    items.truncate_values(base);
+                    items.skip_remaining(Self::READ_FLOAT)?;
+                    return Ok(Err(e));
                 }
             }
-        }
-        if let Some(e) = error {
-            return Ok(Err(e));
         }
         let values = items.finish_value_items(base);
         Ok(Ok(Self::wrap_options(Value::List(values), opts)))
@@ -386,212 +331,84 @@ impl Visit for PlanProject<'_> {
 }
 
 struct PointerStep<'a> {
-    plan: &'a Plan,
-    ty: Option<TypesId>,
-    tokens: &'a [Cow<'a, str>],
+    project: PlanProject<'a>,
+    pointer: &'a str,
+    // Only the root object of a GraphQL reply can supply errors.
+    errors: Option<&'a mut Option<(String, String)>>,
+}
+
+impl<'a> PointerStep<'a> {
+    fn split(&self) -> Option<(&'a str, &'a str)> {
+        let rest = self.pointer.strip_prefix('/')?;
+        Some(rest.split_at(rest.find('/').unwrap_or(rest.len())))
+    }
+
+    fn child(&self, pointer: &'a str) -> Self {
+        Self {
+            project: self.project,
+            pointer,
+            errors: None,
+        }
+    }
 }
 
 impl Visit for PointerStep<'_> {
-    type Out = Option<Found>;
+    type Out = Option<Result<Value, String>>;
     const READ_FLOAT: fn(&str) -> Option<f64> = READ_SERDE_FLOAT;
 
-    fn null(self) -> Option<Found> {
-        if !self.tokens.is_empty() {
-            return None;
-        }
-        Some(match self.ty {
-            Some(ty) => Found::Value(
-                PlanProject {
-                    plan: self.plan,
-                    ty,
-                }
-                .null(),
-            ),
-            None => Found::MissingType,
-        })
+    fn null(self) -> Self::Out {
+        self.pointer.is_empty().then(|| self.project.null())
+    }
+    fn bool(self, value: bool) -> Self::Out {
+        self.pointer.is_empty().then(|| self.project.bool(value))
+    }
+    fn number(self, value: Number) -> Self::Out {
+        self.pointer.is_empty().then(|| self.project.number(value))
+    }
+    fn string(self, value: &str) -> Self::Out {
+        self.pointer.is_empty().then(|| self.project.string(value))
     }
 
-    fn bool(self, value: bool) -> Option<Found> {
-        if !self.tokens.is_empty() {
-            return None;
-        }
-        Some(match self.ty {
-            Some(ty) => Found::Value(
-                PlanProject {
-                    plan: self.plan,
-                    ty,
-                }
-                .bool(value),
-            ),
-            None => Found::MissingType,
-        })
-    }
-
-    fn number(self, value: Number) -> Option<Found> {
-        if !self.tokens.is_empty() {
-            return None;
-        }
-        Some(match self.ty {
-            Some(ty) => Found::Value(
-                PlanProject {
-                    plan: self.plan,
-                    ty,
-                }
-                .number(value),
-            ),
-            None => Found::MissingType,
-        })
-    }
-
-    fn string(self, value: &str) -> Option<Found> {
-        if !self.tokens.is_empty() {
-            return None;
-        }
-        Some(match self.ty {
-            Some(ty) => Found::Value(
-                PlanProject {
-                    plan: self.plan,
-                    ty,
-                }
-                .string(value),
-            ),
-            None => Found::MissingType,
-        })
-    }
-
-    fn array(self, items: &mut Items<'_, '_>) -> Result<Option<Found>, ParseError> {
-        let Some((head, tail)) = self.tokens.split_first() else {
-            return Ok(Some(match self.ty {
-                Some(ty) => Found::Value(
-                    PlanProject {
-                        plan: self.plan,
-                        ty,
-                    }
-                    .array(items)?,
-                ),
-                None => {
-                    items.skip_remaining(Self::READ_FLOAT)?;
-                    Found::MissingType
-                }
-            }));
+    fn array(self, items: &mut Items<'_, '_>) -> Result<Self::Out, ParseError> {
+        let Some((head, tail)) = self.split() else {
+            return self.project.array(items).map(Some);
         };
-        let Some(want) = array_index(head) else {
+        // Neither pointer escape can spell a decimal digit.
+        let Some(index) = array_index(head) else {
             items.skip_remaining(Self::READ_FLOAT)?;
             return Ok(None);
         };
-        let mut idx = 0usize;
-        let mut found = None;
-        loop {
-            if idx == want {
-                let Some(res) = items.next(PointerStep {
-                    plan: self.plan,
-                    ty: self.ty,
-                    tokens: tail,
-                })?
-                else {
-                    break;
-                };
-                found = res;
-                items.skip_remaining(Self::READ_FLOAT)?;
-                break;
-            }
+        for _ in 0..index {
             if !items.skip_next(Self::READ_FLOAT)? {
-                break;
+                return Ok(None);
             }
-            idx += 1;
         }
+        let found = items.next(self.child(tail))?.flatten();
+        items.skip_remaining(Self::READ_FLOAT)?;
         Ok(found)
     }
 
-    fn object(self, members: &mut Members<'_, '_>) -> Result<Option<Found>, ParseError> {
-        let Some((head, tail)) = self.tokens.split_first() else {
-            return Ok(Some(match self.ty {
-                Some(ty) => Found::Value(
-                    PlanProject {
-                        plan: self.plan,
-                        ty,
-                    }
-                    .object(members)?,
-                ),
-                None => {
-                    members.skip_remaining(Self::READ_FLOAT)?;
-                    Found::MissingType
-                }
-            }));
+    fn object(mut self, members: &mut Members<'_, '_>) -> Result<Self::Out, ParseError> {
+        let Some((head, tail)) = self.split() else {
+            return self.project.object(members).map(Some);
         };
-        let target = head.as_ref();
+        let escaped = head.contains('~');
         let mut found = None;
         while let Some(key) = members.key()? {
-            if key == target {
-                found = members.value(PointerStep {
-                    plan: self.plan,
-                    ty: self.ty,
-                    tokens: tail,
-                })?;
+            let matches = if escaped {
+                decoded_chars(head).eq(key.chars())
+            } else {
+                head == key
+            };
+            if matches {
+                found = members.value(self.child(tail))?;
+            } else if let Some(errors) = self.errors.as_deref_mut().filter(|_| key == "errors") {
+                *errors = members.value(GqlErrors)?;
             } else {
                 members.skip_value(Self::READ_FLOAT)?;
             }
         }
         Ok(found)
-    }
-}
-
-struct OptString;
-impl Visit for OptString {
-    type Out = Option<String>;
-    const READ_FLOAT: fn(&str) -> Option<f64> = READ_SERDE_FLOAT;
-    fn null(self) -> Option<String> {
-        None
-    }
-    fn bool(self, _: bool) -> Option<String> {
-        None
-    }
-    fn number(self, _: Number) -> Option<String> {
-        None
-    }
-    fn string(self, value: &str) -> Option<String> {
-        Some(value.to_owned())
-    }
-    fn array(self, items: &mut Items<'_, '_>) -> Result<Option<String>, ParseError> {
-        items.skip_remaining(Self::READ_FLOAT)?;
-        Ok(None)
-    }
-    fn object(self, members: &mut Members<'_, '_>) -> Result<Option<String>, ParseError> {
-        members.skip_remaining(Self::READ_FLOAT)?;
-        Ok(None)
-    }
-}
-
-struct GqlExtensions;
-impl Visit for GqlExtensions {
-    type Out = Option<String>;
-    const READ_FLOAT: fn(&str) -> Option<f64> = READ_SERDE_FLOAT;
-    fn null(self) -> Option<String> {
-        None
-    }
-    fn bool(self, _: bool) -> Option<String> {
-        None
-    }
-    fn number(self, _: Number) -> Option<String> {
-        None
-    }
-    fn string(self, _: &str) -> Option<String> {
-        None
-    }
-    fn array(self, items: &mut Items<'_, '_>) -> Result<Option<String>, ParseError> {
-        items.skip_remaining(Self::READ_FLOAT)?;
-        Ok(None)
-    }
-    fn object(self, members: &mut Members<'_, '_>) -> Result<Option<String>, ParseError> {
-        let mut code = None;
-        while let Some(key) = members.key()? {
-            if key == "code" {
-                code = members.value(OptString)?;
-            } else {
-                members.skip_value(Self::READ_FLOAT)?;
-            }
-        }
-        Ok(code)
     }
 }
 
@@ -620,9 +437,9 @@ impl Visit for GqlFirstError {
         let mut code = None;
         while let Some(key) = members.key()? {
             if key == "message" {
-                message = members.value(OptString)?;
+                message = members.value(Text::Value)?;
             } else if key == "extensions" {
-                code = members.value(GqlExtensions)?;
+                code = members.value(Text::Member("code"))?;
             } else {
                 members.skip_value(Self::READ_FLOAT)?;
             }
@@ -663,59 +480,6 @@ impl Visit for GqlErrors {
     }
 }
 
-struct GqlRoot<'a> {
-    plan: &'a Plan,
-    ty: Option<TypesId>,
-    tokens: Option<&'a [Cow<'a, str>]>,
-}
-
-impl Visit for GqlRoot<'_> {
-    type Out = (Option<(String, String)>, Option<Found>);
-    const READ_FLOAT: fn(&str) -> Option<f64> = READ_SERDE_FLOAT;
-    fn null(self) -> Self::Out {
-        (None, None)
-    }
-    fn bool(self, _: bool) -> Self::Out {
-        (None, None)
-    }
-    fn number(self, _: Number) -> Self::Out {
-        (None, None)
-    }
-    fn string(self, _: &str) -> Self::Out {
-        (None, None)
-    }
-    fn array(self, items: &mut Items<'_, '_>) -> Result<Self::Out, ParseError> {
-        items.skip_remaining(Self::READ_FLOAT)?;
-        Ok((None, None))
-    }
-    fn object(self, members: &mut Members<'_, '_>) -> Result<Self::Out, ParseError> {
-        let target = self
-            .tokens
-            .and_then(|t| t.split_first())
-            .map(|(head, tail)| (head.as_ref(), tail));
-        let mut gql_err = None;
-        let mut found = None;
-        while let Some(key) = members.key()? {
-            if key == "errors" {
-                gql_err = members.value(GqlErrors)?;
-            } else if let Some((head, tail)) = target {
-                if key == head {
-                    found = members.value(PointerStep {
-                        plan: self.plan,
-                        ty: self.ty,
-                        tokens: tail,
-                    })?;
-                } else {
-                    members.skip_value(Self::READ_FLOAT)?;
-                }
-            } else {
-                members.skip_value(Self::READ_FLOAT)?;
-            }
-        }
-        Ok((gql_err, found))
-    }
-}
-
 fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
     let source = plan.str(plan.sources[row.source.0 as usize].name);
     let json: Json = serde_json::from_slice(body).map_err(|e| {
@@ -745,76 +509,31 @@ pub fn project(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
     let source = plan.str(plan.sources[row.source.0 as usize].name);
     let is_graphql = plan.str(row.body) == "graphql";
     let pointer = plan.str(row.pointer);
-    let mut stack_tokens = [const { Cow::Borrowed("") }; 16];
-    let mut heap_tokens = Vec::new();
-    let tokens: Option<&[Cow<'_, str>]> = if pointer.is_empty() {
-        Some(&[])
-    } else if let Some(rest) = pointer.strip_prefix('/') {
-        let count = rest.as_bytes().iter().filter(|&&b| b == b'/').count() + 1;
-        if count <= stack_tokens.len() {
-            for (slot, raw) in stack_tokens[..count].iter_mut().zip(rest.split('/')) {
-                *slot = pointer_token(raw);
-            }
-            Some(&stack_tokens[..count])
-        } else {
-            heap_tokens.reserve(count);
-            for raw in rest.split('/') {
-                heap_tokens.push(pointer_token(raw));
-            }
-            Some(&heap_tokens)
-        }
-    } else {
-        None
-    };
-    if is_graphql
-        && tokens.is_some_and(|t| t.is_empty() || t.first().is_some_and(|s| s == "errors"))
+    // The tree handles selections that also need the same value for GraphQL
+    // errors, and supplies the original diagnostics for invalid input.
+    if (!pointer.is_empty() && !pointer.starts_with('/'))
+        || (is_graphql && (pointer.is_empty() || pointer.split('/').nth(1) == Some("errors")))
+        || !PlanTypeCheck::check(plan, ty)
     {
         return project_dom(plan, row, ty, body);
     }
-    let (stream_ty, ty_err) = match PlanTypeCheck::check(plan, ty) {
-        Ok(true) => (Some(ty), None),
-        Ok(false) => return project_dom(plan, row, ty, body),
-        Err(err) => (None, Some(err)),
-    };
     let mut parser = Parser::new(body);
-    let parsed = if is_graphql {
-        parser.value(GqlRoot {
-            plan,
-            ty: stream_ty,
-            tokens,
-        })
-    } else if let Some(tokens) = tokens {
-        parser
-            .value(PointerStep {
-                plan,
-                ty: stream_ty,
-                tokens,
-            })
-            .map(|found| (None, found))
-    } else {
-        parser.skip_value(READ_SERDE_FLOAT).map(|()| (None, None))
-    };
-    let (gql_err, found) = match parsed.and_then(|res| parser.end().map(|()| res)) {
-        Ok(res) => res,
-        Err(e) => {
-            let msg = serde_json::from_slice::<Json>(body)
-                .err()
-                .map_or_else(|| e.to_string(), |se| se.to_string());
-            return Err(Error::Data(
-                format!("{source}: the reply is not JSON: {msg}"),
-                String::new(),
-            ));
-        }
+    let mut gql_err = None;
+    let parsed = parser.value(PointerStep {
+        project: PlanProject { plan, ty },
+        pointer,
+        errors: is_graphql.then_some(&mut gql_err),
+    });
+    let Ok(found) = parsed.and_then(|value| parser.end().map(|()| value)) else {
+        return project_dom(plan, row, ty, body);
     };
     if let Some((message, code)) = gql_err {
         return Err(Error::Data(format!("{source}: {message}"), code));
     }
     let shaped = |why: String| Error::Shape(format!("{source}: {why}"));
-    let value = match found {
-        None => return Err(shaped(format!("the reply has nothing at `{pointer}`"))),
-        Some(Found::MissingType) => return Err(Error::Unavailable(ty_err.unwrap())),
-        Some(Found::Value(res)) => res.map_err(&shaped)?,
-    };
+    let value = found
+        .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?
+        .map_err(&shaped)?;
     if !value.conforms(plan, ty) {
         return Err(shaped(exact_plan::mismatch(plan, &value, ty)));
     }
@@ -846,15 +565,19 @@ pub fn pointer_token(token: &str) -> std::borrow::Cow<'_, str> {
     };
     let mut out = String::with_capacity(token.len());
     out.push_str(&token[..first]);
-    let mut chars = token[first..].chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(match c {
+    out.extend(decoded_chars(&token[first..]));
+    out.into()
+}
+
+fn decoded_chars(token: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = token.chars().peekable();
+    std::iter::from_fn(move || {
+        Some(match chars.next()? {
             '~' if chars.next_if_eq(&'1').is_some() => '/',
             '~' if chars.next_if_eq(&'0').is_some() => '~',
             c => c,
-        });
-    }
-    out.into()
+        })
+    })
 }
 
 /// An RFC 6901 array-index token (§4): `0`, or ASCII decimal digits without a leading zero;
@@ -913,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn http_reason_streaming_matches_dom_across_edge_cases() {
+    fn http_reason_checks_the_whole_reply_and_keeps_the_last_reason() {
         let cases: &[(&[u8], &str)] = &[
             (br#"{"reason":"rate limited"}"#, "rate limited"),
             (
@@ -929,6 +652,10 @@ mod tests {
             (br#"{"reason":"ok","v":1.7976931348623157e308}"#, "ok"),
             (br#"{"reason":"overflow","v":1.7976931348623158e308}"#, ""),
             (br#"{"reason":null}"#, ""),
+            (br#"{"reason":"ok","x":[{"y":"\uD83D\uDE80"}]}"#, "ok"),
+            (br#"{"reason":"bad","x":[{"y":"\uD83D"}]}"#, ""),
+            (br#"{"reason":"bad","x":[1,]}"#, ""),
+            (b"{\"reason\":\"bad\",\"x\":\"\\t\xff\"}", ""),
             (br#"[{"reason":"in array"}]"#, ""),
             (br#"{"reason":"trailing"} extra"#, ""),
             (br#"{"reason":"unclosed""#, ""),
@@ -994,19 +721,20 @@ mod tests {
         );
         let items = b.list(item);
         let src = b.source("api", &[], items);
-        b.fetch(src, "GET", "/", "json", &[], &[], "/data/0/~01", "", "");
+        b.fetch(src, "GET", "/", "", &[], &[], "json", "", "/data/0/~01");
         b.fetch(
             src,
             "POST",
             "/gql",
+            "",
+            &[],
+            &[],
             "graphql",
-            &[],
-            &[],
+            "",
             "/data/items",
-            "",
-            "",
         );
-        b.fetch(src, "GET", "/", "json", &[], &[], "no-slash", "", "");
+        b.fetch(src, "GET", "/", "", &[], &[], "json", "", "no-slash");
+        b.fetch(src, "POST", "/gql", "", &[], &[], "graphql", "", "/0/items");
         let plan = b.plan();
 
         let rest_cases: &[&[u8]] = &[
@@ -1015,16 +743,17 @@ mod tests {
             br#"{"data":[{"~1":[{"id":1,"title":"bad","done":true,"mode":"invalid"}]}]}"#,
             br#"{"data":[{"~1":[{"id":1,"done":true,"mode":"open"}]}]}"#,
             br#"{"data":[{"~1":"not-an-array"}]}"#,
+            br#"{"data":[{"~1":[]}],"data":[{}]}"#,
+            br#"{"data":[{"~1":[false,{"ignored":[1,]}]}]}"#,
             br#"{"data":[]}"#,
             br#"{"data":[{"~1":[]}]}"#,
             br#"not json"#,
             br#"{"data":[{"~1":[]}]}{"trailing":1}"#,
         ];
-        for body in rest_cases {
-            let s = err_tag(project(plan, &plan.fetches[0], items, body));
-            let d = err_tag(project_dom(plan, &plan.fetches[0], items, body));
-            assert_eq!(s, d, "rest body={}", String::from_utf8_lossy(body));
-        }
+        let rest = &plan.fetches[0];
+        assert!(
+            matches!(project(plan, rest, items, rest_cases[0]), Ok(Value::List(rows)) if rows.len() == 2)
+        );
 
         let gql_cases: &[&[u8]] = &[
             br#"{"data":{"items":[{"id":7,"title":"g","done":false,"note":"n","mode":"open"}]}}"#,
@@ -1032,36 +761,32 @@ mod tests {
             br#"{"errors":[{"message":"first"},{"message":"second"}],"data":null}"#,
             br#"{"errors":[{"extensions":{"code":"ONLY_CODE"}}]}"#,
             br#"{"errors":["non-object"]}"#,
+            br#"{"data":{"items":[],"errors":["nested"]}}"#,
+            br#"{"data":{"items":[]},"errors":[{"message":"bad","message":7,"extensions":{"code":"x","code":null}}]}"#,
             br#"{"errors":[],"data":{"items":[]}}"#,
             br#"{"data":{"items":[{"id":1,"title":"a","done":true,"mode":"open"}]},"errors":null}"#,
             br#"{"errors":[{"message":"bad"}],"data":{"items":[]},"errors":[]}"#,
             br#"{"data":{"items":[]},"bad":"#,
         ];
-        for body in gql_cases {
-            let s = err_tag(project(plan, &plan.fetches[1], items, body));
-            let d = err_tag(project_dom(plan, &plan.fetches[1], items, body));
-            assert_eq!(s, d, "gql body={}", String::from_utf8_lossy(body));
+        let gql = &plan.fetches[1];
+        assert!(
+            matches!(project(plan, gql, items, gql_cases[1]), Err(Error::Data(message, code)) if message == "api: boom" && code == "E_BOOM")
+        );
+        let check = |row: &FetchesRow, ty, body: &[u8]| {
+            assert_eq!(
+                err_tag(project(plan, row, ty, body)),
+                err_tag(project_dom(plan, row, ty, body)),
+                "body={}",
+                String::from_utf8_lossy(body)
+            );
+        };
+        for (row, cases) in [(rest, rest_cases), (gql, gql_cases)] {
+            for body in cases {
+                check(row, items, body);
+            }
         }
-
-        let body = br#"{"data":1}"#;
-        assert_eq!(
-            err_tag(project(plan, &plan.fetches[2], items, body)),
-            err_tag(project_dom(plan, &plan.fetches[2], items, body))
-        );
-        let missing_ty = TypesId(9999);
-        assert_eq!(
-            err_tag(project(
-                plan,
-                &plan.fetches[0],
-                missing_ty,
-                br#"{"data":[{"~1":[]}]}"#
-            )),
-            err_tag(project_dom(
-                plan,
-                &plan.fetches[0],
-                missing_ty,
-                br#"{"data":[{"~1":[]}]}"#
-            ))
-        );
+        check(&plan.fetches[2], items, br#"{"data":1}"#);
+        check(&plan.fetches[3], items, br#"[{"items":[]},{"items":null}]"#);
+        check(rest, TypesId(9999), br#"{"data":[{"~1":[]}]}"#);
     }
 }
