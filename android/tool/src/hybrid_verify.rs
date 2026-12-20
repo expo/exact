@@ -1209,7 +1209,15 @@ pub(crate) fn verify_hybrid_with(
             }
         }
     } else {
+        let reveals = exact_core_link::plan_uses_element_scroll(&decoded_plan);
         let leaked = dex_classes.iter().find(|c| {
+            let outer = c.split_once('$').map_or(c.as_str(), |(name, _)| name);
+            if matches!(
+                outer,
+                "exact.android.SceneOverflowIndex" | "exact.android.SceneOverflowKt"
+            ) {
+                return !reveals;
+            }
             // The public API archive is shared with call-only Kotlin libraries.
             if uses_calls
                 && [
@@ -1223,11 +1231,7 @@ pub(crate) fn verify_hybrid_with(
                     NATIVE_VIEW_INSTANCE_CLASS,
                     NATIVE_VIEW_EVENTS_CLASS,
                 ]
-                .iter()
-                .any(|f| {
-                    c.strip_prefix(f)
-                        .is_some_and(|s| s.is_empty() || s.starts_with('$'))
-                })
+                .contains(&outer)
             {
                 return false;
             }
@@ -1256,15 +1260,11 @@ pub(crate) fn verify_hybrid_with(
                 "exact.android.NativeAffine2D",
                 "exact.android.NativeContainerAxMode",
                 "exact.android.BackdropClipOutScratch",
-                "exact.android.SceneOverflowIndex",
+                "exact.android.SceneOverflowStubKt",
                 "exact.android.OcclusionSyncCache",
                 "exact.android.OcclusionSyncCacheKt",
             ]
-            .iter()
-            .any(|f| {
-                c.strip_prefix(f)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('$'))
-            })
+            .contains(&outer)
         });
         if let Some(leaked) = leaked {
             return Err(format!(

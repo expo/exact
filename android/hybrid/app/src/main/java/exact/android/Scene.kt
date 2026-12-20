@@ -429,7 +429,7 @@ class SceneState : PlacementOwner() {
         motionIds.clear()
         gestureNodeIds.clear()
         gestureAncestors.clear()
-        if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowClear(this)
+        if (TRACK_OVERFLOW) sceneOverflowClear(this)
         reorderLists.clear()
         reorderHandles.clear()
         tier2.clear()
@@ -520,10 +520,8 @@ class SceneState : PlacementOwner() {
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (trackAx) _liveRegionIds?.remove(id)
-                if (EXACT_NATIVE_VIEWS_ENABLED) {
-                    if (trackNativeViews) nativeViewIds?.remove(id)
-                    sceneOverflowOnRemove(this, id)
-                }
+                if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nativeViewIds?.remove(id)
+                if (TRACK_OVERFLOW) sceneOverflowOnRemove(this, id)
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (motionIds.remove(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -569,7 +567,7 @@ class SceneState : PlacementOwner() {
         var valuedPrev: HashMap<Int, Int>? = null
         var ovChildTouched: ArrayList<Int>? = null
         var ovParentTouched: ArrayList<Int>? = null
-        if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowBeginDelta(this)
+        if (TRACK_OVERFLOW) sceneOverflowBeginDelta(this)
         val stamp = Math.incrementExact(applyStamp)
         applyStamp = stamp
         for (i in 0 until nodeCount) {
@@ -817,7 +815,7 @@ class SceneState : PlacementOwner() {
                     axTopologyChanged = true
                 }
             }
-            if (EXACT_NATIVE_VIEWS_ENABLED) {
+            if (TRACK_OVERFLOW) {
                 val ovChildChanged = isNew || oldParent != node.parentId ||
                     oldX != node.x || oldY != node.y || oldW != node.width || oldH != node.height
                 val scrollOrClipChanged = oldClipEnabled != node.clipEnabled ||
@@ -1109,7 +1107,8 @@ class SceneState : PlacementOwner() {
         }
         if (gesturesChanged) gesturesVersion++
         if (gesturesChanged || parentsChanged) rebuildGestureAncestors()
-        val needEntryDiff = (trackAx && !axTopologyChanged) || (EXACT_NATIVE_VIEWS_ENABLED && (trackNativeViews || entries.isNotEmpty()))
+        val needEntryDiff = (trackAx && !axTopologyChanged) || (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) ||
+            (TRACK_OVERFLOW && entries.isNotEmpty())
         val oldEntries: ArrayList<SceneEntry>? = if (needEntryDiff && entries.isNotEmpty()) {
             ArrayList(entries)
         } else {
@@ -1236,7 +1235,7 @@ class SceneState : PlacementOwner() {
                 }
             }
         }
-        if (EXACT_NATIVE_VIEWS_ENABLED) {
+        if (TRACK_OVERFLOW) {
             sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
         }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
@@ -1246,7 +1245,7 @@ class SceneState : PlacementOwner() {
     }
 
     internal fun isOverflowAncestor(id: Int): Boolean =
-        if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowIsAncestor(this, id) else false
+        if (TRACK_OVERFLOW) sceneOverflowIsAncestor(this, id) else false
 
     private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
         var parent = nodes[id]?.parentId ?: 0
