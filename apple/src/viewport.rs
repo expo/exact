@@ -388,6 +388,30 @@ macro_rules! document_chain_entry {
     };
 }
 
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub type RouteStop = extern "C" fn(*mut c_void, u32, usize, *const core::ffi::c_char, f64);
+
+/// A reusable host receives the same ordering as a fixed build, once per loaded plan.
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteStop) {
+    use exact_schema::detents::{route_order, Detent};
+    for (route, row) in plan.routes.iter().enumerate() {
+        let words: Vec<_> = plan.sheet_stops(row).map(str::to_owned).collect();
+        for (index, stop) in route_order(&words) {
+            let (unit, value) = match stop {
+                Detent::Medium => (c"medium", 0.),
+                Detent::Large => (c"large", 0.),
+                Detent::Fit => (c"fit", 0.),
+                Detent::Points(v) => (c"pt", v),
+                Detent::Percent(v) => (c"pct", v / 100.),
+            };
+            emit(context, route as u32 + 1, index, unit.as_ptr(), value);
+        }
+    }
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! viewport_entries {
@@ -423,6 +447,21 @@ macro_rules! viewport_entries {
         #[cfg_attr($export, export_name = concat!($prefix, "reads_native_hierarchy"))]
         pub unsafe extern "C" fn exact_session_reads_native_hierarchy(raw: *mut c_void, routed: bool) -> bool {
             (*raw.cast::<$session>()).engine().is_ok_and(|e| e.engine.reads_native_hierarchy(routed))
+        }
+
+        /// # Safety
+        /// The session is exclusive. The callback accepts its context synchronously
+        /// and does not call back into the session.
+        #[cfg(not(any(exact_core_no_std, exact_apple_canvas)))]
+        #[cfg_attr($export, export_name = concat!($prefix, "route_stops"))]
+        pub unsafe extern "C" fn exact_session_route_stops(
+            raw: *mut c_void,
+            context: *mut c_void,
+            emit: $crate::RouteStop,
+        ) {
+            if let Ok(e) = (*raw.cast::<$session>()).engine() {
+                $crate::route_stops(e.engine.plan(), context, emit);
+            }
         }
 
         $crate::document_chain_entry!(

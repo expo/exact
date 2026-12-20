@@ -237,6 +237,93 @@ static inline void exact_app_destroy(void *app) {}
 }
 
 #[test]
+fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order() {
+    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+    for (resident, dynamic, navigation, canvas) in [
+        (true, false, true, false),
+        (false, true, true, false),
+        (false, false, true, false),
+        (false, true, false, false),
+        (true, false, true, true),
+    ] {
+        let mut hooks = super::super::SwiftHooks {
+            resident,
+            canvas,
+            ..Default::default()
+        };
+        hooks
+            .owner
+            .select_geometry(&plan, resident, dynamic, canvas);
+        hooks.configure_window_hosts(&plan, navigation, false, false, true, dynamic);
+        let mut output = String::new();
+        hooks.emit(&mut output);
+        for needle in [
+            "exact_session_route_stops(",
+            "loadedStops(self)?.detents(",
+            "requestedSheetStop(_ view: SessionView",
+            "routeInitialDetent(_ view: SessionView",
+            "applyRouteGrabber(view, root, sheet, initial: true)",
+            "fittedRouteDetent(",
+        ] {
+            assert_eq!(
+                output.contains(needle),
+                navigation && !canvas && (resident || dynamic),
+                "{needle}"
+            );
+        }
+    }
+}
+
+#[test]
+fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
+    use std::ffi::{c_char, c_void, CStr};
+    type Stops = Vec<(u32, usize, String, f64)>;
+    extern "C" fn add(
+        context: *mut c_void,
+        route: u32,
+        index: usize,
+        unit: *const c_char,
+        height: f64,
+    ) {
+        // The callback borrows the vector for this call and the unit is a static C string.
+        let stops = unsafe { &mut *context.cast::<Stops>() };
+        let name = unsafe { CStr::from_ptr(unit) }
+            .to_string_lossy()
+            .into_owned();
+        stops.push((route, index, name, height));
+    }
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/":
+    form "/form" modal detents="large,50%":
+      child "/form/child" modal detents="medium large"
+    panel "/panel" modal detents="300 180"
+    fit "/fit" modal detents="fit-content"
+    plain "/plain" modal
+component App:
+  view:
+    text "Home"
+"#,
+    )
+    .unwrap();
+    let mut stops = Stops::new();
+    exact_apple_session::route_stops(&plan, std::ptr::from_mut(&mut stops).cast(), add);
+    assert_eq!(
+        stops,
+        [
+            (2, 1, "pct".into(), 0.5),
+            (2, 0, "large".into(), 0.),
+            (3, 0, "medium".into(), 0.),
+            (3, 1, "large".into(), 0.),
+            (4, 1, "pt".into(), 180.),
+            (4, 0, "pt".into(), 300.),
+            (5, 0, "fit".into(), 0.),
+        ]
+    );
+}
+
+#[test]
 fn declared_route_detents_emit_links_swift_table_and_omit_when_unused() {
     let src = r#"
 routes nav

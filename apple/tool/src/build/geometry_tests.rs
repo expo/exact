@@ -315,9 +315,9 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
             hooks.emit(&mut out);
             for entry in [
                 "exact_session_reads_native_hierarchy",
-                "route != 0 && readsNativeHierarchy(view)",
-                "func usesOwnerViewport(_ view: SessionView) -> Bool { readsNativeHierarchy(view, routed: true) }",
-                "func usesScrollTerms(_ view: SessionView) -> Bool { readsNativeHierarchy(view) }",
+                "route != 0 && usesLoadedOwners(view)",
+                "func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }",
+                "func usesScrollTerms(_ view: SessionView) -> Bool { usesLoadedOwners(view) }",
                 "view.scheduleOwnerReport(c)",
                 "exact_session_next_view_geometry(",
                 "exact_session_update_view_geometry(",
