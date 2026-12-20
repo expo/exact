@@ -266,7 +266,9 @@ deletes any remaining clips when it ends.
 - On the web, use `await storage.fs.readFile(path)` and
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
-`takePhoto` returns a `blob:` URL for the photo.
+`takePhoto` returns a `blob:` URL for the photo. It fails with
+`CameraUnavailable` when the browser refuses camera access or finds no
+camera.
 
 ### `@exact/notifications`
 
@@ -314,7 +316,8 @@ native targets refuse both calls.
 
 `PhotoAsset` is `{ id: string, kind: string }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
-it from an action that a person starts.
+it from an action that a person starts. Closing the picker without choosing
+a file fails the call with `Cancelled`.
 
 On iOS, if the images are in Files, use
 `input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
@@ -341,7 +344,8 @@ needs `google.serverClientId` in the same object.
 On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.
 The page includes the client ID for each provider the app uses. A sign-in
-call fails with `Unavailable` if its SDK is missing.
+call fails with `Unavailable` if its SDK is missing, and with `Cancelled`
+when the person closes the provider's prompt.
 `getAppleCredentialState` reports `"authorized"` for a user who signed in
 with Apple in this session and `"not-found"` for an unknown user.
 
