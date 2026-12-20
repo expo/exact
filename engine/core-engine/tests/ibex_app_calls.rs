@@ -336,7 +336,8 @@ fn requests_at_open_and_after_save(local: bool) -> (usize, usize) {
     let range = SAVE_JS.rfind("export {").unwrap()..SAVE_JS.len();
     let bindings = [("save".to_owned(), "save".to_owned())];
     let input = exact_js_ibex_compile::BundleInput::admit(SAVE_JS, range.clone(), &bindings)
-        .expect("admit save bundle");
+        .expect("admit save bundle")
+        .with_http();
     let module = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
         .expect("compile save bundle")
         .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
