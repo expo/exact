@@ -165,6 +165,7 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
 - **Serving and `routes.json` resolution:**
   - Bind to `127.0.0.1` by default. With `--lan`, listen on all IPv4 interfaces and accept connections only from loopback, private (RFC 1918) and link-local IPv4 addresses.
   - Accept `localhost`, `127.0.0.1` and `[::1]` as loopback aliases. With `--lan`, also accept private and link-local IPv4 literals in `Host`. Using literals avoids DNS rebinding. Any `Origin` must use HTTP and match the host. Both headers must name the bound port, which browsers may omit on port 80.
+  - Development pages use `crypto.getRandomValues` for route and request IDs when plain HTTP lacks `crypto.randomUUID`. Account sessions keep their own ID provider. The fallback changes neither the browser APIs available to app code nor the release scripts. Check the Notes preview with `cargo test -p exact-web-routes-check --test routes routes_notes_hostless_emitted`.
   - Serve files only from the active generation root.
   - Reads `routes.json` (`[{ pattern, document, status?, redirect? }]`, per `web/src/routes.rs:555-593`) from the active generation:
     1. Match an exact route or redirect first.
