@@ -595,23 +595,26 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     }
 }
 
+/// Append each selected group to Links.swift in declaration order.
+/// A group can supply a stub for builds that omit it.
+#[macro_export]
+macro_rules! swift_sources {
+    ($out:expr; $($enabled:expr => [$($source:expr),+] $(else $stub:expr)?);+ $(;)?) => {
+        $(
+            if $enabled {
+                $($out.push_str($source);)+
+            } $(else {
+                $out.push_str($stub);
+            })?
+        )+
+    };
+}
+
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // Only the native scene catalogue declares the margin tables these writers read.
     let reloaded_margins = hooks.native_hints && (hooks.resident || hooks.development);
     let policy = hooks.owner;
-    // Keep each group of Swift sources under the condition that selects it.
-    macro_rules! sources {
-        ($($enabled:expr => [$($file:expr),+] $(else $stub:literal)?;)+) => {
-            $(
-                if $enabled {
-                    $(out.push_str($file);)+
-                } $(else {
-                    out.push_str($stub);
-                })?
-            )+
-        };
-    }
-    sources! {
+    swift_sources! { out;
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
         policy.view_geometry && !hooks.canvas => [include_str!("../../../swift/ViewGeometry.swift")];
@@ -667,7 +670,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let arranged = policy.arrangement && hooks.window_host && hooks.scroll;
     let route_bar = policy.route_bar && hooks.window_host;
     let detail = hooks.header_search && policy.search_detail;
-    sources! {
+    swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) => [include_str!("../../../swift/LinkPreview.swift")];
         hooks.hrefs && hooks.drag_links => [
