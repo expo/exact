@@ -65,6 +65,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   requesting metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
+  Key the results by the lowercase search term. Start a new set
+  of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
   number. Hide the selection and its actions while the entry is filtered out.
   Arrow keys move one row. Home and End reveal the first and last

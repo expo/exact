@@ -1,7 +1,23 @@
-//! Allocation and output checks for host commands, image scheduling and keyframe sampling.
+//! Allocation and output checks for fixtures, host commands, image scheduling and keyframe sampling.
 
 #[path = "../../layout/api/tests/support/allocations.rs"]
 mod allocations;
+
+#[test]
+fn fixture_rows_move_the_decoded_response_body() {
+    use exact_apple_session::parse_fixture_rows;
+    use exact_engine_api::Reply;
+    use exact_loader::faults::Action;
+
+    let payload = "é".repeat(8192);
+    let json = format!(r#"[{{"prefix":"/items","method":"GET","body":"{payload}"}}]"#);
+    let (rows, _, bytes, _) = allocations::measure(|| parse_fixture_rows(&json).unwrap());
+    let Action::Answer(Reply::Response { body, .. }) = &rows[0].action else {
+        panic!("expected a response");
+    };
+    assert_eq!(body, payload.as_bytes());
+    assert!(bytes < 2 * payload.len(), "allocated {bytes} bytes");
+}
 
 #[test]
 fn command_words_fit_inline_or_in_one_string_buffer() {
