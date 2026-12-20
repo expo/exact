@@ -156,20 +156,12 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
 
 /// Link an app selected by source path, preserving the identity declared in app.json.
 pub fn build_path(options: Options, app: &str, source: &Path, core: bool) -> Result<Product> {
-    let action = BuildAction::LinkPath {
-        core,
-        require_id: false,
-    };
-    options.link_standalone(app, source, action)
+    options.link_standalone(app, source, BuildAction::LinkPath { core })
 }
 
 /// Require an explicit identity for a standalone Simulator app.
 pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
-    let action = BuildAction::LinkPath {
-        core: true,
-        require_id: true,
-    };
-    Options::release(true).link_standalone(app, source, action)
+    Options::release(true).link_standalone(app, source, BuildAction::LinkSimulatorApp)
 }
 
 /// The paired build of any app on the current engine using the core product's own recipe.
@@ -216,7 +208,9 @@ impl Selected {
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. } => (Some(Own::Core), false),
+            BuildAction::LinkPath { core: true } | BuildAction::LinkSimulatorApp => {
+                (Some(Own::Core), false)
+            }
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             _ => (None, false),

@@ -24,22 +24,19 @@ pub(super) fn manifest_id(
     options: Options,
 ) -> Result<Option<String>> {
     let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
-    let BuildAction::LinkPath { require_id, .. } = action else {
-        let device_app = !options.simulator
-            && !options.development
-            && matches!(
-                action,
-                BuildAction::Link | BuildAction::LinkOwn(core_product::Own::Core)
-            );
-        return Ok(bundle.filter(|_| device_app).map(str::to_owned));
-    };
-    let Some(id) = bundle.or(manifest.json["app"]["id"].as_str()) else {
-        if *require_id {
+    let declared = bundle.or(manifest.json["app"]["id"].as_str());
+    let id = match (action, declared) {
+        (BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp, Some(id)) => id,
+        (BuildAction::LinkSimulatorApp, None) => {
             return Err(Failure::check(
                 "--manifest-id requires an explicit app.id in app.json",
             ));
         }
-        return Ok(None);
+        (BuildAction::Link | BuildAction::LinkOwn(core_product::Own::Core), _) => {
+            let device_app = !options.simulator && !options.development;
+            return Ok(bundle.filter(|_| device_app).map(str::to_owned));
+        }
+        _ => return Ok(None),
     };
     exact_apple_stamp::plist::validate_bundle_id(id)
         .map_err(|error| Failure::check(error.message))?;

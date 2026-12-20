@@ -147,8 +147,8 @@ enum BuildAction<'a> {
     LinkOwn(core_product::Own),
     LinkPath {
         core: bool,
-        require_id: bool,
     },
+    LinkSimulatorApp,
     ModuleHost(&'a Path),
     /// Link that product again, with the host's launch mark compiled in.
     LinkObserved(core_product::Own),
@@ -232,7 +232,8 @@ fn build_at(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(_)
-            | BuildAction::LinkPath { core: true, .. }
+            | BuildAction::LinkPath { core: true }
+            | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
