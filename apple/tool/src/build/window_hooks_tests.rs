@@ -833,3 +833,60 @@ component App:
         assert_eq!(contract::compile(&invalid).unwrap_err().id, "route-sizing");
     }
 }
+
+#[test]
+fn routed_sheet_interaction_uses_the_declared_identifier_after_sorting() {
+    let source = r#"
+routes nav:
+  home "/":
+    edit "/edit" modal detents="large 300" undimmed="300" edgeAttached=true
+    other "/other" modal detents="medium,large" edgeAttached=true
+component App:
+  view:
+    main:
+      text "Home"
+"#;
+    let render = |source: &str, navigation| {
+        let plan = contract::compile(source).unwrap();
+        let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&decoded, navigation, false, false, false, false);
+        let mut emitted = String::new();
+        hooks.emit(&mut emitted);
+        emitted
+    };
+    let emitted = render(source, true);
+    assert!(
+        emitted.contains(r#"sheet.largestUndimmedDetentIdentifier = .init("exact.route.2.pt.1")"#)
+    );
+    assert_eq!(
+        emitted
+            .matches("sheet.prefersEdgeAttachedInCompactHeight = true")
+            .count(),
+        2
+    );
+    assert_eq!(
+        emitted
+            .matches("sheet.largestUndimmedDetentIdentifier =")
+            .count(),
+        1
+    );
+    assert!(emitted.contains("case 2: return .large"));
+    assert!(!render(source, false).contains("func routeSheetOptions("));
+    let plain = source
+        .replace(r#" undimmed="300""#, "")
+        .replace(" edgeAttached=true", "");
+    assert!(!render(&plain, true).contains("func routeSheetOptions("));
+    for invalid in [
+        source.replace("large 300", "large"),
+        source.replace("large 300", "300,300"),
+        source.replace(r#"undimmed="300""#, "undimmed=300"),
+        source.replace("edgeAttached=true", r#"edgeAttached="true""#),
+        source.replace(r#"modal detents="large 300""#, "fullscreen"),
+    ] {
+        assert_eq!(
+            contract::compile(&invalid).unwrap_err().id,
+            "route-sheet-options"
+        );
+    }
+}

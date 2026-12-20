@@ -129,6 +129,7 @@ impl SwiftHooks {
             navigation && (self.resident || dynamic_core || crate::selection::route_sheets(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
+        self.sheet_options = window_hooks::sheet_options(plan, &self.route_detents);
         self.route_sheet_sizes.clone_from(&plan.route_sheet_sizes);
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
@@ -320,6 +321,7 @@ pub(super) struct SwiftHooks {
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<exact_plan::RouteSheetSizesRow>,
     pub route_detents: Vec<(u32, Vec<String>)>,
+    pub sheet_options: Vec<(u32, Option<String>, bool)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
     pub tier2_stress_lab: bool,
@@ -1011,6 +1013,7 @@ impl SwiftHooks {
             out.push_str("  default: return .automatic\n  }\n}\n");
         }
         window_hooks::emit_initial_detent_hook(out, self.window_host, &self.route_detents);
+        window_hooks::emit_sheet_options(out, self);
         self.emit_control_hooks(out);
         if self.switch_control {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));

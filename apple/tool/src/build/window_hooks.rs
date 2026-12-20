@@ -45,71 +45,58 @@ struct SwiftDetent {
     declared: usize,
 }
 
-fn swift_detent_spec(word: &str, route: u32, idx: usize) -> Option<SwiftDetent> {
-    if word == "medium" {
-        return Some(SwiftDetent {
-            expr: ".medium()".into(),
-            identifier: ".medium".into(),
-            kind: DetentKind::Fraction,
-            value: 50.0,
-            declared: idx,
-        });
-    }
-    if word == "large" {
-        return Some(SwiftDetent {
-            expr: ".large()".into(),
-            identifier: ".large".into(),
-            kind: DetentKind::Large,
-            value: 100.0,
-            declared: idx,
-        });
-    }
-    if word == "fit-content" {
-        let id = format!("exact.route.{route}.fit.{idx}");
-        return Some(SwiftDetent {
-            expr: format!("fittedRouteDetent(self, visit, .init(\"{id}\"))"),
-            identifier: format!(".init(\"{id}\")"),
-            kind: DetentKind::FitContent,
-            value: 0.0,
-            declared: idx,
-        });
-    }
-    if let Some(pct) = word.strip_suffix('%') {
-        if let Ok(v) = pct.parse::<f64>() {
-            if v.is_finite() && v > 0.0 && v <= 100.0 {
-                let id = format!("exact.route.{route}.pct.{idx}");
-                let frac = v / 100.0;
-                return Some(SwiftDetent {
-                    expr: format!(
-                        ".custom(identifier: .init(\"{id}\")) {{ ctx in max(1, ctx.maximumDetentValue * CGFloat({frac:e})) }}"
-                    ),
-                    identifier: format!(".init(\"{id}\")"),
-                    kind: if v >= 100.0 {
-                        DetentKind::Large
-                    } else {
-                        DetentKind::Fraction
-                    },
-                    value: v,
-                    declared: idx,
-                });
-            }
+fn swift_detent_spec(word: &str, route: u32, declared: usize) -> Option<SwiftDetent> {
+    use DetentKind::*;
+    let spec = |expr, identifier, kind, value| SwiftDetent {
+        expr,
+        identifier,
+        kind,
+        value,
+        declared,
+    };
+    let id = |unit| format!(".init(\"exact.route.{route}.{unit}.{declared}\")");
+    match word {
+        "medium" => return Some(spec(".medium()".into(), ".medium".into(), Fraction, 50.0)),
+        "large" => return Some(spec(".large()".into(), ".large".into(), Large, 100.0)),
+        "fit-content" => {
+            let id = id("fit");
+            return Some(spec(
+                format!("fittedRouteDetent(self, visit, {id})"),
+                id,
+                FitContent,
+                0.0,
+            ));
         }
+        _ => {}
     }
-    if let Ok(h) = word.parse::<f64>() {
-        if h.is_finite() && h > 0.0 {
-            let id = format!("exact.route.{route}.pt.{idx}");
-            return Some(SwiftDetent {
-                expr: format!(
-                    ".custom(identifier: .init(\"{id}\")) {{ ctx in min(max(1, CGFloat({h:e})), ctx.maximumDetentValue) }}"
-                ),
-                identifier: format!(".init(\"{id}\")"),
-                kind: DetentKind::Points,
-                value: h,
-                declared: idx,
-            });
-        }
+    let percent = word.strip_suffix('%');
+    let value = percent.unwrap_or(word).parse::<f64>().ok()?;
+    if !value.is_finite() || value <= 0.0 || (percent.is_some() && value > 100.0) {
+        return None;
     }
-    None
+    let (unit, kind, height) = if percent.is_some() {
+        (
+            "pct",
+            if value == 100.0 { Large } else { Fraction },
+            format!(
+                "max(1, ctx.maximumDetentValue * CGFloat({:e}))",
+                value / 100.0
+            ),
+        )
+    } else {
+        (
+            "pt",
+            Points,
+            format!("min(max(1, CGFloat({value:e})), ctx.maximumDetentValue)"),
+        )
+    };
+    let id = id(unit);
+    Some(spec(
+        format!(".custom(identifier: {id}) {{ ctx in {height} }}"),
+        id,
+        kind,
+        value,
+    ))
 }
 
 /// Sort comparable detents into UIKit's ascending height order, giving `medium` a nominal 50%
@@ -122,34 +109,25 @@ fn ordered_route_detents(route: u32, words: &[String]) -> Option<(Vec<String>, O
         .enumerate()
         .filter_map(|(i, w)| swift_detent_spec(w, route, i))
         .collect();
-    if specs.is_empty() {
-        return None;
-    }
-    let first_declared = specs[0].declared;
+    let first_declared = specs.first()?.declared;
     let first_id = specs[0].identifier.clone();
-    let non_large_kind = specs
+    let mut kinds = specs
         .iter()
-        .find(|s| s.kind != DetentKind::Large)
-        .map(|s| s.kind);
-    let comparable = non_large_kind.map_or(true, |kind| {
-        specs
-            .iter()
-            .all(|s| s.kind == DetentKind::Large || s.kind == kind)
+        .map(|s| s.kind)
+        .filter(|&k| k != DetentKind::Large);
+    let first = kinds.next();
+    let comparable = kinds.all(|k| Some(k) == first);
+    specs.sort_by(|a, b| {
+        (a.kind == DetentKind::Large)
+            .cmp(&(b.kind == DetentKind::Large))
+            .then_with(|| {
+                if comparable {
+                    a.value.total_cmp(&b.value)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
     });
-    if comparable {
-        specs.sort_by(|a, b| {
-            (a.kind == DetentKind::Large)
-                .cmp(&(b.kind == DetentKind::Large))
-                .then_with(|| a.value.total_cmp(&b.value))
-                .then_with(|| a.declared.cmp(&b.declared))
-        });
-    } else {
-        specs.sort_by(|a, b| {
-            (a.kind == DetentKind::Large)
-                .cmp(&(b.kind == DetentKind::Large))
-                .then_with(|| a.declared.cmp(&b.declared))
-        });
-    }
     let initial = (specs[0].declared != first_declared).then_some(first_id);
     let exprs = specs.into_iter().map(|s| s.expr).collect();
     Some((exprs, initial))
@@ -182,6 +160,59 @@ pub(super) fn emit_initial_detent_hook(
         let _ = writeln!(out, "{line}");
     }
     out.push_str("  default: return nil\n  }\n}\n");
+}
+
+pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if !hooks.window_host || hooks.sheet_options.is_empty() {
+        return;
+    }
+    out.push_str("@MainActor func routeSheetOptions(_ view: SessionView, _ route: UInt32, _ sheet: UISheetPresentationController) {\n  switch route {\n");
+    for (route, limit, edge) in &hooks.sheet_options {
+        let _ = writeln!(out, "  case {route}:");
+        if *edge {
+            out.push_str("    sheet.prefersEdgeAttachedInCompactHeight = true\n");
+        }
+        if let Some(id) = limit {
+            let _ = writeln!(out, "    sheet.largestUndimmedDetentIdentifier = {id}");
+        }
+    }
+    out.push_str("  default: break\n  }\n}\n");
+    if hooks.sheet_options.iter().any(|(_, id, _)| id.is_some()) {
+        out.push_str(r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {
+  guard let limit = sheet.largestUndimmedDetentIdentifier,
+    let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
+  else { return 0 }
+  let stops = sheet.detents.map(\.identifier)
+  let selected = sheet.selectedDetentIdentifier ?? stops.first
+  let live = stops.firstIndex(of: limit).flatMap { last in
+    selected.flatMap { stops.firstIndex(of: $0) }.map { $0 <= last }
+  } ?? false
+  if root.presenterLive == live { return 0 }
+  return exact_session_set_sheet_interaction(session, root.visit, ExactContentOwnerId(node: root.node, generation: generation), live)
+}
+"#);
+    }
+}
+
+pub(super) fn sheet_options(
+    plan: &exact_plan::Plan,
+    detents: &[(u32, Vec<String>)],
+) -> Vec<(u32, Option<String>, bool)> {
+    plan.route_sheet_options
+        .iter()
+        .map(|o| {
+            let route = o.route.0 + 1;
+            let stop = plan.str(o.undimmed);
+            let id = detents
+                .iter()
+                .find(|(r, _)| *r == route)
+                .and_then(|(_, words)| {
+                    let i = words.iter().position(|w| w == stop)?;
+                    Some(swift_detent_spec(stop, route, i)?.identifier)
+                });
+            (route, id, o.edge_attached)
+        })
+        .collect()
 }
 
 #[cfg(test)]
