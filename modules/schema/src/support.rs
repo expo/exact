@@ -49,6 +49,16 @@ impl HostSupportTable {
 
         let mut sorted: Vec<&ModuleSchema> = schemas.to_vec();
         sorted.sort_by(|a, b| a.package_id.cmp(&b.package_id));
+        for pair in sorted.windows(2) {
+            if pair[0].package_id == pair[1].package_id {
+                return Err(vec![SchemaError {
+                    code: "module.schema.id",
+                    path: "package_id".into(),
+                    message: format!("multiple schemas declare {}", pair[0].package_id),
+                    fix: "supply one schema per package ID".into(),
+                }]);
+            }
+        }
 
         let total_rows: usize = sorted
             .iter()

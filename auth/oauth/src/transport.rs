@@ -1,5 +1,5 @@
 use crate::{config::parse_endpoint, AuthError};
-use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
+use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::{borrow::Cow, fmt, time::Duration};
 use ureq::tls::{RootCerts, TlsConfig};
@@ -25,23 +25,24 @@ impl TokenResponse {
         if body.len() > BODY_LIMIT as usize {
             return Err(AuthError::InvalidTokenResponse);
         }
-        let r: TokenFields =
+        let reply: TokenFields =
             serde_json::from_slice(body).map_err(|_| AuthError::InvalidTokenResponse)?;
-        let b = r.access_token.trim_end_matches('=');
-        let ok = r.token_type.eq_ignore_ascii_case("Bearer")
-            && !b.is_empty()
-            && b.bytes()
+        let bearer = reply.access_token.trim_end_matches('=');
+        let ok = reply.token_type.eq_ignore_ascii_case("Bearer")
+            && !bearer.is_empty()
+            && bearer
+                .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"-._~+/".contains(&c))
-            && !r.refresh_token.as_ref().is_some_and(String::is_empty)
-            && !r.subject.is_empty()
-            && !r.issuer.is_empty()
+            && !reply.refresh_token.as_ref().is_some_and(String::is_empty)
+            && !reply.subject.is_empty()
+            && !reply.issuer.is_empty()
             && !contains_credential(
-                &r.issuer,
-                &r.subject,
-                &r.access_token,
-                r.refresh_token.as_deref(),
+                &reply.issuer,
+                &reply.subject,
+                &reply.access_token,
+                reply.refresh_token.as_deref(),
             );
-        ok.then_some(Self(r, None))
+        ok.then_some(Self(reply, None))
             .ok_or(AuthError::InvalidTokenResponse)
     }
 
@@ -62,12 +63,13 @@ impl TokenResponse {
     /// (an array, a string, text, an object naming `error` twice) is the endpoint's, whatever
     /// it says.
     pub fn refusal(status: u16, body: &[u8]) -> AuthError {
-        let grant = body.len() <= BODY_LIMIT as usize
-            && std::str::from_utf8(body)
-                .is_ok_and(|text| serde_json::from_str::<InvalidGrant>(text).is_ok());
-        match (status, grant) {
-            (400 | 401, true) => AuthError::InvalidGrant,
-            _ => AuthError::TokenHttp(status),
+        if matches!(status, 400 | 401)
+            && body.len() <= BODY_LIMIT as usize
+            && serde_json::from_slice::<InvalidGrant>(body).is_ok()
+        {
+            AuthError::InvalidGrant
+        } else {
+            AuthError::TokenHttp(status)
         }
     }
 }
@@ -104,15 +106,16 @@ impl<'de> Visitor<'de> for InvalidGrant {
         let mut error = None;
         while let Some(key) = fields.next_key::<BorrowStr<'de>>()? {
             if key.0 != "error" {
-                fields.next_value::<IgnoredAny>()?;
-            } else if error
-                .replace(fields.next_value::<BorrowStr<'de>>()?.0 == "invalid_grant")
-                .is_some()
-            {
+                // Skipping a value accepts malformed strings and out-of-range numbers.
+                // Only a fully decoded error object can sign the account out.
+                fields.next_value::<serde_json::Value>()?;
+            } else if error.is_some() {
                 return Err(A::Error::custom("error named twice"));
+            } else {
+                error = Some(fields.next_value::<BorrowStr<'de>>()?.0);
             }
         }
-        (error == Some(true))
+        (error.as_deref() == Some("invalid_grant"))
             .then_some(self)
             .ok_or_else(|| A::Error::custom("not invalid_grant"))
     }

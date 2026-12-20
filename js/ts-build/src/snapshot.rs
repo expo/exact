@@ -278,8 +278,7 @@ impl Stager<'_> {
         if is_reserved_top_level(rel) {
             return None;
         }
-        if let Some((mounted, root)) = self.work.mounts.resolve_into(rel, out) {
-            let _ = mounted;
+        if let Some(root) = self.work.mounts.resolve_into(rel, out) {
             return Some(root);
         }
         out.push(&self.app);
@@ -791,15 +790,12 @@ impl SourceMounts {
     }
 
     pub(super) fn resolve(&self, rel: &Path) -> Option<(PathBuf, &Path)> {
-        if self.0.is_empty() {
-            return None;
-        }
-        let mut parts = rel.components();
-        let root = self.0.get(parts.next()?.as_os_str().to_str()?)?;
-        Some((root.join(parts.as_path()), root))
+        let mut path = PathBuf::new();
+        let root = self.resolve_into(rel, &mut path)?;
+        Some((path, root))
     }
 
-    fn resolve_into(&self, rel: &Path, out: &mut PathBuf) -> Option<((), &Path)> {
+    fn resolve_into(&self, rel: &Path, out: &mut PathBuf) -> Option<&Path> {
         if self.0.is_empty() {
             return None;
         }
@@ -807,7 +803,7 @@ impl SourceMounts {
         let root = self.0.get(parts.next()?.as_os_str().to_str()?)?;
         out.push(root);
         out.push(parts.as_path());
-        Some(((), root))
+        Some(root)
     }
 }
 
@@ -826,40 +822,20 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 }
 
 fn normalize_relative(path: &Path) -> Option<PathBuf> {
-    let mut has_normal = false;
-    let mut simple = true;
-    for component in path.components() {
-        match component {
-            Component::Normal(_) => has_normal = true,
-            Component::CurDir | Component::ParentDir => {
-                simple = false;
-                break;
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    if simple {
-        return has_normal.then(|| path.to_path_buf());
-    }
-    let mut parts = Vec::new();
+    let mut out = PathBuf::with_capacity(path.as_os_str().len());
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::Normal(part) => parts.push(part),
+            Component::Normal(part) => out.push(part),
             Component::ParentDir => {
-                parts.pop()?;
+                if !out.pop() {
+                    return None;
+                }
             }
             Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    if parts.is_empty() {
-        return None;
-    }
-    let mut out = PathBuf::with_capacity(path.as_os_str().len());
-    for part in parts {
-        out.push(part);
-    }
-    Some(out)
+    (!out.as_os_str().is_empty()).then_some(out)
 }
 
 fn strip_query_and_fragment(spec: &str) -> &str {

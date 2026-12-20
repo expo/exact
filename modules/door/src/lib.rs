@@ -857,7 +857,7 @@ impl ModuleDoor {
             coordinators,
             self.session_id,
             request_id,
-            Arc::clone(&pre.op_name),
+            operation_name,
             Arc::clone(&pre.resources),
             op.contention,
             op.retain_lease_across_callbacks,

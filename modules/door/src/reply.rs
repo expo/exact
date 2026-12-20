@@ -13,8 +13,7 @@ use std::sync::Arc;
 pub(super) struct PrecomputedOp {
     pub(super) op_idx: usize,
     pub(super) slice_idx: Option<usize>,
-    pub(super) op_name: Arc<str>,
-    pub(super) resources: Arc<Vec<Arc<ResourceKey>>>,
+    pub(super) resources: Arc<[Arc<ResourceKey>]>,
     pub(super) allowed_reentrant_ops: Arc<BTreeSet<String>>,
 }
 
@@ -35,7 +34,7 @@ impl SchemaIndex {
         let mut ops = HashMap::with_capacity(schema.operations.len());
         for (op_idx, op) in schema.operations.iter().enumerate() {
             let eff = effective_resources(schema, op);
-            let resources = Arc::new(eff.into_iter().map(Arc::new).collect());
+            let resources = eff.into_iter().map(Arc::new).collect();
             let allowed_reentrant_ops = Arc::new(
                 op.callbacks
                     .iter()
@@ -47,7 +46,6 @@ impl SchemaIndex {
                 PrecomputedOp {
                     op_idx,
                     slice_idx: slice_map.get(op.slice.as_str()).copied(),
-                    op_name: Arc::from(op.name.as_str()),
                     resources,
                     allowed_reentrant_ops,
                 },

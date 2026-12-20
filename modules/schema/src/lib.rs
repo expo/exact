@@ -753,7 +753,7 @@ impl ModuleSchema {
             return;
         }
         let mut pnames = BTreeSet::new();
-        let mut default_by_target: [Option<&str>; 7] = [None; 7];
+        let mut default_by_target = [None; Target::ALL.len()];
         for p in &self.providers {
             if !is_slug(&p.name) || !pnames.insert(p.name.as_str()) {
                 errors.push(SchemaError {
@@ -778,10 +778,9 @@ impl ModuleSchema {
                     });
                 }
             }
-            let mut seen_targets = 0u8;
+            let mut seen_targets = [false; Target::ALL.len()];
             for ts in &p.targets {
-                let bit = 1u8 << (ts.target as u8);
-                if seen_targets & bit != 0 {
+                if std::mem::replace(&mut seen_targets[ts.target as usize], true) {
                     errors.push(SchemaError {
                         code: "module.schema.duplicate-target",
                         path: format!("providers.{}.targets.{}", p.name, ts.target.as_str()),
@@ -789,7 +788,6 @@ impl ModuleSchema {
                         fix: "declare each target at most once per provider".into(),
                     });
                 }
-                seen_targets |= bit;
                 let slice_predicates = ts.predicates.iter().filter(|p| p.field == SLICE_PREDICATE);
                 for pred in slice_predicates {
                     let unknown = pred
@@ -838,7 +836,7 @@ impl ModuleSchema {
                 }
             }
             for t in Target::ALL {
-                if seen_targets & (1u8 << (t as u8)) == 0 {
+                if !seen_targets[t as usize] {
                     errors.push(SchemaError {
                         code: "module.schema.unhandled-target",
                         path: format!("providers.{}.targets.{}", p.name, t.as_str()),

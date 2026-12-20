@@ -142,8 +142,14 @@ impl<T: Clone> LosslessStream<T> {
             return Ok(0);
         }
         let n = self.queue.len().min(max_batch.max(1));
-        let contiguous = self.queue.make_contiguous();
-        match deliver(&contiguous[..n]) {
+        // Rotating a full ring on every small drain would move the entire backlog.
+        let (front, _) = self.queue.as_slices();
+        let batch = if front.len() >= n {
+            &front[..n]
+        } else {
+            &self.queue.make_contiguous()[..n]
+        };
+        match deliver(batch) {
             Ok(()) => {
                 self.queue.drain(..n);
                 Ok(n)

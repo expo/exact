@@ -98,13 +98,14 @@ impl Deadline {
     }
 }
 
-fn slot_key<'b>(buf: &'b mut [u8; 32], refresh: bool, s: &str, slot: u8) -> &'b str {
-    let hash = token_hash_hex(s);
-    let p = if refresh { "auth.rslot." } else { "auth.slot." };
-    let mut c = std::io::Cursor::new(&mut buf[..]);
-    let _ = write!(c, "{p}{}.{slot}", std::str::from_utf8(&hash[..16]).unwrap());
-    let n = c.position() as usize;
-    std::str::from_utf8(&buf[..n]).unwrap()
+fn slot_key<'b>(buf: &'b mut [u8; 32], refresh: bool, name: &str, slot: u8) -> &'b str {
+    let hash = token_hash_hex(name);
+    let binding = std::str::from_utf8(&hash[..16]).expect("hex");
+    let prefix = if refresh { "auth.rslot." } else { "auth.slot." };
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    write!(cursor, "{prefix}{binding}.{slot}").expect("slot key fits in 32 bytes");
+    let len = cursor.position() as usize;
+    std::str::from_utf8(&buf[..len]).expect("ASCII")
 }
 
 #[cfg(test)]
@@ -117,9 +118,9 @@ fn slot_keys(s: &str, slot: u8) -> [String; 2] {
 }
 
 fn clear_slot(b: &impl CredentialLease, s: &str, slot: u8) -> Result<(), AuthError> {
-    let (mut a, mut r) = ([0u8; 32], [0u8; 32]);
-    let access = write_confirmed(b, slot_key(&mut a, false, s, slot), None);
-    match write_confirmed(b, slot_key(&mut r, true, s, slot), None) {
+    let mut buf = [0u8; 32];
+    let access = write_confirmed(b, slot_key(&mut buf, false, s, slot), None);
+    match write_confirmed(b, slot_key(&mut buf, true, s, slot), None) {
         Err(AuthError::Locked) => Err(AuthError::Locked),
         refresh => access.and(refresh),
     }

@@ -1040,21 +1040,10 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
         return Cow::Borrowed(src);
     }
     let traps = &report.admitted_traps;
-    let is_sorted = traps
-        .windows(2)
-        .all(|pair| pair[0].byte_start <= pair[1].byte_start);
-    let mut order: Vec<usize> = if is_sorted {
-        Vec::new()
-    } else {
-        let mut idx: Vec<usize> = (0..traps.len()).collect();
-        idx.sort_by_key(|&i| traps[i].byte_start);
-        idx
-    };
     let mut rewritten = String::with_capacity(src.len() + traps.len() * 64);
     let mut cursor = 0usize;
-    let count = traps.len();
-    for pos in 0..count {
-        let trap = &traps[if is_sorted { pos } else { order[pos] }];
+    // Inspection consumes each trap's tokens before it records the next site.
+    for trap in traps {
         rewritten.push_str(&src[cursor..trap.byte_start]);
         if trap.shorthand_key {
             rewritten.push_str(&src[trap.byte_start..trap.byte_end]);
@@ -1071,26 +1060,24 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
         rewritten.push_str("\");})()");
         cursor = trap.byte_end;
     }
-    let _ = &mut order;
     rewritten.push_str(&src[cursor..]);
     Cow::Owned(rewritten)
 }
 
-/// Conservative O(N) check for whether `tokens` could contain any TypeScript
-/// `TSTypeAnnotation`. Returns `false` only when no TS type-declaration keywords
-/// appear and every `:` is provably a plain JS object-literal property colon.
+/// Skip the TypeScript parse only for colons that look like object properties.
+/// A preceding `<` can turn an object into a type argument or assertion.
 fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
-    const PLAIN_OBJ: u8 = 1;
-    const PAREN: u8 = 2;
-    const BRACKET: u8 = 3;
-    const BLOCK: u8 = 4;
+    #[derive(Clone, Copy, Default)]
+    struct Context {
+        object: bool,
+        saw_lt: bool,
+    }
 
     if !tokens.iter().any(|t| t.kind == TokKind::Other(':')) {
         return false;
     }
-    let mut stack: [(u8, bool); 64] = [(0, false); 64];
+    let mut stack = [Context::default(); 65];
     let mut depth = 0usize;
-    let mut root_lt = false;
     for (i, tok) in tokens.iter().enumerate() {
         match &tok.kind {
             TokKind::Ident(id)
@@ -1109,56 +1096,27 @@ fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
             {
                 return true;
             }
-            TokKind::Other('<') => {
-                if depth == 0 {
-                    root_lt = true;
-                } else {
-                    stack[depth - 1].1 = true;
-                }
-            }
-            TokKind::Other(';') => {
-                if depth == 0 {
-                    root_lt = false;
-                } else {
-                    stack[depth - 1].1 = false;
-                }
-            }
+            TokKind::Other('<') => stack[depth].saw_lt = true,
+            TokKind::Other(';') => stack[depth].saw_lt = false,
             TokKind::LParen | TokKind::LBracket | TokKind::LBrace => {
-                if depth == stack.len() {
+                if depth + 1 == stack.len() {
                     return true;
                 }
-                let saw_lt = if depth == 0 {
-                    root_lt
-                } else {
-                    stack[depth - 1].1
-                };
-                let (kind, child_lt) = match tok.kind {
-                    TokKind::LParen => (PAREN, saw_lt),
-                    TokKind::LBracket => (BRACKET, saw_lt),
-                    TokKind::LBrace => {
-                        let plain_obj = !saw_lt
-                            && i > 0
-                            && match &tokens[i - 1].kind {
-                                TokKind::LParen | TokKind::LBracket | TokKind::Other('=' | ':') => {
-                                    true
-                                }
-                                TokKind::Other(',') => depth > 0,
-                                TokKind::Ident(id) => matches!(
-                                    id.as_ref(),
-                                    "return" | "throw" | "yield" | "await" | "default"
-                                ),
-                                _ => false,
-                            };
-                        if plain_obj {
-                            (PLAIN_OBJ, false)
-                        } else {
-                            (BLOCK, false)
-                        }
-                    }
-                    _ => unreachable!(),
-                };
-                stack[depth] = (kind, child_lt);
+                let saw_lt = stack[depth].saw_lt;
+                let object = tok.kind == TokKind::LBrace
+                    && !saw_lt
+                    && i > 0
+                    && match &tokens[i - 1].kind {
+                        TokKind::LParen | TokKind::LBracket | TokKind::Other('=' | ':') => true,
+                        TokKind::Other(',') => depth > 0,
+                        TokKind::Ident(id) => matches!(
+                            id.as_ref(),
+                            "return" | "throw" | "yield" | "await" | "default"
+                        ),
+                        _ => false,
+                    };
                 depth += 1;
+                stack[depth] = Context { object, saw_lt };
             }
             TokKind::RParen | TokKind::ControlRParen | TokKind::RBracket | TokKind::RBrace => {
                 if depth == 0 {
@@ -1167,8 +1125,7 @@ fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
                 depth -= 1;
             }
             TokKind::Other(':') => {
-                let in_plain_obj = depth > 0 && stack[depth - 1].0 == PLAIN_OBJ;
-                let prop_key = in_plain_obj
+                let prop_key = stack[depth].object
                     && i >= 2
                     && matches!(
                         tokens[i - 1].kind,

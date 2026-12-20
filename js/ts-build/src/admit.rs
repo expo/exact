@@ -80,15 +80,6 @@ impl<'de> Deserialize<'de> for StrIgnored {
             fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
                 Ok(StrIgnored)
             }
-            fn visit_borrowed_str<E: serde::de::Error>(
-                self,
-                _: &'de str,
-            ) -> Result<Self::Value, E> {
-                Ok(StrIgnored)
-            }
-            fn visit_string<E: serde::de::Error>(self, _: String) -> Result<Self::Value, E> {
-                Ok(StrIgnored)
-            }
         }
         deserializer.deserialize_str(StrVisitor)
     }
@@ -115,10 +106,14 @@ fn deserialize_string_seq_len<'de, D: Deserializer<'de>>(
 }
 
 #[derive(Deserialize)]
+#[serde(transparent)]
+struct SourcePath<'a>(#[serde(borrow)] Cow<'a, str>);
+
+#[derive(Deserialize)]
 struct SourceMap<'a> {
     version: u8,
     #[serde(borrow)]
-    sources: Vec<Cow<'a, str>>,
+    sources: Vec<SourcePath<'a>>,
     #[serde(
         default,
         rename = "names",
@@ -131,7 +126,7 @@ struct SourceMap<'a> {
 
 struct DecodedOrigins<'a> {
     origins: Vec<ModuleOrigin>,
-    sources: Vec<Cow<'a, str>>,
+    sources: Vec<SourcePath<'a>>,
     /// Per-line `(source_idx, line, col)` populated lazily into `Location` only on error.
     locs: Vec<Option<(u32, u32, u32)>>,
 }
@@ -141,7 +136,7 @@ impl DecodedOrigins<'_> {
         let (src_idx, line, col) = (*self.locs.get(line_idx)?)?;
         let file = self.sources.get(src_idx as usize)?;
         Some(crate::Location {
-            file: std::path::PathBuf::from(file.as_ref()),
+            file: std::path::PathBuf::from(file.0.as_ref()),
             line,
             col,
         })
@@ -169,7 +164,7 @@ fn decode_line_origins_compact<'a>(
     }
     let mut origins = Vec::with_capacity(map.sources.len());
     for path in &map.sources {
-        origins.push(*input_map.get(path.as_ref()).ok_or_else(malformed_map)?);
+        origins.push(*input_map.get(path.0.as_ref()).ok_or_else(malformed_map)?);
     }
     let mut hints = vec![None; lines.len()];
     let mut locs: Vec<Option<(u32, u32, u32)>> = vec![None; lines.len()];
@@ -193,7 +188,7 @@ fn decode_line_origins_compact<'a>(
             if *hint != Some(AppAuthored) {
                 *hint = Some(origin);
             }
-            if fields >= 4 && locs[line].is_none() && (offsets[1] as usize) < map.sources.len() {
+            if fields >= 4 && locs[line].is_none() {
                 locs[line] = Some((
                     offsets[1] as u32,
                     (offsets[2] as u32) + 1,
@@ -404,6 +399,10 @@ impl BundleSource {
         if export.as_ref().map(|clause| &clause.range) != range.as_ref() {
             return Err(export_range_error());
         }
+        Self::from_parsed(text, export)
+    }
+
+    fn from_parsed(text: String, export: Option<ExportClause>) -> Result<Self, BuildError> {
         if let Some(clause) = &export {
             let slice = &text[clause.range.clone()];
             let parsed = read_export(slice)?;
@@ -470,11 +469,7 @@ fn read_export(bundle: &str) -> Result<Option<ExportClause>, BuildError> {
 
 fn format_exports(mut bundle: String) -> Result<BundleSource, BuildError> {
     let Some(export) = read_export(&bundle)? else {
-        return Ok(BundleSource {
-            text: bundle,
-            export: None,
-            native_error: None,
-        });
+        return BundleSource::from_parsed(bundle, None);
     };
     let original = &bundle[export.range.clone()];
     let mut clause = String::with_capacity(original.len());
@@ -485,18 +480,7 @@ fn format_exports(mut bundle: String) -> Result<BundleSource, BuildError> {
         clause.push_str(word);
     }
     if clause == original {
-        let slice = &bundle[export.range.clone()];
-        let parsed = read_export(slice)?;
-        if !parsed.is_some_and(|parsed| {
-            parsed.range == (0..slice.len()) && parsed.bindings == export.bindings
-        }) {
-            return Err(export_range_error());
-        }
-        return Ok(BundleSource {
-            text: bundle,
-            export: Some(export),
-            native_error: None,
-        });
+        return BundleSource::from_parsed(bundle, Some(export));
     }
     let start = export.range.start;
     bundle.replace_range(export.range, &clause);

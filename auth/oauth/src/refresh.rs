@@ -417,7 +417,7 @@ fn flight_name<'b>(login: &Login, buf: &'b mut [u8; 64]) -> &'b str {
     let hash = token_hash_hex(&login.access_secret);
     let binding = std::str::from_utf8(&hash[..16]).expect("hex");
     let mut cur = std::io::Cursor::new(&mut buf[..]);
-    let _ = write!(cur, "auth.flight.{binding}.r{}", login.rev);
+    write!(cur, "auth.flight.{binding}.r{}", login.rev).expect("flight name fits in 64 bytes");
     let n = cur.position() as usize;
     std::str::from_utf8(&buf[..n]).expect("ASCII")
 }
