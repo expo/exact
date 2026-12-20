@@ -36,12 +36,26 @@ The `auth` block requires all the keys shown above and refuses unknown keys.
 | Key | Value |
 | --- | --- |
 | `kind` | `"oauth2-pkce"`, the only kind. |
-| `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. The token endpoint must name the same issuer (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
+| `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. A provider-supplied issuer must match it exactly (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
 | `authorizationEndpoint`, `tokenEndpoint` | HTTPS URLs with no user name, password or fragment, and no reserved OAuth parameters in their query (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` on the authorization URL; `grant_type`, `code`, `client_id`, `redirect_uri`, `code_verifier`, `refresh_token` on the token URL). HTTP is accepted for `localhost` and `127.0.0.1` (manifest checks also accept `[::1]`, which native OAuth rejects). |
 | `clientId` | The app's client ID at the provider. |
 | `scopes` | A non-empty list of non-empty strings without whitespace or control characters. |
 | `callback` | The redirect URI registered with the provider: a private scheme in reverse-DNS form, such as `com.example.books:/oauth` or `com.example.books://oauth`. Its query cannot name `code`, `state`, `iss`, `error`, `error_description` or `error_uri`. |
 | `secret` | The name that requests use for the access token, such as `auth.access_token`: 1 to 64 lowercase letters, digits, `.`, `_` or `-`, without a leading `.`. |
+
+On iOS and macOS, add these optional fields inside `auth` when your provider uses them.
+
+```json
+{
+  "resource": "https://api.example.com/books",
+  "authorizationParameters": { "prompt": "select_account", "ui_locales": "en fr" },
+  "userInfoEndpoint": "https://id.example.com/userinfo"
+}
+```
+
+- `resource` gives the API's absolute HTTPS URL for [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). The host sends it on authorization, code exchange and refresh. Use one resource per login.
+- `authorizationParameters` adds public string values to the authorization request only. Give the original values and let the host encode them. Avoid secrets, repeated names and fields the host controls, including state, scope, redirect and PKCE parameters.
+- `userInfoEndpoint` selects the provider's [UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo). Choose a provider that accepts this API's access token there. See [What the token endpoint returns](#what-the-token-endpoint-returns).
 
 An optional `web` entry adds sign-in on the web (see [Sign in on the web](#sign-in-on-the-web)). Using the account without an `auth` block is refused with `app-auth-required`.
 
@@ -141,12 +155,14 @@ The token endpoint answers with JSON of at most 32 KiB, with these fields:
 | --- | --- |
 | `access_token` | The bearer token. |
 | `token_type` | `"Bearer"`. |
-| `subject` | The account's identifier, which `exactAccount()` reports. |
-| `issuer` | The same issuer as `auth.issuer` in `app.json`. |
+| `subject` or `sub` | The account's identifier. Optional with `userInfoEndpoint`. |
+| `issuer` or `iss` | The same issuer as `auth.issuer`. Optional with `userInfoEndpoint`. |
 | `refresh_token` | Optional. Without one, an expired token means signing in again. |
 | `expires_in` | Optional. The token's lifetime in whole seconds, zero or greater. |
 
-`subject` and `issuer` are not part of a standard OAuth token response, so point `tokenEndpoint` at a server that adds them. An answer without them fails with `invalid_token_response`.
+With `userInfoEndpoint`, a standard bearer response is enough. After both sign-in and refresh the host sends a GET to the configured endpoint with the new bearer token. It requires HTTP 200 and a JSON object of at most 32 KiB containing a nonempty string `sub`. The host refuses redirects. The subject must agree with any subject in the token response and stay the same on refresh.
+
+The host pairs that subject with `auth.issuer`. Any [authorization response issuer](https://www.rfc-editor.org/rfc/rfc9207) in the callback, token response issuer or UserInfo `iss` must match. The host ignores `id_token`. Without UserInfo, include both identity fields in the token response.
 
 ## Keep records per account
 
@@ -209,7 +225,7 @@ This host also excludes gestures, drag handles, reorder lists, images, vector dr
 
 ## Try sign-in on macOS
 
-Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Check that your token endpoint returns `subject` and `issuer` on both sign-in and refresh.
+Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Configure [UserInfo or identity fields](#what-the-token-endpoint-returns) for both sign-in and refresh.
 
 Run `exact check macos` in the app directory. Use one window, plain fields with one `input` handler and a virtualized list. The checker refuses a second window and features the account archive cannot serve, including images, gestures, dialogs and bundled bytecode. Leave out `app.ts`, native stores and `delivery.json`.
 

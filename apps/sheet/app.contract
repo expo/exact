@@ -3,6 +3,7 @@ type Cell = {
   source: string,
   value: string,
   issue: bool,
+  numeric: bool,
   sourceBytes: number,
   valueBytes: number,
 }
@@ -30,9 +31,9 @@ fn readCell(rows: SheetRow[], r: number, c: number) -> Cell:
   match rows.at(r) {
     case some(row) => match row.cells.at(c) {
       case some(cell) => cell,
-      case none => Cell(address="", source="", value="", issue=false, sourceBytes=0, valueBytes=0)
+      case none => Cell(address="", source="", value="", issue=false, numeric=false, sourceBytes=0, valueBytes=0)
     },
-    case none => Cell(address="", source="", value="", issue=false, sourceBytes=0, valueBytes=0)
+    case none => Cell(address="", source="", value="", issue=false, numeric=false, sourceBytes=0, valueBytes=0)
   }
 
 fn step(index: number, size: number, key: string, back: string, forward: string) -> number:
@@ -174,7 +175,7 @@ component SheetApp:
                     for cell, i in line.cells key=cell.address:
                       button press=choose(line.index, i) tabindex=-1 appearance="none" aria-label=`${cell.address} ${cell.value}` flex=1 min-width=0 height=34 padding=0 testId=cell.address:
                         column width="100%" height=34 box-sizing="border-box" justify-content="center" padding-left=9 padding-right=9 background-color=(active.address == cell.address ? "light-dark(#abcafa, #315f9a)" : line.index >= top && line.index <= bottom && i >= left && i <= right ? "light-dark(#dceafe, #254779)" : "light-dark(#ffffff, #1c2837)"):
-                          text (showFormulas ? cell.source : cell.value) font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color=(cell.issue ? "light-dark(#a33025, #ffafa9)" : "light-dark(#152f4d, #e3edff)") testId=`value-${cell.address}`
+                          text (showFormulas ? cell.source : cell.value) text-align=(cell.numeric && (!showFormulas || cell.source == cell.value) ? "right" : "left") font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color=(cell.issue ? "light-dark(#a33025, #ffafa9)" : "light-dark(#152f4d, #e3edff)") testId=`value-${cell.address}`
             if pending(sheet):
               text "Recalculating…" height=22 font-size=14 color="light-dark(#445a78, #b7cbe5)"
             else:
