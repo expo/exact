@@ -107,6 +107,27 @@ impl SumTree {
         Ok(tree)
     }
 
+    fn resize(&mut self, capacity: usize, journal: Option<&mut Journal>) -> Result<(), IndexError> {
+        // Keep the old tree for exact rollback. Recentring can change sum rounding.
+        let mut next = Self::empty(capacity, self.epoch_base)?;
+        next.len = self.len;
+        next.zeros = self.zeros;
+        next.head = (next.base - self.len) / 2;
+        let from = self.base + self.head;
+        let to = next.base + next.head;
+        next.sums[to..to + self.len].copy_from_slice(&self.sums[from..from + self.len]);
+        next.measured[to..to + self.len].copy_from_slice(&self.measured[from..from + self.len]);
+        next.rebuild();
+        if !next.total().is_finite() {
+            return Err(IndexError::ExtentOverflow);
+        }
+        let old = core::mem::replace(self, next);
+        if let Some(journal) = journal {
+            journal.undo.push(Undo::Tree(Box::new(old)));
+        }
+        Ok(())
+    }
+
     fn push(
         &mut self,
         row: RowHeight,
@@ -114,20 +135,7 @@ impl SumTree {
         journal: Option<&mut Journal>,
     ) -> Result<(), IndexError> {
         if (front && self.head == 0) || (!front && self.head + self.len == self.base) {
-            // Keep the old tree for exact rollback. Recentring can change sum rounding.
-            let mut next = Self::empty(self.len + 2, self.epoch_base)?;
-            next.len = self.len;
-            next.zeros = self.zeros;
-            next.head = (next.base - self.len) / 2;
-            let from = self.base + self.head;
-            let to = next.base + next.head;
-            next.sums[to..to + self.len].copy_from_slice(&self.sums[from..from + self.len]);
-            next.measured[to..to + self.len].copy_from_slice(&self.measured[from..from + self.len]);
-            next.rebuild();
-            let old = core::mem::replace(self, next);
-            if let Some(journal) = journal {
-                journal.undo.push(Undo::Tree(Box::new(old)));
-            }
+            self.resize(self.len + 2, journal)?;
         }
         let raw = if front {
             self.head - 1
@@ -158,10 +166,6 @@ impl SumTree {
         }
         self.set_epoch_raw(raw, u32::MAX);
         self.zeros -= usize::from(was_zero);
-    }
-
-    fn shrinkable(&self) -> bool {
-        (self.base > 64 && self.len * 4 < self.base) || (self.len == 0 && self.base > 16)
     }
 
     fn rebuild(&mut self) {

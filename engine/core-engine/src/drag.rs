@@ -7,6 +7,7 @@ use exact_engine_api::Engine;
 use exact_plan::EventKind;
 use exact_scene::Target;
 use exact_schema::PropId;
+use std::sync::OnceLock;
 
 // The desktop session number is window-local. Its first value can
 // repeat in another window or after reloading the project.
@@ -21,7 +22,11 @@ impl PartialEq for Owner {
 impl Eq for Owner {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Site(u32, u32, SlotId);
+struct Site {
+    node: u32,
+    generation: u32,
+    slot: SlotId,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct Mount {
@@ -99,12 +104,18 @@ impl DropReceiver {
     }
 
     pub fn accepts(&self, source: &DragSource) -> bool {
+        self.accepts_cached(source, &OnceLock::new())
+    }
+
+    fn accepts_cached(&self, source: &DragSource, encoded: &OnceLock<String>) -> bool {
         let (kind, data) = source.item();
         self.enabled
             && !kind.is_empty()
             && self.mount.session == source.mount.session
             && self.policy.as_ref().is_some_and(|(accepted, rejected)| {
-                transfer::accepts(accepted, rejected, kind, data)
+                transfer::accepts(accepted, rejected, kind, || {
+                    encoded.get_or_init(|| exact_route::encode_uri_component(data))
+                })
             })
     }
 }
@@ -125,6 +136,8 @@ impl SpringLink {
 /// A drag can deliver at most once. Ending it consumes the worker's handle.
 pub struct LocalDrag {
     source: DragSource,
+    // The frozen item has one rejection id even as the destination changes.
+    encoded: OnceLock<String>,
     released: bool,
     destination: Option<u64>,
     previews: Vec<(Site, [f64; 4])>,
@@ -132,56 +145,53 @@ pub struct LocalDrag {
 }
 
 impl CoreEngine {
-    fn matches_site(&self, session: &Owner, s: Site) -> bool {
-        if self.drag_owner.as_ref() != Some(session) {
-            return false;
-        }
+    fn live_site(&self, node: u32) -> Option<Site> {
         let scene = self.view.scene.snapshot();
-        scene.item(s.0).is_some_and(|item| {
-            item.node.generation == s.1
-                && self.live_native_slot(Target::new(scene.header.revision, s.0, s.1), true)
-                    == Some(s.2)
+        let generation = scene.item(node)?.node.generation;
+        let target = Target::new(scene.header.revision, node, generation);
+        let slot = self.live_native_slot(target, true)?;
+        Some(Site {
+            node,
+            generation,
+            slot,
         })
     }
 
-    fn live_accepts(&self, receiver: &DropReceiver, source: &DragSource) -> bool {
-        use exact_core::scene_delta::columns::Value;
-        let ((kind, data), m) = (source.item(), &receiver.mount);
-        if kind.is_empty()
+    fn matches_site(&self, session: &Owner, site: Site) -> bool {
+        self.drag_owner.as_ref() == Some(session) && self.live_site(site.node) == Some(site)
+    }
+
+    fn live_accepts(&self, receiver: &DropReceiver, drag: &LocalDrag) -> bool {
+        let m = &receiver.mount;
+        if !receiver.accepts_cached(&drag.source, &drag.encoded)
             || !self.still_shown(&m.session, m.site)
             || !self.matches_site(&m.session, m.site)
         {
             return false;
         }
+        let (kind, data) = drag.source.item();
         let reader = self.session.as_ref().unwrap().reader();
-        let Some(cols) = reader.get(m.site.2).and_then(|r| r.properties.carried()) else {
-            return false;
-        };
-        let Some(Value::Str(acc)) = cols.get(PropId::DropAccept as u16) else {
-            return false;
-        };
-        acc.with_str(|a| match cols.get(PropId::DropReject as u16) {
-            Some(Value::Str(rej)) => rej.with_str(|r| transfer::accepts(a, r, kind, data)),
-            None => transfer::accepts(a, "", kind, data),
-            _ => false,
+        reader.get(m.site.slot).is_some_and(|row| {
+            transfer::with_drop_policy(&row.properties, |accepted, rejected| {
+                transfer::accepts(accepted, rejected, kind, || {
+                    drag.encoded
+                        .get_or_init(|| exact_route::encode_uri_component(data))
+                })
+            }) == Some(true)
         })
     }
 
     fn drag_mount(&self, node: u32) -> Option<Mount> {
-        let scene = self.view.scene.snapshot();
-        let generation = scene.item(node)?.node.generation;
-        let slot =
-            self.live_native_slot(Target::new(scene.header.revision, node, generation), true)?;
         Some(Mount {
+            site: self.live_site(node)?,
             session: self.drag_owner.clone()?,
-            site: Site(node, generation, slot),
         })
     }
 
     pub fn spring_link(&self, node: u32) -> Option<SpringLink> {
         let mount = self.drag_mount(node)?;
         let session = self.session.as_ref()?;
-        let slot = mount.site.2;
+        let slot = mount.site.slot;
         let reader = session.reader();
         let props = &reader.get(slot)?.properties;
         if props.flag(PropId::Springload as u16) != Some(true)
@@ -235,7 +245,7 @@ impl CoreEngine {
         let Ok(expected) = exact_core_route::canonical_url(&self.plan, Some(&link.path)) else {
             return Ok(None);
         };
-        let valid = |this: &Self| this.spring_link(link.mount.site.0).as_ref() == Some(link);
+        let valid = |this: &Self| this.spring_link(link.mount.site.node).as_ref() == Some(link);
         if !valid(self) {
             return Ok(None);
         }
@@ -274,13 +284,13 @@ impl CoreEngine {
     pub fn lift_style(&self, node: u32) -> Option<LiftStyle> {
         let mount = self.drag_mount(node)?;
         let reader = self.session.as_ref()?.reader();
-        transfer::lift(&reader.get(mount.site.2)?.properties)
+        transfer::lift(&reader.get(mount.site.slot)?.properties)
     }
 
     pub fn drag_source(&self, node: u32) -> Option<DragSource> {
         let mount = self.drag_mount(node)?;
         let reader = self.session.as_ref()?.reader();
-        let offer = transfer::offer(&reader.get(mount.site.2)?.properties).ok()??;
+        let offer = transfer::offer(&reader.get(mount.site.slot)?.properties).ok()??;
         if (offer.files && (offer.pictures || offer.data_end != 0))
             || offer.payload[..offer.html_end as usize].contains('\0')
         {
@@ -313,22 +323,27 @@ impl CoreEngine {
         Some(DropReceiver {
             mount: Mount {
                 session: self.drag_owner.clone()?,
-                site: Site(node, generation, slot),
+                site: Site {
+                    node,
+                    generation,
+                    slot,
+                },
             },
             policy,
             observes,
-            enabled: self.drag_mount(node).is_some(),
+            enabled: self.live_site(node).is_some(),
         })
     }
 
     pub fn begin_drag(&mut self, source: &DragSource) -> Result<Option<LocalDrag>, String> {
-        let node = source.mount.site.0;
+        let node = source.mount.site.node;
         if self.drag_source(node).as_ref() != Some(source) {
             return Ok(None);
         }
         self.companion_event(node, EventKind::Dragstart, None)?;
         Ok(Some(LocalDrag {
             source: source.clone(),
+            encoded: OnceLock::new(),
             released: false,
             destination: None,
             previews: Vec::new(),
@@ -358,29 +373,24 @@ impl CoreEngine {
         drag.released = true;
         let m = &receiver.mount;
         if !active
-            || !receiver.accepts(&drag.source)
+            || !receiver.accepts_cached(&drag.source, &drag.encoded)
             || !self.matches_site(&m.session, m.site)
-            || self
-                .session
-                .as_ref()
-                .unwrap()
-                .handler(m.site.2, EventKind::Drop)
-                .is_none()
         {
             return Ok(false);
         }
+        let session = self.session.as_ref().unwrap();
+        if session.handler(m.site.slot, EventKind::Drop).is_none() {
+            return Ok(false);
+        }
         let (kind, data) = drag.source.item();
-        let payload = self
-            .session
-            .as_ref()
-            .unwrap()
+        let payload = session
             .reader()
-            .get(m.site.2)
+            .get(m.site.slot)
             .and_then(|row| transfer::payload(&row.properties, kind, data, point, EventKind::Drop));
         let Some(payload) = payload.filter(|_| claim()) else {
             return Ok(false);
         };
-        self.companion_event(m.site.0, EventKind::Drop, Some(payload))?;
+        self.companion_event(m.site.node, EventKind::Drop, Some(payload))?;
         drag.previews.retain(|&(s, _)| s != m.site);
         Ok(true)
     }
@@ -390,8 +400,8 @@ impl CoreEngine {
             && self
                 .session
                 .as_ref()
-                .and_then(|sess| sess.shown_target(&self.view.numbers, s.0, s.1))
-                == Some(s.2)
+                .and_then(|sess| sess.shown_target(&self.view.numbers, s.node, s.generation))
+                == Some(s.slot)
     }
 
     fn notify_drag(
@@ -408,16 +418,16 @@ impl CoreEngine {
             self.matches_site(owner, s)
         };
         let session = match present.then(|| self.session.as_ref()).flatten() {
-            Some(session) if session.handler(s.2, event).is_some() => session,
+            Some(session) if session.handler(s.slot, event).is_some() => session,
             _ => return Ok(()),
         };
         let (kind, data) = source.item();
         let value = session
             .reader()
-            .get(s.2)
+            .get(s.slot)
             .and_then(|row| transfer::payload(&row.properties, kind, data, point, event));
         if let Some(value) = value {
-            self.companion_event(s.0, event, Some(value))?;
+            self.companion_event(s.node, event, Some(value))?;
         }
         Ok(())
     }
@@ -434,7 +444,7 @@ impl CoreEngine {
             && path
                 .iter()
                 .find(|(r, _)| r.declared())
-                .is_some_and(|(r, _)| r.accepts(source) && self.live_accepts(r, source));
+                .is_some_and(|(r, _)| self.live_accepts(r, drag));
         let mut next = core::mem::take(&mut drag.scratch);
         next.clear();
         if eligible {
@@ -444,7 +454,7 @@ impl CoreEngine {
                     && m.session == source.mount.session
                     && point.iter().all(|n| n.is_finite())
                     && self.matches_site(&m.session, m.site)
-                    && (!site.declared() || site.accepts(source))
+                    && (!site.declared() || site.accepts_cached(source, &drag.encoded))
                 {
                     next.push((m.site, *point));
                 }
@@ -472,7 +482,7 @@ impl CoreEngine {
         self.preview_drag(&mut drag, &[])?;
         let s = &drag.source.mount;
         if self.still_shown(&s.session, s.site) {
-            self.companion_event(s.site.0, EventKind::Dragend, None)?;
+            self.companion_event(s.site.node, EventKind::Dragend, None)?;
         }
         Ok(())
     }

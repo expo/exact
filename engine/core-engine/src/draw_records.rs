@@ -580,3 +580,7 @@ fn empty_list() -> DrawList {
         wants_frame: false,
     }
 }
+
+#[cfg(test)]
+#[path = "draw_records_tests.rs"]
+mod tests;

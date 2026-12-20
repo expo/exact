@@ -141,12 +141,10 @@ impl MeasuredReads {
             return;
         }
         // A report visits the window in order. Neighbors often read the same cells.
-        let shared = self
-            .rows
-            .get(row.saturating_sub(1) as u64)
-            .filter(|old| ***old == *reads)
-            .cloned()
-            .unwrap_or_else(|| Rc::new(reads.clone()));
+        let shared = match self.rows.get(row.saturating_sub(1) as u64) {
+            Some(old) if **old == *reads => old.clone(),
+            _ => Rc::new(reads.clone()),
+        };
         self.rows.put(row as u64, shared);
         for &cell in reads {
             let count = self.cells.get(cell as u64).copied().unwrap_or(0);
@@ -631,6 +629,7 @@ impl List {
         let subject_changed = change == EnclosingChange::Membership
             || !self.subject.is_disjoint(changed)
             || !writes.is_empty() && next.enclosing_reads(self.subject.iter().copied(), writes);
+        // Mounted indices name the previous rows until the slot exchange.
         if subject_changed || body_changed {
             next.retain_rows = false;
         }
@@ -844,7 +843,7 @@ impl List {
                     };
                     *popped += removed;
                     let rem = buf.len() - *popped;
-                    if buf.capacity() > 0 && compact_after_trim(buf.capacity(), rem) {
+                    if compact_after_trim(buf.capacity(), rem) {
                         *buf = Rc::new(buf[..rem].to_vec());
                         *popped = 0;
                     }
@@ -946,26 +945,22 @@ impl List {
         };
         // A new page precedes the first row or follows a header that stays first.
         let start_paged = survived > 0
-            && old_len > 0
             && position(0).is_some_and(|first| match first {
                 0 if old_len == 1 => items.len() > 1,
                 0 => position(1).is_some_and(|s| s > 1 && new_between(1..s)),
                 _ => new_between(0..first),
             });
-        let old_last = (survived > 0)
-            .then(|| old_len.checked_sub(1).and_then(position))
-            .flatten();
+        let old_last = old_len.checked_sub(1).and_then(position);
         self.start_armed |= items.is_empty() || start_paged;
         self.edge_armed |= items.is_empty()
             || old_last.is_some_and(|i| i + 1 < items.len() || items.len() > old_len);
-        let prefix_same = survived >= old_len
-            && items.len() >= old_len
-            && (0..old_len).all(|i| self.row(i).identity == items[i].identity);
+        let prefix_same =
+            survived == old_len && (0..old_len).all(|i| self.row(i).identity == items[i].identity);
         if body_changed || (!prefix_same && !self.measured_reads.rows.is_empty()) {
             self.invalidate(&mut index).map_err(corrupt)?;
         } else if survived == 0 {
-            let _ = self.zeroes.borrow_mut().take();
-        } else if !items.is_empty() {
+            self.zeroes.borrow_mut().take();
+        } else {
             for i in 0..old_len {
                 let old = self.row(i);
                 let new_idx = if prefix_same {
@@ -992,16 +987,10 @@ impl List {
             if moved {
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
-                let resolve = |old| {
-                    (survived > 0)
-                        .then(|| index.position(&self.row(old).identity))
-                        .flatten()
-                };
-                self.apply_anchor(
-                    index
-                        .restore_anchor(&anchor, port, resolve)
-                        .map_err(corrupt)?,
-                );
+                let restored = index
+                    .restore_anchor(&anchor, port, |old| index.position(&self.row(old).identity))
+                    .map_err(corrupt)?;
+                self.apply_anchor(restored);
             }
         }
         let keys = items.len() as u64;

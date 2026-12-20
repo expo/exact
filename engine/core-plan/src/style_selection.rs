@@ -7,17 +7,7 @@ use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesRow, Plan};
 /// The core operand for a schema style row, from the same table admission and mount read.
 pub fn style_operand(id: StyleId) -> Option<exact_core::style_ir::StylePropId> {
     support::binding(BindingKind::Style, id as u16)
-        .or_else(|| {
-            let name = id.name();
-            let mut buf = [0u8; 64];
-            if 6 + name.len() <= buf.len() {
-                buf[..6].copy_from_slice(b"style.");
-                buf[6..6 + name.len()].copy_from_slice(name.as_bytes());
-                crate::terminal_style(core::str::from_utf8(&buf[..6 + name.len()]).ok()?)
-            } else {
-                crate::terminal_style(&format!("style.{name}"))
-            }
-        })?
+        .or_else(|| crate::terminal::style_name(id.name()))?
         .style()
 }
 

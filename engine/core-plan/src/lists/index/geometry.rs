@@ -4,8 +4,7 @@ use alloc::rc::Rc;
 use alloc::{boxed::Box, vec, vec::Vec};
 use core::ops::Range;
 #[cfg(not(exact_core_no_std))]
-type HashMap<K, V> =
-    std::collections::HashMap<K, V, core::hash::BuildHasherDefault<exact_schema::IdHasher>>;
+use std::collections::HashMap;
 
 #[cfg(test)]
 pub(crate) mod work {
@@ -179,16 +178,6 @@ impl SizeIndex {
         })
     }
 
-    #[cfg(test)]
-    pub fn replace_keys(
-        &mut self,
-        keys: Vec<Rc<str>>,
-        anchor: Option<&mut Anchor>,
-    ) -> Result<(), IndexError> {
-        self.replace_key_strs(keys.iter().map(Rc::as_ref), anchor)
-            .map(drop)
-    }
-
     /// Rebuild membership from key slices, reusing surviving `Rc<str>` allocations
     /// and returning the surviving key count.
     pub(crate) fn replace_key_strs<'a>(
@@ -205,21 +194,22 @@ impl SizeIndex {
         {
             return Ok(new_len);
         }
-        let (mut positions, mut rows) = (new_positions(new_len), Vec::with_capacity(new_len));
-        let (had_rows, mut generation, mut survived) = (self.len() > 0, self.next_generation, 0);
+        #[cfg(not(exact_core_no_std))]
+        let mut positions = HashMap::with_capacity(new_len);
+        #[cfg(exact_core_no_std)]
+        let mut positions = HashMap::new();
+        let mut rows = Vec::with_capacity(new_len);
+        let mut generation = self.next_generation;
+        let mut survived = 0;
         #[cfg(test)]
         work::count(new_len);
         for (i, key) in keys.enumerate() {
-            let old = had_rows
-                .then(|| self.members.positions.get_key_value(key))
-                .flatten();
+            let old = (self.len() > 0).then(|| self.position(key)).flatten();
             let (rc, size) = match old {
-                Some((rc, &pos)) => {
-                    #[cfg(test)]
-                    work::count(1);
+                Some(at) => {
+                    let row = self.members.get(at).unwrap();
                     survived += 1;
-                    let idx = pos.wrapping_sub(self.members.origin);
-                    (Rc::clone(rc), self.members.get(idx).unwrap().size)
+                    (row.key.clone(), row.size)
                 }
                 None => (
                     Rc::from(key),
@@ -238,16 +228,6 @@ impl SizeIndex {
                     .find(|&i| self.key(i).is_some_and(|key| positions.contains_key(key)))
             });
         }
-        self.install_membership(rows, positions)?;
-        self.next_generation = generation;
-        Ok(survived)
-    }
-
-    fn install_membership(
-        &mut self,
-        rows: Vec<Row>,
-        positions: HashMap<Rc<str>, usize>,
-    ) -> Result<(), IndexError> {
         let tree = SumTree::new(&rows, self.tree.epoch_base)?;
         let old = core::mem::replace(&mut self.members, Membership::new(rows, positions.into()));
         let old_tree = core::mem::replace(&mut self.tree, tree);
@@ -256,36 +236,28 @@ impl SizeIndex {
                 .undo
                 .push(Undo::Membership(Box::new((old, old_tree))));
         }
-        Ok(())
+        self.next_generation = generation;
+        Ok(survived)
     }
 
     pub(crate) fn compact_after_trim(&mut self) -> Result<(), IndexError> {
-        let over = |cap, used| (cap > 64 && used * 4 < cap) || (used == 0 && cap > 16);
-        let m = &self.members;
-        #[cfg(not(exact_core_no_std))]
-        let pos_over = over(m.positions.capacity(), m.positions.len());
-        #[cfg(exact_core_no_std)]
-        let pos_over = false;
-        if !(self.tree.shrinkable()
-            || pos_over
-            || over(m.prefix.capacity(), m.prefix.len())
-            || over(m.suffix.capacity(), m.suffix.len()))
-        {
-            return Ok(());
+        let oversized = |cap, len| (cap > 64 && len * 4 < cap) || (len == 0 && cap > 16);
+        // Later trims still pop the two ends independently of the middle rows.
+        let m = &mut self.members;
+        for end in [&mut m.prefix, &mut m.suffix] {
+            if oversized(end.capacity(), end.len()) {
+                end.shrink_to_fit();
+            }
         }
-        let len = self.len();
-        let mut positions = new_positions(len);
-        let rows = (0..len)
-            .map(|i| {
-                let r = self.members.get(i).unwrap();
-                positions.insert(Rc::clone(&r.key), i);
-                Row {
-                    key: Rc::clone(&r.key),
-                    size: r.size,
-                }
-            })
-            .collect();
-        self.install_membership(rows, positions)
+        #[cfg(not(exact_core_no_std))]
+        if oversized(m.positions.capacity(), m.positions.len()) {
+            m.positions.shrink_to_fit();
+        }
+        if oversized(self.tree.base, self.tree.len) {
+            self.tree
+                .resize(self.tree.len, active_journal(&mut self.journal))?;
+        }
+        Ok(())
     }
 
     /// Append one unique key without rebuilding membership.
@@ -607,16 +579,6 @@ impl SizeIndex {
             .then(|| offset.min(self.max_offset(viewport)).max(0.0))
             .ok_or(IndexError::InvalidGeometry)
     }
-}
-
-#[cfg(not(exact_core_no_std))]
-fn new_positions(cap: usize) -> HashMap<Rc<str>, usize> {
-    HashMap::with_capacity_and_hasher(cap, Default::default())
-}
-
-#[cfg(exact_core_no_std)]
-fn new_positions(_: usize) -> HashMap<Rc<str>, usize> {
-    HashMap::new()
 }
 
 fn next_generation(generation: u64) -> Result<u64, IndexError> {

@@ -310,7 +310,6 @@ fn input_order(p: &Plan, inputs: &[Argument]) -> Vec<usize> {
     };
     let mut rest = inputs;
     for (i, row) in p.derives.iter().enumerate() {
-        rest = &rest[rest.partition_point(|a| (a.prop as usize) < i)..];
         let n = rest.iter().take_while(|a| a.prop as usize == i).count();
         let (args, tail) = rest.split_at(n);
         rest = tail;
@@ -484,6 +483,7 @@ impl DisplayScope<'_> {
                             continue;
                         }
                     }
+                    // A captured value no longer needs the initializer's frame.
                     inputs.ready[i] = 0;
                 }
                 continue;
@@ -496,6 +496,7 @@ impl DisplayScope<'_> {
                 .map(|arg| self.reads::<COMPONENTS>(arg.arm, arg.expr, &inputs))
                 .reduce(|a, b| a | b)
             {
+                // A fill reads the argument's value without entering its caller's frame.
                 if input & CALLER_ONLY != 0 {
                     input = (input | LATE) & !CALLER_ONLY;
                 }
@@ -503,6 +504,7 @@ impl DisplayScope<'_> {
                 continue;
             }
             let mut input = self.reads::<COMPONENTS>(row.owner, row.body, &inputs);
+            // Mount installs a direct alias without reading its late slot.
             if row.unsettled
                 || input == 0
                 || crate::direct(&p.code_at(row.body), Opcode::LoadSlot).is_some()

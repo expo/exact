@@ -1025,7 +1025,8 @@ pub(super) fn window_arms(
     let mut windows = vec![None; p.arms.len()];
     while let Some((arm, list)) = pending.pop() {
         let i = arm.0 as usize;
-        if windows[i].replace(list).is_none() {
+        if windows[i].is_none() {
+            windows[i] = Some(list);
             pending.extend(children[i].iter().map(|&a| (a, list)));
         }
     }
