@@ -1,13 +1,3 @@
-// The account-origin hooks `Links.swift` carries for an app whose plan declares an account
-// partition and whose manifest signs in. The build puts the manifest's sign-in record in place
-// of the example literal. The scene is the account origin's, and the session view and its
-// scroll reports reach the shown engine through the account view entries only, as its fields
-// do through the field entries the build binds with the account view's prefix; an app without
-// an account carries none of it.
-@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass {
-  AccountOriginStartup.self
-}
-@inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 func createAppSession(
   _ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float,
   _ openAtCreation: Bool = true
@@ -60,5 +50,41 @@ func accountOriginAuthorize(
         }
       }
     }
+  }
+}
+
+extension AccountOriginEntries {
+  /// The linked origin's entries, with the build's sign-in record.
+  static func linked(
+    record: String, support: String, appId: String, viewport: (Float, Float, Float),
+    measure: @escaping ExactMeasure
+  ) -> AccountOriginEntries {
+    AccountOriginEntries(
+      begin: { host, plan in
+        exact_account_origin_begin(
+          plan, record, support, appId, viewport.0, viewport.1, viewport.2, measure, host)!
+      },
+      pump: { exact_account_origin_pump($0) },
+      mount: { exact_account_origin_mount($0) },
+      view: { exact_account_origin_view($0) },
+      refused: { origin in
+        var length = 0
+        guard let why = exact_account_origin_refused(origin, &length) else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: why, count: length), as: UTF8.self)
+      },
+      protectedData: { exact_account_origin_protected_data($0) },
+      deadline: { exact_account_origin_deadline_ns($0) },
+      free: { exact_account_origin_free($0) },
+      authorized: { exact_account_origin_authorized($0, $1, $2, $3) },
+      answered: { done, status, headers, body in
+        headers.withUnsafeBytes { h in
+          body.withUnsafeBytes { b in
+            exact_account_origin_answered(
+              done, status, h.bindMemory(to: UInt8.self).baseAddress, h.count,
+              b.bindMemory(to: UInt8.self).baseAddress, b.count)
+          }
+        }
+      },
+      bodyCeiling: exact_account_origin_body_ceiling())
   }
 }

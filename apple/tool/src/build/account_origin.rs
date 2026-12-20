@@ -118,6 +118,25 @@ pub(super) fn select(
     dir: &Path,
     plan: &CollectionPlan,
 ) -> std::result::Result<Option<String>, String> {
+    Ok(product(dir, plan)?.map(|p| p.record))
+}
+
+#[derive(Clone, Debug)]
+pub struct Account {
+    pub callback: String,
+    record: String,
+}
+
+impl Account {
+    pub fn appkit_links(&self, header: &mut String, swift: &mut String) {
+        *header += C_HEADER;
+        *header += super::auth::C_HEADER;
+        *swift += &super::auth::hooks(&self.callback);
+        *swift += &hooks(&self.record);
+    }
+}
+
+pub fn product(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<Account>, String> {
     let name = &plan.declaration().name;
     if plan.account_partition().is_none() {
         return Ok(None);
@@ -143,7 +162,10 @@ pub(super) fn select(
             unsupported.join(", ")
         ));
     }
-    record(&auth, &contract::kept_secret_names(dir)).map(Some)
+    Ok(Some(Account {
+        record: record(&auth, &contract::kept_secret_names(dir))?,
+        callback: auth.callback,
+    }))
 }
 
 /// What the build selects for the app at `dir` without building it: the sign-in record of an
@@ -189,6 +211,11 @@ pub(super) fn startup(
             line => line,
         })
         .fold(String::new(), |out, line| out + line + "\n");
+    *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass {
+  AccountOriginStartup.self
+}
+@inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
+"#;
     *swift += &hooks(record);
     let unit = root().join("apple/account-origin/swift");
     sources.extend(SOURCES.map(|name| unit.join(format!("{name}.swift"))));

@@ -53,7 +53,7 @@ pub const HOST_SOURCES: &[&str] = &[
 /// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
 /// collection envelope (`apps/notes/fixtures/local`, `LLP 1172.026.006`).
 pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), String> {
-    let (plan, _, envelope) = compile_mapped_app(app_dir, None)?;
+    let (plan, _, envelope, _) = compile_mapped_app(app_dir, None)?;
     let bytes = plan.encode();
     Ok((plan, bytes, envelope))
 }
@@ -61,7 +61,7 @@ pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Ve
 fn compile_mapped_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>), String> {
+) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<exact_apple_tool::build::account_origin::Account>), String> {
     let entry = app_dir.join("app.contract");
     if !entry.is_file() {
         return Err(format!(
@@ -81,10 +81,10 @@ fn compile_mapped_app(
         compile(&mut session)
     };
     match result.map_err(|errors| contract::format_compile_errors(&errors))? {
-        contract::PortCompiled::Ordinary(plan, map) => Ok((plan, map, None)),
+        contract::PortCompiled::Ordinary(plan, map) => Ok((plan, map, None, None)),
         contract::PortCompiled::Collection(coll) => {
-            crate::admit::admit_collection(&coll)?;
-            Ok((coll.plan.into_plan(), coll.map, Some(coll.envelope)))
+            let account = crate::admit::collection_product(&coll)?;
+            Ok((coll.plan.into_plan(), coll.map, Some(coll.envelope), account))
         }
     }
 }
@@ -181,7 +181,8 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (shadow, "BoxShadow"),
         (chrome, "Chrome"),
         (s.field, "DragDrop"),
-        (s.origin, "OriginStartup"),
+        (s.origin && s.account.is_none(), "OriginStartup"),
+        (s.account.is_some(), "AccountStartup"),
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
         (s.worlds, "WorldView"),
@@ -200,6 +201,8 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         }
     }
     for (enabled, path) in [
+        (s.account.is_some(), "apple/account-origin/swift/AccountOriginHost.swift"),
+        (s.account.is_some(), "apple/auth/swift/AuthHost.swift"),
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
@@ -360,6 +363,7 @@ struct PresentedApp {
     plan_bytes: Vec<u8>,
     plan_digest: String,
     origin_envelope: Option<Vec<u8>>,
+    account: Option<exact_apple_tool::build::account_origin::Account>,
     packages: local::Packages,
     resources: crate::resources::Resources,
 }
@@ -415,7 +419,7 @@ fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<PresentedApp, BuildError> {
-    let (plan, map, envelope) =
+    let (plan, map, envelope, account) =
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
     let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     if !refusals.is_empty() {
@@ -433,6 +437,7 @@ fn compile_presented_app(
         plan_digest,
         plan,
         origin_envelope: envelope,
+        account,
     })
 }
 
@@ -520,6 +525,13 @@ fn build_compiled(
         packages.local_views(),
         packages.calls,
     );
+    if let Some(account) = &compiled.account {
+        selected.account = Some(account.clone());
+        selected.transport = false;
+        selected.worker_engine = false;
+        selected.archive_plan.wall_clock = false;
+        config.url_schemes.push(account.callback.split_once(':').unwrap().0.into());
+    }
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package = crate::calls::store_package(app_dir, use_pack)?;
@@ -530,7 +542,7 @@ fn build_compiled(
         selected.no_std = false;
         selected.styled_measure = true;
         selected.captured = None;
-        selected.archive_plan.piece = "origin".to_owned();
+        selected.archive_plan.piece = if selected.account.is_some() { "account-origin" } else { "origin" }.to_owned();
         // `exact-apple-origin` supports the full capability-selected scene catalogue
         // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
         // while keeping `tier2` and `custom_fonts` off until wired into Origin.
@@ -816,7 +828,7 @@ fn build_compiled(
     swift_args.extend(strings(&["-Xlinker", "-dead_strip"]));
     for (enabled, symbol) in [
         (selected.worlds, "_exact_snapshot_admits_canvas"),
-        (selected.origin, "_exact_apple_origin_start"),
+        (selected.origin && selected.account.is_none(), "_exact_apple_origin_start"),
     ] {
         if enabled {
             swift_args.extend(strings(&["-Xlinker", "-u", "-Xlinker", symbol]));

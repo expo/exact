@@ -19,10 +19,33 @@ pub struct MacosAdmissionRefusal {
     pub guidance: Option<String>,
 }
 
-/// The AppKit product starts a collection with an installation-scoped directory.
 pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), String> {
-    exact_origin_start::check_installation_directory(&compiled.plan, &compiled.directory)
-        .map_err(|failure| format!("On macOS, {}", failure.message()))
+    collection_product(compiled).map(drop)
+}
+
+pub(crate) fn collection_product(compiled: &contract::CompiledCollection) -> Result<Option<exact_apple_tool::build::account_origin::Account>, String> {
+    let dir = compiled.map.compiled_app_root();
+    let collection = &compiled.plan;
+    let Some(account) = exact_apple_tool::build::account_origin::product(dir, collection)? else {
+        return exact_origin_start::check_installation_directory(collection, &compiled.directory)
+            .map(|_| None)
+            .map_err(|failure| format!("On macOS, {}", failure.message()));
+    };
+    let config = MacosAppConfig::load(dir)?;
+    let plan = collection.plan();
+    let selected = select_for_plan(plan, &config, false);
+    let name = &collection.declaration().name;
+    if selected.multi_window || selected.workspace || crate::launches_documents(&contract::Manifest::read(dir)?.json) {
+        return Err(format!("The macOS account collection `{name}` supports one window. Remove new window links, window commands and document windows."));
+    }
+    if dir.join("delivery.json").exists() || dir.join("app.ts").exists() || config.store {
+        return Err(format!("Remove delivery.json, app.ts and host.macos.store from the macOS account collection `{name}`."));
+    }
+    if selected.native_events || selected.host_commands || selected.custom_fonts || selected.archive_plan.ibex_carrier {
+        return Err(format!("The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls, custom fonts and host commands."));
+    }
+    exact_core_link::admit_ios_account(plan)?;
+    Ok(Some(account))
 }
 
 fn admitted_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {

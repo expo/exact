@@ -417,19 +417,30 @@ fn apple_collection_preflight_selects_the_standalone_product() {
         contract::compile_path_collection_mapped(&local_scratch.0.join("app.contract")).unwrap();
     assert_eq!(envelope.as_ref(), Some(&compiled.envelope));
 
-    let (refused, account_scratch) = super::run("exact check macos", &account);
-    assert_eq!(refused.verdict, Verdict::Findings, "{refused:?}");
-    let finding = refused
-        .findings
-        .iter()
-        .find(|f| f.message.contains("requires an account-capable directory"))
-        .unwrap();
-    assert!(finding.message.contains("macOS"), "{finding:?}");
-    let range = finding.range.as_ref().unwrap();
-    assert_eq!(range.file, "app.contract");
-    assert!(source[range.start..].starts_with(b"collection notes"));
-    let build = exact_macos::build::compile_app_or_origin(&account_scratch.0).unwrap_err();
-    assert_eq!(build, finding.message);
+    let (supported, scratch) = super::run("exact check macos", &account);
+    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
+    let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap();
+    assert!(envelope.is_some());
+
+    let windows = notes.replace(
+        "column gap=8:",
+        "column gap=8:\n      link href=\"/\" target=\"_blank\":\n        text \"Open another window\"",
+    );
+    let second = [("app.contract", windows.as_bytes()), account[1]];
+    for (files, reason) in [
+        (bundled.as_slice(), "bundled `app.ibc`"),
+        (second.as_slice(), "one window"),
+    ] {
+        let (refused, scratch) = super::run("exact check macos", files);
+        assert_eq!(refused.verdict, Verdict::Findings, "{refused:?}");
+        let finding = &refused.findings[0];
+        assert!(finding.message.contains(reason), "{finding:?}");
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(range.file, "app.contract");
+        assert!(files[0].1[range.start..].starts_with(b"collection notes"));
+        let build = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap_err();
+        assert_eq!(build, finding.message);
+    }
 }
 
 #[cfg(unix)]
