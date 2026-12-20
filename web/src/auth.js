@@ -21,12 +21,17 @@ function accountRelease(){
   accountLease?.end?.();
   accountLease=null;
 }
-function accountAcquire(){
+function accountAcquire(logout){
   if(accountLease)return;
-  const reader=accountLease={};
+  const reader=accountLease={logout};
   (locks?locks.request(accountChannel.name,{mode:'shared'},()=>{
     if(reader!==accountLease)return;
-    return new Promise(end=>{reader.end=end;accountAsk();});
+    return new Promise(end=>{
+      reader.end=end;
+      // Only the session requests issued by this turn may continue the POST.
+      accountAsk();
+      reader.logout=null;
+    });
   }):Promise.reject(Error('auth.web needs Web Locks'))).catch(error=>{
     if(reader!==accountLease)return;
     accountRelease();
@@ -79,8 +84,10 @@ async function accountFetch(request,options){
   const send=()=>fetch(url.href,options);
   if(url.origin!==accountOrigin){options.credentials='omit';return send();}
   if(accountOrigin!==location.origin)options.credentials='include';
-  if(request.check)request.ask=++accountAsked;
-  else options.headers=[...options.headers,[loginHeader,request.login]];
+  if(request.check){
+    request.ask=++accountAsked;
+    request.logout=accountLease.logout;
+  }else options.headers=[...options.headers,[loginHeader,request.login]];
   const gen=accountGen;
   let response;
   if(request.change){
@@ -129,6 +136,7 @@ function accountFence(error=''){
   }
   accountGen++;
   accountAsked++;
+  if(accountLease)accountLease.logout=null;
   accountCheck?.abort();
   accountPart=null;
   accountOpening=Promise.resolve(null);
@@ -159,9 +167,9 @@ function accountFenceTurn(error=''){
   console.error('auth.web: a fence could not commit: '+turn.error?.message);
   return turn(()=>{});
 }
-function accountAsk(){
+function accountAsk(logout){
   if(accountPaused||accountPendingLeaves.size||accountLeaving())return;
-  if(!accountLease?.end)return accountAcquire();
+  if(!accountLease?.end)return accountAcquire(logout);
   if(accountRows.length){turn(()=>{for(const i of accountRows)forced.add(i);});return;}
   accountCheck?.abort();
   accountCheck=new AbortController();
@@ -184,7 +192,8 @@ function accountConfirm(request,raw,error){
     console.error('auth.web: '+e.message);
     return accountFenceTurn(e.message);
   }
-  const result=accountCommit(turn(()=>accountSeen(raw,login)));
+  const logout=raw.state==='signed-out'&&raw.subject===''&&raw.error===''&&request.logout;
+  const result=accountCommit(turn(()=>accountSeen(raw,login)),logout);
   if(result==='Accepted')land();
   return result;
 }
@@ -200,7 +209,7 @@ function accountSeen(raw,login){
   if(accountHold){accountHold=false;for(const i of accountScoped)forced.add(i);}
 }
 // A new document or a changed login is told to the other tabs only once its turn committed.
-function accountCommit(result){
+function accountCommit(result,logout){
   const seen=accountSeenNow;
   accountSeenNow=null;
   clearTimeout(accountRetryTimer);
@@ -216,6 +225,11 @@ function accountCommit(result){
     accountOpening.catch(()=>{});
   }
   if(accountTell)accountChannel.postMessage({tab:accountTab,subject:seen.subject,sure:true,arrival:accountTell==='arrival'});
+  if(accountTell===true&&logout){
+    const link=document.createElement('a');
+    Object.assign(link,{href:logout,target:'_self',rel:'noreferrer',exactSignOut:true});
+    link.click();
+  }
   accountTell=false;
   return result;
 }
@@ -260,26 +274,37 @@ function accountReceive(entry,reply,apply){
   if(request.check)return accountConfirm(request,answer.raw,answer.failure?.[1]);
   const result=turn(apply(answer));
   if(request.change){
-    if(entry.source===accountSignIn&&!answer.failure&&accountContinue(answer.raw))return result;
-    if(entry.source===accountSignOut&&answer.raw?.ok===true)accountWait='';
-    accountAsk();
+    if(entry.source===accountSignIn&&!answer.failure){
+      const next=accountContinue(answer.raw);
+      if(next){
+        /*routed{*/publishing++;
+        try{location.assign(next);}finally{publishing--;}/*}else{*/location.assign(next);/*}routed*/
+        return result;
+      }
+    }
+    let logout;
+    if(entry.source===accountSignOut&&answer.raw?.ok===true){
+      accountWait='';
+      if(result==='Accepted')logout=accountContinue(answer.raw,true);
+    }
+    accountAsk(logout);
   }
   return result;
 }
-// A sign-in that succeeded may continue at a provider's authorization page on the
-// account origin or the configured issuer's, over HTTPS or HTTP to a loopback host (a `blob:`
-// URL carries the origin inside it). Every other origin and scheme is refused.
-function accountContinue(raw){
-  if(!raw||raw.ok!==true||typeof raw.location!=='string')return;
-  let next,issuer;
-  try{next=new URL(raw.location,accountOrigin===location.origin?location.href:accountOrigin);issuer=new URL(accountIssuer);}catch{return;}
-  const web=next.protocol==='https:'||next.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(next.hostname);
-  if(web&&!next.username&&!next.password&&(next.origin===accountOrigin||next.origin===issuer.origin)){
-    // A continuation belongs to the server. Skip the router's link interception.
-    /*routed{*/publishing++;
-    try{location.assign(next.href);}finally{publishing--;}/*}else{*/location.assign(next.href);/*}routed*/
-    return true;
+// Check the scheme separately since a blob URL can share the account origin.
+function accountContinue(raw,logout=false){
+  if(raw?.ok!==true||raw.location===undefined)return;
+  let next;
+  if(typeof raw.location==='string'&&(!logout||raw.location.trim())){
+    try{next=new URL(raw.location,accountOrigin===location.origin?location.href:accountOrigin);}catch{}
   }
+  const web=next&&(next.protocol==='https:'||next.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(next.hostname));
+  if(web&&!next.username&&!next.password&&(next.origin===accountOrigin||!logout&&next.origin===new URL(accountIssuer).origin))return next.href;
+  /*development{*/if(logout){
+    const reason=!next?'Expected a URL.':!web?'Use HTTPS or loopback HTTP.':
+      next.username||next.password?'Remove URL credentials.':'Use the account origin.';
+    console.warn('auth.web: rejected sign-out location. '+reason);
+  }/*}else{*//*}development*/
 }
 function accountStill(gen){if(gen!==accountGen)throw Error('signed out');}
 // The confirmed login's partition. One that cannot open rejects with why (LLP 1172.009 E11).

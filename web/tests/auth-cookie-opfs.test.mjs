@@ -1,11 +1,5 @@
-// A web app signed in through a cookie session (LLP 1172.009 E5, E11, E15),
-// driven in Chromium, Firefox and WebKit against a backend for the page that sets an
-// `HttpOnly` session cookie. No script on the page reads a token: the cookie is absent from
-// `document.cookie` and page storage stays empty. Each signed-in account gets its own
-// directory in the origin private file system, keyed by the configured issuer, opened only
-// after the session confirms the login and fenced the moment it changes, in this tab or
-// another, before the session is asked again. Each behaviour has a seed, a mutation of the
-// published page or of the backend, that the same case refuses.
+// Cookie sessions and account partitions (LLP 1172.009 E5, E11, E15).
+import {signOutCases} from './auth-cookie/sign-out.mjs';
 import {staticSite} from './auth-cookie/static.mjs';
 import {login, session, withLogin} from './auth-cookie/login.mjs';
 import assert from 'node:assert/strict';
@@ -71,6 +65,7 @@ const backend = {
     this.next = 'alice';
     this.otherNext = 'dana';
     this.flow = 'json';
+    this.signOut = {};
     this.hold = this.signOutHold = this.signInBody = this.write = null;
     this.asked = [];
     this.accepted = [];
@@ -140,6 +135,7 @@ async function serve(request) {
     const token = signIn(url.searchParams.get('subject'));
     return new Response(null, {status: 302, headers: {location: url.searchParams.has('hold') ? '/returning' : '/', 'set-cookie': cookie(token)}});
   }
+  if (path === '/logout') return new Response(request.headers.get('referer') ?? 'No referrer');
   if (path === '/authorize') return new Response('Continue');
   if (path === '/auth/session') return session(current);
   if (path.startsWith('/auth/') || path.startsWith('/api/')) {
@@ -176,7 +172,7 @@ async function handle(request, url, realm, path, subject) {
     if (!sameSite(request, 'exactSignOut')) return new Response(null, {status: 403});
     if (backend.signOutHold) await backend.signOutHold.promise;
     backend.sessions.delete(tokenOf(request, realm));
-    return json(OUTCOME, {'set-cookie': cookie('', true, realm)});
+    return json({...OUTCOME, ...backend.signOut}, {'set-cookie': cookie('', true, realm)});
   }
   if (path === '/api/save' && request.method === 'POST') {
     backend.write?.started.release();
@@ -357,6 +353,7 @@ async function signInAs(tab, subject) {
 async function withBrowser(engine, edit, seeds, wait, body, development = false) {
   patience = wait;
   backend.reset();
+  backend.development = development;
   for (const seed of seeds) backend.seeds.add(seed);
   const documents = routedCases.has(body)
     ? Object.entries(development ? published.routesDev : published.routes)
@@ -710,10 +707,8 @@ const variants = async (context, violations) => {
   return [tab, reader, leaver, issuer];
 };
 
-// Only a sign-in that succeeded continues at another page, and only on the page's origin or
-// the configured issuer's, at an HTTPS or loopback HTTP URL: an ordinary send's answer naming
-// a page on this origin, a sign-in's naming an unconfigured origin, or a `blob:` URL inside
-// the issuer's origin, navigates nowhere.
+// Sign-in can continue on the account or issuer origin over HTTPS or loopback HTTP.
+// An ordinary send cannot navigate, even to the account origin.
 const continuing = async (context, violations) => {
   const elsewhere = [];
   await context.route('https://evil.example/**', route => {
@@ -1295,7 +1290,9 @@ async function lockless(context, violations) {
   assert.deepEqual(backend.asked.filter(call => api(call) || call.path.startsWith('/auth/')), []);
 }
 
-const generationCases = {redirectDuringCheck, lateCheck, staleSession, repeatLogin, staleSignOut,
+const logout = signOutCases({backend, openTab, install, until, text, pressed, held, account,
+  hold, waiting, release, issuer: ISSUER});
+const generationCases = {...logout.routed, redirectDuringCheck, lateCheck, staleSession, repeatLogin, staleSignOut,
   signedOut, conflict, cachedAnswer, missingAnswer, missingSession, plainRedirect, plainSignOut, confined,
   arriving, restored, lockless, fencedWrite};
 
@@ -1319,6 +1316,7 @@ routedCases.delete(plainRedirect);
 routedCases.delete(plainSignOut);
 const cases = {
   ...generationCases,
+  ...logout.plain,
   'blocks writes and fresh tabs throughout a routed login change': changing,
   'shares one cookie session across routes and retires private replies': routed,
   'keeps the session in an HttpOnly cookie and each account in its own partition': scenario(false),
@@ -1426,6 +1424,7 @@ for (const engine of Object.keys(engines)) {
   // the step that checks that behaviour: the case, the seed's page edit, the backend seeds it
   // adds, and what the refusal names.
   const seeds = {
+    ...logout.seeds(edit),
     'routed reads before confirmation': [routed, edit('accountHold=true,accountPart', 'accountHold=false,accountPart'),
       [], /read before confirmation/],
     'routed history preserves a private answer': [routed, edit('else accountFenceTurn();', ''),
@@ -1483,8 +1482,8 @@ for (const engine of Object.keys(engines)) {
     'unchecked account answer': [switching, edit('    accountValid(raw);', ''), [], /Timeout|bob/],
     'continuation from any send': [continuing, edit('if(request.change){\n    if(entry.source===accountSignIn&&!answer.failure',
       'if(true){\n    if(!answer.failure'), [], /continued an ordinary send/],
-    'continuation to any origin': [continuing, edit('(next.origin===accountOrigin||next.origin===issuer.origin)', '(true)'), [], /evil/],
-    'continuation at any scheme': [continuing, edit("const web=next.protocol==='https:'||", 'const web=true||'), [], /blob/],
+    'continuation to any origin': [continuing, edit('(next.origin===accountOrigin||!logout&&next.origin===new URL(accountIssuer).origin)', '(true)'), [], /evil/],
+    'continuation at any scheme': [continuing, edit("const web=next&&(", 'const web=true||('), [], /blob/],
     // (h) A partition that cannot open, reported as a sign-out.
     'storage failure as sign-out': [unavailable, edit("}catch(error){throw Error('account storage is unavailable: '",
       "}catch(error){return null;throw Error('account storage is unavailable: '"), [], /signed out/],

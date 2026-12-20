@@ -295,6 +295,30 @@ The same [cookie session protocol](../../@main/contract/reference/APP-JSON.md#we
 
 The page checks this header before displaying a reply. A change in this tab or another clears private answers and drafts and cancels outstanding work. Queued writes fail with `login-changed`. Web Locks and BroadcastChannel coordinate the tabs. A tab that opens under the same login leaves other tabs' drafts and answers in place. If a provider callback replaces the cookie directly, a tab may still show the previous account's local files until its next request or a peer's announcement.
 
+### Continue sign-out at the provider
+
+Signing out of the app can leave the browser signed in at the identity provider.
+To continue there, the account server can add `"location": "/logout"` to a
+successful `signOut` reply. Use a URL on the **account origin**, even if the
+issuer is elsewhere. Use HTTPS or loopback HTTP and omit URL credentials.
+
+The initiating tab checks `session` for `Exact-Login: none` and
+`{"state":"signed-out","subject":"","error":""}`. It updates the page and
+notifies the other tabs before opening the URL without a referrer. Other tabs
+stay in the app. A new login, failed check or superseding request cancels the
+visit. Local sign-out is complete even if the server omits `location`, the
+client ignores it or the provider never returns. Development builds explain
+why a sign-out URL was rejected.
+
+Protect the continuation page on your server. Have the sign-out POST create
+a short-lived, single-use continuation bound to this browser, for example
+with a separate `HttpOnly`, `Secure` cookie. Require and consume it at
+`/logout` so a link alone cannot sign someone out of the provider. Invalidate
+it on a new login. Choose the provider endpoint and the registered return URL
+on the server. Keep tokens, the subject, the login generation and other secrets
+out of URLs. Never send an ID token hint to the app page. See
+[OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout).
+
 ## Standard sign-in packages
 
 Built-in sign-in needs no [standard package](../../@main/modules/PACKAGES.md).

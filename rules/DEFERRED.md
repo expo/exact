@@ -165,6 +165,12 @@ Without one of the two, a reviewer refuses the change.
   Withhold the support announcement until D7 passes and revert the waiver
   at beta exit if that evidence is missing.
 
+- **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
+  beta waiver under the owner's delegation on 2026-12-20, pending
+  ratification. After confirming local sign-out, only the initiating tab
+  may follow a destination on the account origin. The account server
+  controls any onward redirect to the provider.
+
 - **Routed cookie sessions and persisted drafts** (LLP 1172.009 E5, E15).
   Granted on 2026-12-18 under the owner's delegation for this backlog run,
   pending the owner's ratification. Refuse `persist` on routed web pages
