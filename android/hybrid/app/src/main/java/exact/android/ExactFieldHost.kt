@@ -97,6 +97,31 @@ internal class ExactFieldHost(
         val drawInPort: Boolean get() = port != 0 && !backPreview
         var viewportClip: Rect? = null
 
+        // The viewport is a sibling on the canvas, so Android only knows
+        // the bounds of the editor's parent when it builds the node.
+        fun clipAccessibilityBounds(info: AccessibilityNodeInfo) {
+            val clip = viewportClip ?: return
+            val origin = IntArray(2)
+            getLocationOnScreen(origin)
+            val bounds = Rect()
+            info.getBoundsInScreen(bounds)
+            if (!bounds.intersect(
+                    origin[0] + clip.left, origin[1] + clip.top,
+                    origin[0] + clip.right, origin[1] + clip.bottom,
+                )
+            ) {
+                bounds.setEmpty()
+                info.isVisibleToUser = false
+            }
+            info.setBoundsInScreen(bounds)
+            if (Build.VERSION.SDK_INT >= 34) {
+                bounds.offset(-origin[0], -origin[1])
+                getLocationInWindow(origin)
+                bounds.offset(origin[0], origin[1])
+                info.setBoundsInWindow(bounds)
+            }
+        }
+
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             val clip = viewportClip
             if (clip != null && event.actionMasked == MotionEvent.ACTION_DOWN &&
@@ -532,10 +557,11 @@ internal class ExactFieldHost(
         val edit = GrowingEditText(context).apply {
             this.axHidden = axHidden
             accessibilityDelegate = object : View.AccessibilityDelegate() {
-                private fun isAxSuppressed(host: View): Boolean =
-                    (host as? ExactEditText)?.axHidden == true ||
-                        bindings[id]?.isAxHidden == true ||
-                        !isSurfaceActive()
+                private fun isAxSuppressed(host: View): Boolean {
+                    val edit = host as? ExactEditText
+                    return edit?.axHidden == true || edit?.viewportClip?.isEmpty == true ||
+                        bindings[id]?.isAxHidden == true || !isSurfaceActive()
+                }
 
                 override fun onInitializeAccessibilityNodeInfo(
                     host: View,
@@ -561,6 +587,7 @@ internal class ExactFieldHost(
                         }
                         return
                     }
+                    current?.view?.clipAccessibilityBounds(info)
                     val testId = current?.testId.orEmpty()
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                     if (current?.isReadonly == true) {

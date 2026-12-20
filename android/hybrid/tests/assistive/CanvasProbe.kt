@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.RenderNode
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -37,7 +38,7 @@ class ProbeActivity : Activity() {
             scene.nodes[id] = this
         }
         scene.roots = intArrayOf(1)
-        node(1, 0, 2, 5, 6).apply {
+        node(1, 0, 2, 5, 6, 7).apply {
             testId = "products"
             flags = FLAG_SCROLLS
             contentWidth = 360f
@@ -59,6 +60,17 @@ class ProbeActivity : Activity() {
         val add = label(4, 3, "Add")
         label(5, 1, "Details").x = 240f
         label(6, 1, "Shipping").y = 120f
+        node(7, 1).apply {
+            kind = KIND_FIELD
+            text = "Quantity"
+            fieldHints = FieldHints(0, 0)
+            x = 160f
+            y = 120f
+            width = 64f
+            height = 48f
+        }
+        scene.editableIds.add(7)
+        lateinit var fields: ExactFieldHost
         val images = ImageStore(this, assets, HttpTransport({ error("no requests") }, false), { it }, {})
         lateinit var canvas: ExactCanvasView
         canvas = ExactCanvasView(
@@ -73,7 +85,7 @@ class ProbeActivity : Activity() {
             },
             onScrollReport = { _, _ -> },
             onGestureCommit = { _, _, _, _, _ -> },
-            onLocalScroll = {},
+            onLocalScroll = { fields.sync(false) },
         )
         val card = SheetCardLayout(
             this, null, canDrag = { false }, canDismiss = { false },
@@ -81,6 +93,13 @@ class ProbeActivity : Activity() {
             availableHeightPx = { 0 }, onApplyHeightPx = {}, onDragDismiss = {},
         )
         card.mountCanvas(canvas, restoring = false)
+        fields = ExactFieldHost(
+            this, packageName, card.content, scene, canvas,
+            onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+            onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+            onDispatchFocus = { _, _, _, _ -> },
+        )
+        fields.sync(false)
         setContentView(card)
     }
 }
@@ -109,6 +128,7 @@ class CanvasProbe : Instrumentation() {
             check(button.isClickable && button.text.toString() == "Add")
             val products = checkNotNull(button.parent)
             check(products.isScrollable && products.parent != null)
+            check(quantity()?.isVisibleToUser != true) { "Field below the viewport is visible" }
             check(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             val start = checkNotNull(label("Added").parent?.parent)
             check(AccessibilityAction.ACTION_SCROLL_RIGHT in start.actionList)
@@ -124,6 +144,12 @@ class CanvasProbe : Instrumentation() {
             val restored = checkNotNull(label("Added").parent?.parent)
             check(restored.performAction(AccessibilityAction.ACTION_SCROLL_DOWN.id))
             val bottom = checkNotNull(label("Shipping").parent)
+            val editor = checkNotNull(quantity())
+            val visible = Rect().also { editor.getBoundsInScreen(it) }
+            val viewport = Rect().also { bottom.getBoundsInScreen(it) }
+            check(editor.isVisibleToUser && viewport.contains(visible) && visible.right == viewport.right) {
+                "Expected field clipped to $viewport, got $visible"
+            }
             check(AccessibilityAction.ACTION_SCROLL_UP in bottom.actionList)
             check(!bottom.performAction(AccessibilityAction.ACTION_SCROLL_DOWN.id))
             check(bottom.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD))
@@ -133,6 +159,9 @@ class CanvasProbe : Instrumentation() {
         result.putString("result", run.exceptionOrNull()?.stackTraceToString() ?: "passed")
         finish(if (run.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
     }
+
+    private fun quantity() = uiAutomation.rootInActiveWindow
+        ?.findAccessibilityNodeInfosByText("Quantity")?.singleOrNull { it.className == "android.widget.EditText" }
 
     private fun label(text: String, focusedParent: Boolean = false): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + 5000
