@@ -426,6 +426,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
     through copy, paste, recalculation, export and reopening.
+  - Select a whole column by its letter or Ctrl+Space and a whole row
+    by its number or Shift+Space in the grid. Keep the other coordinate
+    of the active cell, scroll position and draft. Derive the full
+    bounds for display, copy and paste without mounting hidden cells.
+    Even a single-cell row or column requires a matching paste. Escape
+    reveals the active cell. Start the next arrow selection from it.
   - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
     rectangle. Check both corners against the grid before reading.
     Count each visit against the calculation limit. Include zeroes,
