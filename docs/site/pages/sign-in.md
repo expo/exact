@@ -8,7 +8,7 @@ The sign-in flow depends on the host.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
 - **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
 - **macOS** can build a [single-window account app](#try-sign-in-on-macos). The AppKit flow is **unverified for distribution**.
-- **Android** refuses an app that reads the account.
+- **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
 
 ## Configure sign-in
 
@@ -236,6 +236,21 @@ button. Call `exactSignOut()` only in the dialog's confirmation action.
 
 Back guards, `orientationlock`, wake lock, list placement and
 `-exact-control-size` remain unavailable. Run `exact check ios app.contract` to find unsupported features.
+
+## Sign in on Android
+
+Configure a public native client in `auth`. Use HTTPS endpoints, set
+`userInfoEndpoint` and register a private scheme callback without a query.
+Use a browser with [Auth Tab support](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab).
+Call `exactSignIn()` from a button press. The browser returns the callback
+to that activity. The host exchanges the code, reads UserInfo and keeps
+the subject in memory. `exactAccount()` updates after sign-in and sign-out.
+
+This supports displaying the current identity. The host discards the
+access token after UserInfo. It cannot fill secret headers, open account
+collections or restore a login after activity recreation. Use
+`exactSignOut()` to clear the local identity. The browser may still
+have a provider session.
 
 ## Try sign-in on macOS
 
