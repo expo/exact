@@ -33,17 +33,14 @@ pub fn read_record(record: &str) -> Result<(AuthConfig, Vec<String>), String> {
     read_provider(record).map(|(auth, grants, _, _)| (auth, grants))
 }
 
-fn read_provider(
-    record: &str,
-) -> Result<
-    (
-        AuthConfig,
-        Vec<String>,
-        Option<url::Url>,
-        Option<(String, String)>,
-    ),
-    String,
-> {
+type Provider = (
+    AuthConfig,
+    Vec<String>,
+    Option<url::Url>,
+    Option<(String, String)>,
+);
+
+fn read_provider(record: &str) -> Result<Provider, String> {
     if record.contains('\r') || record.contains('\0') {
         return Err("the sign-in record contains forbidden control bytes; rebuild the app from its manifest".into());
     }
@@ -99,7 +96,7 @@ fn read_provider(
         None
     };
     let mut grants = Vec::new();
-    for line in lines {
+    for line in lines.chain(std::iter::once(config.access_secret.as_str())) {
         if line.is_empty() {
             return Err("the sign-in record contains an empty grant line; rebuild the app from its manifest".into());
         }
@@ -111,9 +108,6 @@ fn read_provider(
         if !grants.iter().any(|g| g == line) {
             grants.push(line.to_owned());
         }
-    }
-    if !grants.contains(&config.access_secret) {
-        grants.push(config.access_secret.clone());
     }
     Ok((config, grants, user_info, second))
 }
