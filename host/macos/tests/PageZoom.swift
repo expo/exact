@@ -22,6 +22,14 @@ final class SessionView: NSView {
   func containerView(_ view: NSView) -> NSView { view }
   var views: [UInt32: NSView] = [:]
   let dialogHostStorage: AnyObject? = MacDialogHost()
+  var frameReads = 0
+  override var frame: NSRect {
+    get {
+      frameReads += 1
+      return super.frame
+    }
+    set { super.frame = newValue }
+  }
   var changes = 0
   override func setBoundsSize(_ newSize: NSSize) {
     changes += 1
@@ -46,7 +54,11 @@ final class SessionView: NSView {
 }
 
 final class SceneLinkTextView: NSView { let textView = NSView() }
-final class ExactWindow: NSWindow { weak var sessionView: SessionView? }
+final class ExactWindow: NSWindow {
+  weak var sessionView: SessionView?
+  var presented: [NSWindow] = []
+  override var sheets: [NSWindow] { presented }
+}
 let macAccessory = false
 func showMacWindow(_ window: ExactWindow) {}
 func hideMacWindowIfKept(_ window: ExactWindow) -> Bool { false }
@@ -168,6 +180,7 @@ MainActor.assumeIsolated {
       let content = NSView(frame: view.frame)
       window.contentView = content
       content.addSubview(view)
+      view.additionalSafeAreaInsets = NSEdgeInsets(top: 17, left: 0, bottom: 0, right: 0)
     }
     let split = NSSplitView(frame: NSMakeRect(21, 13, 250, 170))
     let inspector = AppRoutePane(frame: split.bounds)
@@ -181,7 +194,22 @@ MainActor.assumeIsolated {
     let pane = AppRoutePane(frame: .zero)
     sheet.contentView = pane
     sheet.presenter = window
+    window.presented = [sheet]
+    let child = SheetWindow(
+      contentRect: NSMakeRect(260, 210, 250, 120), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    child.presenter = sheet
+    sheet.presented = [child]
+    let detail = AppRoutePane(frame: .zero)
+    child.contentView = detail
+    var callbacks: [String] = []
+    pane.onLayout = { callbacks.append("sheet") }
+    detail.onLayout = { callbacks.append("child") }
     let reader = SheetSource()
+    column.changed(inspector, view)
+    precondition(callbacks.isEmpty, "An inspector change refreshed a document sheet")
+    reader.changed(pane, view)
+    precondition(callbacks == ["child"], "A changed presenter must refresh its immediate child")
     let original = reader.sample(pane, view, safe: pane.safeAreaInsets)!
     let expectedFrame = CGRect(
       x: window.frame.minX - sheet.frame.minX, y: sheet.frame.maxY - window.frame.maxY,
@@ -198,7 +226,12 @@ MainActor.assumeIsolated {
       precondition(zoomed.frames == plain.frames)
       let presented = reader.sample(pane, view, safe: pane.safeAreaInsets)!
       precondition(presented == original, "Sheet moved at \(factor) to \(presented.session)")
-      let embedded = column.sample(inspector, view, safe: inspector.safeAreaInsets)!
+      let paneSafe = inspector.safeAreaInsets
+      view.frameReads = 0
+      let embedded = column.sample(inspector, view, safe: paneSafe)!
+      precondition(view.frameReads == 1, "Session frame read \(view.frameReads) times")
+      precondition(embedded.sessionSafe.x == Float(view.windowInsets.top))
+      precondition((embedded.sessionSafe != embedded.window.frames!.safe) == nested)
       precondition(
         embedded.embedded && embedded.session == plain.frames!.session,
         "Inspector at \(factor) reports \(embedded.session), document \(plain.frames!.session)")

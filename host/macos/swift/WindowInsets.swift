@@ -56,17 +56,13 @@ final class WindowSource: NSObject {
         host?.needsLayout = true
       }
     }
-    if readsNativeChain {
-      center.addObserver(
-        self, selector: #selector(changed), name: NSWindow.didMoveNotification, object: window)
+    func listen(_ name: Notification.Name, on object: NSWindow?) {
+      center.addObserver(self, selector: #selector(changed), name: name, object: object)
     }
+    if readsNativeChain { listen(NSWindow.didMoveNotification, on: window) }
     if readsScreen {
-      center.addObserver(
-        self, selector: #selector(changed), name: NSWindow.didChangeScreenNotification,
-        object: window)
-      center.addObserver(
-        self, selector: #selector(changed),
-        name: NSApplication.didChangeScreenParametersNotification, object: nil)
+      listen(NSWindow.didChangeScreenNotification, on: window)
+      listen(NSApplication.didChangeScreenParametersNotification, on: nil)
     }
   }
 

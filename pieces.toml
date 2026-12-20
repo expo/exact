@@ -647,6 +647,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [85, "Check UIKit panel targets before building or stamping an app and keep the panel anchored at compact widths (LLP 1258.003)."],
   [34, "Share the native cell inset between grouped list layout and separator painting in selected products (LLP 1263.004 D5)."],
   [14, "Refresh presented sheets when the window root changes and reuse unchanged document readings (LLP 1263.000 D6)."],
   [14, "Follow UIKit presentation through enclosing controllers for nested routes and dialogs (LLP 1263.000 D6)."],
@@ -2575,6 +2576,7 @@ seeded = "cargo test -p exact-vector seeds_change_what_they_name"
 interface = "vector/src/record.rs"
 ceiling = 1200
 grow = [
+  [28, "Encode bound line and point geometry with the same limits as a bound SVG path on Apple hosts (LLP 1177.019)."],
   [250, "LLP 1210.000 S0.3 runtime vector bounds and dash expansion budget"],
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
