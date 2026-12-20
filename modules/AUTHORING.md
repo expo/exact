@@ -522,6 +522,13 @@ Authorize the same capability in the app's `grants`. A declaration and a
 platform prompt serve different purposes. The person using the device
 can still deny access.
 
+Push registration events for app-owned modules are deferred to 1.0.
+On iOS, macOS and Android, remove `requires notifications.push` from
+`module.contract` even if the app grants it. For one registration result
+on iOS, keep the app grant and call `subscribePush()` from
+[`@exact/notifications`](PACKAGES.md#exactnotifications). The call does
+not subscribe the module to later token changes.
+
 For camera capture, supply a localized, nonblank purpose in
 `apple.permissions.NSCameraUsageDescription`. On Android, declare
 `android.permission.CAMERA` as a literal `uses-permission` in the package's
