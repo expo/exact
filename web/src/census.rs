@@ -506,6 +506,15 @@ impl Census {
                                     .ok()
                                     .flatten()
                             }
+                            // `use_action:<use>:<index>`: the caller's action the prop runs.
+                            "use_action" => {
+                                let index = site.rsplit(':').next()?.parse::<usize>().ok()?;
+                                let frame = plan.use_frame(exact_plan::ComponentUsesId(i as u32))?;
+                                let action = plan.component_use_action(frame.action_args.iter().nth(index)?);
+                                crate::provenance::declared(map, plan.str(plan.action(action.target).name), app)
+                                    .ok()
+                                    .flatten()
+                            }
                             _ => None,
                         })
                     });

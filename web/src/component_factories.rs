@@ -553,6 +553,45 @@ if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
         );
     }
 
+    // A caller action that the web cannot lower, passed as an action prop, was refused with no
+    // source range: the refusal names the `use_action` site, which had no provenance.
+    #[test]
+    fn a_refused_action_prop_points_at_the_callers_action() {
+        let app_json = r#"{"name":"spans","id":"com.example.spans","app":{"id":"com.example.spans","name":"spans"}}"#;
+        let src = r##"component App
+  state total = 0
+  action add(k: number)
+    total = sin(k)
+  view
+    column
+      text `total:${total}`
+      Stepper(label="a", step=add)
+      Stepper(label="b", step=add)
+
+component Stepper
+  props
+    label: string
+    step: action(number)
+  state taps = 0
+  action tap
+    let next = taps + 1
+    taps = next
+    step(next)
+  view
+    button appearance="none" press=tap
+      text `${label} ${taps}`
+"##;
+        let (_dir, env) = build_app(app_json, src, false);
+        assert!(!env.findings.is_empty());
+        for d in &env.findings {
+            let range = d
+                .range
+                .as_ref()
+                .unwrap_or_else(|| panic!("no range: {d:?}"));
+            assert_eq!((range.line, range.column), (3, 3), "{d:?}");
+        }
+    }
+
     /// Slice B framed components on web (`LLP 1243.002` D3):
     /// 1. Stateful sibling components with local state, local actions, typed curried
     ///    `action(string)` props, and nested DAG child defs compile once into top-level
