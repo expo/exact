@@ -299,7 +299,7 @@ impl Invocation {
         Ok(Self {
             engine,
             host,
-            target: target.map(Into::into),
+            target: carrier.install_http.as_ref().and(target).map(Into::into),
             source: source.into(),
             result: signature.result.clone(),
             exports,

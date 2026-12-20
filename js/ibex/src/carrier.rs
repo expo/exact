@@ -24,6 +24,8 @@ struct SourceSpec {
     signature: CallSignature,
 }
 
+// Keep the resolver out of hosts that only run local operations.
+type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
 type LocalAllowedMap = BTreeMap<String, (Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
@@ -39,12 +41,11 @@ pub struct IbexAppCarrier {
     local_allowed: OnceCell<Rc<LocalAllowedMap>>,
     local_shell: OnceCell<Rc<RefCell<Option<ibex_vm::Vm>>>>,
     retire_replacements: usize,
-    http: Option<(crate::CapSecResolver, crate::HttpOperations)>,
+    install_http: Option<InstallHttp>,
 }
 
-/// Each `(mutation, source)` an action `send`s: the calls the engine issues from a turn, as
-/// opposed to a resource read the module answers whenever it is asked (LLP 1198 D3). A
-/// resource may call the same source, so a call is matched by the target it answers too.
+/// A resource can call the same source as a mutation. Match both operands of each
+/// `send` to distinguish them (LLP 1209.001 D1).
 fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
     let mut sends: Vec<(String, String)> = plan
         .actions
@@ -58,7 +59,6 @@ fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
                     let source = plan.str(exact_plan::StrId(ins.args[1] as u32));
                     Some((plan.str(mutation.name).to_owned(), source.to_owned()))
                 })
-                .collect::<Vec<_>>()
         })
         .collect();
     sends.sort();
@@ -127,7 +127,7 @@ impl IbexAppCarrier {
             local_allowed: OnceCell::new(),
             local_shell: OnceCell::new(),
             retire_replacements: 0,
-            http: None,
+            install_http: None,
         })
     }
 
@@ -176,27 +176,27 @@ impl IbexAppCarrier {
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
-        let operations = crate::HttpOperations {
+        let operations = std::sync::Arc::new(crate::HttpOperations {
             sends: sent_operations(&self.plan),
             armed: Default::default(),
-        };
+        });
         let resolver = crate::CapSecResolver::new(session)
             .with_gated_http(transport, operations.armed.clone());
-        self.http = Some((resolver, operations));
-        self.engine = self
-            .engine_for(self.engine.config.clone())
-            .map_err(|e| e.to_string())?;
-        Ok(self)
-    }
-
-    /// An engine for this carrier's module: the HTTP capability, its policy and its declared
-    /// operations when the carrier has a transport. Ordinary and local calls both open theirs here.
-    pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
-        let mut engine = IbexEngine::new(config)?;
-        if let Some((resolver, operations)) = &self.http {
+        let install = move |engine: &mut IbexEngine| {
             engine.allow_fetch_profile();
             engine.set_capability_resolver(resolver.clone());
             engine.set_http_operations(operations.clone());
+        };
+        install(self.engine_mut());
+        self.install_http = Some(Box::new(install));
+        Ok(self)
+    }
+
+    /// Local calls have private realms and share the ordinary carrier's HTTP policy.
+    pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
+        let mut engine = IbexEngine::new(config)?;
+        if let Some(install) = &self.install_http {
+            install(&mut engine);
         }
         Ok(engine)
     }
