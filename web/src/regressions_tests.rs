@@ -394,6 +394,33 @@ component App:
 }
 
 #[test]
+fn mutation_completion_can_use_state_the_view_never_reads() {
+    let (_temp, request) = fixture(
+        r#"source save() -> string:
+  url "https://publication.example/save"
+  method "POST"
+component App:
+  state seed = "Saved"
+  state prefix = seed + " "
+  state message = ""
+  mutation result as shape string then finish
+  action commit:
+    send result = save()
+  action finish:
+    match result:
+      some(value):
+        message = prefix + value
+      none:
+        message = "Failed"
+  view:
+    button "Save" press=commit
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
 fn sending_to_an_http_source_named_copy_text_keeps_the_declared_destination() {
     let (_temp, req) = fixture(
         r#"source copyText(value: string) -> bool:
@@ -421,6 +448,22 @@ component App:
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(html.contains(r#"send(0,0,["outbox"])"#));
     assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
+}
+
+#[test]
+fn calculated_lengths_require_complete_pixel_slots() {
+    let source = include_str!("../tests/numeric-lengths.contract.in");
+    for width in [
+        "calc(${size} * 1px)",
+        "calc(${size}px + ${size}%)",
+        "calc(${size}qu + 25px)",
+        "calc(.${size}px + 25px)",
+        "calc(1e${size}px + 25px)",
+        "calc(${size}px + 25px",
+    ] {
+        let (_temp, request) = fixture(&source.replace("calc(${size}px + 25px)", width));
+        refused(&request, "width needs numeric slots in a fixed template");
+    }
 }
 
 #[test]
@@ -624,6 +667,53 @@ fn timer_without_handlers_does_not_borrow_a_text_range() {
     let d = refused(&request, "timer");
     assert!(!d.message.contains("Node 0"), "{d:?}");
     assert!(d.range.is_none(), "{d:?}");
+}
+
+#[test]
+fn route_depth_reads_the_stack_length() {
+    let source = r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    text `${depth(nav)}` testId="depth"
+"#;
+    for development in [false, true] {
+        let (_dir, mut req) = fixture(source);
+        req.development = development;
+        let result = build(&req);
+        assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+        let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+        assert!(html.contains(r#"data-testid="depth">1<"#), "{html}");
+        if development {
+            assert!(html.contains("String(nav.stack.length)"), "{html}");
+        } else {
+            assert!(!html.contains("<script"), "{html}");
+        }
+    }
+}
+
+#[test]
+fn route_depth_uses_the_result_of_a_move() {
+    let (_dir, mut req) = fixture(
+        r#"routes nav:
+  home "/" render=build:
+    item "/items/:id"
+component App:
+  view:
+    text `${depth(push(nav, "/items/1"))}` testId="depth"
+"#,
+    );
+    req.development = false;
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"data-testid="depth">2<"#), "{html}");
+    let shell = std::fs::read_to_string(req.out.join("routes/1.html")).unwrap();
+    assert!(shell.contains("function routeMove("), "{shell}");
+    assert!(
+        shell.contains(r#"routeMove("push", nav, "/items/1").stack.length"#),
+        "{shell}"
+    );
 }
 
 #[test]
@@ -1235,4 +1325,45 @@ fn translate_transition_prints_as_css() {
         "{html}"
     );
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn retain_focus_on_a_container_marks_the_container_and_installs_the_listener() {
+    let (_dir, req) = fixture(
+        r#"component App:
+  state n = 0
+  action go:
+    n = n + 1
+  view:
+    column retainFocus=true:
+      button press=go:
+        text "Go"
+"#,
+    );
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"<div data-k="n0" data-exact-retain-focus"#));
+    assert!(html.contains("'[data-exact-retain-focus]'"), "{html}");
+}
+
+#[test]
+fn text_shadow_and_font_settings_print_as_css() {
+    let (_dir, req) = fixture(
+        r#"component App:
+  view:
+    text "Hi" text-shadow="1px 2px 3px light-dark(#555555, #aaaaaa)" font-variation-settings="'wght' 500" font-feature-settings="'liga' 0"
+"#,
+    );
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    for css in [
+        "html{color-scheme:light dark}",
+        "text-shadow:1px 2px 3px light-dark(#555555ff, #aaaaaaff);",
+        "font-variation-settings:&quot;wght&quot; 500;",
+        "font-feature-settings:&quot;liga&quot; 0;",
+    ] {
+        assert!(html.contains(css), "{css}");
+    }
 }

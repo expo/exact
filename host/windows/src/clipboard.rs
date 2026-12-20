@@ -1,8 +1,9 @@
+//! Bounded Unicode text transfer for native Windows controls (LLP 1197 D2).
+use windows::core::{Error, Owned, Result};
 use windows::Win32::{
     Foundation::*,
     System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT},
 };
-use windows_core::{Error, Owned, Result};
 
 const TEXT: u32 = CF_UNICODETEXT.0 as u32;
 const MAX_UNITS: usize = 8 * 1024 * 1024;
@@ -46,36 +47,32 @@ fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
     })
 }
 
-fn copy(hwnd: HWND, store: &exact_windows_editor::tsf::Store) -> Result<()> {
-    let text = store.selected_rope()?;
-    let mut size = text.len_utf16_cu() + 1;
-    for chunk in text.chunks() {
-        if chunk.contains('\0') {
-            return Err(E_INVALIDARG.into());
-        }
-        // Rope chunks never split a CRLF. Only lone breaks need another unit.
-        size += chunk.bytes().filter(|&c| c == b'\n').count();
-        if chunk.contains('\r') {
-            size += chunk.matches('\r').count();
-            size -= 2 * chunk.matches("\r\n").count();
-        }
-        if size > MAX_UNITS {
+/// Copy Unicode text, including the case where a chunk ends between CR and LF.
+/// The caller owns the window and decides whether the input may write.
+pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> Result<()> {
+    let mut size = 1;
+    for unit in lf(chunks.clone().flat_map(str::encode_utf16)) {
+        size += 1 + usize::from(unit == 10);
+        if unit == 0 || size > MAX_UNITS {
             return Err(E_INVALIDARG.into());
         }
     }
     unsafe {
         let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size * 2)?);
         locked(*block, |data| {
-            let output = std::slice::from_raw_parts_mut(data, size);
             // Leave the final zero from GlobalAlloc as the terminator.
-            let mut dest = output[..size - 1].iter_mut();
-            for chunk in text.chunks() {
-                for u in lf(chunk.encode_utf16()) {
-                    if u == 10 {
-                        *dest.next().ok_or(E_INVALIDARG)? = 13;
-                    }
-                    *dest.next().ok_or(E_INVALIDARG)? = u;
+            let mut dest = std::slice::from_raw_parts_mut(data, size - 1).iter_mut();
+            for unit in lf(chunks.flat_map(str::encode_utf16)) {
+                if unit == 0 {
+                    return Err(E_INVALIDARG.into());
                 }
+                if unit == 10 {
+                    *dest.next().ok_or(E_INVALIDARG)? = 13;
+                }
+                *dest.next().ok_or(E_INVALIDARG)? = unit;
+            }
+            if dest.len() != 0 {
+                return Err(E_INVALIDARG.into());
             }
             Ok(())
         })?;
@@ -88,11 +85,13 @@ fn copy(hwnd: HWND, store: &exact_windows_editor::tsf::Store) -> Result<()> {
     }
 }
 
-pub(super) fn has_text() -> bool {
+#[cfg(feature = "clipboard-paste")]
+pub fn has_text() -> bool {
     unsafe { IsClipboardFormatAvailable(TEXT).is_ok() }
 }
 
-pub(super) fn paste(hwnd: HWND, multiline: bool) -> Result<Option<String>> {
+#[cfg(feature = "clipboard-paste")]
+pub fn paste(hwnd: HWND, multiline: bool) -> Result<Option<String>> {
     let text = unsafe {
         let _clipboard = Clipboard::open(hwnd)?;
         if !has_text() {
@@ -126,7 +125,8 @@ pub(super) fn paste(hwnd: HWND, multiline: bool) -> Result<Option<String>> {
     Ok((!text.is_empty()).then_some(text))
 }
 
-pub(super) fn replacement(
+#[cfg(feature = "fields")]
+pub fn replacement(
     hwnd: HWND,
     store: &exact_windows_editor::tsf::Store,
     command: u32,
@@ -143,6 +143,6 @@ pub(super) fn replacement(
     if command == WM_CLEAR {
         return Ok(Some(String::new()));
     }
-    copy(hwnd, store)?;
+    write(hwnd, store.selected_rope()?.chunks())?;
     Ok((command == WM_CUT).then(String::new))
 }

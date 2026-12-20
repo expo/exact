@@ -404,6 +404,15 @@ pub(crate) fn check_style_value(
     if a.name == "-exact-safe-area-ignore" {
         return safe_area_ignore(&a.value).map(|_| ());
     }
+    // Bytecode inference can join a missing arm with an unknown inner
+    // choice as option<?>. In a style, a missing arm clears the row.
+    let inferred = match ty {
+        Ty::Option(inner) if **inner == Ty::Unknown && matches!(a.value, Expr::Ternary(..)) => {
+            contract_types::style_value(&a.value, scope, shapes).ok()
+        }
+        _ => None,
+    };
+    let ty = inferred.as_ref().unwrap_or(ty);
     // A pin names the design's axes, which the runner resolves (LLP 1121 D5).
     let syntax = row_syntax(rows);
     if syntax == StyleSyntax::ModePins {
@@ -445,7 +454,12 @@ fn style_value(
     if syntax == StyleSyntax::Sides {
         if let Some(sides) = super::shorthands::sides(&a.name, &a.value)? {
             for (row, value) in rows.iter().zip(sides) {
-                let side = Attr { value, ..a.clone() };
+                let side = Attr {
+                    name: a.name.clone(),
+                    value,
+                    span: a.span,
+                    written: a.written,
+                };
                 check_style_value(
                     cx,
                     &side,
@@ -526,17 +540,13 @@ fn style_value(
             }
             // @ref LLP 1081 D5 — `--exact-*` names are the web host's own,
             // but for the safe area an author reads (LLP 1123 D9).
-            if v.len() >= 8
-                && v.as_bytes().windows(2).any(|w| w == b"--")
-                && v.to_ascii_lowercase()
-                    .match_indices("--exact-")
-                    .any(|(i, _)| {
-                        let suffix = &v[i + 2..];
-                        let end =
-                            suffix.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
-                        !crate::var_tokens::host_property(&suffix[..end.unwrap_or(suffix.len())])
-                    })
-            {
+            if v.as_bytes().windows(8).enumerate().any(|(i, w)| {
+                w.eq_ignore_ascii_case(b"--exact-") && {
+                    let suffix = &v[i + 2..];
+                    let end = suffix.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+                    !crate::var_tokens::host_property(&suffix[..end.unwrap_or(suffix.len())])
+                }
+            }) {
                 return err(
                     "lower-attr-value",
                     format!("`--exact-*` names are the host's own; write the author's `-exact-` name: `{}=\"{v}\"`", a.name),
@@ -616,17 +626,17 @@ fn style_value(
             // A shadow token's name: its values were checked as this row's
             // (`theme::measure_row`), not the name's own text.
             // A metric's name in a sheet the compiler wrote is its platform's value (LLP 1115.002 D6).
-            let why = if crate::theme::measure_named(cx, v).is_some()
-                || (!a.written && exact_kernel_style::style::metrics::sheet(v).is_some())
-            {
-                None
-            } else if rows.contains(&StyleId::BackgroundImage) {
+            let is_token = || {
+                crate::theme::measure_named(cx, v).is_some()
+                    || (!a.written && exact_kernel_style::style::metrics::sheet(v).is_some())
+            };
+            let why = if rows.contains(&StyleId::BackgroundImage) && !is_token() {
                 exact_kernel_style::gradient::BackgroundImage::check(v).err()
-            } else if rows.contains(&StyleId::MaskImage) {
+            } else if rows.contains(&StyleId::MaskImage) && !is_token() {
                 exact_kernel_style::gradient::BackgroundImage::check_mask(v).err()
-            } else if rows.contains(&StyleId::TextShadow) {
+            } else if rows.contains(&StyleId::TextShadow) && !is_token() {
                 exact_kernel_style::style::TextShadow::check(v).err()
-            } else if rows.contains(&StyleId::CornerShape) {
+            } else if rows.contains(&StyleId::CornerShape) && !is_token() {
                 exact_kernel_style::corner::CornerShape::check(v).err()
             } else {
                 None
