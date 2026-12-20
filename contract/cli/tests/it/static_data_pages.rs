@@ -2,8 +2,8 @@
 //! and LLP 1235 (pure compile-time `pages=<expr>`).
 
 use super::diagnostics::App as TempApp;
-use crate::exact_runner::Runner;
 use crate::exact_runner::Kernel;
+use crate::exact_runner::Runner;
 use exact_plan::Opcode;
 use std::fs;
 
@@ -293,9 +293,15 @@ component App:
     let runner = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
     let k = runner.kernel();
     let count_node = k.node_by_key(k.find_by_test_id("count")[0]).unwrap();
-    assert_eq!(count_node.props.str(exact_kernel_style::PropId::Text), Some("2"));
+    assert_eq!(
+        count_node.props.str(exact_kernel_style::PropId::Text),
+        Some("2")
+    );
     let first_node = k.node_by_key(k.find_by_test_id("first")[0]).unwrap();
-    assert_eq!(first_node.props.str(exact_kernel_style::PropId::Text), Some("p1"));
+    assert_eq!(
+        first_node.props.str(exact_kernel_style::PropId::Text),
+        Some("p1")
+    );
 }
 
 #[test]
@@ -1066,7 +1072,7 @@ component App:
 }
 
 #[test]
-fn reserved_literals_refuse_redirects_typed_parameters_and_static_pages() {
+fn reserved_literals_refuse_redirects_and_typed_parameters() {
     let app = TempApp::new("reserved-options");
     app.write(
         "app.json",
@@ -1079,7 +1085,6 @@ fn reserved_literals_refuse_redirects_typed_parameters_and_static_pages() {
     for row in [
         r#"redirect "/old/:id" -> item"#,
         r#"order "/orders/:number: uint""#,
-        r#"guide "/guide/:slug" render=build pages=[]"#,
     ] {
         let source = format!(
             r#"routes nav:
@@ -1103,4 +1108,46 @@ component App:
         let published = contract::compile_path_mapped_with_omissions(&path, false).map(drop);
         assert_eq!(published, Err(vec![error]), "{row}");
     }
+}
+
+#[test]
+fn reserved_literals_admit_static_pages_whose_slugs_name_no_literal() {
+    let app = TempApp::new("reserved-static");
+    app.write(
+        "app.json",
+        &serde_json::json!({
+            "app": {"id": "dev.exact.shop", "name": "Shop"},
+            "web_routes": {"reserved_literals": true}
+        })
+        .to_string(),
+    );
+    let source = r#"routes nav:
+  home "/" render=build
+  bookmarks "/shop/bookmarks" render=build
+  category "/shop/:category"
+  guide "/guide/:slug" render=build pages=["intro", "faq"]
+component App:
+  view:
+    link href=path("category", "figures"):
+      text top(nav).name
+"#;
+    let path = app.write("app.contract", source);
+    let publish = || contract::compile_path_mapped_with_omissions(&path, false).map(drop);
+    let report = contract::check_path(&path);
+    assert!(report.ok, "{:?}", report.diagnostics);
+    publish().unwrap();
+    // The literal still reserves its path: naming it through the capture is refused.
+    let shadowed = source.replace("\"figures\"", "\"bookmarks\"");
+    app.write("app.contract", &shadowed);
+    let report = contract::check_path(&path);
+    assert_eq!(report.diagnostics[0].error.id, "route-unknown");
+    assert_eq!(publish().unwrap_err()[0].id, "route-unknown");
+    // A static page whose path is a reserved literal is two routes for one URL.
+    let claimed = source.replace(
+        r#"guide "/guide/:slug" render=build pages=["intro", "faq"]"#,
+        r#"guide "/shop/:slug" render=build pages=["bookmarks"]"#,
+    );
+    app.write("app.contract", &claimed);
+    let report = contract::check_path(&path);
+    assert_eq!(report.diagnostics[0].error.id, "route-pages-collision");
 }

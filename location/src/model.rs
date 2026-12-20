@@ -714,14 +714,16 @@ impl<'a> Routes<'a> {
 
     /// A full literal path declared before a capture reserves that one URL.
     /// Both the lookup trie and a first-match browser codec select the literal.
-    pub fn with_reserved_literals(rows: &'a [Route<'a>]) -> Result<Self, Refusal> {
-        Self::checked(
-            rows,
-            RouteIndex {
-                reserve_literals: true,
-                ..Default::default()
-            },
-        )
+    pub fn with_reserved_literals(
+        rows: &'a [Route<'a>],
+        pages: impl IntoIterator<Item = (&'a str, StaticPages)>,
+    ) -> Result<Self, Refusal> {
+        let index = RouteIndex {
+            reserve_literals: true,
+            pages: pages.into_iter().collect(),
+            ..Default::default()
+        };
+        Self::checked(rows, index)
     }
 
     fn checked(rows: &'a [Route<'a>], mut index: RouteIndex<'a>) -> Result<Self, Refusal> {

@@ -955,7 +955,7 @@ component App:
     assert!(CodecSpec::from_plan(&plan).reserve_literals);
     let params = super::super::location_params(&plan);
     let rows = super::super::location_rows(&plan, &params);
-    let table = exact_location::Routes::with_reserved_literals(&rows).unwrap();
+    let table = exact_location::Routes::with_reserved_literals(&rows, []).unwrap();
 
     assert_eq!(
         table.open("/items/new").unwrap().destination().route(),
@@ -1088,6 +1088,49 @@ const category=routeRows.find(row=>row.name==='category');
 if(routeURL('/shop/bookmarks').row.name!=='bookmarks')throw Error('lost literal');
 const figures=routePathname(category,{category:'figures'});
 if(figures!=='/shop/figures'||routeURL(figures).row!==category)throw Error('lost capture');
+let refused;
+try{routePathname(category,{category:'bookmarks'});}catch(error){refused=error;}
+if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('shadowed destination');
+"#,
+    );
+    let output = crate::tests::bun::run(&js);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_reserved_literal_beside_static_pages_opens_directly_and_pages_stay_closed() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" render=build
+  bookmarks "/shop/bookmarks" render=build
+  category "/shop/:category"
+  guide "/guide/:slug" render=build pages=["intro", "faq"]
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    for url in ["/shop/bookmarks", "/shop/figures", "/guide/intro"] {
+        assert_eq!(crate::routes::href(&plan, url).unwrap(), url);
+    }
+    assert!(crate::routes::href(&plan, "/guide/other").is_err());
+    let mut js = emit_for_plan(&plan);
+    js.push_str(
+        r#"
+const category=routeRows.find(row=>row.name==='category');
+if(routeURL('/shop/bookmarks').row.name!=='bookmarks')throw Error('lost literal');
+if(routeURL('/shop/figures').row!==category)throw Error('lost capture');
+if(routeURL('/guide/faq').row.name!=='guide')throw Error('lost static page');
+let closed;
+try{routeURL('/guide/other');}catch(error){closed=error;}
+if(closed?.reason!=='UnknownRoute')throw Error('open static page');
 let refused;
 try{routePathname(category,{category:'bookmarks'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('shadowed destination');
