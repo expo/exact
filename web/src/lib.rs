@@ -1170,9 +1170,11 @@ fn prepare_inner(
         }
         let viewport = if page.viewport_activation {
             resource::sources::paint_guard(
-                &plan,
                 census.fragment.is_none(),
-                page.viewport_reads.as_ref(),
+                page.viewport_reads
+                    .as_ref()
+                    .unwrap_or_else(|| plan.viewport_reads()),
+                page.autofocus,
             )
             .map_err(|why| {
                 refusal(
