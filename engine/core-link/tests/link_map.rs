@@ -94,12 +94,9 @@ const SESSIONS: &[&str] = &[
 
 const FLEX_RESUME: &[&str] = &["exact_layout_flex", "resume"];
 
-// The bound entry and what only it instantiates: the reader that hands each selected
-// number over as its lexeme, the reader of a GraphQL reply's errors pass after it,
-// which converts no number, and the conformance of a value so read. No product's plan
-// binds a source to a collection yet, so every product, `fetch` and `queued` among
-// them, holds none of it; a product binding a source to a collection becomes its
-// first user.
+// Only a source bound to a collection needs to preserve number spellings, check
+// their types and scan GraphQL errors without converting the numbers again.
+// None of the products binds a source, including `fetch` and `queued`.
 const BOUND_READER: Family = Family {
     path: &["exact_core_fetch"],
     named: &["decode_bound", "Spelled", "Checked", "conforms_spelled"],
@@ -108,6 +105,7 @@ const BOUND_READER: Family = Family {
 };
 
 const PAINT_OP: &[&str] = &["exact_core_plan", "paint", "PaintOp"];
+const OVERFLOW: &[&str] = &["exact_schema", "generated", "Overflow"];
 
 const fn paint(named: &'static [&'static str], users: &'static [&'static str]) -> Family {
     Family {
@@ -394,8 +392,8 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
-        path: &["exact_schema", "generated"],
-        named: &["Overflow"],
+        path: OVERFLOW,
+        named: &["from_name"],
         users: &["scroll"],
         bound: None,
     },
@@ -549,11 +547,8 @@ const OWN: &[(&[&str], &str, u64)] = &[
 impl Family {
     /// Whether a kept section is the family's.
     fn holds(&self, s: &Section) -> bool {
-        if self.path == PAINT_OP {
-            return self
-                .named
-                .iter()
-                .any(|method| paint_method(&s.name, method));
+        if self.path == PAINT_OP || self.path == OVERFLOW {
+            return resolved::names_method(&s.name, self.path, self.named);
         }
         s.of(self.path) && (self.named.is_empty() || self.named.iter().any(|n| s.names_item(n)))
     }
@@ -577,19 +572,32 @@ impl Family {
     }
 }
 
-// A writer can be inside FnOnce::call_once. Match both paths in the symbol.
-fn paint_method(symbol: &str, method: &str) -> bool {
-    symbol.contains("PaintOp")
-        && resolved::names(symbol, PAINT_OP)
-        && resolved::names(symbol, &["exact_core_plan", "paint", method])
+#[test]
+fn paint_writer_checks_the_receiver_and_method_inside_a_closure() {
+    let fit = |name: &str| resolved::names_method(name, PAINT_OP, &["fit"]);
+    let s = "_RNvYNCNvMNtC15exact_core_plan5paintNtB7_7PaintOp3fit0INtNtNtC4core3ops8function6FnOnceTuEE9call_once";
+    assert!(fit(s));
+    assert!(!fit(&s.replace("3fit", "2em")));
+    assert!(!fit(&s.replace("PaintOp", "OtherOp")));
+    // OtherOp::fit::<PaintOp>() mentions both names.
+    let other = "_RINvMNtC15exact_core_plan5paintNtB3_7OtherOp3fitNtB3_7PaintOpE";
+    assert!(!fit(other));
 }
 
 #[test]
-fn paint_writer_checks_the_receiver_and_method_inside_a_closure() {
-    let s = "_RNCNvMNtC15exact_core_plan5paintNtB4_7PaintOp3fit0";
-    assert!(paint_method(s, "fit"));
-    assert!(!paint_method(s, "em"));
-    assert!(!paint_method(&s.replace("PaintOp", "OtherOp"), "fit"));
+fn scroll_requires_the_overflow_name_reader() {
+    let reader = FAMILIES.iter().find(|f| f.path == OVERFLOW).unwrap();
+    let holds = |name: &str| {
+        reader.holds(&Section {
+            path: symbol_path(&name[2..]).unwrap(),
+            object: "exact_schema".into(),
+            name: name.into(),
+            size: 1,
+        })
+    };
+    let symbol = "_RNvMNtC12exact_schema9generatedNtB2_8Overflow9from_name";
+    assert!(holds(symbol));
+    assert!(!holds(&symbol.replace("from_name", "from_wire")));
 }
 
 /// The bound a product is held to on a family: its own, or else the family's.
@@ -1057,10 +1065,8 @@ fn a_family_over_its_bound_is_refused() {
     }
 }
 
-/// Seed: the bound path's family over symbols the fetch crate emits. A list holding one
-/// method of the reader that hands numbers over as lexemes, one of its errors pass's
-/// reader and the bound entry is refused in every product by all three; a list holding
-/// only the converting reader's methods, which `decode` links, is refused by it in none.
+/// Every product must reject all three bound symbols while allowing the methods
+/// that `decode` uses to convert numbers.
 #[test]
 fn the_bound_path_is_found_by_name_and_not_in_the_converting_reader() {
     let reader = "NvMNtCs7gHiJIBzqyS_16exact_core_fetch6selectINtB2_6ReaderNtNtB2_5bound";
