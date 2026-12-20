@@ -2,7 +2,9 @@
 //! module, a generated source location, the system imports, the linker's own, a resource, or
 //! the headers and link edit that no symbol owns. `apple/ledger.toml` caps each device group.
 use crate::Result;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::{fs, path::Path};
 
 mod v0;
@@ -57,58 +59,94 @@ fn resources(
 
 /// The crate a Rust symbol's path starts in, from either mangling.
 pub fn rust_crate(name: &str) -> Option<&str> {
-    if let Some(rest) = name.strip_prefix("__ZN") {
-        return identifier(rest);
+    rust_crate_bytes(name.as_bytes())
+}
+
+fn rust_crate_bytes(name: &[u8]) -> Option<&str> {
+    if let Some(rest) = name.strip_prefix(b"__ZN") {
+        return identifier_tail(rest).map(|(n, _)| n);
     }
-    let rest = name.strip_prefix("__R")?;
+    let rest = name.strip_prefix(b"__R")?;
     // A crate root is `C`, an optional `s<base62>_` disambiguator, then a length-prefixed name.
-    (0..rest.len())
-        .filter(|&i| rest.as_bytes()[i] == b'C')
-        .find_map(|i| {
-            let mut tail = &rest[i + 1..];
-            if let Some(after) = tail.strip_prefix('s') {
-                tail = &after[after.find('_')? + 1..];
+    let mut pos = 0;
+    while let Some(rel) = rest[pos..].iter().position(|&b| b == b'C') {
+        pos += rel + 1;
+        let mut tail = &rest[pos..];
+        if let Some(after) = tail.strip_prefix(b"s") {
+            let Some(us) = after.iter().position(|&b| b == b'_') else {
+                continue;
+            };
+            tail = &after[us + 1..];
+        }
+        if let Some((ident, _)) = identifier_tail(tail) {
+            return Some(ident);
+        }
+    }
+    None
+}
+
+fn identifier_tail(text: &[u8]) -> Option<(&str, &[u8])> {
+    let mut length = 0usize;
+    let mut digits = 0usize;
+    while let Some(&b) = text.get(digits).filter(|b| b.is_ascii_digit()) {
+        length = length.checked_mul(10)?.checked_add(usize::from(b - b'0'))?;
+        digits += 1;
+    }
+    let name = (length > 0)
+        .then(|| text.get(digits..digits + length))
+        .flatten()?;
+    let (&first, rest) = name.split_first()?;
+    ((first.is_ascii_alphabetic() || first == b'_')
+        && rest.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_'))
+    .then(|| {
+        std::str::from_utf8(name)
+            .ok()
+            .map(|n| (n, &text[digits + length..]))
+    })
+    .flatten()
+}
+
+fn link_map_rows(map: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut section: &[u8] = b"";
+    map.strip_suffix(b"\n")
+        .unwrap_or(map)
+        .split(|&b| b == b'\n')
+        .filter_map(move |line| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if let Some(h) = line.strip_prefix(b"# ") {
+                if h.ends_with(b":") {
+                    section = h;
+                }
+                return None;
             }
-            identifier(tail)
+            Some((section, line))
         })
 }
 
-fn identifier_tail(text: &str) -> Option<(&str, &str)> {
-    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-    let length: usize = text[..digits].parse().ok().filter(|&n| n > 0)?;
-    let name = text.get(digits..digits + length)?;
-    let mut chars = name.chars();
-    let first = chars.next()?;
-    (first.is_ascii_alphabetic() || first == '_')
-        .then_some(())
-        .filter(|()| chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
-        .map(|()| (name, &text[digits + length..]))
-}
-
-fn identifier(text: &str) -> Option<&str> {
-    identifier_tail(text).map(|(name, _)| name)
-}
-
-fn swift_module_tail(name: &str) -> Option<(&str, &str)> {
-    name.strip_prefix("_$s").and_then(identifier_tail)
-}
-
-fn link_map_rows(map: &str) -> impl Iterator<Item = (&str, &str)> {
-    let mut section = "";
-    map.lines().filter_map(move |line| {
-        if let Some(header) = line.strip_prefix("# ") {
-            if header.ends_with(':') {
-                section = header;
-            }
-            return None;
-        }
-        Some((section, line))
-    })
-}
-
 #[inline]
-fn hex_u64(value: &str) -> Option<u64> {
-    u64::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok()
+fn split_byte(raw: &[u8], delim: u8) -> Option<(&[u8], &[u8])> {
+    let i = raw.iter().position(|&b| b == delim)?;
+    Some((&raw[..i], &raw[i + 1..]))
+}
+
+#[inline(always)]
+fn parse_radix(raw: &[u8], radix: u32) -> Option<u64> {
+    let s = raw.trim_ascii();
+    let s = if radix == 16 {
+        s.strip_prefix(b"0x").unwrap_or(s)
+    } else {
+        s
+    };
+    (!s.is_empty()).then(|| {
+        s.iter().try_fold(0u64, |acc, &b| {
+            acc.checked_mul(u64::from(radix))?
+                .checked_add(u64::from((b as char).to_digit(radix)?))
+        })
+    })?
+}
+
+fn hex_u64(raw: &[u8]) -> Option<u64> {
+    parse_radix(raw, 16)
 }
 
 type GroupKey<'a> = (&'static str, &'a str);
@@ -145,26 +183,19 @@ fn classify_object<'a>(object: &'a str, swift: Option<&'a str>) -> (bool, GroupK
     }
 }
 
-#[inline]
-fn group_key<'a>(name: &'a str, (is_archive, base): (bool, GroupKey<'a>)) -> GroupKey<'a> {
-    if let Some(krate) = rust_crate(name) {
-        ("rust:", krate)
-    } else if is_archive
-        && name.starts_with("literal string: exact3/generated/")
-        && name.ends_with(".rs")
-    {
-        ("", BUILD_PATHS)
-    } else {
-        base
-    }
+fn format_key((prefix, name): GroupKey<'_>) -> String {
+    let mut out = String::with_capacity(prefix.len() + name.len());
+    out.push_str(prefix);
+    out.push_str(name);
+    out
 }
 
-fn format_key((prefix, name): GroupKey<'_>) -> String {
-    if prefix.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{prefix}{name}")
-    }
+struct Obj<'a> {
+    path: Cow<'a, str>,
+    flags: u8,
+    exact_swift: Option<&'a str>,
+    fallback_swift: Option<&'a str>,
+    fallback_bytes: u64,
 }
 
 /// Groups the map's live symbols; what they leave of `total` is `UNOWNED`.
@@ -179,26 +210,56 @@ pub fn of_link_map_for_module(
     total: u64,
     app_module: Option<&str>,
 ) -> Result<Ledger> {
-    let map = String::from_utf8_lossy(bytes);
-    let mut objects: HashMap<u32, &str> = HashMap::new();
-    let mut symbols: Vec<(u32, u64, &str)> = Vec::with_capacity(bytes.len() / 96);
+    // Flags: 1=archive, 2=dot_o, 4=exact_host, 8=has_swift, 16=has_fallback.
+    let mut dense: Vec<Option<Obj<'_>>> = Vec::with_capacity(256);
+    let mut sparse: HashMap<u32, Obj<'_>> = HashMap::new();
     // Mach-O zero-fill sections occupy virtual memory but no bytes in the file.
     let mut zero_fill = Vec::new();
-    for (section, line) in link_map_rows(&map) {
-        if section == "Object files:" {
-            if let Some((index, path)) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
-                if let Ok(index) = index.trim().parse() {
-                    objects.insert(index, path.trim());
+    let mut rust_counts: HashMap<&str, u64> = HashMap::with_capacity(64);
+    let mut last_rust = ("", 0u64);
+    let mut build_paths: Option<u64> = None;
+    let mut live = 0u64;
+    for (section, raw) in link_map_rows(bytes) {
+        if section == b"Object files:" {
+            if let Some((index, path)) = raw
+                .strip_prefix(b"[")
+                .and_then(|l| split_byte(l, b']'))
+                .and_then(|(i, p)| Some((u32::try_from(parse_radix(i, 10)?).ok()?, p)))
+            {
+                let path = String::from_utf8_lossy(path.trim_ascii());
+                let is_archive = path.contains(".a(");
+                let is_dot_o = path.ends_with(".o") && !is_archive;
+                let is_host = is_dot_o
+                    && Path::new(path.as_ref()).file_name() == Some("ExactHost.o".as_ref());
+                let obj = Obj {
+                    path,
+                    flags: u8::from(is_archive)
+                        | (u8::from(is_dot_o) << 1)
+                        | (u8::from(is_host) << 2),
+                    exact_swift: None,
+                    fallback_swift: None,
+                    fallback_bytes: 0,
+                };
+                if (index as usize) < 65_536 {
+                    if index as usize >= dense.len() {
+                        dense.resize_with(index as usize + 1, || None);
+                    }
+                    dense[index as usize] = Some(obj);
+                } else {
+                    sparse.insert(index, obj);
                 }
             }
             continue;
         }
-        if section == "Sections:" {
-            let mut fields = line.split_whitespace();
-            let start = fields.next().and_then(hex_u64);
-            let size = fields.next().and_then(hex_u64);
-            if fields.next() == Some("__DATA")
-                && matches!(fields.next(), Some("__bss" | "__common" | "__thread_bss"))
+        if section == b"Sections:" {
+            let row = String::from_utf8_lossy(raw);
+            let mut f = row.split_whitespace();
+            let (start, size) = (
+                f.next().and_then(|s| hex_u64(s.as_bytes())),
+                f.next().and_then(|s| hex_u64(s.as_bytes())),
+            );
+            if f.next() == Some("__DATA")
+                && matches!(f.next(), Some("__bss" | "__common" | "__thread_bss"))
             {
                 if let (Some(start), Some(size)) = (start, size) {
                     zero_fill.push(start..start.saturating_add(size));
@@ -206,52 +267,118 @@ pub fn of_link_map_for_module(
             }
             continue;
         }
-        if section != "Symbols:" {
+        if section != b"Symbols:" {
             continue;
         }
-        let mut fields = line.splitn(3, '\t');
-        let (Some(address), Some(size), Some(rest)) = (fields.next(), fields.next(), fields.next())
+        let Some((addr, size_b, rest)) =
+            split_byte(raw, b'\t').and_then(|(a, r)| split_byte(r, b'\t').map(|(s, r)| (a, s, r)))
         else {
             continue;
         };
         if !zero_fill.is_empty()
-            && hex_u64(address)
-                .is_some_and(|addr| zero_fill.iter().any(|range| range.contains(&addr)))
+            && hex_u64(addr).is_some_and(|a| zero_fill.iter().any(|r| r.contains(&a)))
         {
             continue;
         }
-        let Some(size) = hex_u64(size) else {
+        let Some((size, (idx, name_b))) =
+            hex_u64(size_b).zip(rest.strip_prefix(b"[").and_then(|l| split_byte(l, b']')))
+        else {
             continue;
         };
-        let Some((index, name)) = rest.strip_prefix('[').and_then(|l| l.split_once(']')) else {
-            continue;
+        let Some(obj) = parse_radix(idx, 10)
+            .and_then(|v| u32::try_from(v).ok())
+            .and_then(|id| {
+                dense
+                    .get_mut(id as usize)
+                    .and_then(Option::as_mut)
+                    .or_else(|| sparse.get_mut(&id))
+            })
+        else {
+            let line = String::from_utf8_lossy(raw);
+            return Err(format!("link map names no object file for {line}").into());
         };
-        let index = index
-            .trim()
-            .parse()
-            .ok()
-            .filter(|i| objects.contains_key(i))
-            .ok_or_else(|| format!("link map names no object file for {line}"))?;
-        symbols.push((index, size, name.trim()));
-    }
-    let swift_objects = infer_swift_objects(&objects, &symbols, app_module);
-    let classes: HashMap<u32, (bool, GroupKey<'_>)> = objects
-        .iter()
-        .map(|(&i, &path)| (i, classify_object(path, swift_objects.get(&i).copied())))
-        .collect();
-    let mut counts: HashMap<GroupKey<'_>, u64> = HashMap::with_capacity(64);
-    for (index, size, name) in symbols {
-        *counts.entry(group_key(name, classes[&index])).or_insert(0) += size;
-    }
-    let mut ledger = Ledger::new();
-    let mut live = 0u64;
-    for (key, size) in counts {
+        let name_b = name_b.trim_ascii();
+        if obj.flags & 2 != 0 {
+            if name_b.starts_with(b"_$s")
+                || name_b.starts_with(b"$s")
+                || name_b.starts_with(b"l_$s")
+            {
+                obj.flags |= 8;
+            }
+            if obj.exact_swift.is_none() {
+                if let Some((module, tail)) = name_b.strip_prefix(b"_$s").and_then(identifier_tail)
+                {
+                    let is_host = obj.flags & 4 != 0;
+                    if stem_matches_module(Path::new(obj.path.as_ref()), module)
+                        || (is_host
+                            && (tail.starts_with(b"11AppDelegate")
+                                || tail.starts_with(b"13SceneDelegate")))
+                    {
+                        obj.exact_swift = Some(module);
+                    } else if is_host && obj.fallback_swift.is_none() {
+                        obj.fallback_swift = Some(module);
+                    }
+                }
+            }
+        }
         live += size;
-        // An object fallback and a mangled symbol can name the same group.
-        *ledger.entry(format_key(key)).or_default() += size;
+        if let Some(krate) = rust_crate_bytes(name_b) {
+            if krate == last_rust.0 {
+                last_rust.1 += size;
+            } else {
+                if !last_rust.0.is_empty() {
+                    *rust_counts.entry(last_rust.0).or_insert(0) += last_rust.1;
+                }
+                last_rust = (krate, size);
+            }
+        } else if obj.flags & 1 != 0
+            && name_b.starts_with(b"literal string: exact3/generated/")
+            && name_b.ends_with(b".rs")
+        {
+            *build_paths.get_or_insert(0) += size;
+        } else {
+            obj.flags |= 16;
+            obj.fallback_bytes += size;
+        }
     }
     if live > total {
         return Err(format!("link-map symbols {live} exceed executable bytes {total}").into());
+    }
+    if !last_rust.0.is_empty() {
+        *rust_counts.entry(last_rust.0).or_insert(0) += last_rust.1;
+    }
+    let mut ledger = Ledger::new();
+    for (krate, size) in rust_counts {
+        *ledger.entry(format_key(("rust:", krate))).or_default() += size;
+    }
+    if let Some(size) = build_paths {
+        *ledger.entry(BUILD_PATHS.to_owned()).or_default() += size;
+    }
+    for obj in dense
+        .iter()
+        .flatten()
+        .chain(sparse.values())
+        .filter(|o| o.flags & 16 != 0)
+    {
+        let swift = (obj.flags & 2 != 0).then(|| {
+            app_module
+                .filter(|m| {
+                    obj.flags & 4 != 0
+                        || (obj.flags & 8 != 0
+                            && stem_matches_module(Path::new(obj.path.as_ref()), m))
+                })
+                .or(obj.exact_swift)
+                .or(obj.fallback_swift)
+        });
+        // An object fallback and a mangled symbol can name the same group.
+        let key = classify_object(obj.path.as_ref(), swift.flatten()).1;
+        if key.0.is_empty() {
+            if let Some(slot) = ledger.get_mut(key.1) {
+                *slot += obj.fallback_bytes;
+                continue;
+            }
+        }
+        *ledger.entry(format_key(key)).or_default() += obj.fallback_bytes;
     }
     ledger.insert(UNOWNED.into(), total - live);
     Ok(ledger)
@@ -264,64 +391,24 @@ fn stem_matches_module(path: &Path, module: &str) -> bool {
             stem == module
                 || stem
                     .strip_prefix(module)
-                    .is_some_and(|rest| rest.starts_with('-'))
+                    .is_some_and(|r| r.starts_with('-'))
         })
-}
-
-fn infer_swift_objects<'a>(
-    objects: &HashMap<u32, &'a str>,
-    symbols: &[(u32, u64, &'a str)],
-    app_module: Option<&'a str>,
-) -> HashMap<u32, &'a str> {
-    let mut found: HashMap<u32, (&'a str, bool)> = HashMap::new();
-    let mut swift_indices = HashSet::new();
-    for &(index, _, name) in symbols {
-        if name.starts_with("_$s") || name.starts_with("$s") || name.starts_with("l_$s") {
-            swift_indices.insert(index);
-        }
-    }
-    if let Some(module) = app_module {
-        for (&index, &object) in objects {
-            if !object.ends_with(".o") || object.contains(".a(") {
-                continue;
-            }
-            let path = Path::new(object);
-            let is_exact_host = path.file_name().and_then(|f| f.to_str()) == Some("ExactHost.o");
-            if is_exact_host
-                || (stem_matches_module(path, module) && swift_indices.contains(&index))
-            {
-                found.insert(index, (module, true));
-            }
-        }
-    }
-    for &(index, _, name) in symbols {
-        if matches!(found.get(&index), Some(&(_, true))) {
-            continue;
-        }
-        let Some((module, tail)) = swift_module_tail(name) else {
-            continue;
-        };
-        let object = objects[&index];
-        if !object.ends_with(".o") || object.contains(".a(") {
-            continue;
-        }
-        let path = Path::new(object);
-        let is_exact_host = path.file_name().and_then(|f| f.to_str()) == Some("ExactHost.o");
-        let exact = stem_matches_module(path, module)
-            || (is_exact_host
-                && (tail.starts_with("11AppDelegate") || tail.starts_with("13SceneDelegate")));
-        if exact {
-            found.insert(index, (module, true));
-        } else if is_exact_host {
-            found.entry(index).or_insert((module, false));
-        }
-    }
-    found.into_iter().map(|(i, (m, _))| (i, m)).collect()
 }
 
 #[cfg(test)]
 fn group(name: &str, object: &str, swift_object: Option<&str>) -> String {
-    format_key(group_key(name, classify_object(object, swift_object)))
+    let (is_archive, base) = classify_object(object, swift_object);
+    let key = if let Some(krate) = rust_crate(name) {
+        ("rust:", krate)
+    } else if is_archive
+        && name.starts_with("literal string: exact3/generated/")
+        && name.ends_with(".rs")
+    {
+        ("", BUILD_PATHS)
+    } else {
+        base
+    };
+    format_key(key)
 }
 
 /// What a release link of a product on the incremental core must not hold (LLP 1190 C8),
@@ -367,24 +454,14 @@ fn forbidden_crate(name: &str) -> Option<(&'static str, &'static str)> {
     if name == "core" || name == "alloc" {
         return None;
     }
-    if let Some(rest) = name.strip_prefix("exact_") {
-        return match rest {
-            "motion" => Some(("motion", "exact_motion")),
-            "kernel" => Some(("copied-engine", "exact_kernel")),
-            "runner" => Some(("copied-engine", "exact_runner")),
-            _ => None,
-        };
-    }
     FORBIDDEN.iter().find_map(|&(group, crates)| {
         crates
             .iter()
             .copied()
             .find(|&c| {
-                if c.ends_with('_') {
-                    name.starts_with(c)
-                } else {
-                    name == c
-                }
+                c.ends_with('_')
+                    .then(|| name.starts_with(c))
+                    .unwrap_or(name == c)
             })
             .map(|c| (group, c))
     })
@@ -498,21 +575,27 @@ impl Forbidden {
 
     /// The reading as a table: a row a crate, then the totals.
     pub fn table(&self) -> String {
-        let row = |name: &str, owned: u64, inlined: u64, named: u64| {
-            format!("{name:<16} {owned:>10} {inlined:>10} {named:>10}\n")
-        };
-        let mut out = format!(
-            "{:<16} {:>10} {:>10} {:>10}\n",
+        let mut out = String::with_capacity((self.crates.len() + 2) * 52);
+        let _ = writeln!(
+            out,
+            "{:<16} {:>10} {:>10} {:>10}",
             "crate", "owned", "inlined", "named only"
         );
         let mut total = [0u64; 3];
         for c in &self.crates {
-            out.push_str(&row(c.name, c.owned, c.inlined, c.named));
-            for (sum, bytes) in total.iter_mut().zip([c.owned, c.inlined, c.named]) {
-                *sum += bytes;
-            }
+            let _ = writeln!(
+                out,
+                "{:<16} {:>10} {:>10} {:>10}",
+                c.name, c.owned, c.inlined, c.named
+            );
+            total = [total[0] + c.owned, total[1] + c.inlined, total[2] + c.named];
         }
-        out + &row("total", total[0], total[1], total[2])
+        let _ = writeln!(
+            out,
+            "{:<16} {:>10} {:>10} {:>10}",
+            "total", total[0], total[1], total[2]
+        );
+        out
     }
 }
 
@@ -525,6 +608,26 @@ fn legacy_rust(name: &str) -> bool {
     let digits = hash.bytes().take_while(digit).count();
     let rest = &hash[digits..];
     name.starts_with("__ZN") && digits == 16 && (rest == "E" || rest.starts_with("E."))
+}
+
+#[inline]
+fn has_bytes(hay: &[u8], needle: &[u8], anchor: usize) -> bool {
+    let n = needle.len();
+    if hay.len() < n {
+        return false;
+    }
+    let (key, end, mut pos) = (needle[anchor], hay.len() - (n - 1 - anchor), anchor);
+    while let Some(rel) = (pos < end)
+        .then(|| hay[pos..end].iter().position(|&b| b == key))
+        .flatten()
+    {
+        let start = pos + rel - anchor;
+        if &hay[start..start + n] == needle {
+            return true;
+        }
+        pos += rel + 1;
+    }
+    false
 }
 
 /// The forbidden-object gate of LLP 1190 C8 over a release link's map, written before
@@ -549,62 +652,48 @@ fn legacy_rust(name: &str) -> bool {
 /// cannot read refuses the link. Dead-stripped symbols are not in the link and are not
 /// read.
 pub fn forbidden(map: &[u8]) -> Forbidden {
-    let map = String::from_utf8_lossy(map);
+    const ANCHORS: [usize; SENTINELS.len()] = [10, 24, 8, 10, 4];
     let mut out = Forbidden::default();
     let mut held: BTreeMap<(&str, &str), [u64; 3]> = BTreeMap::new();
     let mut reached = [0usize; SENTINELS.len()];
-    for (section, line) in link_map_rows(&map) {
-        if section == "Object files:" {
-            let path = line.split_once(']').map_or("", |(_, path)| path.trim());
-            if let Some((group, name)) = object_crate(path).and_then(forbidden_crate) {
+    for (section, raw) in link_map_rows(map) {
+        if section == b"Object files:" {
+            let path = split_byte(raw, b']').map_or(&[][..], |(_, p)| p.trim_ascii());
+            let path = String::from_utf8_lossy(path);
+            if let Some((group, name)) = object_crate(&path).and_then(forbidden_crate) {
                 out.objects
                     .push(format!("object of {group}: {name} in {path}"));
             }
             continue;
         }
-        if section != "Symbols:" {
+        if section != b"Symbols:" {
             continue;
         }
-        let mut fields = line.splitn(3, '\t');
-        let (Some(_), Some(size), Some(rest)) = (fields.next(), fields.next(), fields.next())
+        let Some((size_b, rest)) = split_byte(raw, b'\t').and_then(|(_, r)| split_byte(r, b'\t'))
         else {
             continue;
         };
-        let size = hex_u64(size).unwrap_or(0);
-        let name = rest.split_once(']').map_or(rest, |(_, name)| name).trim();
-        if name.len() >= 11 {
-            let mut mask = 0u8;
-            for &b in name.as_bytes() {
-                if b == b'k' {
-                    mask |= 1;
-                } else if b == b'j' {
-                    mask |= 2;
-                } else if b == b'6' {
-                    mask |= 4;
-                }
-            }
-            if mask & 1 != 0 {
-                reached[0] += usize::from(name.contains(SENTINELS[0].1));
-                reached[1] += usize::from(name.contains(SENTINELS[1].1));
-            }
-            if mask & 2 != 0 {
-                reached[2] += usize::from(name.contains(SENTINELS[2].1));
-            }
-            if mask & 4 != 0 {
-                reached[3] += usize::from(name.contains(SENTINELS[3].1));
-                reached[4] += usize::from(name.contains(SENTINELS[4].1));
+        let name_b = split_byte(rest, b']').map_or(rest, |(_, n)| n).trim_ascii();
+        if name_b.len() >= 11 {
+            for (i, (&(_, frag), &anchor)) in SENTINELS.iter().zip(&ANCHORS).enumerate() {
+                reached[i] += usize::from(has_bytes(name_b, frag.as_bytes(), anchor));
             }
         }
-        let classified = if name.starts_with("__R") {
+        let (is_v0, is_legacy) = (name_b.starts_with(b"__R"), name_b.starts_with(b"__ZN"));
+        if !is_v0 && !is_legacy {
+            continue;
+        }
+        let size = hex_u64(size_b).unwrap_or(0);
+        let row = String::from_utf8_lossy(name_b);
+        let name = row.trim();
+        let classified = if is_v0 {
             v0::classify(name, forbidden_crate)
-        } else if name.starts_with("__ZN") {
+        } else {
             match rust_crate(name) {
                 Some(defined) => Some(forbidden_crate(defined).map(|k| (0, k))),
                 None if legacy_rust(name) => None,
                 None => continue,
             }
-        } else {
-            continue;
         };
         let Some(hit) = classified else {
             let (count, bytes, _) = out.unread.get_or_insert_with(|| (0, 0, name.to_owned()));
@@ -653,7 +742,11 @@ pub fn components(ledger: &Ledger) -> Ledger {
         } else {
             name
         };
-        *groups.entry(group.to_string()).or_default() += bytes;
+        if let Some(slot) = groups.get_mut(group) {
+            *slot += bytes;
+        } else {
+            groups.insert(group.to_owned(), *bytes);
+        }
     }
     groups
 }
@@ -694,7 +787,7 @@ pub fn live_symbols(map: &[u8]) -> Result<Vec<&[u8]>> {
     if !lines.any(|line| line == b"# Symbols:") {
         return Err("link map lacks live symbols. Rebuild the device product.".into());
     }
-    let mut names = Vec::new();
+    let mut names = Vec::with_capacity(map.len() / 96);
     for line in lines
         .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
         .skip_while(|line| line.starts_with(b"# Address"))

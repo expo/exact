@@ -6,7 +6,8 @@ use crate::{build::resident::Publication, simulator, Failure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    borrow::Cow,
+    collections::{BTreeSet, HashMap},
     fs,
     path::Path,
     process::{Child, Command, Stdio},
@@ -90,57 +91,75 @@ pub fn sort_candidates(
     out
 }
 
+#[derive(Deserialize)]
+struct SimctlInventory<'a> {
+    #[serde(borrow, default)]
+    devices: Option<HashMap<Cow<'a, str>, Vec<SimctlRow<'a>>>>,
+}
+
+#[derive(Deserialize)]
+struct SimctlRow<'a> {
+    #[serde(borrow, default)]
+    udid: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    name: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    state: Option<Cow<'a, str>>,
+    #[serde(rename = "deviceTypeIdentifier", borrow, default)]
+    device_type: Option<Cow<'a, str>>,
+    #[serde(rename = "isAvailable", default)]
+    is_available: Option<bool>,
+}
+
 /// Parse `xcrun simctl list devices available -j`, keeping eligible iOS 16+ simulators
 /// while excluding pool-owned UDIDs and all `exact3-*` harness/pool devices.
 pub fn parse_available_simulators(
     inventory_json: &str,
     pool_udids: &BTreeSet<String>,
 ) -> Result<Vec<HumanSimulator>> {
-    let root: Value = serde_json::from_str(inventory_json)
+    let inv: SimctlInventory<'_> = serde_json::from_str(inventory_json)
         .map_err(|e| format!("simctl device inventory is not JSON: {e}"))?;
-    let Some(devices) = root["devices"].as_object() else {
+    let Some(devices) = inv.devices else {
         return Err("simctl device inventory has no devices object".into());
     };
     let mut out = Vec::new();
     for (runtime, rows) in devices {
-        let Some((major, _, _)) = parse_ios_version(runtime) else {
-            continue;
-        };
-        if major < MIN_IOS_MAJOR {
+        if parse_ios_version(&runtime).is_none_or(|(major, _, _)| major < MIN_IOS_MAJOR) {
             continue;
         }
-        let Some(rows) = rows.as_array() else {
-            continue;
-        };
         for row in rows {
-            if row.get("isAvailable").and_then(Value::as_bool) == Some(false) {
+            if row.is_available == Some(false) {
                 continue;
             }
-            let Some(udid) = row["udid"].as_str() else {
+            let (Some(udid), Some(name)) = (row.udid, row.name) else {
                 continue;
             };
-            let Some(name) = row["name"].as_str() else {
-                continue;
-            };
-            if pool_udids.contains(udid) || name.starts_with("exact3-") {
+            if pool_udids.contains(udid.as_ref()) || name.starts_with("exact3-") {
                 continue;
             }
-            let state = row["state"].as_str().unwrap_or("Shutdown").to_string();
-            let device_type = row["deviceTypeIdentifier"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
             out.push(HumanSimulator {
-                udid: udid.to_string(),
-                name: name.to_string(),
-                runtime: runtime.clone(),
-                state,
-                device_type,
+                udid: udid.into_owned(),
+                name: name.into_owned(),
+                runtime: runtime.as_ref().to_owned(),
+                state: row.state.map_or_else(|| "Shutdown".into(), Cow::into_owned),
+                device_type: row.device_type.map_or_else(String::new, Cow::into_owned),
             });
         }
     }
     out.sort_by(|a, b| cmp_human(a, b, None));
     Ok(out)
+}
+
+fn contains_ascii_icase(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn starts_with_ascii_icase(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// Pure simulator selection following LLP 1199 D2 precedence.
@@ -163,26 +182,19 @@ pub fn select_simulator(
                 matched_by_substring: false,
             };
         }
-        let mut exact_name: Vec<HumanSimulator> = candidates
+        if let Some(best) = candidates
             .iter()
             .filter(|d| d.name == raw)
-            .cloned()
-            .collect();
-        if !exact_name.is_empty() {
-            exact_name.sort_by(|a, b| cmp_human(a, b, remembered));
+            .min_by(|a, b| cmp_human(a, b, remembered))
+        {
             return Selection::Chosen {
-                device: exact_name.remove(0),
+                device: best.clone(),
                 matched_by_substring: false,
             };
         }
-        let needle = raw.to_ascii_lowercase();
-        let mut sub: Vec<HumanSimulator> = candidates
+        let mut sub: Vec<&HumanSimulator> = candidates
             .iter()
-            .filter(|d| {
-                d.name.to_ascii_lowercase().contains(&needle)
-                    || d.udid.to_ascii_lowercase().starts_with(&needle)
-            })
-            .cloned()
+            .filter(|d| contains_ascii_icase(&d.name, raw) || starts_with_ascii_icase(&d.udid, raw))
             .collect();
         if sub.is_empty() {
             return Selection::NotFound(format!(
@@ -190,27 +202,22 @@ pub fn select_simulator(
             ));
         }
         sub.sort_by(|a, b| cmp_human(a, b, remembered));
-        let distinct_names: BTreeSet<&str> = sub.iter().map(|d| d.name.as_str()).collect();
-        if distinct_names.len() > 1 {
-            return Selection::Ambiguous(sub);
+        let first_name = sub[0].name.as_str();
+        if sub[1..].iter().any(|d| d.name != first_name) {
+            return Selection::Ambiguous(sub.into_iter().cloned().collect());
         }
         return Selection::Chosen {
-            device: sub.remove(0),
+            device: sub[0].clone(),
             matched_by_substring: true,
         };
     }
 
-    let iphones: Vec<HumanSimulator> = candidates
+    let any_iphone = candidates.iter().any(HumanSimulator::is_iphone);
+    let in_pool = |d: &&HumanSimulator| !any_iphone || d.is_iphone();
+    let booted: Vec<&HumanSimulator> = candidates
         .iter()
-        .filter(|d| d.is_iphone())
-        .cloned()
+        .filter(|d| in_pool(d) && d.is_booted())
         .collect();
-    let pool = if iphones.is_empty() {
-        candidates.to_vec()
-    } else {
-        iphones
-    };
-    let booted: Vec<HumanSimulator> = pool.iter().filter(|d| d.is_booted()).cloned().collect();
     if booted.len() == 1 {
         return Selection::Chosen {
             device: booted[0].clone(),
@@ -218,47 +225,53 @@ pub fn select_simulator(
         };
     }
     if booted.len() > 1 {
-        let with_app: Vec<HumanSimulator> = booted
+        let mut with_app = booted
             .iter()
-            .filter(|d| installed_udids.contains(&d.udid))
-            .cloned()
-            .collect();
-        if with_app.len() == 1 {
+            .copied()
+            .filter(|d| installed_udids.contains(&d.udid));
+        let first_app = with_app.next();
+        if let (Some(only), None) = (first_app, with_app.next()) {
             return Selection::Chosen {
-                device: with_app[0].clone(),
+                device: only.clone(),
                 matched_by_substring: false,
             };
         }
-        let tie_pool = if with_app.is_empty() {
-            &booted
-        } else {
-            &with_app
-        };
         if let Some(last) = remembered {
-            if let Some(found) = tie_pool.iter().find(|d| d.udid == last) {
+            if let Some(found) = booted.iter().copied().find(|d| {
+                d.udid == last && (first_app.is_none() || installed_udids.contains(&d.udid))
+            }) {
                 return Selection::Chosen {
                     device: found.clone(),
                     matched_by_substring: false,
                 };
             }
         }
-        return Selection::Ambiguous(sort_candidates(&booted, remembered));
+        let mut sorted: Vec<_> = booted.into_iter().cloned().collect();
+        sorted.sort_by(|a, b| cmp_human(a, b, remembered));
+        return Selection::Ambiguous(sorted);
     }
 
     // Zero booted: prefer remembered if eligible, else newest iOS Pro model, else newest available.
-    if let Some(last) = remembered {
-        if let Some(found) = pool.iter().find(|d| d.udid == last) {
-            return Selection::Chosen {
-                device: found.clone(),
-                matched_by_substring: false,
-            };
-        }
+    if let Some(found) =
+        remembered.and_then(|last| candidates.iter().filter(in_pool).find(|d| d.udid == last))
+    {
+        return Selection::Chosen {
+            device: found.clone(),
+            matched_by_substring: false,
+        };
     }
-    let sorted = sort_candidates(&pool, None);
-    let best = sorted
+    let best = candidates
         .iter()
-        .find(|d| d.device_type.ends_with("-Pro") || d.name.ends_with(" Pro"))
-        .unwrap_or(&sorted[0]);
+        .filter(in_pool)
+        .filter(|d| d.device_type.ends_with("-Pro") || d.name.ends_with(" Pro"))
+        .min_by(|a, b| cmp_human(a, b, None))
+        .or_else(|| {
+            candidates
+                .iter()
+                .filter(in_pool)
+                .min_by(|a, b| cmp_human(a, b, None))
+        })
+        .unwrap();
     Selection::Chosen {
         device: best.clone(),
         matched_by_substring: false,

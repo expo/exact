@@ -1153,10 +1153,10 @@ impl ReadFiles {
                 }
             }
         }
-        let configs = self.cargo_home_configs.borrow().clone();
-        for (name, bytes) in configs {
-            let file = frozen.join(&name);
-            fs::write(&file, &bytes)
+        let configs = self.cargo_home_configs.borrow();
+        for (name, bytes) in configs.iter() {
+            let file = frozen.join(name);
+            fs::write(&file, bytes)
                 .map_err(|error| format!("write frozen CARGO_HOME config: {error}"))?;
             fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o444))
                 .map_err(|error| format!("protect frozen CARGO_HOME config: {error}"))?;
@@ -1264,7 +1264,10 @@ pub(super) fn host_artifacts(outputs: &[String]) -> Result<HostInputs> {
     let [examples, session, development] = outputs else {
         return Err("expected Cargo records of the three host recipes".into());
     };
-    let check = cargo_messages(examples)
+    let check = examples
+        .lines()
+        .filter(|line| line.contains("\"compiler-artifact\"") && line.contains("\"input-check\""))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|row| {
             row["reason"] == "compiler-artifact" && row["target"]["name"] == "input-check"
         })
@@ -1382,7 +1385,13 @@ fn publish_wrapper(directory: &Path, digest: &str, bytes: &[u8]) -> std::io::Res
 }
 
 fn archive_fresh(archive: &Path, output: &str) -> Option<bool> {
-    cargo_messages(output)
+    let needle = archive.file_name().and_then(|n| n.to_str());
+    output
+        .lines()
+        .filter(|line| {
+            line.contains("\"compiler-artifact\"") && needle.is_none_or(|name| line.contains(name))
+        })
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|message| {
             message["reason"] == "compiler-artifact"
                 && message["filenames"].as_array().is_some_and(|names| {

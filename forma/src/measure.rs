@@ -92,9 +92,9 @@ impl Length {
     /// The text the plan carries.
     pub fn css(&self) -> String {
         match self {
-            Length::Px(n) => format!("{}px", num(*n)),
-            Length::Rem(n) => format!("{}rem", num(*n)),
-            Length::Em(n) => format!("{}em", num(*n)),
+            Length::Px(n) => num_with(*n, "px"),
+            Length::Rem(n) => num_with(*n, "rem"),
+            Length::Em(n) => num_with(*n, "em"),
             Length::Named(n) => n.clone(),
             Length::Base(r) => r.css(),
         }
@@ -149,7 +149,7 @@ impl Value {
             Value::Length(l) => l.css(),
             Value::Number(n) => num(*n),
             Value::Shadow(s) => s.css(),
-            Value::Duration(ms) => format!("{}ms", num(*ms)),
+            Value::Duration(ms) => num_with(*ms, "ms"),
             Value::Easing(e) => e.clone(),
             Value::Type(t) => t.css(),
             Value::Family(f) => f.clone(),
@@ -172,6 +172,18 @@ pub(crate) fn num(n: f64) -> String {
         return "0".into();
     }
     exact_num::Shortest(n).to_string()
+}
+
+fn num_with(n: f64, unit: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(16 + unit.len());
+    if n == 0.0 {
+        out.push('0');
+    } else {
+        let _ = write!(out, "{}", exact_num::Shortest(n));
+    }
+    out.push_str(unit);
+    out
 }
 
 /// The kind a value's text makes it, where the text says (§3: "a kind is
@@ -382,6 +394,29 @@ fn func(
         let (id, why) = crate::bound::too_deep();
         return fail(id, why);
     };
+    // Fast path for single-arg `calc()` or parenthesized groups: zero Vec allocation.
+    if matches!(f, "calc" | "") {
+        return match args {
+            [only] => bounded(sum(only, text, names)?),
+            [] => fail("forma-syntax", format!("`{text}` is empty")),
+            _ => {
+                // Evaluate arguments to preserve exact error ordering on mixed types/bounds.
+                let mut each = Vec::with_capacity(args.len());
+                let mut atoms = 0;
+                for a in args {
+                    let q = sum(a, text, names)?;
+                    if let Quantity::Base(r) = &q {
+                        atoms += r.atoms();
+                        if atoms > MAX_RESIDUAL_ATOMS {
+                            return too_large();
+                        }
+                    }
+                    each.push(q);
+                }
+                bounded(func_of(f, each, text)?)
+            }
+        };
+    }
     // Bounded as it is made: each argument (a sum, bounded term by term),
     // the arguments together before any pick or clamp copies them, and the
     // result. A nest of functions, a chain of tokens naming one another, or
@@ -483,17 +518,37 @@ fn with(q: &Quantity, n: f64) -> Quantity {
 
 /// `a + b - c …`, each term a product.
 fn sum(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity, FoldError> {
-    let mut terms = items.split(|i| matches!(i, Item::Op('+' | '-'))).peekable();
-    let ops: Vec<char> = items
-        .iter()
-        .filter_map(|i| match i {
-            Item::Op(c @ ('+' | '-')) => Some(*c),
-            _ => None,
-        })
-        .collect();
-    let first = product(terms.next().unwrap_or(&[]), text, names)?;
-    let mut out = first;
-    for (op, term) in ops.into_iter().zip(terms) {
+    let mut rest = items;
+    let (first_slice, mut next_op) =
+        match rest.iter().position(|i| matches!(i, Item::Op('+' | '-'))) {
+            Some(pos) => {
+                let op = match rest[pos] {
+                    Item::Op(c) => c,
+                    _ => unreachable!(),
+                };
+                let head = &rest[..pos];
+                rest = &rest[pos + 1..];
+                (head, Some(op))
+            }
+            None => (rest, None),
+        };
+    let mut out = product(first_slice, text, names)?;
+    while let Some(op) = next_op {
+        let term = match rest.iter().position(|i| matches!(i, Item::Op('+' | '-'))) {
+            Some(pos) => {
+                next_op = match rest[pos] {
+                    Item::Op(c) => Some(c),
+                    _ => unreachable!(),
+                };
+                let head = &rest[..pos];
+                rest = &rest[pos + 1..];
+                head
+            }
+            None => {
+                next_op = None;
+                rest
+            }
+        };
         let t = product(term, text, names)?;
         out = match (out, t) {
             (Quantity::Px(a), Quantity::Px(b)) => {

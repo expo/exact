@@ -19,6 +19,7 @@ trait SwiftSource {
     fn when(&mut self, selected: bool, source: &str);
     fn method(&mut self, attribute: &str, signature: &str, body: &str);
     fn view_test(&mut self, name: &str, expression: &str);
+    fn view_test_any(&mut self, name: &str, prefix: &str, cases: &[(bool, &str)], suffix: &str);
     fn acceptance_method(&mut self, signature: &str, statements: &[(bool, &str)]);
 }
 
@@ -61,14 +62,23 @@ impl SwiftSource for String {
         )
         .unwrap();
     }
-}
 
-fn alternatives(cases: &[(bool, &str)]) -> String {
-    cases
-        .iter()
-        .filter_map(|&(selected, test)| selected.then_some(test))
-        .collect::<Vec<_>>()
-        .join(" || ")
+    fn view_test_any(&mut self, name: &str, prefix: &str, cases: &[(bool, &str)], suffix: &str) {
+        let mut active = cases.iter().filter(|(selected, _)| *selected);
+        let Some(&(_, first)) = active.next() else {
+            return self.view_test(name, "");
+        };
+        write!(
+            self,
+            "@inline(__always) func {name}(_ view: UIView) -> Bool {{ {prefix}{first}"
+        )
+        .unwrap();
+        for &(_, test) in active {
+            self.push_str(" || ");
+            self.push_str(test);
+        }
+        writeln!(self, "{suffix} }}").unwrap();
+    }
 }
 
 fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> &'a str {
@@ -134,8 +144,8 @@ func closeOriginDelivery(_ startup: OriginStartup) { DeliveryHost.detach(from: s
 ";
 
 /// The delivery hooks of an account product's scene (`account_origin.rs`).
-pub(super) fn account_delivery_hooks() -> String {
-    super::account_origin::DELIVERY_HOOKS.to_owned()
+pub(super) fn account_delivery_hooks() -> &'static str {
+    super::account_origin::DELIVERY_HOOKS
 }
 
 /// Emit image-loader Swift hooks into `source` for test fixtures compiled without a session.
@@ -443,31 +453,26 @@ pub(super) fn launch_hooks(
     origin_observation: bool,
     observed_unmarked: bool,
 ) -> String {
-    let mut out = String::from("import UIKit\n");
+    let mut out = String::with_capacity(1024);
+    out.push_str("import UIKit\n");
     if !marks {
         let (screen, delegate) = if transport {
             ("TransportScreen", "TransportAppDelegate")
         } else {
             ("UIViewController", "UIResponder")
         };
-        let _ = writeln!(out, "typealias LaunchScreen = {screen}");
-        let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
-        out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
+        let _ = writeln!(out, "typealias LaunchScreen = {screen}\ntypealias LaunchAppDelegate = {delegate}\n@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {{}}");
         out += swift(origin_observation, "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n", "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n");
     } else if !audit {
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
     if !transport {
-        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}
-@inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
-@inline(__always) func pumpAppTransport(_ view: SessionView) {}
-"#;
+        out += "@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}\n@inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}\n@inline(__always) func pumpAppTransport(_ view: SessionView) {}\n";
         out += OPEN_APP_SESSION;
     }
     // An observed link without `LaunchMark.swift` calls nothing in its place.
     if observed_unmarked {
-        out += "extension ScreenController { @inline(__always) func armLaunchMark() {} }\n";
-        out += "extension FrameObserver { @inline(__always) func reportLaunchMark() {} }\n";
+        out += "extension ScreenController { @inline(__always) func armLaunchMark() {} }\nextension FrameObserver { @inline(__always) func reportLaunchMark() {} }\n";
     }
     out
 }
@@ -515,6 +520,7 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit(&self, out: &mut String) {
+        out.reserve(8192);
         self.emit_scroll_links(out);
         let universal = self.resident || self.development;
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
@@ -908,18 +914,17 @@ impl SwiftHooks {
                 "isSceneScrollSurface",
                 swift(scroll, "view is SceneScroll", ""),
             );
-            let kinds = alternatives(&[
-                (self.gestures, "$0 is ExactGestureBridge"),
-                (self.gestures, "$0 is ExactReorderRecognizer"),
-                (self.gestures, "$0 is ExactHeightDrag"),
-                (self.transform, "$0 is ScrollPolicyPan"),
-            ]);
-            let gesture = if kinds.is_empty() {
-                String::new()
-            } else {
-                format!("view.gestureRecognizers?.contains(where: {{ {kinds} }}) == true")
-            };
-            out.view_test("hasGestureBridge", &gesture);
+            out.view_test_any(
+                "hasGestureBridge",
+                "view.gestureRecognizers?.contains(where: { ",
+                &[
+                    (self.gestures, "$0 is ExactGestureBridge"),
+                    (self.gestures, "$0 is ExactReorderRecognizer"),
+                    (self.gestures, "$0 is ExactHeightDrag"),
+                    (self.transform, "$0 is ScrollPolicyPan"),
+                ],
+                " }) == true",
+            );
         }
         // The drive entry and the development listener read turn records from the
         // first. Only a development or acceptance product compiles either, so only
@@ -934,12 +939,16 @@ impl SwiftHooks {
         out.when(self.typography && self.row_recycle, "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n");
         if self.typography && (self.button || self.field || self.select_control) {
             // A native control draws its own title; a label it holds draws nothing.
-            let owners = [
-                (self.button || self.select_control, "view is UIButton"),
-                (self.field, "view is UITextField"),
-                (self.field && self.textarea, "view is UITextView"),
-            ];
-            out.view_test("drawsItsOwnText", &alternatives(&owners));
+            out.view_test_any(
+                "drawsItsOwnText",
+                "",
+                &[
+                    (self.button || self.select_control, "view is UIButton"),
+                    (self.field, "view is UITextField"),
+                    (self.field && self.textarea, "view is UITextView"),
+                ],
+                "",
+            );
         }
         out.when(self.field && !self.textarea_selection, "struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n");
         out.when(self.field && self.textarea, "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n");
@@ -1054,7 +1063,7 @@ impl SwiftHooks {
         );
         match self.delivery {
             DeliveryHooks::Origin => out.push_str(ORIGIN_DELIVERY_HOOKS),
-            DeliveryHooks::Account => out.push_str(&account_delivery_hooks()),
+            DeliveryHooks::Account => out.push_str(account_delivery_hooks()),
             DeliveryHooks::None | DeliveryHooks::View => {}
         }
         if let Some(hooks) = &self.auth {
