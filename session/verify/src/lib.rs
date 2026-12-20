@@ -304,11 +304,12 @@ fn walked(
             walk::walk(&make, &mut world, &roots, &context, options)
         }
         (false, Some(Seed::RestoresPanic), _) => {
-            let make = || CoreEngine::compiled(compiled, SESSION).map(seed::Panics);
+            let make =
+                || CoreEngine::compiled_for_verification(compiled, SESSION).map(seed::Panics);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
         _ => {
-            let make = || CoreEngine::compiled(compiled, SESSION);
+            let make = || CoreEngine::compiled_for_verification(compiled, SESSION);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
     }

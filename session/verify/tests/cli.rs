@@ -106,7 +106,7 @@ fn hello_passes_with_its_receipt() {
 }
 
 #[test]
-fn a_native_press_runs_in_the_resident_session_and_the_walk() {
+fn verification_reaches_the_diary_without_changing_preview_admission() {
     let app = Copy::of("tests/apps/unnamed", "native-press");
     std::fs::write(
         app.0.join("app.json"),
@@ -115,17 +115,38 @@ fn a_native_press_runs_in_the_resident_session_and_the_walk() {
     .unwrap();
     std::fs::write(
         app.0.join("app.contract"),
-        r#"component Hello:
+        r#"component Diary:
+  state opened = false
+  action visit:
+    opened = true
   view:
-    text "Open diary" href="/" -exact-press-haptic="selection"
+    column:
+      if opened:
+        text "Diary" testId="page"
+      else:
+        button "Open diary" press=visit testId="open" -exact-press-haptic="selection"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.0.join("app.test.contract"),
+        r#"test "open the diary":
+  tap "open"
+  expect text "page" == "Diary"
 "#,
     )
     .unwrap();
     let envelope = run(&app.0, &["verify"]);
     assert_eq!(envelope["verdict"], "pass", "{envelope:#}");
-    let runtime = &envelope["result"]["claims"][0];
+    assert_eq!(envelope["result"]["properties"][0]["verdict"], "held");
+    let runtime = fact(&envelope, "no-runtime-error");
     assert_eq!(runtime["verdict"], "held");
-    assert_eq!(runtime["evidence"]["walk"]["events"], 1);
+    assert_eq!(runtime["evidence"]["walk"]["states"], 2);
+    let preview = run_any(&app.0, &["open", "/"]);
+    assert!(
+        preview["findings"][0]["message"].as_str().unwrap().contains("value.style.press_haptic"),
+        "{preview}"
+    );
 }
 
 #[test]

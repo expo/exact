@@ -60,10 +60,11 @@ impl CompileMode {
         app: &exact_core_engine::Compiled,
         session: u64,
     ) -> Result<exact_core_engine::CoreEngine, String> {
-        if matches!(self, Self::Authored) {
-            exact_core_engine::CoreEngine::compiled_for_test(app, session, false)
-        } else {
-            exact_core_engine::CoreEngine::compiled(app, session)
+        use exact_core_engine::CoreEngine;
+        match self {
+            Self::Development => CoreEngine::compiled(app, session),
+            Self::Verification => CoreEngine::compiled_for_verification(app, session),
+            Self::Authored => CoreEngine::compiled_for_test(app, session, false),
         }
     }
 }

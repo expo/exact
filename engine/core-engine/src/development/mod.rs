@@ -332,6 +332,12 @@ impl exact_scene::text::StyledPlatform for Monospace {
     }
 }
 
+enum Mode {
+    Preview,
+    Verification,
+    Authored,
+}
+
 impl CoreEngine {
     /// Compile `app` (`app.contract`) and open a development [`CoreEngine`] on it.
     pub fn from_app(app: &Path, session: u64) -> Result<Self, String> {
@@ -340,17 +346,22 @@ impl CoreEngine {
 
     /// Construct a development [`CoreEngine`] from a precompiled [`Compiled`] app.
     pub fn compiled(app: &Compiled, session: u64) -> Result<Self, String> {
-        Self::development(app, session, false, false)
+        Self::development(app, session, false, Mode::Preview)
     }
 
     /// Construct a development [`CoreEngine`] with account sources admitted and enabled.
     pub fn compiled_with_accounts(app: &Compiled, session: u64) -> Result<Self, String> {
-        Self::development(app, session, true, false)
+        Self::development(app, session, true, Mode::Preview)
+    }
+
+    /// Verify a native scene without enabling authored input simulation.
+    pub fn compiled_for_verification(app: &Compiled, session: u64) -> Result<Self, String> {
+        Self::development(app, session, false, Mode::Verification)
     }
 
     /// Authored tests can exercise actions without presenting the native scene.
     pub fn compiled_for_test(app: &Compiled, session: u64, accounts: bool) -> Result<Self, String> {
-        Self::development(app, session, accounts, true)
+        Self::development(app, session, accounts, Mode::Authored)
     }
 
     /// Run one clock input. A virtual seek gives the host a chance to answer
@@ -438,11 +449,12 @@ impl CoreEngine {
         app: &Compiled,
         session: u64,
         accounts: bool,
-        test: bool,
+        mode: Mode,
     ) -> Result<Self, String> {
         use exact_core_plan::{native_tables::NativeTables, StyleColumn};
         let plan = &app.plan;
         let writer = app.clipboard_writer.clone()?;
+        let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
         let index = usize::from(hostless);
         let start = |column, native, cache: &Admissions| {
@@ -470,7 +482,8 @@ impl CoreEngine {
         };
         let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
         // A failed boot after successful admission must remain visible to the verifier.
-        let refused = !accounts && app.portable[index].get().is_some_and(Result::is_err);
+        let refused = matches!(mode, Mode::Verification)
+            && app.portable[index].get().is_some_and(Result::is_err);
         let mut engine = match portable {
             Err(_) if test || refused => {
                 start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?
