@@ -27,9 +27,10 @@ pub use layout::layout_link;
 mod native;
 pub use native::{
     admit_ios, admit_ios_account, android_presenter_refusals, app_clipboard_writer,
-    clipboard_writer, emit_appkit, emit_appkit_development, emit_module_development, emit_native,
-    emit_native_with_colours, emit_uikit, emit_uikit_development, emit_uikit_with_sites,
-    enable_plan_updates, AndroidPresenterRefusal, UIKIT_PAINT_REPAIR,
+    check_android_commands, clipboard_writer, emit_appkit, emit_appkit_development,
+    emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
+    emit_uikit_development, emit_uikit_with_sites, enable_plan_updates, AndroidPresenterRefusal,
+    UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod predicates;
