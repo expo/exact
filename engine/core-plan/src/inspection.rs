@@ -464,7 +464,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             Some("style.unlinked")
         } else if SELECT & BORDERS == 0 && style.is_some_and(|p| p.border_style_side().is_some()) {
             Some("style.border-unlinked")
-        } else if !words && word_binding(&b) {
+        } else if !words && word_binding(&b, cfg!(exact_native)) {
             Some("property-words.unlinked")
         } else {
             None
@@ -556,7 +556,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 }
                 Err(code::ExpressionError::Shape) => emit("expression.literal-shape"),
                 Err(code::ExpressionError::Opcode(op)) => {
-                    if SELECT & PROPERTY_WORDS != 0
+                    if words
                         && matches!(
                             rule,
                             Lower::Property(

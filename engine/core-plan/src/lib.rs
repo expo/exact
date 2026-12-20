@@ -303,18 +303,24 @@ pub struct Links {
     pub native: Option<&'static native_tables::NativeTables>,
 }
 
-fn word_binding(b: &exact_plan::BindingsRow) -> bool {
+fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
     use crate::{sites::BindingKey, vocab::PropId::*};
     button_size_binding(b)
         || b.is_style(vocab::StyleId::PressHaptic)
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (!cfg!(exact_native) && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
-        || (cfg!(exact_native) && b.is_prop(NavigationBar))
+        || (native && b.is_prop(NavigationBar))
+        || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
+
 pub fn needs_property_words(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| word_binding(&b))
+    needs_property_words_for(p, cfg!(exact_native))
+}
+
+/// Native archives validate sheet words through their dialog table.
+pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
+    p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
