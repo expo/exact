@@ -114,6 +114,18 @@ The panel uses the title “Player” for every track. Next and Previous
 remain window commands. Playback still works without the panel.
 Video and seeking remain unsupported.
 
+## Retry a document request
+
+Chat and Sheet keep the file contents they read at launch. If a
+request fails after the window opens, choose **Try again**. Sheet
+keeps the edits and draft in that window. It hides **Copy** and
+**Save a copy** while the calculation has failed. You can also undo
+the last change. Reopen a file to read changes made on disk.
+
+In Contract, gate a derived request on `!pending(input) && !failed(input)`.
+This lets an empty file reach the script once the read succeeds.
+Use `refresh` on the failed resource to retry the same arguments.
+
 ## Read a conversation offline
 
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
