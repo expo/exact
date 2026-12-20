@@ -7,13 +7,10 @@ use std::collections::BTreeSet;
 
 pub(crate) fn uses_ink(plan: &Plan, site: usize) -> bool {
     let node = plan.node(NodesId(site as u32));
-    if crate::plan::bindings(plan, &node).any(|row| {
+    !crate::plan::bindings(plan, &node).any(|row| {
         row.kind == BindingKind::Style && row.id == StyleId::TextColor as u16
             || row.kind == BindingKind::Prop && row.id == PropId::GroupedAction as u16
-    }) {
-        return false;
-    }
-    !crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(|id| {
+    }) && !crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(|id| {
         literal(plan, id.0 as usize, PropId::ListStyle)
             .is_some_and(|style| matches!(style.as_str(), "grouped" | "inset-grouped"))
     })
@@ -63,15 +60,10 @@ pub(crate) fn live(
         };
         if !crate::regions::included(plan, node.parent, node.arm) {
             unreachable.insert(NodesId(site as u32));
-            continue;
-        }
-        if !ink && uses_ink(plan, site) {
+        } else if !ink && uses_ink(plan, site) {
+            let scope = crate::expr::Scope::at_arm(plan, node.arm);
             ink = !matches!(
-                crate::expr::constant(
-                    plan,
-                    binding.expr,
-                    &crate::expr::Scope::at_arm(plan, node.arm)
-                ),
+                crate::expr::constant(plan, binding.expr, &scope),
                 Some(exact_plan::Value::Bool(false))
             );
         }
@@ -81,7 +73,7 @@ pub(crate) fn live(
 
 pub(crate) fn stylesheet(scheme: Option<&str>) -> String {
     let id = roles::role("-exact-system-red").expect("the kernel declares the system red role");
-    let mut css = String::from("button[data-destructive=true]:enabled{");
+    let mut css = String::from("button[data-destructive=true]:enabled:not([data-exact-own-ink]){");
     if let Some(scheme) = scheme {
         css.push_str("color-scheme:");
         css.push_str(scheme);
@@ -89,8 +81,7 @@ pub(crate) fn stylesheet(scheme: Option<&str>) -> String {
     }
     css.push_str("color:var(--exact-system-red,");
     exact_kernel_style::gradient::color_css(&mut css, roles::role_pair(id, roles::Column::Neutral));
-    // The button's inline reset supplies inherited color. Only nodes with no
-    // authored color receive the marker, so this rule only overrides the reset.
+    // Override the inline reset only when the button has no color of its own.
     css.push_str(")!important}");
     css
 }
