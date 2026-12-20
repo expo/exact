@@ -137,13 +137,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             if i.op == Opcode::Command {
                 let name = p.str(StrId(i.args[0] as u32));
+                let copy = i.args[1] == 1 && admits_clipboard(ClipboardSite::Command(name));
                 match (name, i.args[1]) {
-                    (_, 1) if admits_clipboard(ClipboardSite::Command(name)) => {
-                        // An unreachable write needs no host command.
-                        if writer && !controls() {
-                            record("command.copyText", count);
-                        }
-                    }
+                    // An unreachable write needs no host command.
+                    _ if copy && (!writer || controls()) => {}
+                    _ if copy => record("command.copyText", count),
                     _ if controls() && name != support::ROOT_FONT_COMMAND => {}
                     ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
                     ("setSelectionRange", 4) if commands && uikit => {
