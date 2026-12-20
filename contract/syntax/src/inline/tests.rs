@@ -1130,8 +1130,8 @@ fn nested_calls_explain_the_exhausted_action_budget() {
     );
 }
 
-/// The checker reads both arms of every `if`; only the expansion lowering
-/// uses leaves out an arm a use's arguments decide, and never an authored one.
+/// The checker sees every arm. Lowering keeps an authored `if false`
+/// and prunes the spinner when a caller supplies `loading=false`.
 #[test]
 fn only_a_use_argument_drops_an_arm_and_only_for_lowering() {
     let file = crate::parse(
@@ -1146,7 +1146,7 @@ fn only_a_use_argument_drops_an_arm_and_only_for_lowering() {
       Button(loading=busy)
 component Button
   props
-    loading: boolean
+    loading: bool
   view
     if loading:
       Spinner()

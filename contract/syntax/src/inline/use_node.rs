@@ -321,6 +321,7 @@ fn prepare_use<'a>(
     }) {
         refuse_missing_props(c, args, *span, ctx);
     }
+    let typed_props = matches!(ctx.mode, Expansion::Typed);
     for p in &c.props {
         let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
             // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
@@ -337,7 +338,7 @@ fn prepare_use<'a>(
             Some(ty)
                 if untyped_leaf(&value)
                     || ty.contains_enum()
-                    || (ctx.typed_props && !is_action(ty)) =>
+                    || (typed_props && !is_action(ty)) =>
             {
                 let span = value.span();
                 Expr::Typed(Box::new(value), ty.clone(), span)
@@ -354,7 +355,7 @@ fn prepare_use<'a>(
             continue;
         };
         let e = match &p.ty {
-            Some(ty) if ctx.typed_props && !is_action(ty) => {
+            Some(ty) if typed_props && !is_action(ty) => {
                 Expr::Typed(Box::new(e.clone()), ty.clone(), e.span())
             }
             _ => e.clone(),
