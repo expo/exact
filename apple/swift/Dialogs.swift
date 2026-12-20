@@ -173,10 +173,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         var checks = 0
         if witness != nil { stackReports = [] }
       #endif
-      var commands: [(UInt32, Bool)] = []
+      // Each command is its node, invocation code, and the popover's source node and mount.
+      var commands: [(UInt32, UInt32, UInt32, UInt32)] = []
       let accepted = withUnsafeMutablePointer(to: &commands) { buffer in
-        takeDialogCommands(session, &ack, buffer) { context, node, show in
-          context!.assumingMemoryBound(to: [(UInt32, Bool)].self).pointee.append((node, show))
+        takeDialogCommands(session, &ack, buffer) { context, node, code, _, source, mount in
+          context!.assumingMemoryBound(to: [(UInt32, UInt32, UInt32, UInt32)].self).pointee
+            .append((node, code, source, mount))
         }
       }
       guard accepted else { return false }
@@ -192,14 +194,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       #endif
       reconcilePresented()
       publishRetiredStack()
-      for (node, opens) in commands {
+      for (node, code, source, mount) in commands {
         #if DEVELOPMENT
           checks += 1
         #endif
+        let shown = presented[node] != nil && controllers[node].map(isRetiring) != true
+        let opens = code == 1 || code == 4 || (code == 6 && !shown)
         guard row(node) != nil else {
           #if DEVELOPMENT
             host?.refuse(
-              "\(opens ? "ShowModal" : "Close") target \(node) is not a dialog in the applied revision"
+              "\(opens ? "Show" : "Close") target \(node) is not a dialog in the applied revision"
             )
           #endif
           continue
@@ -208,7 +212,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
             continue
           }
-          show(node)
+          // A popover shown from a source anchors there; no source means the window.
+          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }
         } else {
           removePendingShow(node)
           if presented[node] != nil, controllers[node].map(isRetiring) != true {

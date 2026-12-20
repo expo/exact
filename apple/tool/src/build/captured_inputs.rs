@@ -248,7 +248,7 @@ impl DialogEntries {
         }
         if self.commands {
             *header += &format!(
-                "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, bool));\n\
+                "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));\n\
                  void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t);\n"
             );
             *swift += &format!(
