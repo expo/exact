@@ -126,6 +126,49 @@ In Contract, gate a derived request on `!pending(input) && !failed(input)`.
 This lets an empty file reach the script once the read succeeds.
 Use `refresh` on the failed resource to retry the same arguments.
 
+## Ask a local model
+
+Build [Local Chat](../../apps/local-chat/app.contract) to send a single
+question to Ollama on this PC.
+
+```powershell
+cargo build --release -p exact-windows --features local-chat --bin exact-local-chat
+.\target\release\exact-local-chat.exe
+```
+
+Start Ollama separately. Choose **Connect** to request its
+[model list](https://docs.ollama.com/api/tags). Any program
+listening on 127.0.0.1 port 11434 can answer. Choose a service
+and model you trust before sharing text.
+
+Choose a model, write a message and select **Review**. Check the
+model name, port and message. **Send once** submits that question
+without conversation history. A change in the editor cancels
+review. The editor keeps the draft while the reply arrives.
+Ctrl+A selects the draft for replacement. Each question starts
+a new exchange. Closing the window discards the exchange.
+
+A slow model can exceed the 15-second request limit. If the app
+cannot confirm a complete reply, the service may have received
+your message. Only review and send again if you want another request.
+
+### Declare a local request
+
+Enable `loopback` for a fixed GET. Declare a no-argument source and
+call it from a button using `send`. Give `LocalGet` the same URL
+and the packaged app.json with an exact `net.fetch` origin grant.
+Use 127.0.0.1, an explicit decimal port and path segments made of
+ASCII letters, digits, hyphens or underscores.
+
+For a transient question, enable `local-form`. Put a permanent
+input or textarea in the view. Give [LocalForm](chat/local.rs)
+the read endpoint and one distinct POST URL on the same origin.
+Declare `body json` with typed parameters. Keep encoded requests
+within 64 KiB and responses within 8 MiB. A single press can start
+one exchange while the window is idle. The host refuses automatic
+loads, query strings, credentials and custom headers. It cannot
+recover or replay a submission after interruption.
+
 ## Read a conversation offline
 
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
@@ -1460,10 +1503,11 @@ cargo test -p exact-windows-form --test mixed seeded_japanese -- --ignored
 
 Run the emoji picker check alone on an unlocked Windows 11 test desktop
 at 100% scale with the US English keyboard active. Leave the keyboard
-idle. The test opens the system picker with Windows + period and selects
-the Emoji tab. It searches for a fox and invokes the 🦊 item through UI
-Automation. It replaces a selection, checks undo and redo, then repeats
-with a shorter field limit. Windows can add the fox to recent emoji.
+idle. The test opens the system picker with Windows + period and searches
+for `fox` in the first pane. It selects 🦊 through UI Automation and checks
+that the emoji replaces the selection. It checks undo and redo at the
+length limit and rollback one unit over. Windows can add the fox to recent
+emoji.
 
 ```powershell
 cargo test -p exact-windows --test emoji -- --ignored

@@ -16,6 +16,7 @@ pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::startup::SuitePlan;
 pub use crate::test_faults::{Failure, Hit};
 
+mod request;
 mod unarranged;
 
 /// The source records kept by the hostless test session.
@@ -39,7 +40,12 @@ impl CompileMode {
         use exact_core_engine::Compiled;
         let entry = entry(app);
         match self {
-            Self::Development | Self::Authored => Compiled::with_refusal(&entry, refuse),
+            Self::Development => Compiled::with_refusal(&entry, refuse),
+            Self::Authored => {
+                let (plan, map) =
+                    contract::compile_path_for_authored_test(&entry).map_err(refuse)?;
+                Compiled::mapped(plan, &map, app.to_owned())
+            }
             Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
         }
     }
@@ -160,9 +166,16 @@ pub fn start_replay(
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
     let tests = contract::tests(source).map_err(|error| error.to_string())?;
-    let sources = std::cell::LazyCell::new(|| mode.engine(app).map(|e| e.own_app_sources()));
+    let sources = std::cell::LazyCell::new(|| {
+        let compiled = mode.compiled(app)?;
+        let plan = compiled.plan();
+        let mut names = exact_core_plan::app_sources(plan);
+        names.extend(crate::test_faults::module_calls(plan));
+        Ok::<_, String>(names)
+    });
     for step in tests.iter().flat_map(|test| &test.steps) {
-        let Step::FailCall { source, span, .. } = step else {
+        let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
+        else {
             continue;
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
@@ -172,7 +185,8 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
                 names => names.join(", "),
             };
             return Err(format!(
-                "{span}: fail call names undeclared app source {source:?}; declared app sources: {allowed}"
+                "{span}: {} names undeclared app source {source:?}; declared app sources: {allowed}",
+                if matches!(step, Step::FailCall { .. }) { "fail call" } else { "answer call" }
             ));
         }
     }
@@ -258,6 +272,9 @@ pub(super) struct Case {
 
 impl Case {
     pub(super) fn prepare(mut self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
+        if let AppPlan::Ordinary(plan, _) = app {
+            self.faults.lock().prepare_calls(plan)?;
+        }
         self.faults.lock().before_data =
             launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         for step in launch {
@@ -491,7 +508,7 @@ fn run_lines(
     let mut environment = std::collections::BTreeMap::new();
     let mut viewport = DEFAULT_VIEWPORT;
     let mut edges = None;
-    let mut folded = false;
+    let mut fold = Fold::default();
     for step in launch {
         match step {
             Step::At { location: at, .. } => location = at,
@@ -501,10 +518,11 @@ fn run_lines(
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
             Step::Prefer { name, value, .. } if name == "safe-area" => edges = Some(insets(value)?),
+            Step::Prefer { name, value, .. } if name == "hinge" => fold.hinge = Some(hinge(value)?),
+            _ if faults.lock().arm(step) => {}
             Step::Prefer { name, .. } => {
                 environment.insert(name, step);
             }
-            _ if faults.lock().arm(step) => {}
             _ => {
                 return Err(format!(
                     "the hostless test cannot launch with {}",
@@ -516,10 +534,10 @@ fn run_lines(
     let launch = |client: &Client,
                   viewport,
                   edges: Option<[f32; 4]>,
-                  folded,
+                  fold: Fold,
                   settings: &std::collections::BTreeMap<&String, &Step>| {
-        if viewport != DEFAULT_VIEWPORT || edges.is_some() || folded {
-            resize(client, viewport, edges, folded)?;
+        if viewport != DEFAULT_VIEWPORT || edges.is_some() || fold.active {
+            resize(client, viewport, edges, fold)?;
         }
         for step in settings.values() {
             configure(client, step)?;
@@ -527,7 +545,7 @@ fn run_lines(
         let before_data = faults.lock().before_data;
         open(client, location, before_data)
     };
-    launch(client, viewport, edges, folded, &environment)?;
+    launch(client, viewport, edges, fold, &environment)?;
     let mut rotation = usize::from(viewport.width > viewport.height);
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
@@ -537,6 +555,17 @@ fn run_lines(
             continue;
         }
         match step {
+            Step::Request {
+                method,
+                path,
+                body,
+                persona,
+                status,
+                span,
+            } => {
+                request::send(method, path, body.as_deref(), persona.as_deref(), *status)
+                    .map_err(|why| format!("{span}: request {method}: {why}"))?;
+            }
             Step::Reload { .. } => {
                 if faults.lock().watch_failures {
                     watch.observe(client, faults)?;
@@ -544,21 +573,28 @@ fn run_lines(
                 result.turns.extend(recorded(client, Range::Since(None))?);
                 *client = restart()?;
                 watch.reload(faults.lock().hits.len());
-                launch(client, viewport, edges, folded, &environment)?;
+                launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
                 let next = insets(value)?;
                 if next != edges.unwrap_or_default() {
                     edges = Some(next);
-                    resize(client, viewport, edges, folded)?;
+                    resize(client, viewport, edges, fold)?;
+                    settle(client)?;
+                }
+            }
+            Step::Prefer { name, value, .. } if name == "hinge" => {
+                fold.hinge = Some(hinge(value)?);
+                if fold.active {
+                    resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }
             }
             Step::Fold { degrees, .. } => {
                 let next = *degrees > 0. && *degrees < 180.;
-                if folded != next {
-                    folded = next;
-                    resize(client, viewport, edges, folded)?;
+                if fold.active != next {
+                    fold.active = next;
+                    resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }
             }
@@ -570,23 +606,35 @@ fn run_lines(
                     "landscapeRight" => 3,
                     _ => return Err(format!("unsupported orientation {orientation}")),
                 };
-                let before = (viewport, edges);
+                let before = (viewport, edges, fold.hinge);
+                let turns = (next + 4 - rotation) % 4;
+                // From portrait the top edge becomes the left, bottom, then right.
+                let leading = if viewport.width >= viewport.height {
+                    3
+                } else {
+                    0
+                };
+                if matches!((leading + 4 - turns) % 4, 1 | 2) {
+                    if let Some([start, gap]) = &mut fold.hinge {
+                        *start = viewport.width.max(viewport.height) - *start - *gap;
+                    }
+                }
                 if let Some(edges) = &mut edges {
-                    edges.rotate_left((next + 4 - rotation) % 4);
+                    edges.rotate_left(turns);
                 }
                 rotation = next;
                 // A window resize can change the aspect ratio without turning the edges.
                 if (viewport.width > viewport.height) != (next % 2 == 1) {
                     std::mem::swap(&mut viewport.width, &mut viewport.height);
                 }
-                if before != (viewport, edges) {
-                    resize(client, viewport, edges, folded)?;
+                if before != (viewport, edges, fold.hinge) {
+                    resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }
             }
             Step::Resize { width, height, .. } => {
                 viewport = size(*width, *height);
-                resize(client, viewport, edges, folded)?;
+                resize(client, viewport, edges, fold)?;
             }
             Step::Prefer { name, .. } => {
                 run_step(client, step)?;
@@ -907,10 +955,25 @@ fn size(width: f64, height: f64) -> Viewport {
 }
 
 fn insets(value: &str) -> Result<[f32; 4], String> {
+    distances(
+        value,
+        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order",
+    )
+}
+
+#[derive(Default, Clone, Copy)]
+struct Fold {
+    active: bool,
+    hinge: Option<[f32; 2]>,
+}
+
+fn hinge(value: &str) -> Result<[f32; 2], String> {
+    distances(value, "prefer hinge needs a nonnegative start and gap")
+}
+
+fn distances<const N: usize>(value: &str, why: &str) -> Result<[f32; N], String> {
     let mut parts = value.split_whitespace();
-    let mut edges = [0.; 4];
-    let why =
-        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order";
+    let mut edges = [0.; N];
     for edge in &mut edges {
         *edge = parts
             .next()
@@ -928,9 +991,19 @@ fn resize(
     client: &Client,
     viewport: Viewport,
     edges: Option<[f32; 4]>,
-    folded: bool,
+    fold: Fold,
 ) -> Result<(), String> {
-    match call(client, Op::TestViewport(viewport, edges, folded))? {
+    if fold.active
+        && fold.hinge.is_some_and(|[start, gap]| {
+            start <= 0. || start + gap >= viewport.width.max(viewport.height)
+        })
+    {
+        return Err("prefer hinge must leave room for both panes".into());
+    }
+    match call(
+        client,
+        Op::TestViewport(viewport, edges, fold.active, fold.hinge),
+    )? {
         Answer::Verdict(Verdict::Accepted) => Ok(()),
         _ => Err(format!(
             "the session refused the {} by {} viewport",
@@ -1015,7 +1088,7 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
             points: points.map(|n| n as f32),
         },
         Step::Resize { width, height, .. } => {
-            return resize(client, size(*width, *height), None, false)
+            return resize(client, size(*width, *height), None, Fold::default())
         }
         Step::Prefer { .. } => {
             configure(client, step)?;

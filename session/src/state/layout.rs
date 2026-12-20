@@ -6,9 +6,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             return Answer::Verdict(Verdict::AppRefused);
         }
         match op {
-            Op::TestViewport(mut size, edges, folded) => {
+            Op::TestViewport(mut size, edges, folded, hinge) => {
                 size.font = self.engine.read_engine().viewport_sample().font;
-                self.resize(Op::TestViewport(size, edges, folded))
+                self.resize(Op::TestViewport(size, edges, folded, hinge))
             }
             Op::TestPreference {
                 ref name,
