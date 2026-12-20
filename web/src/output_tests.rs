@@ -539,8 +539,11 @@ component App:
         ("/%2b/x/detail", Some("plus")),
         ("/+/x/detail", Some("plus")),
         ("/a%20b/x/detail", Some("space")),
+        ("/A%20b/x/detail", None),
         ("/%c3%a9/x/detail", Some("unicode")),
+        ("/%C3%89/x/detail", None),
         ("/%3Aname/x/detail", Some("colon")),
+        ("/%3ANAME/x/detail", None),
         ("/other/x/detail", None),
         ("/%2E%2E/search", None),
         ("/studio/%2e", None),
@@ -592,6 +595,8 @@ fn static_redirects_match_the_source_spelling_before_route_decoding() {
     lit "/a%20b/x" render=build
     item "/items/:id" render=request
   redirect "/old%2Fpath" -> home
+  redirect "/old%5Cpath" -> home
+  redirect "/old%00path" -> home
   redirect "/old%FF" -> home
   redirect "/old%zz" -> home
   redirect "/old%2Bpath" -> home
@@ -605,7 +610,8 @@ component App:
         &manifest,
         source,
         r#"
-for (const path of ['/old%2Fpath', '/old%FF', '/old%zz', '/old%2Bpath', '/old|path', '/old%7Cpath']) {
+for (const path of ['/old%2Fpath', '/old%5Cpath', '/old%00path', '/old%FF', '/old%zz',
+    '/old%2Bpath', '/old|path', '/old%7Cpath']) {
   assert.deepEqual(await serve(path+'?from=old'), {status:302, redirect:'/home?from=old'}, path);
 }
 for (const path of ['/old%2fpath', '/old+path', '/old%2bpath', '/old%7cpath',
