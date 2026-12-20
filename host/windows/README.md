@@ -249,8 +249,8 @@ placement. The host uses estimates until it measures other rows.
 
 ## Calculate a table
 
-[Sheet](../../apps/sheet/app.contract) displays a local tab-separated
-table. [TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
+[Sheet](../../apps/sheet/app.contract) opens a local TSV or CSV file.
+[TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
 references such as `=B2*C2`, and sums such as `=SUM(D2:D7)`. Arithmetic
 supports parentheses, addition, subtraction, multiplication and division.
 Formulas use floating-point numbers and show up to 12 significant digits.
@@ -328,9 +328,19 @@ Press Ctrl+C or choose
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
 
-Drop a UTF-8 `.tsv` file onto
-the executable to open your own table. Each tab starts a cell and each
-line break starts a row. The preview opens up to 64 KiB, 512 rows,
+Drop a UTF-8 `.tsv` or `.csv` file onto the executable. The extension
+chooses tabs or commas. In CSV, put double quotes around a field that
+contains a comma. Double any quote inside it. For example,
+`"Tea, 12"" box",3,4,=B1*C1` puts `Tea, 12" box` in A1 and 12 in D1.
+Keep each record on one line. Remove tabs from CSV fields so copying a
+row preserves its shape. Sheet accepts CRLF, LF or CR between records.
+
+CSV opens with **Save TSV**. This writes a new tab-separated file
+with the decoded cells. CSV quotes do not disable formulas. Sheet
+keeps their source even if the calculation fails. Check the sources
+in Show formulas before using the copy in another spreadsheet.
+
+The preview opens up to 64 KiB, 512 rows,
 26 columns and 3,072 cells. Count missing cells in short rows too.
 For example, a table spanning A through Z can have up to 118 rows.
 Omit null characters. The original file stays
