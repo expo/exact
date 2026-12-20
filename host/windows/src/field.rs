@@ -43,6 +43,8 @@ pub struct Face {
     pub area: Rect,
     pub label: String,
     pub placeholder: Option<(String, u32)>,
+    /// Dark field and text colours in RGBA order. None uses the normal editor.
+    pub colors: Option<(u32, u32)>,
     pub read_only: bool,
     pub spellcheck: bool,
     pub secure: bool,
@@ -80,6 +82,7 @@ impl Face {
             keyboard,
             area,
             label: snap.name(node).unwrap_or_default(),
+            colors: None,
             placeholder: meta
                 .placeholder
                 .as_ref()
@@ -136,11 +139,10 @@ impl Entry {
         if flags & (flag::EDITABLE | flag::DISABLED) != flag::EDITABLE
             || face.secure
             || face.read_only
-            || face.multiline
-            || initial.contains('\0')
+            || initial.contains(['\0', '\r'])
             || initial.encode_utf16().count() > max as usize
         {
-            return Err("use one enabled single-line text input within its length limit".into());
+            return Err("use an editable field within maxlength and LF line endings".into());
         }
         if face.label.trim().is_empty() {
             return Err("label the input with aria-label".into());
@@ -187,10 +189,11 @@ impl Entry {
         let range = edit.replaced;
         let limit = self.face.max_length.unwrap() as usize;
         if units.get(range.clone()).is_none()
-            || edit.inserted.contains(['\r', '\n', '\0'])
+            || edit.inserted.contains(['\r', '\0'])
+            || (!self.face.multiline && edit.inserted.contains('\n'))
             || units.len() - range.len() + edit.inserted.encode_utf16().count() > limit
         {
-            return Err("invalid single-line input edit".into());
+            return Err("invalid text field edit".into());
         }
         units.splice(range, edit.inserted.encode_utf16());
         let value = String::from_utf16(&units).map_err(|_| "input edit splits a character")?;
@@ -219,6 +222,7 @@ impl<C: Sources> Display<C> {
             .iter()
             .find(|c| c.node == face.field.node)?;
         face.area = target.rect.intersect(target.clip);
+        face.colors = self.host.dark_field_colors(face.field.node);
         Some((face, self.view.targets.version.load(Ordering::Acquire)))
     }
 }
