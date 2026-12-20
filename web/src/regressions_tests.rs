@@ -153,6 +153,39 @@ component App:
 }
 
 #[test]
+fn seeded_muted_projection_leaves_mounted_references_untouched() {
+    let references = include_str!("mounted-references.js");
+    for (muted, data, unmute) in [
+        ("quiet", false, "node.muted=false;}else "),
+        ("quiet", true, "node.muted=false;continue;"),
+        ("true", false, ""),
+    ] {
+        let compiled = contract::compile(&format!(
+            "component App\n  state quiet = true\n  view\n    video muted={muted}\n"
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        if data {
+            crate::expr::Helper::Data.require(&plan);
+        }
+        let writer =
+            crate::bindings::data_resource_patch(&plan, include_str!("resource.js")).unwrap();
+        let mut runtime = format!("{references}{writer}");
+        projection::nodes::runtime(&plan, &mut runtime).unwrap();
+        assert!(runtime.starts_with(references));
+        assert!(runtime.contains("if(name==='muted')node.muted=true;"));
+        assert_eq!(
+            runtime.matches("node.muted=false").count(),
+            usize::from(muted == "quiet")
+        );
+        if !unmute.is_empty() {
+            assert!(runtime.contains(&format!("if(name==='muted'){unmute}")));
+        }
+        assert!(projection::nodes::runtime(&plan, &mut writer.repeat(2)).is_err());
+    }
+}
+
+#[test]
 fn svg_references_publish_ids_that_css_escapes() {
     let html = crate::expr_tests::build(
         r#"component References:
