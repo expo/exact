@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 /// Explicit public configuration embedded in the bundle. Never supply secrets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PublicEnv(BTreeMap<String, String>);
+pub struct PublicEnv(BTreeMap<String, String>, BTreeMap<String, Option<String>>);
 
 impl PublicEnv {
     pub fn new() -> Self {
@@ -51,6 +51,16 @@ impl PublicEnv {
         Ok(env)
     }
 
+    /// The app.json public settings, read as `import.meta.env.NAME` as on the web.
+    /// A setting with no value reads as `undefined`.
+    pub fn with_settings(settings: BTreeMap<String, Option<String>>) -> Self {
+        Self(BTreeMap::new(), settings)
+    }
+
+    pub(crate) fn settings(&self) -> &BTreeMap<String, Option<String>> {
+        &self.1
+    }
+
     /// Declared public keys in sorted order, excluding the built-in NODE_ENV.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
@@ -70,5 +80,6 @@ pub fn define_args(mode: BuildMode, public_env: &PublicEnv) -> Vec<String> {
             let literal = serde_json::to_string(value).expect("strings serialize as JSON literals");
             format!("--define:process.env.{key}={literal}")
         })
+        .chain(crate::web::env_defines(&public_env.1))
         .collect()
 }

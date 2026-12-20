@@ -67,7 +67,14 @@ pub(super) fn resolve(
         } else {
             BuildMode::Release
         };
-        return app_bytecode(dir, &declarations.text, &expected, mode).map(Some);
+        return app_bytecode(
+            dir,
+            &declarations.text,
+            &expected,
+            &map.web_settings()?,
+            mode,
+        )
+        .map(Some);
     }
     if !authored && sidecar.is_file() {
         return fs::read(&sidecar)

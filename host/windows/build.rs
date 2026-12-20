@@ -52,8 +52,8 @@ fn script(name: &str, sources: &[&str], export: &str) {
     let native = sources.iter().map(|s| String::from(*s)).collect::<Vec<_>>();
     let types =
         contract::typescript_exporting(&plan, None, &native).expect("generate declarations");
-    let code =
-        app_bytecode(input, &types, &[export.into()], BuildMode::Release).expect("build app.ts");
+    let (exports, none) = ([export.into()], Default::default());
+    let code = app_bytecode(input, &types, &exports, &none, BuildMode::Release).expect("app.ts");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join(format!("{name}.plan")), plan.encode()).expect("write plan");
     fs::write(out.join(format!("{name}.ibc")), code).expect("write bytecode");

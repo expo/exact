@@ -70,10 +70,14 @@ pub fn authored_test(request: &Request) -> Outcome {
 
 pub type RustAnswers = std::collections::BTreeMap<(String, Vec<u8>), Vec<u8>>;
 
+/// Public app.json settings by name; a setting with no value is `None`.
+pub type Settings = std::collections::BTreeMap<String, Option<String>>;
+
 /// The CLI owns the compilers. Device session libraries never link them.
 #[derive(Clone, Copy, Debug)]
 pub struct AppBuilder {
-    pub typescript: fn(&Path, &str, &[String]) -> Result<Vec<u8>, String>,
+    /// The app.json public settings arrive as the fourth argument.
+    pub typescript: fn(&Path, &str, &[String], &Settings) -> Result<Vec<u8>, String>,
     pub rust: fn(&Path, &exact_plan::Plan) -> Result<Option<RustAnswers>, String>,
 }
 

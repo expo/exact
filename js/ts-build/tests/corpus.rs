@@ -771,6 +771,43 @@ export function probe(): boolean { return typeof process === "undefined"; }
     assert_eq!(err.code(), "contract-ts-admission");
 }
 
+/// Native app logic reads the app.json public settings the web build gets, as
+/// `import.meta.env` literals; an undeclared read is refused as on the web.
+#[test]
+fn native_app_bytecode_reads_public_settings_as_the_web_does() {
+    let Some(_) = resolve_tools_or_skip("native_public_settings") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        "export function base(): string { return import.meta.env.API_BASE_URL ?? \"none\"; }\n",
+    )
+    .unwrap();
+    let dts = "export interface TypeScriptSources { base(): string }";
+    let build = |settings: &[(&str, Option<&str>)]| {
+        let settings = settings
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.map(String::from)))
+            .collect();
+        exact_js_ts_build::app_bytecode(
+            app.path(),
+            dts,
+            &["base".into()],
+            &settings,
+            BuildMode::Release,
+        )
+    };
+    let code = build(&[("API_BASE_URL", Some("https://api.example"))]).unwrap();
+    assert!(code.windows(19).any(|w| w == b"https://api.example"));
+    build(&[("API_BASE_URL", None)]).unwrap();
+    let err = build(&[]).unwrap_err();
+    assert!(
+        err.contains("Declare API_BASE_URL in app.json env"),
+        "{err}"
+    );
+}
+
 #[test]
 fn hoisted_local_imports_follow_runtime_edges_and_ignore_installed_namesakes() {
     use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};

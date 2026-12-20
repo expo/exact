@@ -1205,8 +1205,9 @@ test "second"
   expect text "status" == "Hill 1"
 "#;
     write("app.test.contract", source);
-    fn build(app: &Path, declarations: &str, sources: &[String]) -> Result<Vec<u8>, String> {
-        assert!(declarations.contains("load"));
+    use crate::cli::Settings as S;
+    fn build(app: &Path, dts: &str, sources: &[String], _: &S) -> Result<Vec<u8>, String> {
+        assert!(dts.contains("load"));
         assert_eq!(sources, ["load"]);
         let source =
             std::fs::read_to_string(app.join("items.ts")).map_err(|_| "missing items.ts")?;

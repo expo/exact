@@ -271,21 +271,33 @@ pub fn app_bytecode(
     app: &Path,
     contract_dts: &str,
     expected_sources: &[String],
+    settings: &BTreeMap<String, Option<String>>,
     mode: BuildMode,
 ) -> Result<Vec<u8>, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
+    let types = if settings.is_empty() {
+        contract_dts.to_owned()
+    } else {
+        format!("{contract_dts}{}", web::env_types(settings))
+    };
     let request = BuildRequest {
         app_dir: &app,
         entry_file: "app.ts",
-        contract_dts,
+        contract_dts: &types,
         expected_sources,
         dep_root: None,
         grants: Default::default(),
         mode,
     };
-    build_with_hoisted_packages(&request)
-        .and_then(|bundle| compile_to_ibc(&bundle))
-        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+    build_snapshot(
+        &Tools::resolve().map_err(|e| e.to_string())?,
+        &request,
+        &PublicEnv::with_settings(settings.clone()),
+        &|command| command.output(),
+        Some(snapshot::PackageRoots::default()),
+    )
+    .and_then(|bundle| compile_to_ibc(&bundle))
+    .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
 /// Opt in to one application-level installation per package, searching the
@@ -311,6 +323,7 @@ fn build_snapshot(
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
+    web::check_env_reads(&snapshot.work.env_reads, public_env.settings())?;
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let source = fs::read_to_string(&entry)?;

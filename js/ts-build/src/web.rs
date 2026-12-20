@@ -80,6 +80,44 @@ fn staged_sources(root: &Path) -> std::io::Result<BTreeMap<PathBuf, [u8; 32]>> {
     Ok(sources)
 }
 
+/// The app.json public settings the sources may read, as `import.meta.env` types.
+pub(super) fn env_types(settings: &BTreeMap<String, Option<String>>) -> String {
+    let mut types = String::from("\ndeclare global { interface ImportMeta { readonly env: {\n");
+    for key in settings.keys() {
+        types.push_str(&format!("readonly {key}?: string;\n"));
+    }
+    types.push_str("} } }\n");
+    types
+}
+
+pub(super) fn check_env_reads(
+    reads: &BTreeSet<String>,
+    settings: &BTreeMap<String, Option<String>>,
+) -> Result<(), BuildError> {
+    if reads.contains("") {
+        return Err(bundle_error(
+            "Read each public setting as import.meta.env.NAME",
+        ));
+    }
+    match reads.iter().find(|key| !settings.contains_key(*key)) {
+        Some(key) => Err(bundle_error(format!("Declare {key} in app.json env"))),
+        None => Ok(()),
+    }
+}
+
+/// Each setting becomes a literal, and an unset one `undefined`, as on the web.
+pub(super) fn env_defines(settings: &BTreeMap<String, Option<String>>) -> Vec<String> {
+    settings
+        .iter()
+        .map(|(key, value)| {
+            let literal = value
+                .as_ref()
+                .map_or_else(|| "undefined".into(), |v| serde_json::json!(v).to_string());
+            format!("--define:import.meta.env.{key}={literal}")
+        })
+        .collect()
+}
+
 /// Bundle the source methods the web host calls, with a separate chunk for lazy imports.
 pub fn bundle_app_sources(
     app: &Path,
@@ -95,11 +133,7 @@ pub fn bundle_app_sources(
 ) -> Result<Files, BuildError> {
     let tools = Tools::resolve()?;
     let mut types = contract_dts.to_owned();
-    types.push_str("\ndeclare global { interface ImportMeta { readonly env: {\n");
-    for key in settings.keys() {
-        types.push_str(&format!("readonly {key}?: string;\n"));
-    }
-    types.push_str("} } }\n");
+    types.push_str(&env_types(settings));
     types.push_str(include_str!("web-storage.d.ts"));
     let req = BuildRequest {
         app_dir: app,
@@ -155,14 +189,7 @@ pub fn bundle_app_sources(
         ));
     }
     let reads = &snapshot.work.env_reads;
-    if reads.contains("") {
-        return Err(bundle_error(
-            "Read each public setting as import.meta.env.NAME",
-        ));
-    }
-    if let Some(key) = reads.iter().find(|key| !settings.contains_key(*key)) {
-        return Err(bundle_error(format!("Declare {key} in app.json env")));
-    }
+    check_env_reads(reads, settings)?;
     if let Some(key) = settings
         .keys()
         .find(|key| !reads.contains(*key) && !contract_reads.contains_key(*key))
@@ -212,12 +239,7 @@ pub fn bundle_app_sources(
             "--metafile=meta.json",
             "--outdir=__exact_web",
         ])
-        .args(settings.iter().map(|(key, value)| {
-            let literal = value
-                .as_ref()
-                .map_or_else(|| "undefined".into(), |v| serde_json::json!(v).to_string());
-            format!("--define:import.meta.env.{key}={literal}")
-        }))
+        .args(env_defines(settings))
         .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
         .env_remove("NODE_PATH")
         .output()?;

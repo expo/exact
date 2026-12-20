@@ -599,7 +599,7 @@ fn compile_module(
                 .ok_or("missing TypeScript declarations for app.ts")?;
             let expected =
                 exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-            (build.typescript)(app, &declarations.text, &expected)
+            (build.typescript)(app, &declarations.text, &expected, &map.web_settings()?)
                 .map_err(|e| format!("compile app.ts importing {import:?}: {e}"))?
         }
     };

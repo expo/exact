@@ -36,12 +36,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(unix)]
 pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppBuilder {
-    typescript: |app, declarations, expected| {
+    typescript: |app, declarations, expected, settings| {
         use exact_js_ts_build::{app_bytecode, BuildMode};
         app_bytecode(
             app,
             declarations,
             expected,
+            settings,
             BuildMode::Development {
                 skip_typecheck: false,
             },
