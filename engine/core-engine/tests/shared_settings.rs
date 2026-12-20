@@ -238,25 +238,75 @@ fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
     for kept in [None, Some(Kept::Undecodable), Some(Kept::Number(7.))] {
         two.press("a");
         one.wake();
-        let before = one.saved();
+        let before = store.text("draft");
         two.press("a");
         store.put("draft", kept);
         let turns = one.engine.turns(0).len();
         one.wake();
-        assert_eq!(one.saved(), before);
+        assert_eq!(one.saved(), format!("Saved [{before}] {before}! 1 x"));
         assert_eq!(one.engine.turns(0).len(), turns);
         // The reader's next write replaces what the store held.
         one.press("b");
         two.wake();
-        assert_eq!(
-            two.saved(),
-            before.replace("] ", "B] ").replace("! 1 x", "B! 1 ")
-        );
+        assert_eq!(two.saved(), format!("Saved [{before}B] {before}B! 1 "));
     }
 }
 
 #[test]
-fn apps_and_unattached_sessions_stay_independent() {
+fn a_refused_turn_keeps_the_local_draft_until_the_next_save() {
+    let plan = contract::compile(
+        r#"component App
+  state draft = "" persist
+  state delayMs = 1
+  state runs = 0
+  action append
+    draft = draft + "A"
+  action toggle
+    delayMs = 1 - delayMs
+  action count
+    runs = runs + 1
+  task preview when draft != "" key=draft
+    after(delayMs, count)
+  view
+    column
+      text `[${draft}] ${runs}` testId="saved"
+      button "Append" testId="append" press=append
+      button "Toggle" testId="toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let store = Arc::new(Store::default());
+    let mut writer = Window::open(&app, &store, 1);
+    let mut reader = Window::open(&app, &store, 2);
+
+    // Only the reader has an invalid delay when the draft first arms its task.
+    reader.press("toggle");
+    writer.press("append");
+    let start = reader.engine.turns(0).len() as u64;
+    reader.wake();
+    reader.wake();
+    let turns = reader.engine.turns(start);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].verdict, Verdict::CommitRefused);
+    assert!(turns[0].writes.is_empty());
+    assert_eq!(reader.saved(), "[] 0");
+    assert_eq!(store.text("draft"), "A");
+
+    reader.press("toggle");
+    assert_eq!(reader.saved(), "[] 0");
+    writer.press("append");
+    reader.wake();
+    assert_eq!(reader.saved(), "[AA] 0");
+    let clock = Event::Clock { by_ms: Some(2.) };
+    assert_eq!(reader.engine.post(clock), Verdict::Queued);
+    assert_eq!(reader.engine.run(), Verdict::Accepted);
+    assert_eq!(reader.saved(), "[AA] 1");
+    assert_eq!(store.saves.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn separate_apps_and_closed_windows_receive_no_wakes() {
     let store = Arc::new(Store::default());
     let (first, second) = (app(), app());
     let mut one = Window::open(&first, &store, 1);
