@@ -52,10 +52,45 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the packaged clipboard grant, copy only the selected display name.
   [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
+- **Secondary press.** Deliver [WM_CONTEXTMENU](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-contextmenu)
+  to the displayed control's `contextmenu` handler. Convert signed
+  screen coordinates to client pixels. Leave the caption to Windows.
+  For a keyboard request use the focused control only if some part
+  is visible. Reject stale frames as for a primary press. Do not
+  invoke `press` or authorize a clipboard write. Files selects the
+  row and shows its actions without opening the folder.
+  [Check the two targets at 200%](../host/windows/tests/window.rs).
+- **Shortcut actions.** With `shortcut-menu` link the displayed
+  control's `contextPopover` to one automatic popover with role
+  `menu` in its visit and surface. Resolve that pair before dispatch
+  and again after `contextmenu` updates selection. Honor
+  `preventDefault()`. Read one to 32 named buttons, each with a
+  press action that hides the same popover. A missing target,
+  unsupported child, control character in a label or label longer
+  than 256 UTF-8 bytes rules out the whole menu.
+
+  Keep at most one [shortcut menu](../host/linux/src/host/shortcut.rs)
+  per display. Accept a choice once, from the same presentation.
+  Recheck the scene revision, owner, labels, actions and disabled
+  states before pressing the chosen button. A new request invalidates
+  the old one even when the commands are identical. Files declares
+  its actions in Contract. Only a folder enables Open folder.
+
+  Post a snapshot to the window thread after presentation. Anchor
+  a keyboard request below the visible portion of the focused control.
+  For a pointer use the request point. Show a [Windows shortcut menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-trackpopupmenuex)
+  without holding a lock during the nested message loop. Use literal
+  labels and reserve zero for cancellation. Queue the returned command
+  behind earlier input. Drop it on a different frame or lost focus.
+  Only a foreground choice can authorize a clipboard write.
+  [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
 - **Display shortcuts.** Forward F5 and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
-  declares the chord in `aria-keyshortcuts`. Leave other unrecognized
+  declares the chord in `aria-keyshortcuts`. If no button takes it,
+  deliver the key name to `keydown`. For a handler that requests a
+  `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
+  Leave other unrecognized
   system keys to the default window procedure. Accept the zero-argument
   `preventDefault()` command handled by the shared display. A keydown
   handler can keep Enter from pressing the focused button or an arrow
@@ -68,8 +103,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   `focus(id)` for a mounted target in the same display. Leave the
   other commands closed. [Sheet](../apps/sheet/app.contract) keeps
   one grid tab stop on the current address so pressing Enter after
-  a move cannot select a previously clicked cell. Use the mounted
-  neighbor for an arrow and native scrolling for Home and End.
+  a move cannot select a previously clicked cell. Reveal the row
+  by key after a move. Hold Shift to keep the other corner of the
+  selection fixed. Ctrl+A selects the table and Escape collapses
+  the selection to its active cell.
   Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
 - **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)
@@ -104,7 +141,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Recheck foreground, visibility and focus on the UI thread before
   writing Unicode text. Grant no read access. Verify [admission and
   order](../host/windows/tests/window.rs) and [copying values and
-  formulas](../host/windows/tests/sheet/app.rs).
+  formulas](../host/windows/tests/sheet/app.rs). Sheet copies the
+  rectangle in reading order with tabs between cells and a newline
+  between rows. Reject nulls at import. Count the UTF-8 bytes of
+  the displayed selection before enabling Copy. A formula can
+  expand beyond the limit even when its source fits.
 - **Audio.** A packaged display can select `desktop-audio` for the
   built-in audio element. [Admit](../engine/core-plan/src/admission_tests.rs)
   only a source, pause state, identifiers and end or error handlers.

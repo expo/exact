@@ -210,4 +210,48 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     assert_eq!(display.host.focus(), display.host.find("selection"));
     key(&mut display, "Enter", plain, false);
     assert_eq!(display.host.text("detail"), None);
+    let folder = display.host.find("open-1").unwrap();
+    let row = display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|c| c.node == folder)
+        .unwrap()
+        .rect;
+    display
+        .dispatch(Input::Context(Some((row.x + 8, row.y + 8))), show)
+        .unwrap();
+    assert_eq!(
+        display.host.text("detail").as_deref(),
+        Some("Morning    /    Enter to open")
+    );
+    key(&mut display, "c", ctrl, false);
+    assert_eq!(receive.try_recv().unwrap(), "Morning");
+    let menu = display.host.shortcut().unwrap();
+    assert_eq!(
+        menu.actions,
+        [
+            ("Open folder".into(), true),
+            ("Copy name".into(), true),
+            ("Refresh".into(), true),
+        ]
+    );
+    display.host.invoke_shortcut(&menu, 1).unwrap();
+    assert_eq!(receive.try_recv().unwrap(), "Morning");
+    key(&mut display, "F5", plain, false);
+    display.host.invoke_shortcut(&menu, 0).unwrap();
+    assert_eq!(display.host.text("entry-0").as_deref(), Some("Breakfast"));
+    key(&mut display, "Home", plain, false);
+    display.dispatch(Input::Context(None), show).unwrap();
+    let file = display.host.shortcut().unwrap();
+    assert!(!file.actions[0].1);
+    key(&mut display, "ArrowDown", plain, false);
+    display.dispatch(Input::Context(None), show).unwrap();
+    let folder = display.host.shortcut().unwrap();
+    display.host.invoke_shortcut(&folder, 0).unwrap();
+    display.dispatch(Input::Tick, show).unwrap();
+    settle(&mut display);
+    assert_eq!(display.host.text("entry-0").as_deref(), Some("Tea"));
 }
