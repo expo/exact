@@ -19,7 +19,7 @@ spec.loader.exec_module(dev)
 
 TEAM = "ABC1234567"
 PREFIX = "OLD1234567"
-NAME = "Apple Development: Test Identity"
+NAME = "Apple Development: José Test (ABC1234567)"
 PHONE = "TEST-PHONE"
 ID = "org.example.test"
 DOMAIN = "com.apple.developer.associated-domains"
@@ -50,12 +50,13 @@ x509_extensions = ext
 [dn]
 CN = {NAME}
 OU = {TEAM}
+O = Café Test
 [ext]
 keyUsage = digitalSignature
 extendedKeyUsage = codeSigning
 """)
         tool("openssl", "req", "-new", "-nodes", "-newkey", "rsa:2048", "-days", "1",
-             "-x509", "-keyout", key, "-out", cert, "-config", config)
+             "-utf8", "-x509", "-keyout", key, "-out", cert, "-config", config)
         leaf = tool("openssl", "x509", "-in", cert, "-outform", "der")
         cls.pin = hashlib.sha256(leaf).hexdigest()
         cls.sha1 = hashlib.sha1(leaf).hexdigest()
@@ -68,16 +69,23 @@ extendedKeyUsage = codeSigning
         tool("security", "unlock-keychain", "-p", "test", chain)
         tool("security", "import", p12, "-k", chain, "-P", "test", "-T", "/usr/bin/codesign")
         tool("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "test", chain)
-        cls.now = datetime.datetime.utcnow()
-        cls.profile = dict(TeamIdentifier=[TEAM], ApplicationIdentifierPrefix=[PREFIX],
-                           Platform=["iOS"], DeveloperCertificates=[leaf],
-                           CreationDate=cls.now - datetime.timedelta(hours=1),
-                           ExpirationDate=cls.now + datetime.timedelta(days=2),
-                           ProvisionedDevices=[PHONE], Entitlements={
-                               dev.APP: PREFIX + ".org.example.*", dev.TEAM: TEAM, TASK: True,
-                               DOMAIN: "*", GROUPS: [PREFIX + ".*"], "extra": True})
+        cls.now = datetime.datetime.utcnow().replace(microsecond=0)
+        cls.profile = {
+            "AppIDName": "Test", "ApplicationIdentifierPrefix": [PREFIX],
+            "CreationDate": cls.now - datetime.timedelta(hours=1),
+            "Platform": ["iOS", "xrOS", "visionOS"], "IsXcodeManaged": False,
+            "DeveloperCertificates": [leaf], "DER-Encoded-Profile": b"synthetic",
+            "Entitlements": {
+                dev.APP: PREFIX + ".org.example.*", GROUPS: [PREFIX + ".*", "com.apple.token"],
+                TASK: True, dev.TEAM: TEAM, DOMAIN: "*", "extra": True,
+            },
+            "ExpirationDate": cls.now + datetime.timedelta(days=2),
+            "Name": "Test", "ProvisionedDevices": [PHONE], "TeamIdentifier": [TEAM],
+            "TeamName": "Café Test", "TimeToLive": 2,
+            "UUID": "00000000-0000-0000-0000-000000000001", "Version": 1,
+        }
         cls.path = root / "private.mobileprovision"
-        cls.path.write_bytes(cls.cms(plistlib.dumps(cls.profile, fmt=plistlib.FMT_BINARY)))
+        cls.path.write_bytes(cls.cms(plistlib.dumps(cls.profile, sort_keys=False)))
 
     @classmethod
     def cms(cls, data):
@@ -113,7 +121,10 @@ extendedKeyUsage = codeSigning
             self.assertFalse(list(signed.parent.glob(".exact-ios-stage-*")))
 
     def test_snapshot(self):
-        self.assertEqual(dev.read_profile(self.path)[0], self.path.read_bytes())
+        self.assertEqual(dev.read_profile(self.path), (self.path.read_bytes(), self.profile))
+        binary = self.root / "binary"
+        binary.write_bytes(self.cms(plistlib.dumps(self.profile, fmt=plistlib.FMT_BINARY)))
+        self.assertEqual(dev.read_profile(binary), (binary.read_bytes(), self.profile))
         link = self.root / "link"
         link.symlink_to(self.path)
         for path in [link, self.root, self.root / "missing"]:
@@ -121,13 +132,27 @@ extendedKeyUsage = codeSigning
                 dev.read_profile(path)
         bad = self.root / "invalid"
         for data, field in [(b"x" * (dev.LIMIT + 1), "size"), (b"broken", "CMS"),
-                            (self.cms(b"invalid"), "plist"),
-                            (self.cms(plistlib.dumps(self.profile)), "DTD"),
-                            (self.cms(b'<!DOCTYPE plist [<!ENTITY x SYSTEM "file:///missing">]>'
-                                      b'<plist><string>&x;</string></plist>'), "DTD")]:
+                            (self.cms(b"invalid"), "plist")]:
             bad.write_bytes(data)
             with self.assertRaisesRegex(dev.Refusal, field):
                 dev.read_profile(bad)
+        xml = plistlib.dumps(self.profile)
+        declaration = xml.splitlines()[1]
+        self.assertTrue(declaration.startswith(b"<!DOCTYPE plist PUBLIC "))
+        for replacement in [
+            declaration[:-1] + b" []>",
+            declaration[:-1] + b' [<!ENTITY x "value">]>',
+            declaration[:-1] + b' [<!ENTITY x SYSTEM "file:///missing">]>',
+            declaration.replace(b"Apple", b"Other"),
+            declaration.replace(b"www.apple.com", b"example.org"),
+            declaration.replace(b"plist PUBLIC", b"other PUBLIC"),
+        ]:
+            bad.write_bytes(self.cms(xml.replace(declaration, replacement)))
+            with self.assertRaisesRegex(dev.Refusal, "profile DTD"):
+                dev.read_profile(bad)
+        bad.write_bytes(self.cms(xml.replace(b"Test</string>", b"&missing;</string>")))
+        with self.assertRaisesRegex(dev.Refusal, "profile entity"):
+            dev.read_profile(bad)
 
     def test_admission(self):
         for key, value in [

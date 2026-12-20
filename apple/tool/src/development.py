@@ -47,6 +47,11 @@ def strings(items):
     return isinstance(items, list) and items and all(isinstance(s, str) and s for s in items)
 
 
+def plist_doctype(name, system, public, internal):
+    require(not internal and name == "plist" and public == "-//Apple//DTD PLIST 1.0//EN"
+            and system == "http://www.apple.com/DTDs/PropertyList-1.0.dtd", "profile DTD")
+
+
 def read_profile(path):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -60,7 +65,8 @@ def read_profile(path):
     try:
         if not content.startswith(b"bplist00"):
             parser = expat.ParserCreate()
-            parser.StartDoctypeDeclHandler = lambda *_: require(False, "profile DTD")
+            parser.StartDoctypeDeclHandler = plist_doctype
+            parser.EntityDeclHandler = parser.SkippedEntityHandler = lambda *_: require(False, "profile entity")
             parser.Parse(content, True)
         profile = plistlib.loads(content, dict_type=UniqueKeys)
         require(isinstance(profile, dict), "profile plist")
@@ -136,7 +142,7 @@ def select(profile, identity, team, now):
     require(len(matches) == 1, "DeveloperCertificates")
     leaf = matches[0]
     info = run("certificate", "openssl", "x509", "-inform", "der", "-noout", "-dates",
-               "-subject", "-nameopt", "sep_multiline,esc_ctrl", data=leaf).decode()
+               "-subject", "-nameopt", "sep_multiline,esc_ctrl,utf8", data=leaf).decode()
     names = re.findall(r"^[ \t]*CN=(.*)$", info, re.M)
     require(len(names) == 1 and (not named or names == [identity])
             and names[0].startswith(("Apple Development: ", "iPhone Developer: ")),
