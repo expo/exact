@@ -3,7 +3,10 @@ use crate::{census::Census, plan::Plan};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Site {
@@ -27,7 +30,8 @@ pub(crate) struct Shapes {
 #[derive(Default)]
 pub(crate) struct ViewFunctions {
     bodies: Vec<String>,
-    interned: std::collections::HashMap<(String, String), String>,
+    interned: HashMap<(String, String), String>,
+    action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
 }
 
@@ -59,41 +63,36 @@ impl ViewFunctions {
             .push(format!("function {name}({params}){{{body}}}"));
     }
 
-    /// Hoist an action body to one shared `jN(...)` helper that takes only the
-    /// row's names the body reads: the event and its extras, the arguments, the
-    /// row key and the enclosing environment.
+    /// Keep site arguments in the event handler. Only the free row and event
+    /// names in the shared body need to cross the call.
     pub fn hoist_action(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
         handler: &exact_plan::HandlersRow,
-        body: &str,
-        extras: &[&str],
-    ) -> String {
-        let arguments = match plan.view_event_name(handler) {
-            Some(_) => plan.action(handler.action).params.len,
-            None => handler.args.len,
-        };
-        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
-        let reads = |name: &str| {
-            body.match_indices(name).any(|(at, _)| {
-                !body[..at]
-                    .bytes()
-                    .last()
-                    .is_some_and(|b| ident(b) || b == b'.')
-                    && !body[at + name.len()..].bytes().next().is_some_and(ident)
-            })
-        };
-        let mut params: Vec<String> = Vec::new();
-        let names = extras.iter().map(|&name| name.to_owned());
-        let names = names.chain((0..arguments).map(|i| format!("p{i}")));
-        for name in names.chain(["k".into()]).chain(environment(plan, scope)) {
-            if !name.is_empty() && reads(&name) && !params.contains(&name) {
-                params.push(name);
-            }
+        body: String,
+    ) -> Result<String, String> {
+        if !scope.flat || body.len() <= 64 {
+            return Ok(body);
         }
-        let params = params.join(",");
-        format!("{}({params});", self.declare(&params, body))
+        let action = plan.action(handler.action);
+        let uses = self.action_uses.get_or_insert_with(|| {
+            let mut uses = HashMap::new();
+            for h in plan.view_handlers() {
+                *uses.entry(plan.action(h.action).body).or_default() += 1;
+            }
+            uses
+        });
+        let count = uses.get(&action.body).copied().unwrap_or(0);
+        if count < 2 && body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES {
+            return Ok(body);
+        }
+        let mut locals = environment(plan, scope);
+        locals.extend((0..action.params.len).map(|i| format!("p{i}")));
+        let mut names = vec!["e", "k", "$ids", crate::window_mode::argument(plan)];
+        names.extend(locals.iter().map(String::as_str));
+        let params = crate::chunk_api::missing_session_helpers(&body, &names)?.join(",");
+        Ok(format!("{}({params});", self.declare(&params, &body)))
     }
 
     pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
