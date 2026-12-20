@@ -779,3 +779,43 @@ fn seeded_numeric_indices() {
         }
     }
 }
+
+/// A package reads `navigator.userAgent` only after checking that `navigator` exists.
+/// No native realm defines it, so the guard is false and the read never runs; refusing
+/// it kept common packages out of native builds. Any other use stays refused.
+#[test]
+fn a_foreign_global_read_behind_its_own_typeof_guard_is_admitted() {
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        for src in [
+            r#"const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";"#,
+            r#"const rn = typeof navigator === "object" && navigator.product === "ReactNative";"#,
+            r#"export function f() { return typeof navigator != 'undefined' && navigator.userAgent; }"#,
+            r#"const ua = typeof navigator < "u" ? navigator.userAgent : "none";"#,
+        ] {
+            let report = admit_source(src, origin, GrantedCapabilities::default());
+            assert!(report.passed(), "{origin:?} {src}: {:?}", report.findings);
+        }
+        for src in [
+            r#"const ua = navigator.userAgent;"#,
+            r#"const ua = typeof navigator === "undefined" && navigator.userAgent;"#,
+            r#"const ua = typeof navigator > "u" && navigator.userAgent;"#,
+            r#"const ua = typeof navigator !== "undefined" && navigator.userAgent.slice(0);"#,
+            r#"const ua = typeof navigator !== "undefined" && navigator.constructor;"#,
+            r#"const ua = typeof navigator !== "undefined" && window.userAgent;"#,
+            r#"if (typeof navigator !== "undefined") navigator.sendBeacon = 1;"#,
+        ] {
+            let report = admit_source(src, origin, GrantedCapabilities::default());
+            assert!(
+                !report.passed() || !report.admitted_traps.is_empty(),
+                "{origin:?} {src}"
+            );
+            assert!(
+                report
+                    .guarded_probes
+                    .iter()
+                    .all(|p| p.symbol.starts_with("typeof")),
+                "{src}"
+            );
+        }
+    }
+}

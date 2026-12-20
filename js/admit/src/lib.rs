@@ -757,6 +757,21 @@ fn inspect(
                         reason: "recognized non-evaluating typeof feature-detection probe",
                     });
                     i = after_idx;
+                    if dot_member.is_none() && is_foreign_global(name) {
+                        if let Some(read) = guarded_read(&tokens, after_idx, name) {
+                            report.guarded_probes.push(Finding {
+                                symbol: format!("{name}.{}", read.0),
+                                line: tokens[read.1].line,
+                                byte_start: tokens[read.1].start,
+                                byte_end: read.2,
+                                in_function: in_fn,
+                                shorthand_key: false,
+                                disposition: Disposition::AdmittedGuardedProbe,
+                                reason: "read guarded by its own typeof probe; the guard is false in every native realm",
+                            });
+                            i = read.3;
+                        }
+                    }
                     continue;
                 }
             }
@@ -1143,6 +1158,60 @@ fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `typeof X !== "undefined" && X.p` (or `? X.p`, `=== "object"`, or the bundler's
+/// `typeof X < "u"`): a foreign global no native realm defines, read only behind a
+/// check that it exists, so the read never runs. Returns the property, the read's
+/// first token, its end byte and the index after it.
+fn guarded_read<'a>(
+    tokens: &'a [Tok<'a>],
+    at: usize,
+    name: &str,
+) -> Option<(Cow<'a, str>, usize, usize, usize)> {
+    let other = |i: usize, c: char| tokens.get(i).is_some_and(|t| t.kind == TokKind::Other(c));
+    let (op, mut i) = match (other(at, '!'), other(at, '='), other(at, '<')) {
+        (true, _, _) => ('!', at + 1),
+        (_, true, _) => ('=', at + 1),
+        (_, _, true) => ('<', at + 1),
+        _ => return None,
+    };
+    if op != '<' {
+        if !other(i, '=') {
+            return None;
+        }
+        i += if other(i + 1, '=') { 2 } else { 1 };
+    }
+    let Some(TokKind::Str(kind)) = tokens.get(i).map(|t| &t.kind) else {
+        return None;
+    };
+    let exists = match op {
+        '!' => kind == "undefined",
+        '=' => matches!(kind.as_ref(), "object" | "function"),
+        _ => kind == "u",
+    };
+    if !exists {
+        return None;
+    }
+    i += 1;
+    i += if other(i, '&') && other(i + 1, '&') {
+        2
+    } else if other(i, '?') {
+        1
+    } else {
+        return None;
+    };
+    if !matches!(tokens.get(i).map(|t| &t.kind), Some(TokKind::Ident(n)) if n == name) {
+        return None;
+    }
+    let (prop, next, end) = static_member_after(tokens, i)?;
+    if matches!(prop.as_ref(), "constructor" | "eval" | "Function")
+        || is_assignment_target(tokens, i, next)
+        || tokens.get(next).is_some_and(|t| is_continuation(&t.kind))
+    {
+        return None;
+    }
+    Some((prop, i, end, next))
+}
+
 fn record_ungranted(
     report: &mut AdmissionReport,
     symbol: String,
