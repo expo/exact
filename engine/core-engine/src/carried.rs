@@ -25,19 +25,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(reader.get(id)?.properties)
     }
 
-    /// The retained strings of a published node, including absence, in field order.
-    #[doc(hidden)]
-    pub fn retained_strings(
-        &self,
-        node: u32,
-        fields: &[exact_core::scene_delta::StringProperty],
-    ) -> Result<Vec<Option<String>>, exact_core::CoreFault> {
-        let props = self
-            .properties(node)
-            .ok_or(exact_core::CoreFault::StaleSlot)?;
-        fields.iter().map(|&field| props.owned(field)).collect()
-    }
-
     /// The carried columns of the node a host numbers `node`: each property ordinal and
     /// its value written as the kernel's property value of that kind is.
     #[doc(hidden)]
@@ -1316,41 +1303,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => None,
         });
         Some((site.declaration, key))
-    }
-
-    /// Each node of `nodes` that a windowed list owns as a row holder or a gap, as the
-    /// core itself holds it: `(node, list, Ok(row))` for a holder and `(node, list, Err(gap))`
-    /// for a gap numbered from one. Generic, so no product compiles or links it.
-    #[doc(hidden)]
-    pub fn windowed_children(&self, nodes: &[u32]) -> Vec<(u32, u32, Result<String, usize>)> {
-        let Some(core) = self.session.as_ref().map(|s| s.core()) else {
-            return Vec::new();
-        };
-        let reader = core.reader();
-        nodes
-            .iter()
-            .filter_map(|&node| {
-                let id = self.view.numbers.id(node)?;
-                let (_, site) = self.view.sites.site(core, id)?;
-                if site.declaration != exact_core_plan::lists::VIEW {
-                    return None;
-                }
-                let parent = reader.get(id)?.layout?.parent?;
-                let list = self.view.numbers.held(parent)?;
-                let key = match core.repeated_row(id)?.key(0)? {
-                    exact_core::keyed::Scalar::Utf8(key) => key,
-                    _ => return None,
-                };
-                if let Some(row) = key.strip_prefix("row/") {
-                    Some((node, list, Ok(row.to_owned())))
-                } else if let Some(gap) = key.strip_prefix("gap/") {
-                    let ordinal = gap.parse::<usize>().ok()? + 1;
-                    Some((node, list, Err(ordinal)))
-                } else {
-                    None
-                }
-            })
-            .collect()
     }
 }
 
