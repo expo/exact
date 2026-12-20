@@ -804,7 +804,7 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
                 store.requests.needed.clear();
             }
         } else if store.stopped.is_none() {
-            store.requests.needed = upcoming(next);
+            store.requests.needed.extend(upcoming(next));
         }
         if let Some(batch) = batch {
             #[cfg(test)]

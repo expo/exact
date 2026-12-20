@@ -39,7 +39,12 @@ use super::super::parts::Part;
 
 /// A summary contains the two pointer fields a choice reads, in key order.
 pub(crate) type Named = (u32, u32);
-pub(crate) type Summaries = BTreeMap<(u32, u64, Vec<u8>), Rc<[Named]>>;
+type Interval = (u32, u64, Vec<u8>);
+pub(crate) type Summaries = BTreeMap<Interval, Rc<[Named]>>;
+
+fn interval(part: &Part) -> Interval {
+    (part.file, part.offset, part.first.clone())
+}
 
 /// The value file a relocation empties: whether it is the owed merge of a marked file, and
 /// the plan's R and the bound it was taken under.
@@ -252,28 +257,27 @@ impl Parts {
         })
     }
 
-    fn summary(&self, part: &Part) -> Option<Rc<[Named]>> {
-        let key = (part.file, part.offset, part.first.clone());
+    fn summary(&self, key: &Interval) -> Option<Rc<[Named]>> {
         self.pending_summaries
             .borrow()
-            .get(&key)
-            .or_else(|| self.summaries.get(&key))
+            .get(key)
+            .or_else(|| self.summaries.get(key))
             .cloned()
     }
 
     pub(crate) fn save_summary(&self, part: &Part, pointers: Vec<Named>) {
         if part.named != 0 {
-            let key = (part.file, part.offset, part.first.clone());
             self.pending_summaries
                 .borrow_mut()
-                .insert(key, Rc::from(pointers.into_boxed_slice()));
+                .insert(interval(part), Rc::from(pointers.into_boxed_slice()));
         }
     }
 
     pub(crate) fn copy_summary(&self, from: &Part, to: &Part) {
-        if let Some(summary) = self.summary(from) {
-            let key = (to.file, to.offset, to.first.clone());
-            self.pending_summaries.borrow_mut().insert(key, summary);
+        if let Some(summary) = self.summary(&interval(from)) {
+            self.pending_summaries
+                .borrow_mut()
+                .insert(interval(to), summary);
         }
     }
 
@@ -289,9 +293,7 @@ impl Parts {
         for run in &self.list {
             let held = run.held.borrow();
             let Some(parts) = &*held else { continue };
-            for part in parts.iter().filter(|part| part.named != 0) {
-                kept.insert((part.file, part.offset, part.first.clone()));
-            }
+            kept.extend(parts.iter().filter(|part| part.named != 0).map(interval));
         }
         self.summaries.retain(|key, _| kept.contains(key));
     }
@@ -341,9 +343,8 @@ impl Parts {
                     let held = run.held.borrow();
                     let parts = held.as_ref().expect("a loaded run");
                     for part in parts.iter().filter(|p| p.named & bit != 0) {
-                        if self.summary(part).is_none()
-                            && missing.insert((part.file, part.offset, part.first.clone()))
-                        {
+                        let key = interval(part);
+                        if self.summary(&key).is_none() && missing.insert(key) {
                             pending.push(part.clone());
                         }
                     }
@@ -435,7 +436,7 @@ impl Parts {
                     r += length;
                     continue;
                 }
-                let Some(named) = self.summary(p) else {
+                let Some(named) = self.summary(&interval(p)) else {
                     continue;
                 };
                 let mut moved = false;
@@ -528,7 +529,7 @@ impl Parts {
                     return Ok(());
                 }
                 let names = self
-                    .summary(part)
+                    .summary(&interval(part))
                     .expect("a relocation has confirmed its candidates");
                 let names_it = names.iter().any(|&(file, _)| file == m.victim.file);
                 // Seeded: every candidate is rewritten, confirmed or not.

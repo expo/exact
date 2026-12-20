@@ -120,7 +120,7 @@ fn encode_into(level: u8, items: &[Item], store: u128, b: &mut [u8; PAGE]) -> u3
     seal_page(b, LEVEL | level, items.len() as u16, used)
 }
 
-/// Seals a page whose entries a check changed, as `encode` seals it.
+/// Seals a page whose entries a check changed, as `encode_into` seals it.
 #[cfg(any(test, feature = "observe"))]
 pub fn reseal(page: &mut [u8]) {
     let sum = checksum(&[&page[..PAGE - 4]]);

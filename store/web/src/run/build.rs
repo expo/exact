@@ -80,7 +80,7 @@ impl Tree {
         if leaves {
             self.start += self.leaves.len() as u64;
             if out.is_empty() {
-                std::mem::swap(out, &mut self.leaves);
+                *out = std::mem::take(&mut self.leaves);
             } else {
                 out.append(&mut self.leaves);
             }

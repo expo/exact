@@ -334,7 +334,7 @@ impl Rewrite {
                 // The leaf level, then a page of a level above for each turn of the loop,
                 // so a level is written within the budget as the blocks are.
                 Stage::Index => {
-                    if self.pending.capacity() > 512 {
+                    if self.pending.capacity() > run::BLOCK_BYTES {
                         self.pending = Vec::new();
                     }
                     if !self.tree.write_page_into(self.offset, &mut self.pending) {
@@ -894,10 +894,7 @@ impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
         let outputs = [&self.rewrite, &self.merge].map(|job| job.as_ref().map(|job| job.file));
         self.requests.needed.clear();
         self.requests.needed.extend(outputs.into_iter().flatten());
-        if self.ahead.checked_add(2).is_some() {
-            self.requests.needed.push(self.ahead);
-            self.requests.needed.push(self.ahead + 1);
-        }
+        self.requests.needed.extend(upcoming(self.ahead));
     }
 
     /// Starts `job` on the next file number, with `last` its output's last commit.
@@ -1227,11 +1224,8 @@ fn file_ready(
 }
 
 /// The next log and the next output, where the high-water mark has room for both.
-pub(crate) fn upcoming(ahead: FileNumber) -> Vec<FileNumber> {
-    match ahead.checked_add(2) {
-        Some(_) => vec![ahead, ahead + 1],
-        None => Vec::new(),
-    }
+pub(crate) fn upcoming(ahead: FileNumber) -> std::ops::Range<FileNumber> {
+    ahead..ahead.checked_add(2).unwrap_or(ahead)
 }
 
 #[cfg(unix)]
