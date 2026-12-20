@@ -25,8 +25,11 @@ pub(crate) mod shortcut;
 
 #[cfg(feature = "fields")]
 pub(crate) mod entry;
+#[cfg(feature = "system-theme")]
+mod theme;
 
 const STOPPED: u32 = WM_APP + 1;
+const CAPTION: u32 = WM_APP + 4;
 #[cfg(feature = "copy-text")]
 const WRITE: u32 = WM_APP + 2;
 #[cfg(feature = "copy-text")]
@@ -233,7 +236,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let dpi = GetDpiForWindow(hwnd);
     let size = client_size(hwnd)?;
     let handle = hwnd as usize;
-    let targets = Targets::default();
+    let targets = Targets {
+        caption: app.program.caption.then(Default::default),
+        ..Default::default()
+    };
     let (tx, rx) = channel(256);
     let port = Box::new(Port {
         #[cfg(feature = "player")]
@@ -249,13 +255,15 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
     }
-    ShowWindow(hwnd, SW_SHOWNORMAL);
     // A late answer must not keep the input channel connected after close.
-    let notify = !C::NAMES.is_empty();
+    let notify = cfg!(feature = "system-theme") || !C::NAMES.is_empty();
     #[cfg(feature = "player")]
     let notify = notify || app.calls.audio().is_some();
     let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
+    #[cfg(feature = "system-theme")]
+    let _theme = theme::watch(hwnd, targets.clone(), sender.clone().unwrap());
+    ShowWindow(hwnd, SW_SHOWNORMAL);
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
@@ -309,6 +317,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    if message == CAPTION {
+        if let Some(slot) = &(*sender).targets.caption {
+            let title = slot.lock().unwrap().take();
+            if let Some(title) = title {
+                if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
+                    PostQuitMessage(1);
+                }
+            }
+        }
+        return 0;
     }
     #[cfg(feature = "fields")]
     if let Some(result) = (*sender).field_message(hwnd, message, wparam, lparam) {
@@ -598,7 +617,12 @@ fn engine<C: crate::Sources>(
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
+        let mut caption = String::new();
         loop {
+            #[cfg(feature = "system-theme")]
+            display
+                .host
+                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
             match input.input {
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),
@@ -622,6 +646,21 @@ fn engine<C: crate::Sources>(
             press.set(None);
             if !running {
                 break;
+            }
+            if let Some(slot) = &targets.caption {
+                let title = display
+                    .host
+                    .title()
+                    .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
+                    .unwrap_or("Exact");
+                if title != caption {
+                    title.clone_into(&mut caption);
+                    let wide = title.encode_utf16().chain([0]).collect();
+                    let notify = slot.lock().unwrap().replace(wide).is_none();
+                    if notify && unsafe { PostMessageW(handle as HWND, CAPTION, 0, 0) } == 0 {
+                        return Err(error("posting the window title"));
+                    }
+                }
             }
             #[cfg(feature = "fields")]
             if C::SINGLE_INPUT && !minimized {

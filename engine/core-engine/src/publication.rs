@@ -440,7 +440,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if let Some(tree) = &mut navigation {
-            tree.publish(&reader, numbers, &mut tables.sides, &entries.pushed)?;
+            tree.publish(
+                &reader,
+                numbers,
+                &mut tables.sides,
+                &entries.pushed,
+                &self.plan,
+            )?;
             self.publish_tab_bars(&reader, numbers, &mut tables);
         }
         #[cfg(exact_native)]
@@ -616,7 +622,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if let Some(nav) = &mut next.nav {
-            nav.publish(&reader, numbers, &mut next.tables.sides, &entries.pushed)?;
+            nav.publish(
+                &reader,
+                numbers,
+                &mut next.tables.sides,
+                &entries.pushed,
+                &self.plan,
+            )?;
             self.publish_tab_bars(&reader, numbers, &mut next.tables);
         }
         #[cfg(exact_native)]

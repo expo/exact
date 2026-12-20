@@ -93,6 +93,7 @@ where
             size,
             snapshot: Snapshot::default(),
             navigation: Default::default(),
+            dark: false,
             companion: TerminalCompanion::default(),
             sheet: None,
             menus: Default::default(),

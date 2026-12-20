@@ -159,6 +159,7 @@ impl Painted {
 pub(crate) fn paint_static<const HARDWARE: bool>(
     view: &View<'_>,
     navigation: &Navigation,
+    palette: Palette,
     pixels: Vec<u32>,
     quads: &mut Vec<Quad>,
     previous: Option<&Painted>,
@@ -179,7 +180,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     let mut painted = paint_with::<HARDWARE>(
         view,
         navigation,
-        Palette::default(),
+        palette,
         None,
         pixels,
         &mut |_, _, _| false,

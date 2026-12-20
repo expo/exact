@@ -44,6 +44,33 @@ fn pointer_and_keyboard_reach_the_visible_controls() {
     assert_ne!(frames[0], added);
 }
 
+const TITLE: &str = "head title=`来場者 ${count}`";
+
+fn tally_with(head: &str) -> String {
+    format!(
+        "{}\n      {head}\n",
+        include_str!("tally.contract").trim_end()
+    )
+}
+
+#[test]
+fn seeded_caption_cannot_depend_on_mount_order() {
+    let with = |head| contract::compile(&tally_with(head)).unwrap();
+    let mut display = Display::boot(with(TITLE), (320, 240), 96).unwrap();
+    display.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    assert_eq!(display.host.title(), Some("来場者 0"));
+    for invalid in [
+        "head title=\"A\"\n      head title=\"B\"",
+        "if count == 1\n        head title=\"A\"",
+        "head title=\"A\" description=\"B\"",
+    ] {
+        assert!(
+            Display::boot(with(invalid), (320, 240), 96).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
 #[test]
 fn seeded_keyboard_record_keeps_the_key_modifiers_and_repeat() {
     let source = r#"component App:
@@ -597,6 +624,70 @@ fn reading_list_bookmark_follows_the_article_until_the_session_ends() {
 }
 
 #[test]
+fn seeded_colour_change_repaints_only_its_window_and_rechecks_opaque_panels() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column width=32 height=24:
+      column position="relative" width=32 height=12:
+        box width=16 height=12 background-color="#ff0000" tabindex=0
+        box position="absolute" inset=0 z-index=2 background-color="light-dark(#0000ff,#0000ff80)"
+      box width=32 height=12 color-scheme="light" background-color="light-dark(#00ff00,#ff0000)"
+"##,
+    )
+    .unwrap();
+    let start = || Display::boot(plan.clone(), (32, 24), 96).unwrap();
+    let show = |frame, _| Ok(frame);
+    let mut a = start();
+    let mut b = start();
+    a.dispatch(Expose, show).unwrap();
+    b.dispatch(Expose, show).unwrap();
+    let light = b.host.presented().unwrap();
+    assert!(light.controls.is_empty());
+    assert_eq!(light.frame.pixel(4, 4), Some(0xff00_00ff));
+    a.host.set_dark(true);
+    a.dispatch(Tick, show).unwrap();
+    let dark = a.host.presented().unwrap();
+    assert_eq!(dark.controls.len(), 1);
+    assert_eq!(dark.frame.pixel(4, 4), Some(0xff7f_0080));
+    assert_eq!(dark.frame.pixel(4, 16), Some(0xff00_ff00));
+    assert_eq!(b.host.stage().frame, light.frame);
+    a.host.set_dark(true);
+    a.dispatch(Tick, |_, _| panic!("unchanged scheme")).unwrap();
+    a.host.set_dark(false);
+    a.dispatch(Tick, show).unwrap();
+    assert_eq!(a.host.presented().unwrap().frame, light.frame);
+    assert!(a.host.presented().unwrap().controls.is_empty());
+}
+
+#[test]
+fn seeded_dark_quads_remain_dark_on_resize_and_expose() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column width="100%" height="100%" background-color="light-dark(#ffffff,#123456)":
+      box width=8 height=8 background-color="light-dark(#eeeeee,#456789)"
+"##,
+    )
+    .unwrap();
+    let mut app = Display::boot(plan, (32, 24), 96).unwrap();
+    app.host.set_dark(true);
+    let mut paints = 0;
+    for event in [Tick, Resize((64, 48), 96), Expose] {
+        let captured = app.targets().capture(event);
+        app.composed(captured, None, |frame, quads, _| {
+            paints += 1;
+            assert!(frame.pixels.is_empty());
+            assert!(quads.iter().any(|q| q.rgba == 0x123456ff));
+            assert!(quads.iter().any(|q| q.rgba == 0x456789ff));
+            Ok((frame, quads))
+        })
+        .unwrap();
+    }
+    assert_eq!(paints, 3);
+}
+
+#[test]
 fn seeded_dirty_spare_and_failed_resize_preserve_the_displayed_frame() {
     use exact_windows::dispatch_reusing;
     let mut host = boot().host;
@@ -812,10 +903,38 @@ mod entry {
         Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
     }
     #[test]
+    fn seeded_textarea_preserves_rows_and_rejects_invalid_replacements() {
+        let source = SOURCE.replace("input value", "textarea value");
+        let plan = contract::compile(&source).unwrap();
+        let mut display = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+        let show = |f, _| Ok(f);
+        display.dispatch(Expose, show).unwrap();
+        let (face, shown) = display.input_face().unwrap();
+        assert!(face.multiline);
+        let targets = display.targets();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let edit = draft.replace(0..0, "青\t3\n🦊\t4").unwrap().unwrap();
+        for text in ["\0".to_owned(), "\r".to_owned(), "🦊".repeat(41)] {
+            let mut invalid = edit.clone();
+            invalid.inserted = text;
+            assert!(display.deliver(targets.edit(invalid), show).is_err());
+            assert_eq!(display.host.field_text(face.field.node), "");
+        }
+        display.deliver(targets.edit(edit), show).unwrap();
+        assert_eq!(display.host.field_text(face.field.node), "青\t3\n🦊\t4");
+        let edit = draft.replace(3..4, "\n茶\n").unwrap().unwrap();
+        display.deliver(targets.edit(edit), show).unwrap();
+        assert_eq!(display.host.field_text(face.field.node), "青\t3\n茶\n🦊\t4");
+    }
+
+    #[test]
     fn seeded_persistent_input_rejects_other_writers_and_unstable_mounts() {
         let input = SOURCE.lines().find(|s| s.contains("input value")).unwrap();
         for invalid in [
-            SOURCE.replace("input value", "textarea value"),
+            SOURCE.replace("input value", "textarea value").replace(
+                "state query = \"\"",
+                "state base = \"sea\"\n  state query = base.toLowerCase()",
+            ),
             SOURCE.replace("query = value", "query = value.toLowerCase()"),
             SOURCE.replace("query = value", "query = value\n    query = \"other\""),
             SOURCE

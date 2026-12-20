@@ -100,6 +100,11 @@ These are the system interface's own rules, from its guide to writing an app (`d
     roles. Check a covering panel's opacity in its active colour scheme.
     A translucent panel keeps the pixels and input targets beneath it
     (`seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop`).
+    A session can [change its colour scheme](../host/linux/src/host/stage.rs)
+    without a layout change. Recheck covering panels and stage CPU
+    pixels and hardware commands with the same palette. A duplicate
+    setting leaves the current frame in place. [Check both paths](../host/windows/tests/window.rs)
+    across two windows, resize and expose.
     For a compositor backdrop, the presenter names a box in the current revision.
     Clear only the visible pixels of that box in paint order. Its children
     and later siblings blend over transparent black. Store premultiplied

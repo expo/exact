@@ -793,6 +793,8 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
                 &state["sheetContentFrame"],
             );
             assert_eq!(state["edgeAttached"], true);
+            assert_eq!(state["scrollExpands"], !custom);
+            assert_eq!(state["widthFollows"], custom);
             if custom {
                 // UIKit adds the window band to the detent. The floating page can
                 // have a smaller local inset and a transform in window coordinates.
@@ -832,9 +834,61 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
                 &state["stack"]["contentFrame"],
             );
         }
-        if matches!(index, 2 | 3 | 5) {
-            assert!(labels.iter().any(|l| l["text"] == "Presses behind 1"));
+        let expect = |id: &str, text: &str| {
+            let found = labels.iter().find(|l| l["testId"] == id);
+            assert_eq!(
+                found.and_then(|l| l["text"].as_str()),
+                Some(text),
+                "step {index}: {id}"
+            );
+        };
+        if custom {
+            expect("sheet-detents-selected", "300");
+            expect("sheet-detents-300-tall-verdict", "holds");
+        } else if index == 4 {
+            expect("sheet-detents-medium-selected", "medium");
         }
+        if index != 4 {
+            expect("sheet-detents-taps", if index < 2 { "0" } else { "1" });
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "select the native sheet stops and check local layout and presenter input"]
+fn duo_sheet_buttons_move_the_same_controller() -> Result<()> {
+    for (name, open, lower) in [
+        ("custom", "Open the 300 / large sheet", "300"),
+        ("medium", "Open the medium / large sheet", "Medium"),
+    ] {
+        let custom = name == "custom";
+        let steps = [
+            json!({"press":open}),
+            json!({"press":"Large","wait-for-clock":"settle"}),
+            json!({"press":lower,"wait-for-clock":"settle"}),
+            json!({"press":"Done"}),
+        ];
+        let states = duo_presentations(name, "/safe-areas/sheet-detents", &steps)?;
+        assert_eq!(states.len(), 5);
+        let height = |i: usize| states[i]["sheetBounds"][3].as_f64().unwrap();
+        assert!(height(2) > height(1) + 100., "{name}: {states:?}");
+        assert!((height(3) - height(1)).abs() <= 0.5);
+        for (i, s) in states.iter().enumerate().take(4).skip(1) {
+            assert_eq!(s["modalDepth"], 1);
+            assert_eq!(s["url"], states[1]["url"]);
+            assert_eq!(s["sheetIdentity"], states[1]["sheetIdentity"]);
+            assert!(s["sheetIdentity"].is_string());
+            check_guide(i, &s["sheetScrollFrame"], &s["sheetContentFrame"]);
+            assert_eq!(
+                s["hits"]["Press behind the sheet"] == "Press behind the sheet",
+                custom && i != 2,
+                "{name} {i}"
+            );
+            let labels = s["labels"].as_array().unwrap();
+            assert!(!labels.iter().any(|l| l["text"] == "differs"), "{name} {i}");
+        }
+        assert_eq!(states[4]["modalDepth"], 0);
     }
     Ok(())
 }
