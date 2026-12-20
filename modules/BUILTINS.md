@@ -26,7 +26,7 @@ nothing.
 | `video` element | Yes | Yes | Yes | Yes | No |
 | `audio` element | Yes | Standalone only | No | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
-| Account sign-in | Yes | Yes | No | No | Yes |
+| Account sign-in | Yes | Yes | No | One window (unverified) | Yes |
 
 ## Read the time, the screen and the page
 
@@ -308,9 +308,11 @@ game](../web/AUTHORING.md#mount-a-built-game).
 - On the web, the app needs a backend on its own origin that holds the
   tokens, and an `auth` block in `app.json` whose `web` entry names a
   cookie session. See [account sign-in](../web/README.md#account-sign-in).
-- On iOS and Linux, the app needs an `auth` block with
+- On iOS, macOS and Linux, the app needs an `auth` block with
   `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
-  See the [Notes example](../apps/notes/README.md).
+  A macOS account app has one window, and its sign-in is [unverified for
+  distribution](../docs/site/pages/sign-in.md#try-sign-in-on-macos). See
+  the [Notes example](../apps/notes/README.md).
 
 ## Not available
 
