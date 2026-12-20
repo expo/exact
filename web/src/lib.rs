@@ -601,6 +601,7 @@ fn prepare_inner(
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(|why| refusal(INPUT, why, "Check web route options in app.json"))?;
     census.read_settings(manifest, &plan)?;
@@ -1035,6 +1036,9 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
+    if let Some((path, script)) = census.inspector.take().and_then(|i| i.asset) {
+        out.files.insert(path, script);
+    }
     OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,
@@ -1089,6 +1093,7 @@ fn prepare_inner(
             tab_keys::emit(bytes, options.fragment.as_deref(), script);
         }
         if options.fragment.is_none() {
+            bytes.reserve_exact(output::DOCUMENT_END.len());
             bytes.extend_from_slice(output::DOCUMENT_END.as_bytes());
         }
     }
