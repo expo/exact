@@ -10,8 +10,8 @@ const original = {
   'small-dev': '3a5abaf5b2f3143ea851fbfb0571e3d4c89fe19c166cca0de5d80b470e3f3176',
   'tx-release': 'd94f9347d3de91156c3f7b860370fdff36633e88cd802f24a17bf828a3175e2c',
   'tx-dev': '0e46f101a81421f594db2bbb24e8e32034810e891f3feb33f11abda50053f413',
-  'routed-release': '5d97eebb163a6bd4c7eea80ca5af7706d7d46b01ece81aed79a91c35c7442f40',
-  'routed-dev': 'ba16cdb039cc24e71d12595b107b45a1b3200a6b53ebe852eecd73a047b11e8c',
+  'routed-release': '677f8e8fe821ccd2e4e19df61a8e8e4d1ea74eab32e1f62061c237d4dd35b461',
+  'routed-dev': '0880b8f02d2d30f766e9771d1d750c9052b553ba704c9cbf541250e25a8226c8',
 };
 
 function files(out) {
