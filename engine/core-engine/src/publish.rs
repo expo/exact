@@ -615,7 +615,7 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
         next: &mut publication::Projection,
     ) -> Result<(), String> {
         let reader = core.reader();
-        let mut order = stacking::Stacking::default();
+        let mut order = stacking::Stacking::with_capacity(next.tables.items.len());
         let mut retained = stacking::Retained::new(&self.stacking_written);
         for item in &next.tables.items {
             let node = item.node.node;
@@ -626,7 +626,7 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
             if stacking::can_change(&self.plan, site) {
                 retained.insert(id, inputs);
             }
-            order.visit(node, inputs);
+            order.visit(inputs);
         }
         order.publish(&mut next.tables, core);
         next.stacking_inputs = (!retained.is_empty()).then(|| alloc::rc::Rc::new(retained));

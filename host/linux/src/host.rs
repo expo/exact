@@ -12,8 +12,8 @@ use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint_with, scroll_limit, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
-pub use exact_core_engine::ExactApp;
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
 use exact_core_plan::{Links, StyleColumn};
 use exact_engine_api::{
     Acknowledgement, CallFailureKind, Deadlines, Engine, Event, FailureKind, Reply, ScrollMotion,
@@ -29,6 +29,8 @@ mod mount;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
 mod pointer;
+#[cfg(feature = "shortcut-menu")]
+pub mod shortcut;
 mod stage;
 use stage::Aim;
 mod typing;
@@ -235,6 +237,8 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    #[cfg(feature = "shortcut-menu")]
+    shortcut: Option<Arc<shortcut::Shortcut>>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
     /// The revision applied and not yet presented.
@@ -762,7 +766,7 @@ where
                 }
                 return Ok(self.after());
             }
-            if self.heard(name)? {
+            if self.heard(name, Held::default(), repeat)? {
                 return Ok(self.after());
             }
         }
@@ -794,7 +798,7 @@ where
     /// Let the page's `keydown` handlers hear a key, at the focus and up from it, or at
     /// the open dialog. Says whether one kept the key with `preventDefault()`, or the app
     /// closed.
-    fn heard(&mut self, name: &str) -> Result<bool, String> {
+    fn heard(&mut self, name: &str, held: Held, repeat: bool) -> Result<bool, String> {
         self.prevented = false;
         let dialog = self
             .companion
@@ -802,7 +806,9 @@ where
             .last()
             .and_then(|id| self.find(id));
         let focus = self.live_focus();
-        self.engine.dispatch_terminal_key(focus, dialog, name)?;
+        let modifiers = [held.shift, held.control, held.alt, held.meta];
+        self.engine
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)))?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
