@@ -2922,11 +2922,15 @@ Check both lengths at all four scales.
 
 On Windows 11, [open the emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
 with Windows + period. [Search for a fox](../host/windows/tests/emoji.rs)
-in the Emoji tab. Combined search can also return GIFs. Require a
-visible emoji item named with 🦊 and invoke that item through UI
-Automation. Replace a one-unit selection with the two-unit emoji. Search keys
-must stay in the picker. At the limit, check one undo and redo. One
-unit over, require the original pixels and selection with no undo entry.
+in the first pane. Switching tabs can move focus and lose a keystroke.
+Wait for the focused search box to show the expected prefix before each
+key. Once it shows `fox`, invoke a visible, enabled result through UI
+Automation. To exclude GIFs, require an automation ID starting with
+`item-Emoji-` and a name containing 🦊.
+
+Search keys must stay in the picker. Replace a one-unit selection with
+the two-unit emoji. At the limit, check one undo and redo. One unit over,
+require the original pixels and selection with no undo entry.
 
 The shell can replace a result while the test reads its properties.
 On [`UIA_E_ELEMENTNOTAVAILABLE`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-error-codes)
