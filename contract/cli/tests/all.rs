@@ -6,7 +6,6 @@ mod collection_port;
 mod compiled_components;
 mod control_names;
 mod declarative_routing_1209;
-mod growth;
 mod incremental_session;
 mod llp1245_wave2;
 mod llp1248_wave1;
