@@ -933,8 +933,25 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
 }
 
 #[test]
+fn image_constructor_roots_require_a_name_boundary() {
+    const ENTRY: &str = "exact_images_clock_shown_create";
+    for suffix in ["", "_styled_inputs", "_guarded_dialogs", "Extra"] {
+        let nm = format!("T _{ENTRY}{suffix}\n");
+        let roots = crate::selection::image_roots(&nm).unwrap();
+        if suffix == "Extra" {
+            assert!(roots.is_empty());
+        } else {
+            assert_eq!(roots, [ENTRY]);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
-    use crate::selection::SymbolIndex;
+    fn parse(nm: &str) -> crate::selection::SymbolIndex<'_> {
+        crate::selection::SymbolIndex::parse(nm).unwrap()
+    }
 
     // App named SceneSliderDemo or EchoEchoSceneSlider with only AppDelegate must not trigger SceneSlider audit.
     let clean_nm = "\
@@ -946,76 +963,63 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
 0000000000000060 T _$s11ImageLoader11AppDelegateCN
 0000000000000060 T _$s12revisionWork11AppDelegateCN
 ";
-    let clean = SymbolIndex::parse(clean_nm).unwrap();
+    let clean = parse(clean_nm);
     assert!(!clean.has_root("SceneSlider"));
     assert!(!clean.has_root("ImageLoader"));
     assert!(!clean.has_root("revisionWork"));
     assert!(clean.has_root("AppDelegate"));
-    assert!(crate::selection::image_roots(clean_nm).unwrap().is_empty());
+    assert!(clean.image_roots().is_empty());
 
-    let zero_mod =
-        SymbolIndex::parse("0000000000000120 D _$s04EchoA11SceneSlider11AppDelegateCN\n").unwrap();
+    let zero_mod = parse("0000000000000120 D _$s04EchoA11SceneSlider11AppDelegateCN\n");
     assert!(!zero_mod.has_root("SceneSlider"));
     assert!(zero_mod.has_root("AppDelegate"));
 
     // Swift acronym word rules keep uppercase+lowercase together (`URLDemo` + `Motion` -> `B` = `Motion`,
     // `URLDemo` + `own` -> `B` = `own`), plus `AA` same-as-module nominal and member declarations.
-    let acronym_motion =
-        SymbolIndex::parse("0000000000000120 D _$s13URLDemoMotion0B4PoseVN\n").unwrap();
+    let acronym_motion = parse("0000000000000120 D _$s13URLDemoMotion0B4PoseVN\n");
     assert!(acronym_motion.has_root("MotionPose"));
     assert!(!acronym_motion.has_root("DemoPose"));
-    let acronym_own =
-        SymbolIndex::parse("00000000000001f0 D _$s11URLDemo_own13SceneDelegateC0B3URLSSSgvpWvd\n")
-            .unwrap();
+    let acronym_own = parse("00000000000001f0 D _$s11URLDemo_own13SceneDelegateC0B3URLSSSgvpWvd\n");
     assert!(acronym_own.has_root("ownURL"));
     assert!(!acronym_own.has_root("DemoURL"));
-    let aa_decl = SymbolIndex::parse("0000000000000120 D _$s10MotionPoseAAVN\n").unwrap();
+    let aa_decl = parse("0000000000000120 D _$s10MotionPoseAAVN\n");
     assert!(aa_decl.has_root("MotionPose"));
 
     // Exact module-name members use `AA` after the nominal context (`ownURL.SceneDelegate.ownURL`,
     // `revisionWork.SessionView.revisionWork`) while type metadata does not.
-    let own_url_meta =
-        SymbolIndex::parse("0000000000000120 D _$s6ownURL13SceneDelegateCN\n").unwrap();
+    let own_url_meta = parse("0000000000000120 D _$s6ownURL13SceneDelegateCN\n");
     assert!(!own_url_meta.has_root("ownURL"));
-    let own_url_field =
-        SymbolIndex::parse("00000000000001f0 D _$s6ownURL13SceneDelegateCAASSSgvpWvd\n").unwrap();
+    let own_url_field = parse("00000000000001f0 D _$s6ownURL13SceneDelegateCAASSSgvpWvd\n");
     assert!(own_url_field.has_root("ownURL"));
-    let rev_work_meta =
-        SymbolIndex::parse("0000000000000120 D _$s12revisionWork11SessionViewCN\n").unwrap();
+    let rev_work_meta = parse("0000000000000120 D _$s12revisionWork11SessionViewCN\n");
     assert!(!rev_work_meta.has_root("revisionWork"));
-    let rev_work_field = SymbolIndex::parse(
-        "00000000000001f0 D _$s12revisionWork11SessionViewCAASDySSSays6UInt32VGGvpWvd\n",
-    )
-    .unwrap();
+    let rev_work_field =
+        parse("00000000000001f0 D _$s12revisionWork11SessionViewCAASDySSSays6UInt32VGGvpWvd\n");
     assert!(rev_work_field.has_root("revisionWork"));
 
     // Conformance descriptors, protocol witness tables, function signatures, and argument labels
     // where `AA` qualifies the module or sits under `LabelList` must not emit the module/label as a root.
     let witness_own_url =
-        SymbolIndex::parse("0000000000000120 D _$s6ownURL13SceneTextAreaCAA0D9InputViewAAWP\n")
-            .unwrap();
+        parse("0000000000000120 D _$s6ownURL13SceneTextAreaCAA0D9InputViewAAWP\n");
     assert!(!witness_own_url.has_root("ownURL"));
     assert!(witness_own_url.has_root("SceneTextArea"));
     assert!(witness_own_url.has_root("TextInputView"));
 
     let conformance_slider =
-        SymbolIndex::parse("0000000000000120 D _$s11SceneSlider0A8TextAreaCAA0C9InputViewAAMc\n")
-            .unwrap();
+        parse("0000000000000120 D _$s11SceneSlider0A8TextAreaCAA0C9InputViewAAMc\n");
     assert!(!conformance_slider.has_root("SceneSlider"));
     assert!(conformance_slider.has_root("SceneTextArea"));
     assert!(conformance_slider.has_root("TextInputView"));
 
-    let fn_sig_own_url = SymbolIndex::parse(
+    let fn_sig_own_url = parse(
         "0000000000000120 T _$s6ownURL13shareCommandsyAA17AppleShareDecoderVAA11SessionViewCF\n",
-    )
-    .unwrap();
+    );
     assert!(!fn_sig_own_url.has_root("ownURL"));
     assert!(fn_sig_own_url.has_root("shareCommands"));
     assert!(fn_sig_own_url.has_root("AppleShareDecoder"));
     assert!(fn_sig_own_url.has_root("SessionView"));
 
-    let label_list =
-        SymbolIndex::parse("0000000000000120 T _$s5Notes7perform6ownURLySS_tF\n").unwrap();
+    let label_list = parse("0000000000000120 T _$s5Notes7perform6ownURLySS_tF\n");
     assert!(label_list.has_root("perform"));
     assert!(label_list.has_root("String"));
     assert!(!label_list.has_root("ownURL"));
@@ -1033,7 +1037,7 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
 0000000000000120 T _exact_host_create
                  U _OBJC_CLASS_$_UIRefreshControl
 ";
-    let seeded = SymbolIndex::parse(seeded_nm).unwrap();
+    let seeded = parse(seeded_nm);
     assert!(seeded.has_root("SceneSlider"));
     assert!(seeded.has_root("MotionPose"));
     assert!(seeded.has_root("revisionWork"));
@@ -1041,23 +1045,8 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
     assert!(seeded.has_root("ImageLoader"));
     assert!(seeded.has_c_symbol("exact_host_create"));
     assert!(seeded.has_root("UIRefreshControl"));
-    assert_eq!(
-        crate::selection::image_roots(seeded_nm).unwrap(),
-        ["ImageLoader"]
-    );
+    assert_eq!(seeded.image_roots(), ["ImageLoader"]);
 
-    // Suffixed image constructor C entry points match while non-underscore lookalikes and
-    // Swift modules containing the constructor text do not.
-    assert_eq!(
-        crate::selection::image_roots("T _exact_images_clock_shown_create_styled_inputs\n")
-            .unwrap(),
-        vec!["exact_images_clock_shown_create"]
-    );
-    assert_eq!(
-        crate::selection::image_roots("T _exact_images_clock_shown_create_guarded_dialogs\n")
-            .unwrap(),
-        vec!["exact_images_clock_shown_create"]
-    );
     assert!(crate::selection::image_roots(
         "T _exact_images_clock_shown_createExtra\n0000000000000060 T _$s31exact_images_clock_shown_create11AppDelegateCN\n"
     )
@@ -1065,8 +1054,7 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
     .is_empty());
 
     // Release marker audit accepts a module named ownURLDemo and rejects a live ownURL member.
-    let release_own_url_demo =
-        SymbolIndex::parse("0000000000000060 T _$s10ownURLDemo13SceneDelegateCN\n").unwrap();
+    let release_own_url_demo = parse("0000000000000060 T _$s10ownURLDemo13SceneDelegateCN\n");
     let release_expect = || super::publication::MarkerExpectations {
         flavor: "release",
         platform: "device",
@@ -1089,21 +1077,20 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
     super::publication::verify_executable_markers(&witness_own_url, b"", release_expect()).unwrap();
     super::publication::verify_executable_markers(&fn_sig_own_url, b"", release_expect()).unwrap();
     let leaked_own_url =
-        SymbolIndex::parse("00000000000001f0 D _$s10ownURLDemo13SceneDelegateC0A3URLSSSgvpWvd\n")
-            .unwrap();
-    assert!(
-        super::publication::verify_executable_markers(&leaked_own_url, b"", release_expect())
-            .unwrap_err()
-            .to_string()
-            .contains("ownURL")
-    );
-    assert!(
-        super::publication::verify_executable_markers(&own_url_field, b"", release_expect())
-            .unwrap_err()
-            .to_string()
-            .contains("ownURL")
-    );
+        parse("00000000000001f0 D _$s10ownURLDemo13SceneDelegateC0A3URLSSSgvpWvd\n");
+    for leaked in [&leaked_own_url, &own_url_field] {
+        assert!(
+            super::publication::verify_executable_markers(leaked, b"", release_expect())
+                .unwrap_err()
+                .to_string()
+                .contains("ownURL")
+        );
+    }
+}
 
+#[cfg(unix)]
+#[test]
+fn demangler_errors_and_short_reads_refuse_the_index() {
     // Demangler failures surface as typed envelopes (never panicking or returning an empty index).
     let mut missing = std::process::Command::new("/bin/sh");
     missing.args([
