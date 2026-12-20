@@ -740,7 +740,8 @@ fn nested(
             };
             if tag == "a" && plan.router.is_some() {
                 if plan.facts.route_options.client_shell && h.event == EventKind::Press {
-                    body.insert_str(0, "if(!e.button&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&e.target?.closest('a[href]:not([target],[download])')?.origin===location.origin)e.preventDefault();");
+                    let native = crate::routes::NATIVE_LINK;
+                    body.insert_str(0, &format!("if(!e.button&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&e.target?.closest('a[href]:not({native})')?.origin===location.origin)e.preventDefault();"));
                 } else if census.development && !plan.facts.route_options.client_shell {
                     body.insert_str(0, "e.preventDefault();");
                 }
