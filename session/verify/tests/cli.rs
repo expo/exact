@@ -105,19 +105,45 @@ fn hello_passes_with_its_receipt() {
     assert_eq!(listed(&hello.0), before);
 }
 
-fn ios_app(name: &str) -> Copy {
+fn host_app(name: &str, host: &str) -> Copy {
     let app = Copy::of("tests/apps/unnamed", name);
-    std::fs::write(
-        app.0.join("app.json"),
-        r#"{"app":{"id":"org.example.press","name":"Press"},"host":{"ios":{}}}"#,
-    )
-    .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.press", "name": "Press"}, "host": {(host): {}}
+    });
+    std::fs::write(app.0.join("app.json"), manifest.to_string()).unwrap();
     app
 }
 
 #[test]
+fn verify_walks_an_unselectable_macos_button() {
+    let app = host_app("mac-selection", "macos");
+    let (before, after) = include_str!("apps/unnamed/app.contract").split_once("button ").unwrap();
+    let source = format!(r#"{before}button user-select="none" {after}"#);
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
+    let receipt = run(&app.0, &["verify"]);
+    let controls = fact(&receipt, "controls");
+    assert_eq!(controls["verdict"], "false", "{controls}");
+    assert_eq!(controls["counterexample"]["inputs"], serde_json::json!(["open /", "press clear"]));
+}
+
+#[test]
+fn verify_reports_unsupported_selection_as_incomplete() {
+    let app = host_app("web-selection", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" user-select=\"all\"\n";
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
+    let receipt = run(&app.0, &["verify"]);
+    assert_eq!(receipt["exit_code"], 1, "{receipt}");
+    assert_eq!(receipt["findings"][0]["id"], "verify.incomplete", "{receipt}");
+    assert!(receipt["findings"][0]["actual"].as_str().unwrap().contains("value.style.user_select"));
+    assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
+    assert!(receipt["result"].get("claims").is_none());
+}
+
+#[test]
 fn verification_reaches_the_diary_without_changing_preview_admission() {
-    let app = ios_app("native-press");
+    let app = host_app("native-press", "ios");
     std::fs::write(
         app.0.join("app.contract"),
         r#"component Diary:
@@ -156,7 +182,7 @@ fn verification_reaches_the_diary_without_changing_preview_admission() {
 
 #[test]
 fn a_uikit_counterexample_replays_without_offering_portable_preview_commands() {
-    let app = ios_app("native-replay");
+    let app = host_app("native-replay", "ios");
     let source = include_str!("apps/unnamed/app.contract")
         .replace("button press", r#"button -exact-press-haptic="selection" press"#);
     std::fs::write(app.0.join("app.contract"), source).unwrap();
