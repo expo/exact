@@ -1432,6 +1432,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-value",
+ "exact-kernel-style",
  "exact-layout",
  "exact-loader",
  "exact-markdown",
