@@ -772,4 +772,23 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     assert_eq!(display.host.field_text(field.node), "missing");
     filter(&mut display, "");
     assert_eq!(display.host.text("entry-0").as_deref(), Some("Breakfast"));
+    display.dispatch(Input::FieldFocus(true), show).unwrap();
+    let edit = draft.replace(0..0, "Ticket 512").unwrap().unwrap();
+    let revision = edit.revision;
+    let submit = || targets.submit(field, shown, revision);
+    display.deliver(targets.edit(edit), show).unwrap();
+    display.deliver(submit(), show).unwrap();
+    display.deliver(submit(), show).unwrap();
+    settle(&mut display);
+    assert_eq!(display.host.text("entry-0").as_deref(), Some("Ticket 512"));
+    assert_eq!(
+        display.host.text("scope").as_deref(),
+        Some("1 match in folder")
+    );
+    click(&mut display, "open-0");
+    assert!(display
+        .host
+        .text("detail")
+        .unwrap()
+        .starts_with("Ticket 512"));
 }
