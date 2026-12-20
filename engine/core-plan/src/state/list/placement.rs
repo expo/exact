@@ -146,9 +146,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A top that AppKit will write after placement supersedes a competing end.
     #[cfg(exact_host_appkit)]
     pub fn note_list_top(&mut self, id: SlotId) {
-        let top = self.reader().get(id).and_then(|row| {
-            crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
-        });
+        let top = self.list_top(id);
         if let Some((list, _)) = self.window_mut(id) {
             let p = &mut list.placement;
             if core::mem::replace(&mut p.top, top) != top && top.is_some() && !p.revealed {
@@ -157,13 +155,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    // Compare the authored coordinates at wire precision. A repeated top
-    // must not take control again after the reader moves away.
-    #[cfg(all(exact_android_canvas, exact_android_placement))]
-    fn requested_top(&self, id: SlotId) -> Option<u32> {
+    pub(super) fn list_top(&self, id: SlotId) -> Option<f32> {
         let row = self.reader().get(id)?;
         crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
-            .map(f32::to_bits)
     }
 
     fn placement_height(&self, id: SlotId) -> Option<f64> {
@@ -182,7 +176,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         #[cfg(all(exact_android_canvas, exact_android_placement))]
-        if list.placement.writes_top(self.requested_top(id)) {
+        if list
+            .placement
+            .writes_top(self.list_top(id).map(f32::to_bits))
+        {
             return None;
         }
         let height = self.placement_height(id)?;
@@ -197,10 +194,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // New rows can be shorter than estimated in either visible window.
         let host = index.host_band(list.deferred_offset()?, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
-        [host, landing]
-            .into_iter()
-            .any(|band| !band.is_empty() && !index.range_measured(band))
-            .then(|| list.prepare_current(&index))
+        (!index.bands_measured([host, landing])).then(|| list.prepare_current(&index))
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
@@ -231,7 +225,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let height = self.placement_height(id);
         #[cfg(all(exact_android_canvas, exact_android_placement))]
-        let top = self.requested_top(id);
+        // Compare at wire precision so an unchanged top does not override the reader.
+        let top = self.list_top(id).map(f32::to_bits);
         let Some(list) = self.placing_mut(id) else {
             return false;
         };

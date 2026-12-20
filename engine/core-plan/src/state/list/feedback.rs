@@ -5,8 +5,7 @@
 //! alone the mounted wrappers are then measured, since they stand at the new body.
 use super::*;
 use crate::lists::{
-    directional_lead, index::Window, jumps_window, scroll_offset, WindowTarget, JUMP_THRESHOLD,
-    QUIET_MARGIN,
+    directional_lead, index::Window, jumps_window, WindowTarget, JUMP_THRESHOLD, QUIET_MARGIN,
 };
 
 const APPKIT_OPENING_RESERVE: f64 = 0.125;
@@ -513,8 +512,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         if cfg!(exact_host_appkit) && list.port.is_none() && !list.placement.revealed {
-            let row = self.reader().get(id)?;
-            if let Some(top) = scroll_offset(&row.properties, exact_schema::PropId::ScrollTop) {
+            if let Some(top) = self.list_top(id) {
                 let top = f64::from(top);
                 let offset = top.clamp(0., physical_max(&index, &port));
                 return Some((offset, WindowTarget::Prepare(Some(top))));
@@ -1407,9 +1405,7 @@ impl List {
         handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
-        let measured = bands
-            .into_iter()
-            .all(|band| band.is_empty() || index.range_measured(band));
+        let measured = index.bands_measured(bands);
         // Preparation can rearm a consumed edge even when it cannot fire one.
         let mut edge = None;
         if handles_start || handles_end || !self.start_armed || !self.edge_armed {

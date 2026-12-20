@@ -315,24 +315,14 @@ where
         }
         #[cfg(exact_native)]
         if !self.view.covered_headers.is_empty() {
-            let mut leaving = Vec::new();
-            let mut cur = Some(id);
-            while let Some(slot) = cur {
-                if self.view.covered_headers.contains(&slot) {
-                    leaving.push(slot);
-                }
-                cur = reader
-                    .get(slot)
-                    .and_then(|n| n.layout)
-                    .and_then(|l| l.parent);
-            }
+            let parents =
+                core::iter::successors(Some(id), |&slot| reader.get(slot)?.layout?.parent);
+            let leaving: Vec<_> = parents
+                .filter(|slot| self.view.covered_headers.remove(slot))
+                .collect();
             if !leaving.is_empty() {
-                for &slot in &leaving {
-                    self.view.covered_headers.remove(&slot);
-                }
-                if let Some(session) = self.session.as_mut() {
-                    let _ = session.set_covered_headers(&leaving, &[]);
-                }
+                let session = self.session.as_mut().ok_or(Verdict::Ended)?;
+                let _ = session.set_covered_headers(&leaving, &[]);
             }
         }
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
@@ -359,19 +349,19 @@ where
         if self.tests.seed == Seed::ChildWalk {
             let _ = self.texts(node);
         }
-        let apply = |old, max| match motion {
-            ScrollMotion::Start => 0.,
-            ScrollMotion::End => max,
-            ScrollMotion::By(by) => old + by,
-            ScrollMotion::Offset(at) => at,
+        let apply = |old, max| {
+            let at: f64 = match motion {
+                ScrollMotion::Start => 0.,
+                ScrollMotion::End => max,
+                ScrollMotion::By(by) => old + by,
+                ScrollMotion::Offset(at) => at,
+            };
+            at.is_finite().then_some(at).ok_or(Verdict::AppRefused)
         };
         if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             let remeasures = session.window_remeasures(id);
             if let Some((offset, maximum)) = session.observed_window_position(id) {
-                let mut at: f64 = apply(offset, maximum);
-                if !at.is_finite() {
-                    return Err(Verdict::AppRefused);
-                }
+                let mut at = apply(offset, maximum)?;
                 // A window with no scroll listeners may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
@@ -390,17 +380,16 @@ where
                 // the end can instead follow the final measurement, provided
                 // the landing cannot request another page.
                 let target = match native_range {
-                    Some((limit, completed)) if cfg!(exact_host_appkit) => {
-                        if limit > 0.
+                    Some((limit, completed))
+                        if cfg!(exact_host_appkit)
+                            && limit > 0.
                             && at == limit
                             && session.handler(id, Reachend).is_none()
-                            && session.handler(id, Reachstart).is_none()
-                        {
-                            WindowTarget::NativeEnd { completed }
-                        } else {
-                            WindowTarget::NativeClip
-                        }
+                            && session.handler(id, Reachstart).is_none() =>
+                    {
+                        WindowTarget::NativeEnd { completed }
                     }
+                    Some(_) if cfg!(exact_host_appkit) => WindowTarget::NativeClip,
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,
                 };
@@ -423,9 +412,8 @@ where
                         .ok_or(Verdict::AppRefused)?;
                     maximum = measured;
                     if native_maximum.is_none() {
-                        at = apply(offset, maximum);
-                    }
-                    if !at.is_finite() {
+                        at = apply(offset, maximum)?;
+                    } else if !at.is_finite() {
                         return Err(Verdict::AppRefused);
                     }
                 }
@@ -436,27 +424,18 @@ where
                 };
                 // The index settles a window of real rows. The host can travel
                 // farther when it reserves space below the last one.
-                let shown = native.unwrap_or(position);
+                let mut shown = native.unwrap_or(position);
+                let session = self.session.as_mut().ok_or(Verdict::Ended)?;
                 // A reach action can move the reading row before the scroll
                 // listener runs. Preserve the host's extra trailing travel.
-                let shown = match shift.and_then(|before| {
-                    let after = self.session.as_ref()?.list_shift(id)?;
-                    (after != before).then_some(after - before)
-                }) {
-                    Some(shift) => {
-                        let maximum = (shown.maximum + position.maximum - maximum).max(0.);
-                        ScrollPosition {
-                            offset: (shown.offset + shift).clamp(0., maximum),
-                            maximum,
-                        }
+                if let Some(before) = shift {
+                    if let Some(after) = session.list_shift(id).filter(|&now| now != before) {
+                        shown.maximum = (shown.maximum + position.maximum - maximum).max(0.);
+                        shown.offset = (shown.offset + (after - before)).clamp(0., shown.maximum);
                     }
-                    None => shown,
-                };
+                }
                 if shown.offset != position.offset {
-                    self.session
-                        .as_mut()
-                        .unwrap()
-                        .observe_native_offset(id, shown.offset);
+                    session.observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                 }
                 let dispatched = self.scroll_action(id, offset, shown, false, writes)?;
@@ -504,10 +483,7 @@ where
         };
         drop(style);
         let previous = self.view.numbers.reported_scroll_offset(id);
-        let next = apply(previous.max(0.), maximum);
-        if !next.is_finite() {
-            return Err(Verdict::AppRefused);
-        }
+        let next = apply(previous.max(0.), maximum)?;
         let offset = next.clamp(0.0, maximum);
         let reported = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && native_maximum.is_some()

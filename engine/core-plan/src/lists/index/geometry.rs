@@ -387,6 +387,13 @@ impl SizeIndex {
         !range.is_empty() && self.tree.min_epoch(range) >= self.epoch
     }
 
+    /// Both the destination and a deferred clip can require fresh measurements.
+    pub(crate) fn bands_measured(&self, bands: [Range<usize>; 2]) -> bool {
+        bands
+            .into_iter()
+            .all(|band| band.is_empty() || self.range_measured(band))
+    }
+
     /// O(1) invalidation for width/typography/global content changes. No row scan
     /// or height reset: existing heights remain estimates until measured again.
     pub fn invalidate_all(&mut self) -> Result<(), IndexError> {
@@ -466,14 +473,11 @@ impl SizeIndex {
         pins: [Option<&str>; 2],
     ) -> Result<Window, IndexError> {
         let overscan = self.window_band(offset, viewport, lead)?;
-        let extra = usize::from(pins[0].is_some()) + usize::from(pins[1].is_some());
+        let pins = pins.map(|key| key.and_then(|key| self.position(key)));
+        let extra = pins.iter().flatten().count();
         let mut segments = self.tree.positive_ranges(&overscan, extra);
         if extra != 0 {
-            for key in pins.into_iter().flatten() {
-                if let Some(i) = self.position(key) {
-                    segments.push(i..i + 1);
-                }
-            }
+            segments.extend(pins.into_iter().flatten().map(|i| i..i + 1));
             Self::merge_segments(&mut segments);
         }
         Ok(Window { overscan, segments })
@@ -499,9 +503,6 @@ impl SizeIndex {
     }
 
     fn merge_segments(segments: &mut Vec<Range<usize>>) {
-        if segments.len() < 2 {
-            return;
-        }
         segments.sort_unstable_by_key(|range| range.start);
         segments.dedup_by(|next, last| {
             if next.start > last.end {
