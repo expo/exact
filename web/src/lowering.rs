@@ -67,7 +67,7 @@ impl Expr {
             Self::Fits(_) => *into = into.with(expr::Helper::StringExtent),
             Self::CheckedConcat(_) => *into = into.with(expr::Helper::CheckedConcat),
             Self::Function(f, args) => {
-                if let Some(helper) = expr::call_form(*f, "", |i| args[i].text()).1 {
+                if let (_, Some(helper)) = expr::call_form(*f, |i| args[i].text()) {
                     *into = into.with(helper);
                 }
             }
@@ -219,10 +219,10 @@ impl Expr {
                 expr::primitive(*op, &operands, true)
             }
             Self::Function(f, args) => {
-                let Disposition::Lowered(form) = expr::function(*f) else {
+                let (Disposition::Lowered(form), _) = expr::call_form(*f, |i| args[i].text())
+                else {
                     unreachable!("admitted standard function {f:?}");
                 };
-                let form = expr::call_form(*f, form, |i| args[i].text()).0;
                 expr::print(form, &args.iter().map(js).collect::<Vec<_>>())
             }
             Self::Choose(test, yes, no) => {

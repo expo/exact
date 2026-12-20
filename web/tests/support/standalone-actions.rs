@@ -1068,6 +1068,11 @@ fn standalone_action_live_number_counter() {
             label(&format!("{n} * (count - 999)"), &style, row[3].clone());
         }
     }
+    label(
+        "count - 999",
+        r#""decimal", 100"#,
+        json!(format!("1.{}", "0".repeat(100))),
+    );
     for style in [
         r#""decimal""#,
         r#""compact""#,
@@ -1079,7 +1084,7 @@ fn standalone_action_live_number_counter() {
             label(&format!("{n} / (1000 - count)"), style, json!(""));
         }
     }
-    assert_eq!(ids.len(), 1 + 240 + 15);
+    assert_eq!(ids.len(), 1 + 240 + 1 + 15);
     let reads = ids.iter().map(String::as_str).collect::<Vec<_>>();
     let scratch = tempfile::tempdir().unwrap();
     let records = [("standalone", ""), ("routed", BUILD_ROUTE)].map(|(name, route)| {

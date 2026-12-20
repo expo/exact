@@ -171,9 +171,9 @@ Without one of the two, a reviewer refuses the change.
 
 - **Live decimal numbers on the web** (LLP 1172.011 E1 and E10). Granted
   on 2026-12-18 under the owner's delegation for the backlog run, pending
-  the owner's ratification. A changing value may use `formatNumber` in any
-  style and with explicit fraction digits in the default `en-US` locale.
-  Other format locales remain deferred for live calls.
+  the owner's ratification. A changing value may use `formatNumber(n, "decimal")`
+  in the default `en-US` locale. Explicit fraction digits, other styles and
+  other format locales remain deferred for live calls.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

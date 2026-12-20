@@ -1,6 +1,5 @@
 use super::{
-    call_form, entry, function, known, opcode, Checked, Condition, Disposition, Entry, Helper,
-    Scope,
+    call_form, entry, known, opcode, Checked, Condition, Disposition, Entry, Helper, Scope,
 };
 use crate::plan::Plan;
 use crate::resource::{guarded, quote};
@@ -439,13 +438,10 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
     Ok(value)
 }
 
-/// The compiler supplies an empty string for the default locale and omitted digits.
+/// The compiler supplies an empty string for the default locale.
 pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
-    if !f.localized() {
-        return Ok(());
-    }
-    if text(f.arity() - 1) != Some("") {
-        return Err(format!("{f:?} in a format locale's table"));
+    if f.localized() && text(f.arity() - 1) != Some("") {
+        return Err(format!("Live {} needs the default en-US locale", f.name()));
     }
     Ok(())
 }
@@ -501,7 +497,8 @@ pub(super) fn call(
             });
         }
     }
-    check_format(f, |i| args[i].value.as_ref()?.as_str())?;
+    let text = |i: usize| args[i].value.as_ref()?.as_str();
+    check_format(f, text)?;
     let lists = [
         Stdlib::Concat,
         Stdlib::Flat,
@@ -510,12 +507,12 @@ pub(super) fn call(
         Stdlib::Range,
         Stdlib::SortBy,
     ];
-    let mut value = match function(f) {
+    let (disposition, helper) = call_form(f, text);
+    let mut value = match disposition {
         Disposition::Lowered(_) if f == Stdlib::ToString && args[0].needs_resource_projection => {
             Err("resource text needs a scalar projection".into())
         }
         Disposition::Lowered(form) => {
-            let (form, helper) = call_form(f, form, |i| args[i].value.as_ref()?.as_str());
             if let Some(helper) = helper {
                 *traps |= matches!(helper, Helper::Range);
                 helper.require(plan);

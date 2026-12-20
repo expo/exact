@@ -1,32 +1,6 @@
 use super::*;
 
 #[test]
-fn number_helpers_print_the_runners_en_us_formats() {
-    let helpers = [Helper::Decimal, Helper::Styled]
-        .map(Helper::source)
-        .concat();
-    let oracle = crate::expr_tests::repository().join("engine/core-eval/tests/format_locales.json");
-    let probe = format!(
-        r#"const {{rows}} = JSON.parse(await Bun.file({oracle:?}).text());
-let compared = 0;
-for (const [locale, f, [n, style, code], expected] of rows) {{
-    if (locale !== "en" || f !== "formatNumber") continue;
-    const value = n === "-0" ? -0 : n;
-    const shown = style === "decimal" && code === "" ? $decimal(value) : $styled(value, style, code);
-    if (shown !== expected) throw Error(`formatNumber(${{n}}, ${{style}}, ${{code}}): ${{shown}}, the runner ${{expected}}`);
-    compared++;
-}}
-if ($styled(NaN, "percent", "") !== "") throw Error("NaN");
-if (compared !== 240) throw Error("compared " + compared);"#
-    );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &format!("{helpers}{probe}")])
-        .status()
-        .unwrap()
-        .success());
-}
-
-#[test]
 fn short_circuit_chains_print_each_operand_once() {
     let mut js = "(start)".to_owned();
     for _ in 0..6 {
