@@ -42,6 +42,74 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
+## Play local audio
+
+Build [Player](../../apps/player/app.contract) on Windows.
+
+```powershell
+cargo build --release -p exact-windows --features player --bin exact-player
+.\target\release\exact-player.exe
+```
+
+Select one or more WAV or MP3 files in the dialog, or pass the paths
+on the command line. Player reads up to 32 files totaling at most
+64 MiB at launch. Later edits take effect the next time you open them.
+
+Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
+queue. Select a row to play it. Playback continues while minimized
+and stops at the end of the queue. If Windows cannot decode a track,
+choose another row or press Play to retry.
+
+With Player active, try the play, pause, previous and next keys on your
+keyboard. Player responds when Windows sends the command to its window.
+Changing tracks brings the selected row into view.
+
+To add playback to a packaged app, implement [Sources::audio](src/lib.rs)
+with a map of private IDs to audio bytes. Bind one audio element's source
+to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
+Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
+`MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
+space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
+in a `keydown` action to set the state directly. Player does not register
+with the system transport panel. Video and seeking remain unsupported.
+
+## Read a conversation offline
+
+Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
+tools as [Sheet](#calculate-a-table).
+
+```powershell
+cargo build --release -p exact-windows --features chat --bin exact-chat
+.\target\release\exact-chat.exe
+```
+
+Choose one local JSON file or pass its path at launch. The reader uses
+the text subset of the [chat request format](https://docs.ollama.com/api/chat).
+For example, save this conversation as UTF-8.
+
+```json
+{"messages":[{"role":"user","content":"What is 6 × 7?"},{"role":"assistant","content":"42"}]}
+```
+
+Use system, user and assistant messages. The file can hold up to 4,096
+messages in 1 MiB, with up to 16,384 UTF-16 units per message. Images,
+tool calls and separate reasoning fields are unsupported.
+
+Press Ctrl+F and type part of a message. The search covers the
+whole conversation, including text beyond the previews. It ignores
+case. Press Ctrl+A and Backspace to clear the field. Tab returns to
+the conversation.
+
+Use Up and Down to move between matches. Home and End jump to the
+first and last match. F5 switches between all messages and assistant
+replies within the results. Ctrl+C copies the full selected message.
+This preview cannot send messages or contact a service.
+
+The list keeps stable message numbers across filters. Enable
+`list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
+to bring an offscreen row into view. Use a fixed row height for exact
+placement. The host uses estimates until it measures other rows.
+
 ## Calculate a table
 
 [Sheet](../../apps/sheet/app.contract) displays a local tab-separated
@@ -66,13 +134,31 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 ```
 
 Open the [market sample](../../apps/sheet/Market.tsv) with no arguments.
-Select D8 to inspect the total. Use the arrows, Home and End to move.
-Use **Copy cell** or Ctrl+C to copy what the cell displays. Tab moves
-between the current address, Copy cell and the formula toggle.
-F5 switches between values and formulas. Drop a UTF-8 `.tsv` file onto
+Select B2 and enter `=20+20` in **New value or formula**. Press Tab
+and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+426.5 after fees. The input keeps the last replacement. Select its
+contents to type another. An empty input offers to clear the cell.
+
+Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
+and redo a cell change in the grid. Inside the input, they edit the
+draft. A new change after Undo drops the redo history. Closing the
+window discards the changes. To keep them, show formulas with F5,
+press Ctrl+A and Ctrl+C in the grid and paste into a new TSV file.
+
+Use the arrows, Home and End to move.
+Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
+**All** to select the table. Escape returns to the active cell.
+F5 switches between values and formulas. Press Ctrl+C or choose
+**Copy cell** or **Copy range** to copy the displayed text. Sheet
+preserves empty cells and separates columns with tabs. If the text
+exceeds 64 KiB, select a smaller range.
+
+Drop a UTF-8 `.tsv` file onto
 the executable to open your own table. Each tab starts a cell and each
 line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. It cannot edit or save a table.
+six columns. Omit null characters. A replacement can contain up to
+256 UTF-16 units and no tabs or line breaks. The original file stays
+unchanged. Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -92,11 +178,20 @@ cargo build --release -p exact-windows --features files --bin exact-files
 ```
 
 Choose a local folder at launch or pass its path as the only argument.
-Select a folder to enter it or a file to see its byte count. Up returns
-to the parent. Home returns to the folder you chose. Refresh reads the
-directory again. Files cannot change the directory or open file contents.
+Press Ctrl+F or click **Filter this page** and type part of a name. The
+filter applies to the current page of up to 128 items. It stays active
+as you change folders and pages. Press Ctrl+A and Backspace in the
+field to clear it. Press Tab to return to the folder controls.
 
-Press Tab to move between buttons and rows, then Enter to activate one.
+Click a folder to enter it or a file to see its byte count.
+Right-click a row for **Open folder**, **Copy name** and **Refresh**.
+Only folders allow **Open folder**. Files cannot change the directory
+or open file contents.
+
+Use Up and Down to select a row. Home and End jump to the first and
+last rows on the page. Enter opens the selected folder or clears a
+file selection. Ctrl+C copies the display name. Press Shift+F10 or
+the Menu key for the shortcut menu. Escape dismisses it.
 Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
 
@@ -104,6 +199,44 @@ The [host](files/main.rs) embeds the Contract and holds the chosen
 directory open. A worker reads and sorts the names for each request,
 then requests metadata for at most 128 entries. The Contract renders
 the visible rows and handles selection and paging.
+
+To offer a shortcut menu, enable `shortcut-menu` and set
+`contextPopover` on the trigger to the id of a `popover="auto"`
+column with `role="menu"`. Put one to 32 text buttons directly
+inside it. Give each a press action, the same id as its
+`popovertarget` and `popovertargetaction="hide"`. Use plain labels
+of at most 256 UTF-8 bytes. The trigger's optional `contextmenu`
+action can update selection before Windows reads the labels and
+disabled states. See [Files](../../apps/files/app.contract).
+
+## Filter a list with a native text input
+
+Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
+packaged app's [Sources](files/main.rs) implementation. Put one
+permanent, single-line input above the list. Give it a label and a
+maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
+string. The input action alone writes that string.
+
+```text
+  state query = ""
+  action filterPage(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
+```
+
+Derive the matching rows in Contract. Track selection with a stable
+row key to keep the same item across filters. To start at the first
+match instead, follow `query = value` with `cursor = 0` in the same
+action. After assigning the input, you can set other local states to
+number, boolean or string literals. Keep those states transient.
+[Chat](../../apps/chat/app.contract) keys the results pane by query
+so its scroll position resets with the cursor.
+
+The window keeps the editor mounted across frames. While the field has
+focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
+use the display's reading order.
 
 ## Open a Markdown note
 
@@ -1333,11 +1466,18 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
-`exact-windows` omits the editor. The default `exact-windows-form` build
-opens fixed forms. Enable `apps` for routes, conditional fields and
-the general display.
-Images, application functions, HTTP, host commands, native modules and
-explicit link targets remain outside the preview.
+The loose display rejects text inputs. The default `exact-windows-form`
+build opens fixed forms. Enable `apps` for routes, conditional fields
+and the general display. Loose plans cannot supply native providers
+or call `copyText`. A user can still copy selected text from a form.
+
+The form links the carrier's `fields` feature. Its
+[field control](src/field/control.rs) owns the live text and handles
+text services, keyboard input, clipboard transfer and UI Automation.
+The [window](form/src/desktop.rs) implements `FieldHost` to deliver
+edits in order, move focus and reveal the caret. Keep the control
+while its mount survives. Recreating it on a new frame discards
+the user's selection, composition and undo history.
 
 DirectWrite, text services, UI Automation, GPU composition and signed
 app delivery still need qualification under
