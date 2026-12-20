@@ -112,6 +112,7 @@ pub struct LocalCall {
 struct Invocation {
     engine: IbexEngine,
     host: Rc<RefCell<Host>>,
+    target: Option<String>,
     source: String,
     result: Option<Shape>,
     exports: usize,
@@ -144,7 +145,17 @@ impl Drop for Invocation {
 
 impl IbexAppCarrier {
     pub fn start_local_call(&self, source: &str, args: &[u8]) -> LocalCall {
-        let mut call = match Invocation::start(self, source, args) {
+        self.start_issued(None, source, args)
+    }
+
+    /// Start an [`exact_engine_api::Call`] as a local call. As with [`IbexAppCarrier::answer`],
+    /// only a call issued for a mutation an action `send`s may send `exact:http` requests.
+    pub fn start_local_answer<C>(&self, call: &exact_engine_api::Call<C>) -> LocalCall {
+        self.start_issued(Some(&call.target), &call.source, &call.args)
+    }
+
+    fn start_issued(&self, target: Option<&str>, source: &str, args: &[u8]) -> LocalCall {
+        let mut call = match Invocation::start(self, target, source, args) {
             Ok(invocation) => LocalCall {
                 running: Some(Box::new(invocation)),
                 reply: None,
@@ -250,7 +261,12 @@ impl Host {
 }
 
 impl Invocation {
-    fn start(carrier: &IbexAppCarrier, source: &str, args: &[u8]) -> Result<Self, RuntimeFault> {
+    fn start(
+        carrier: &IbexAppCarrier,
+        target: Option<&str>,
+        source: &str,
+        args: &[u8],
+    ) -> Result<Self, RuntimeFault> {
         let signature = carrier.local_signature(source, args)?;
         let host = Host::open(carrier)?;
         let mut engine = carrier
@@ -274,7 +290,7 @@ impl Invocation {
         let exports = vm.push_root(initial);
         let params = decode_plan_bytes_args_to_vm(vm, args, Some(&signature.args))?;
         let ret = {
-            let _gate = engine.http_gate(source);
+            let _gate = engine.http_gate(target, source);
             let vm = engine.pooled_vm.as_mut().unwrap();
             Host::invoke(vm, &engine.config, exports, source, params)?
         };
@@ -283,6 +299,7 @@ impl Invocation {
         Ok(Self {
             engine,
             host,
+            target: target.map(Into::into),
             source: source.into(),
             result: signature.result.clone(),
             exports,
@@ -293,7 +310,7 @@ impl Invocation {
 
     fn pump(&mut self) -> Result<Option<Vec<u8>>, RuntimeFault> {
         let engine = &mut self.engine;
-        let _gate = engine.http_gate(&self.source);
+        let _gate = engine.http_gate(self.target.as_deref(), &self.source);
         let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
         let deadline = engine.deadline();
         let vm = engine.pooled_vm.as_mut().unwrap();
@@ -475,7 +492,7 @@ mod tests {
     fn numeric_reply_needs_no_host_access() {
         let c = open("export function run(id: number) { return id; }");
         let args = Value::list(vec![Value::Number(1.)]).to_bytes();
-        let mut job = Invocation::start(&c, "run", &args).unwrap();
+        let mut job = Invocation::start(&c, None, "run", &args).unwrap();
         let host = job.host.clone();
         let _held = host.borrow_mut();
         assert!(job.pump().unwrap().is_some());

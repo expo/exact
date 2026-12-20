@@ -42,19 +42,28 @@ pub struct IbexAppCarrier {
     http: Option<(crate::CapSecResolver, crate::HttpOperations)>,
 }
 
-/// The sources an action `send`s: the operations the engine starts from a turn, as opposed
-/// to a resource read the module answers whenever it is asked (LLP 1198 D3).
-fn sent_sources(plan: &Plan) -> std::collections::BTreeSet<String> {
-    plan.actions
+/// Each `(mutation, source)` an action `send`s: the calls the engine issues from a turn, as
+/// opposed to a resource read the module answers whenever it is asked (LLP 1198 D3). A
+/// resource may call the same source, so a call is matched by the target it answers too.
+fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
+    let mut sends: Vec<(String, String)> = plan
+        .actions
         .iter()
         .flat_map(|row| {
             exact_plan::bytecode::instructions_of(plan.code_at(row.body))
                 .map_while(Result::ok)
                 .filter(|ins| ins.op == exact_plan::Opcode::Send)
-                .map(|ins| plan.str(exact_plan::StrId(ins.args[1] as u32)).to_owned())
+                .filter_map(|ins| {
+                    let mutation = plan.mutations.get(ins.args[0] as usize)?;
+                    let source = plan.str(exact_plan::StrId(ins.args[1] as u32));
+                    Some((plan.str(mutation.name).to_owned(), source.to_owned()))
+                })
                 .collect::<Vec<_>>()
         })
-        .collect()
+        .collect();
+    sends.sort();
+    sends.dedup();
+    sends
 }
 
 impl IbexAppCarrier {
@@ -168,7 +177,7 @@ impl IbexAppCarrier {
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
         let operations = crate::HttpOperations {
-            names: sent_sources(&self.plan),
+            sends: sent_operations(&self.plan),
             armed: Default::default(),
         };
         let resolver = crate::CapSecResolver::new(session)
@@ -240,6 +249,16 @@ impl IbexAppCarrier {
         source_name: &str,
         args_bytes: &[u8],
     ) -> Result<(Vec<u8>, bool), RuntimeFault> {
+        self.invoke_issued(None, source_name, args_bytes)
+    }
+
+    /// `target` is the resource or mutation the engine issued the call for, when it did.
+    fn invoke_issued(
+        &mut self,
+        target: Option<&str>,
+        source_name: &str,
+        args_bytes: &[u8],
+    ) -> Result<(Vec<u8>, bool), RuntimeFault> {
         let source = self
             .sources
             .get(source_name)
@@ -259,22 +278,29 @@ impl IbexAppCarrier {
             Some(&source.signature),
             |_| Ok(Vec::new()),
             None,
+            target,
         )?;
         Ok((outcome.value_bytes, replaced))
     }
 
     /// Answer an app source call as an [`exact_engine_api::Reply`].
     pub fn call_reply(&mut self, source: &str, args_bytes: &[u8]) -> Reply {
-        Reply::Called(
-            self.invoke_bytes(source, args_bytes)
-                .map(|(bytes, _)| bytes)
-                .map_err(|fault| fault.to_call_failure(source)),
-        )
+        self.reply(None, source, args_bytes)
     }
 
     /// Answer an [`exact_engine_api::Call`] directly as a [`Reply`].
     pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
-        self.call_reply(&call.source, &call.args)
+        self.reply(Some(&call.target), &call.source, &call.args)
+    }
+
+    /// Answer a call the engine issued for `target`, a resource or mutation, or for none. Only
+    /// a call issued for a mutation an action `send`s may send `exact:http` requests.
+    pub fn reply(&mut self, target: Option<&str>, source: &str, args_bytes: &[u8]) -> Reply {
+        Reply::Called(
+            self.invoke_issued(target, source, args_bytes)
+                .map(|(bytes, _)| bytes)
+                .map_err(|fault| fault.to_call_failure(source)),
+        )
     }
 }
 
