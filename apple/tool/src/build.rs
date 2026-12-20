@@ -943,7 +943,9 @@ fn build_at(
             fs::write(bundle.join("fixtures.json"), list_fixtures(app_dir)?)
                 .map_err(|e| e.to_string())?;
         }
-        if images && development && app == "apple-images" {
+        let image_acceptance =
+            images && development && matches!(app, "apple-images" | "apple-image-mount");
+        if image_acceptance {
             sources.push(root().join("apple/tool/tests/images/ProductChecks.swift"));
         }
         if companion {
@@ -1173,7 +1175,7 @@ fn build_at(
             appearance_acceptance,
             alerts_acceptance,
             fields_acceptance: check_fields,
-            image_acceptance: images && development && app == "apple-images",
+            image_acceptance,
             list_acceptance: list_checks,
             image_accessibility_acceptance,
             accessibility_acceptance,
