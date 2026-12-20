@@ -16,14 +16,27 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await browser?.close();
-  rmSync(work, { recursive: true, force: true });
+  if (work) rmSync(work, { recursive: true, force: true });
 });
 
-// Each box binds `${size}<unit>` and the same width as a literal; both must match in every state.
 function source() {
   const boxes = units.map((unit, i) => `      view width=\`\${size}${unit}\` height=4 font-size=8 testId="slot-${i}"\n` +
-    `      view width=(size == 10 ? "10${unit}" : (size == 25 ? "25${unit}" : "10${unit}")) height=4 font-size=8 testId="literal-${i}"`).join('\n');
-  return `component App:\n  state size = 10\n  action grow:\n    size = 25\n  action invalid:\n    size = -1\n  view:\n    column width=400:\n      button "Grow" press=grow\n      button "Invalid" press=invalid\n${boxes}\n`;
+    `      view width=(size == 25 ? "25${unit}" : "10${unit}") height=4 font-size=8 testId="literal-${i}"`).join('\n');
+  return `component App:
+  state size = 10
+  action grow:
+    size = 25
+  action invalid:
+    size = -1
+  action overflow:
+    size = size / 0
+  view:
+    column width=400:
+      button "Grow" press=grow
+      button "Invalid" press=invalid
+      button "Overflow" press=overflow
+${boxes}
+`;
 }
 
 for (const dev of [false, true]) {
@@ -36,25 +49,30 @@ for (const dev of [false, true]) {
     expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
     const html = readFileSync(join(out, 'index.html'), 'utf8');
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(html, { headers: { 'content-type': 'text/html' } }) });
-    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    let page;
     try {
+      page = await browser.newPage({ viewport: { width: 800, height: 600 } });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(server.url.href);
       const widths = kind => page.locator(`[data-testid^="${kind}-"]`).evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width));
       const initial = await widths('literal');
+      expect(initial).toHaveLength(units.length);
       expect(await widths('slot')).toEqual(initial);
       await page.getByText('Grow').click();
       const grown = await widths('literal');
+      expect(grown).toHaveLength(units.length);
       expect(grown.every((width, i) => width > initial[i])).toBe(true);
       expect(await widths('slot')).toEqual(grown);
-      await page.getByText('Invalid').click();
-      expect(await widths('slot'), 'a negative length keeps the last valid width').toEqual(grown);
+      for (const action of ['Invalid', 'Overflow']) {
+        await page.getByText(action).click();
+        expect(await widths('slot'), action).toEqual(grown);
+      }
       expect(errors).toEqual([]);
       console.info(JSON.stringify({ dev, units, initial, grown }));
     } finally {
-      await page.context().close();
       server.stop(true);
+      await page?.context().close();
     }
   });
 }

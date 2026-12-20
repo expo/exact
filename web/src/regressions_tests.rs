@@ -20,7 +20,7 @@ pub(super) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     (temp, request)
 }
 
-fn refused(request: &Build, feature: &str) -> Diagnostic {
+pub(super) fn refused(request: &Build, feature: &str) -> Diagnostic {
     let result = build(request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = result.findings.into_iter().next().unwrap();
@@ -463,41 +463,6 @@ fn calculated_lengths_require_complete_pixel_slots() {
     ] {
         let (_temp, request) = fixture(&source.replace("calc(${size}px + 25px)", width));
         refused(&request, "width needs numeric slots in a fixed template");
-    }
-}
-
-#[test]
-fn a_numeric_slot_takes_the_units_its_row_accepts() {
-    let source = include_str!("../tests/numeric-lengths.contract.in");
-    for (width, printed) in [
-        ("`${size}em`", "+'em;'"),
-        ("`${size}rem`", "+'rem;'"),
-        ("`${size}vw`", "+'vw;'"),
-        ("`${size}dvh`", "+'dvh;'"),
-    ] {
-        let (_temp, request) = fixture(&source.replace("width=size", &format!("width={width}")));
-        let result = build(&request);
-        assert_eq!(
-            result.verdict,
-            Verdict::Pass,
-            "{width}: {:?}",
-            result.findings
-        );
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert!(html.contains(printed), "{width}: {html}");
-    }
-    for (style, reason) in [
-        (
-            "width=`${size}qu`",
-            "width needs a number or a numeric slot",
-        ),
-        (
-            "width=`${size}vb`",
-            "width needs a number or a numeric slot",
-        ),
-    ] {
-        let (_temp, request) = fixture(&source.replace("width=size", style));
-        refused(&request, reason);
     }
 }
 
