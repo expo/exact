@@ -35,7 +35,7 @@ A mutation can also request a pure result from a named TypeScript export. For ex
 
 When a resource's or mutation's TypeScript export throws or rejects, the `code` of its `Failure` is the error's `code` data property, such as `"E_CONFLICT"`, if that is a string of 1 to 64 printable ASCII characters without spaces. Otherwise the code is `"error"`. Read it with `match failure(saved) { case some(x) => x.code, case none => "" }`.
 
-When a declared HTTP source answers with a status outside 200–299, a nonempty string `reason` at the top level of the JSON body becomes both the `reason` and the `code` of its `Failure`. Otherwise `reason` is `""` and `code` is `"error"`. A 409 with `{"reason":"duplicate_post"}` gives `"duplicate_post"` for both. The source's `pointer` does not apply to the failure body.
+On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the field named by `refusal` on the source or its `api`. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
 
 Move each authenticated write from the old `answer` dispatcher to a declared HTTP source. The source owns the method, URL, headers and body. The action sends the mutation and its `refreshes` clause names the reads to reload. Express an optimistic local change on the web as a Contract state write and handle the mutation's pending and failure states in the UI.
 

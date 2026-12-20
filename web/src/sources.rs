@@ -418,21 +418,41 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         return Ok(mounted);
     }
 
+    let fallback = !plan.refusals.is_empty();
     let mut runtime = if template.contains("/*request.decode*/") {
+        let arg = if fallback { ",source" } else { "" };
         let message = "source+': HTTP '+reply.status+' from '+origin";
         replace_once(
             &mounted,
             &format!("['error',{message},'']"),
-            &format!("httpFailure(reply.body,{message})"),
+            &format!("httpFailure(reply.body,{message}{arg})"),
         )?
     } else {
+        let arg = if fallback { ",resource.source" } else { "" };
         replace_once(
             &mounted,
             "resource.failure=kind?",
-            "resource.failure=kind==='Status'&&!reply.kind?httpFailure(reply.body,''):kind?",
+            &format!("resource.failure=kind==='Status'&&!reply.kind?httpFailure(reply.body,''{arg}):kind?"),
         )?
     };
-    runtime.push_str(include_str!("http-failure.js"));
+    if fallback {
+        use std::fmt::Write;
+        runtime.push_str("const refusalFields={__proto__:null");
+        for row in &plan.refusals {
+            let name = quote(plan.str(plan.sources[row.source.0 as usize].name));
+            write!(runtime, ",[{name}]:\"").unwrap();
+            // Keep field names distinct from the hooks in the request templates.
+            for unit in plan.str(row.field).encode_utf16() {
+                write!(runtime, "\\u{unit:04x}").unwrap();
+            }
+            runtime.push('"');
+        }
+        runtime.push_str("};\n");
+    }
+    let failure = include_str!("http-failure.js");
+    runtime.push_str(&crate::routes::select_template(
+        failure, "refusal", fallback,
+    ));
     Ok(runtime)
 }
 

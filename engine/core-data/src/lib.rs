@@ -211,7 +211,7 @@ pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> 
 /// Linked only when the plan reads failure records.
 pub struct FetchFailures {
     pub decode: fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure,
-    pub http_reason: fn(&[u8]) -> String,
+    pub http_reason: fn(&Plan, &FetchesRow, &[u8]) -> String,
 }
 
 #[derive(Clone, Copy)]
