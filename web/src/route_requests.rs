@@ -1,4 +1,5 @@
 //! The request started by the document is handed to the first accepted turn.
+use crate::control_emission::pick;
 use crate::{active, mutation, plan::Plan, regions, resource::quote, resource::sources};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::launch_set::{Launch as Term, LaunchSet};
@@ -34,7 +35,7 @@ pub(crate) fn join_constant_launch(
     census: &crate::census::Census,
 ) {
     if !page.request_head.constant
-        || page.startup_boundary
+        || page.boot.startup.is_some()
         || page.activation_module
         || census.split_regions
         || census.tx_split
@@ -558,7 +559,7 @@ pub(crate) fn startup_activation(
     cold_patch: bool,
     keep_hydration: bool,
     controls: &crate::control::Hooks,
-) {
+) -> usize {
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
         crate::control::admission::writer();
         (
@@ -656,6 +657,7 @@ pub(crate) fn startup_activation(
     if development {
         js.push_str("globalThis.exactSessionCold||");
     }
+    let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");
     if scroll {
         js.push_str(concat!(
@@ -663,7 +665,9 @@ pub(crate) fn startup_activation(
             "startupScroll=()=>x!==scrollX||y!==scrollY||nodes.some(([n,left,top])=>n.scrollLeft!==left||n.scrollTop!==top);}",
         ));
     }
+    let suffix = js.len() - call;
     js.push_str("})();</script>");
+    suffix
 }
 
 fn startup_carrier(sender: &str, launch: bool, transport: Transport) -> String {
@@ -679,11 +683,7 @@ fn startup_carrier(sender: &str, launch: bool, transport: Transport) -> String {
         String::new()
     };
     let held = if launch { ",held" } else { "" };
-    let mutation = if transport.mutations {
-        "||entry.mutation!==undefined"
-    } else {
-        ""
-    };
+    let mutation = pick(transport.mutations, "||entry.mutation!==undefined");
     let accepts = if transport.development {
         STARTUP_ACCEPTS
     } else {
@@ -723,11 +723,7 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
-    let encode = if launch {
-        ""
-    } else {
-        "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());"
-    };
+    let encode = pick(!launch, "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());");
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()

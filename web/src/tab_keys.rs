@@ -17,6 +17,10 @@ pub(crate) enum Script {
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
+    select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default())
+}
+
+pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Prop && b.id == PropId::AccessibilityRole as u16
     }) {
@@ -25,9 +29,10 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     let mut lists = BTreeMap::new();
     let mut members = Vec::new();
     let mut authored = BTreeSet::new();
+    for &(id, arm) in expr::constant_guards(plan) {
+        arms.entry(id).or_insert(arm);
+    }
     let mut guarded = plan.unselected();
-    let mut arms = plan.facts.route_arms.clone().unwrap_or_default();
-    expr::constant_guards(&guarded, &mut arms, true);
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
     let mut failures = vec![None; guarded.regions.len()];
     for (id, node) in plan.nodes.iter().enumerate() {
@@ -40,8 +45,7 @@ pub(crate) fn select(plan: &Plan) -> Selection {
         }
         let mut roles = BTreeSet::new();
         if let Some(binding) = role {
-            let mut scope =
-                props::site_scope_cached(&guarded, node.parent, node.arm, &mut failures);
+            let mut scope = crate::expr::Scope::with_arm_cache(&guarded, node.arm, &mut failures);
             scope.finite_items = true;
             scope.budget = Some(Default::default());
             let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
@@ -123,13 +127,12 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     Selection { script, authored }
 }
 
-pub(crate) fn select_arms(plan: &Plan, arms: BTreeMap<u32, usize>) -> Selection {
-    let mut selected = plan.unselected();
-    selected.facts.route_arms = Some(arms);
-    select(&selected)
-}
-
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
+    let keys = install(script, root.is_some());
+    if root.is_none() {
+        let end = "<script></script>".len() + crate::output::DOCUMENT_END.len();
+        html.reserve_exact(keys.len() + end);
+    }
     html.extend_from_slice(b"<script>");
     if let Some(root) = root {
         // A script inside a shadow tree has no currentScript.
@@ -137,7 +140,7 @@ pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
         html.extend_from_slice(crate::resource::quote(root).as_bytes());
         html.extend_from_slice(b");const r=document.currentScript?h:h?.shadowRoot;if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');");
     }
-    html.extend_from_slice(install(script, root.is_some()).as_bytes());
+    html.extend_from_slice(keys.as_bytes());
     if root.is_some() {
         html.extend_from_slice(b"})();");
     }
