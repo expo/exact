@@ -38,6 +38,9 @@ pub(crate) fn collection_product(
     let plan = collection.plan();
     let selected = select_for_plan(plan, &config, false);
     let name = &collection.declaration().name;
+    if dir.join("app.ibc").is_file() {
+        return Err(format!("Remove bundled `app.ibc` from the macOS account collection `{name}`."));
+    }
     if selected.multi_window
         || selected.workspace
         || selected.keep_running
@@ -345,7 +348,7 @@ pub fn check_macos_plan(
     })?;
     crate::calls::compile(plan, app_dir, &config, is_origin, false).map_err(general)?;
     if config.store {
-        crate::calls::store_package(app_dir, false).map_err(general)?;
+        crate::calls::store_package(app_dir, &config, false).map_err(general)?;
     }
     let (mut refusals, has_motion_refusal) = plan_refusals(plan, app_dir, is_origin);
     if check_links && !is_origin {

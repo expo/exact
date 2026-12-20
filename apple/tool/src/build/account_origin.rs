@@ -124,10 +124,7 @@ pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<A
     let auth = manifest.auth()?.ok_or_else(|| format!(
         "{partition}, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block or remove the account partition."
     ))?;
-    let mut unsupported = unsupported(plan.plan());
-    if dir.join("app.ibc").is_file() {
-        unsupported.push("bundled `app.ibc`");
-    }
+    let unsupported = unsupported(plan.plan());
     if !unsupported.is_empty() {
         return Err(format!(
             "{partition}, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
@@ -148,7 +145,17 @@ pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
     let contract::PortCompiled::Collection(compiled) = compiled else {
         return Ok(None);
     };
-    Ok(select(dir, &compiled.plan)?.map(|account| account.record))
+    if compiled.plan.account_partition().is_none() {
+        return Ok(None);
+    }
+    origin::select_collection(
+        &dir.join("app.contract"),
+        origin::Target::Standalone(dir, false),
+        compiled,
+        false,
+    )
+    .map(|(_, origin)| origin.account)
+    .map_err(|error| error.to_string())
 }
 
 /// The hooks `Links.swift` carries for an account product with `record`.
