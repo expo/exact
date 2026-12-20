@@ -1334,8 +1334,8 @@
         "field-reports-reverted-change"
       ],
       "infrastructure": false,
-      "find": "        let draft = changeDrafts.removeValue(forKey: id),\n        let owner = draft.owner\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true {\n        settleFields()\n",
-      "replace": "        let draft = changeDrafts.removeValue(forKey: id),\n        let owner = draft.owner,\n        !seeded(\"field-drops-change\")\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true\n        && !seeded(\"field-reports-reverted-change\")\n      {\n        settleFields()\n"
+      "find": "        let draft = changeDrafts.removeValue(forKey: id),\n        var shown = draft.owner\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true {\n        settleFields()\n",
+      "replace": "        let draft = changeDrafts.removeValue(forKey: id),\n        var shown = draft.owner,\n        !seeded(\"field-drops-change\")\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true\n        && !seeded(\"field-reports-reverted-change\")\n      {\n        settleFields()\n"
     },
     {
       "file": "Field.swift",
@@ -1609,8 +1609,8 @@
         "image-requests-before-frame"
       ],
       "infrastructure": false,
-      "find": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n      ? n.frame.size : nil\n",
-      "replace": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n        && !seeded(\"image-requests-before-frame\")\n      ? n.frame.size : nil\n"
+      "find": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n",
+      "replace": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n        && !seeded(\"image-requests-before-frame\")\n"
     },
     {
       "file": "ImageHost.swift",
@@ -2396,8 +2396,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "        built.merge(textDecoration(dec)) { _, new in new }\n        if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n",
-      "replace": "        built.merge(textDecoration(dec)) { _, new in new }\n        if dropUL { built[.underlineStyle] = 0 }\n        if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n"
+      "find": "      attributes?.merge(textDecoration(dec)) { _, new in new }\n      if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n",
+      "replace": "      attributes?.merge(textDecoration(dec)) { _, new in new }\n      if dropUL { attributes?[.underlineStyle] = 0 }\n      if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n"
     },
     {
       "file": "Typography.swift",

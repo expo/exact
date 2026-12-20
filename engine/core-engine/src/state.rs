@@ -323,16 +323,16 @@ impl HostConfig {
     ) -> SessionInputs {
         let mut inputs =
             SessionInputs::with_column(scene_session, self.column).expect("kernel font column");
+        #[cfg(exact_apple_markdown)]
+        {
+            inputs.markdown_runs = Some(crate::carried::markdown::runs);
+        }
         #[cfg(not(exact_host_appkit))]
         {
             inputs.measure = Some(self.measure.clone());
         }
         #[cfg(exact_host_appkit)]
         {
-            #[cfg(exact_mac_markdown)]
-            {
-                inputs.markdown_runs = Some(crate::carried::markdown::runs);
-            }
             // Keep cached CoreText advances display independent. Only the
             // layout receipt belongs to this particular window's pixel grid.
             let measure = self.measure.clone();
@@ -365,6 +365,10 @@ impl HostConfig {
         inputs.border_grid = self.border_grid;
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
+            #[cfg(exact_markdown_runs)]
+            {
+                inputs.markdown_runs = Some(crate::carried::markdown::runs);
+            }
             hook.apply(&mut inputs);
         }
         inputs

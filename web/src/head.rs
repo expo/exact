@@ -47,17 +47,20 @@ pub(crate) fn validate(id: PropId, value: Option<&str>) -> Result<(), String> {
     }
 }
 
-pub(crate) fn expression(id: PropId, value: String) -> Result<String, String> {
-    let guard = match id {
-        PropId::HeadCanonical => "$href",
-        PropId::HeadImage => "$image",
-        _ => return Ok(value),
-    };
+pub(crate) fn expression(plan: &Plan, id: PropId, value: String) -> Result<String, String> {
+    if !matches!(id, PropId::HeadCanonical | PropId::HeadImage) {
+        return Ok(value);
+    }
     if let Ok(url) = serde_json::from_str::<String>(&value) {
         validate(id, Some(&url))?;
         Ok(value)
     } else {
-        Ok(format!("{guard}({value})"))
+        let mut rows = plan.facts.live_rows.borrow_mut();
+        Ok(if id == PropId::HeadImage {
+            rows.image(&value)
+        } else {
+            rows.href(&value)
+        })
     }
 }
 
@@ -330,11 +333,8 @@ pub(crate) fn cold_documents(
             let node = runner
                 .view_node(id)
                 .ok_or("A cold document lost its node")?;
-            if let Some(raw) = node.props.str(PropId::Href) {
-                let target = raw.split('#').next().unwrap();
-                if target.starts_with('/') && !target.starts_with("//") {
-                    targets.insert(crate::routes::href(plan, target)?);
-                }
+            if let Some(target) = crate::routes::local_target(plan, node.props.str(PropId::Href)) {
+                targets.insert(crate::routes::href(plan, target)?);
             }
         }
         drop(runner);

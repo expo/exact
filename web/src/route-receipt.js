@@ -9,9 +9,16 @@ else if(changed)routeBlur.restore=null;
 /*}else{*//*}commit-blur*/published=nav;}finally{publishing--;}
 }
 /*route-delivery{*//*route-gates{*/function routeGates(){
+  /*esm-sweep{*/$appPending=[];/*}else{*//*}esm-sweep*/
   /*platform-gates{*/platformReplay();/*}else{*//*}platform-gates*/
   /*gate-sweep{*/let passes=0,changed;do{changed=false;/*}else{*//*}gate-sweep*/
   for(const [index,row]of resources.entries()){
+    /*esm-batch{*/if(row.appEsm)continue;/*}else{*//*}esm-batch*/
+    /*esm-sweep{*/if(row.appEsm){
+      if(appEsmSync(false,index))changed=true;
+      forced.delete(index);
+      continue;
+    }/*}else{*//*}esm-sweep*/
     /*world-gates{*/if(row.world)continue;/*}else{*//*}world-gates*/
     /*platform-gates{*/if(row.platform){
       /*gate-sweep{*/const before=row.enabled;/*}else{*//*}gate-sweep*/
@@ -35,6 +42,7 @@ else if(changed)routeBlur.restore=null;
     }
     row.identity=identity;row.enabled=enabled;
   }
+  /*esm-batch{*/appEsmSync();/*}else{*//*}esm-batch*/
   /*refresh{*/forced.clear();/*}else{*//*}refresh*/
   /*gate-sweep{*/if(changed&&++passes>resources.length)throw Error('resource gate cycle');}while(changed);/*}else{*//*}gate-sweep*/
 }/*}else{*/function routeGates(){forced.clear();}/*}route-gates*//*}else{*//*}route-delivery*/
@@ -47,7 +55,7 @@ else if(changed)routeBlur.restore=null;
     (result?.finished??result)?.catch?.(()=>{});
   }catch{release();}
 }/*}else{*//*}native-pop*/
-/*continuation{*/regionListen(navigation,'currententrychange',/*}else{*/navigation.addEventListener('currententrychange',/*}continuation*//*split-blur{*/turn.receive=/*}else{*//*}split-blur*/({navigationType/*native-pop{*/,from/*}else{*//*}native-pop*/})=>{
+/*continuation{*/regionListen(navigation,'currententrychange',/*}else{*/navigation.addEventListener('currententrychange',/*}continuation*//*split-blur{*/turn.receive=/*}else{*//*}split-blur*/({navigationType/*native-pop{*/,from/*}else{*//*private-rows{*/,from/*}else{*//*}private-rows*//*}native-pop*/})=>{
   if(writing){writing=false;return;}
   /*private-rows{*/const prior=record;/*}else{*//*}private-rows*/
 /*native-pop{*//*owner-kept{*//*}else{*//*recent-push{*/  recentPush=navigationType==='push'&&publishing&&from&&record?.scope===routeScope&&Array.isArray(record.router?.stack)
@@ -55,9 +63,15 @@ else if(changed)routeBlur.restore=null;
 /*}else{*//*}recent-push*//*}owner-kept*//*}else{*//*}native-pop*/  record=null;
   /*startup{*/if(adoption)return;/*}else{*//*}startup*/
 /*private-rows{*/if(!navigationType||navigationType==='replace'){
-    const key=historyEntry().key;
-    if(captures.has(key)&&(!navigationType||!prior||
-      pathFields.some(k=>JSON.stringify(prior[k])!==JSON.stringify(current()[k]))))captures.delete(key);
+    const owner=historyEntry(),key=owner.key;
+    if(captures.has(key)){
+      if(navigationType&&from?.key===key){
+        from.removeEventListener?.('dispose',disposePaths);
+        watchPaths(owner);
+      }
+      if(!navigationType||!prior||
+        pathFields.some(k=>JSON.stringify(prior[k])!==JSON.stringify(current()[k])))captures.delete(key);
+    }
   }
 /*}else{*//*}private-rows*/  if(navigationType!=='traverse'){
     /*stack-hash{*/if(navigationType&&!publishing&&routeTop()[2]===routeAddress()&&routeTop()[5]!==location.hash.slice(1))turn(routeReadHash);/*}else{*//*}stack-hash*/

@@ -85,10 +85,14 @@ where
             activities: None,
             calls,
             http,
+            #[cfg(feature = "loopback")]
+            loopback: None,
             #[cfg(feature = "copy-output")]
             copy: None,
             #[cfg(feature = "text-export")]
             export: None,
+            #[cfg(feature = "desktop-audio")]
+            seek: None,
             mailbox: Arc::default(),
             asked: HashMap::new(),
             calls_asked: 0,

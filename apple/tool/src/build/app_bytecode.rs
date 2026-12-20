@@ -1,10 +1,10 @@
 use contract::SourceMap;
 use exact_diag::{Applicability, Diagnostic, Fix, Range};
-use exact_js_ts_build::{app_bytecode, BuildMode};
+use exact_js_ts_build::{calls, PublicEnv};
 use exact_plan::Plan;
 use std::{fs, path::Path};
 
-/// Neither origin archive can answer an app source, even with precompiled bytecode.
+/// Refuse unbound app calls and loose sidecars on collection builds.
 pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
     let refusal = |reason: String, remedy: &str, range: Option<Range>| {
         let mut finding =
@@ -24,14 +24,14 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
             Range::in_text(file.to_string_lossy(), text, range.start, range.end)
         });
         findings.push(refusal(
-            format!("The app source `{name}` needs `app.ibc`. iOS origin and account-origin products do not carry `app.ibc` yet."),
-            "Remove the call or build without an origin collection to use app sources.",
+            format!("The app source `{name}` needs `app.ibc`."),
+            &format!("For an iOS account collection, export `{name}` from `app.ts` beside `app.contract`. For a local collection, remove the call."),
             range,
         ));
     }
     if map.compiled_app_root().join("app.ibc").is_file() {
         findings.push(refusal(
-            "iOS origin and account-origin products do not carry bundled `app.ibc`.".into(),
+            "An iOS collection cannot use a loose `app.ibc`.".into(),
             "Remove `app.ibc` or build without an origin collection.",
             None,
         ));
@@ -60,14 +60,8 @@ pub(super) fn resolve(
             .ok_or("missing TypeScript declarations for app.ts")?;
         let expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        let mode = if development {
-            BuildMode::Development {
-                skip_typecheck: false,
-            }
-        } else {
-            BuildMode::Release
-        };
-        return app_bytecode(dir, &declarations.text, &expected, mode).map(Some);
+        let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+        return calls::compile(dir, &declarations.text, &expected, !development, &env).map(Some);
     }
     if !authored && sidecar.is_file() {
         return fs::read(&sidecar)
