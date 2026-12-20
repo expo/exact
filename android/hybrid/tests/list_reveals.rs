@@ -104,6 +104,7 @@ fn a_press_reveals_an_offscreen_element_in_a_plain_scroll() {
     let (mut session, mut scene) = mount(NESTED);
     let port = scene.by_test_id("across").unwrap();
     let target = scene.by_test_id("leaf").unwrap();
+    assert!(!scene.nodes[&port].windowed);
     let [left, _, width, _] = scene.absolute(port);
     assert!(scene.absolute(target)[0] >= left + width);
 
@@ -186,6 +187,7 @@ fn the_canvas_receives_scroll_padding_only_for_aligned_reveals() {
     let mut scene = wire::Mirror::default();
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     let list = scene.by_test_id("chapters").unwrap();
+    assert!(scene.nodes[&list].windowed);
     press(&mut session, &scene, "instant");
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     let &[insets, [row, 1, 0, 3, 0, 0]] = scene.reveals.as_slice() else {

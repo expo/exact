@@ -176,6 +176,7 @@ class SceneNode(var id: Int) {
 
     var contentWidth: Float = 0f
     var contentHeight: Float = 0f
+    var windowedScroll: Boolean = false
     var reportsScrollX: Boolean = false
     val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
     var quietLo: Float = Float.POSITIVE_INFINITY
@@ -271,6 +272,7 @@ class SceneNode(var id: Int) {
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
         contentWidth = 0f; contentHeight = 0f
+        windowedScroll = false
         reportsScrollX = false
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
@@ -651,6 +653,7 @@ class SceneState : PlacementOwner() {
                 val geometry = buf.get().toInt()
                 node.inert = geometry and 1 != 0
                 node.reportsScrollX = geometry and 2 != 0
+                node.windowedScroll = geometry and 128 != 0
                 if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
                     val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }
                     if (previous != nextGeneration) {
