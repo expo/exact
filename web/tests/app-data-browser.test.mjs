@@ -556,7 +556,7 @@ component App:
     const page = await browser.newPage();
     await page.goto(server.url.href);
     await page.getByText('original').waitFor();
-    for (const answer of ['error', 'shape', 'updated']) {
+    for (const answer of ['offline', 'shape', 'updated']) {
       await page.getByRole('button', { name: 'Save' }).click();
       await page.getByText(answer, { exact: true }).waitFor();
       expect(await page.getByTestId('saves').textContent()).toBe(answer === 'updated' ? '1' : '0');
@@ -584,7 +584,8 @@ component App:
         } finally { release.resolve(); }
         await view.getByTestId(dependent).filter({hasText:failed}).waitFor({timeout:2000});
         await view.getByRole('button', {name:'Save'}).click();
-        await view.getByText('error', {exact:true}).waitFor();
+        const code = independent === 'package' ? 'offline' : 'error';
+        await view.getByText(code, {exact:true}).waitFor();
         if (independent === 'package') {
           for (const expected of ['shape', 'updated']) {
             await view.getByRole('button', {name:'Save'}).click();
