@@ -147,7 +147,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
         F::FormatDecimal | F::CalendarDiff => Refused(INTL),
-        F::T => Refused("the plan's localized strings are not carried to the page"),
+        F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
@@ -253,7 +253,11 @@ impl Scope {
         if (self.instances || self.component_def.is_some())
             && plan.slots[id as usize].owner.is_some()
         {
-            format!("(routeLocal({index},k).value)")
+            if self.flat || self.component_def.is_some() {
+                format!("(routeLocal({index},k).value)")
+            } else {
+                format!("routeLocal({index},k).value")
+            }
         } else {
             format!("s{index}")
         }
@@ -499,7 +503,7 @@ fn lower_checked(
     let ops = instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{e:?}"))?;
-    let action = plan.actions.iter().any(|a| a.body == code);
+    let action = plan.is_action_body(code);
     let format_numbers = !scope.gesture
         && ops
             .iter()
@@ -1447,7 +1451,7 @@ fn lower_checked(
     }
     match (statements.is_empty(), stack.len()) {
         (true, 0)
-            if plan.actions.iter().any(|a| a.body == code)
+            if action
                 && instructions(plan.code(code)).all(|i| {
                     i.is_ok_and(|i| {
                         matches!(
