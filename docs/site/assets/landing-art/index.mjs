@@ -17,7 +17,6 @@ class LandingArt {
     this.reducedMotion = this.motion.matches;
     this.rotation = { x: 0, y: 0 };
     this.target = { x: 0, y: 0 };
-    this.element.setAttribute('aria-label', 'Pearlescent sphere. Move your pointer or use arrow keys to tilt.');
     this.setInteractive(false);
     this.elapsed = 0;
     this.idleAngle = 0;
@@ -98,7 +97,9 @@ class LandingArt {
   }
 
   setInteractive(enabled) {
+    if (this.interactive === enabled) return;
     this.interactive = enabled;
+    this.element.inert = !enabled;
     if (!enabled) this.target.x = this.target.y = 0;
   }
 

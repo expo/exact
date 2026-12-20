@@ -3,6 +3,28 @@ import { createHash } from 'node:crypto';
 import { decodePng } from '../../../tools/browser/png.mjs';
 
 export function registerLandingArtTests({ visit, withPage }) {
+  test('a missing studio texture leaves the grid without an empty keyboard stop and a restored page retries', () => withPage({
+    reducedMotion: 'reduce',
+  }, async page => {
+    const texture = '**/studio-small-08.rgbe.png';
+    await page.route(texture, route => route.fulfill({ status: 404 }), { times: 1 });
+    const failed = page.waitForResponse(texture);
+    await visit(page, '/');
+    expect((await failed).status()).toBe(404);
+    const art = page.locator('#landing-art');
+    await page.locator('#landing-grid-trace').waitFor();
+    expect(await art.locator('canvas').isVisible()).toBe(false);
+    await art.focus();
+    expect(await art.evaluate(element => element === document.activeElement)).toBe(false);
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await art.locator('canvas').waitFor();
+    await art.focus();
+    expect(await art.evaluate(element => element === document.activeElement)).toBe(true);
+  }));
+
   test('the landing pearl traces its grid, scales and fades through a diagonal chrome swipe with a moving chromatic edge and supports deliberate input with reduced motion', () => withPage({ reducedMotion: 'no-preference', colorScheme: 'light' }, async page => {
     const errors = [], artRequests = [];
     const cdp = await page.context().newCDPSession(page);
