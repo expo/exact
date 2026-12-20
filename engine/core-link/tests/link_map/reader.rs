@@ -10,7 +10,8 @@ pub(super) struct Map {
 }
 
 pub(super) struct Section {
-    /// The symbol's leading path, or the object's crate for an unnamed section.
+    /// The symbol's leading path. Unnamed sections use the object's crate
+    /// except for unwind records that cover only shared allocator code.
     pub(super) path: Vec<String>,
     /// The crate whose object holds the section.
     pub(super) object: String,
@@ -271,8 +272,8 @@ fn the_map_reader_names_crates_and_modules() {
     // to `alloc::rc` and not to the columns' family.
     let erased = "NvMs6_NtCs6SjEax68zxx_5alloc2rcINtB5_2RcDNtNtNtCslXmIYPpdu2g_10exact_core11scene_delta7columns3SetEL_E9drop_slowBK_";
     assert_eq!(symbol_path(erased).unwrap(), ["alloc", "rc"]);
-    // A shared instance a crate emitted over no item of its own is not its family's, and
-    // one over its own item is.
+    // Only object 0 has exclusively shared allocator text. Objects 1 and 3
+    // mix sections in opposite orders. Object 2 has only an unwind record.
     let shared =
         "NvMs3_NtCs6SjEax68zxx_5alloc7raw_vecINtB5_6RawVecjE8grow_oneCs4oJygdwv3t_11exact_route";
     let own = "NvMs3_NtCs6SjEax68zxx_5alloc7raw_vecINtB5_6RawVecNtNtCs4oJygdwv3t_11exact_route5visit5VisitE8grow_oneBQ_";
@@ -294,14 +295,20 @@ fn the_map_reader_names_crates_and_modules() {
             line("", ".eh_frame"),
             route(0, ".eh_frame+0x18"),
             route(1, ".eh_frame+0x18"),
+            route(2, ".eh_frame+0x18"),
+            route(3, ".eh_frame+0x18"),
             line("", ".text"),
             route(0, &format!(".text._R{shared}")),
             route(1, &format!(".text._R{own}")),
+            route(1, &format!(".text._R{shared}")),
+            route(3, &format!(".text._R{shared}")),
             line(
                 "        ",
                 "/t/x-1.exact_core-2.exact_core.3-cgu.0.rcgu.o:(.text._RNvCs1_10exact_core4boot)",
             ),
             line("                ", "_RNvCs1_10exact_core4boot"),
+            line("", ".rodata"),
+            route(3, &format!(".rodata._R{shared}")),
             line(
                 "        ",
                 "/t/libexact_color-2.rlib(member.o):(.rodata..Lanon.1)",
@@ -309,10 +316,10 @@ fn the_map_reader_names_crates_and_modules() {
         ]
         .join("\n"),
     );
-    assert_eq!(map.total, 192);
+    assert_eq!(map.total, 11 * 32);
     assert_eq!(map.family(&["exact_core", "boot"]), 32);
-    assert_eq!(map.by_crate()["exact_route"], 128);
-    assert_eq!(map.family(&["exact_route"]), 64);
-    assert_eq!(map.family(&["alloc"]), 96);
+    assert_eq!(map.by_crate()["exact_route"], 9 * 32);
+    assert_eq!(map.family(&["exact_route"]), 4 * 32);
+    assert_eq!(map.family(&["alloc"]), 6 * 32);
     assert_eq!(map.family(&["exact_color"]), 32);
 }
