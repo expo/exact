@@ -177,7 +177,7 @@ impl Program {
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| {
-            if name == "preventDefault" && arity == 0 {
+            if matches!((name, arity), ("preventDefault", 0) | ("scrollIntoView", 4)) {
                 return false;
             }
             command.get_or_insert_with(|| name.to_owned());
