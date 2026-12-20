@@ -934,9 +934,7 @@ impl Projection {
     }
 
     pub(super) fn take(&mut self) -> (Option<Arc<Frame>>, Option<FrameReveals>) {
-        // Keep the last shown frame when the host drains a wake that produced no new frame
-        // (for example, a coalesced frame or a command-only turn).
-        let old = self.pending.take().and_then(|next| self.visible.replace(next));
+        let old = std::mem::replace(&mut self.visible, self.pending.take());
         #[cfg(any(exact_native, test))]
         let reveals = std::mem::replace(&mut self.shown_reveals, self.pending_reveals.take());
         #[cfg(not(any(exact_native, test)))]
