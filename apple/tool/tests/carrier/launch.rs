@@ -351,7 +351,15 @@ fn variant_from(
 ) -> Product {
     let dir = root().join("target/carrier").join(label);
     fs::create_dir_all(&dir).unwrap();
-    let input = root().join(file);
+    let mut input = root().join(file);
+    // Apply the launch mutation to the same source the development compiler sees.
+    let out = build::product_directory(&format!("simulator-{label}-development"));
+    build::seed_patches::stage_development_sources(
+        development,
+        std::slice::from_mut(&mut input),
+        &out,
+    )
+    .unwrap();
     let mut swift = fs::read_to_string(&input).unwrap();
     for (from, to) in changes {
         swift = replace_once(&swift, from, to);
