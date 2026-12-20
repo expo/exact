@@ -226,8 +226,9 @@ cargo build --release -p exact-windows --features files --bin exact-files
 
 Choose a local folder at launch or pass its path as the only argument.
 Press Ctrl+F or click **Filter this page** and type part of a name. The
-filter applies to the current page of up to 128 items. It stays active
-as you change folders and pages. Press Ctrl+A and Backspace in the
+filter applies to the current page of up to 128 items. Changing the
+search term shows the first match, even after End. The filter stays
+active as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
 Click a folder to enter it or a file to see its byte count.
