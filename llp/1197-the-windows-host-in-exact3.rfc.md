@@ -21,6 +21,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. The loose-plan preview checks at load and has no update channel.
+- **Window title.** Admit one permanent `head` with only a title
+  directly under the root view of a display. Use the shared desktop
+  title after a successful turn, including a track change while
+  minimized. Keep the latest change in the window's mailbox. Post
+  once while a change is pending. Release the mailbox before setting
+  the caption on the window thread. Use **Exact** for absent, empty,
+  null-containing or oversized titles. Limit titles to 4,096 UTF-8
+  bytes. [Check a changing Unicode title](../host/windows/tests/desktop/mod.rs).
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
@@ -287,7 +295,9 @@ In a packaged display the assignment can precede literal writes to
 other transient state. Accept only number, string and boolean literals.
 Reject a transformed input, another write to the field, a computed
 value or a persisted target. A search can then reset its cursor
-in the same action without replacing the editor.
+in the same action without replacing the editor. When the assignment
+fails admission, name the bound state. Explain that in a display the
+direct assignment must come first.
 
 Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.

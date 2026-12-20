@@ -866,6 +866,25 @@ impl NavPlace {
                 a.span,
             );
         }
+        let selection = attrs.iter().find(|a| a.name == "navigationSelectedDetent");
+        if let Some(a) = attrs.iter().find(|a| a.name == "navigationDetentRequest") {
+            if selection.is_none() {
+                return err(
+                    "lower-attr-value",
+                    "navigationDetentRequest needs navigationSelectedDetent on the same route",
+                    a.span,
+                );
+            }
+        }
+        if let Some(a) = selection {
+            if !self.is_route(attrs) {
+                return err(
+                    "lower-attr-value",
+                    "navigationSelectedDetent belongs on the keyed root of a sheet route",
+                    a.span,
+                );
+            }
+        }
         // A sheet opens at one of its own heights, which its route says; a
         // list the compiler cannot read is given the benefit of the doubt
         // (iOS journals a miss).

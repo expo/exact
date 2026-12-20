@@ -1,6 +1,20 @@
 use crate::{Plan, PlanError, RoutePresentation};
 
 impl Plan {
+    /// The authored order is stable even when the host sorts the stops by height.
+    pub fn sheet_stops(&self, route: &crate::RoutesRow) -> impl Iterator<Item = &str> {
+        self.str(route.detents)
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Only an unambiguous request can select a stop.
+    pub fn sheet_stop(&self, route: &crate::RoutesRow, word: &str) -> Option<usize> {
+        let mut stops = self.sheet_stops(route);
+        let declared = stops.position(|s| s == word)?;
+        (!stops.any(|s| s == word)).then_some(declared)
+    }
+
     pub(super) fn validate_sheet_routes(&self) -> Result<(), PlanError> {
         for (i, request) in self.route_inspectors.iter().enumerate() {
             let slot = request.route.0;
@@ -46,11 +60,7 @@ impl Plan {
                 ) && (if limit.is_empty() {
                     options.edge_attached
                 } else {
-                    self.str(r.detents)
-                        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                        .filter(|w| *w == limit)
-                        .count()
-                        == 1
+                    self.sheet_stop(r, limit).is_some()
                 })
             });
             if !valid
