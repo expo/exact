@@ -4,6 +4,12 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.RenderNode
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
@@ -345,4 +351,74 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     drag(32)
     check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
+
+    // Half of the editor crosses a fixed header. Only the native view paints green.
+    port.y = 56f
+    footer.y = port.y + port.height
+    scene.nodes.getValue(2).y = 16f
+    port.scrollY = 40f
+    fields.sync(false)
+    layout()
+    check(abs(edit.top - px(32)) <= 1 && edit.isFocused)
+    edit.setBackgroundColor(Color.GREEN)
+    val pixels = Bitmap.createBitmap(px(80), px(96), Bitmap.Config.ARGB_8888)
+    val target = Canvas(pixels)
+    pixels.eraseColor(Color.RED)
+    content.draw(target)
+    val headerClear = pixels.getPixel(px(64), px(48)) == Color.RED
+    pixels.eraseColor(Color.RED)
+    canvas.draw(target)
+    val inContent = pixels.getPixel(px(64), px(64)) == Color.GREEN
+    check(headerClear && inContent) { "Header clear: $headerClear, editor in scroll content: $inContent" }
+    val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, px(64).toFloat(), px(16).toFloat(), 0)
+    try {
+        check(!edit.dispatchTouchEvent(down)) { "Clipped editor took a header tap" }
+    } finally {
+        down.recycle()
+    }
+    port.scrollY = 0f
+    fields.sync(false)
+    layout()
+    check(edit.clipBounds == null && edit.isFocused && abs(edit.top - px(72)) <= 1)
+
+    if (Build.VERSION.SDK_INT >= 31 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        // The unattached editor draws directly into its parent's recording.
+        // A screen-sized recording would stretch the fixed header too.
+        for (bottom in listOf(false, true)) {
+            port.scrollY = if (bottom) port.maxScrollY else 0f
+            scene.nodes.getValue(2).y = if (bottom) 376f else 16f
+            fields.sync(false)
+            layout()
+            val start = SystemClock.uptimeMillis()
+            fun pull(action: Int, ms: Long, y: Int) {
+                val event = MotionEvent.obtain(start, start + ms, action, px(290).toFloat(), px(y).toFloat(), 0)
+                try {
+                    check(canvas.onTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            pull(MotionEvent.ACTION_DOWN, 0, 156)
+            pull(MotionEvent.ACTION_MOVE, 20, if (bottom) 100 else 212)
+            var draws = 0
+            edit.background = object : ColorDrawable(Color.GREEN) {
+                override fun draw(target: Canvas) {
+                    check(target.width == px(300) && target.height == px(200)) {
+                        "Editor drawn in ${target.width} by ${target.height} outside its viewport"
+                    }
+                    draws++
+                    super.draw(target)
+                }
+            }
+            val frame = RenderNode("frame")
+            val recording = frame.beginRecording(content.width, content.height)
+            try {
+                content.draw(recording)
+            } finally {
+                frame.endRecording()
+                pull(MotionEvent.ACTION_CANCEL, 40, 156)
+            }
+            check(draws == 1) { "Expected one editor in the stretched viewport, saw $draws" }
+        }
+    }
 }
