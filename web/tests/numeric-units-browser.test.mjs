@@ -116,6 +116,11 @@ for (const dev of [false, true]) {
       }
       await press('More');
       await check(4);
+      const inverse = page.getByTestId('inverse');
+      const height = () => inverse.evaluate(node => node.getBoundingClientRect().height);
+      expect(await height()).toBe(48);
+      await press('Zero');
+      expect(await height()).toBe(0);
     });
   });
 }

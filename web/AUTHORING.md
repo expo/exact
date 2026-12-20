@@ -26,7 +26,7 @@ component App:
     text "Welcome"
 ```
 
-Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Use a new output directory. After the build succeeds, open `dist/index.html`. While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change.
+Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Use a new output directory. After the build succeeds, open `dist/index.html`. While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and replace `127.0.0.1` in the printed URL with this computer's LAN IPv4 address.
 
 ## Add pages
 

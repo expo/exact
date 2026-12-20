@@ -19,6 +19,11 @@ type Edit = {
   text: string,
 }
 
+type TableSource = {
+  text: string,
+  csv: bool,
+}
+
 type Sheet = {
   columns: string[],
   rows: SheetRow[],
@@ -58,8 +63,8 @@ component SheetApp:
   state draft = ""
   state revisions: Edit[] = []
   state applied = 0
-  resource input = tableText() as shape string
-  resource sheet = calculate(input, revisions.slice(0, applied)) when !pending(input) && !failed(input) as shape Sheet else empty()
+  resource input = tableText() as shape TableSource else empty()
+  resource sheet = calculate(input.text, revisions.slice(0, applied), input.csv) when !pending(input) && !failed(input) as shape Sheet else empty()
   derive active = readCell(sheet.rows, activeRow, activeColumn)
   derive visible = sheet.columns.slice(firstColumn, firstColumn + 6)
   derive outside = activeColumn < firstColumn || activeColumn >= firstColumn + 6
@@ -155,9 +160,9 @@ component SheetApp:
       head title=(applied == 0 ? "Sheet" : "Sheet — Unsaved changes")
       row height=36 align-items="center" gap=10 flex-shrink=0:
         column width=6 height=24 border-radius=3 background-color="light-dark(#3964bf, #94b7fc)"
-        text "Sheet" font-size=23 font-weight=700 color="light-dark(#192f55, #e3edff)" flex=1
+        text (input.csv ? "Sheet · CSV" : "Sheet") font-size=23 font-weight=700 color="light-dark(#192f55, #e3edff)" flex=1
         if active.address != "" && !interrupted:
-          button (sheet.tsv == "" ? "Over 64 KiB" : "Save a copy") press=saveCopy aria-keyshortcuts="Control+Shift+S" disabled=(sheet.tsv == "" || pending(sheet)) testId="export" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=112 height=32 font-size=14 font-weight=600
+          button (sheet.tsv == "" ? "Over 64 KiB" : input.csv ? "Save TSV" : "Save a copy") press=saveCopy aria-keyshortcuts="Control+Shift+S" disabled=(sheet.tsv == "" || pending(sheet)) testId="export" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=112 height=32 font-size=14 font-weight=600
           button (multiple ? "Copy range" : "Copy cell") press=copyCell disabled=(tooLarge || pending(sheet)) aria-keyshortcuts="Control+C" testId="copy" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=108 height=32 font-size=14 font-weight=600
         button (showFormulas ? "Show values" : "Show formulas") press=toggle aria-keyshortcuts="F5" testId="toggle" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=136 height=32 font-size=14 font-weight=600
       row height=56 align-items="center" gap=8 flex-shrink=0:

@@ -3,6 +3,8 @@ component App:
   state invalid = ""
   action more:
     n = n + 1
+  action zero:
+    n = 0
   action overflow:
     n = n / 0
   action reject(row: string):
@@ -11,6 +13,7 @@ component App:
   view:
     column:
       button "More" press=more
+      button "Zero" press=zero
       button "Overflow" press=overflow
       button "Line" press=reject("line")
       button "Pixels" press=reject("pixels")
@@ -21,6 +24,7 @@ component App:
       button "Vertical" press=reject("ry")
       text "A" font-size=10 line-height=(invalid == "line" ? -n : n) testId="unitless"
       text "B" line-height=`${invalid == "pixels" ? -n : n}px` testId="pixels"
+      view width=12 aspect-ratio=`1 / ${n}` testId="inverse"
       view width=60 aspect-ratio=n testId="single"
       view width=60 aspect-ratio=`${n} / 1` transform-origin=`${n}px 1px` testId="mixed"
       view width=60 aspect-ratio=`${invalid == "width" ? -n : n}/${invalid == "height" ? -n : n + 1}` testId="ratio"
