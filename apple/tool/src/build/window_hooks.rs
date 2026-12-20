@@ -440,6 +440,7 @@ pub(crate) struct OwnerPolicy {
     pub bar_width: bool,
     pub view_geometry: bool,
     pub regions: bool,
+    pub document_regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
     pub inset_padding: bool,
@@ -460,6 +461,21 @@ pub(crate) struct OwnerPolicy {
 }
 
 impl OwnerPolicy {
+    pub(crate) fn select_geometry(
+        &mut self,
+        plan: &exact_plan::Plan,
+        resident: bool,
+        dynamic_core: bool,
+        canvas: bool,
+    ) -> bool {
+        let reloadable = resident || dynamic_core;
+        self.document_regions |= reloadable;
+        // The starter plan has no readers. A later plan can measure a view or scroll port.
+        self.scroll_geometry |= reloadable && !canvas;
+        self.view_geometry |= reloadable && !canvas;
+        self.enabled || resident || self.view_geometry || crate::selection::fold_env(plan)
+    }
+
     pub(crate) fn samples_bands(self) -> bool {
         self.chain || self.bar_width || self.vertical_bar || self.sidebar || self.keyboard_guide
     }
@@ -584,6 +600,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             // Fitted sheets need the controller's safe area before their content resizes.
             || fitted_routes(&route_detent_specs(plan)).next().is_some(),
         regions,
+        document_regions: regions
+            || crate::selection::style_reads(plan, |_, _, s| {
+                crate::selection::reads_layout_region(s)
+            }),
         routed,
         owner_keyboard: owner_keyboard || keyboard_reader,
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
@@ -708,6 +728,11 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         out,
         owner && hooks.window_host && policy.routed,
         "usesOwnerViewport",
+    );
+    flag(
+        out,
+        hooks.fold_env && policy.document_regions,
+        "usesDocumentRegions",
     );
     flag(out, policy.regions && mounted, "usesOwnerRegions");
     if owner && hooks.window_host {
