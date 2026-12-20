@@ -1,7 +1,7 @@
 //! Admission and selective site-retention fixpoint for compiled-once components
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
-use crate::components::{component_reads, ContextKey};
+use crate::components::{component_inputs, component_reads, ContextKey};
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
 use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
 #[cfg(test)]
@@ -125,9 +125,7 @@ fn literal_inputs<'a>(
         values,
     };
     use contract_types::Ty;
-    let props: BTreeMap<_, _> = c
-        .props
-        .iter()
+    let props: BTreeMap<_, _> = component_inputs(c)
         .zip(&types.props)
         .map(|(p, ty)| (p.name.as_str(), ty))
         .collect();
@@ -395,12 +393,7 @@ fn derive_depth(c: &Component) -> usize {
     let index: BTreeMap<_, _> = (c.derives.iter().enumerate())
         .map(|(i, d)| (d.name.as_str(), i))
         .collect();
-    let props: BTreeSet<_> = c
-        .props
-        .iter()
-        .chain(&c.injects)
-        .map(|p| p.name.as_str())
-        .collect();
+    let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
     let mut depth = vec![0usize; c.derives.len()];
     for i in component_reads(c).1 {
         let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);

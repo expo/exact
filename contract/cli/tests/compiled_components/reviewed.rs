@@ -15,8 +15,16 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     column:
       button "flip" press=flip testId="flip"
       Badge(label="a")
-      Badge(label="b")
+      Frame():
+        Badge(label="b")
       Badge(label="c")
+component Frame:
+  slot
+  provide:
+    tone = "frame"
+  view:
+    row:
+      children
 component Badge:
   props:
     label: string
@@ -32,6 +40,38 @@ test "flip":
   expect text "b" == "b dark"
   tap "flip"
   expect text "c" == "c light"
+"#,
+    ),
+    (
+        "injected-action-through-wrappers",
+        r#"component App:
+  state selected = ""
+  action choose(label: string):
+    selected = label
+  provide:
+    current = selected
+    pick = choose
+  view:
+    column:
+      Wrap(label="a")
+      Wrap(label="b")
+      Choice(label="c")
+component Wrap(label: string):
+  view:
+    row:
+      Choice(label=label)
+component Choice(label: string):
+  inject:
+    pick: action(string)
+    current: string
+  view:
+    button appearance="none" press=pick(label) testId=label:
+      text `${label}/${current}` testId=`text-${label}`
+test "pick":
+  tap "a"
+  expect text "text-b" == "b/a"
+  tap "c"
+  expect text "text-a" == "a/c"
 "#,
     ),
     (
@@ -296,13 +336,20 @@ mod checks {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
-    /// A component that reads an `inject` is shared: each use passes the nearest
-    /// `provide`'s value as an argument, which a shared body reads as a prop.
     #[test]
     fn uses_that_read_an_inject_share_one_body() {
         let (compiled, _) = accepted(program("uses-read-an-inject"));
         assert_eq!(compiled.component_defs.len(), 1);
         assert_eq!(compiled.component_uses.len(), 3);
+    }
+
+    #[test]
+    fn nested_uses_keep_the_callers_injected_value_and_action() {
+        let (plan, _) = accepted(program("injected-action-through-wrappers"));
+        assert_eq!(plan.component_defs.len(), 1);
+        assert_eq!(plan.str(plan.component_defs[0].name), "Choice");
+        assert_eq!(plan.component_uses.len(), 3);
+        assert_eq!(plan.component_use_actions.len(), 3);
     }
 
     #[test]
