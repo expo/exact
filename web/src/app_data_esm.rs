@@ -1009,6 +1009,16 @@ pub(crate) fn page_calls(plan: &Plan) -> bool {
         .any(|page| resource(plan, plan.resource(page.resource)))
 }
 
+// A rollback can restore a row's request identity. The login generation
+// lives outside the snapshot and still retires that request.
+pub(crate) fn request_id(plan: &Plan) -> &'static str {
+    if crate::admission::auth::declared(plan) {
+        "{gen:accountGen}"
+    } else {
+        "++$appSeq"
+    }
+}
+
 /// Emit the `resources[i]` table entry for a resource backed by `app.ts` ESM.
 pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
     if !row.each.is_empty() {
@@ -1137,7 +1147,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         "fn(...args)"
     };
+    let call = crate::test_hooks::source_call(plan, "fnName", "args", call);
     let immediate = landed.replace("cur.", "row.");
+    let account = crate::admission::auth::declared(plan);
+    let id = request_id(plan);
+    let counter = pick(!account, "$appSeq=0,");
+    let retired = if account { "null" } else { id };
+    let stale = pick(account, "seq.gen!==accountGen||");
+    let current = pick(account, "seq.gen===accountGen&&");
+    // A confirmation can still fail to commit. Defer even a loaded export until release.
+    let confirmed = pick(account, "!accountSeenNow&&");
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
     let (ready, loader, retire, owner) = if local {
@@ -1159,7 +1178,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             "false",
             loader,
             "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}",
-            ",()=>resources[i]?.seq===seq&&resources[i].pending",
+            format!(",()=>{current}resources[i]?.seq===seq&&resources[i].pending"),
         )
     } else {
         (
@@ -1172,14 +1191,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             },
             format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}"),
             "",
-            "",
+            String::new(),
         )
     };
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
-         let $appMod=null,$appModP=null,$appSeq=0,$appPending=[];\
+         let $appMod=null,$appModP=null,{counter}$appPending=[];\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\
            if(clear)$appPending=[];\
@@ -1188,12 +1207,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              const row=resources[i];\
              if(!row.appEsm)continue;\
              const enabled=row.gate();\
-             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;{close}row.seq=++$appSeq;continue;}}\
+             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;{close}row.seq={retired};continue;}}\
              const args=row.args(),key=JSON.stringify(args);\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;{ask}\
-             const seq=row.seq=++$appSeq,fnName=row.appEsm;\
-             if({ready}){{\
+             const seq=row.seq={id},fnName=row.appEsm;\
+             if({confirmed}{ready}){{\
                try{{\
                  const fn=$appMod[fnName];\
                  if(typeof fn!=='function')throw Error('missing export '+fnName);\
@@ -1211,9 +1230,9 @@ pub(crate) fn runtime(plan: &Plan) -> String {
          function appEsmRelease(){{\
            {retire}const jobs=$appPending;$appPending=[];{retire_stream}\
            {release}\
-             if(!prom&&(hidden||resources[i]?.seq!==seq))continue;\
+             if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
              const settle=(ok,val)=>{{\
-               const cur=resources[i];if(hidden||!cur||cur.seq!==seq)return;\
+               const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
@@ -1222,13 +1241,13 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                  }}else{{cur.failed=true;cur.failure=[$appCode(val),fnName+': '+$appMessage(val),''];}}\
                }});\
                const row=resources[i];\
-               if(verdict==='CommitRefused'&&!hidden&&row?.seq===seq){{\
+               if(verdict==='CommitRefused'&&{current}!hidden&&row?.seq===seq){{\
                  row.pending=false;row.failed=true;row.failure=['error',$appMessage(turn.error),''];\
                  {member}turn(()=>{{}});\
                }}\
              }};\
              (prom||$appLoad(fnName{owner}).then(m=>{{\
-               if(hidden||resources[i]?.seq!==seq)return;\
+               if({stale}hidden||resources[i]?.seq!==seq)return;\
                const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {call};\
              }})).then(v=>{start},e=>settle(false,e));\
            }}\
@@ -1245,22 +1264,33 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
     }
     // Small pages can skip derive validation, but trusted app requests
     // must still reject cycles through pending gates.
-    if plan.facts.app_module.has_owned_sources()
-        && (!plan.facts.derive_cache.get() || plan.derives.len() < 2)
-    {
+    let owned = plan.facts.app_module.has_owned_sources();
+    if owned && (!plan.facts.derive_cache.get() || plan.derives.len() < 2) {
         crate::derive::reply_order(plan, true)?;
     }
     if delivery {
         // Check the raw result before await or a promise chain can unwrap it.
-        if plan.facts.app_module.has_owned_sources() {
+        if owned || plan.facts.test_hooks {
             if page_calls(plan) {
-                runtime.patch(
-                    "mod[source](...entry.request.pageArgs)",
-                    "$sourceCall(mod[source],entry.request.pageArgs,mod)",
-                )?;
+                let args = "entry.request.pageArgs";
+                let original = "mod[source](...entry.request.pageArgs)";
+                let call = if owned {
+                    "$sourceCall(mod[source],entry.request.pageArgs,mod)"
+                } else {
+                    original
+                };
+                let call = crate::test_hooks::source_call(plan, "source", args, call);
+                runtime.patch(original, &call)?;
             }
             if runtime.contains("async function appMutationStart(") {
-                runtime.patch("await call(...args)", "await $sourceCall(call,args)")?;
+                let original = "call(...args)";
+                let call = if owned {
+                    "$sourceCall(call,args)"
+                } else {
+                    original
+                };
+                let call = crate::test_hooks::source_call(plan, "appSource", "args", call);
+                runtime.patch(original, &call)?;
             }
         }
         if crate::resource::sources::keyed(plan) {
@@ -1308,7 +1338,6 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             "function snapshot(){return {",
             "function snapshot(){return {jobs:$appPending,",
         )?;
-        runtime.patch("release();", "release();$appPending=saved?.jobs??[];")?;
         // Loaded exports can reject even when rollback discards their replies.
         runtime.patch(
             "function putBack(saved){",
