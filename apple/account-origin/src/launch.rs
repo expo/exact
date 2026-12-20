@@ -15,7 +15,7 @@ pub const SESSION: u64 = 1;
 pub const SILENT: Duration = Duration::from_secs(2);
 
 /// The fields of the sign-in record, in order. The build writes the record from the manifest's
-/// validated `auth` block: one field per line, the scopes separated by spaces, an optional UserInfo URL, then one granted
+/// validated `auth` block: one field per line, the scopes separated by spaces, an optional UserInfo URL and second client, then one granted
 /// secret per line.
 pub const RECORD: [&str; 7] = [
     "issuer",
@@ -30,10 +30,20 @@ pub const RECORD: [&str; 7] = [
 /// The sign-in configuration and the app's granted secrets a record holds, refused with the
 /// field it lacks.
 pub fn read_record(record: &str) -> Result<(AuthConfig, Vec<String>), String> {
-    read_provider(record).map(|(auth, grants, _)| (auth, grants))
+    read_provider(record).map(|(auth, grants, _, _)| (auth, grants))
 }
 
-fn read_provider(record: &str) -> Result<(AuthConfig, Vec<String>, Option<url::Url>), String> {
+fn read_provider(
+    record: &str,
+) -> Result<
+    (
+        AuthConfig,
+        Vec<String>,
+        Option<url::Url>,
+        Option<(String, String)>,
+    ),
+    String,
+> {
     if record.contains('\r') || record.contains('\0') {
         return Err("the sign-in record contains forbidden control bytes; rebuild the app from its manifest".into());
     }
@@ -72,6 +82,22 @@ fn read_provider(record: &str) -> Result<(AuthConfig, Vec<String>, Option<url::U
                 .ok_or("rebuild the app with a valid auth.userInfoEndpoint")?,
         );
     }
+    let second = if let Some(line) = lines.next_if(|s| s.starts_with("client ")) {
+        let (url, client) = line["client ".len()..]
+            .split_once(' ')
+            .ok_or("missing second client ID")?;
+        if user_info.is_none()
+            || !url.starts_with("https://")
+            || exact_auth_oauth::parse_endpoint(url).is_none()
+            || client.trim().is_empty()
+            || client.chars().any(char::is_control)
+        {
+            return Err("invalid second client or missing UserInfo".into());
+        }
+        Some((client.to_owned(), url.to_owned()))
+    } else {
+        None
+    };
     let mut grants = Vec::new();
     for line in lines {
         if line.is_empty() {
@@ -89,7 +115,7 @@ fn read_provider(record: &str) -> Result<(AuthConfig, Vec<String>, Option<url::U
     if !grants.contains(&config.access_secret) {
         grants.push(config.access_secret.clone());
     }
-    Ok((config, grants, user_info))
+    Ok((config, grants, user_info, second))
 }
 
 /// The record [`read_record`] reads, for `config` and `grants`.
@@ -149,7 +175,7 @@ impl Launch<NativeDirectory> {
         viewport: Viewport,
         measure: Measure,
     ) -> Result<Self, String> {
-        let (auth, grants, user_info) = read_provider(record)?;
+        let (auth, grants, user_info, second_client) = read_provider(record)?;
         let read = CollectionPlan::decode_extended;
         let opened = CollectionPlan::decode_with_account(&envelope, Admission::Open, read)
             .map_err(|error| error.to_string())?;
@@ -165,6 +191,7 @@ impl Launch<NativeDirectory> {
             row_pairs,
         };
         let config = DoorConfig {
+            second_client,
             auth,
             envelope,
             read,

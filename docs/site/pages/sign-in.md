@@ -53,7 +53,7 @@ On iOS, macOS and the web with a public client, add these fields as needed insid
 }
 ```
 
-- `resource` gives the API's absolute HTTPS URL for [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). The host sends it on authorization, code exchange and refresh. Use one resource per login.
+- `resource` gives the API's absolute HTTPS URL for [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). The host sends it on authorization, code exchange and refresh. Use one resource per client.
 - `authorizationParameters` adds public string values to the authorization request only. Give the original values and let the host encode them. Avoid secrets, repeated names and fields the host controls, including state, scope, redirect and PKCE parameters.
 - `userInfoEndpoint` selects the provider's [UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo). Choose a provider that accepts this API's access token there. See [What the token endpoint returns](#what-the-token-endpoint-returns).
 
@@ -126,8 +126,43 @@ source me() -> Profile:
 - Use the name from `auth.secret` in `app.json` for the access token. It needs no separate grant.
 - A placeholder works only in a header, never in the URL.
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
-- When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
+- For a single client, when a request gets a 401 or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. Send the request to the page's own server instead, and let it add the token (see [Sign in on the web](#sign-in-on-the-web)).
+
+### Sign in to two APIs on Apple hosts
+
+Register two public clients with the same provider, callback and scopes.
+Set `auth.clientId` and `auth.resource` for the first API. Add the second
+client in `auth.apple.additionalClients`. For example, add these fields
+inside the existing `auth` block.
+
+```json
+{
+  "resource": "https://api.example.com/books",
+  "userInfoEndpoint": "https://id.example.com/userinfo",
+  "apple": {
+    "additionalClients": [
+      { "clientId": "catalog", "resource": "https://catalog.example.com/items" }
+    ]
+  }
+}
+```
+
+Use the same `Authorization` header with `{secret:auth.access_token}` for
+both sources. Exact selects the token by the HTTPS origin of each request.
+The two resources must have different origins. Requests with that header
+to any other origin fail before they leave the device.
+
+One `exactSignIn()` opens two authorization sheets in sequence. UserInfo
+must accept each API's token and return the same `sub`. Exact saves both
+tokens together in the Keychain. Cancelling either sheet leaves the
+previous login intact. Sign out before switching an installed app to a
+different client configuration.
+
+The pair requires a new sign-in when either token expires or an API
+rejects it. Exact discards both refresh tokens so it cannot refresh only
+half of the login. Configure [web clients](#sign-in-from-a-static-site)
+separately.
 
 ### Use another secret in a header
 
