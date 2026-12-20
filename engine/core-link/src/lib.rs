@@ -35,6 +35,7 @@ use native::{emit_for, NativeTarget};
 mod predicates;
 pub mod reader;
 mod style;
+pub use style::app_accent;
 pub mod tier2;
 
 pub use development::development;
