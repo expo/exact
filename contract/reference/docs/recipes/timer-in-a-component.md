@@ -1,8 +1,10 @@
 # Recipe: a component that needs a timer
 
 A child component can own a [timer](timers.md) when every use is outside
-`if` and `match` arms, `for` rows, tab panels and route screens. Each use
-runs a separate timer and updates its own state. Here, holding the button
+`for` rows, optional `match` arms, tab panels and route screens. Each use
+runs a separate timer and updates its own state. A use under an `if` or a
+view `match` arm runs its timer only while the arm shows, and its state
+keeps its value while the arm is hidden. Here, holding the button
 charges the capsule. Releasing it stops the timer.
 
 ```contract
@@ -37,7 +39,8 @@ test "a hold charges the capsule, and letting go stops it"
   expect text "status" == "Charged"
 ```
 
-Inside a region, a timer cannot reach the state that belongs to the region
+In a `for` row, an optional `match` arm, a tab panel or a route screen, a
+timer cannot reach the state that belongs to the region
 (`syntax-child-request-place`). Keep the task and its state in the root.
 Gate the task on the condition that shows the child and pass the state and
 actions as props.

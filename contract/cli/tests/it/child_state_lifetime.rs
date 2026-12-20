@@ -514,8 +514,7 @@ component Spinner
 }
 
 /// A child's task is its instance's own: two uses run two timers, each
-/// writing its own state. A use under an `if` arm is refused: the timer
-/// fires outside the arm's frame, so it could not reach the arm's state.
+/// writing its own state.
 #[test]
 fn a_childs_task_runs_once_per_instance() {
     let src = "component App
@@ -540,13 +539,89 @@ component Clock
     assert_eq!((text(&r, "a"), text(&r, "b")), ("2".into(), "20".into()));
     r.advance_timed(3_000.0);
     assert_eq!((text(&r, "a"), text(&r, "b")), ("3".into(), "30".into()));
+}
 
-    let armed = src.replace(
-        "      Clock(id=\"b\", step=10)",
-        "      if true:\n        Clock(id=\"b\", step=10)",
-    );
-    let err = contract::compile(&armed).unwrap_err();
-    assert_eq!(err.id, "syntax-child-request-place", "{err}");
+/// A use under an `if` arm runs its task only while the arm shows, and
+/// counts as the root pattern does: a root timer gated on the arm's
+/// condition, writing root state. The timer fires outside the arm's frame,
+/// so the use's state must live in root slots for its writes to land.
+#[test]
+fn a_childs_task_under_an_arm_runs_while_the_arm_shows() {
+    let lifted = "component App
+  state on = true
+  action flip
+    on = !on
+  view
+    column
+      text \"flip\" press=flip testId=\"flip\" role=\"button\"
+      if on:
+        Clock(step=10)
+component Clock
+  props
+    step: number
+  state n = 0
+  action tick
+    n = n + step
+  task refresh mount
+    every(1000, tick)
+  view
+    text `${n}` testId=\"n\"
+";
+    let root = "component App
+  state on = true
+  state n = 0
+  action flip
+    on = !on
+  action tick
+    n = n + 10
+  task refresh when on
+    every(1000, tick)
+  view
+    column
+      text \"flip\" press=flip testId=\"flip\" role=\"button\"
+      if on:
+        text `${n}` testId=\"n\"
+";
+    let shown = |src: &str| {
+        let mut r = boot(src);
+        let mut seen = Vec::new();
+        for (at, flip) in [(2_500.0, true), (4_500.0, true), (6_500.0, false)] {
+            r.advance_timed(at);
+            seen.push(texts(&r, "n").concat());
+            if flip {
+                press(&mut r, "flip").unwrap();
+            }
+        }
+        seen
+    };
+    assert_eq!(shown(root), ["20", "", "40"]);
+    assert_eq!(shown(lifted), shown(root));
+
+    // A prop the timer's action captures from state an outer arm owns has
+    // no value at the root.
+    let nested = "component App
+  view
+    column
+      if true:
+        Outer()
+component Outer
+  state s = 10
+  view
+    Clock(step=s)
+component Clock
+  props
+    step: number
+  state n = 0
+  action tick
+    n = n + step
+  task refresh mount
+    every(1000, tick)
+  view
+    text `${n}` testId=\"n\"
+";
+    let err = contract::compile(nested).unwrap_err();
+    assert_eq!(err.id, "syntax-child-request-state", "{err}");
+    assert!(err.message.contains("reads `s`"), "{err}");
 }
 
 #[test]

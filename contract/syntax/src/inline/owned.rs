@@ -6,9 +6,11 @@
 //! send. A resource whose use sits under `if` arms or view `match` arms is
 //! gated on what shows them: hiding an arm unmounts the instance and lets
 //! its request go, and a reply to a request let go lands nowhere; showing
-//! the arm again asks afresh. Tasks and mutations use root rows only
-//! where the instance lives for the whole session. A timer fires outside
-//! any arm's frame and cannot write the state that frame owns.
+//! the arm again asks afresh. Mutations use root rows only where the
+//! instance lives for the whole session. A task under `if` and view
+//! `match` arms is gated on what shows them, as a resource is. Its timer
+//! fires outside every arm's frame, so the use's state lives in root slots
+//! the timer can write, and keeps its value while the arm is hidden.
 //!
 //! Boot settlement asks a resource before the states of instances outside
 //! every region start (they may read what it settles): the states a
@@ -234,35 +236,96 @@ pub(super) fn lift_tasks(
     routed: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
-    if routed || !ctx.gates.is_empty() {
+    let shown = placement(ctx, span).filter(|_| !routed);
+    let Some(shown) = shown else {
         let name = c.declared_name();
         let task = &c.tasks[0].name;
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in an `if` or `match` arm, a `for` row, a tab panel or a route screen. Use `{name}` outside these regions or move the task to the root, gate it on what shows `{name}` and pass the state as props."
+                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a tab panel or a route screen. Use `{name}` outside these regions or under an `if` or a view `match` arm, or move the task to the root, gate it on what shows `{name}` and pass the state as props."
             ),
             span,
         );
         return None;
-    }
+    };
     let mut wrappers = Vec::new();
     for t in &c.tasks {
         let (delay, action, at) = &t.timer;
+        let own = t.gate.as_ref().map(|g| subst_expr(g, child));
+        let gate = match (shown.clone(), own) {
+            (Some(s), Some(g)) => Some(Expr::Binary(BinOp::And, Box::new(s), Box::new(g), t.span)),
+            (s, g) => s.or(g),
+        };
+        let key = t.key.as_ref().map(|k| subst_expr(k, child));
+        let delay = subst_expr(delay, child);
+        let first = wrappers.len();
         let wrapper = || lifted(&format!("@task:{}", t.name), n);
         let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
+        let held = wrappers[first..]
+            .iter()
+            .flat_map(|w| &w.body)
+            .flat_map(|s| match s {
+                Stmt::Call { args, .. } => args.as_slice(),
+                _ => &[],
+            });
+        let exprs = gate.iter().chain(&key).chain([&delay]).chain(held);
+        if let Some(read) = framed_read(ctx, exprs) {
+            let name = c.declared_name();
+            ctx.refuse(
+                "syntax-child-request-state",
+                format!(
+                    "`{name}`'s task `{}` reads `{read}`, which this use's arm owns or binds and the root timer cannot read: pass the value as a prop from a component outside the arm, or use `{name}` outside every region",
+                    t.name
+                ),
+                t.span,
+            );
+            continue;
+        }
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,
-            gate: t.gate.as_ref().map(|g| subst_expr(g, child)),
-            key: t.key.as_ref().map(|k| subst_expr(k, child)),
-            timer: (subst_expr(delay, child), action, *at),
+            gate,
+            key,
+            timer: (delay, action, *at),
             // Scheduling options are literals. A prop named `idle` cannot bind `wait=idle`.
             options: t.options.clone(),
             span: t.span,
         });
     }
     Some(wrappers)
+}
+
+/// The first name in `exprs` that an arm instance owns or a `match` arm
+/// binds, which a root timer cannot read, as its author wrote it.
+fn framed_read<'e>(ctx: &Ctx<'_>, exprs: impl IntoIterator<Item = &'e Expr>) -> Option<String> {
+    let mut reads = BTreeSet::new();
+    for e in exprs {
+        super::routes::collect_expr_idents(e, &mut BTreeSet::new(), &mut reads);
+    }
+    let framed = |id: &&String| {
+        ctx.binders.contains(*id)
+            || (ctx.extra_states.iter())
+                .any(|(b, owner, _)| matches!(owner, Owner::Arm { .. }) && &b.name == *id)
+    };
+    let id = reads.iter().find(framed)?;
+    Some(id.split('#').next().unwrap_or(id).to_string())
+}
+
+/// Refuse a task-owning use's state that starts from what its arm owns or
+/// binds: the state lives in a root slot, which the root initializes.
+pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx: &mut Ctx<'_>) {
+    if let Some(read) = framed_read(ctx, [expr]) {
+        let name = c.declared_name();
+        ctx.refuse(
+            "syntax-child-request-state",
+            format!(
+                "`{name}` owns a task, so its state `{}` lives for the session, and it starts from `{read}`, which this use's arm owns or binds: pass the value as a prop from outside the arm, or move the task to the root",
+                st.name
+            ),
+            st.span,
+        );
+    }
 }
 
 impl ResourceDecl {
