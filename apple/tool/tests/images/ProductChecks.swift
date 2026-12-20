@@ -84,7 +84,9 @@ final class ImageProductChecks {
         let rows=grid(host)
         switch stage {
         case 0:
-            guard rows.count==12 else {poll();return}
+            guard rows.count == 12,
+              host.imageLoader.flights.keys.contains(where: { $0.path == "/slow" })
+            else { poll(); return }
             identities=Dictionary(uniqueKeysWithValues:rows.map {($0.0,ObjectIdentifier($0.1))})
             let probe=ImageLoader(decodedLimit:1024);probe.seed=host.seed;cacheProbe=probe
             let url=stringBytes {exact_images_snapshot_source(snapshot.raw,rows[0].0,$0)}
@@ -96,14 +98,18 @@ final class ImageProductChecks {
             action("Repoint");stage=1
         case 1:
             guard rows.count==12, rows.allSatisfy({$0.1.image != nil}), let natural=snapshot.all.first(where:{snapshot.name($0)=="Natural"}), host.views[natural]?.bounds.size==CGSize(width:40,height:20) else {poll();return}
-            // Wait beyond the deliberately late response before reading the replacement.
-            if attempts < 60 {poll();return}
+            guard host.imageLoader.flights.isEmpty else { poll(); return }
             compare(host,rows)
             action("Cache"); stage=2
         case 2:
-            guard rows.count==12, (host.imageBatch["configured"] as? [UInt32])?.count==12 else {poll();return}
+            guard rows.count == 12, let ids = host.imageBatch["configured"] as? [UInt32],
+              ids.count == 12 else { poll(); return }
             cached=host.imageBatch
-            if (cached["configured"] as? [UInt32])?.count != 12 {failures.append("cached-revision-did-not-configure-twelve")}
+            if Set(ids) != Set(identities.keys) { failures.append("cached-revision-wrong-photos") }
+            for (id, _) in rows {
+                let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)
+                if style?.light != 0xff0000ff || style?.dark != 0xff0000ff { failures.append("cached-tint") }
+            }
             retired=rows.map {WeakImage($0.1)}
             action("Retire");stage=3
         default:
