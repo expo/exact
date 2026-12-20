@@ -43,8 +43,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
-  window. The loose-plan runner links no provider. Neither path admits
-  HTTP or native modules. Use the asynchronous answer and mailbox in
+  window. The loose-plan runner links no provider. Only a packaged
+  window with the local service grant below can use HTTP. Both paths
+  refuse native modules. Use the asynchronous answer and mailbox in
   LLP 1231 D8. The mailbox wakes only its own window. Settle after
   installing the wake to cover an early answer, then on each input
   turn so a full queue cannot strand a reply. A late answer holds
@@ -71,13 +72,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   embedded plan. [Open the selected directory](../fs/src/documents.rs)
   from a local drive, one component per held parent. Reject reparse
   points throughout the path, including a junction above the selected
-  directory. Give a worker the directory handle selected at
+  directory. For selected directory documents, request
+  [no recall](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile)
+  on file opens. Check each held handle for
+  [offline or recall-on-data-access attributes](https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants)
+  before reading or enumerating. Refuse either. Keep the separate
+  known-folder policy. [Check](../fs/src/windows_directory.rs)
+  a marked file alongside a locally available one.
+  Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
-  Keep separate keys for regular files. Only **Preview** requests
-  their contents. Read through the same document grant and directory
+  Keep separate keys for regular files. Only **Preview** and
+  **Photos** request their contents. Read through the same document grant and directory
   handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
   except tabs and line endings. Render plain text. Close the preview
@@ -189,12 +197,28 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   with its dimension, pixel and format limits. Scale to a maximum
   edge of 1,024 pixels. Give Contract the oriented dimensions and
   a fresh opaque key. Serialize publications on that worker. Keep at
-  most one pending picture and one mounted picture, each at most
+  most one pending and one mounted full preview, each at most
   4 MiB of RGBA. A reply mounts the key through the ordinary resource
   ticket. Only the matching source can take the pixels. Reuse them
   across repaints and discard them on unmount. A missing key cannot
   start I/O. [Check](../host/windows/tests/files/folder.rs) foreign
   keys, replacement, resizing and dismissal. Reject loose image plans.
+- **Thumbnails.** A press on **Photos** requests up to four matching
+  pictures in filtered page order, starting with the group containing
+  the selected picture. Changing groups issues a fresh request.
+  Selecting a tile, scrolling and resizing read no files.
+  The directory worker accepts one to four distinct keys. For each,
+  use the same grant, size limit and decoder as the full preview.
+  Scale to a maximum edge of 192 pixels. A failed read or decode
+  leaves an empty source in its original position. Keep its name.
+  Retain at most four pending and four mounted thumbnails per window,
+  up to 576 KiB per group in addition to the full preview. Reuse the
+  [desktop call key](../host/linux/src/answer.rs) to stop between
+  reads and check the owner again before publishing. An in-progress
+  read or decode can finish. Replacing or closing the group retires
+  pending thumbnails. [Check](../host/windows/tests/files/folder.rs)
+  cancellation during the first read, partial failure, paging,
+  selection and preview while thumbnails remain mounted.
 - **Conversation history.** [Chat](../apps/chat/app.contract) and
   Sheet share a [verified document binding](../host/windows/script_file.rs).
   Load one explicitly selected local conversation of at most 1 MiB.
@@ -221,6 +245,40 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
   and export a match that extends beyond its preview.
+- **Local model list.** Build [Local Chat](../apps/local-chat/app.contract)
+  separately. Give it no document reader or imported conversation.
+  Show the local address before asking for the
+  [model list](https://docs.ollama.com/api/tags). A packaged app
+  can name one literal HTTP GET on 127.0.0.1 with an explicit port,
+  an exact origin grant and a fixed path. Connect issues one bodyless
+  GET in the first turn of a press. Recheck the method, URL,
+  body and headers at dispatch. Use the desktop read worker and
+  session reply ticket from LLP 1231.000 D7. Disable redirects and
+  proxies. Limit the body to 8 MiB, connection to five seconds and
+  request to fifteen. On window close, shut down that window’s
+  connections, including a blocked read. Check closure at the server.
+  Treat model names as untrusted text. No retry
+  without another press. [Check](../host/windows/tests/loopback.rs)
+  the offline start, grant, path, key handler, redirect, size limit
+  and retry.
+- **Local question.** [LocalForm](../host/windows/chat/local.rs)
+  adds one fixed JSON POST path at that same origin. Use the live
+  mutation owner from LLP 1172.000 E12. Require its named source,
+  exact method and URL, one press, the standard JSON headers and
+  a nonempty encoded body of at most 64 KiB. Allow one pending
+  operation per window. Keep the GET limits on time and reply size.
+  Let an on-wire POST finish within the process. Never deliver to
+  a retired window. This transient exchange has no durable effect
+  guarantee. Keep operations that need a warning across restarts
+  on their own path under LLP 1231.000 D16.
+  Show the selected model and the draft before asking for confirmation.
+  Editing cancels review. Send only that message as the user with
+  [streaming disabled](https://docs.ollama.com/api/chat). Accept
+  a complete assistant reply as plain text. A failure leaves the
+  outcome uncertain. Preserve edits made while waiting. Keep no
+  journal and never replay or retry automatically. [Check the body,
+  duplicate press, draft and malformed replies](../host/windows/tests/loopback.rs).
+  Streaming needs separate admission under LLP 1172.000 E14.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
@@ -245,8 +303,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   The presenter also checks the load identity so a late event cannot
   finish a second play of the same track. Keep video, native controls
   and loose plans outside this selection.
-  - [Player](../apps/player/app.contract) opens up to 32 local WAV
-    or MP3 files totaling at most 64 MiB. Read bounded snapshots from
+  - [Player](../apps/player/app.contract) opens up to 32 local WAV,
+    MP3 or MP4 files totaling at most 64 MiB. Read bounded snapshots from
     the selected files. Only the window's map resolves a track ID.
     Pass the bytes to [MediaSource.CreateFromStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream).
     Never interpret a Contract source as a path or URL.
@@ -279,6 +337,26 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     request for the current state leaves it unchanged. The panel
     cannot skip tracks or toggle playback. Its failure leaves local
     playback and focused controls available.
+- **Video.** Select `NativeTables::DESKTOP_VIDEO` for a presenter
+  that also paints frames. Keep `DESKTOP_AUDIO` closed to video.
+  Require `Sources::VIDEO`, the window's file map and the same
+  playback bindings as audio. Permit an audio site and a video site
+  in separate branches. Mount only one media element at a time.
+  Use an MP4 snapshot for video. Reject a mismatched file type.
+  Keep the window's picture provider exclusive to the player.
+  - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
+    Check for video dimensions before enabling sound. Accept positive
+    dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
+    [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
+    Direct3D 11 texture and a staging texture at up to 960 by 540
+    pixels. Respect row pitch and convert BGRA to the painter's RGBA.
+    Avoid readback during minimization or while a frame awaits pickup.
+  - Check load identity before copying and again at publication.
+    Use the existing wake and picture cache. Fit and clip the picture
+    in the committed video box. Keep the last picture through pause.
+    Drop pending frames on replacement and reject callbacks from a
+    previous load, including replay. [Check](../host/windows/tests/player/app.rs)
+    audio to video to audio, pause, painted pixels and late errors.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
@@ -297,7 +375,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
   - Keep a replacement draft in a native textarea. Start at one
-    selected cell. Separate columns with tabs and rows with LF.
+    selected cell or fill a selected rectangle of the same shape.
+    A selected range starts at its top left in either selection
+    direction. Keep the range selected after applying the draft.
+    Separate columns with tabs and rows with LF.
     Ignore one final LF. Show the destination of a rectangular paste
     before applying it. Reject uneven rows and extensions beyond the
     table. Apply the whole rectangle on one explicit command. Preserve
@@ -2993,11 +3074,15 @@ Check both lengths at all four scales.
 
 On Windows 11, [open the emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
 with Windows + period. [Search for a fox](../host/windows/tests/emoji.rs)
-in the Emoji tab. Combined search can also return GIFs. Require a
-visible emoji item named with 🦊 and invoke that item through UI
-Automation. Replace a one-unit selection with the two-unit emoji. Search keys
-must stay in the picker. At the limit, check one undo and redo. One
-unit over, require the original pixels and selection with no undo entry.
+in the first pane. Switching tabs can move focus and lose a keystroke.
+Wait for the focused search box to show the expected prefix before each
+key. Once it shows `fox`, invoke a visible, enabled result through UI
+Automation. To exclude GIFs, require an automation ID starting with
+`item-Emoji-` and a name containing 🦊.
+
+Search keys must stay in the picker. Replace a one-unit selection with
+the two-unit emoji. At the limit, check one undo and redo. One unit over,
+require the original pixels and selection with no undo entry.
 
 The shell can replace a result while the test reads its properties.
 On [`UIA_E_ELEMENTNOTAVAILABLE`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-error-codes)
@@ -3631,7 +3716,12 @@ dismissal against the picker window itself.
   Collapsing syntax and replacing markers with controls need separate
   geometry and accessibility checks.
   - Ctrl+B and Ctrl+I toggle bold and italic. The field menu also
-    offers inline code and strikethrough. Use the [shared formatting
+    offers inline code and strikethrough. In the same menu and on
+    Ctrl+Shift+T, toggle task markers on the selected lines. Use
+    Ctrl+Shift+Enter or the menu to check or uncheck the task at the
+    start of the selection. Ignore held shortcuts. [Check the menu,
+    keys and undo](../host/windows/form/tests/desktop/actions.rs)
+    across paragraphs with emoji. Use the [shared formatting
     commands](../markdown/src/edit.rs) on the blocks covering the
     selection. Submit the changed span as one edit, including both
     delimiters. Preserve the selection on undo and redo. Ignore
@@ -5271,8 +5361,13 @@ In a file-backed window, Ctrl+S queues a save behind pending input.
 Give the text service first refusal and ignore held-key repeats.
 On failure, pause automatic saves and keep the draft available for
 copying. Retry on Ctrl+S or close with the same conflict checks.
-Resume automatic saves after a successful retry. Discard requires
-an explicit choice.
+Resume automatic saves after a successful retry. On a failed save
+while editing, offer a new Markdown path. Keep the original lease
+while the worker acquires the new lease, publishes the draft without
+replacement and checks the saved text. Move the binding only on
+success. Keep the field and undo history mounted. Autosave subsequent
+edits to the new file. Cancellation and failure leave the original
+binding paused. Discard requires an explicit choice.
 
 [Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
 a second writer, conflicting content and invalid input. [Hold the file

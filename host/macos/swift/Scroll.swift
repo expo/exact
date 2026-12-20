@@ -100,11 +100,13 @@ final class FlippedDocumentView: NSView {
 
 extension NSClipView {
   // Core and snap offsets start at rest, where AppKit includes the leading insets.
-  var scrollRange: CGRect { measuredScrollRange.range }
+  var scrollRange: CGRect { scrollMetrics().range }
   var scrollPixel: CGFloat { 1 / macRasterScale(self, window?.backingScaleFactor ?? 2) }
 
-  fileprivate var scrollMetrics: (position: CGPoint, range: CGRect, port: CGSize, valid: Bool) {
-    let (edges, doc, b) = (contentInsets, documentRect, bounds)
+  func scrollMetrics(insets: NSEdgeInsets? = nil) -> (
+    position: CGPoint, range: CGRect, port: CGSize, valid: Bool
+  ) {
+    let (edges, doc, b) = (insets ?? contentInsets, documentRect, bounds)
     let (width, height) = (
       doc.width - b.width + edges.left + edges.right,
       doc.height - b.height + edges.top + edges.bottom
@@ -114,11 +116,6 @@ extension NSClipView {
       CGRect(x: -edges.left, y: -edges.top, width: max(0, width), height: max(0, height)),
       b.size, width.isFinite && height.isFinite
     )
-  }
-
-  fileprivate var measuredScrollRange: (range: CGRect, valid: Bool) {
-    let m = scrollMetrics
-    return (m.range, m.valid)
   }
 
   var scrollPosition: CGPoint {
@@ -234,6 +231,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   private var canRestoreKnob: Bool { pendingPosition == nil && placement?.end != .held }
   private var nodeGeneration: UInt32? { host?.snapshot?.node(nodeId)?.generation }
 
+  var pull: MacPull?
   var wheelState = MacWheelState()
   private var quietReveal = false
   private var wheelLive = false
@@ -313,6 +311,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func viewDidHide() {
     super.viewDidHide()
+    pull?.cancel()
     rowImages = nil
   }
   override var wantsUpdateLayer: Bool { true }
@@ -374,6 +373,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   override func scrollWheel(with event: NSEvent) {
     let phase = event.phase
     let momentum = event.momentumPhase
+    if !momentum.isEmpty || phase == .began { pull?.cancel() }
     if phase.isEmpty && momentum.isEmpty {
       // A mouse wheel has no gesture lifetime and can interleave with a trackpad.
       if let target = wheelParent(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY) {
@@ -400,7 +400,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         if phase == .began { wheelState = MacWheelState(unsentBegan: event) }
         return
       }
-      let target = wheelParent(dx: dx, dy: dy)
+      let captures = dy > abs(dx) && pull?.begin() == true
+      let target = captures ? nil : wheelParent(dx: dx, dy: dy)
       wheelState = MacWheelState(
         dragging: true, parent: target, parentIncarnation: target?.incarnation)
       if let began { target?.scrollWheel(with: began) ?? super.scrollWheel(with: began) }
@@ -421,10 +422,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       return
     }
     super.scrollWheel(with: event)
+    pull?.update(event)
   }
 
   func canConsumeWheel(dx: CGFloat, dy: CGFloat) -> Bool {
-    let (m, vertical) = (contentView.scrollMetrics, abs(dy) >= abs(dx))
+    let (m, vertical) = (contentView.scrollMetrics(), abs(dy) >= abs(dx))
     let (delta, origin, limit) =
       vertical ? (dy, m.position.y, m.range.height) : (dx, m.position.x, m.range.width)
     let tolerance = contentView.scrollPixel / 2
@@ -570,6 +572,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     // Attachment can reset automatic insets. Restore only an existing primary reader.
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
+    if window == nil { pull?.cancel() }
     if window == nil && isLiveScrolling { isLiveScrolling = false }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)
@@ -585,14 +588,15 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   override func layout() {
     geometryDepth += 1
     defer { geometryDepth -= 1 }
-    if primary, geometryDepth == 1, beforeResize == nil, automaticallyAdjustsContentInsets {
-      inspectorReader.beforeInsetChange(self)
+    let automatic = primary && automaticallyAdjustsContentInsets
+    let fixed = automatic && !policyPending && scrollPolicy?.automaticIndicators == false
+    let safe = fixed ? safeAreaInsets : nil
+    if automatic, geometryDepth == 1, beforeResize == nil {
+      inspectorReader.beforeInsetChange(self, to: safe)
     }
     // Compensate for automatic insets before AppKit tiles a fixed track.
-    if !policyPending, primary, automaticallyAdjustsContentInsets, let authored = scrollPolicy,
-      !authored.automaticIndicators
-    {
-      let tracks = authored.offsets(safe: safeAreaInsets, inset: safeAreaInsets)
+    if let safe, let authored = scrollPolicy {
+      let tracks = authored.offsets(safe: safe, inset: safe)
       if !NSEdgeInsetsEqual(scrollerInsets, tracks) { scrollerInsets = tracks }
     }
     super.layout()
@@ -942,7 +946,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   func mainAxis() -> (offset: Double, maximum: Double, across: Bool, position: CGPoint, valid: Bool)
   {
-    let m = contentView.scrollMetrics
+    let m = contentView.scrollMetrics()
     let (position, range) = (m.position, m.range)
     // Safe edges can make an otherwise fitting strip scroll. Keyed lists stay vertical.
     var across = reportAxis == 1
@@ -1235,6 +1239,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    pull?.remove()
+    pull = nil
     deferredDisplays = nil
     placement = nil
     movementNoticed = false

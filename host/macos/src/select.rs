@@ -42,8 +42,6 @@ macro_rules! selection_flags {
         pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             SelectedPlan {
                 $($flag: $enabled,)*
-                account: None,
-                no_std: false,
                 archive_plan: CoreArchivePlan {
                     $($core: $linked,)*
                     target: macos_target_triple().to_owned(),
@@ -54,21 +52,15 @@ macro_rules! selection_flags {
                     mac_store_package: None,
                     mac_store_sources: Vec::new(),
                 },
-                worker_font_weights: Vec::new(),
                 image_events: exact_apple_tool::build::ImageEvents {
                     load: true,
                     error: true,
                 },
-                route_heights: Vec::new(),
-                reader_loads: Vec::new(),
-                reader_messages: Vec::new(),
-                reader_closes: Vec::new(),
-                launch: Vec::new(),
-                world_selector: String::new(),
                 captured: Some(CapturedInputs {
                     clock: true,
                     shown: true,
                 }),
+                ..Default::default()
             }
         }
 
@@ -159,6 +151,7 @@ selection_flags! {
         snap: true => "macosHasSnap",
         scroll_indicators: true => "macosHasScrollIndicators",
         scroll_policy: true,
+        refresh: true,
         scroll_positions: true,
         scroll_geometry: true,
         scroll: true => "macosHasScroll",
@@ -265,12 +258,24 @@ selection_flags! {
 }
 
 impl SelectedPlan {
+    pub(crate) fn mac_prefix(&self) -> &'static str {
+        if self.worker_engine {
+            "exact_worker_"
+        } else {
+            "exact_mac_"
+        }
+    }
+
     pub(crate) fn session_prefix(&self) -> &'static str {
         if self.worker_engine {
             "exact_worker_"
         } else {
             self.captured.map_or("exact_session_", |c| c.prefix())
         }
+    }
+
+    pub(crate) fn has_window_registry(&self) -> bool {
+        self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
     }
 
     pub(crate) fn has_menu_host(&self) -> bool {
@@ -432,7 +437,9 @@ pub(crate) fn select_with_modules(
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
     let selection_input = s.field_selection || s.document_selection;
     let geometry_observers = handles(&[Resize, Intersect]);
-    let native_input = s.hover || s.pointer || s.mouse_press || s.field_keys || geometry_observers;
+    s.refresh = exact_core_link::plan_uses_refresh(plan);
+    let native_input =
+        s.refresh || s.hover || s.pointer || s.mouse_press || s.field_keys || geometry_observers;
     s.scroll_policy = has_props(&exact_schema::safe_area::SCROLL_PROPERTIES);
     s.scroll_geometry = selection::geometry_scroll(plan);
     let shown = selection_input

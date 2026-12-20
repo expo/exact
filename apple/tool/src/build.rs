@@ -25,6 +25,12 @@ pub struct Product {
     pub ledger: BTreeMap<String, u64>,
 }
 
+fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn development_sites(
     map: &contract::SourceMap,
     bytes: &[u8],
@@ -126,7 +132,7 @@ mod swift_hooks;
 mod swift_link;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
 pub use publication::{build_app_with_launch_audit, outcome};
-use publication::{directory_bytes, launch_link, worlds};
+use publication::{launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
 pub use scene_headers::scene_headers;
@@ -267,7 +273,7 @@ fn build_at(
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
         let bytes = compiled.0.encode();
-        if origin.is_none() {
+        if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
                 app_dir,
                 &compiled.0,
@@ -350,7 +356,8 @@ fn build_at(
         .transpose()?;
         Some((compiled, bytes, vector_data))
     };
-    let ibex_carrier = app_bytecode.is_some();
+    // Account apps dispatch through the door. Their view is never a Session pointer.
+    let ibex_carrier = origin.is_none() && app_bytecode.is_some();
     let (dedicated, session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -463,8 +470,9 @@ fn build_at(
     };
     let canvas_product = selected_canvas.or(standalone_canvas.as_ref());
     let canvas = canvas_product.is_some();
-    let canvas_images = canvas_product.is_some_and(|product| product.images);
-    let canvas_field_events = canvas_product.is_some_and(|product| product.field_events);
+    let canvas_config = canvas_product.map(|product| product.configuration);
+    let canvas_images = canvas_config.is_some_and(|config| config.images);
+    let canvas_field_events = canvas_config.is_some_and(|config| config.field_events);
     if let Some(canvas) = canvas_product {
         fs::write(
             bundle.join("canvas-drawers.json"),
@@ -534,6 +542,7 @@ fn build_at(
         sources.extend(swift_if(document_head, "Head"));
         hrefs |= crate::selection::hrefs(&plan);
         let mut owner = swift_hooks::owner_policy(&plan);
+        owner.document_regions |= reloadable;
         owner.scroll_geometry |= reloadable && !canvas;
         owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
@@ -565,7 +574,8 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/navigation/Checks.swift"));
             sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
         }
-        let companion = !canvas && !own.is_core() && (images || vectors);
+        let account_images = origin.as_ref().is_some_and(|o| o.account_images);
+        let companion = !canvas && !own.is_core() && !account_images && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, resident.is_some(), companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -586,12 +596,12 @@ fn build_at(
         flags.field_policy = reloadable || crate::selection::field_policy(&plan);
         let resident_submit = resident.is_some() && !canvas;
         let field_submit = resident_submit
-            || canvas_product.map_or_else(
+            || canvas_config.map_or_else(
                 || crate::selection::field_submit(&plan),
                 |canvas| canvas.field_submit,
             );
         let (field_keys, hover);
-        if let Some(canvas) = canvas_product {
+        if let Some(canvas) = canvas_config {
             flags.accessibility_hidden = canvas.accessibility_hidden;
             flags.status_announcements = canvas.status_announcements;
             flags.authored_inert = canvas.authored_inert;
@@ -681,7 +691,8 @@ fn build_at(
         typography |= paragraphs
             || crate::selection::typography(&plan)
             || native_hints
-            || (own.is_core() && images);
+            || (own.is_core() && images)
+            || account_images;
         let every_row = resident.is_some() || (canvas && alerts && flags.authored_inert);
         let ((mut header, mut registry), router) = if let Some(origin) = &origin {
             crate::selection::swift_origin_registry(&origin.envelope)?
@@ -939,6 +950,11 @@ fn build_at(
         if images && development && app == "apple-images" {
             sources.push(root().join("apple/tool/tests/images/ProductChecks.swift"));
         }
+        if account_images {
+            header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            registry += core_product::CORE_IMAGE_SHIMS;
+            registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
+        }
         if companion {
             let (image_header, image_swift) = images::image_api(flags.scene_admission)?;
             header += &image_header;
@@ -962,7 +978,7 @@ fn build_at(
         } else {
             "measureText"
         };
-        match canvas_product {
+        match canvas_config {
             Some(canvas) => canvas.emit_clock(&mut header, &mut registry),
             None if origin.is_some() => {
                 origin_product::startup(
@@ -998,7 +1014,7 @@ fn build_at(
             sources.push(root().join("apple/swift/RowRecycle.swift"));
         }
         sources.extend(swift_if(clock, "Wake"));
-        if button || field || hooks.select_control || colour_scopes || hrefs {
+        if button || field || hooks.select_control || colour_scopes || hrefs || hooks.window_tint {
             sources.push(root().join("apple/swift/Control.swift"));
         }
         sources.extend(swift_if(button || hooks.material, "ButtonCaption"));
@@ -1031,7 +1047,7 @@ fn build_at(
                         && matches!(action, BuildAction::LinkImageFieldProbe),
                     commands: commands.field_drain,
                     autofocus: reloadable || crate::selection::autofocus(&plan),
-                    secure: canvas_product.map_or_else(
+                    secure: canvas_config.map_or_else(
                         || resident.is_some() || crate::selection::secure_field_text(&plan),
                         |product| product.secure_field,
                     ),
@@ -1151,7 +1167,7 @@ fn build_at(
             captured_shown: ordinary_resident
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.shown)),
             captured_clock: ordinary_resident
-                || canvas_product.is_some_and(|c| c.clock)
+                || canvas_config.is_some_and(|c| c.clock)
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             world_selector: world_surface_selector(&plan, default_world),
@@ -1201,6 +1217,15 @@ fn build_at(
             images,
         );
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
+        if own.packages.push_notifications() {
+            let environment = if simulator || development {
+                "sandbox"
+            } else {
+                "production"
+            };
+            registry += &format!("let exactPushEnvironment = {environment:?}\n");
+            sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
+        }
         hooks.emit(&mut registry);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
@@ -1266,13 +1291,7 @@ fn build_at(
                 || crate::selection::drag_assets(&plan),
         )?;
         haptics.stage(&bundle)?;
-        let stacks_file = bundle.join("font-stacks.json");
-        if stacks_file.exists() {
-            let _ = fs::remove_file(&stacks_file);
-        }
-        if let Some(stacks_json) = exact_apple_stamp::plist::serialize_custom_font_stacks(&plan) {
-            fs::write(&stacks_file, stacks_json).map_err(|e| e.to_string())?;
-        }
+        publication::stage_font_stacks(&bundle, &plan)?;
         delivery::stage_bundle_assets(
             &bundle,
             delivery_json.as_deref(),

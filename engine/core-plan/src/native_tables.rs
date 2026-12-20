@@ -203,6 +203,14 @@ pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
 }
 
+pub fn uikit_panel_role(role: &str) -> bool {
+    matches!(role, "dialog" | "group" | "generic")
+}
+
+pub fn uikit_panel_mode(mode: &str) -> bool {
+    matches!(mode, "auto" | "manual")
+}
+
 #[inline]
 pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
     has_popover && !is_alertdialog
@@ -326,6 +334,8 @@ macro_rules! native_readers {
         pub struct NativeTables {
             #[cfg(feature = "desktop-audio")]
             pub(crate) desktop_audio: bool,
+            #[cfg(feature = "desktop-audio")]
+            pub(crate) desktop_video: bool,
             #[cfg(feature = "text-export")]
             pub(crate) text_export: bool,
             #[cfg(feature = "gtk-live")]
@@ -353,6 +363,8 @@ macro_rules! native_readers {
                 Self {
                     #[cfg(feature = "desktop-audio")]
                     desktop_audio: false,
+                    #[cfg(feature = "desktop-audio")]
+                    desktop_video: false,
                     #[cfg(feature = "text-export")]
                     text_export: false,
                     #[cfg(feature = "gtk-live")]
@@ -444,6 +456,13 @@ impl NativeTables {
     pub const DESKTOP_AUDIO: Self = Self {
         desktop_audio: true,
         ..Self::select::<0>()
+    };
+
+    /// A desktop media presenter that also paints decoded video frames.
+    #[cfg(feature = "desktop-audio")]
+    pub const DESKTOP_VIDEO: Self = Self {
+        desktop_video: true,
+        ..Self::DESKTOP_AUDIO
     };
 
     /// A picker for one text snapshot. This never admits a file source.
@@ -1168,9 +1187,9 @@ pub fn uses_audio(plan: &Plan) -> bool {
 }
 
 #[cfg(feature = "desktop-audio")]
-pub(crate) fn desktop_audio(plan: &Plan, n: &exact_plan::NodesRow) -> bool {
+pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, video: bool) -> bool {
     use crate::vocab::PropId::*;
-    is_audio(plan, n)
+    (video || is_audio(plan, n))
         && node_bindings(plan, &n).all(|b| {
             b.kind != BindingKind::Prop
                 || matches!(
