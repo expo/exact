@@ -945,7 +945,8 @@ fn lower_checked(
                         printer::check_list(plan, &mut list);
                         materialize(format!("$v{}", i.pc), &mut list, &mut statements);
                     }
-                    if scope.credential_alternatives.is_some()
+                    if scope.string_choices
+                        || scope.credential_alternatives.is_some()
                         || scope.finite_items && i.op == Opcode::List
                     {
                         list.value = values
@@ -1150,7 +1151,8 @@ fn lower_checked(
                         projection: Some((record.js.clone(), id)),
                         ..entry(format!("{}[{id}]", record.js), false)
                     };
-                    Some(if scope.credential_alternatives.is_some() {
+                    let project = record.value.is_some() || scope.credential_alternatives.is_some();
+                    Some(if project {
                         alternatives::attach(printed, alternatives::field(&record, id as usize))
                     } else {
                         printed

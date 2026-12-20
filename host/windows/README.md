@@ -90,7 +90,10 @@ on the command line. Player reads up to 32 files totaling at most
 64 MiB at launch. Later edits take effect the next time you open them.
 
 Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
-queue. Select a row to play it. Playback continues while minimized
+queue. Once the duration appears, press Left or Right to move ten
+seconds back or forward. The buttons work while paused too. Player
+aims for the start or the last full second near the ends. The decoder
+can land nearby. Select a row to play it. Playback continues while minimized
 and stops at the end of the queue. If Windows cannot decode a track,
 choose another row or press Play to retry.
 
@@ -116,13 +119,28 @@ the first positive duration. The clock catches up on restore. Use
 audio track.id paused=paused timeupdate=progress durationchange=onDuration ended=finish error=reject
 ```
 
+With `Sources::MEDIA_TIME` and `Sources::MEDIA_SEEK`, name an audio or
+video element with an `id` and call `fastSeek` from an action. Pass
+the absolute position in seconds. Leave the control unavailable until
+a positive duration arrives. A seek never starts playback. The position
+reported by `timeupdate` can move backward after a seek.
+
+```text
+  action back:
+    if duration > 0:
+      fastSeek("song", max(0, elapsed - 10))
+```
+
+Use seekable local media. The error handler also covers a decoder that
+refuses to seek, fails to acknowledge within five seconds or falls
+more than sixteen seeks behind.
+
 Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
 the window. Where Windows offers media controls, try Pause and Play in
 Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
 Opt in only if other apps on the account may observe playback status.
 The panel uses the title “Player” for every track. Next and Previous
 remain window commands. Playback still works without the panel.
-Seeking remains unsupported.
 
 For local video, set `Sources::VIDEO` and supply an MP4 snapshot with
 MIME type `video/mp4`. Mount only one media element at a time. Use the
@@ -174,11 +192,15 @@ for replacement. Editing cancels an open review.
 
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
-Choose **Remove previous exchange** to send only the draft. Sending
-replaces the exchange. The next review starts with the draft alone.
-Changing models or getting an incomplete reply removes the follow-up
-option. It also requires the three messages together to fit within
-10,000 UTF-16 units. Closing the window discards the exchange.
+Choose **Remove previous exchange** to send only the draft. Only
+the latest exchange is eligible. It needs a complete reply and all
+three messages together must fit within 10,000 UTF-16 units.
+
+Use **Older**, **Newer** and **Latest** to read earlier replies
+without losing your draft. The window keeps up to eight earlier
+complete exchanges of at most 10,000 UTF-16 units each. Starting
+a review leaves history and shows just the draft. Choosing **Models**
+or closing the window clears the history.
 
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received
