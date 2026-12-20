@@ -172,13 +172,37 @@ pub(super) fn check_source(
         contract::check_path(&path)
     };
 
-    // Admission needs the same entry the editor checked, even before the first save.
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");
-    let admission_plan = match request.host.or(preview.then_some("preview")) {
-        Some(host @ ("ios" | "macos" | "android" | "linux" | "preview")) if report.ok => {
-            let mut session = contract::CompileSession::new();
-            session.set_contract_overlay(&path, report.files[&report.file].as_str());
+    // Target compilation checks the grant again after deciding whether this
+    // product can fill a secret header at all. Keep the grant error until then.
+    let check_host = report.ok
+        || (request.host.is_some()
+            && report
+                .diagnostics
+                .iter()
+                .all(|d| d.error.is_warning() || d.error.id == "app-auth-source-secret"));
+    let host = request
+        .host
+        .or(preview.then_some("preview"))
+        .filter(|_| check_host);
+    if host.is_some() {
+        // Admission needs the same entry the editor checked, even before the first save.
+        session.set_contract_overlay(&path, report.files[&report.file].as_str());
+    }
+    let admission_plan = match host {
+        Some("web") => {
+            target_findings = exact_static_web::check_session(&path, &mut session);
+            if !report.ok
+                && target_findings
+                    .iter()
+                    .any(|d| d.severity == exact_diag::Severity::Error)
+            {
+                report.diagnostics.retain(|d| d.error.is_warning());
+            }
+            None
+        }
+        Some(host @ ("ios" | "macos" | "android" | "linux" | "preview")) => {
             let platform = (host != "preview").then_some(host);
             let compiled = session.check_target(&path, platform, &mut report.files);
             match compiled {
@@ -237,6 +261,7 @@ pub(super) fn check_source(
                     }
                 },
                 Err(errors) => {
+                    report.diagnostics.retain(|d| d.error.is_warning());
                     report.ok = false;
                     report.diagnostics.extend(errors.into_iter().map(|error| {
                         contract::CheckDiagnostic {
@@ -306,10 +331,6 @@ pub(super) fn check_source(
         findings.push(diag);
     }
 
-    if overall_ok && request.host.as_deref() == Some("web") {
-        session.set_contract_overlay(&path, report.files[&report.file].as_str());
-        target_findings = exact_static_web::check_session(&path, &mut session);
-    }
     for mut diagnostic in target_findings {
         if diagnostic.severity == exact_diag::Severity::Error {
             error_count += 1;

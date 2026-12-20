@@ -697,6 +697,73 @@ component App:
 }
 
 #[test]
+fn shared_secret_headers_report_each_declaration_once_up_to_the_limit() {
+    let source = r#"api service:
+  url "https://example.test"
+  header "X-Session" "{secret:app.session}"
+  source first() -> string:
+    get "/one"
+  source second() -> string:
+    get "/two"
+component App:
+  resource a = service.first() as shape string
+  resource b = service.second() as shape string
+  view:
+    column:
+      text a
+      text b
+"#;
+    let app = App::new("shared-headers", source, Some(MANIFEST));
+    let check = |count| {
+        let path = app.source();
+        let mut session = contract::CompileSession::new();
+        let target = session.check_target(&path, Some("macos"), &mut Default::default());
+        let neutral = contract::check_path(&path);
+        for errors in [
+            target.err().unwrap(),
+            neutral.diagnostics.into_iter().map(|d| d.error).collect(),
+        ] {
+            assert_eq!(errors.len(), count);
+            for (index, error) in errors.iter().enumerate() {
+                assert_eq!(error.span.line as usize, 3 + index);
+                assert!(error.message.contains("app.session"), "{error:?}");
+            }
+        }
+    };
+    check(1);
+    let headers = (0..contract::MAX_DIAGNOSTICS)
+        .map(|i| format!("  header \"X-{i}\" \"{{secret:app.session}} {{secret:other.name}}\"\n"))
+        .collect::<String>();
+    std::fs::write(
+        app.source(),
+        source.replace("  source first", &format!("{headers}  source first")),
+    )
+    .unwrap();
+    check(contract::MAX_DIAGNOSTICS);
+}
+
+#[test]
+fn declared_graphql_recipe_builds_without_an_account() {
+    let recipe = include_str!("../reference/docs/recipes/declared-source.md");
+    let source = recipe
+        .split("```contract\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .find(|source| source.contains("graphql \""))
+        .unwrap();
+    let app = App::new(
+        "graphql",
+        source,
+        Some(include_str!("../../apps/hello/app.json")),
+    );
+    contract::compile_path_for_build(&app.source(), Default::default(), Some("macos"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap();
+}
+
+#[test]
 fn sign_in_guide_grants_an_extra_header_secret() {
     let guide = include_str!("../../docs/site/pages/sign-in.md");
     let example = |info: &str| {
