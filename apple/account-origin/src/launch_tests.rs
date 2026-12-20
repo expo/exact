@@ -18,7 +18,6 @@ fn a_record_reads_back_its_configuration_and_grants() {
     let (read, grants) = read_record(&record).unwrap();
     assert_eq!(format!("{read:?}"), format!("{:?}", config()));
     assert_eq!(grants, ["notes.key", "auth.access_token"]);
-
 }
 
 #[test]

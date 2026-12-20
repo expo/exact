@@ -199,6 +199,22 @@ With `userInfoEndpoint`, a standard bearer response is enough. After both sign-i
 
 The host pairs that subject with `auth.issuer`. Any [authorization response issuer](https://www.rfc-editor.org/rfc/rfc9207) in the callback, token response issuer or UserInfo `iss` must match. The host ignores `id_token`. If you see `invalid_userinfo`, check that the endpoint accepts the access token issued for this resource and returns the same subject on refresh. Without UserInfo, include both identity fields in the token response.
 
+### Test UserInfo in the iOS simulator
+
+From a source checkout, run the local provider with your callback scheme.
+
+```sh
+cargo run --locked -p exact-auth-test-idp --bin exact-auth-idp -- \
+  --port 8787 --callback-scheme com.example.books
+```
+
+For the simulator build, use `http://127.0.0.1:8787` as the issuer, with
+`/oauth/authorize`, `/oauth/token` and `/userinfo` on that issuer.
+Register `com.example.books:/oauth` as the callback in `app.json`.
+Choose the same test account on both sheets, then repeat with different
+accounts. Only the matching pair should sign in. The provider checks
+PKCE and the bearer for UserInfo. It does not serve your resource APIs.
+
 ## Keep records per account
 
 On iOS and macOS, sign-in works only in an app whose collection keeps separate records for each account, with `partition account keep-sealed`. [Keep data on the device](data.md#keep-records-in-a-collection) covers collections. This app signs in, shows the account's name from the API above, and keeps each account's books apart:
