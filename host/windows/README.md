@@ -239,7 +239,9 @@ still marks changes against it and discards them on close.
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
-F5 switches between values and formulas. Press Ctrl+C or choose
+F5 switches between values and formulas. Numbers line up on the
+right. Labels, errors and formula expressions start on the left.
+Press Ctrl+C or choose
 **Copy cell** or **Copy range** to copy the displayed text. Sheet
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.

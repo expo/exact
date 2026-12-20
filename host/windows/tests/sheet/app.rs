@@ -78,6 +78,28 @@ fn seeded_sheet_calculates_a_table_and_navigates_without_editing() {
 }
 
 #[test]
+fn seeded_numeric_columns_align_results_but_keep_formula_sources_readable() {
+    let mut app = open("Item\tUnits\tPrice\tRevenue\nTea\t-12\t.75\t=B2*C2\n7kg\t0\t=1/0\t");
+    let right = |app: &Display<Table>, address: &str| {
+        let node = app.host.find(&format!("value-{address}")).unwrap();
+        app.host
+            .snapshot()
+            .row::<exact_scene::TextStyle>(node)
+            .is_some_and(|row| row.0.alignment == 3)
+    };
+    for address in ["B2", "C2", "D2", "B3"] {
+        assert!(right(&app, address), "number in {address}");
+    }
+    for address in ["B1", "A2", "A3", "C3"] {
+        assert!(!right(&app, address), "label or error in {address}");
+    }
+    click(&mut app, "toggle");
+    assert!(!right(&app, "D2"));
+    assert!(right(&app, "B2"));
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("=B2*C2"));
+}
+
+#[test]
 fn seeded_range_functions_skip_headings_and_blanks_but_keep_zero_and_errors() {
     let display = open(concat!(
         "Price\tUnits\t=sum(A1:B3)\t=average(A1:B3)\t=MIN(A1:B3)\t=MAX(A1:B3)\n",

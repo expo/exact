@@ -282,7 +282,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     skip labels and blanks and propagate formula errors. With no
     numbers return zero except for `AVERAGE`, which reports division
     by zero. In direct arithmetic an empty cell contributes zero and
-    a text cell gives a value error.
+    a text cell gives a value error. Align finite decimal entries
+    and numeric results to the right. Keep labels, errors and
+    formula sources on the left. Switching views changes neither
+    the source nor the exported text.
   - Keep a replacement draft in a native textarea. Start at one
     selected cell. Separate columns with tabs and rows with LF.
     Ignore one final LF. Show the destination of a rectangular paste
