@@ -424,7 +424,7 @@ class SceneTextAreaView: NSTextView {
   weak var host: SessionView?
   let editorUndo = UndoManager()
   var formatting: (any SceneAreaFormatting)?
-  // NSTextView reads the first run's style, which can hide an editor marker.
+  // NSTextView can report the font and color of a hidden Markdown delimiter.
   var authoredStyle: (font: NSFont, color: NSColor)?
   var writingValue = false
   var pendingValue: String?
@@ -435,6 +435,7 @@ class SceneTextAreaView: NSTextView {
   private var contentEdges: NSEdgeInsets?
 
   func applyPlainStyle(_ face: NSFont, _ ink: NSColor) {
+    if let authoredStyle, authoredStyle == (face, ink) { return }
     if authoredStyle?.font != face { font = face }
     if authoredStyle?.color != ink { textColor = ink }
     authoredStyle = (face, ink)
@@ -510,7 +511,7 @@ class SceneTextAreaView: NSTextView {
       colour
       ?? ((superview != nil ? macViewIsDark(self) : (host?.isDarkAppearance ?? macViewIsDark(self)))
         ? macAreaDark : macAreaLight)
-    let targetFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let targetFont = authoredStyle?.font ?? font ?? .systemFont(ofSize: NSFont.systemFontSize)
     let key = MacPlaceholderCache(
       text: text, color: resolved, font: targetFont, alignment: alignment,
       lineBreakMode: .byWordWrapping)
