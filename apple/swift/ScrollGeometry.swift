@@ -17,25 +17,23 @@ class GeometryScroll: GeometryScrollBase {
         x: Float(r.origin.x), y: Float(r.origin.y),
         width: Float(r.width), height: Float(r.height))
     }
-    var frame = CGRect.zero
-    var content = CGRect.zero
     if geometryFields & 2 != 0 {
-      frame = frameLayoutGuide.layoutFrame
+      var frame = frameLayoutGuide.layoutFrame
       if frame.size == .zero && bounds.size != .zero {
         frame = CGRect(origin: .zero, size: bounds.size)
       }
       if geometryFields & 8 == 0 { frame.origin.x = 0 }
       if geometryFields & 16 == 0 { frame.origin.y = 0 }
+      sample.frame = rect(frame)
     }
     if geometryFields & 4 != 0 {
-      content = contentLayoutGuide.layoutFrame
+      var content = contentLayoutGuide.layoutFrame
       // With manual content sizing UIKit can leave the guide unallocated.
       if content.size == .zero && contentSize != .zero {
         content = CGRect(origin: .zero, size: contentSize)
       }
+      sample.content = rect(content)
     }
-    sample.frame = rect(frame)
-    sample.content = rect(content)
   }
 
   private func sameGuides(_ a: ExactScrollMeasurement, _ b: ExactScrollMeasurement) -> Bool {
