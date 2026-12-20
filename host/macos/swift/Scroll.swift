@@ -909,9 +909,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     }
     if align && macosHasSnap && snapAxis != 0, let host {
       let cur = contentView.scrollPosition
-      let snap = snapMacScrollTarget(host, nodeId, self, cur)
-      if snap != cur, max(abs(snap.x - cur.x), abs(snap.y - cur.y)) > contentView.scrollPixel / 2 {
-        contentView.scrollToPosition(snap)
+      let snapped = snapMacScrollTarget(host, nodeId, self, cur)
+      if snapped != cur,
+        max(abs(snapped.x - cur.x), abs(snapped.y - cur.y)) > contentView.scrollPixel / 2
+      {
+        contentView.scrollToPosition(snapped)
         reflectScrolledClipView(contentView)
         host.enqueueMacScroll(self, allowQuiet: false, interactive: true)
       }
