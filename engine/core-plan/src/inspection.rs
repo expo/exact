@@ -143,6 +143,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                     _ if copy && (!writer || controls()) => {}
                     _ if copy => record("command.copyText", count),
                     _ if controls() && name != support::ROOT_FONT_COMMAND => {}
+                    #[cfg(feature = "text-export")]
+                    ("saveFile", 4) if p.module_named(name).is_none() => {
+                        record("command.saveFile.text", count)
+                    }
                     ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)
