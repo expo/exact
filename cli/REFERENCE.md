@@ -1668,10 +1668,9 @@ exact open: Open a URL in the app's session, starting the session if none runs.
 
 Usage: exact open [host] <url> [--handle]
 
-The app is the directory's app.contract. Its session holds one engine and the
-work it released, under .exact/, until it is closed; every later verb reaches
-it there. The first open boots at the URL; a later one navigates, as a link
-does.
+Opens this directory's app.contract at the URL. Later opens navigate.
+Web starts from the development publication. The session starts its
+hostless engine when an operation first needs it.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <url>, required. A URL the app's routes declare, such as /notes/2.
@@ -2653,7 +2652,7 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "closed": {
-      "description": "The hosts it closed, each having released what it held; `engine` when the session ended.",
+      "description": "The hosts that released their resources. Includes `engine` only when the session closes a running engine.",
       "items": {
         "type": "string"
       },
@@ -4790,7 +4789,7 @@ Its result, when it passes:
 ```text
 exact build: Build Web, Mac or Linux, stamp iOS, or export mobile packages.
 
-Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Use --release with play or app-store, --store-input, --expect and a fresh
 --out. --plan checks inputs offline without signing. A blocked plan exits zero.
@@ -4803,22 +4802,24 @@ Target: none.
 Arguments:
   --store-input <string>  optional. Prepared Play module or App Store archive directory.
   --expect <string>  optional. Independently approved input.json SHA-256.
-  --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
-  --sdk <string>  optional. iOS SDK family: device (default) or simulator.
-  --out <string>  optional. Output directory for built or stamped artifacts.
-  --host-pack <string>  optional. Trusted unpacked iOS host pack or matching macOS MacHostPack directory.
-  --bundle-id <string>  optional. Override CFBundleIdentifier without mutating app.json.
-  --version <string>  optional. Set the Debian version or override CFBundleShortVersionString.
-  --build-number <string>  optional. Set a Linux build number or override CFBundleVersion.
-  --notary-profile <string>  optional. Submit a direct macOS release to Apple with this Keychain profile, then staple and verify tickets.
-  --sign-identity <string>  optional. Codesign identity for macOS --release hardened-runtime signing.
+  --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
+  --sdk <string>  optional. iOS device (default) or simulator.
+  --out <string>  optional. Output directory.
+  --host-pack <string>  optional. Trusted iOS pack or macOS MacHostPack directory.
+  --bundle-id <string>  optional. Override CFBundleIdentifier.
+  --version <string>  optional. Debian version or CFBundleShortVersionString.
+  --build-number <string>  optional. Linux build number or CFBundleVersion.
+  --notary-profile <string>  optional. Notarize a direct macOS release with this Keychain profile and verify the stapled ticket.
+  --sign-identity <string>  optional. macOS release identity or iOS development certificate fingerprint.
+  --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.
+  --device <string>  optional. Check the iPhone UDID against the profile.
 Flags:
   --release                   Request release packaging.
-  --plan                      Show the host and blockers without a build or download.
-  --unsigned                  Emit unsigned .app (required on iOS device).
-  --allow-unpinned-host-pack  Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
+  --plan                      List host and blockers offline.
+  --unsigned                  Emit an unsigned .app.
+  --allow-unpinned-host-pack  Allow another iOS host commit. ABI and digest checks still apply.
   --export-host-pack          Save this macOS Core archive and manifest in MacHostPack.
-  --dmg                       Package a macOS --release .app bundle into a UDZO .dmg image.
+  --dmg                       Package a macOS release as a UDZO image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.

@@ -21,6 +21,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. The loose-plan preview checks at load and has no update channel.
+- **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
+  for authored faces on a DirectWrite display. Keep the inversion
+  of built-in button faces. Inset both strokes so a clipped row
+  keeps its outline. Draw a two-DIP outer stroke and a one-DIP
+  inner stroke. Use black over white in a light scope and reverse
+  them in a dark scope. Preserve the fill and label inside the
+  borders. [Check](../host/windows/tests/labels.rs) the rounded
+  corners, label pixels and focus change at 96, 120, 144 and 192 DPI.
 - **Window title.** Admit one permanent `head` with only a title
   directly under the root view of a display. Use the shared desktop
   title after a successful turn, including a track change while
@@ -49,15 +57,25 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   window threads. Deliver replies with the original request and window.
   [Check missing exports, invalid bytecode, the source partition and
   typed delivery](../host/windows/tests/window.rs).
+  In Chat and Sheet wait for the input request to succeed before
+  calling the script. On failure offer a manual retry against the
+  open snapshot. Preserve the draft and applied edits. Withhold
+  copy and export after failed recalculation so a previous result
+  cannot stand in for the current edits.
+  [Interrupt one request](../host/windows/tests/document/retry.rs)
+  and check recovery in both packaged plans.
 - **Folder access.** [Files](../apps/files/app.contract) uses an
-  embedded plan. Give a worker the directory handle selected at
+  embedded plan. [Open the selected directory](../fs/src/documents.rs)
+  from a local drive, one component per held parent. Reject reparse
+  points throughout the path, including a junction above the selected
+  directory. Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
   Keep separate keys for regular files. Only **Preview** requests
   their contents. Read through the same document grant and directory
-  handle. Limit the filesystem result to 12 KiB of UTF-8 before
+  handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
   except tabs and line endings. Render plain text. Close the preview
   when the filter or selection changes. Retire previous keys on a
@@ -145,6 +163,19 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     or explicit offset. The preview moves immediately and ignores
     inline alignment. Check fixed-height rows. A variable-height list
     may need a second adjustment after measurement.
+- **One picture per preview.** A packaged window can provide a
+  [picture preview](../host/windows/src/picture.rs). Files chooses the
+  image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
+  on the directory worker. Use the [static decoder](../host/linux/api/src/images.rs)
+  with its dimension, pixel and format limits. Scale to a maximum
+  edge of 1,024 pixels. Give Contract the oriented dimensions and
+  a fresh opaque key. Serialize publications on that worker. Keep at
+  most one pending picture and one mounted picture, each at most
+  4 MiB of RGBA. A reply mounts the key through the ordinary resource
+  ticket. Only the matching source can take the pixels. Reuse them
+  across repaints and discard them on unmount. A missing key cannot
+  start I/O. [Check](../host/windows/tests/files/folder.rs) foreign
+  keys, replacement, resizing and dismissal. Reject loose image plans.
 - **Conversation history.** [Chat](../apps/chat/app.contract) and
   Sheet share a [verified document binding](../host/windows/script_file.rs).
   Load one explicitly selected local conversation of at most 1 MiB.
@@ -153,10 +184,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   selection, full-message search and reply filtering in Contract.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
-  message number and body for each match. Grant only clipboard
-  writing. Opening history cannot issue a network request.
+  message number and body for each match. Let the reader open
+  a match in the full thread by its original number. Keep the
+  result position, query and reply filter while the reader moves
+  through the thread. Return to the same match. A new query ends
+  that visit and selects the first result. Allow clipboard writing
+  and text export. Save only the selected body to a new Markdown
+  file. Use the original message number in the suggested name.
+  Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
-  and verify the first reply is fully visible and the next can be copied.
+  and verify that the first reply is fully visible. Copy a reply
+  and export a match that extends beyond its preview.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
@@ -201,6 +239,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check the full queue](../host/windows/tests/player/app.rs) through
     wraparound, repeated play and pause, and automatic advance. Keep
     the current row visible by its source ID.
+  - `Sources::SYSTEM_PLAYBACK` also requires audio and media keys.
+    After playback starts, attach [system controls](https://learn.microsoft.com/en-us/windows/win32/api/systemmediatransportcontrolsinterop/nf-systemmediatransportcontrolsinterop-isystemmediatransportcontrolsinterop-getforwindow)
+    to the window. Other apps on the account can observe playback
+    status. Publish only “Player” as the title. Keep the session across
+    pause and automatic advance, including a [pause before the next
+    decoder opens](../host/windows/tests/player/turn.rs).
+    The worker posts its latest result
+    without polling. The window thread updates the session outside
+    the mailbox lock and retires it on stop, failure or close.
+    [Route](../host/windows/src/win32/transport.rs) only explicit Play
+    and Pause through the window's bounded key queue. A repeated
+    request for the current state leaves it unchanged. The panel
+    cannot skip tracks or toggle playback. Its failure leaves local
+    playback and focused controls available.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
@@ -208,6 +260,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Contract sources. Limit the grid to 512 rows and six columns.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
+    rectangle. Check both corners against the grid before reading.
+    Count each visit against the calculation limit. Include zeroes,
+    skip labels and blanks and propagate formula errors. With no
+    numbers return zero except for `AVERAGE`, which reports division
+    by zero. In direct arithmetic an empty cell contributes zero and
+    a text cell gives a value error.
   - Keep a replacement draft in a native textarea. Start at one
     selected cell. Separate columns with tabs and rows with LF.
     Ignore one final LF. Show the destination of a rectangular paste
@@ -224,7 +283,28 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
     references, cycles, undo, redo, formula export, a four-cell paste
     with an empty cell and an edit to F512.
-    A window cannot write to the original file.
+    A window cannot overwrite the original file.
+  - **Save a copy** exports the applied cells as TSV even when the grid
+    displays calculated values. Pad each row to the table width. Preserve
+    an initial byte order mark in a cell and a final empty row through
+    the next import. Count those bytes against the 64 KiB limit.
+    [Reopen an edited table](../host/windows/tests/sheet/app.rs), compare
+    the exported bytes and check a dependent value. Keep the original
+    snapshot and the window's dirty state.
+- **Text export.** Link only the four-argument lowering of
+  `saveFile(id, text=body, suggestedName=name)` for a packaged display
+  that opts in with `fs.write doc:/`. Reject the source-path overload.
+  The display delivers at most one snapshot in the first committed turn
+  of a press. Require foreground focus at input and at the
+  [picker](../host/windows/src/win32/save.rs). Cancel a waiting request
+  when focus leaves. Open one owned
+  [save dialog](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-_fileopendialogoptions)
+  on the window thread without creating a test file or offering replacement.
+  Require a bare suggestion and a matching final extension of `.md`,
+  `.txt` or `.tsv`. Stage at most 64 KiB of UTF-8 without nulls
+  on the worker and publish only to an absent destination. No path or
+  acknowledgment enters the plan. [Check the grant, focus interval,
+  duplicate request and competing file](../host/windows/tests/window.rs).
 - **One application owner.** Use LLP 1172.017 E11 and LLP 1212.000 D1. The app owns shared facts and durable writes. Each session owns its router, viewport, focus, capture, scroll offsets, presentation and live edit. Navigation causes zero writes or wakes in another window. Both windows see an app-scoped write within one commit. Close A during a reply and verify that B continues without duplicate work. Keep the preview single-window until these checks pass.
 - **Input at acquisition.** Publish the displayed window, revision, target
   identities, clips and physical transform as one immutable result. Capture
@@ -5139,8 +5219,15 @@ incremental cost, stable identity for surviving nodes or Narrator support.
 
 The private [Notes document](../apps/notes/document/app.contract) uses
 one fixed textarea. A build with `documents` can load a companion plan
-named after the executable. Only the path chosen at launch can supply
-the document. The plan has no file operations. Admit a regular UTF-8
+named after the executable. [Accept](../host/windows/form/src/files.rs)
+up to eight distinct Markdown paths from the launch arguments or the
+Windows file picker. Check the count and extensions before opening
+any note. Use the first path in the launching process and start
+the same executable with one path per additional note. Each process
+owns its window, edit history and file lock. [Check](../host/windows/form/tests/desktop/files.rs)
+the single and multiple selection formats, duplicate arguments and
+refusal before a partial launch. Only the chosen path can supply
+each document. The plan has no file operations. Admit a regular UTF-8
 Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.

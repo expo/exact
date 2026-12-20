@@ -360,6 +360,25 @@ extension FoldHostProbeMain {
           "view margins and readable region collapsed")
       }
     }
+    if #available(iOS 26.0, *) {
+      let all = probe_view_regions().edges
+      let zero: (Float, Float, Float, Float) = (0, 0, 0, 0)
+      probe_view_fields(0b101)
+      check(sampleViewGeometry(host), "missing margin-only sample")
+      let margin = probe_view_regions().edges
+      check(
+        margin.1 == all.1 && margin.2 == zero && margin.3 == zero && margin.4 == zero
+          && probe_guide().left == 0,
+        "margin-only reader sampled unrelated regions")
+      probe_view_fields(0b01_0011)
+      check(sampleViewGeometry(host), "missing readable-only sample")
+      let readable = probe_view_regions().edges
+      check(
+        readable.1 == zero && readable.2 == zero && readable.3 == all.3 && readable.4 == zero
+          && probe_guide().left == 30,
+        "readable region and guide lost their independent requests")
+      probe_view_fields(3)
+    }
     card.frame.size.height = 6
     card.layoutIfNeeded()
     check(sampleViewGeometry(host) && probe_guide().bottom == 0, "empty readable guide lost")
@@ -617,6 +636,7 @@ extension FoldHostProbeMain {
     scroll.contentInset.top = 13
     scroll.contentSize = CGSize(width: 240, height: 504.5)
     settle()
+    probe_scroll_mount(2)
     probe_scroll_fields(6)
     sampleScrollGeometry(host)
     settle()
@@ -666,11 +686,24 @@ extension FoldHostProbeMain {
     scroll.adjustedContentInsetDidChange()
     settle()
     check(probe_scroll().adjusted.top == 13.5, "missed a fractional inset change")
+    scroll.adjustedContentInsetDidChange()
+    host.snapshot?.header.revision += 1
+    host.snapshot?.generation = 3
+    probe_scroll_mount(3)
+    sampleScrollGeometry(host)
+    let mounted = probe_scroll_calls()
+    scroll.contentInset.top = 17.5
+    scroll.adjustedContentInsetDidChange()
+    settle()
+    check(
+      probe_scroll_calls() == mounted + 1 && probe_scroll().adjusted.top == 17.5,
+      "pending adjustment masked the new mount")
     let active = probe_scroll_calls()
     scroll.adjustedContentInsetDidChange()
     host.snapshot?.header.revision += 1
     probe_scroll_fields(0)
     sampleScrollGeometry(host)
+    scroll.contentInset.top = 19
     settle()
     check(probe_scroll_calls() == active, "queued adjustment reached a retired reader")
     scroll.contentOffset.y = 110
@@ -679,7 +712,9 @@ extension FoldHostProbeMain {
     host.snapshot?.header.revision += 1
     probe_scroll_fields(31)
     sampleScrollGeometry(host)
-    check(probe_scroll().frame.y == 110, "returning reader missed current position")
+    check(
+      probe_scroll().frame.y == 110 && probe_scroll().adjusted.top == 19,
+      "returning reader missed current geometry")
     let restored = probe_scroll_calls()
     probe_scroll_fields(0)
     host.snapshot?.header.revision += 1

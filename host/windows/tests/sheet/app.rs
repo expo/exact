@@ -2,6 +2,9 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
+#[path = "../document/retry.rs"]
+mod retry;
+
 fn open(text: &str) -> Display<Table> {
     open_with_wake(text).0
 }
@@ -26,6 +29,22 @@ fn settle(display: &mut Display<Table>, rx: &mpsc::Receiver<()>) {
         display.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
     }
     assert!(display.host.find("failed").is_none(), "calculation failed");
+}
+
+#[test]
+fn seeded_retry_recalculates_the_edit_and_preserves_the_draft() {
+    let app = retry::run("2\t=A1*3", 2, |app| {
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let edit = draft.replace(0..0, "5").unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        app.host.press(app.host.find("apply").unwrap()).unwrap();
+        app.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
+    });
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("15"));
+    let (face, _) = app.input_face().unwrap();
+    assert_eq!(app.host.field_text(face.field.node), "5");
+    assert_eq!(app.host.title(), Some("Sheet — Unsaved changes"));
 }
 
 #[test]
@@ -56,6 +75,41 @@ fn seeded_sheet_calculates_a_table_and_navigates_without_editing() {
         display.host.text("value-D3").as_deref(),
         Some("=SUM(D1:D2)")
     );
+}
+
+#[test]
+fn seeded_range_functions_skip_headings_and_blanks_but_keep_zero_and_errors() {
+    let display = open(concat!(
+        "Price\tUnits\t=sum(A1:B3)\t=average(A1:B3)\t=MIN(A1:B3)\t=MAX(A1:B3)\n",
+        "-2\t0\t=COUNT(A1:B3)\t=AVERAGE(A1:B1)\t=COUNT(A1:B1)\t=MAX(A1:B1)\n",
+        "\t=3*4\t=SUM(A1:B3)/COUNT(A1:B3)\t=1/0\t=MIN(D3:D3)\t=MAX(F3:F3)\n",
+        "=A1\t=AVERAGE(A2:A3)\t=MIN(B3:B3)\t=MAX(A2:A3)\t=SUM(A1:A5)\t=MIN(B3:A2)"
+    ));
+    for (address, expected) in [
+        ("C1", "10"),
+        ("D1", "3.33333333333"),
+        ("E1", "-2"),
+        ("F1", "12"),
+        ("C2", "3"),
+        ("D2", "#DIV/0!"),
+        ("E2", "0"),
+        ("F2", "0"),
+        ("C3", "3.33333333333"),
+        ("E3", "#DIV/0!"),
+        ("F3", "#CYCLE!"),
+        ("A4", "#VALUE!"),
+        ("B4", "-2"),
+        ("C4", "12"),
+        ("D4", "-2"),
+        ("E4", "#REF!"),
+        ("F4", "#REF!"),
+    ] {
+        assert_eq!(
+            display.host.text(&format!("value-{address}")).as_deref(),
+            Some(expected),
+            "{address}"
+        );
+    }
 }
 
 #[test]
@@ -175,7 +229,15 @@ fn seeded_enter_after_moving_keeps_the_new_cell() {
             "{key}"
         );
     }
-    for stop in ["selection", "copy", "toggle", "draft", "apply", "selection"] {
+    for stop in [
+        "selection",
+        "export",
+        "copy",
+        "toggle",
+        "draft",
+        "apply",
+        "selection",
+    ] {
         assert_eq!(display.host.focus(), Some(display.host.find(stop).unwrap()));
         let input = if stop == "draft" {
             Input::FieldTab(false)
@@ -263,6 +325,53 @@ fn seeded_sheet_copies_rectangles_in_reading_order() {
 }
 
 #[test]
+fn seeded_copy_reopens_applied_sources_with_the_same_grid() {
+    fn export(app: &mut Display<Table>) -> String {
+        let (tx, rx) = mpsc::channel();
+        app.host.on_text_export(move |name, text| {
+            assert_eq!(name, "Table.tsv");
+            tx.send(text.to_owned()).unwrap();
+        });
+        click(app, "export");
+        rx.try_recv().unwrap()
+    }
+
+    let (mut app, rx) = open_with_wake("茶\t2\t=B1*3\t\n🦊\t\t\t");
+    click(&mut app, "B1");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let edit = draft.replace(0..0, "5").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    let saved = export(&mut app);
+    assert_eq!(saved, "茶\t5\t=B1*3\t\n🦊\t\t\t");
+    let (send, copy) = mpsc::channel();
+    app.host
+        .on_text_export(move |_, body| send.send(body.to_owned()).unwrap());
+    let chord = Held {
+        control: true,
+        shift: true,
+        ..Default::default()
+    };
+    for repeat in [false, true] {
+        app.dispatch(Input::Stroke("s", chord, repeat), |f, _| Ok(f))
+            .unwrap();
+    }
+    assert_eq!(copy.try_recv().unwrap(), saved);
+    assert!(copy.try_recv().is_err());
+    assert_eq!(app.host.title(), Some("Sheet — Unsaved changes"));
+    let mut reopened = open(&saved);
+    assert_eq!(reopened.host.text("value-C1").as_deref(), Some("15"));
+    click(&mut reopened, "D2");
+    assert_eq!(reopened.host.text("address").as_deref(), Some("D2"));
+    assert_eq!(export(&mut reopened), saved);
+    for input in ["\n", "\u{feff}\u{feff}a\n\n"] {
+        assert_eq!(export(&mut open(input)), input);
+    }
+}
+
+#[test]
 fn seeded_sheet_never_truncates_a_range_at_the_clipboard_boundary() {
     let input = format!(
         "{}{}\n=1/3",
@@ -283,6 +392,15 @@ fn seeded_sheet_never_truncates_a_range_at_the_clipboard_boundary() {
     assert!(app.host.find("copy-limit").is_none());
     click(&mut app, "copy");
     assert_eq!(out.try_recv().unwrap(), input);
+    let (save, saved) = mpsc::channel();
+    app.host
+        .on_text_export(move |_, text| save.send(text.to_owned()).unwrap());
+    click(&mut app, "export");
+    assert_eq!(saved.try_recv().unwrap(), input);
+    let mut wide = open(&input.replacen("x\n", "\t\n", 1));
+    wide.host
+        .on_text_export(|_, _| panic!("padded rows exceed 64 KiB"));
+    click(&mut wide, "export");
 }
 
 #[test]

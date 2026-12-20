@@ -153,6 +153,39 @@ component App:
 }
 
 #[test]
+fn seeded_muted_projection_leaves_mounted_references_untouched() {
+    let references = include_str!("mounted-references.js");
+    for (muted, data, unmute) in [
+        ("quiet", false, "node.muted=false;}else "),
+        ("quiet", true, "node.muted=false;continue;"),
+        ("true", false, ""),
+    ] {
+        let compiled = contract::compile(&format!(
+            "component App\n  state quiet = true\n  view\n    video muted={muted}\n"
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        if data {
+            crate::expr::Helper::Data.require(&plan);
+        }
+        let writer =
+            crate::bindings::data_resource_patch(&plan, include_str!("resource.js")).unwrap();
+        let mut runtime = format!("{references}{writer}");
+        projection::nodes::runtime(&plan, &mut runtime).unwrap();
+        assert!(runtime.starts_with(references));
+        assert!(runtime.contains("if(name==='muted')node.muted=true;"));
+        assert_eq!(
+            runtime.matches("node.muted=false").count(),
+            usize::from(muted == "quiet")
+        );
+        if !unmute.is_empty() {
+            assert!(runtime.contains(&format!("if(name==='muted'){unmute}")));
+        }
+        assert!(projection::nodes::runtime(&plan, &mut writer.repeat(2)).is_err());
+    }
+}
+
+#[test]
 fn svg_references_publish_ids_that_css_escapes() {
     let html = crate::expr_tests::build(
         r#"component References:
@@ -512,6 +545,58 @@ component App:
             ]
         );
         assert!(!request.out.exists());
+    }
+}
+
+#[test]
+fn row_button_labels_are_scanned_once_per_publication() {
+    for count in [2, 32] {
+        let pages = (1..=count)
+            .map(|i| format!(r#""item-{i}""#))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  item "/items/:slug" render=build pages=[{pages}]
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text top(nav).url
+      text count.toString()
+      scroll height=120:
+        for i in range(48) key=i:
+          button press=add height=30 flex-shrink=0:
+            text `Item ${{i}}`
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let publish = |rebuild| {
+            let mut census = census::Census::default();
+            std::rc::Rc::get_mut(&mut census.publication_work)
+                .unwrap()
+                .rebuild_view_index = rebuild;
+            let site = prepare_recorded(&request, &mut census).unwrap();
+            (site.files, census.publication_work.row_label_scans.get())
+        };
+        let (files, scans) = publish(false);
+        assert_eq!(scans, 1, "{count} pages");
+        let (uncached, repeated) = publish(true);
+        assert!(repeated >= count, "{repeated} scans for {count} pages");
+        assert!(
+            files == uncached,
+            "sharing changed the {count}-page publication"
+        );
+        for i in 1..=count {
+            let path = format!("items/item-{i}/index.html");
+            let html = std::str::from_utf8(&files[&path]).unwrap();
+            assert!(html.contains(">Item 47</button>"), "{path}");
+        }
     }
 }
 
@@ -885,6 +970,34 @@ component App:
         let plan = crate::plan::Plan::new(&compiled);
         assert_eq!(active::changing_regions(&plan), local, "{condition}");
     }
+}
+
+#[test]
+fn route_guards_exclude_constant_prop_comparisons() {
+    let source = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  derive page = top(nav).name
+  view:
+    column:
+      if page == "home" || page == "about":
+        Drawer(kind="lists")
+
+component Drawer:
+  props:
+    kind: string
+  view:
+    column:
+      if kind == "search":
+        text "search footer"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert_eq!(plan.regions.len(), 2);
+    assert_eq!(regions::route_guard_regions(&plan), [0]);
 }
 
 #[test]
@@ -1264,15 +1377,33 @@ fn keyboard_dismiss_mode_is_inert_on_static_and_live_web() {
 }
 
 #[test]
+fn route_scroll_keeps_declared_and_computed_scrollers() {
+    let source = r#"component App
+  state active = false
+  view
+    column
+      box overflow="hidden" testId="clipped"
+      box overflow="hidden auto" testId="auto"
+      box overflow-x="scroll" testId="x"
+      box overflow-x="hidden" testId="implicit"
+      box overflow="hidden" scrollTop=40 testId="bound"
+      box overflow-y=(active ? "auto" : "hidden") testId="live"
+      list height=80 testId="list"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = plan::Plan::new(&compiled);
+    let ids: Vec<_> = route_scroll::scroll_kinds(&plan)
+        .into_iter()
+        .map(|i| projection::props::literal(&plan, i, exact_kernel_style::PropId::TestId).unwrap())
+        .collect();
+    assert_eq!(ids, ["auto", "x", "implicit", "bound", "live", "list"]);
+}
+
+#[test]
 fn native_scroll_adjustments_emit_no_web_attributes_or_effects() {
     let page = |attrs: &str| {
-        let (_dir, mut req) = fixture(&format!(
-            "component App\n  state mode = \"automatic\"\n  view\n    scroll height=120 {attrs}\n      text \"Body\"\n"
-        ));
-        req.development = false;
-        let result = build(&req);
-        assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-        std::fs::read_to_string(req.out.join("index.html")).unwrap()
+        let source = format!("component App\n  state mode = \"automatic\"\n  view\n    scroll height=120 {attrs}\n      text \"Body\"\n");
+        crate::expr_tests::build(&source).unwrap()
     };
     let plain = page("");
     let declared = page(
