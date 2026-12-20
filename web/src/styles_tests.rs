@@ -126,7 +126,8 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
             return quoted(&["normal", "10% 50%", "10px 200px", "entry 10% exit 80%"])
         }
         TimelineScope => return quoted(&["none", "all", "--feed", "--a, --b"]),
-        ScrollTimelineName => return quoted(&["none", "--feed"]),
+        ScrollTimelineName | ViewTimelineName => return quoted(&["none", "--feed"]),
+        ViewTimelineInset => return quoted(&["auto", "10px", "10% auto", "auto 20px"]),
         TextShadow => {
             return quoted(&[
                 "none",

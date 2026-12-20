@@ -33,6 +33,37 @@ component App:
       view animation=(on ? "grow 1s linear both" : "none") animation-timeline="--feed" animation-range="0% 50%" width=100 height=10 testId="changing"
 `;
 
+// The card is 100px tall in a 100px scrollport, below 200px of filler. Its
+// view timeline, inset 20px at each end, starts when the card's top meets the
+// inset end edge (scrollTop 120) and ends when its bottom leaves the inset
+// start edge (scrollTop 280).
+const view = `keyframes grow:
+  from scale=0.5
+  to scale=1
+
+component App:
+  view:
+    column timeline-scope="--card":
+      scroll height=100 width=100 testId="scroller":
+        view height=200
+        view height=100 view-timeline-name="--card" view-timeline-inset="20px" testId="card"
+        view height=200
+      view animation="grow 1s linear both" animation-timeline="--card" width=100 height=10 testId="bar"
+`;
+
+async function checkView(page) {
+  const scroller = page.getByTestId('scroller');
+  const width = () => page.evaluate(async () => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return document.querySelector('[data-testid="bar"]').getBoundingClientRect().width;
+  });
+  for (const top of [0, 120, 200, 280, 400, 160]) {
+    await scroller.evaluate((node, y) => { node.scrollTop = y; }, top);
+    const progress = Math.min(Math.max((top - 120) / 160, 0), 1);
+    expect(await width(), `bar width at scrollTop ${top}`).toBeCloseTo(50 + 50 * progress, 1);
+  }
+}
+
 async function checkScroll(page) {
   const scroller = page.getByTestId('scroller');
   const widths = () => page.evaluate(async () => {
@@ -65,7 +96,7 @@ test('the browser runs the document’s selected keyframes and changes animation
     browser = await suiteBrowser();
     const live = readFileSync(resolve(root, 'contract/corpus/keyframes.contract'), 'utf8');
     const cli = webPublisher(process.env.EXACT_BIN);
-    for (const [name, source] of [['live', live], ['still', still], ['scroll', scroll]]) {
+    for (const [name, source] of [['live', live], ['still', still], ['scroll', scroll], ['view', view]]) {
       writeFileSync(resolve(app, 'app.contract'), unused + source);
       for (const dev of [false, true]) {
         site = resolve(app, name + (dev ? '-dev' : '-release'));
@@ -79,7 +110,11 @@ test('the browser runs the document’s selected keyframes and changes animation
           const names = await page.evaluate(() => Array.from(document.styleSheets)
             .flatMap(sheet => Array.from(sheet.cssRules))
             .filter(rule => rule instanceof CSSKeyframesRule).map(rule => rule.name));
-          if (name === 'scroll') {
+          if (name === 'view') {
+            expect(names).toEqual(['grow']);
+            if (!dev) expect(await page.locator('script').count()).toBe(0);
+            await checkView(page);
+          } else if (name === 'scroll') {
             expect(names).toEqual(['grow']);
             await checkScroll(page);
           } else if (name === 'still') {
