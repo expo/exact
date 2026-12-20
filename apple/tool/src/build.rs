@@ -177,7 +177,7 @@ fn frameworks(media: bool, core_text: bool) -> impl Iterator<Item = String> {
     swift_args("-framework", names)
 }
 
-fn selected<const N: usize>(flags: [(bool, &str); N]) -> impl Iterator<Item = &str> {
+fn selected<'a>(flags: impl IntoIterator<Item = (bool, &'a str)>) -> impl Iterator<Item = &'a str> {
     flags
         .into_iter()
         .filter_map(|(enabled, flag)| enabled.then_some(flag))
@@ -225,6 +225,7 @@ enum BuildAction<'a> {
 
 trait SwiftFiles {
     fn swift(&mut self, enabled: bool, source: &str);
+    fn group(&mut self, directory: &str, files: &[&str]);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
@@ -232,6 +233,11 @@ impl SwiftFiles for Vec<PathBuf> {
         if enabled {
             self.push(root().join(format!("apple/{source}.swift")));
         }
+    }
+
+    fn group(&mut self, directory: &str, files: &[&str]) {
+        let base = root().join("apple").join(directory);
+        self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
     }
 }
 
@@ -611,8 +617,7 @@ fn build_at(
         sources.swift(flags.nav_chrome, "swift/Chrome");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
-            sources.push(root().join("apple/tool/tests/navigation/Checks.swift"));
-            sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
+            sources.group("tool/tests/navigation", &["Checks", "LateScroll"]);
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
@@ -1045,8 +1050,7 @@ fn build_at(
             registry += "@inline(__always) func hasButtonCaptions(_: Snapshot) -> Bool { true }\n";
         }
         if reports {
-            sources.push(root().join("apple/swift/Reports.swift"));
-            sources.push(root().join("apple/swift/RowRecycle.swift"));
+            sources.group("swift", &["Reports", "RowRecycle"]);
         }
         sources.swift(clock, "swift/Wake");
         sources.swift(
@@ -1124,24 +1128,17 @@ fn build_at(
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
         if hooks.accessibility {
-            fs::write(
-                out.join("SceneAccessibility.swift"),
-                if images {
-                    exact_scene_images::ACCESSIBILITY_SWIFT
-                } else {
-                    exact_scene::ACCESSIBILITY_SWIFT
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            sources.extend([
-                out.join("SceneAccessibility.swift"),
-                root().join("apple/swift/Accessibility.swift"),
-            ]);
+            let accessibility = swift(
+                images,
+                exact_scene_images::ACCESSIBILITY_SWIFT,
+                exact_scene::ACCESSIBILITY_SWIFT,
+            );
+            let file = out.join("SceneAccessibility.swift");
+            fs::write(&file, accessibility).map_err(|e| e.to_string())?;
+            sources.push(file);
+            sources.push(root().join("apple/swift/Accessibility.swift"));
             if hooks.accessibility_acceptance {
-                sources.extend(
-                    ["Checks", "Reference", "Tree"]
-                        .map(|n| root().join(format!("apple/tool/tests/accessibility/{n}.swift"))),
-                );
+                sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
         }
         hooks.image_accessibility_acceptance =
@@ -1318,14 +1315,12 @@ fn build_at(
             hooks.motion,
             &mut sources,
         )?;
-        sources.extend([
-            out.join("Scene.swift"),
-            root().join("apple/swift/Applier.swift"),
-            root().join("apple/swift/ApplierTake.swift"),
-            root().join("apple/swift/ApplierApply.swift"),
-            root().join("apple/swift/Snapshot.swift"),
-            root().join("apple/scene/SceneReads.swift"),
-        ]);
+        sources.push(out.join("Scene.swift"));
+        sources.group(
+            "swift",
+            &["Applier", "ApplierTake", "ApplierApply", "Snapshot"],
+        );
+        sources.push(root().join("apple/scene/SceneReads.swift"));
         if transport {
             let carrier_prefix = if worker_engine {
                 Some("exact_worker_")
@@ -1343,16 +1338,6 @@ fn build_at(
                 &mut sources,
             )?;
         }
-        let attachments = hooks.gestures
-            || hooks.motion
-            || hooks.refresh
-            || hooks.native_tab_bar
-            || hooks.transform
-            || hooks.box_shadow
-            || hooks.scroll_edge
-            || hooks.image_events.any()
-            || fold_env;
-        sources.swift(attachments, "swift/SessionAttachment");
         hooks.attach_window_sources(&mut sources);
         hooks
     } else {

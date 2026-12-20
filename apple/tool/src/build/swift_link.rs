@@ -38,32 +38,23 @@ impl swift_hooks::SwiftHooks {
     }
 
     pub(super) fn emit_scroll_links(&self, out: &mut String) {
-        out.push_str(if self.typography {
-            "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self || type == PlainTypographyLabel.self }\n"
-        } else {
-            "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self }\n"
-        });
-        if self.owner.scroll_drag_start {
-            out.push_str(
-                r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
+        crate::swift_sources! { out;
+            self.typography => ["@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self || type == PlainTypographyLabel.self }\n"]
+                else "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self }\n";
+            self.owner.scroll_drag_start => [r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
   guard let snapshot = view.snapshot, let row: ExactSceneScrollExtent = snapshot.row(id, .scrollextent),
     row.drag_start != 0, let target = snapshot.nativeTarget(id) else { return }
   view.nativeInput(target, .scrolldragstart)
 }
-"#,
-            );
-        }
-        if self.scroll && self.native_hints {
-            out.push_str(include_str!("../../../swift/ScrollPositionAxes.swift"));
-            out.push_str(include_str!("../../../swift/ScrollPosition.swift"));
-        } else {
-            out.push_str(
-                "struct ScrollPositionWrites {
+"#];
+            self.scroll && self.native_hints => [
+                include_str!("../../../swift/ScrollPositionAxes.swift"),
+                include_str!("../../../swift/ScrollPosition.swift")
+            ] else "struct ScrollPositionWrites {
   @inline(__always) init(_ revision: Revision, _ snapshot: Snapshot, replacing ids: [UInt32]) {}
   @inline(__always) func apply(to host: SessionView) {}
 }
-",
-            );
+";
         }
     }
 
@@ -74,19 +65,14 @@ impl swift_hooks::SwiftHooks {
         out: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
-        if universal || exact_core_link::plan_uses_foreground_blur(plan) {
-            sources.push(root().join("apple/foreground/ForegroundBlur.swift"));
-            if self.images {
-                out.push_str("extension SceneImageView: ImageBlurSurface {}\n");
-            }
-            if self.tier2_text {
-                sources.push(root().join("apple/foreground/BlurredGlyphTextView.swift"));
-            } else {
-                out.push_str("@MainActor @inline(__always) func foregroundGlyphType(_ base: UIView.Type) -> UIView.Type { base }\n");
-            }
-            out.push_str("@MainActor func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { host.blurLabelType(id, base) }\n@MainActor func applyForegroundBlur(_ host: SessionView, _ id: UInt32) { host.configureBlurLabel(id) }\n");
-        } else {
-            out.push_str("@MainActor @inline(__always) func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { base }\n@MainActor @inline(__always) func applyForegroundBlur(_ host: SessionView, _ id: UInt32) {}\n");
+        let blur = universal || exact_core_link::plan_uses_foreground_blur(plan);
+        sources.swift(blur, "foreground/ForegroundBlur");
+        sources.swift(blur && self.tier2_text, "foreground/BlurredGlyphTextView");
+        crate::swift_sources! { out;
+            blur && self.images => ["extension SceneImageView: ImageBlurSurface {}\n"];
+            blur && !self.tier2_text => ["@MainActor @inline(__always) func foregroundGlyphType(_ base: UIView.Type) -> UIView.Type { base }\n"];
+            blur => ["@MainActor func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { host.blurLabelType(id, base) }\n@MainActor func applyForegroundBlur(_ host: SessionView, _ id: UInt32) { host.configureBlurLabel(id) }\n"]
+                else "@MainActor @inline(__always) func foregroundTextType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type { base }\n@MainActor @inline(__always) func applyForegroundBlur(_ host: SessionView, _ id: UInt32) {}\n";
         }
     }
 }
@@ -110,12 +96,8 @@ pub(super) fn text_sources(
     reloadable: bool,
 ) -> bool {
     if text_styles {
-        sources.extend(
-            ["TextStyle", "TextMeasurement"]
-                .map(|name| root().join(format!("apple/swift/{name}.swift"))),
-        );
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
-        sources.push(root().join(format!("apple/swift/{sizing}.swift")));
+        sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
     }
     if typography {
         sources.push(root().join("apple/swift/Typography.swift"));
@@ -486,31 +468,39 @@ pub(super) fn compile_and_link(
             args.extend(native_views::reuse::cache_flags(ctx.out)?);
         }
     }
+    let clipboard = ctx.own.config.clipboard_writer;
+    let mut attach = |adapter: clipboard::Adapter| {
+        adapter.attach(
+            ctx.out,
+            ctx.sdk,
+            ctx.triple,
+            ctx.swift_cache_root,
+            &mut args,
+            separate.then_some(&mut link),
+        )
+    };
+    if clipboard {
+        attach(clipboard::Adapter::Clipboard)?;
+    }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
         );
+        attach(clipboard::Adapter::Background {
+            has_exact_modules: clipboard,
+        })?;
     }
-    let mut package_build = native_views::local::Build {
+    let package_build = native_views::local::Build {
         out: ctx.out,
         cache: ctx.swift_cache_root,
         resources: ctx.bundle,
         sdk: ctx.sdk,
         sdk_name: ctx.sdk_name,
         triple: ctx.triple,
-        has_exact_modules: false,
+        has_exact_modules: ctx.own.config.clipboard_writer || ctx.own.background_tasks,
     };
-    use native_views::local::Adapter;
-    for (enabled, adapter) in [
-        (ctx.own.config.clipboard_writer, Adapter::Clipboard),
-        (ctx.own.background_tasks, Adapter::Background),
-    ] {
-        if enabled {
-            package_build.attach_adapter(adapter, &mut args, separate.then_some(&mut link))?;
-        }
-    }
     if separate {
         link.extend(
             ctx.own
@@ -648,15 +638,11 @@ pub(super) fn compile_and_link(
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
     if simulator && !ctx.own.module_host {
         if hooks.nested_paging_fixture {
-            sources.extend(
-                ["Witness.swift", "PlacementWitness.swift"]
-                    .map(|file| root().join("apple/tool/tests/nested_paging").join(file)),
-            );
+            sources.group("tool/tests/nested_paging", &["Witness", "PlacementWitness"]);
         }
-        sources.swift(
-            ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development),
-            "tool/tests/scene_admission/ScrollGeometry",
-        );
+        let geometry =
+            ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development);
+        sources.swift(geometry, "tool/tests/scene_admission/ScrollGeometry");
         sources.swift(
             hooks.scene_admission_acceptance,
             "tool/tests/scene_admission/Read",
@@ -666,8 +652,7 @@ pub(super) fn compile_and_link(
             "tool/tests/dialog_access/Witness",
         );
         if hooks.window_host && ctx.resident.is_none() {
-            let walk = root().join("apple/tool/tests/navigation");
-            sources.extend([walk.join("Walk.swift"), walk.join("WalkFieldReturn.swift")]);
+            sources.group("tool/tests/navigation", &["Walk", "WalkFieldReturn"]);
         }
         if hooks.nav_pop_acceptance {
             args.extend(strings(&["-D", "NAV_POP_ACCEPTANCE"]));

@@ -136,6 +136,8 @@ private func finishedReorderScroll(_ current: inout UInt32?, next: UInt32?) -> U
   return current == next ? nil : current
 }
 
+private let gestureSessionAssocKey = UnsafeRawPointer(bitPattern: 0x6578_6773)!
+
 @MainActor
 private final class GestureDisplayLinkProxy: NSObject {
   weak var owner: GestureSessionHost?
@@ -145,7 +147,7 @@ private final class GestureDisplayLinkProxy: NSObject {
 
 /// Session-scoped native gesture host shared by all gesture views in one `SessionView` (`LLP 1215.002` D2, P12).
 @MainActor
-final class GestureSessionHost: SessionAttachment {
+final class GestureSessionHost {
   private(set) var raw: UnsafeMutableRawPointer?
   private var bridges: [UInt64: ExactGestureBridge] = [:]
   private var touches: [ObjectIdentifier: (id: UInt32, owner: ObjectIdentifier)] = [:]
@@ -164,20 +166,34 @@ final class GestureSessionHost: SessionAttachment {
   private var lastTickTime: Double = 0
   private var initialScrollReported: Set<UInt32> = []
 
-  init(on host: SessionView) {
+  private init(_ host: SessionView) {
     sessionView = host
     onCommit = host.gestureCommit
     raw = exact_gesture_session_create()
   }
 
-  func willDetach(from _: SessionView) {
-    close()
+  static func forHost(_ host: SessionView) -> GestureSessionHost {
+    if let existing = objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost
+    {
+      return existing
+    }
+    let created = GestureSessionHost(host)
+    objc_setAssociatedObject(
+      host, gestureSessionAssocKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return created
+  }
+
+  static func closeHost(_ host: SessionView) {
+    if let h = objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost {
+      h.close()
+      objc_setAssociatedObject(host, gestureSessionAssocKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+    }
   }
 
   func register(_ bridge: ExactGestureBridge) { bridges[bridge.nodeId] = bridge }
 
   static func sample(in view: SessionView, for id: UInt32) -> ExactGestureBridge.Sample? {
-    guard let host = attached(to: view),
+    guard let host = objc_getAssociatedObject(view, gestureSessionAssocKey) as? GestureSessionHost,
       let bridge = host.bridges[UInt64(id)], bridge.targetDepth == 0
     else { return nil }
     return bridge.sample(now: CACurrentMediaTime())
@@ -707,7 +723,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   static func sync(_ view: UIView, in host: SessionView, row: ExactSceneGesture, dsl: String) {
-    let session = GestureSessionHost.ensure(on: host)
+    let session = GestureSessionHost.forHost(host)
     let id = UInt64(row.node)
     let depth = row.target_depth
     let recognizers = (view.gestureRecognizers ?? []).filter {

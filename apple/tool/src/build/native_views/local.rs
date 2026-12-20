@@ -372,8 +372,8 @@ pub struct Build<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Product<'a> {
-    Archive(&'a Path),
+enum Product {
+    Archive,
     PublicAPI,
     InstalledProvider,
     InstalledRegistration,
@@ -383,84 +383,12 @@ fn swift_archive(out: &Path, name: &str) -> PathBuf {
     out.join(format!("lib{name}.a"))
 }
 
-pub enum Adapter {
-    Clipboard,
-    Background,
-}
-
 impl Build<'_> {
-    /// Compile a Swift 6 adapter with its package sources. Clipboard and
-    /// background tasks (LLP 1266.003) share one copy of ExactModules.
-    pub fn attach_adapter(
-        &mut self,
-        adapter: Adapter,
-        args: &mut Vec<String>,
-        link: Option<&mut Vec<String>>,
-    ) -> crate::Result<()> {
-        let (name, slice, schema) = match adapter {
-            Adapter::Clipboard => ("Clipboard", "core", exact_pkg_clipboard::schema()),
-            Adapter::Background => ("Background", "sync", exact_pkg_background::schema()),
-        };
-        let module = format!("Exact{name}Adapter");
-        let generated = format!("Exact{name}{}.swift", codegen::pascal_slug(slice));
-        let file = self.out.join(generated);
-        let code = codegen::generate_swift6(&schema, slice, "ExactModules")?;
-        fs::write(&file, code.content).map_err(|e| format!("{}: {e}", file.display()))?;
-        let dir = root()
-            .join("modules/packages")
-            .join(name.to_ascii_lowercase())
-            .join("swift");
-        let mut sources = vec![file];
-        let mut includes = Vec::new();
-        if matches!(adapter, Adapter::Clipboard) {
-            includes.extend(["-I".into(), dir.join("include").display().to_string()]);
-        } else {
-            sources.push(dir.join("ExactBackgroundStore.swift"));
-        }
-        sources.push(dir.join(format!("Exact{name}.swift")));
-        let mut compiler = vec![crate::build::SWIFT_OPTIMIZATION.to_owned()];
-        if link.is_some() {
-            compiler.extend(super::reuse::cache_flags(self.cache)?);
-        }
-        compiler.extend_from_slice(&includes);
-        if !self.has_exact_modules {
-            let product = if link.is_some() {
-                Product::PublicAPI
-            } else {
-                Product::Archive(self.out)
-            };
-            self.compile_runtime(product, &compiler)?;
-        }
-        let sdk = if link.is_some() {
-            super::reuse::sdk_directory(self.out, &module, args)?
-        } else {
-            self.out.to_owned()
-        };
-        self.compile(&module, &sources, &[], Product::Archive(&sdk), &compiler)?;
-        args.extend(includes);
-        let linker = link.unwrap_or(args);
-        linker.extend([
-            "-L".into(),
-            self.out.display().to_string(),
-            format!("-l{module}"),
-        ]);
-        if !self.has_exact_modules {
-            linker.push("-lExactModules".into());
-            self.has_exact_modules = true;
-        }
-        Ok(())
-    }
-
-    fn compile_runtime(&self, product: Product<'_>, flags: &[String]) -> Result<PathBuf, String> {
-        let source = root().join("modules/apple-runtime/ExactModules.swift");
-        self.compile("ExactModules", &[source], &[], product, flags)
-    }
-
     fn compile_registration(
         &self,
         registry: String,
         search: &[String],
-        product: Product<'_>,
+        product: Product,
         flags: &[String],
     ) -> Result<PathBuf, String> {
         let source = self.out.join("ExactRegistration.swift");
@@ -473,7 +401,7 @@ impl Build<'_> {
         name: &str,
         sources: &[PathBuf],
         search: &[String],
-        product: Product<'_>,
+        product: Product,
         compiler_flags: &[String],
     ) -> Result<PathBuf, String> {
         let mut command = swift_link::module_command(
@@ -483,7 +411,7 @@ impl Build<'_> {
             self.triple,
             compiler_flags.iter().cloned(),
         );
-        let archive = matches!(product, Product::Archive(_) | Product::PublicAPI);
+        let archive = matches!(product, Product::Archive | Product::PublicAPI);
         let output = if archive {
             command.extend(strings(&[
                 "-I",
@@ -496,10 +424,8 @@ impl Build<'_> {
             command.push("-emit-object".into());
             self.out.join(format!("{name}.o"))
         };
-        match product {
-            Product::InstalledRegistration => {}
-            Product::Archive(dir) => swift_link::emit_module(&mut command, dir, name),
-            _ => swift_link::emit_module(&mut command, self.out, name),
+        if !matches!(product, Product::InstalledRegistration) {
+            swift_link::emit_module(&mut command, self.out, name);
         }
         if matches!(product, Product::PublicAPI | Product::InstalledRegistration) {
             command.push("-enable-library-evolution".into());
@@ -701,7 +627,7 @@ impl Packages {
             search.extend(["-I".into(), sdk.display().to_string()]);
             Product::InstalledProvider
         } else {
-            Product::Archive(ctx.out)
+            Product::Archive
         };
         if separate {
             registry.push_str("import ExactAppModules\n");
@@ -829,7 +755,13 @@ impl Packages {
             sources.push(sdk.join("ExactAppModules.swift"));
         } else {
             if !ctx.has_exact_modules {
-                ctx.compile_runtime(Product::PublicAPI, &flags)?;
+                ctx.compile(
+                    "ExactModules",
+                    &[sdk.join("ExactModules.swift")],
+                    &[],
+                    Product::PublicAPI,
+                    &flags,
+                )?;
             }
             let mut runtime = vec![
                 sdk.join("ExactAppModules.swift"),

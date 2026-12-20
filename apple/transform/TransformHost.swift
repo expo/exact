@@ -1,7 +1,12 @@
+import ObjectiveC
 import UIKit
 
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
+
+@MainActor private final class TransformHostAssocKey {
+  static let token = TransformHostAssocKey()
+}
 
 /// Opt-in UIKit compositor presenter (`P9` opt-in link unit, `P12` session-scoped via
 /// associated object on `SessionView`).
@@ -10,7 +15,7 @@ private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 /// inside a single batched `CATransaction.setDisableActions(true)` without touching `view.frame` or
 /// triggering layout, and apps without these styles link zero symbols (`0 B` on `apps/hello`).
 @MainActor
-final class TransformHost: SessionAttachment {
+final class TransformHost {
   private var active: Set<UInt32> = []
   private var policies: [UInt32: PresentationPolicy] = [:]
   fileprivate func detachPaint(_ id: UInt32) { policies[id]?.background?.detach() }
@@ -19,17 +24,32 @@ final class TransformHost: SessionAttachment {
     for policy in policies.values { policy.finish(in: session) }
   }
 
-  init(on _: SessionView) {}
+  private static func assocKey() -> UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(TransformHostAssocKey.token).toOpaque())
+  }
 
-  func willDetach(from view: SessionView) {
+  static func attached(to view: SessionView) -> TransformHost? {
+    objc_getAssociatedObject(view, assocKey()) as? TransformHost
+  }
+
+  static func ensure(on view: SessionView) -> TransformHost {
+    if let existing = attached(to: view) { return existing }
+    let host = TransformHost()
+    objc_setAssociatedObject(view, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return host
+  }
+
+  static func detach(from view: SessionView) {
+    guard let host = attached(to: view) else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for id in active {
-      applyMatrix(CATransform3DIdentity, to: id, on: view)
+    for id in host.active {
+      host.applyMatrix(CATransform3DIdentity, to: id, on: view)
     }
     CATransaction.commit()
-    active.removeAll()
-    for policy in policies.values { policy.clear() }
+    host.active.removeAll()
+    for policy in host.policies.values { policy.clear() }
+    objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   private func applyMatrix(_ matrix: CATransform3D, to id: UInt32, on session: SessionView) {

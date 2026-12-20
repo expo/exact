@@ -1,3 +1,4 @@
+import ObjectiveC
 import UIKit
 
 /// Opt-in session-owned foldable posture and layout-region sampler (`LLP 1245.000` S1; `P9`, `P12`).
@@ -6,7 +7,7 @@ import UIKit
 /// `env(-exact-*)`, or `route_splits`. Attached to `SessionView` via associated object so
 /// non-fold apps carry zero stored properties and zero `#if` guards.
 @MainActor
-final class FoldHost: SessionAttachment {
+final class FoldHost {
   private weak var view: SessionView?
   private var installedInteraction: UIInteraction?
   private var last: (sample: ExactViewportSample, keyboardGap: Float)?
@@ -66,11 +67,27 @@ final class FoldHost: SessionAttachment {
     }
   }
 
-  func willDetach(from view: SessionView) {
-    teardown()
+  private static let key = unsafeBitCast(FoldHost.self, to: UnsafeRawPointer.self)
+
+  static func attached(to view: SessionView) -> FoldHost? {
+    objc_getAssociatedObject(view, key) as? FoldHost
   }
 
-  init(on view: SessionView) {
+  @discardableResult
+  static func ensure(on view: SessionView) -> FoldHost {
+    if let existing = attached(to: view) { return existing }
+    let host = FoldHost(view: view)
+    objc_setAssociatedObject(view, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return host
+  }
+
+  static func detach(from view: SessionView) {
+    guard let host = attached(to: view) else { return }
+    host.teardown()
+    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  private init(view: SessionView) {
     self.view = view
     observeViewportPreferences(view, active: true)
     stopBarObservation = watchDocumentEdge(view)

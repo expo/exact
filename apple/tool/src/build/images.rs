@@ -54,13 +54,10 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
-    sources.extend(
-        ["ImageLoader", "ImageView", "ImageHost"]
-            .map(|n| root().join(format!("apple/swift/{n}.swift"))),
-    );
-    sources.extend(
-        ["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"]
-            .map(|n| root().join(format!("apple/image-pipeline/{n}.swift"))),
+    sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
+    sources.group(
+        "image-pipeline",
+        &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
     );
     sources.swift(image_load, "swift/ImageLoad");
 }

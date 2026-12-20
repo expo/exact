@@ -1,4 +1,9 @@
+import ObjectiveC
 import UIKit
+
+@MainActor private final class RefreshHostAssocKey {
+  static let token = RefreshHostAssocKey()
+}
 
 @MainActor
 private final class ExactRefreshControl: UIRefreshControl {
@@ -28,7 +33,7 @@ private final class ExactRefreshControl: UIRefreshControl {
 ///
 /// Non-refresh apps omit this file completely and link zero symbols (`0 B` on `apps/hello`).
 @MainActor
-final class RefreshHost: NSObject, SessionAttachment {
+final class RefreshHost: NSObject {
   @MainActor private final class Entry {
     weak var scroll: UIScrollView?
     let control = ExactRefreshControl()
@@ -54,18 +59,35 @@ final class RefreshHost: NSObject, SessionAttachment {
   private var completedPostedTurn: UInt64 = 0
   private weak var sessionView: SessionView?
 
-  init(on sessionView: SessionView) {
+  private init(sessionView: SessionView) {
     self.sessionView = sessionView
     super.init()
   }
 
-  func willDetach(from view: SessionView) {
-    for entry in entries.values {
-      teardown(entry)
+  private static func assocKey() -> UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(RefreshHostAssocKey.token).toOpaque())
+  }
+
+  static func attached(to view: SessionView) -> RefreshHost? {
+    objc_getAssociatedObject(view, assocKey()) as? RefreshHost
+  }
+
+  static func ensure(on view: SessionView) -> RefreshHost {
+    if let existing = attached(to: view) { return existing }
+    let host = RefreshHost(sessionView: view)
+    objc_setAssociatedObject(view, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return host
+  }
+
+  static func detach(from view: SessionView) {
+    guard let host = attached(to: view) else { return }
+    for entry in host.entries.values {
+      host.teardown(entry)
     }
-    entries.removeAll()
-    nodeByControl.removeAll()
-    sessionView = nil
+    host.entries.removeAll()
+    host.nodeByControl.removeAll()
+    host.sessionView = nil
+    objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   private func teardown(_ entry: Entry, keepingDisplay: Bool = false) {

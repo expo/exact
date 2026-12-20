@@ -62,27 +62,23 @@ pub(super) fn emit_initial_detent_hook(
     if !window_host {
         return;
     }
-    let cases: Vec<String> = route_detents
-        .iter()
-        .filter_map(|(route, words)| {
-            let stops = route_order(words);
-            let &(i, stop) = stops.iter().min_by_key(|(i, _)| *i)?;
-            if stops[0].0 == i {
-                return None;
+    let mut cases = String::new();
+    for (route, words) in route_detents {
+        let stops = route_order(words);
+        if let Some(&(i, stop)) = stops.iter().min_by_key(|(i, _)| *i) {
+            if stops[0].0 != i {
+                let initial = identifier(stop, *route, i);
+                let _ = writeln!(cases, "  case {route}: return {initial}");
             }
-            let initial = identifier(stop, *route, i);
-            Some(format!("  case {route}: return {initial}"))
-        })
-        .collect();
+        }
+    }
     if cases.is_empty() {
         return;
     }
     out.push_str(
         "@MainActor func routeInitialDetent(_ view: SessionView, _ route: UInt32) -> UISheetPresentationController.Detent.Identifier? {\n  switch route {\n",
     );
-    for line in cases {
-        let _ = writeln!(out, "{line}");
-    }
+    out.push_str(&cases);
     out.push_str("  default: return nil\n  }\n}\n");
 }
 
@@ -237,8 +233,7 @@ impl super::SwiftHooks {
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         if self.window_host {
-            sources.push(root.join("apple/swift/Navigation.swift"));
-            sources.push(root.join("apple/swift/ModalPresent.swift"));
+            sources.group("swift", &["Navigation", "ModalPresent"]);
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "swift/SplitHost");
         }
@@ -254,8 +249,7 @@ impl super::SwiftHooks {
             sources.push(root.join("apple/development/Visibility.swift"));
         }
         if self.resident {
-            sources.push(root.join("apple/development/Input.swift"));
-            sources.push(root.join("apple/development/Listener.swift"));
+            sources.group("development", &["Input", "Listener"]);
         }
         sources.swift(self.tabs_acceptance, "development/Input");
         if self.notes_acceptance {
@@ -264,8 +258,9 @@ impl super::SwiftHooks {
                 sources.push(patterns);
             }
             sources.push(root.join("apple/development/Input.swift"));
-            sources.extend(
-                [
+            sources.group(
+                "tests/swift",
+                &[
                     "Notes",
                     "Comparison",
                     "Fixtures",
@@ -276,8 +271,7 @@ impl super::SwiftHooks {
                     "Timing",
                     "Back",
                     "WireNotes",
-                ]
-                .map(|name| root.join(format!("apple/tests/swift/{name}.swift"))),
+                ],
             );
         }
     }
@@ -288,38 +282,28 @@ impl super::SwiftHooks {
 pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // An account scene lives for one mount. Never export its navigation to another login.
     let activity = hooks.window_host && !hooks.account_view;
-    if hooks.window_host {
-        let cases: Vec<String> = hooks
-            .route_detents
-            .iter()
-            .filter_map(|(route, words)| {
-                let exprs: Vec<_> = route_order(words)
-                    .into_iter()
-                    .map(|(i, s)| swift_detent(s, *route, i))
-                    .collect();
-                if exprs.is_empty() {
-                    return None;
-                }
-                Some(format!("    case {route}: return [{}]", exprs.join(", ")))
-            })
-            .collect();
-        if hooks.live_routes() {
-            out.push_str("  func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { loadedRoutes(self)?.detents(self, route, visit) }\n");
-        } else if cases.is_empty() {
-            out.push_str("  @inline(__always) func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { nil }\n");
-        } else {
-            out.push_str("  func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? {\n    switch route {\n");
-            for line in cases {
-                let _ = writeln!(out, "{line}");
+    let live = hooks.live_routes() && hooks.window_host;
+    let mut cases = String::new();
+    if hooks.window_host && !live {
+        for (route, words) in &hooks.route_detents {
+            let detents = route_order(words)
+                .into_iter()
+                .map(|(i, stop)| swift_detent(stop, *route, i))
+                .collect::<Vec<_>>();
+            if !detents.is_empty() {
+                let _ = writeln!(cases, "    case {route}: return [{}]", detents.join(", "));
             }
-            out.push_str("    default: return nil\n    }\n  }\n");
         }
-        if activity {
-            out.push_str("  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
-        }
-    } else {
-        out.push_str("  @inline(__always) func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { nil }\n");
     }
+    methods! { out;
+        live || !cases.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
+            &if live {
+                "loadedRoutes(self)?.detents(self, route, visit)".to_owned()
+            } else {
+                format!("\n    switch route {{\n{cases}    default: return nil\n    }}\n  ")
+            }, "nil";
+    }
+    out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity, "drainWindowIntents()" => "ensureWindowHost().drainIntents(self)";
@@ -331,27 +315,23 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
     }
     let split = hooks.window_host && hooks.route_split;
-    if split {
-        let mut entries = String::new();
-        for (route, w, min_p, max_p) in &hooks.route_splits {
-            if !entries.is_empty() {
-                entries.push_str(", ");
-            }
-            let _ = write!(entries, "{route}: (width: {w}, min: {min_p}, max: {max_p})");
-        }
-        let table = if entries.is_empty() {
-            "[:]".to_string()
+    let widths = || {
+        let entries = hooks
+            .route_splits
+            .iter()
+            .map(|(route, w, min, max)| format!("{route}: (width: {w}, min: {min}, max: {max})"))
+            .collect::<Vec<_>>();
+        if entries.is_empty() {
+            "[:]".to_owned()
         } else {
-            format!("[{entries}]")
-        };
-        let _ = writeln!(
-            out,
-            "  func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] {{ {table} }}"
-        );
-        out.push_str("  private func ensureSplitHost() -> SplitHost { if let h = splitHost as? SplitHost { return h }; let h = SplitHost(); splitHost = h; return h }\n");
-    } else {
-        out.push_str("  @inline(__always) func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }\n");
+            format!("[{}]", entries.join(", "))
+        }
+    };
+    methods! { out;
+        split, "routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)]" =>
+            &widths(), "[:]";
     }
+    out.when(split, "  private func ensureSplitHost() -> SplitHost { if let h = splitHost as? SplitHost { return h }; let h = SplitHost(); splitHost = h; return h }\n");
     methods! { out;
         split, "syncSplitColumns(_ outlet: UInt32, _ entries: [ExactSceneEntry], animatePush: Bool, _ build: (ExactSceneEntry) -> UIViewController, _ makeNav: (UInt32) -> UINavigationController) -> Bool" =>
             "ensureSplitHost().syncColumns(self, outlet: outlet, entries: entries, animatePush: animatePush, buildController: build, makeNavController: makeNav)", "false";
@@ -936,11 +916,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         );
     }
     if owner {
-        let active = if live_only {
-            " && usesLoadedOwners(view)"
-        } else {
-            ""
-        };
+        let active = super::swift(live_only, " && usesLoadedOwners(view)", "");
         writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0{active} }}").unwrap();
     }
 }
@@ -1194,25 +1170,19 @@ pub(crate) fn attach_effect_hosts(
     let reloadable = resident || dynamic_core;
     if !canvas && (reloadable || exact_core_plan::uses_text_selection(plan)) {
         if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
-            let selection = crate::root().join("apple/selection");
-            sources.push(selection.join("ParagraphStorage.swift"));
-            sources.push(selection.join("SelectableParagraph.swift"));
-            sources.push(selection.join(
-                if reloadable || exact_core_plan::presentation::uses_paragraph_links(plan) {
-                    "ParagraphLinks.swift"
-                } else {
-                    "NoParagraphLinks.swift"
-                },
-            ));
+            let links = reloadable || exact_core_plan::presentation::uses_paragraph_links(plan);
+            let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
+            sources.group(
+                "selection",
+                &["ParagraphStorage", "SelectableParagraph", file],
+            );
         }
         if reloadable || exact_core_plan::uses_selection_group(plan) {
-            sources.push(crate::root().join("apple/swift/TextSelection.swift"));
-            sources.push(crate::root().join("apple/swift/TextSelectionLayout.swift"));
+            sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }
     if !canvas && (reloadable || exact_core_link::plan_uses_gradient(plan)) {
-        sources.push(crate::root().join("apple/gradient/NativeGradient.swift"));
-        sources.push(crate::root().join("apple/gradient/UIKitGradient.swift"));
+        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
@@ -1229,39 +1199,6 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(transform, "transform/TransitionTiming");
     sources.swift(scroll_edge, "scroll-edge/ScrollEdgeHost");
     (box_shadow, transform, scroll_edge)
-}
-
-pub(crate) fn select_menus(
-    out: &mut String,
-    sources: &mut Vec<PathBuf>,
-    chrome: bool,
-    menus: bool,
-    contexts: bool,
-    images: bool,
-) {
-    if chrome && menus {
-        sources.push(crate::root().join("apple/swift/BarMenu.swift"));
-        sources.push(crate::root().join("apple/swift/BarSelection.swift"));
-        out.push_str("@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n");
-    } else if chrome {
-        out.push_str("@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n");
-    }
-    if menus {
-        sources.push(crate::root().join("apple/swift/ButtonMenu.swift"));
-        out.push_str("@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UIImage? {\n");
-        swift_sources! { out;
-            contexts && images => ["var ids = [id] + scene.children(id)\nreturn host.buttonSymbol(scene, &ids)?.1\n"]
-                else "return nil\n";
-        }
-        out.push_str("}\n");
-    } else {
-        out.push_str("@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
-    }
-    if menus && contexts {
-        sources.push(crate::root().join("apple/swift/LinkMenu.swift"));
-    } else {
-        out.push_str("@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
-    }
 }
 
 #[cfg(test)]

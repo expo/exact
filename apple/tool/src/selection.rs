@@ -135,8 +135,12 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
     }
 }
 macro_rules! names {
-    (@presenter core) => { true };
-    (@presenter request) => { false };
+    (@presenter core) => {
+        true
+    };
+    (@presenter request) => {
+        false
+    };
     ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {
         const NAMES: &[&str] = &[$(stringify!($name)),*];
         const PRESENTERS: &[bool] = &[$(names!(@presenter $catalogue)),*];

@@ -1,4 +1,9 @@
+import ObjectiveC
 import UIKit
+
+@MainActor private final class MotionHostAssocKey {
+  static let token = MotionHostAssocKey()
+}
 
 private let pressDuration: CFTimeInterval = 0.12
 private let maxGhostPixels: CGFloat = 2048.0
@@ -17,7 +22,7 @@ private func drawExitShadows<T: UIView>(
 /// `LLP 1063`). Session-scoped via associated object on `SessionView` (`P12`), `0 B` on apps
 /// without press feedback or animations (`P9`).
 @MainActor
-final class MotionHost: NSObject, SessionAttachment {
+final class MotionHost: NSObject {
   private struct PressState {
     var row: ExactScenePressFeedback
     weak var control: UIControl?
@@ -88,23 +93,40 @@ final class MotionHost: NSObject, SessionAttachment {
     reduceMotionOverride ?? UIAccessibility.isReduceMotionEnabled
   }
 
-  init(on view: SessionView) {
-    session = view
+  private static func assocKey() -> UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(MotionHostAssocKey.token).toOpaque())
   }
 
-  func willDetach(from view: SessionView) {
+  static func attached(to view: SessionView) -> MotionHost? {
+    objc_getAssociatedObject(view, assocKey()) as? MotionHost
+  }
+
+  static func ensure(on view: SessionView) -> MotionHost {
+    if let existing = attached(to: view) {
+      existing.session = view
+      return existing
+    }
+    let host = MotionHost()
+    host.session = view
+    objc_setAssociatedObject(view, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return host
+  }
+
+  static func detach(from view: SessionView) {
+    guard let host = attached(to: view) else { return }
     withoutMotionActions {
-      for id in Array(pressStates.keys) { retirePress(id, departing: false, on: view) }
-      for id in Array(animStates.keys) { retireKeyframes(id, departing: false, on: view) }
-      for ghost in activeGhosts.values {
+      for id in Array(host.pressStates.keys) { host.retirePress(id, departing: false, on: view) }
+      for id in Array(host.animStates.keys) { host.retireKeyframes(id, departing: false, on: view) }
+      for ghost in host.activeGhosts.values {
         ghost.layer.removeAllAnimations()
         ghost.layer.removeFromSuperlayer()
       }
     }
-    activeGhosts.removeAll()
-    pressStates.removeAll()
-    animStates.removeAll()
-    session = nil
+    host.activeGhosts.removeAll()
+    host.pressStates.removeAll()
+    host.animStates.removeAll()
+    host.session = nil
+    objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   // MARK: - Sync Lifecycle

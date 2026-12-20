@@ -790,9 +790,6 @@ fn ios_pull_to_refresh_runtime_probe() {
                 &sdk,
                 "-target",
                 &triple,
-                root.join("apple/swift/SessionAttachment.swift")
-                    .to_str()
-                    .unwrap(),
                 host_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",

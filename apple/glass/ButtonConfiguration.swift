@@ -49,15 +49,19 @@ struct ButtonFaceSignature: Equatable {
   let legibilityWeight: UILegibilityWeight
   let image: ButtonImageKey
   #if TEXT_STYLES
-    struct TextKey: Equatable {
-      let row: ExactSceneTextStyle
-      static func == (lhs: Self, rhs: Self) -> Bool {
-        withUnsafeBytes(of: lhs.row) { bytes in
-          withUnsafeBytes(of: rhs.row) { bytes.elementsEqual($0) }
-        }
+    let textStyle: ExactSceneTextStyle?
+    static func == (l: Self, r: Self) -> Bool {
+      guard l.face == r.face, l.disabledStyled == r.disabledStyled,
+        l.isSelected == r.isSelected, l.isRtl == r.isRtl, l.title == r.title,
+        l.titleFont == r.titleFont, l.titleInk == r.titleInk,
+        l.contentSizeCategory == r.contentSizeCategory,
+        l.legibilityWeight == r.legibilityWeight, l.image == r.image
+      else { return false }
+      guard let a = l.textStyle, let b = r.textStyle else {
+        return l.textStyle == nil && r.textStyle == nil
       }
+      return withUnsafeBytes(of: a) { ab in withUnsafeBytes(of: b) { ab.elementsEqual($0) } }
     }
-    var textStyle: TextKey?
   #endif
 }
 

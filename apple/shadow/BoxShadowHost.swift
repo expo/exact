@@ -1,7 +1,8 @@
+import ObjectiveC
 import UIKit
 
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
-@MainActor final class BoxShadowHost: SessionAttachment {
+@MainActor final class BoxShadowHost {
   private struct Carriers {
     var outer = [CALayer](), inset = [CALayer]()
     weak var owner: UIView?
@@ -33,11 +34,22 @@ import UIKit
   }
 
   private var entries: [UInt32: Carriers] = [:]
+  private static let token = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  init(on _: SessionView) {}
-
-  func willDetach(from view: SessionView) {
-    for id in Array(entries.keys) { retire(id) }
+  static func attached(to view: SessionView) -> BoxShadowHost? {
+    objc_getAssociatedObject(view, key) as? BoxShadowHost
+  }
+  static func ensure(on view: SessionView) -> BoxShadowHost {
+    if let existing = attached(to: view) { return existing }
+    let host = BoxShadowHost()
+    objc_setAssociatedObject(view, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return host
+  }
+  static func detach(from view: SessionView) {
+    guard let host = attached(to: view) else { return }
+    for id in Array(host.entries.keys) { host.retire(id) }
+    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   fileprivate func sync(_ id: UInt32, on session: SessionView, snapshot: Snapshot) {

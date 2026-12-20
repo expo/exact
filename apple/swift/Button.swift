@@ -78,14 +78,19 @@ extension SessionView {
       let (imageKey, hasSymbolTint) = (ButtonImageKey.none, false)
     #endif
     let traits = traitCollection
-    var signature = ButtonFaceSignature(
-      face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
-      title: title, titleFont: explicitFont, titleInk: inkKey,
-      contentSizeCategory: traits.preferredContentSizeCategory,
-      legibilityWeight: traits.legibilityWeight, image: imageKey)
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
-      signature.textStyle = textRow.map(ButtonFaceSignature.TextKey.init)
+      let signature = ButtonFaceSignature(
+        face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
+        title: title, titleFont: explicitFont, titleInk: inkKey,
+        contentSizeCategory: traits.preferredContentSizeCategory,
+        legibilityWeight: traits.legibilityWeight, image: imageKey, textStyle: textRow)
+    #else
+      let signature = ButtonFaceSignature(
+        face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
+        title: title, titleFont: explicitFont, titleInk: inkKey,
+        contentSizeCategory: traits.preferredContentSizeCategory,
+        legibilityWeight: traits.legibilityWeight, image: imageKey)
     #endif
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature

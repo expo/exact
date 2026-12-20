@@ -1,4 +1,5 @@
 import Foundation
+import ObjectiveC
 
 #if !os(macOS)
   import UIKit
@@ -36,17 +37,30 @@ private struct PendingImageLoad {
 /// Session-scoped coordinator for native image results (`P9`, `P12`).
 /// Linked only when a plan binds `load` or `error` on an `Image` node.
 @MainActor
-final class ImageLoadHost: SessionAttachment {
+final class ImageLoadHost {
   private var delivered: [UInt32: ImageLoadIdentity] = [:]
   private var pending: [UInt32: PendingImageLoad] = [:]
   private var flushPosted = false
   private enum Phase { case applying, accepted, refused }
   private var phase = Phase.accepted
 
-  init(on _: SessionView) {}
+  private static let token = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  func willDetach(from view: SessionView) {
-    pending.removeAll()
+  private static func attached(to view: SessionView) -> ImageLoadHost? {
+    objc_getAssociatedObject(view, key) as? ImageLoadHost
+  }
+
+  private static func ensure(on view: SessionView) -> ImageLoadHost {
+    if let existing = attached(to: view) { return existing }
+    let created = ImageLoadHost()
+    objc_setAssociatedObject(view, key, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return created
+  }
+
+  static func detach(from view: SessionView) {
+    attached(to: view)?.pending.removeAll()
+    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   static func syncSource(

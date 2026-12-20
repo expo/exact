@@ -1318,7 +1318,6 @@ final class SessionView: UIView {
             source("swift/Button.swift"),
             source("swift/Href.swift"),
             source("transform/TransitionTiming.swift"),
-            source("swift/SessionAttachment.swift"),
             source("transform/TransformHost.swift"),
             source("transform/LayoutPan.swift"),
             source("swift/GestureScroll.swift"),
