@@ -129,11 +129,22 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         Some("8 matches on this page")
     );
     assert!(display.host.find("open-0").is_none());
+    let highlighted = |app: &Display<DirectoryCalls>, index| {
+        let node = app.host.find(&format!("open-{index}")).unwrap();
+        let page = app.host.presented().unwrap();
+        let row = page.controls.iter().find(|c| c.node == node).unwrap().rect;
+        let color = page.frame.pixel(row.x + 8, row.y + 8).unwrap();
+        matches!(color, 0xffdaeee9 | 0xff194b45)
+    };
     let key = |app: &mut Display<DirectoryCalls>, name| {
         app.dispatch(Input::Stroke(name, Default::default(), false), show)
             .unwrap()
     };
     key(&mut display, "End");
+    assert!(
+        highlighted(&display, 127),
+        "last filtered row lost its selection"
+    );
     assert!(display
         .host
         .text("detail")
@@ -142,6 +153,10 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     filter(&mut display, "Ticket 120");
     assert!(display.host.text("detail").is_none());
     key(&mut display, "Home");
+    assert!(
+        highlighted(&display, 120),
+        "single match lost its selection"
+    );
     assert!(display
         .host
         .text("detail")
