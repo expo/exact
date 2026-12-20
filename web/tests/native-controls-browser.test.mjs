@@ -190,17 +190,27 @@ test('press feedback is delivered on the primary down before the action', async 
     expect(await state()).toEqual([[5,12,12],'2']);
   });
 });
-test('a haptic command vibrates its kind after the action commits', async () => {
+test('haptic commands request vibration in order after the action commits', async () => {
   await page('haptic-command', async (evaluate, send) => {
-    await evaluate("window.cues=[];navigator.vibrate=p=>{cues.push(p);return true}");
-    const state=()=>evaluate("[cues.slice(),document.querySelector('[data-testid=count]').textContent]");
-    await pointer(evaluate,send,'[data-testid=save]');
-    expect(await state()).toEqual([[[12,60,12]],'1']);
-    await pointer(evaluate,send,'[data-testid=save]');
-    expect(await state()).toEqual([[[12,60,12],[12,60,12,60,12]],'2']);
-    await evaluate("navigator.vibrate=undefined");
-    await pointer(evaluate,send,'[data-testid=save]');
-    expect(await state()).toEqual([[[12,60,12],[12,60,12,60,12]],'3']);
+    await evaluate(`
+      window.cues = [];
+      window.readCount = () => document.querySelector('[data-testid=count]').textContent;
+      navigator.vibrate = pattern => {
+        cues.push([pattern, readCount()]);
+        return true;
+      };
+    `);
+    const press = async (id, count, patterns) => {
+      await pointer(evaluate, send, `[data-testid=${id}]`);
+      expect(await evaluate("readCount()")).toBe(count);
+      expect(await evaluate("cues.splice(0)")).toEqual(patterns.map(pattern => [pattern, count]));
+    };
+    await press('refuse', '0', []);
+    await press('preview', '0', [5, 12, 12, [12, 60, 12]]);
+    await press('save', '1', [[12, 60, 12]]);
+    await press('save', '2', [[12, 60, 12, 60, 12]]);
+    await evaluate("navigator.vibrate = undefined");
+    await press('save', '3', []);
   });
 });
 test('time uses local dates and updates an inline age at its next minute',async()=>{

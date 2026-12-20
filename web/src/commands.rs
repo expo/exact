@@ -767,6 +767,8 @@ pub(crate) fn wire(
         script.push_str(include_str!("root-font.js"));
     }
     if selection.haptic {
+        let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
+        script.push_str(&format!("const hapticKinds={kinds};"));
         script.push_str(include_str!("haptic.js"));
     }
     if selection.blur {

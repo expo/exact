@@ -102,6 +102,7 @@ fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
 "#;
     let html = publish("press-haptic", source, false);
     assert!(html.contains("navigator.vibrate"));
+    assert!(!html.contains("hapticCue"));
     let late = r#"component App:
   state shown = false
   action show:
@@ -113,19 +114,6 @@ fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
         select value="a" aria-label="New" -exact-press-haptic="selection"
           option "Alpha" value="a"
 "#;
-    let commanded = r#"component App:
-  state count = 0
-  action save:
-    haptic(count > 0 ? "error" : "success")
-    count = count + 1
-  view:
-    column:
-      button "Save" testId="save" press=save
-      text `${count}` testId="count"
-"#;
-    let html = publish("haptic-command", commanded, false);
-    assert!(html.contains("browserCommands.push([hapticCue,"));
-    assert!(!html.contains("data-exact-press-haptic"));
     let html = publish_one("mounted-press-cue", late, false);
     assert!(html.contains("navigator.vibrate"));
     for (guard, cue) in [
@@ -161,6 +149,35 @@ fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
         assert!(!html.contains("navigator.vibrate"));
         assert!(!html.contains("data-exact-press-haptic"));
     }
+}
+
+#[test]
+fn a_haptic_command_publishes_without_a_press_listener() {
+    let source = r#"component App:
+  state count = 0
+  state unknown = "impact-unknown"
+  action save:
+    haptic(count > 0 ? "error" : "success")
+    count = count + 1
+  action refuse:
+    haptic("error")
+    count = 1 / count
+  action preview:
+    haptic("selection")
+    haptic("impact")
+    haptic(unknown)
+    haptic("impact-rigid")
+    haptic("warning")
+  view:
+    column:
+      button "Save" testId="save" press=save
+      button "Refuse" testId="refuse" press=refuse
+      button "Preview" testId="preview" press=preview
+      text `${count}` testId="count"
+"#;
+    let html = publish("haptic-command", source, false);
+    assert!(html.contains("navigator.vibrate"));
+    assert!(!html.contains("data-exact-press-haptic"));
 }
 
 #[test]

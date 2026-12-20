@@ -36,11 +36,7 @@ pub(crate) fn marker(plan: &Plan, id: NodesId, tag: &str) -> Option<&'static str
 }
 
 pub(crate) fn install(arguments: &str) -> String {
-    format!(
-        "{{{}({})({arguments});}}",
-        include_str!("haptic.js"),
-        include_str!("press-haptic.js")
-    )
+    format!("({})({arguments});", include_str!("press-haptic.js"))
 }
 
 pub(crate) fn publish(page: &mut Page) {
