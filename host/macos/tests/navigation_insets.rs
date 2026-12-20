@@ -152,6 +152,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
         "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
         &scroll,
+        include_str!("../swift/GeometryClip.swift"),
         include_str!("../swift/InspectorReader.swift"),
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../swift/ScrollReports.swift"),
@@ -244,6 +245,11 @@ component App
             assert!(!selected.viewport);
             let (header, swift) = emit_links(&selected);
             assert_eq!(swift.contains("final class MacScrollGeometry"), reads);
+            assert_eq!(swift.contains("class MacGeometryClip:"), reads);
+            assert_eq!(
+                swift.contains("typealias MacGeometryClip = NSClipView"),
+                !reads
+            );
             assert_eq!(
                 header.contains("exact_worker_next_scroll_geometry"),
                 reads && worker
@@ -310,12 +316,9 @@ fn navigation_scroll_insets_link_only_for_native_viewport_sessions() {
     }
     let mut origin = selected;
     origin.origin = true;
-    assert!(emit_links(&origin)
-        .1
-        .contains("exact_origin_view_scroll_quiet(session, node, lo, hi)"));
-    assert!(!emit_links(&origin)
-        .1
-        .contains("exact_session_navigation_clearance("));
+    let links = emit_links(&origin).1;
+    assert!(links.contains("let queryAppScrollQuiet = exact_origin_view_scroll_quiet"));
+    assert!(!links.contains("exact_session_navigation_clearance("));
 }
 
 #[test]

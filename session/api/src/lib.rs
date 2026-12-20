@@ -134,8 +134,8 @@ pub enum Op {
     TakeRevision,
     Resize(Viewport),
     /// Set the authored size and optional top, right, bottom and left insets.
-    /// The host preference supplies the font size.
-    TestViewport(Viewport, Option<[f32; 4]>),
+    /// The last field selects a separating hinge. The host supplies the font size.
+    TestViewport(Viewport, Option<[f32; 4]>, #[serde(default)] bool),
     Acknowledge(Acknowledgement),
     Refuse(Acknowledgement),
     Open(String),
@@ -500,6 +500,8 @@ pub enum Code {
     NoHost,
     /// A host is opening, or the handle does not belong to this session.
     Busy,
+    /// The hostless engine could not start for this operation.
+    Engine,
     /// A checked edit could not identify its declaration.
     EditRefused,
 }

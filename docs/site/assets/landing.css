@@ -181,7 +181,7 @@ html[data-theme="dark"] #landing [data-testid="agent-prompt-copy"] img { filter:
 @media (max-width: 600px) {
   #landing-header { margin: 26px 24px 0; }
   #landing-intro { margin: 27px 24px 32px; }
-  #landing-platforms { flex-basis: 100%; padding-inline: 0; margin-top: 12px; }
+  #landing-platforms { flex-basis: 100%; padding-inline: 0; margin-top: 44px; }
   #landing-showcase { min-height: calc(100vw + 88px); padding-inline: 24px; }
   #landing-footer { inset-inline: 24px; }
 }
@@ -189,7 +189,7 @@ html[data-theme="dark"] #landing [data-testid="agent-prompt-copy"] img { filter:
   #landing-thumb { transition: transform 180ms ease; }
   #landing-actions a, #landing-actions button { transition: background-color 150ms ease; }
   #landing-copy { animation: landing-copy-reveal 900ms cubic-bezier(.22, .61, .36, 1) 180ms backwards; }
-  #landing-copy .landing-copy-word { display: inline-block; }
+  #landing-copy .landing-copy-word { display: inline-block; pointer-events: none; }
   #landing [data-testid="placeholder-start-link"],
   #landing [data-testid="agent-prompt-copy"],
   #landing-platforms > img { animation: landing-control-reveal 160ms ease-out backwards; }

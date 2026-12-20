@@ -535,7 +535,7 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
         }
-        if self.scroll && !self.canvas && (self.owner.scroll_geometry || universal) {
+        if self.scroll && !self.canvas && self.owner.scroll_geometry {
             let _ = writeln!(out, "typealias GeometryScrollBase = {scroll}");
             out.push_str(include_str!("../../../swift/ScrollGeometry.swift"));
             scroll = "GeometryScroll";

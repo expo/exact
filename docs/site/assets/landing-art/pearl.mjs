@@ -11,7 +11,6 @@ export function pearl(renderer, onReady, onError) {
     studio: { value: null },
     studioTilt: { value: new Vector2() },
     flowTime: { value: 0 },
-    edgeProgress: { value: 1 },
     opacity: { value: 0 },
   };
   const material = new ShaderMaterial({
