@@ -267,13 +267,13 @@ pub(super) fn check_source(
             return None;
         }
         match session.check_target(&path, request.host, &mut report.files) {
-            Ok(Ordinary(plan, map)) if actor_only => {
+            Ok(Ordinary(plan, map)) if host == "ios" => {
                 if let Err(why) = exact_apple_tool::build::check_data_actor(&plan, &map) {
                     target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                 }
-                None
-            }
-            Ok(Ordinary(plan, map)) if host == "ios" => {
+                if actor_only {
+                    return None;
+                }
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
                     Ok(plan) => Some((host, plan, map, false)),
                     Err(why) => {
@@ -449,9 +449,6 @@ pub(super) fn check_source(
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);
         let mut ios_refusals = Vec::new();
         if host == "ios" {
-            if let Err(why) = exact_apple_tool::build::check_data_actor(&plan, map) {
-                findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
-            }
             // Prepared archives supply their own Info.plist, checked at export.
             let from_source = request.verb == "check"
                 || (request.verb == "build" && request.string("store-input").is_none());

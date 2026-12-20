@@ -32,7 +32,7 @@ pub fn compile(
     sources: &[String],
     release: bool,
 ) -> Result<Vec<u8>, String> {
-    compile_app(dir, declarations, sources, release, false)
+    compile_app(dir, declarations, sources, release, None)
 }
 
 pub fn compile_app(
@@ -40,8 +40,13 @@ pub fn compile_app(
     declarations: &str,
     sources: &[String],
     release: bool,
-    actor: bool,
+    actor: Option<&str>,
 ) -> Result<Vec<u8>, String> {
+    if let Some(name) = actor {
+        if !sources.iter().any(|s| s == name) {
+            return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
+        }
+    }
     let mode = if release {
         BuildMode::Release
     } else {
@@ -49,5 +54,5 @@ pub fn compile_app(
             skip_typecheck: false,
         }
     };
-    compile_module_bytes(dir, declarations, sources, mode, actor)
+    compile_module_bytes(dir, declarations, sources, mode, actor.is_some())
 }

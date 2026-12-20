@@ -44,7 +44,7 @@ impl Lease {
         self.0.epoch == engine.current_auth_epoch() && self.current()
     }
 
-    fn current(&self) -> bool {
+    pub(super) fn current(&self) -> bool {
         self.0.generation.load(Ordering::Acquire) == self.1
     }
 }

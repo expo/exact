@@ -145,6 +145,7 @@ impl Worker {
         bytecode: Vec<u8>,
         library: String,
         wake: Wake,
+        #[cfg(feature = "data-actor")] source: &'static str,
     ) -> Result<Self, String> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
@@ -158,11 +159,7 @@ impl Worker {
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(
-                    option_env!("EXACT_DATA_ACTOR").unwrap_or(""),
-                    initial,
-                    &bytecode,
-                ) else {
+                let Ok(actor) = actor::Actor::new(source, initial, &bytecode) else {
                     wake.post(true);
                     return;
                 };
@@ -438,7 +435,15 @@ pub unsafe extern "C" fn exact_mac_calls_start(
     } else {
         slice::from_raw_parts(input, input_len).to_vec()
     };
-    Worker::start(plan, input, library, wake).map_or(std::ptr::null_mut(), |worker| {
+    Worker::start(
+        plan,
+        input,
+        library,
+        wake,
+        #[cfg(feature = "data-actor")]
+        option_env!("EXACT_DATA_ACTOR").unwrap_or(""),
+    )
+    .map_or(std::ptr::null_mut(), |worker| {
         Box::into_raw(Box::new(worker)).cast()
     })
 }

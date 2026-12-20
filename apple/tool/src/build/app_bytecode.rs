@@ -60,9 +60,7 @@ pub(super) fn resolve(
             .ok_or("missing TypeScript declarations for app.ts")?;
         let expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        let actor = map
-            .admitted_manifest()
-            .is_some_and(|(m, _)| m.data_actor().is_some());
+        let actor = map.admitted_manifest().and_then(|(m, _)| m.data_actor());
         return calls::compile_app(dir, &declarations.text, &expected, !development, actor)
             .map(Some);
     }

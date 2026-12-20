@@ -47,7 +47,7 @@ struct Host {
     requests: mpsc::Receiver<modules::Dispatch>,
 }
 
-fn host(session: u64, source: &str) -> Host {
+fn plan() -> Vec<u8> {
     let mut plan = PlanBuilder::from_plan(
         contract::compile(
             r#"
@@ -74,7 +74,11 @@ component App:
         "",
         "",
     );
-    let plan = plan.finish().unwrap().encode();
+    plan.finish().unwrap().encode()
+}
+
+fn host(session: u64, source: &str) -> Host {
+    let plan = plan();
     let code = compile_module("app.ts", source).unwrap().bytes;
     let mut engine =
         crate::core_engine(&plan, session, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
@@ -152,7 +156,6 @@ fn seeded_data_actor_isolates_sibling_and_login() {
     a.expect(2.);
     host(2, SOURCE).expect(1.);
     a.expect(3.);
-    let old = a.jobs.actor.vm.instance().identity();
     let late = a.parked(0);
     let stale = a.login.capture();
     assert!(stale.live(&a.engine));
@@ -165,14 +168,69 @@ fn seeded_data_actor_isolates_sibling_and_login() {
     assert!(a.jobs.complete(late).is_empty());
     a.expect(2.);
     assert_eq!(a.jobs.actor.vm.account_partition_epoch(), 1);
-    drop(a);
-    host(1, SOURCE).expect(1.);
-    let mut changed = host(1, &SOURCE.replace("return ++n;", "return n++ * 2 + 1;"));
-    changed.expect(1.);
-    assert_ne!(
-        old.bytecode_digest,
-        changed.jobs.actor.vm.instance().identity().bytecode_digest
-    );
+}
+
+#[test]
+fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
+    use std::time::Duration;
+    unsafe extern "C" fn notify(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn release(_: *mut c_void) {}
+
+    let batch = host(1, SOURCE).batch;
+    let plan = plan();
+    let changed = SOURCE.replace("return ++n;", "return n++ * 2 + 1;");
+    let mut late = None;
+    for (source, second) in [
+        (SOURCE, 2.),
+        (SOURCE, 2.),
+        (changed.as_str(), 3.),
+        (SOURCE, 2.),
+    ] {
+        let bytes = compile_module("app.ts", source).unwrap().bytes;
+        let wake = Wake {
+            context: std::ptr::null_mut(),
+            notify,
+            release,
+        };
+        let worker = Worker::start(
+            BootBytes::from(plan.as_slice()),
+            bytes,
+            String::new(),
+            wake,
+            "count",
+        )
+        .unwrap();
+        if let Some(nested) = late.take() {
+            let nested: crate::app_modules::Nested<Ticket> = nested;
+            assert!(!nested.complete.actor.as_ref().unwrap().current());
+            (nested.complete.send)(Some(Ok(Value::Number(10.).to_bytes())));
+        }
+        let send = |calls| {
+            worker
+                .requests
+                .send(Request::Calls(calls, worker.login.capture()))
+                .unwrap()
+        };
+        let limit = Duration::from_secs(10);
+        for n in [1., second] {
+            send(batch.clone());
+            let output = worker.replies.recv_timeout(limit).unwrap();
+            assert_eq!(output.answers.len(), 2);
+            for ((_, reply), call) in output.answers.into_iter().zip(&batch) {
+                assert_eq!(reply, value(if call.source == "count" { n } else { 1. }));
+            }
+        }
+        let mut call = batch.iter().find(|c| c.source == "count").unwrap().clone();
+        call.args = Value::list(vec![Value::str("wait")]).to_bytes();
+        send(vec![call]);
+        late = Some(
+            worker
+                .nested
+                .recv_timeout(limit)
+                .unwrap()
+                .bind(worker.requests.clone()),
+        );
+    }
 }
 
 #[test]

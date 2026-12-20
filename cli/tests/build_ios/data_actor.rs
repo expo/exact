@@ -77,7 +77,7 @@ fn seeded_data_actor_admission() {
     fs::create_dir_all(dir.join("modules/localdata")).unwrap();
     write(
         "modules/localdata/module.contract",
-        "module:\n  async count() -> number\n",
+        "module:\n  stream count: number latest-value\n",
     );
     write(
         "app.json",
