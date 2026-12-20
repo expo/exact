@@ -866,11 +866,16 @@ pub fn parse(text: &str) -> Result<Option<Dimension>, EnvRefusal> {
 pub fn browser_css(c: super::Comparison, out: &mut String) {
     let mut text = String::new();
     c.css(&mut text);
+    browser_css_text(&text, out);
+}
+
+/// Apply the same region names to a checked length with live numeric slots.
+pub fn browser_css_text(text: &str, out: &mut String) {
     if !text.contains("-exact-") && !text.contains('\\') {
-        out.push_str(&text);
+        out.push_str(text);
         return;
     }
-    let mut input = cssparser::ParserInput::new(&text);
+    let mut input = cssparser::ParserInput::new(text);
     rename_regions(&mut cssparser::Parser::new(&mut input), out);
 }
 
