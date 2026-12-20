@@ -372,7 +372,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     }
     let read_fields = plan.viewport_reads();
     let topology = topology::Watches::new(read_fields);
-    let gated = gated_viewport(plan);
+    let gated = gated_viewport(plan) || crate::texts::live_clock(plan);
     let projected = projected_viewport(plan, read_fields, gated);
     let transactional_sample = projected && gated;
     let replace = crate::active::events::replace_once;

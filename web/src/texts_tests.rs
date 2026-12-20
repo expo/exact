@@ -25,6 +25,7 @@ fn localized_texts_publish_the_base_table_inline_and_each_other_as_an_asset() {
             "{html}"
         );
         assert!(!html.contains("Dinge") && !html.contains("Sachen"));
+        assert!(!html.contains("localStorage") && !html.contains("setLocale"));
         let asset = |locale| {
             std::fs::read_to_string(request.out.join(format!("exact-texts/{locale}.json")))
         };

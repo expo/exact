@@ -74,7 +74,7 @@ The web check also reads the folder's `app.json` manifest (see [Files, indentati
 
 - The web build refuses some expressions that read state, including the [record update](#records) and the call to `floor` in the [price function](#functions) (`web.static-required`).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on iOS, Android, macOS and Linux. The web build refuses runtime lookups. All five hosts reject `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on all five targets. Only the web accepts `setLocale`.
 
 ## Files, indentation and literals
 
@@ -878,7 +878,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 ### Translated text
 
-On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. None of the five `exact check` targets, including the web, accepts `setLocale` to switch languages while the app runs.
+On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. On the web, the page starts with the base text and loads the table for the browser's language unless the app has saved a choice.
 
 Put one flat JSON object per locale in `strings/<locale>.json` next to `app.contract`. The first argument to `t` is the key. Named arguments fill placeholders such as `{name}`.
 
@@ -904,4 +904,6 @@ When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app sho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-`exact check web` refuses this example with `web.static-required` because it needs a runtime lookup. If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
+On the web, call `setLocale("de")` in an action to switch to German. The page keeps the choice in local storage under the app ID and uses it on the next load. Call `setLocale("")` to forget the choice and follow the browser again. The other four targets reject `setLocale`.
+
+If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.

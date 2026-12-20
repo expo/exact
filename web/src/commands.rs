@@ -46,6 +46,7 @@ pub(crate) struct Selection {
     event_commands: bool,
     module_command: bool,
     pub(crate) scheme: bool,
+    pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
     pub window: bool,
@@ -60,7 +61,7 @@ pub(crate) struct Selection {
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let selection = selected(plan);
-    selection.browser || selection.scheme
+    selection.browser || selection.scheme || selection.locale
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
@@ -189,7 +190,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
-                "setLocale" => {}
+                "setLocale" => seen.locale = true,
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
@@ -237,6 +238,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 name,
                 "setMode"
                     | "setScheme"
+                    | "setLocale"
                     | "setRootFontSize"
                     | "haptic"
                     | "showModal"
@@ -576,6 +578,7 @@ impl Selection {
             || self.game_message
             || self.module_command
             || self.root_font
+            || self.locale
             || self.haptic
             || self.close_dialog
             || self.dialog && self.defer_dialog

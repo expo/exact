@@ -867,11 +867,7 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
     let web = check("web");
-    assert_eq!(web.exit_code, 1);
-    assert!(web
-        .findings
-        .iter()
-        .any(|d| d.id == "web.static-required" && d.message.contains("Call lowering (T)")));
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
 
     let switch = r#"component App:
   action change:
@@ -880,7 +876,9 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     button("Switch", press=change)
 "#;
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    for host in runtime.into_iter().chain(["web"]) {
+    let web = check("web");
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in runtime {
         let out = check(host);
         assert_eq!(out.exit_code, 1, "{host}");
         assert!(
