@@ -296,7 +296,7 @@ final class AppearanceChecks {
       func flick(_ start: CGFloat, interrupting: Bool = false) -> CGFloat {
         rail.contentOffset.x = x(start)
         rail.coasting = interrupting
-        beginSnapDrag(host, rail)
+        MainActor.assumeIsolated { beginSnapDrag(host, rail) }
         rail.contentOffset.x = x(start + 20)
         var target = CGPoint(x: x(300), y: 0)
         host.scrollViewWillEndDragging(
