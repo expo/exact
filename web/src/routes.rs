@@ -1063,6 +1063,10 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         source = replace_once(&source, "crypto.randomUUID()", crate::mutation::PREVIEW_ID)?;
     }
     let sweep = !options.deferred_local && crate::mutation::order_route_gates(plan, &mut source)?;
+    let esm = crate::app_data::esm::enabled(plan);
+    let esm_sweep = esm && crate::mutation::repeat_page_gates(plan);
+    let source = select_template(&source, "esm-sweep", esm_sweep);
+    let source = select_template(&source, "esm-batch", esm && !esm_sweep);
     let source = select_template(&source, "gate-sweep", sweep);
     let source = select_template(&source, "platform-gates", viewport);
     let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());

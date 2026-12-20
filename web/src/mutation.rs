@@ -801,9 +801,6 @@ pub(crate) fn script(
     }
     runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
     runtime = crate::web_keep::wire_runtime(plan, &kept_indices, routed, runtime, &mut head);
-    if plan.facts.app_module.enabled() {
-        head = crate::app_data::esm::wire_route_gates(head, repeat_page_gates(plan));
-    }
     if delivery && !plan.resource_pages.is_empty() {
         runtime = gates::order_page_gates(plan, &mut head, runtime)?;
     }
