@@ -382,7 +382,6 @@ grow = [
   [34, "Share one observer across selected document edges and preserve fractional CSS insets (LLP 1263.000 D2)."],
   [99, "Clip covered route panes and restore focus and pointer input on traversal (LLP 1172.007.000 D6)."],
   [-169, "Share activation flags, input checks and route emitters. Retain 150 of the 319 lines saved (LLP 1177.010 W5)."],
-  [45, "Emit browser test hooks in a development build that asks for them."],
 ]
 
 [[piece]]
@@ -513,7 +512,6 @@ grow = [
   [178, "Record a native drawing release and prepare signed content against it without a compiler (LLP 1231.000 D30)."],
   [11, "Link the artwork compositor separately from the button projector (LLP 1231.000 D30)."],
   [3, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1247.000 D2)."],
-  [8, "Select browser test hooks with --test-hooks on a development web build."],
 ]
 
 [[piece]]

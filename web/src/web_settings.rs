@@ -1,5 +1,5 @@
 //! Standalone web pages persist root slots by plan digest or a declared settings key.
-use super::{persist_prefix, slot_decoder, Plan};
+use super::{slot_decoder, Plan};
 use crate::resource::quote;
 use crate::routes::select_template;
 use serde::Deserialize;
@@ -72,7 +72,8 @@ pub(crate) fn runtime(
         rows.push(format!("[{index},{key},{decode},{imports}{window}]"));
     }
     let prefix = if plain > 0 {
-        format!("PERSIST_PRE='{}',", persist_prefix(plan))
+        let digest = crate::web_keep::plan_digest12(plan);
+        format!("PERSIST_PRE='exact:persist:v1:{digest}:',")
     } else {
         String::new()
     };

@@ -1131,14 +1131,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "", "settle(true,v)", "", "", "")
     };
-    let call = crate::test_hooks::source_call(
-        plan,
-        if owned {
-            "$sourceCall(fn,args)"
-        } else {
-            "fn(...args)"
-        },
-    );
+    let call = if owned {
+        "$sourceCall(fn,args)"
+    } else {
+        "fn(...args)"
+    };
+    let call = crate::test_hooks::source_call(plan, "fnName", "args", call);
     let immediate = landed.replace("cur.", "row.");
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
@@ -1255,20 +1253,27 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
     let replace = crate::active::events::replace_once;
     if delivery {
         // Check the raw result before await or a promise chain can unwrap it.
-        if plan.facts.app_module.has_owned_sources() {
+        let owned = plan.facts.app_module.has_owned_sources();
+        if owned || plan.facts.test_hooks {
             if page_calls(plan) {
-                runtime = replace(
-                    &runtime,
-                    "mod[source](...entry.request.pageArgs)",
-                    "$sourceCall(mod[source],entry.request.pageArgs,mod)",
-                )?;
+                let args = "entry.request.pageArgs";
+                let original = "mod[source](...entry.request.pageArgs)";
+                let call = if owned {
+                    "$sourceCall(mod[source],entry.request.pageArgs,mod)"
+                } else {
+                    original
+                };
+                let call = crate::test_hooks::source_call(plan, "source", args, call);
+                runtime = replace(&runtime, original, &call)?;
             }
             if runtime.contains("async function appMutationStart(") {
-                runtime = replace(
-                    &runtime,
-                    "await call(...args)",
-                    "await $sourceCall(call,args)",
-                )?;
+                let call = if owned {
+                    "$sourceCall(call,args)"
+                } else {
+                    "call(...args)"
+                };
+                let call = crate::test_hooks::source_call(plan, "appSource", "args", call);
+                runtime = replace(&runtime, "await call(...args)", &format!("await {call}"))?;
             }
         }
         if crate::resource::sources::keyed(plan) {

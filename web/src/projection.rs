@@ -277,6 +277,7 @@ pub(crate) fn project_plan<'p>(
     #[cfg(test)]
     census.observe_routes(&mut plan);
     plan.facts.development = census.development;
+    plan.facts.test_hooks = census.test_hooks;
     plan.facts.drawings = census.drawings.clone();
     plan.facts.worlds = census.worlds.clone();
     plan.facts.mounted_refs = census.mounted_refs;

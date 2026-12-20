@@ -11,14 +11,20 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
     let recording = Some(&recording);
     Ok(if let Some(embed) = &options.embed {
         web::build_recorded_embed(&options.build, embed, recording)
-    } else if options.test_hooks {
-        web::build_with_test_hooks(&options.build)
     } else if options.agent_manifest {
         web::build_recorded_with_agent_manifest(&options.build, recording)
-    } else if json {
-        web::build_recorded(&options.build, recording)
     } else {
-        web::build_recorded_with_measure(&options.build, recording, web::Measure::RawOnly)
+        let publish = if options.test_hooks {
+            web::build_recorded_with_test_hooks
+        } else {
+            web::build_recorded_with_measure
+        };
+        let measure = if json {
+            web::Measure::ExactBrotli
+        } else {
+            web::Measure::RawOnly
+        };
+        publish(&options.build, recording, measure)
     })
 }
 
@@ -117,8 +123,10 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     if test_hooks && !development {
         return Err("--test-hooks needs --dev".into());
     }
-    if test_hooks && (agent_manifest || embed_flag) {
-        return Err("--test-hooks cannot be combined with --agent-manifest or --embed".into());
+    if test_hooks && (agent_manifest || embed_flag || fragment.is_some()) {
+        return Err(
+            "--test-hooks cannot be combined with --agent-manifest, --embed or --fragment".into(),
+        );
     }
     if agent_manifest && fragment.is_some() {
         return Err("--agent-manifest cannot be combined with --fragment".into());
@@ -132,26 +140,14 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     if element.is_some() && !embed_flag {
         return Err("--element requires --embed".into());
     }
+    use web::route_embed::HistoryMode;
     let history_mode = match history.as_deref() {
-        None => {
-            if embed_flag {
-                exact_static_web::route_embed::HistoryMode::Memory
-            } else {
-                exact_static_web::route_embed::HistoryMode::Document
-            }
-        }
-        Some("document") => exact_static_web::route_embed::HistoryMode::Document,
-        Some("memory") => {
-            if !embed_flag {
-                return Err("--history memory requires --embed".into());
-            }
-            exact_static_web::route_embed::HistoryMode::Memory
-        }
-        Some("hash") => {
-            if !embed_flag {
-                return Err("--history hash requires --embed".into());
-            }
-            exact_static_web::route_embed::HistoryMode::Hash
+        None if embed_flag => HistoryMode::Memory,
+        None | Some("document") => HistoryMode::Document,
+        Some("memory") if embed_flag => HistoryMode::Memory,
+        Some("hash") if embed_flag => HistoryMode::Hash,
+        Some(mode @ ("memory" | "hash")) => {
+            return Err(format!("--history {mode} requires --embed"));
         }
         Some(other) => {
             return Err(format!(
@@ -197,87 +193,64 @@ mod tests {
     }
 
     #[test]
+    fn test_hooks_keep_the_build_record_and_json_measurements() {
+        let temp = tempfile::tempdir().unwrap();
+        let publish = |name: &str, previous: Option<&str>| {
+            let out = temp.path().join(name);
+            let mut args = s(&[
+                "build",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"),
+                "--out",
+                out.to_str().unwrap(),
+                "--dev",
+                "--test-hooks",
+                "--json",
+            ]);
+            if let Some(previous) = previous {
+                args.extend(s(&[
+                    "--previous",
+                    temp.path().join(previous).to_str().unwrap(),
+                ]));
+            }
+            build(&args, true).unwrap()
+        };
+        let refused = publish("refused", Some("missing"));
+        assert_ne!(refused.exit_code, 0);
+        assert!(!temp.path().join("refused").exists());
+        let first = publish("first", None);
+        assert_eq!(first.exit_code, 0);
+        assert!(first.result["files"][0]["brotli"].is_number());
+        assert_eq!(publish("second", Some("first")).exit_code, 0);
+    }
+
+    fn flags(extra: &[&str]) -> Result<Options, String> {
+        parse(&s(&[&["build", "app", "--out", "dist"], extra].concat()))
+    }
+
+    #[test]
     fn embed_history_and_element_cli_flags_validate_cleanly_1212_002() {
-        let mem = parse(&s(&["build", "app", "--out", "dist", "--embed"])).unwrap();
-        assert_eq!(
-            mem.embed,
-            Some(exact_static_web::EmbedBuild {
-                history: exact_static_web::route_embed::HistoryMode::Memory,
-                custom_element: None,
-            })
-        );
-        let hash = parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--embed",
-            "--history",
-            "hash",
-            "--element",
-            "x-notes",
-        ]))
-        .unwrap();
-        assert_eq!(
-            hash.embed,
-            Some(exact_static_web::EmbedBuild {
-                history: exact_static_web::route_embed::HistoryMode::Hash,
-                custom_element: Some("x-notes".into()),
-            })
-        );
-        // W1: --history memory without --embed is refused!
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--history",
-            "memory"
-        ]))
-        .is_err());
-        // Mutual exclusions:
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--embed",
-            "--fragment",
-            "root"
-        ]))
-        .is_err());
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--embed",
-            "--agent-manifest"
-        ]))
-        .is_err());
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--json",
-            "--closure"
-        ]))
-        .is_ok());
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--element",
-            "x-notes"
-        ]))
-        .is_err());
-        // Test hooks exist only in a development build.
-        let hooks =
-            |extra: &[&str]| parse(&s(&[&["build", "app", "--out", "dist"], extra].concat()));
-        assert!(hooks(&["--dev", "--test-hooks"]).is_ok_and(|o| o.test_hooks));
-        assert!(hooks(&["--test-hooks"]).is_err());
-        assert!(hooks(&["--dev", "--test-hooks", "--agent-manifest"]).is_err());
+        use web::route_embed::HistoryMode;
+        let embed = |args: &[&str]| flags(args).unwrap().embed.unwrap();
+        let mem = embed(&["--embed"]);
+        assert_eq!(mem.history, HistoryMode::Memory);
+        assert_eq!(mem.custom_element, None);
+        let hash = embed(&["--embed", "--history", "hash", "--element", "x-notes"]);
+        assert_eq!(hash.history, HistoryMode::Hash);
+        assert_eq!(hash.custom_element.as_deref(), Some("x-notes"));
+        assert!(flags(&["--history", "memory"]).is_err());
+        assert!(flags(&["--embed", "--fragment", "root"]).is_err());
+        assert!(flags(&["--embed", "--agent-manifest"]).is_err());
+        assert!(flags(&["--json", "--closure"]).is_ok());
+        assert!(flags(&["--element", "x-notes"]).is_err());
+    }
+
+    #[test]
+    fn test_hooks_require_a_standalone_development_build() {
+        assert!(flags(&["--dev", "--test-hooks"]).is_ok_and(|o| o.test_hooks));
+        assert!(flags(&["--test-hooks"]).is_err());
+        assert!(flags(&["--dev", "--test-hooks", "--fragment", "left"]).is_err());
+        for flag in ["--agent-manifest", "--embed", "--test-hooks"] {
+            assert!(flags(&["--dev", "--test-hooks", flag]).is_err());
+        }
     }
 }

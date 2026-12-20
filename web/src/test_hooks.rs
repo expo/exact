@@ -1,101 +1,48 @@
-//! A development build's test hooks: a reader for root states, derives and
-//! resources, and an interceptor for app source calls, for a browser runner
-//! of `.test.contract` files. Only `build_with_test_hooks` selects them, so a
-//! release or plain development build carries none of these bytes.
-use crate::plan::Plan;
-use exact_plan::TypeKind;
+//! Browser access to a development publication's held root values and app calls.
+use crate::{app_data::esm::encode_arg, plan::Plan, resource::quote};
+use std::borrow::Cow;
 
-/// Lets a runner answer an app source call: `__exactSourceCall(name, args, run)`
-/// returns the answer, or calls `run` for the app's own. `call` runs the app's own.
-pub(crate) fn source_call(plan: &Plan, call: &str) -> String {
-    if plan.facts.test_hooks.get() {
-        format!("(globalThis.__exactSourceCall?globalThis.__exactSourceCall(fnName,args,()=>{call}):{call})")
+pub(crate) fn source_call<'a>(plan: &Plan, name: &str, args: &str, call: &'a str) -> Cow<'a, str> {
+    if plan.facts.test_hooks {
+        format!("$testCall({name},{args},()=>{call})").into()
     } else {
-        call.to_owned()
+        call.into()
     }
 }
 
-/// Records whether this publication carries the hooks, so the source runtime
-/// wraps its calls, and returns the reader's emitter.
-pub(crate) fn select<'a>(
-    plan: &'a Plan,
-    census: &crate::census::Census,
-) -> impl Fn(&[u32], &[(usize, u32)]) -> String + 'a {
-    plan.facts.test_hooks.set(census.test_hooks);
-    move |reached, persisted| runtime(plan, reached, persisted)
-}
-
-/// `globalThis.__exactTest`: `read(name)` decodes a root state, derive or
-/// resource to plain JSON (records as objects), `has(name)` says whether one
-/// exists, `pending()` counts resources still loading, and `persistKeys` maps
-/// each persisted state to its storage key, so a runner can seed it.
-fn runtime(plan: &Plan, reached: &[u32], persisted: &[(usize, u32)]) -> String {
-    if !plan.facts.test_hooks.get() {
-        return String::new();
-    }
-    use crate::resource::quote;
-    let types = plan
-        .types
-        .iter()
-        .enumerate()
-        .filter_map(|(id, t)| match t.kind {
-            TypeKind::Record => {
-                let fields = t
-                    .fields
-                    .iter()
-                    .map(|f| {
-                        let f = plan.field(f);
-                        format!("[{},{}]", quote(plan.str(f.name)), f.ty.0)
-                    })
-                    .collect::<Vec<_>>();
-                Some(format!("{id}:[0,[{}]]", fields.join(",")))
-            }
-            TypeKind::List => t.elem.map(|e| format!("{id}:[1,{}]", e.0)),
-            TypeKind::Option => t.elem.map(|e| format!("{id}:[2,{}]", e.0)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+pub(crate) fn runtime(plan: &Plan, reached: &[u32], root_only: bool) -> Result<String, String> {
     let mut values = Vec::new();
+    let mut expose = |name, ty, expr: String| -> Result<(), String> {
+        let key = quote(plan.str(name));
+        let value = encode_arg(plan, ty, "v", 0)?;
+        let getter = if value == "v" {
+            expr
+        } else {
+            format!("(v=>v==null?v:{value})({expr})")
+        };
+        values.push(format!("[{key}]:()=>{getter}"));
+        Ok(())
+    };
     for (i, id) in reached.iter().enumerate() {
         let s = &plan.slots[*id as usize];
         if s.owner.is_none() {
-            values.push(format!("{}:[()=>s{i},{}]", quote(plan.str(s.name)), s.ty.0));
+            expose(s.name, s.ty, format!("s{i}"))?;
         }
     }
+    // A test read must never start a derive or alter its dependency cache.
     let derives = plan.facts.derive_functions.borrow();
     for (id, d) in plan.derives.iter().enumerate() {
-        if d.owner.is_none() && derives.contains_key(&(id as u32)) {
-            values.push(format!(
-                "{}:[()=>d{id}(''),{}]",
-                quote(plan.str(d.name)),
-                d.ty.0
-            ));
+        if d.owner.is_none() && !d.unsettled && derives.contains_key(&(id as u32)) {
+            let key = if root_only {
+                id.to_string()
+            } else {
+                format!("'{id}|'")
+            };
+            expose(d.name, d.ty, format!("deriveCache.get({key})?.value"))?;
         }
     }
     for (i, r) in plan.resources.iter().enumerate() {
-        values.push(format!(
-            "{}:[()=>resources[{i}]?.value,{}]",
-            quote(plan.str(r.name)),
-            r.ty.0
-        ));
+        expose(r.name, r.ty, format!("resources[{i}]?.value"))?;
     }
-    let prefix = crate::web_persist::persist_prefix(plan);
-    let keys = persisted
-        .iter()
-        .map(|&(_, id)| {
-            let name = plan.str(plan.slots[id as usize].name);
-            format!("{}:{}", quote(name), quote(&format!("{prefix}{name}")))
-        })
-        .collect::<Vec<_>>();
-    // A list decodes each element, an option its value, a record its fields by name.
-    format!(
-        "{{const T={{{}}},V={{{}}},P={{{}}};const decode=(v,t)=>{{const m=T[t];if(v==null||!m)return v;if(m[0]===2)return decode(v,m[1]);if(m[0]===1)return Array.isArray(v)?v.map(x=>decode(x,m[1])):v;return Array.isArray(v)?Object.fromEntries(m[1].map(([n,f],i)=>[n,decode(v[i],f)])):v}};globalThis.__exactTest={{read(n){{if(!Object.hasOwn(V,n))return undefined;const [get,t]=V[n];return decode(get(),t)}},has:n=>Object.hasOwn(V,n),persistKeys:P,pending:()=>typeof resources==='undefined'?0:resources.filter(r=>r?.pending).length}}}}",
-        types.join(","),
-        values.join(","),
-        keys.join(","),
-    )
+    Ok(include_str!("test-hooks.js").replace("/*values*/", &values.join(",")))
 }
-
-#[cfg(test)]
-#[path = "test_hooks_tests.rs"]
-mod tests;

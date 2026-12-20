@@ -182,7 +182,7 @@ pub(crate) struct Facts {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) development: bool,
-    pub(crate) test_hooks: std::cell::Cell<bool>,
+    pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
         OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,
@@ -371,6 +371,7 @@ impl Facts {
             motion,
             media,
             development,
+            test_hooks,
             authored_tab_keys,
             route_options,
             app_id,
@@ -387,6 +388,7 @@ impl Facts {
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
         target.app_module.clone_from(&self.app_module);
+        target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
