@@ -287,7 +287,9 @@ In a packaged display the assignment can precede literal writes to
 other transient state. Accept only number, string and boolean literals.
 Reject a transformed input, another write to the field, a computed
 value or a persisted target. A search can then reset its cursor
-in the same action without replacing the editor.
+in the same action without replacing the editor. When the assignment
+fails admission, name the bound state. Explain that in a display the
+direct assignment must come first.
 
 Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.

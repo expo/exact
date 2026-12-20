@@ -221,7 +221,8 @@ Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
 packaged app's [Sources](files/main.rs) implementation. Put one
 permanent, single-line input above the list. Give it a label and a
 maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
-string. The input action alone writes that string.
+string. The input action alone writes that string. Its first statement
+must assign the argument directly to the bound state, before any reset.
 
 ```text
   state query = ""
