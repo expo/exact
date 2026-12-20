@@ -152,11 +152,6 @@ impl Session {
         (f32::INFINITY, f32::NEG_INFINITY, across)
     }
 
-    #[cfg(test)]
-    pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
-        self.encode_delta_with_ids(rev, renewed, &[], force_whole);
-    }
-
     pub(crate) fn encode_delta_with_ids(
         &mut self,
         rev: &Revision,

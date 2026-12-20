@@ -8,6 +8,17 @@ use exact_scene::flag;
 #[cfg(all(exact_native, exact_scene_admission))]
 use exact_scene::Material;
 
+impl Session {
+    pub(crate) fn encode_delta(
+        &mut self,
+        rev: &exact_scene::Revision,
+        renewed: &[u32],
+        force_whole: bool,
+    ) {
+        self.encode_delta_with_ids(rev, renewed, &[], force_whole);
+    }
+}
+
 fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
     let item = snap.item(id)?;
     if item.node.flags & flag::SCROLLS != 0 {

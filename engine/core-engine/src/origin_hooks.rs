@@ -605,21 +605,25 @@ where
 
     /// Pair a revision with the mounted nodes whose test identifiers the host needs
     /// to replace. An identifier can change without changing any scene table.
-    pub fn take_revision_with_test_ids(
+    /// Pass the host's previous names for dynamic bindings. Literal names
+    /// need only the metadata sent when a node mounts.
+    pub fn take_revision_with_test_ids<'a>(
         &mut self,
-        mut changed: impl FnMut(u32, Option<&str>) -> bool,
+        previous: Option<impl Fn(u32) -> Option<&'a str>>,
     ) -> Result<Option<(Revision, Vec<u32>)>, String> {
         let mut ids = Vec::new();
         let next = self.take_revision_observing_edits(|engine| {
+            let Some(previous) = previous else { return };
             if !engine.view.scene.based() {
                 return;
             }
             let session = engine.session.as_ref().expect("a booted session");
             for slot in session.core().pending_edit_ids() {
-                if let Some(node) = engine.view.numbers.held(slot) {
-                    if changed(node, session.display_site(slot).1) {
-                        ids.push(node);
-                    }
+                let Some(node) = engine.view.numbers.held(slot) else {
+                    continue;
+                };
+                if previous(node) != session.display_site(slot).1 {
+                    ids.push(node);
                 }
             }
         })?;

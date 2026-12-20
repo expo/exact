@@ -249,9 +249,16 @@ impl Session {
         &mut self.engine
     }
 
-    #[inline]
-    fn run_engine(&mut self) -> Verdict {
-        self.engine.run()
+    fn post_one(&mut self, event: Event, now_ms: u64) -> bool {
+        if self.engine.post(event) != Verdict::Queued {
+            return false;
+        }
+        let verdict = self.engine.run();
+        self.pump_loader(now_ms);
+        matches!(
+            verdict,
+            Verdict::Accepted | Verdict::Idle | Verdict::Dropped
+        )
     }
 
     /// Run queued engine work until `Idle`, returning the last non-idle verdict (`LLP 1246.000` D3).
@@ -628,12 +635,7 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         {
-            if self.engine_mut().post(event) != Verdict::Queued {
-                return false;
-            }
-            let v = self.run_engine();
-            self.pump_loader(now_ms);
-            matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+            self.post_one(event, now_ms)
         }
     }
 
@@ -811,12 +813,7 @@ impl Session {
             motion: ScrollMotion::Offset(offset),
             position: None,
         };
-        if self.engine_mut().post(event) != Verdict::Queued {
-            return false;
-        }
-        let v = self.run_engine();
-        self.pump_loader(now_ms);
-        matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+        self.post_one(event, now_ms)
     }
 
     /// Post and run a back navigation event, refusing while a native dialog is open or opening.

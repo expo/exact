@@ -234,16 +234,10 @@ impl Session {
         let rev = {
             let mut chosen = None;
             for _attempt in 0..2 {
-                let next = if self.dynamic_test_ids {
-                    self.engine.take_revision_with_test_ids(|node, name| {
-                        self.test_ids.get(&node).map(String::as_str) != name
-                    })
-                } else {
-                    self.engine
-                        .take_revision()
-                        .map(|rev| rev.map(|r| (r, Vec::new())))
-                };
-                match next {
+                let previous = self
+                    .dynamic_test_ids
+                    .then_some(|node| self.test_ids.get(&node).map(String::as_str));
+                match self.engine.take_revision_with_test_ids(previous) {
                     Ok(Some((rev, renamed))) => {
                         let h = rev.header;
                         let ack = Acknowledgement::new(h.session, h.revision, h.generation);
