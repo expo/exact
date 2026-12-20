@@ -549,8 +549,12 @@ struct MacLabel: Hashable {
   let clips, ellipsis: Bool
 }
 
+@MainActor protocol MacTextRaster: NSView {
+  func updateLayer(allowDefer: Bool)
+}
+
 // Drawing uses the retained label so scrolling never needs a snapshot read.
-final class SceneTextView: MacTextBase, MacBorderSurface, MacAccessibilityLeaf {
+final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
@@ -684,7 +688,7 @@ final class SceneTextView: MacTextBase, MacBorderSurface, MacAccessibilityLeaf {
     paintBitmap(drawing) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
-        hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk).cgColor : macLabelInk(drawing)
+        hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing)
       return appRowImage(
         self, label, ink, scale, space, { self.drawText(label, ink, scale, space) },
         centered: boxPaint != nil)
