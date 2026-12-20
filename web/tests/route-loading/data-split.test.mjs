@@ -6,7 +6,7 @@
 // press held while the modules load sends what its fields held when it was pressed and keeps
 // what it wrote into them, and a press held for a fetch that fails is refused while the next
 // press fetches again and lands once (LLP 1177.022 I1, I2). A navigation waiting for its
-// route's module is dropped when a Back or a later replace supersedes it. A cold entry reads
+// route's module is dropped when Back or a new visit supersedes it. A cold entry reads
 // its query as the monolithic publication does, and an app that only reads data splits and
 // navigates the same way, drawing both branches of its item route and a home branch on a query
 // that names a route. A stack view whose `notfound` screen the compiler wrote draws both
@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {join, relative, resolve} from 'node:path';
 import {policyOf, withPublicationHost} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
@@ -59,6 +59,49 @@ beforeAll(async () => {
     sites[name + 'Whole'] = publish(name + '-whole', app, false);
     assert.equal(sites[name].regions.data, true, name);
     assert.equal(sites[name + 'Whole'].regions, undefined, name);
+  }
+  const app = mkdtempSync(join(work, 'tools-'));
+  writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.route.tools', name: 'Tools'}}));
+  const tools = `routes nav:
+  home "/" render=build
+  research "/research" render=build
+  appraisal "/appraisal" render=build
+  solo "/solo" render=build
+  catalog "/catalog" render=build
+  extra "/extra" render=build
+  list "/list" render=build
+  help "/help" render=build
+component App:
+  state count = 0
+  derive page = top(nav).name
+  derive valuation = page == "research" || page == "appraisal"
+  action visit(url: string):
+    count = count + 1
+    nav = push(nav, url)
+  action edit:
+    nav = replace(nav, "/?q=edit")
+  view:
+    column:
+      text count.toString() testId="count"
+      text searchParam(top(nav), "q") testId="query"
+      button "Edit" press=edit testId="edit"
+      button "Next" press=visit("/solo") testId="next"
+      link href="/solo" testId="plain":
+        text "Plain"
+      link href="/solo" press=visit("/solo") testId="link":
+        text "Visit"
+      button "Research" press=visit("/research") testId="research"
+      if top(nav).name == "solo":
+        text "Solo" testId="solo"
+${Array.from({length: 20}, (_, i) => '        text "Solo row ' + i + '"').join('\n')}
+      if valuation:
+        text page testId="value"
+${Array.from({length: 330}, (_, i) => '        text "Valuation workspace entry number ' + i + '"').join('\n')}
+`;
+  for (const name of ['tools', 'form']) {
+    const field = name === 'form' ? '      input blur=edit aria-label="Query"\n' : '';
+    writeFileSync(join(app, 'app.contract'), tools.replace('      text count', field + '      text count'));
+    sites[name] = publish(name, relative(root, app));
   }
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
@@ -252,7 +295,7 @@ async function clearedEarly(browser, seed, next = false) {
 }
 
 // From `/about`, pushes `/items/a` while the item module is held, replaces the URL with
-// `/about?q=1` and then `/about`, and releases the module: where the page is, what it draws,
+// `/people/b` and then `/about`, and releases the module: where the page is, what it draws,
 // and where Back goes. A retried push reads the destination when it runs, so the field holds
 // `/items/a` again by then, without a press.
 async function replacedWhileOpening(browser, seed) {
@@ -275,8 +318,8 @@ async function replacedWhileOpening(browser, seed) {
     await page.waitForURL(`${origin}about`);
     await to('/items/a', 'push');
     await fetching;
-    await to('/about?q=1', 'replaceTo');
-    await page.waitForURL(`${origin}about?q=1`);
+    await to('/people/b', 'replaceTo');
+    await page.waitForURL(`${origin}people/b`);
     await to('/about', 'replaceTo');
     await page.waitForURL(`${origin}about`);
     await page.getByTestId('destination').fill('/items/a');
@@ -371,6 +414,83 @@ const stayedBack = reading => assert.deepEqual(reading, {url: '', heading: 'Home
 const landedOnce = reading => assert.deepEqual(reading, {refused: '0', landed: '1', fetches: 2, errors: []});
 
 for (const engine of Object.keys(engines)) {
+  for (const action of ['next', 'link', 'plain', 'form']) {
+    test(`${engine} deferred route turn from ${action}`, async () => {
+      const site = action === 'form' ? sites.form : sites.tools;
+      const {out, regions} = site;
+      const browser = await suiteBrowser(engine, engines[engine]);
+      await withPublicationHost(out, async origin => {
+        const {page, errors} = await openPage(browser);
+        const held = Promise.withResolvers(), asked = Promise.withResolvers();
+        await seedRuntime(page, site, source => source.replace(/function routeRestore\([^)]*\(\)\)\{/, '$&window.restored=true;'));
+        await page.route('**' + regions.templates.solo, async route => {
+          asked.resolve();
+          await held.promise;
+          await route.fallback();
+        });
+        await page.goto(origin);
+        await page.waitForFunction(() => !!document.querySelector('[data-testid=link]').onclick);
+        const edit = action === 'next' || action === 'form';
+        const button = page.getByTestId(edit ? 'next' : action);
+        if (action === 'link') {
+          const modified = await button.evaluate(n => {
+            let prevented;
+            n.addEventListener('click', e => {
+              prevented = e.defaultPrevented;
+              e.preventDefault();
+            }, {once: true});
+            n.dispatchEvent(new MouseEvent('click', {ctrlKey: true, bubbles: true, cancelable: true}));
+            return prevented;
+          });
+          assert.equal(modified, false);
+        }
+        await button.evaluate(n => n.addEventListener('click', e => { window.prevented = e.defaultPrevented; }));
+        await button.click();
+        await asked.promise;
+        if (edit) {
+          await page.getByTestId('edit').click();
+          await texted(page, 'query', 'edit');
+        }
+        held.resolve();
+        await page.waitForFunction(() => window.__exactLoaded.has('solo'));
+        const state = await page.evaluate(() => [location.pathname, window.prevented, !!window.restored,
+          document.querySelector('[data-testid=count]').textContent, !!document.querySelector('[data-testid=solo]')]);
+        assert.deepEqual(state, ['/solo', action === 'link', false, action === 'plain' ? '0' : '1', true]);
+        await page.goBack();
+        await page.waitForURL(origin + (edit ? '?q=edit' : ''));
+        assert.equal(await page.evaluate(() => window.restored), true);
+        assert.deepEqual(errors, []);
+        await page.close();
+      });
+    }, 30000);
+  }
+
+  test(`${engine} a restored stack loads the shared view beneath the opening route`, async () => {
+    const {out, regions} = sites.tools;
+    const group = regions.templates['$group:appraisal+research'];
+    assert.ok(group);
+    await withPublicationHost(out, async origin => {
+      const {page, errors, modules} = await openPage(await suiteBrowser(engine, engines[engine]));
+      await page.goto(origin);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=research]').onclick);
+      assert.ok(!modules.includes(group));
+      await page.getByTestId('research').click();
+      await texted(page, 'value', 'research');
+      await page.getByTestId('next').click();
+      await texted(page, 'solo', 'Solo');
+      assert.equal(modules.filter(path => path === group).length, 1);
+      modules.length = 0;
+      await page.reload();
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=research]').onclick);
+      assert.equal(modules.filter(path => path === group).length, 1);
+      await page.goBack();
+      await texted(page, 'value', 'research');
+      await noViolations(page, 'shared view');
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
   test(`${engine} split notes fetches a route's module when it first shows the route`, async () => {
     const {out, regions} = sites.notes;
     const {continuation: runtime, templates} = regions;
@@ -441,7 +561,7 @@ for (const engine of Object.keys(engines)) {
     stayedCleared(await clearedEarly(await suiteBrowser(engine, engines[engine]), undefined, true));
   }, 120000);
 
-  test(`${engine} a replace supersedes a navigation waiting for its route's module`, async () => {
+  test(`${engine} a replace that starts a visit supersedes a pending navigation`, async () => {
     stayedReplaced(await replacedWhileOpening(await suiteBrowser(engine, engines[engine])));
   }, 120000);
 
@@ -702,13 +822,13 @@ test('the clearing check refuses a runtime that gives a later press every field 
 }, 120000);
 test('the replace check refuses a runtime that counts no visit for a loaded navigation', async () => {
   const reading = await replacedWhileOpening(await suiteBrowser('chromium', engines.chromium), page => seedRuntime(page, sites.read, text =>
-    replaceOnce(text, 'if(routeTop()!==o)regionVisit++;', '')));
+    replaceOnce(text, 'if(routeTop()[0]!==o[0])regionVisit++;', '')));
   assert.deepEqual(reading.errors, []);
   assert.throws(() => stayedReplaced(reading));
 }, 120000);
 test('the Back check refuses a runtime that runs a superseded navigation', async () => {
   const reading = await backWhileOpening(await suiteBrowser('chromium', engines.chromium), page => seedRuntime(page, sites.read, text =>
-    replaceOnce(text, 't===regionVisit&&u===location.href&&', '')));
+    replaceOnce(text, 'if(t!==regionVisit||tr===true&&u!==location.href)return;', '')));
   assert.throws(() => stayedBack(reading));
 }, 120000);
 test('the held-press check refuses a boot that keeps the presses of a failed fetch', async () => {
