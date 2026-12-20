@@ -5,6 +5,7 @@ use exact_core_engine::{
     project_static_snapshot_indexed, DevStyleSnapshot, IndexTables, PlanIndex,
 };
 use exact_core_route::{RouteTables, Routes};
+use exact_location::url::web_path_key;
 use exact_plan::{ActionsId, HandlersId, HandlersRow, TimersRow};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -105,6 +106,7 @@ pub(crate) struct ViewIndex {
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
+    pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
@@ -143,6 +145,7 @@ pub(crate) struct Facts {
     #[cfg(test)]
     pub(crate) inline_finite_conditions_seed: Cell<bool>,
     pub(crate) shapes: OnceCell<crate::shapes::Shapes>,
+    pub(crate) live_rows: RefCell<crate::projection::nodes::LiveRows>,
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
@@ -236,6 +239,7 @@ pub(crate) struct Facts {
     pub(crate) bound_split: OnceCell<bool>,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
+    pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
@@ -372,6 +376,71 @@ pub(crate) struct ColdRegion {
 }
 
 impl<'p> Plan<'p> {
+    /// Operands consumed and whether a value replaces them on the fallthrough path.
+    /// Map and filter account for their callback as one operation. A return ends
+    /// the path, leaving the result for the analysis to inspect.
+    pub(crate) fn stack_effect(
+        &self,
+        ins: &exact_plan::bytecode::Instruction,
+    ) -> Option<(usize, bool)> {
+        use exact_plan::Opcode as O;
+        let id = ins.args[0] as usize;
+        Some(match ins.op {
+            O::Jump
+            | O::JumpIfNone
+            | O::DropLocal
+            | O::Refresh
+            | O::MoreResource
+            | O::RetryResource
+            | O::Return => (0, false),
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
+            O::Command => (ins.args[1] as usize, false),
+            O::Send => (ins.args[2] as usize, false),
+            O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
+            O::Number
+            | O::Bool
+            | O::Str
+            | O::None
+            | O::Unit
+            | O::LoadSlot
+            | O::LoadDerive
+            | O::LoadResource
+            | O::LoadParam
+            | O::LoadItem
+            | O::LoadIndex
+            | O::LoadBound
+            | O::LoadLocal
+            | O::PendingResource
+            | O::FailedResource
+            | O::CurrentResource
+            | O::HasMoreResource
+            | O::CappedResource
+            | O::FailedMoreResource
+            | O::FailureMoreResource
+            | O::PendingMoreResource
+            | O::FailureResource
+            | O::PendingMutation
+            | O::FailedMutation
+            | O::FailureMutation => (0, true),
+            O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
+            O::Add
+            | O::Sub
+            | O::Mul
+            | O::Div
+            | O::Rem
+            | O::Eq
+            | O::Ne
+            | O::Lt
+            | O::Le
+            | O::Gt
+            | O::Ge
+            | O::Concat => (2, true),
+            O::List => (id, true),
+            O::NativeProps => (id * 2, true),
+            O::Record => (self.types[id].fields.len as usize, true),
+        })
+    }
+
     pub(crate) fn new(plan: &'p exact_plan::Plan) -> Self {
         Self::with_facts(plan, Facts::default())
     }
@@ -586,27 +655,32 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn route_index(&self) -> &exact_route::PatternIndex {
-        self.facts
-            .view
-            .route_index
-            .get_or_init(|| self.route_table().pattern_index(|| self.count_route_node()))
+        self.facts.view.route_index.get_or_init(|| {
+            let mut table = std::borrow::Cow::Borrowed(self.route_table());
+            for (i, row) in self.route_table().routes.iter().enumerate() {
+                if row.notfound {
+                    continue;
+                }
+                let key = web_path_key(&row.pattern, true).expect("checked web pattern");
+                if key != row.pattern {
+                    table.to_mut().routes[i].pattern = key.into_owned();
+                }
+            }
+            table.pattern_index(|| self.count_route_node())
+        })
     }
 
     pub(crate) fn route_pattern(&self, url: &str) -> Option<usize> {
+        let path = web_path_key(url.split(['?', '#']).next()?, false)?;
         #[cfg(test)]
         if self.facts.scan_route_patterns {
-            return self.scan_route_patterns(url);
+            return self.scan_route_patterns(&path);
         }
-        self.route_index().lookup(url, || self.count_route_node())
+        self.route_index().lookup(&path, || self.count_route_node())
     }
 
     #[cfg(test)]
-    fn scan_route_patterns(&self, url: &str) -> Option<usize> {
-        let url = exact_route::canonical(url);
-        let path = url.split('?').next().unwrap();
-        if path != "/" && path.ends_with('/') {
-            return None;
-        }
+    fn scan_route_patterns(&self, path: &str) -> Option<usize> {
         let segments = |path: &str| {
             if path == "/" {
                 0
@@ -619,7 +693,7 @@ impl<'p> Plan<'p> {
             if row.notfound {
                 return false;
             }
-            let pattern = exact_route::canonical(self.str(row.pattern));
+            let pattern = web_path_key(self.str(row.pattern), true).unwrap();
             segments(&pattern) == segments(path)
                 && pattern[1..]
                     .split('/')

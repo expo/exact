@@ -231,6 +231,8 @@ pub struct AudioTrack {
 pub enum AudioEvent {
     Ended,
     Error,
+    TimeUpdate(f64),
+    DurationChange(f64),
 }
 
 /// Companion snapshot locked to a specific `exact_scene::Revision` sequence number.
@@ -528,6 +530,17 @@ where
             AudioEvent::Ended => self.companion_event(track.node, EventKind::Ended, None),
             AudioEvent::Error => {
                 self.companion_event(track.node, EventKind::Error, Some(Value::str("error")))
+            }
+            AudioEvent::TimeUpdate(s) | AudioEvent::DurationChange(s) => {
+                let kind = match event {
+                    AudioEvent::TimeUpdate(_) if s >= 0.0 => EventKind::Timeupdate,
+                    AudioEvent::DurationChange(_) if s > 0.0 => EventKind::Durationchange,
+                    _ => return Ok(()),
+                };
+                if !s.is_finite() {
+                    return Ok(());
+                }
+                self.companion_event(track.node, kind, Some(Value::Number(s)))
             }
         }
     }

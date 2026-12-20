@@ -407,23 +407,6 @@ fn analyze_flow_range(
             let mut next_idx = Some(idx + 1);
 
             match ins.op {
-                Opcode::Number
-                | Opcode::Bool
-                | Opcode::None
-                | Opcode::Unit
-                | Opcode::LoadIndex
-                | Opcode::PendingResource
-                | Opcode::PendingMutation
-                | Opcode::FailedResource
-                | Opcode::FailedMutation
-                | Opcode::CurrentResource
-                | Opcode::HasMoreResource
-                | Opcode::CappedResource
-                | Opcode::FailedMoreResource
-                | Opcode::FailureMoreResource
-                | Opcode::PendingMoreResource
-                | Opcode::FailureResource
-                | Opcode::FailureMutation => stack.push(AssetFlow::default()),
                 Opcode::Str => {
                     let mut f = AssetFlow::default();
                     let s = plan.str(StrId(a0 as u32));
@@ -482,12 +465,6 @@ fn analyze_flow_range(
                     }
                     stack.push(merged);
                 }
-                Opcode::NativeProps => {
-                    for _ in 0..(a0 as usize * 2) {
-                        stack.pop();
-                    }
-                    stack.push(AssetFlow::default());
-                }
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
                     let mut lhs = stack.pop().unwrap_or_default();
@@ -506,28 +483,6 @@ fn analyze_flow_range(
                         stack.push(AssetFlow::default());
                     }
                 }
-                Opcode::Add
-                | Opcode::Sub
-                | Opcode::Mul
-                | Opcode::Div
-                | Opcode::Rem
-                | Opcode::Eq
-                | Opcode::Ne
-                | Opcode::Lt
-                | Opcode::Le
-                | Opcode::Gt
-                | Opcode::Ge => {
-                    stack.pop();
-                    stack.pop();
-                    stack.push(AssetFlow::default());
-                }
-                Opcode::Neg | Opcode::Not => {
-                    stack.pop();
-                    stack.push(AssetFlow::default());
-                }
-                Opcode::Pop => {
-                    stack.pop();
-                }
                 Opcode::StoreSlot => {
                     let v = stack.pop().unwrap_or_default();
                     stored.entry(a0 as u32).or_default().extend_from(&v);
@@ -541,17 +496,6 @@ fn analyze_flow_range(
                 Opcode::DropLocal => {
                     locals.pop();
                 }
-                Opcode::Command => {
-                    for _ in 0..(ins.args[1] as usize) {
-                        stack.pop();
-                    }
-                }
-                Opcode::Send => {
-                    for _ in 0..(ins.args[2] as usize) {
-                        stack.pop();
-                    }
-                }
-                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => {}
                 Opcode::Return => {
                     if let Some(top) = stack.pop() {
                         returned.extend_from(&top);
@@ -626,6 +570,13 @@ fn analyze_flow_range(
                         out.clear_url_flags();
                     }
                     stack.push(out);
+                }
+                _ => {
+                    let (pop, produces) = plan.stack_effect(&ins).expect("calls handled above");
+                    stack.truncate(stack.len().saturating_sub(pop));
+                    if produces {
+                        stack.push(AssetFlow::default());
+                    }
                 }
             }
 
@@ -1074,12 +1025,21 @@ pub(crate) fn collect(
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
+    for row in &plan.icons {
+        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
+            add(&mut result, &file)?;
+        }
+    }
     let fonts = plan.faces.iter().map(|face| plan.str(face.source));
     let urls = sources.iter().map(String::as_str).chain(fonts);
     for (name, _) in urls.filter_map(local_asset) {
         add(&mut result, name)?;
     }
     Ok(result)
+}
+
+pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {
+    (icon.path.is_empty() && !icon.svg.is_empty()).then(|| format!("assets/{}", icon.svg))
 }
 
 pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap<String, Vec<u8>>) {
