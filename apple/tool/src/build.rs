@@ -273,7 +273,7 @@ fn build_at(
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
         let bytes = compiled.0.encode();
-        if origin.is_none() {
+        if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
                 app_dir,
                 &compiled.0,
@@ -356,7 +356,8 @@ fn build_at(
         .transpose()?;
         Some((compiled, bytes, vector_data))
     };
-    let ibex_carrier = app_bytecode.is_some();
+    // Account apps dispatch through the door. Their view is never a Session pointer.
+    let ibex_carrier = origin.is_none() && app_bytecode.is_some();
     let (dedicated, session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -572,7 +573,8 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/navigation/Checks.swift"));
             sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
         }
-        let companion = !canvas && !own.is_core() && (images || vectors);
+        let account_images = origin.as_ref().is_some_and(|o| o.account_images);
+        let companion = !canvas && !own.is_core() && !account_images && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, resident.is_some(), companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -688,7 +690,8 @@ fn build_at(
         typography |= paragraphs
             || crate::selection::typography(&plan)
             || native_hints
-            || (own.is_core() && images);
+            || (own.is_core() && images)
+            || account_images;
         let every_row = resident.is_some() || (canvas && alerts && flags.authored_inert);
         let ((mut header, mut registry), router) = if let Some(origin) = &origin {
             crate::selection::swift_origin_registry(&origin.envelope)?
@@ -945,6 +948,11 @@ fn build_at(
         }
         if images && development && app == "apple-images" {
             sources.push(root().join("apple/tool/tests/images/ProductChecks.swift"));
+        }
+        if account_images {
+            header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            registry += core_product::CORE_IMAGE_SHIMS;
+            registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if companion {
             let (image_header, image_swift) = images::image_api(flags.scene_admission)?;

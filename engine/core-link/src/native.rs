@@ -297,6 +297,9 @@ pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
 pub fn admit_ios_account(plan: &Plan) -> Result<Admission, String> {
     let mut links = DYNAMIC_LITERAL_COLOURS;
     links.data = Some(&super::development::ACCOUNT_SOURCES);
+    if super::plan_uses_images(plan) {
+        links.property_mask |= exact_core_plan::IMAGES;
+    }
     admit_uikit(plan, links)
 }
 
