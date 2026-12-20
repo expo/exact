@@ -137,7 +137,11 @@ the conversation.
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
 replies within the results. Ctrl+C copies the full selected message.
-This preview cannot send messages or contact a service.
+Choose **Save note** or press Ctrl+Shift+S in the conversation to
+save the selected message as a new Markdown file. Open that file
+with Notes. The suggested name keeps the message number from the
+original conversation. This preview cannot send messages or contact
+a service.
 
 The list keeps stable message numbers across filters. Enable
 `list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
