@@ -557,7 +557,7 @@ final class HostListener {
           }
           host.press(matches[0])
         }
-        secureType = field.isSecureTextEntry
+        secureType = host.capturesPrivately(field)
         if compositionProbe {
           let edit = #selector(SessionView.edit(_:))
           field.removeTarget(host, action: edit, for: .editingChanged)

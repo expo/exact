@@ -1,6 +1,6 @@
 use super::{fs, json, launch_isolated, root, Value};
 use crate::Ios;
-use exact_session_host::{Answered, Host, Record, Verdict};
+use exact_session_host::{Answered, Host, JournalDisposition, Record, Verdict};
 use std::path::{Path, PathBuf};
 
 fn write_app(out: &Path, source: &str) -> PathBuf {
@@ -16,15 +16,16 @@ fn open(host: &mut Ios) {
     assert!(matches!(opened, Answered::Opened(Ok(_))));
 }
 
-fn type_text(host: &mut Ios, id: &str, text: &str) {
-    let reply = host.send(Record::Type {
+fn type_text(host: &mut Ios, id: &str, text: &str) -> JournalDisposition {
+    let receipt = host.send_journaled(Record::Type {
         test_id: id.into(),
         text: text.into(),
     });
-    let Ok(Answered::Input { verdict, .. }) = reply.result else {
+    let Ok(Answered::Input { verdict, .. }) = receipt.answer.result else {
         panic!("UIKit did not answer the edit for {id}");
     };
     assert_eq!(verdict, Verdict::Accepted);
+    receipt.disposition
 }
 
 fn read(host: &mut Ios, id: &str) -> Vec<String> {
@@ -150,7 +151,15 @@ fn revealed_held_capture_masks_listener_replies() {
         type_text(&mut host, "editor", sample);
         host.send(Record::Press("reveal".into())).result.unwrap();
         assert_eq!(read(&mut host, "mode"), ["Revealed"]);
-        type_text(&mut host, "editor", &format!("{sample}x"));
+        let start = host.journal.len();
+        let disposition = type_text(&mut host, "editor", &format!("{sample}x"));
+        if disposition != JournalDisposition::SecureType
+            || !matches!(&host.journal[start..], [crate::replay::Entry::SecureType])
+        {
+            findings.push(format!(
+                "{reader}: the edit after Reveal needs a secure marker"
+            ));
+        }
         let texts = read(&mut host, "editor");
         if texts != ["•••"] {
             findings.push(format!("{reader}: Texts must mask the held editor"));
