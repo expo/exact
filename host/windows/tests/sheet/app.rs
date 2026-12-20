@@ -125,3 +125,85 @@ fn seeded_arrow_keys_keep_the_active_row_visible() {
         );
     }
 }
+
+fn click(display: &mut Display<Table>, id: &str) {
+    let cell = display.host.find(id).unwrap();
+    let clicked = display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|control| control.node == cell)
+        .unwrap()
+        .rect;
+    let (x, y) = (clicked.x + 8, clicked.y + 8);
+    for event in [Input::Down(x, y), Input::Up(x, y)] {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+    }
+}
+
+#[test]
+fn seeded_enter_after_moving_keeps_the_new_cell() {
+    let mut display = open("Tea\t2\nBread\t3\nTotal\t5");
+    click(&mut display, "B2");
+    assert_eq!(display.host.text("address").as_deref(), Some("B2"));
+    for (key, expected) in [
+        ("ArrowUp", "B1"),
+        ("Enter", "B1"),
+        ("End", "B3"),
+        (" ", "B3"),
+        ("Home", "A1"),
+    ] {
+        display
+            .dispatch(Input::Stroke(key, Held::default(), false), |frame, _| {
+                Ok(frame)
+            })
+            .unwrap();
+        assert_eq!(
+            display.host.text("address").as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    for stop in ["selection", "copy", "toggle", "selection"] {
+        assert_eq!(display.host.focus(), Some(display.host.find(stop).unwrap()));
+        display
+            .dispatch(Input::Stroke("Tab", Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+    }
+}
+
+#[test]
+fn seeded_copy_uses_the_displayed_cell_and_ignores_repeat() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut display = open("茶🦊\t=A2*3\n2\t");
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let captured = writes.clone();
+    display
+        .host
+        .on_copy(move |text| captured.borrow_mut().push(text.to_owned()));
+    let control = Held {
+        control: true,
+        ..Default::default()
+    };
+    let key = |name| Input::Stroke(name, Held::default(), false);
+    let copy = Input::Stroke("c", control, false);
+    let stale = display.targets().capture(copy);
+    for event in [
+        copy,
+        Input::Stroke("c", control, true),
+        key("ArrowRight"),
+        copy,
+        key("F5"),
+        copy,
+        key("End"),
+        copy,
+    ] {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+    }
+    display.deliver(stale, |frame, _| Ok(frame)).unwrap();
+    click(&mut display, "B1");
+    click(&mut display, "copy");
+    assert_eq!(*writes.borrow(), ["茶🦊", "6", "=A2*3", "", "=A2*3"]);
+}

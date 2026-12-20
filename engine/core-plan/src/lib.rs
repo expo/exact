@@ -496,8 +496,9 @@ impl Links {
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
         let apple = appkit || uikit;
-        let clipboard_writer =
-            (preview || host.supports_clipboard()) && self.property_mask & CLIPBOARD_WRITER != 0;
+        let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
+            && (host.supports_clipboard()
+                || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
         let image_errors = apple
             || host == AdmissionHost::Gtk

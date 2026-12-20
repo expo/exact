@@ -120,7 +120,8 @@ fn hostless_engines_record_clipboard_writes_and_url_requests() {
             |_, _| {},
         )
         .unwrap();
-    for key in ["command.copyText", "command.openURL", "value.prop.controls"] {
+    assert!(!ordinary.missing.contains_key("command.copyText"));
+    for key in ["command.openURL", "value.prop.controls"] {
         assert!(ordinary.missing.contains_key(key), "{key}");
     }
     let refusal = CoreEngine::compiled(&app, 1).err().unwrap();
