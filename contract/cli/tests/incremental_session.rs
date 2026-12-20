@@ -555,3 +555,53 @@ component App:
     fs::remove_file(tmp.path().join(".env")).unwrap();
     refused();
 }
+
+/// A 10 ms 16-bit mono WAV whose samples are all `fill`.
+fn wav(fill: u8) -> Vec<u8> {
+    let (rate, frames) = (48_000u32, 480u32);
+    let mut fmt = Vec::new();
+    for x in [1u16, 1] {
+        fmt.extend_from_slice(&x.to_le_bytes());
+    }
+    fmt.extend_from_slice(&rate.to_le_bytes());
+    fmt.extend_from_slice(&(rate * 2).to_le_bytes());
+    for x in [2u16, 16] {
+        fmt.extend_from_slice(&x.to_le_bytes());
+    }
+    let mut body = b"WAVEfmt ".to_vec();
+    body.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+    body.extend_from_slice(&fmt);
+    body.extend_from_slice(b"data");
+    body.extend_from_slice(&(frames * 2).to_le_bytes());
+    body.resize(body.len() + frames as usize * 2, fill);
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+/// A warm session reuses its last plan only while every file lowering read keeps its
+/// bytes: a comment edit reuses it, and an edited sound gives the plan a fresh build would.
+/// A plan cached on the program alone would keep the old sound's digest.
+#[test]
+fn warm_session_lowers_again_when_an_asset_it_read_changes() {
+    let tmp = TempDir::new("assets");
+    let entry = tmp.path().join("app.contract");
+    let sound = tmp.path().join("assets/tap.wav");
+    fs::create_dir_all(sound.parent().unwrap()).unwrap();
+    fs::write(&sound, wav(0)).unwrap();
+    let source = "sound \"assets/tap.wav\"\ncomponent App\n  action tap\n    playSound(\"assets/tap.wav\")\n  view\n    button \"Tap\" press=tap\n";
+    fs::write(&entry, source).unwrap();
+    let mut session = CompileSession::new();
+    let first = session.compile_path(&entry).unwrap().encode();
+
+    fs::write(&entry, format!("// a comment\n{source}")).unwrap();
+    let commented = session.compile_path(&entry).unwrap().encode();
+    assert_eq!(commented, first, "a comment edit keeps the plan");
+
+    fs::write(&sound, wav(9)).unwrap();
+    let warm = session.compile_path(&entry).unwrap().encode();
+    let fresh = CompileSession::new().compile_path(&entry).unwrap().encode();
+    assert_ne!(warm, first, "the edited sound changes the plan");
+    assert_eq!(warm, fresh, "a warm build after an asset edit is a fresh build");
+}

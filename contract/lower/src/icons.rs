@@ -186,7 +186,7 @@ impl<'a> Home<'a> {
 fn svg_of(
     icon: &forma::Icon,
     home: Home,
-    paths: Option<&mut Vec<std::path::PathBuf>>,
+    cx: &mut LowerCx,
 ) -> Result<Option<crate::icon_svg::Svg>, String> {
     let file = match (&icon.svg, home.root) {
         (None, _) => return Ok(None),
@@ -196,12 +196,14 @@ fn svg_of(
         }
         (Some(file), Some(_)) => file,
     };
-    if let Some(paths) = paths {
+    if let Some(paths) = &mut cx.icon_paths {
         paths.extend(home.svg(file));
     }
-    let bytes = home
-        .read(file)
-        .map_err(|why| format!("`{}`: {why}", icon.name))?;
+    let read = home.read(file);
+    if let Some(path) = home.svg(file) {
+        cx.note_read(&path, read.as_deref().ok());
+    }
+    let bytes = read.map_err(|why| format!("`{}`: {why}", icon.name))?;
     String::from_utf8(bytes)
         .map_err(|e| e.to_string())
         .and_then(|t| Ok((t.len(), crate::icon_svg::read(&t)?)))
@@ -220,7 +222,7 @@ fn svg_of(
 /// (`describe`'s icon entry, LLP 1121 stage 9 C), its SVG read as the build
 /// reads it ([`svg_of`], under `home`); one the build refuses draws as none.
 pub fn draws(icon: &forma::Icon, root: &Path, home: Home) -> Vec<(String, Option<&'static str>)> {
-    let svg = svg_of(icon, home, None).ok().flatten();
+    let svg = svg_of(icon, home, &mut LowerCx::default()).ok().flatten();
     targets(Some(root), None)
         .into_iter()
         .map(|t| {
@@ -258,6 +260,16 @@ impl Target {
 /// The targets an app ships: its manifest's `host`, `deploy.store` and
 /// `deploy.binaries` keys, and its target crates (`android/`, `linux/`,
 /// `web/`, `windows/`). An app with no manifest is checked for none.
+/// Every file [`targets`] may read under `root`.
+pub(crate) const TARGET_FILES: &[&str] = &[
+    ".shells/app.json",
+    "app.json",
+    "android/Cargo.toml",
+    "linux/Cargo.toml",
+    "web/Cargo.toml",
+    "windows/Cargo.toml",
+];
+
 pub(crate) fn targets(root: Option<&Path>, admitted: Option<&serde_json::Value>) -> Vec<Target> {
     let owned;
     let app = if let Some(admitted) = admitted {
@@ -323,7 +335,7 @@ pub(crate) fn declare<'a>(
             span: at,
         };
         let home = home(icon);
-        let svg = match svg_of(icon, home, cx.icon_paths.as_mut()) {
+        let svg = match svg_of(icon, home, cx) {
             Ok(svg) => svg,
             Err(why) => {
                 errors.push(refuse("forma-icon-svg", why));

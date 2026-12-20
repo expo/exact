@@ -157,8 +157,10 @@ impl Lowerer<'_> {
                 }
                 // `@font-face`'s `auto` descriptors are the file's own
                 // ranges: a static face is normal width at 400.
-                let axes = std::fs::read(&canonical)
-                    .map(|bytes| crate::font_axes::read(&bytes))
+                let bytes = std::fs::read(&canonical).ok();
+                self.cx.note_read(&canonical, bytes.as_deref());
+                let axes = bytes
+                    .map(|b| crate::font_axes::read(&b))
                     .unwrap_or_default();
                 // An unread file is recorded with a length no file can have, so the
                 // write check never trusts its faces.

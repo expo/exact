@@ -43,6 +43,8 @@ pub struct LowerOptions {
     pub observe_icon_paths: bool,
     /// Capture the per-component framing admission census (`LLP 1191` S4a, `LLP 1243.002` D4).
     pub capture_framing_census: bool,
+    /// Record each file lowering reads, with a digest of its bytes ([`LowerCapture::reads`]).
+    pub record_reads: bool,
 }
 
 /// Lowering outputs requested by design tools and live previews.
@@ -62,6 +64,17 @@ pub struct LowerCapture {
     pub design_scan: Option<DesignScan>,
     /// Opt-in framing admission census when requested via [`LowerOptions::capture_framing_census`].
     pub framing_census: Option<crate::FramingCensus>,
+    /// Each file lowering read and the SHA-256 of its bytes, `None` when it could not be
+    /// read: the plan is what lowering makes of these bytes.
+    pub reads: Vec<(std::path::PathBuf, Option<[u8; 32]>)>,
+}
+
+/// The SHA-256 of a file's bytes, `None` when it cannot be read.
+pub fn file_digest(path: &std::path::Path) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    std::fs::read(path)
+        .ok()
+        .map(|bytes| Sha256::digest(bytes).into())
 }
 
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
@@ -72,6 +85,8 @@ pub(crate) struct LowerCx {
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
     pub icon_paths: Option<Vec<std::path::PathBuf>>,
+    /// The files lowering read ([`LowerCapture::reads`]), when recorded.
+    pub reads: Option<Vec<(std::path::PathBuf, Option<[u8; 32]>)>>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,
     /// Icons named by literal sources, and whether any `symbol:` source was computed.
@@ -129,12 +144,22 @@ impl LowerCx {
         Self {
             reserve_literals: options.reserve_literals,
             icon_paths: options.observe_icon_paths.then(Vec::new),
+            reads: options.record_reads.then(Vec::new),
             declared_views: options.declared_views,
             stop: options.stop,
             keep_design_scan: options.keep_design_scan,
             design_scan: options.offered_design_scan,
             capture_framing_census: options.capture_framing_census,
             ..Self::default()
+        }
+    }
+
+    /// Record that lowering read `path` and got `bytes` (`None`: it could not), when
+    /// reads are recorded.
+    pub(crate) fn note_read(&mut self, path: &std::path::Path, bytes: Option<&[u8]>) {
+        use sha2::{Digest, Sha256};
+        if let Some(reads) = &mut self.reads {
+            reads.push((path.to_owned(), bytes.map(|b| Sha256::digest(b).into())));
         }
     }
 
@@ -160,6 +185,7 @@ impl LowerCx {
     pub(crate) fn take_capture(&mut self) -> LowerCapture {
         LowerCapture {
             icon_paths: self.icon_paths.take().unwrap_or_default(),
+            reads: self.reads.take().unwrap_or_default(),
             retention: self.retention.take(),
             synthetic_candidates: std::mem::take(&mut self.candidates),
             rows: std::mem::take(&mut self.rows),

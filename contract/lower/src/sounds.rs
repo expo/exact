@@ -48,7 +48,10 @@ impl Lowerer<'_> {
             if !seen.insert(sound.source.as_str()) {
                 continue;
             }
-            let bytes = read(&root, &sound.source, sound.span)?;
+            let bytes = read(&root, &sound.source, sound.span);
+            self.cx
+                .note_read(&root.join(&sound.source), bytes.as_deref().ok());
+            let bytes = bytes?;
             let wav = parse(&bytes).map_err(|why| LowerError {
                 id: "lower-sound-format",
                 message: format!(
