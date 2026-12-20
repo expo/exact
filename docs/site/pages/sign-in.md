@@ -221,7 +221,14 @@ With the `Account`, `AuthOutcome` and `Profile` types and the `me()` source from
 
 For an iOS app with an account partition, keep text fields simple. Use `value` and one `input` handler. Omit `submit`, `keycapture`, `keydown` and `hover`, and avoid combining `input` and `change` on one field.
 
-This host also excludes gestures, drag handles, reorder lists, images, vector drawings (`svg`), alerts, dialogs, back guards, `copyText`, `orientationlock`, wake lock, list placement, share commands and `-exact-control-size`. You can [declare grants in `app.ts`](#use-another-secret-in-a-header), but the iOS account host cannot run TypeScript functions or bundle `app.ibc`. Run `exact check ios app.contract` to find unsupported features.
+The same standalone app can display images and call TypeScript sources.
+Put the exported functions in `app.ts` beside `app.contract`. The build
+compiles them into `app.ibc`. Each login starts a fresh runtime, so keep
+offline data in the account collection. Use the declared request header
+for credentials. TypeScript receives only the arguments you pass it.
+Include both `origin.plan` and `app.ibc` when signing a release.
+
+This host also excludes gestures, drag handles, reorder lists, vector drawings (`svg`), alerts, dialogs, back guards, `copyText`, `orientationlock`, wake lock, list placement, share commands and `-exact-control-size`. Run `exact check ios app.contract` to find unsupported features.
 
 ## Try sign-in on macOS
 

@@ -353,24 +353,26 @@ fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
     path: &Path,
     app_root: &Path,
-    file: File,
+    mut file: File,
     mut sources: sources::Sources,
     (capture, surfaces, profile, port, tier, host): Target<'_>,
     mut warned: Option<&mut Vec<CompileError>>,
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    let invalid_manifest = |message, file: &Path| {
+        vec![CompileError {
+            pass: "app",
+            id: "app-manifest".into(),
+            message,
+            file: Some(file.into()),
+            span: Span::default(),
+            related: Box::new([]),
+        }]
+    };
     if sources.manifest.is_none() {
-        let (manifest, bytes) = Manifest::read_with_source(app_root).map_err(|message| {
-            vec![CompileError {
-                pass: "app",
-                id: "app-manifest".into(),
-                message,
-                file: Some(path.into()),
-                span: Span::default(),
-                related: Box::new([]),
-            }]
-        })?;
+        let (manifest, bytes) = Manifest::read_with_source(app_root)
+            .map_err(|message| invalid_manifest(message, path))?;
         sources.manifest = Some(manifest);
         sources.manifest_bytes = bytes;
     }
@@ -378,6 +380,10 @@ fn compile_loaded_lowered_with_holes(
         .manifest
         .as_ref()
         .expect("compiler holds its manifest");
+    if sources.allow_web_options {
+        manifest::admit_external_paths(&mut file, &manifest.json)
+            .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;
+    }
     if !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
         return Err(vec![CompileError {
             pass: "app",
@@ -461,17 +467,25 @@ fn compile_loaded_lowered_with_holes(
         if let Some(routes) = &file.routes {
             let options = &manifest.json["web_routes"];
             let reserved = options["reserved_literals"] == true;
-            if reserved && sources.allow_web_options {
+            let enabled = reserved && sources.allow_web_options;
+            let conflict = |later, enabled| {
+                contract_types::routes::conflict(
+                    &file,
+                    &exact_core_route::route_table(plan),
+                    later,
+                    enabled,
+                )
+            };
+            if enabled {
                 if let Some(why) = crate::reserved_literals_refusal(plan) {
                     let err = contract_lower::LowerError {
                         id: "route-pattern",
-                        message: why.into(),
+                        message: conflict(None, false)
+                            .map_or_else(|| why.to_string(), |pair| format!("{why}. {pair}")),
                         span: routes.span,
                     };
                     return Err(vec![sources.resolve(err.into())]);
                 }
-                contract_types::routes::check_reserved_paths(&file)
-                    .map_err(|error| vec![sources.resolve(error.into())])?;
             }
             let client_shell = sources.allow_web_options && options["client_shell"] == true;
             let check_table = checking || client_shell;
@@ -483,7 +497,7 @@ fn compile_loaded_lowered_with_holes(
                     || (documents && plan.str(r.pattern).contains(':'))
             }) {
                 exact_core_route::check_open_patterns(plan)
-            } else if sources.allow_web_options && reserved {
+            } else if enabled {
                 let patterns: Vec<_> = routes
                     .rows
                     .iter()
@@ -504,10 +518,14 @@ fn compile_loaded_lowered_with_holes(
                 let row = routes.rows.iter().find(|row| row.name == e.detail);
                 let err = contract_lower::LowerError {
                     id: "route-pattern",
-                    message: e.to_string(),
+                    message: conflict(Some(&e.detail), enabled).unwrap_or_else(|| e.to_string()),
                     span: row.map_or(routes.span, |row| row.span),
                 };
                 return Err(vec![sources.resolve(err.into())]);
+            }
+            if enabled {
+                contract_types::routes::check_reserved_paths(&file)
+                    .map_err(|error| vec![sources.resolve(error.into())])?;
             }
         }
         let placed = package_views::placed(plan);
@@ -756,6 +774,13 @@ fn compile_file_lowered_with_holes<'a>(
     holes_out: Option<&mut TypedHoles>,
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    let reserve_literals = (holes_out.is_some()
+        || matches!(capture, CaptureSites::Publication { .. }))
+        && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true)
+        && file
+            .routes
+            .as_ref()
+            .is_some_and(contract_types::routes::overlapping_captures);
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
@@ -840,6 +865,7 @@ fn compile_file_lowered_with_holes<'a>(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
+        reserve_literals,
         declared_views: declared_views.clone(),
         stop: cx.retention.as_ref().map(|r| r.stop),
         keep_design_scan: cx.retention.is_some(),

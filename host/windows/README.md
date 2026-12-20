@@ -76,7 +76,7 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
-## Play local audio
+## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
 
@@ -85,7 +85,7 @@ cargo build --release -p exact-windows --features player --bin exact-player
 .\target\release\exact-player.exe
 ```
 
-Select one or more WAV or MP3 files in the dialog, or pass the paths
+Select WAV, MP3 or MP4 files in the dialog, or pass the paths
 on the command line. Player reads up to 32 files totaling at most
 64 MiB at launch. Later edits take effect the next time you open them.
 
@@ -99,7 +99,7 @@ keyboard. Player responds when Windows sends the command to its window.
 Changing tracks brings the selected row into view.
 
 To add playback to a packaged app, implement [Sources::audio](src/lib.rs)
-with a map of private IDs to audio bytes. Bind one audio element's source
+with a map of private IDs to media bytes. Bind one audio element's source
 to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
 Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
@@ -112,7 +112,22 @@ Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
 Opt in only if other apps on the account may observe playback status.
 The panel uses the title “Player” for every track. Next and Previous
 remain window commands. Playback still works without the panel.
-Video and seeking remain unsupported.
+Seeking remains unsupported.
+
+For local video, set `Sources::VIDEO` and supply an MP4 snapshot with
+MIME type `video/mp4`. Mount only one media element at a time. Use the
+same pause and event bindings for audio and video. Give video a box and
+use `object-fit="contain"` to show the whole frame.
+
+```text
+video track.id paused=paused ended=finish error=reject width="100%" height=190 object-fit="contain"
+```
+
+Try a short H.264 clip on a PC with hardware Direct3D 11. The Windows
+decoder determines codec support. The preview accepts up to 8,192
+pixels on either axis and 8,388,608 pixels in total. It presents frames
+at up to 960 by 540 pixels. The video presenter uses the window's
+picture provider. Use a separate window for `PicturePreview`.
 
 ## Retry a document request
 
@@ -142,11 +157,18 @@ listening on 127.0.0.1 port 11434 can answer. Choose a service
 and model you trust before sharing text.
 
 Choose a model, write a message and select **Review**. Check the
-model name, port and message. **Send once** submits that question
-without conversation history. A change in the editor cancels
-review. The editor keeps the draft while the reply arrives.
-Ctrl+A selects the draft for replacement. Each question starts
-a new exchange. Closing the window discards the exchange.
+model name, port and message. **Send once** submits just that message
+by default. Any program listening on that port can keep what it receives.
+You can keep typing while waiting for a reply. Ctrl+A selects the draft
+for replacement. Editing cancels an open review.
+
+For a follow-up, write a new message and choose **Review**, then
+**Include previous exchange**. Check the three messages in order.
+Choose **Remove previous exchange** to send only the draft. Sending
+replaces the exchange. The next review starts with the draft alone.
+Changing models or getting an incomplete reply removes the follow-up
+option. It also requires the three messages together to fit within
+10,000 UTF-16 units. Closing the window discards the exchange.
 
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received
@@ -227,8 +249,8 @@ placement. The host uses estimates until it measures other rows.
 
 ## Calculate a table
 
-[Sheet](../../apps/sheet/app.contract) displays a local tab-separated
-table. [TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
+[Sheet](../../apps/sheet/app.contract) opens a local TSV or CSV file.
+[TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
 references such as `=B2*C2`, and sums such as `=SUM(D2:D7)`. Arithmetic
 supports parentheses, addition, subtraction, multiplication and division.
 Formulas use floating-point numbers and show up to 12 significant digits.
@@ -294,6 +316,11 @@ still marks changes against it and discards them on close.
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
+Sheet shows up to six columns at a time. Use the arrows beside the
+column letters to browse without moving the selection. Choose **Show**
+and the cell address to return. For example, from A1 press Shift+Right
+six times to select A1 through G1. The grid shows B through G. Copy
+includes A1 even though it is out of view.
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
 Press Ctrl+C or choose
@@ -301,10 +328,22 @@ Press Ctrl+C or choose
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
 
-Drop a UTF-8 `.tsv` file onto
-the executable to open your own table. Each tab starts a cell and each
-line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. Omit null characters. The original file stays
+Drop a UTF-8 `.tsv` or `.csv` file onto the executable. The extension
+chooses tabs or commas. In CSV, put double quotes around a field that
+contains a comma. Double any quote inside it. For example,
+`"Tea, 12"" box",3,4,=B1*C1` puts `Tea, 12" box` in A1 and 12 in D1.
+Keep each record on one line. Remove tabs from CSV fields so copying a
+row preserves its shape. Sheet accepts CRLF, LF or CR between records.
+
+CSV opens with **Save TSV**. This writes a new tab-separated file
+with the decoded cells. CSV quotes do not disable formulas. Sheet
+keeps their source even if the calculation fails. Check the sources
+in Show formulas before using the copy in another spreadsheet.
+
+The preview opens up to 64 KiB, 512 rows,
+26 columns and 3,072 cells. Count missing cells in short rows too.
+For example, a table spanning A through Z can have up to 118 rows.
+Omit null characters. The original file stays
 unchanged. Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
@@ -366,6 +405,18 @@ search term shows the first match, even after End. The filter stays
 active as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
+Press Enter in the filter or choose **Search folder** to find names
+on every page of this folder.
+The search skips subfolders' contents. Files shows the applied term and
+total above the list. The count below the list is for this page.
+Next, Previous and Refresh keep the search. If the last page disappears,
+Files shows the last page still available.
+
+Typing filters the current results immediately. Choose **Search folder**
+again to run a new search. Clear the field to see every result on this
+page. **End search** or changing folders ends the search and keeps the
+page filter. In Photos, return to **List** to reach the search controls.
+
 Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.
 Only folders allow **Open folder**. Files cannot change your files.
@@ -378,7 +429,14 @@ From the keyboard, select the file with the arrows, press Tab to reach
 **Preview** and press Enter. Escape or **Hide** closes the preview.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
-Only the preview command requests file contents.
+
+Choose **Photos** to see up to four pictures from the filtered page.
+Start at a selected picture or the first match. Use Left and Right
+to select a picture, then Enter to preview it. Page Up and Page Down
+switch groups. Escape closes the preview, then returns to the list
+at the selected file. Changing the filter also closes Photos.
+An unavailable picture keeps its name and place. Choose **Preview**
+to try reading it again. Files skips offline data in a chosen folder.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -390,6 +448,15 @@ Bind the key to one `image` with explicit dimensions and
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
 when reopening the preview.
+
+For groups of up to four thumbnails, call `begin_thumbnails` with
+`Answer::key()` before dispatch. On the serial worker, call
+`thumbnails` with the same key, distinct file IDs and a function
+that checks the grant and limits each read to 8 MiB. The reply lists
+sources in order. Show a fallback for an empty source. Set
+`Calls::cancellable` to true and forward retired keys to
+`cancel_thumbnails`. Pass `None` on close. See the
+[Files worker](files/main.rs) and [view](../../apps/files/app.contract).
 
 For embedded pictures, enable `embedded-pictures` and declare a native
 source in the [document binding](script_file.rs). Use
@@ -408,9 +475,9 @@ Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
 
 The [host](files/main.rs) embeds the Contract and holds the chosen
-directory open. A worker reads and sorts the names for each request,
+directory open. A worker filters and sorts the names for each listing,
 then requests metadata for at most 128 entries. The Contract renders
-the visible rows and handles selection and paging.
+the visible rows and handles the page filter, selection and paging.
 
 To offer a shortcut menu, enable `shortcut-menu` and set
 `contextPopover` on the trigger to the id of a `popover="auto"`
@@ -451,6 +518,13 @@ The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
 
+Add `submit=searchFolder` to a single-line input to handle Enter.
+Use an action without parameters. Read the bound string there and
+leave it unchanged. Windows delivers the edits before the action.
+Enter used to commit an input method composition stays with the
+editor. [Files](../../apps/files/app.contract) uses the same action
+on its search button and ignores repeated searches while waiting.
+
 Use a plain `textarea` to preserve line breaks when pasting text.
 Windows converts CRLF to LF before sending the edit. Use LF in the
 initial string. Enter inserts a line break. Tab leaves the field.
@@ -479,6 +553,17 @@ can stay beside the note.
 Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
 Right-click for inline code and strikethrough. Markdown markers stay
 visible. Ctrl+Z undoes the formatting in one step.
+
+Select several lines and press Ctrl+Shift+T to turn them into a task
+list. Blank lines between tasks stay blank. Press the shortcut again
+to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
+uncheck it. Both commands are also on the right-click menu.
+
+Press Enter at the end of a bullet, task or numbered item to continue
+the list. The new task starts unchecked. Later numbers stay as written.
+Press Enter on an empty item to finish the list. Use Shift+Enter for
+a plain line break. Lines over 4,096 UTF-8 bytes, selections, table
+rows and fenced code keep the usual line break.
 
 Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
