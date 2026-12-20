@@ -156,7 +156,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
 
 #[path = "expr_helpers.rs"]
 mod helpers;
-pub(crate) use helpers::{checked_concat, concat_fits, function_helper, Helper, Helpers};
+pub(crate) use helpers::{call_form, checked_concat, concat_fits, Helper, Helpers};
 
 /// The names the rows and arms around an expression bind, outermost first,
 /// one frame a row or arm, as the runner pushes them (LoadItem, LoadIndex and
@@ -297,6 +297,7 @@ impl Scope {
 struct Entry {
     js: String,
     template: Option<Box<finite_eval::Template>>,
+    unbounded_text: bool,
     condition_key: Option<String>,
     condition_taken: Option<bool>,
     subject: Option<std::rc::Rc<printer::Subject>>,
@@ -804,6 +805,7 @@ fn lower_checked(
                     }
                     Some(Entry {
                         option,
+                        unbounded_text: plan.type_(slot.ty).kind == TypeKind::String,
                         slot: (option || scope.swatch.is_some()).then_some(id),
                         ..entry(value, false)
                     })
@@ -815,8 +817,10 @@ fn lower_checked(
                 {
                     let (_, start, _, _) = scope.component_def.unwrap();
                     let prop_idx = id - start;
+                    let ty = plan.derives[id as usize].ty;
                     Some(Entry {
-                        option: is_option(plan.derives[id as usize].ty),
+                        option: is_option(ty),
+                        unbounded_text: plan.type_(ty).kind == TypeKind::String,
                         ..entry(format!("$p[{prop_idx}]"), false)
                     })
                 }
@@ -1110,6 +1114,7 @@ fn lower_checked(
                     };
                     if scope.numeric_style.is_some() && i.op == Opcode::Concat {
                         value.template = finite_eval::Template::join(&args[0], &args[1]);
+                        value.unbounded_text = value.template.is_none();
                     }
                     if scope.credential_alternatives.is_some() && i.op == Opcode::Concat {
                         value =

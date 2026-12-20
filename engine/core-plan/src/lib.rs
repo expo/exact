@@ -53,6 +53,7 @@ pub use exact_core_data::{
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
+pub mod icons;
 pub use field::style_refusal;
 pub mod live_time;
 mod panels;
@@ -117,10 +118,10 @@ pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSe
 pub use state::HistoryStep;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_bar, geometry_chrome,
-    geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
-    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, types_compatible,
-    ActionError, Admitted, CarryReport, NativeBand, OwnerBlock, Session, TabGuardVerdict,
-    TerminalCarry, WindowFeedback, MAX_CLOCK,
+    geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking,
+    geometry_view, is_carryable_root_slot, mouse_record, needs_session, plain_text_root,
+    types_compatible, ActionError, Admitted, CarryReport, NativeBand, OwnerBlock, Session,
+    TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
@@ -531,8 +532,13 @@ impl Links {
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
             #[cfg(feature = "desktop-audio")]
             if host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| tables.desktop_audio)
-                && matches!(key, "handlers.event.ended" | "handlers.event.error")
+                && self.native.is_some_and(|tables| match key {
+                    "handlers.event.ended" | "handlers.event.error" => tables.desktop_audio,
+                    "handlers.event.timeupdate" | "handlers.event.durationchange" => {
+                        tables.media_time
+                    }
+                    _ => false,
+                })
             {
                 return Some(Lower::Metadata);
             }

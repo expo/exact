@@ -987,7 +987,7 @@ impl World {
     ) -> Note {
         let note = self.run_loop(events, Instant::now(), request);
         if matches!(note, Note::Closed(_)) {
-            if let Err(error) = self.persist() {
+            if let Err(error) = caught(|| self.persist()) {
                 return Note::Stopped(error);
             }
         }
