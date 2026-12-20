@@ -59,7 +59,10 @@ pub(crate) fn framed_candidate(
     classes: bool,
 ) -> Result<bool, &'static str> {
     // Disallow constructs that require root-lifted host infrastructure or ambient context.
-    let own = c.resources.is_empty()
+    let own = c
+        .resources
+        .iter()
+        .all(contract_syntax::inline::reads_device)
         && c.mutations.is_empty()
         && c.tasks.is_empty()
         && c.sequences.is_empty()

@@ -66,6 +66,7 @@ pub(crate) struct Mappings<'a> {
     slots: Vec<SlotsId>,
     derives: Vec<DerivesId>,
     actions: Vec<ActionsId>,
+    resources: Vec<exact_plan::ResourcesId>,
     slot_names: std::collections::HashMap<&'a str, Result<usize, usize>>,
     action_names: std::collections::HashMap<&'a str, usize>,
     action_prop_types: BTreeMap<usize, usize>,
@@ -80,6 +81,7 @@ impl<'a> Mappings<'a> {
             slots: Vec::new(),
             derives: Vec::new(),
             actions: Vec::new(),
+            resources: Vec::new(),
             slot_names: std::collections::HashMap::new(),
             action_names: std::collections::HashMap::new(),
             action_prop_types: BTreeMap::new(),
@@ -386,16 +388,22 @@ impl<'a> Lowerer<'a> {
     /// tables, then restore the root's.
     pub(crate) fn lower_component_bodies(&mut self) -> Result<(), LowerError> {
         let mut root = Mappings::new(self.root);
+        root.resources = self.resources.clone();
+        let root_component = self.root;
         self.swap_mappings(&mut root);
         let flags = (self.menu_parent, self.button_context);
-        let lowered = self.lower_bodies();
+        let lowered = self.lower_bodies(root_component, &root.resources.clone());
         (self.menu_parent, self.button_context) = flags;
         self.components.active_def = None;
         self.swap_mappings(&mut root);
         lowered
     }
 
-    fn lower_bodies(&mut self) -> Result<(), LowerError> {
+    fn lower_bodies(
+        &mut self,
+        root: &Component,
+        root_resources: &[exact_plan::ResourcesId],
+    ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         let mut child_templates = None;
         for def in self.components.defs.values().cloned().collect::<Vec<_>>() {
@@ -421,6 +429,21 @@ impl<'a> Lowerer<'a> {
             tables.action_names = action_names;
             tables.action_prop_types = action_prop_types;
             tables.active = (def.ci, def.props, Some(def.instance));
+            // A device fact reads the root's one resource for it (`inline::hoisted`).
+            tables.resources = (c.resources.iter())
+                .map(|r| {
+                    let name = contract_syntax::inline::hoisted(&c.name, &r.name);
+                    let at = root.resources.iter().position(|root| root.name == name);
+                    at.map(|i| root_resources[i]).ok_or_else(|| LowerError {
+                        id: "lower-uninlined-use",
+                        message: format!(
+                            "`{}`'s resource `{}` has no hoisted answer",
+                            c.name, r.name
+                        ),
+                        span: r.span,
+                    })
+                })
+                .collect::<Result<_, _>>()?;
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];
             for &di in &def.derives {
@@ -502,6 +525,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.slots, &mut m.slots);
         swap(&mut self.derives, &mut m.derives);
         swap(&mut self.actions, &mut m.actions);
+        swap(&mut self.resources, &mut m.resources);
         swap(&mut self.slot_names, &mut m.slot_names);
         swap(&mut self.action_names, &mut m.action_names);
         let c = &mut self.components;

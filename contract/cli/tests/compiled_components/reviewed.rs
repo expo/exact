@@ -4,6 +4,35 @@
 
 pub const PROGRAMS: &[(&str, &str)] = &[
     (
+        "uses-read-a-device-fact",
+        r#"type Viewport = {
+  width: number,
+}
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "flip" press=flip testId="flip"
+      Badge(label="a", on=on)
+      Badge(label="b", on=!on)
+      Badge(label="c", on=on)
+component Badge:
+  props:
+    label: string
+    on: bool
+  resource viewport = exactViewport() as shape Viewport
+  derive caption = on ? `${label} ${viewport.width > 600 ? "wide" : "narrow"}` : label
+  view:
+    row gap=4:
+      text caption testId=label
+test "flip":
+  tap "flip"
+  tap "flip"
+"#,
+    ),
+    (
         "display-uses-follow-taps",
         r#"component App:
   state on = false
@@ -263,6 +292,15 @@ mod checks {
 
     fn program(name: &str) -> &'static str {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
+    }
+
+    /// A component that reads a device fact (`exactViewport()`) is shared: every use reads
+    /// the root's one hoisted resource for it, as an inlined use does.
+    #[test]
+    fn uses_that_read_a_device_fact_share_one_body() {
+        let (compiled, _) = accepted(program("uses-read-a-device-fact"));
+        assert_eq!(compiled.component_defs.len(), 1);
+        assert_eq!(compiled.component_uses.len(), 3);
     }
 
     #[test]

@@ -632,7 +632,8 @@ pub(crate) fn prepare_with_expanded_tier(
         };
         let own = c.states.is_empty()
             && c.actions.is_empty()
-            && c.resources.is_empty()
+            // A device fact is the root's one resource, read as the def's (`inline::hoisted`).
+            && c.resources.iter().all(contract_syntax::inline::reads_device)
             && c.mutations.is_empty()
             && c.tasks.is_empty()
             && c.sequences.is_empty()
