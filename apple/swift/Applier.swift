@@ -316,6 +316,19 @@ final class SessionView: UIView {
     var scrollInsets = ViewportScrollInsets()
   #endif
   #if DEVELOPMENT
+    static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer) throws {
+      guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
+        throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
+      }
+      let sites = try Data(contentsOf: table)
+      let accepted = sites.withUnsafeBytes {
+        exact_session_development_sites(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+      }
+      if !accepted {
+        throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
+      }
+    }
+
     var workHistory: [[String: Any]] = [], workFailures: [String] = [], refusedChanges = 0
     var pressSink: ((ExactSceneTarget) -> Void)?, textSink: ((ExactSceneTarget) -> Void)?
     var backSink: ((UInt32) -> Void)?, revisionWork: [String: [UInt32]] = [:]
@@ -443,16 +456,7 @@ final class SessionView: UIView {
         func rawError() -> String { stringBytes { exact_session_error(raw, $0) } }
         try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
-          guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
-            throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
-          }
-          let sites = try Data(contentsOf: table)
-          if !sites.withUnsafeBytes({
-            exact_session_development_sites(
-              raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-          }) {
-            throw NSError(domain: rawError(), code: 1)
-          }
+          try Self.installDevelopmentSites(raw)
         #endif
         #if NOTES && !RESIDENT
           if !CommandLine.arguments.contains("--notes-suite") {

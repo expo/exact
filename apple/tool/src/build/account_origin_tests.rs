@@ -318,18 +318,87 @@ fn a_pkce_manifest_alone_explains_the_account_partition_requirement() {
     );
 }
 
-#[test]
-fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
-    let app = account_app(true);
-    let built = origin::compile_for_build(
-        &app.path().join("app.contract"),
-        origin::Target::Standalone(app.path(), false),
+fn account_build() -> (exact_plan::Plan, contract::SourceMap, origin::Origin) {
+    let app = root().join("contract/tests/fixtures/account");
+    let ((plan, map), origin) = origin::compile_for_build(
+        &app.join("app.contract"),
+        origin::Target::Standalone(&app, false),
         false,
         |errors| contract::format_compile_errors(&errors).into(),
-    );
-    let Ok((_, Some(origin))) = built else {
-        panic!("the account app is an origin product");
+    )
+    .unwrap();
+    (
+        plan,
+        map,
+        origin.expect("the account app is an origin product"),
+    )
+}
+
+#[test]
+fn account_development_sites_match_the_running_collection_plan() {
+    let (plan, map, origin) = account_build();
+    let bytes = plan.encode();
+    let sites = development_sites(&map, &bytes, Some(&origin)).unwrap();
+    let running = exact_engine_origin::Collecting::running_plan(&origin.envelope).unwrap();
+    contract::SourceMap::read_development_table(&sites, &running.encode()).unwrap();
+    assert!(contract::SourceMap::read_development_table(&sites, &bytes).is_err());
+}
+
+#[test]
+fn account_development_sites_follow_the_mounted_view() {
+    let (plan, _, origin) = account_build();
+    let inputs =
+        CapturedInputs::for_plan(&plan, crate::selection::clock(&plan), true, false, false);
+    assert!(inputs.is_some());
+    let symbol = swift_link::sites_symbol(Some(&origin), inputs, false);
+    let check = |entry: &str, development| {
+        let mut symbols = format!("T _{entry}\n");
+        let binary: &[u8] = if development {
+            symbols += "t +[C ownURL]\nt +[C revisionWork]\nt +[C sceneDidBecomeActive]\n";
+            b"--open-own-url"
+        } else {
+            b""
+        };
+        publication::verify_executable_markers(
+            &crate::selection::SymbolIndex::parse(&symbols).unwrap(),
+            binary,
+            publication::MarkerExpectations {
+                flavor: if development {
+                    "development"
+                } else {
+                    "release"
+                },
+                platform: "simulator",
+                development,
+                reference: false,
+                resident: false,
+                launch_marks: false,
+                notes_checks: false,
+                observed: false,
+                own_observed: false,
+                admits_canvas: false,
+                sites_symbol: &symbol,
+            },
+        )
     };
+    let account = "exact_account_view_development_sites";
+    assert!(HOOKS.contains(&format!(
+        "let exact_session_development_sites = {account}\n"
+    )));
+    assert!(C_HEADER.contains(&format!("bool {account}(")));
+    check(account, true).unwrap();
+    for (entry, development) in [
+        (account, false),
+        ("exact_clock_shown_development_sites", true),
+    ] {
+        let error = check(entry, development).unwrap_err().to_string();
+        assert!(error.contains(account), "{error}");
+    }
+}
+
+#[test]
+fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
+    let (_, _, origin) = account_build();
     assert_eq!(origin.view_prefix(), "exact_account_view_");
     // Its door sends the app's requests, so the request carrier is not linked beside it.
     assert!(!transport(true, Some(&origin)));

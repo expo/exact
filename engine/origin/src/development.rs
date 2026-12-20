@@ -166,6 +166,11 @@ impl Collecting {
         place
     }
 
+    /// Install the compiler's site table for the plan with its collection window.
+    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.engine.development_sites(bytes)
+    }
+
     /// The plan an engine opened on `envelope` runs: the envelope's plan with the root slot
     /// that holds the presented window.
     pub fn running_plan(envelope: &[u8]) -> Result<Plan, String> {
