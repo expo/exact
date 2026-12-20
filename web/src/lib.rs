@@ -356,6 +356,26 @@ fn prepare_inner(
         compiled_here = (compiled, map);
         &compiled_here
     };
+    if let Some(unpruned) = map.unpruned() {
+        // The plan leaves out arms a use decides never show; what the
+        // publisher refuses in them is refused before it emits the rest.
+        let mut checking = census::Census::default();
+        let checked = Some(&unpruned);
+        let transport = drawing_transport;
+        if let Err(mut refusals) = prepare_for(
+            options,
+            &mut checking,
+            None,
+            cold_entries,
+            transport,
+            checked,
+            resolve,
+        ) {
+            let last = refusals.pop().expect("a refused preparation has a refusal");
+            census.additional_refusals.extend(refusals);
+            return Err(Box::new(last));
+        }
+    }
     let reading = timed();
     let (admitted, manifest_bytes) = map
         .admitted_manifest()

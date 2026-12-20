@@ -644,7 +644,7 @@ component Label
         let (typed, errors) = super::expand_typed(&file);
         assert!(errors.is_empty(), "{errors:?}");
         let (app, bodies, errors) =
-            super::expand_selective(&file, &["Editor".into()].into(), false);
+            super::expand_selective_sites(&file, &["Editor".into()].into(), None, (false, true));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(app.root.name, "App");
         assert_eq!(app.root.states[0].name, "nav");

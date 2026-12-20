@@ -324,8 +324,6 @@ fn lower_for_port_tier(
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
-    let _allow_frames = tier.compiles_frames();
-    let mut cx = LowerCx::from_options(options);
     check_no_typed_holes(checked.file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
@@ -345,8 +343,53 @@ fn lower_for_port_tier(
         } else {
             checked
         };
-    let pruned_owned = pruned(checked_ref, capture);
-    let checked_ref = pruned_owned.as_ref().unwrap_or(checked_ref);
+    let assets = (asset_root, manifest);
+    let args = (capture, profile, tier);
+    // A collection's origin state belongs to one lowering, so it keeps both arms.
+    let Some(pruned) = pruned(checked_ref, capture).filter(|_| origin.is_none()) else {
+        return lower_expanded(
+            checked_ref,
+            assets,
+            args,
+            warned,
+            origin,
+            options,
+            capture_out,
+        );
+    };
+    // Lowering's checks read both arms, and so do the checks after it
+    // through `Sites::unpruned`; only the emitted plan leaves them out.
+    let full = lower_expanded(
+        checked_ref,
+        assets,
+        args,
+        warned,
+        None,
+        options.clone(),
+        capture_out,
+    )?;
+    match lower_expanded(&pruned, assets, args, None, None, options, None) {
+        Ok((plan, Some(mut sites))) => {
+            let (full_plan, full_sites) = full;
+            sites.unpruned = full_sites.map(|full| Box::new((full_plan, full)));
+            Ok((plan, Some(sites)))
+        }
+        Ok(lowered) => Ok(lowered),
+        Err(_) => Ok(full),
+    }
+}
+
+fn lower_expanded(
+    checked_ref: &Checked<'_>,
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
+    (capture, profile, tier): (CaptureSites, Profile, ComponentTier),
+    warned: Option<&mut Vec<LowerError>>,
+    origin: Option<&mut Origin>,
+    options: LowerOptions,
+    capture_out: Option<&mut LowerCapture>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let compile_components = tier.compiles_defs();
+    let mut cx = LowerCx::from_options(options);
     let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
     let (carried, carried_fallbacks) = crate::var_tokens::carry(checked_ref, &mut var_tokens);
     let checked = carried.as_ref().unwrap_or(checked_ref);

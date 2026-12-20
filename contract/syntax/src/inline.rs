@@ -134,7 +134,7 @@ pub struct Expanded {
     /// Non-empty only when closed-interface components bypass full expansion to prevent
     /// $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ frontend work.
     pub unexpanded: BTreeSet<String>,
-    /// Whether a use's arguments decide that an `if` arm never shows ([`expand_pruned`]).
+    /// Whether the tree keeps an `if` arm a use's arguments decide never shows ([`expand_pruned`]).
     pub decided_arms: bool,
 }
 
@@ -252,6 +252,7 @@ pub fn expand_all(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
     expand_hygienic(file, (true, Expansion::Full))
 }
 
+#[derive(Clone, Copy)]
 enum Expansion {
     Full,
     Typed,
@@ -308,27 +309,24 @@ pub fn expand_pruned(file: &File, capture_callers: bool) -> (Expanded, Vec<Synta
 /// Expand everything except uses of components in `compiled`, keeping those
 /// uses intact for compiled-once lowering while returning call-expanded,
 /// hygiene-renamed child components alongside the selectively expanded root.
-pub fn expand_selective(
-    file: &File,
-    compiled: &BTreeSet<String>,
-    capture_callers: bool,
-) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    expand_selective_sites(file, compiled, None, capture_callers)
-}
-
-/// Like [`expand_selective`], optionally restricting retained `Node::Use` sites
-/// by `(component_name, use_span)`: a use whose `(name, span)` is not in `sites`
-/// is expanded inline while the remaining sites stay compiled once (`LLP 1243.002` D4).
+/// A use not in `sites`, when given, is inlined (`LLP 1243.002` D4).
+/// `keep_decided` keeps the arms [`expand_pruned`] leaves out.
 pub fn expand_selective_sites(
     file: &File,
     compiled: &BTreeSet<String>,
     sites: Option<&BTreeSet<(String, crate::Span)>>,
-    capture_callers: bool,
+    (capture_callers, keep_decided): (bool, bool),
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, called_errors) = calls::expand_file(file);
     let mut called = called.into_owned();
+    let mode = if keep_decided {
+        Expansion::Full
+    } else {
+        Expansion::Pruned
+    };
+    let flags = (capture_callers, mode);
     let (body_instances, body_errors) =
-        vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, capture_callers);
+        vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
     let declarations: BTreeMap<_, _> = file
         .components
@@ -343,7 +341,6 @@ pub fn expand_selective_sites(
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
-    let flags = (capture_callers, Expansion::Pruned);
     let (mut expanded, mut errors) = expand_prepared(&called, flags, Some(compiled), sites);
     expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, file, &declarations);
@@ -892,11 +889,12 @@ fn inline_when(
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
     // An authored constant arm stays in the plan, where the web checks read it.
     let decided = use_node::constant(&cond).filter(|_| written.is_none());
-    ctx.decided_arms |= decided.is_some();
-    let (then, otherwise): (&[Node], &[Node]) = match (&ctx.mode, decided) {
-        (Expansion::Pruned, Some(true)) => (then, &[]),
-        (Expansion::Pruned, Some(false)) => (&[], otherwise),
-        _ => (then, otherwise),
+    let prune = matches!(ctx.mode, Expansion::Pruned);
+    ctx.decided_arms |= !prune && decided.is_some();
+    let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prune) {
+        Some(true) => (then, &[]),
+        Some(false) => (&[], otherwise),
+        None => (then, otherwise),
     };
     ctx.push_arm(tag, 0, Some(cond.clone()));
     let then = inline_nodes(then, subst, ctx);

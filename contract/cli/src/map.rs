@@ -204,6 +204,18 @@ impl SourceMap {
         (&self.sites, &self.sources)
     }
 
+    /// The plan that keeps every arm a use's arguments decide never shows,
+    /// with its map, when the compiled plan leaves such arms out. Checks
+    /// read it so that leaving an arm out hides none of their refusals.
+    pub fn unpruned(&self) -> Option<(exact_plan::Plan, SourceMap)> {
+        let (plan, sites) = self.sites.unpruned.as_deref()?;
+        let map = SourceMap {
+            sites: std::sync::Arc::new(sites.clone()),
+            ..self.clone()
+        };
+        Some((plan.clone(), map))
+    }
+
     pub(crate) fn new(
         mut sites: Sites,
         sources: Sources,

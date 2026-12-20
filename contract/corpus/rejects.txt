@@ -651,6 +651,37 @@ component Label
   view
     text theme
 ---
+== lower-unknown-tag
+# An arm a use's argument decides never shows is still lowered.
+component App
+  view
+    column
+      Button(loading=false)
+component Button(loading: bool)
+  view
+    if loading:
+      widget "a"
+    else:
+      text "go"
+---
+== lower-unknown-tag
+# The same arm beside components that compile once.
+component App
+  view
+    column
+      Tag(label="a")
+      Tag(label="b")
+      Button(loading=false)
+component Tag(label: string)
+  view
+    text label
+component Button(loading: bool)
+  view
+    if loading:
+      widget "a"
+    else:
+      text "go"
+---
 == syntax-provide-in-view
 component App:
   view:

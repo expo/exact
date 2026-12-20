@@ -623,6 +623,10 @@ fn compile_loaded_lowered_with_holes(
         }
         finish(plan)
     };
+    let mut sites = sites;
+    if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {
+        finish_without_account(plan)?;
+    }
     let lowered = match lowered {
         LoweredPlan::Ordinary(mut plan) => {
             finish_without_account(&mut plan)?;

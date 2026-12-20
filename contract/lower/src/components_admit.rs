@@ -742,7 +742,7 @@ pub(crate) fn prepare_with_expanded_tier(
             file,
             &keep,
             allowed_sites.as_ref(),
-            capture_callers,
+            (capture_callers, expanded.decided_arms),
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(&ex.root.view, &style_map, allow_frames, &svg_tint_props);
