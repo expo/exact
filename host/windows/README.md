@@ -348,17 +348,28 @@ still marks changes against it and discards them on close.
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
+Click a column letter or press Ctrl+Space in the grid to select the
+whole column. Click a row number or press Shift+Space for the whole
+row. The field keeps its own shortcuts. Copy includes hidden cells.
+To paste, match the entire selection, even for a one-cell column.
+If the draft would exceed 256 UTF-16 units, select a smaller range.
+
 Sheet shows up to six columns at a time. Use the arrows beside the
 column letters to browse without moving the selection. Choose **Show**
 and the cell address to return. For example, from A1 press Shift+Right
 six times to select A1 through G1. The grid shows B through G. Copy
 includes A1 even though it is out of view.
+
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
 Press Ctrl+C or choose
 **Copy cell** or **Copy range** to copy the displayed text. Sheet
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
+
+When building a virtualized grid, use `listStyle="none"` on the list.
+This lets the header and the rows use the same widths without a
+platform list inset shifting the cells.
 
 Drop a UTF-8 `.tsv` or `.csv` file onto the executable. The extension
 chooses tabs or commas. In CSV, put double quotes around a field that
