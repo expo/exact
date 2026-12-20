@@ -801,6 +801,39 @@ fn a_package_reading_navigator_behind_its_guard_builds() {
     exact_js_ts_build::app_bytecode(app.path(), dts, &["ua".into()], BuildMode::Release).unwrap();
 }
 
+/// `exact:http` stays in the bundle for ibex to bind under the app's `net.fetch` lines,
+/// which the bytecode carries; any other `exact:` import still fails to resolve.
+#[test]
+fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
+    use exact_js_ts_build::build_with_default_tools;
+    let Some(_) = resolve_tools_or_skip("http_capability") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let write = |import: &str| {
+        let source = format!("export const grants = \"net.fetch https://api.example.test\";\n// @ts-ignore\nimport {{ fetch }} from \"{import}\";\nexport function load(): string {{ return fetch(\"https://api.example.test/x\"); }}\n");
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+    };
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { load(): string }",
+        expected_sources: &["load".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    write("exact:http");
+    let built = build_with_default_tools(&req).unwrap();
+    let code = exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    assert!(code.ends_with(b"net.fetch https://api.example.test"));
+    for other in ["exact:fs", "exact:env"] {
+        write(other);
+        let err = build_with_default_tools(&req).unwrap_err();
+        assert!(err.to_string().contains(other), "{other}: {err}");
+    }
+}
+
 #[test]
 fn hoisted_local_imports_follow_runtime_edges_and_ignore_installed_namesakes() {
     use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
