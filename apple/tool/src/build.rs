@@ -541,6 +541,7 @@ fn build_at(
         sources.extend(swift_if(document_head, "Head"));
         hrefs |= crate::selection::hrefs(&plan);
         let mut owner = swift_hooks::owner_policy(&plan);
+        owner.document_regions |= reloadable;
         owner.scroll_geometry |= reloadable && !canvas;
         owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
