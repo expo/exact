@@ -33,28 +33,28 @@ pub trait Inspect {
     fn canonical(&self, options: CanonicalCoreOptions) -> CanonicalCore;
 }
 
-impl Inspect for CoreEngine {
+impl<E: Resolved> Inspect for E {
     fn pending_more(&self, name: &str) -> bool {
-        CoreEngine::pending_more(self, name)
+        CoreEngine::pending_more(self.read_engine(), name)
     }
     fn scrollable(&self) -> Vec<u32> {
-        CoreEngine::scrollable(self)
+        CoreEngine::scrollable(self.read_engine())
     }
     fn deadline(&self) -> Option<Deadline> {
-        Deadlines::deadline(self)
+        Deadlines::deadline(self.read_engine())
     }
     fn scene(&mut self, schema: key::Schema) -> Result<key::Snapshot, String> {
-        schema.read(self)
+        schema.read(self.read_engine())
     }
     fn failure_read(
         &mut self,
         target: requests::Target,
         schema: key::Schema,
     ) -> Result<bool, String> {
-        requests::failure_read(self, target, schema)
+        requests::failure_read(self.read_engine(), target, schema)
     }
     fn canonical(&self, options: CanonicalCoreOptions) -> CanonicalCore {
-        CoreEngine::canonical(self, options)
+        CoreEngine::canonical(self.read_engine(), options)
     }
 }
 

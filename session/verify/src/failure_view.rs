@@ -38,7 +38,7 @@ impl Target {
 }
 
 pub fn failure_read(
-    engine: &mut CoreEngine,
+    engine: &CoreEngine,
     target: Target,
     schema: crate::key::Schema,
 ) -> Result<bool, String> {

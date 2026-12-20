@@ -1453,6 +1453,7 @@ interface = "session/api/src/lib.rs"
 interim = "session/host/engine"
 ceiling = 31500
 grow = [
+  [109, "Verify origin collections in isolated writer sessions and answer typed account calls offline (LLP 1172.024 and LLP 1172.026.006)."],
   [1, "Identify field events separately from edits in the session record (LLP 1231.000 D10)."],
   [25, "Report missing hostless provider answers without issuing a receipt (LLP 1172.025 A8)."],
     [82, "Resolve session paths without storage work and prepare shared storage only at origin startup."],
