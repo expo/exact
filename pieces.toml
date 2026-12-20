@@ -396,7 +396,6 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
-  [22, "Handle interrupts and load browser tools only after a web test passes preflight (LLP 1172.025.000 §1.1)."],
   [41, "Check each configured app target and collect its diagnostics before verification (LLP 1258.003 D4.2)."],
   [6, "Compile checked TypeScript for signed-in Linux collections (LLP 1231.000 D25)."],
   [21, "Type-check imported functions for Linux device collections (LLP 1231.000 D25)."],
@@ -1454,7 +1453,6 @@ interface = "session/api/src/lib.rs"
 interim = "session/host/engine"
 ceiling = 31500
 grow = [
-  [572, "Run private browser cases with preflight, verified input, presented text and bounded cleanup (LLP 1172.025.000 §1.1)."],
   [1, "Identify field events separately from edits in the session record (LLP 1231.000 D10)."],
   [25, "Report missing hostless provider answers without issuing a receipt (LLP 1172.025 A8)."],
     [82, "Resolve session paths without storage work and prepare shared storage only at origin startup."],
@@ -3625,6 +3623,7 @@ seeded = "cargo test -p exact-auth-oauth seeded_"
 interface = "auth/oauth/src/lib.rs"
 ceiling = 1338
 grow = [
+  [10, "Identify UserInfo failures separately from the token exchange and preserve retryability (LLP 1172.009 E5)."],
   [43, "Let a session follow another session's sign-out or sign-in over the same credential store without waiting for its lease, publish an unreadable store's state, read the committed login's persisted revision under a lease, read a header's credential without waiting for the lease, and count a deferred token's lifetime from its answer (LLP 1172.009 E11, E15)."],
   [438, "Refresh the committed login: prepare under the lease holding the store's flight for the login's revision until the answer is committed, send once with none held, commit the rotated pair only over the login it began under in the store it began in whatever became of its caller and again while the store does not take it, keep such an answer on the controller for its next refresh of that login's revision, keep a rotated token beside an expired access token, sign out only on an error object naming invalid_grant as its one error, and follow a refresh without a change of login (LLP 1146 D2, LLP 1172.009 E5, E15)."],
   [6, "Name the scheme a system sign-in sheet waits on by the callback rule the configuration applies, for the Apple sheet's launch check (LLP 1172.009 E5)."],
