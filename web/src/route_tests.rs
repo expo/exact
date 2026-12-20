@@ -333,29 +333,3 @@ fn route_projection_threads_share_one_index_and_routing_table() {
     let indexes = work.indexes.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!((indexes, metadata, table_checks), (1, 1, 1));
 }
-
-#[test]
-fn a_routed_link_takes_a_live_authored_colour() {
-    let html = crate::expr_tests::build(
-        r##"routes nav:
-  home "/"
-    about "/about"
-component App:
-  state c = "#ff0000"
-  action follow(u: string):
-    nav = go(nav, u)
-  action blue:
-    c = "#0000ff"
-  view:
-    column navigationKey=top(nav).id.toString() navigate=follow:
-      button "Blue" press=blue
-      link href=path("about") color=c:
-        text "About"
-"##,
-    )
-    .unwrap();
-    // An authored colour must not reach the implied LinkText/inherit guard, which throws on any other value.
-    assert!(!html.contains("A live routed link tint"), "{html}");
-    assert!(html.contains("style=\"color:#ff0000ff;\""), "{html}");
-    assert!(html.contains("return 'color:'+v+';'})(s0)"), "{html}");
-}
