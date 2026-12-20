@@ -599,11 +599,13 @@ interpolate a number followed by a fixed `px` or `%` unit. For example,
 `width=pct(progress)` can use a function that returns `` `${round(progress)}%` ``.
 The page checks the number before applying the unit.
 
-In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies the entire
-number before `px`. For example, `` width=`calc(100% - ${gap}px)` `` leaves
-room for a changing gap. The publisher checks the expression. The page
-accepts fractional pixel counts and rejects negative or nonfinite values
-before applying the change.
+In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies an entire
+number: before `px` or `%`, or alone as a factor or divisor. For example,
+`` width=`calc(100% - ${gap}px)` `` leaves room for a changing gap, and
+`` width=`calc(${n} * (100% - ${gap}px) / ${columns})` `` sizes a column.
+The publisher checks the expression with a sample value in each slot. The
+page accepts fractional numbers and rejects negative or nonfinite values,
+and a zero divisor, before applying the change.
 
 Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
 and columns accept up to 16 tracks in `px` or `fr`. Write the units in the

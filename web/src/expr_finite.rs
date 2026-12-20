@@ -99,20 +99,31 @@ impl Template {
         Some((n, &self.slots[0]))
     }
 
-    fn pixel_slots(&self) -> bool {
+    fn whole_slots(&self) -> bool {
         // A digit or decimal point joined to the probe could make a
         // different number or invalid CSS when the slot becomes fractional.
+        // A bare slot is a factor or a divisor; the row parser checks its place.
         self.shape.match_indices('#').all(|(at, _)| {
             let before = &self.shape[..at];
             let start = before.strip_suffix(['+', '-']).unwrap_or(before);
+            let after = &self.shape[at + 1..];
             (start.is_empty() || start.ends_with(['(', ',', ' ', ']']))
-                && self.shape[at + 1..].starts_with("px")
+                && (after.starts_with("px") || after.starts_with(['%', ' ', ')']))
         })
+    }
+
+    /// Whether slot `index` divides, so zero would make the length infinite.
+    fn divides(&self, index: usize) -> bool {
+        let (at, _) = self.shape.match_indices('#').nth(index).unwrap();
+        self.shape[..at].trim_end().ends_with('/')
     }
 }
 
 fn checked_number(js: &str, prop: &str, signed: bool) -> String {
-    let domain = if signed { "" } else { "||v<0" };
+    checked_in(js, prop, if signed { "" } else { "||v<0" })
+}
+
+fn checked_in(js: &str, prop: &str, domain: &str) -> String {
     format!(
         "((v)=>{{if(!Number.isFinite(v){domain})throw Error('Invalid {prop}');return v}})({js})"
     )
@@ -165,10 +176,10 @@ fn numeric_css(
         if !accepted {
             if signed
                 || template.slots.is_empty()
-                || !template.pixel_slots()
+                || !template.whole_slots()
                 || !shape
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" #,%.[]()+-".contains(&b))
+                    .all(|b| b.is_ascii_alphanumeric() || b" #,%.[]()+-*/".contains(&b))
             {
                 return Err(error());
             }
@@ -184,12 +195,13 @@ fn numeric_css(
             "+{}",
             crate::resource::quote(parts.next().unwrap())
         ));
-        for (slot, suffix) in template.slots.iter().zip(parts) {
-            css.push_str(&format!(
-                "+{}+{}",
-                checked(slot, signed),
-                crate::resource::quote(suffix)
-            ));
+        for (index, (slot, suffix)) in template.slots.iter().zip(parts).enumerate() {
+            let number = if template.divides(index) {
+                checked_in(slot, prop, if signed { "||v===0" } else { "||v<=0" })
+            } else {
+                checked(slot, signed)
+            };
+            css.push_str(&format!("+{number}+{}", crate::resource::quote(suffix)));
         }
         Ok(format!("({css}+';')"))
     } else {

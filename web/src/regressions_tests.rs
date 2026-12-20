@@ -1,7 +1,7 @@
 use super::*;
 use exact_op::Verdict;
 
-pub(super) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
+pub(crate) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -20,7 +20,7 @@ pub(super) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     (temp, request)
 }
 
-fn refused(request: &Build, feature: &str) -> Diagnostic {
+pub(crate) fn refused(request: &Build, feature: &str) -> Diagnostic {
     let result = build(request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = result.findings.into_iter().next().unwrap();
@@ -481,22 +481,6 @@ component App:
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(html.contains(r#"send(0,0,["outbox"])"#));
     assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
-}
-
-#[test]
-fn calculated_lengths_require_complete_pixel_slots() {
-    let source = include_str!("../tests/numeric-lengths.contract.in");
-    for width in [
-        "calc(${size} * 1px)",
-        "calc(${size}px + ${size}%)",
-        "calc(${size}qu + 25px)",
-        "calc(.${size}px + 25px)",
-        "calc(1e${size}px + 25px)",
-        "calc(${size}px + 25px",
-    ] {
-        let (_temp, request) = fixture(&source.replace("calc(${size}px + 25px)", width));
-        refused(&request, "width needs numeric slots in a fixed template");
-    }
 }
 
 #[test]

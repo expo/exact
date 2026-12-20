@@ -3,6 +3,7 @@ component App:
   state size = 25
   state delta = 0
   state gap = 5
+  state columns = 2
   action invalid:
     size = -1
   action overflow:
@@ -11,6 +12,8 @@ component App:
     delta = -50
   action invalidGap:
     gap = -1
+  action noColumns:
+    columns = 0
   action recover:
     size = 75
   view:
@@ -19,12 +22,15 @@ component App:
       button "Overflow" press=overflow
       button "Invalid percentage" press=invalidPercent
       button "Invalid gap" press=invalidGap
+      button "No columns" press=noColumns
       button "Recover" press=recover
       view width=size height=10 testId="box"
       view width=pct(size + delta) height=10 testId="percent"
       view width=`calc(${size}px + 25px)` height=10 testId="calc"
       view width=`calc(100% - ${size}px - ${gap}px - env(-exact-layout-margins-inset-left))` height=10 testId="remaining"
       view width=(size == 25 ? "25%" : "75%") height=10 testId="choice"
+      view width=`calc(${columns} * (100% - ${gap}px) / ${columns} + ${gap}px)` height=10 testId="columns"
+      view width=`calc(${size}% - 2px)` height=10 testId="slider"
       Meter(amount=size)
       Meter(amount=50)
 
