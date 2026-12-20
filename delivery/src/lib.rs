@@ -12,18 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
 mod evolution;
+pub use evolution::*;
+
+// Only the desktop tools prepare releases and symbolicate faults. Even
+// stripped functions can change the layout of the app's delivery archive.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod faults;
-pub use evolution::{
-    check_beta_ota_evolution, check_ga_ota_evolution, check_plan_format_contract,
-    CollectionEvolutionEntry, EvolutionManifest, EvolutionRefusal, OtaEvolutionVerdict,
-    PlanFormatContract, PlanTableRequirements, RollbackEvent, RollbackReason, SafeModeRefusal,
-    VersionRange,
-};
-pub use faults::{
-    symbolicate, validate_telemetry_tag_key, FaultKind, FaultRecord, FaultSinkQueue,
-    ReleaseIdentity, SymbolArchive, SymbolLocation, SymbolicatedFault, SymbolicationError,
-    TelemetryRing, TelemetrySample,
-};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use faults::*;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod prepare;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
@@ -31,8 +29,6 @@ mod boot;
 mod directory;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod prepare;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
 #[cfg(not(target_arch = "wasm32"))]
@@ -305,6 +301,7 @@ pub fn validate_origin_url(origin: &str) -> bool {
 impl DeliveryBootstrap {
     /// Parses `delivery.json` and verifies its origin URL, root self-signature,
     /// expiry/clock bounds at `now_secs`, and domain/channel/version alignment.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn parse_and_validate_at(
         bytes: &[u8],
         now_secs: u64,
@@ -312,10 +309,9 @@ impl DeliveryBootstrap {
         Self::parse_checked(bytes, Some(now_secs))
     }
 
-    /// Parses `delivery.json` for a launch: every check of [`Self::parse_and_validate_at`]
-    /// except the device clock. A launch never refuses an embedded root for having expired,
-    /// or for a device clock behind its `issued_at`: the embedded release runs offline, and
-    /// an online read rotates past an expired root (LLP 1172.014 E5; LLP 1193 D1).
+    /// Verify the embedded root without consulting the device clock. The app
+    /// must launch offline even if the root has expired or the clock predates
+    /// its issuance. An online read rotates the root (LLP 1172.014 E5).
     pub fn parse_for_launch(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {
         Self::parse_checked(bytes, None)
     }
@@ -361,6 +357,7 @@ impl DeliveryBootstrap {
     }
 
     /// Parses and validates `delivery.json` against the current wall clock.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn parse_and_validate(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
