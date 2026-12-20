@@ -89,13 +89,6 @@ impl Shapes {
     /// shape not yet measured counts 1, the least it can be.
     #[inline]
     pub fn depth(&self, mut t: &Ty) -> u32 {
-        match t {
-            Ty::Option(_) | Ty::List(_) | Ty::BoundedList(_, _) => {}
-            Ty::Record(name) | Ty::TaggedEnum(name) => {
-                return self.depths.get(name).copied().unwrap_or(1);
-            }
-            _ => return 0,
-        }
         let mut wrappers = 0;
         while let Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) = t {
             wrappers += 1;
