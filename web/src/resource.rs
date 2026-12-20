@@ -1,9 +1,8 @@
 //! The asynchronous slice is held to Engine::deliver until LLP 1172.011 step 3a.
 pub(crate) use crate::expr::expr;
 use crate::expr::{lower, Scope};
-use crate::mode;
-use crate::projection::props;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
+use crate::{mode, projection::props};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, RegionKind};
 type Checked<T> = Result<T, String>;

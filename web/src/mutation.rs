@@ -63,6 +63,7 @@ pub(crate) fn script(
         return Err(why.into());
     }
     let deferred_local = census.split_regions && !cold && no_requests;
+    let commands = crate::commands::selected(plan);
     let local = deferred_local
         || crate::tx_opt::no_delivery_routed(plan, development, cold)
         || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
@@ -76,7 +77,7 @@ pub(crate) fn script(
                     && !crate::routes::enabled(plan)
                     && unread_router(plan, router)
             })
-            || crate::commands::selected(plan).scheme && !crate::commands::browser(plan)
+            || (commands.scheme || commands.locale) && !crate::commands::browser(plan)
             || plan_hover)
             && no_requests
             && (plan.timers.is_empty() || plan_hover)
@@ -831,7 +832,7 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan));
     js.push_str(crate::wall_time::elements(plan));
-    js.push_str(&crate::texts::runtime(plan, reached));
+    js.push_str(&crate::texts::runtime(plan, census.app_id.as_deref())?);
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()

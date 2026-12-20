@@ -2,7 +2,7 @@ check = "bun test web/tests/texts-browser.test.mjs"
 measured_ms = 4600
 budget_ms = 9000
 
-builds = "The script publishes the fixture through the exact CLI."
+builds = "The suite builds the CLI once and publishes each fixture with it."
 
 exclusive = ["build-directory", "browser"]
 
@@ -12,4 +12,4 @@ package = "exact-static-web"
 
 paths = ["web", "apps/web-fixture/texts", "plan/src/strings.rs", "tools/browser/launch.mjs"]
 
-reason = "Chrome under three locales shows the texts of the table each resolves to, before and after a press, and fetches only that table."
+reason = "Chrome checks table selection, missing keys, language changes, app storage and reset across reloads."

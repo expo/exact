@@ -861,11 +861,13 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
         ("strings/de.json", block(section, "json strings/de.json")),
     ]);
     let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let hosts = ["ios", "android", "macos", "linux", "web", "--strict"];
-    for host in hosts {
+    let runtime = ["ios", "android", "macos", "linux", "--strict"];
+    for host in runtime {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let web = check("web");
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
 
     let switch = r#"component App:
   action change:
@@ -874,8 +876,9 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     button("Switch", press=change)
 "#;
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    assert_eq!(check("web").exit_code, 0);
-    for host in ["ios", "android", "macos", "linux", "--strict"] {
+    let web = check("web");
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in runtime {
         let out = check(host);
         assert_eq!(out.exit_code, 1, "{host}");
         assert!(
