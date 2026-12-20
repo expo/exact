@@ -744,7 +744,8 @@ const SEEDS: &[Seed] = &[
         message: "destroy() returned while a checked post was still to come",
         failures: 1,
     },
-    // Two posts whose tags hash alike share one PendingIntent, and the second's extras.
+    // Tap request codes include the post number. Alarms rely on the identifier
+    // to distinguish reminders whose tags hash alike.
     Seed {
         tag: "notifications-distinct-intents",
         dir: "notifications",
@@ -753,7 +754,7 @@ const SEEDS: &[Seed] = &[
             "private fun distinct(intent: Intent, tag: String, slot: String): Intent = intent\n",
         )],
         test: "postsWhoseTagsHashAlikeKeepTheirOwnTapsAndAlarms",
-        message: "a colliding tag's post opened another post",
+        message: "a colliding tag's alarm carried another reminder",
         failures: 1,
     },
     // A post outside its session's group is bundled by the system, not under the app's summary.
@@ -811,7 +812,8 @@ const SEEDS: &[Seed] = &[
         )],
         test: "theSummaryGoesWithTheLastPostWhileTheSystemStillShowsCancelledOnes",
         message: "the summary outlived its session's last post",
-        failures: 1,
+        // Both a cancel and a tap can retire the last child before it leaves the active list.
+        failures: 2,
     },
     // A post the user dismissed stays recorded, so the summary outlives the last one.
     Seed {
