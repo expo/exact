@@ -571,7 +571,7 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 ## task: a timer, once or repeating (every, after)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
-A root `task` has one schedule: `every(ms, action)` repeats, `after(ms, action)` fires once,
+A `task` has one schedule. `every(ms, action)` repeats, `after(ms, action)` fires once,
 `every(frame, action)` ticks once a display frame. `task t mount` runs from launch; `task t
 when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The interval is
 a literal number of milliseconds, and the action takes no parameters.
@@ -591,8 +591,10 @@ component App
   writes it to state. In a test `clock +N` fires the timers; never wait in real time.
 - Measure time, never count ticks: on a device, ticks missed while the app was suspended fire
   once, not once each.
+- Each use of a child with a task runs its own timer. For uses in `if` or `match` arms,
+  `for` rows, tab panels or route screens, keep the task in the root.
 
-More: docs/recipes/timers.md
+More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
@@ -862,7 +864,8 @@ component Tag
       text label
 ```
 
-- Resources, mutations and tasks are the root's: a child takes their results as props.
+- A child used outside regions can own resources, mutations and tasks. For work that
+  belongs to the root, pass values and actions as props.
 
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter

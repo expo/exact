@@ -1,9 +1,9 @@
 # Recipe: a component that needs a timer
 
-A component may declare a `task`, as it declares its own state and actions, when it is used
-outside every `if`, `for`, `match` arm, tab panel and route screen. Each use runs its own
-timer and writes its own state. A capsule a held finger charges keeps its task with its view
-([timers](timers.md) has the rest):
+A child component can own a [timer](timers.md) when every use is outside
+`if` and `match` arms, `for` rows, tab panels and route screens. Each use
+runs a separate timer and updates its own state. Here, holding the button
+charges the capsule. Releasing it stops the timer.
 
 ```contract
 component App
@@ -23,23 +23,24 @@ component Capsule
   view
     column gap=8
       button pointerdown=hold(true) pointerup=hold(false) testId="capsule"
-        text (charge < 100 ? "Hold to charge" : "Charged")
+        text (charge < 100 ? `Hold to charge (${charge}%)` : "Charged") testId="status"
       progress value=charge max=100
 ```
 
 ```contract-test
 test "a hold charges the capsule, and letting go stops it"
   tap "capsule" drag 0 0 hold 400
-  expect text "capsule" == "Hold to charge"
+  expect text "status" == "Hold to charge (50%)"
   clock +500
+  expect text "status" == "Hold to charge (50%)"
   tap "capsule" drag 0 0 hold 1000
-  expect text "capsule" == "Charged"
+  expect text "status" == "Charged"
 ```
 
-A use inside a region is refused (`syntax-child-request-place`): a timer fires outside the
-region's frame, so it cannot reach the state that region's instance owns. There the task, the
-state that gates it and the actions that set that state move to the root, and the component
-takes the state and the actions as props:
+Inside a region, a timer cannot reach the state that belongs to the region
+(`syntax-child-request-place`). Keep the task and its state in the root.
+Gate the task on the condition that shows the child and pass the state and
+actions as props.
 
 ```contract
 component App

@@ -8,17 +8,6 @@ use std::collections::BTreeSet;
 
 pub(crate) mod sequences;
 
-/// A component identity keeps the declaration spelling even if the loader
-/// renamed the component to distinguish two files.
-pub(crate) fn declared_name(component: &Component) -> &str {
-    component
-        .params
-        .identity
-        .as_deref()
-        .and_then(|identity| identity.rsplit_once('#'))
-        .map_or(&component.name, |(_, name)| name)
-}
-
 /// A child's state initializer that reads, through a prop, a resource or a
 /// mutation of a component around it whose instance starts with it: the two
 /// uses have no `if`, `match` or `for` between them, so their states start

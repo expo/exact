@@ -807,6 +807,11 @@ fn prepare_use<'a>(
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
+    if !c.tasks.is_empty() {
+        let wrappers = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx)?;
+        ctx.extra_actions
+            .extend(wrappers.into_iter().map(|a| (a, instance)));
+    }
     for st in &c.states {
         ctx.extra_states.push((
             Binding {
@@ -817,12 +822,6 @@ fn prepare_use<'a>(
             owner,
             instance,
         ));
-    }
-    if !c.tasks.is_empty() {
-        let wrappers =
-            super::owned::lift_tasks(c, n, &child_subst, &mut child, *span, routed, ctx)?;
-        ctx.extra_actions
-            .extend(wrappers.into_iter().map(|a| (a, instance)));
     }
     ctx.extra_actions
         .extend(actions.into_iter().map(|a| (a, instance)));

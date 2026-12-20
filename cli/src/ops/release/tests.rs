@@ -1,6 +1,74 @@
 use super::*;
 
 #[test]
+fn migration_locates_only_child_tasks_that_need_a_root_timer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = r#"use Clock as Face from "./clock.contract"
+component Dashboard
+  task refresh mount
+    every(1000, update)
+  action update
+    let done = true
+  view
+    column
+      Face()
+      if true
+        Face()
+        Face()
+      Badge()
+component Badge
+  task expire mount
+    after(500, dismiss)
+  action dismiss
+    let done = true
+  view
+    text "task refresh mount"
+"#;
+    // The shape gains a closing brace before the first component in this import.
+    let clock = r#"shape Time
+  hour: number
+component Clock
+  state running = true
+  task pulse when running and true
+    every(1000, tick)
+  task stop mount
+    after(5000, tick)
+  action tick
+    running = false
+  view
+    text "Clock"
+"#;
+    std::fs::write(root.join("app.contract"), app).unwrap();
+    std::fs::write(root.join("clock.contract"), clock).unwrap();
+    std::fs::write(root.join("unrelated.contract"), app).unwrap();
+    let mut steps = Vec::new();
+    migration::migration_checklist(root, &mut steps).unwrap();
+    let warnings: Vec<_> = steps
+        .iter()
+        .filter(|s| s.contains("syntax-child-request-place"))
+        .collect();
+    assert_eq!(warnings.len(), 2, "{steps:?}");
+    for (site, child, task) in [
+        ("clock.contract:5:3", "Clock", "pulse"),
+        ("clock.contract:7:3", "Clock", "stop"),
+    ] {
+        assert!(
+            warnings.iter().any(|s| s.starts_with(site)
+                && s.contains(child)
+                && s.contains("Dashboard")
+                && s.contains(&format!("task {task} when visible"))
+                && s.contains("per instance")),
+            "{steps:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("clock.contract")).unwrap(),
+        clock
+    );
+}
+
+#[test]
 fn web_bundle_skips_size_measurement() {
     let temp = tempfile::tempdir().unwrap();
     for development in [false, true] {
