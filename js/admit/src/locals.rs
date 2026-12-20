@@ -237,14 +237,13 @@ fn numeric(expr: &Expression<'_>, numbers: Option<&HashSet<ReferenceId>>, depth:
     match expr.without_parentheses() {
         Expression::NumericLiteral(_) => true,
         Expression::Identifier(id) => known(id.reference_id.get()),
-        // Every arithmetic operator but `+` converts its operands with
-        // ToNumeric, so it yields a number or a BigInt, or throws.
         Expression::UpdateExpression(_) => true,
         Expression::UnaryExpression(unary) => matches!(
             unary.operator,
             UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot
         ),
         Expression::BinaryExpression(binary) => match binary.operator {
+            // Only binary `+` can concatenate strings.
             BinaryOperator::Addition => operand(&binary.left) && operand(&binary.right),
             operator => operator.is_arithmetic() || operator.is_bitwise(),
         },
