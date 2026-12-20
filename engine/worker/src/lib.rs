@@ -668,7 +668,8 @@ where
                                 (r, run)
                             });
                         }
-                        let is_ack = matches!(call, Call::Acknowledge(_) | Call::Refuse(_));
+                        // Even a refused resize can drain a navigation.
+                        let read_url = !matches!(call, Call::Acknowledge(_) | Call::Refuse(_));
                         let verdict = match call {
                             Call::Post(event, arrival) | Call::ReservedEnd(event, arrival) => {
                                 let posted = e.post_worker(event, arrival);
@@ -722,7 +723,6 @@ where
                                 continue;
                             }
                         };
-                        let read_url = !is_ack && matches!(verdict, Verdict::Accepted);
                         completed.push(Notification::Verdict { sequence, verdict });
                         held = publish(&mut e, &mut completed, active_scroll.as_mut(), read_url);
                         #[cfg(exact_host_appkit)]
@@ -1059,7 +1059,7 @@ fn publish<'a, E: Engine>(
 ) -> Option<Guard<'a, E::Capability>> {
     // Queued calls coalesce before a take; an unread handover keeps its slot and
     // marks pending_revision so draining the occupied slot wakes a deferred take.
-    let (take, need_url) = {
+    let take = {
         let mut s = shared.state.lock().unwrap();
         // A continuous stream of samples can keep the queue nonempty.
         // Only the call that finished belongs to this frame.
@@ -1080,13 +1080,13 @@ fn publish<'a, E: Engine>(
         if take.is_some() {
             s.activity = Activity::Taking;
         }
-        (take, read_url || s.url.is_none())
+        take
     };
     let revision = take.map_or(Ok(None), |_| e.take_revision());
     let work = e.take_work();
     let cancelled = e.take_cancelled();
     let host_output = output(e);
-    let url = need_url.then(|| e.url());
+    let url = read_url.then(|| e.url());
     let mut s = shared.state.lock().unwrap();
     let actionable = notifications.iter().any(|note| {
         use Verdict::{Accepted, Dropped, Idle, Queued};
@@ -1109,13 +1109,7 @@ fn publish<'a, E: Engine>(
         || !cancelled.is_empty()
         || actionable
         || host_output;
-    let old_url = url.and_then(|u| {
-        if s.url.as_deref() == Some(u.as_str()) {
-            Some(u)
-        } else {
-            s.url.replace(u)
-        }
-    });
+    let old_url = url.and_then(|u| s.url.replace(u));
     if !matches!(revision, Ok(None)) {
         s.published.revision = revision;
         s.published.revision_through = take.expect("only a take publishes a revision");
@@ -1132,14 +1126,15 @@ fn publish<'a, E: Engine>(
     #[cfg(test)]
     let notify = notify || (available && s.seed == tests::Seed::PerItem);
     s.notified |= available;
-    if notify {
-        drop(s);
-        drop(old_url);
-        wake();
-        None
-    } else {
-        Some(s)
+    if !notify && old_url.is_none() {
+        return Some(s);
     }
+    drop(s);
+    drop(old_url);
+    if notify {
+        wake();
+    }
+    None
 }
 #[cfg(test)]
 mod tests;
