@@ -477,6 +477,7 @@ pub fn shared_native_hints(plan: &exact_plan::Plan) -> bool {
         .nth(1)
         .is_some()
         || field_insets(plan)
+        || markdown_labels(plan)
         || textarea_selection(plan)
         || fields::search_field(plan)
         || exact_core_plan::uses_text_selection(plan)
@@ -944,17 +945,22 @@ pub fn requires_label_breaks(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+pub fn markdown_labels(plan: &exact_plan::Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.node_type == NodeType::Text as u8
+            && crate::admit::last_prop(plan, &n, PropId::Markup).is_some_and(|b| {
+                literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
+            })
+    })
+}
+
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &exact_plan::Plan) -> bool {
+    if markdown_labels(plan) {
+        return true;
+    }
     plan.nodes.iter().any(|n| {
         n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
-            if n.node_type == NodeType::Text as u8
-                && b.kind == exact_plan::BindingKind::Prop
-                && b.id == PropId::Markup as u16
-            {
-                return literal_string(plan, b.expr)
-                    .is_none_or(|s| s.eq_ignore_ascii_case("markdown"));
-            }
             b.kind == exact_plan::BindingKind::Style
                 && exact_scene::uikit_style(b.id.into()).is_some_and(|r| {
                     !(r.2 && !b.written && has_heading(plan, &n))
