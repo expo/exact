@@ -28,9 +28,10 @@ pub fn requests(plan_bytes: &[u8], url: &str) -> Vec<Request> {
     let path = url.find("://").map_or(url, |i| {
         url[i + 3..].find('/').map_or("/", |j| &url[i + 3 + j..])
     });
-    let Some((entry, params, route_idx)) =
-        (!set.rows.is_empty()).then(|| top(&plan, path)).flatten()
-    else {
+    if set.rows.is_empty() {
+        return Vec::new();
+    }
+    let Some((entry, params, route_idx)) = top(&plan, path) else {
         return Vec::new();
     };
     set.rows
@@ -62,11 +63,16 @@ pub fn guard_safe_pre_url(plan: &Plan, row: &LaunchRow) -> bool {
     let Some(res) = resource_id(plan, &row.resource) else {
         return false;
     };
-    // Must be admitted by R(guard) on EVERY guarded route in the plan.
-    plan.route_guards.iter().all(|g| {
-        plan.route_guards
+    // The compiler emits ancestors together with each route's own guard.
+    // Group other plan producers' rows before taking the union per route.
+    let mut guards = alloc::borrow::Cow::Borrowed(plan.route_guards.as_slice());
+    if !guards.is_sorted_by_key(|g| g.route.0) {
+        guards.to_mut().sort_unstable_by_key(|g| g.route.0);
+    }
+    guards.chunk_by(|a, b| a.route == b.route).all(|group| {
+        group
             .iter()
-            .any(|h| h.route == g.route && plan.route_guard_resources(h).contains(&res))
+            .any(|g| plan.route_guard_resource_ids(g).any(|id| id == res))
     })
 }
 
@@ -169,7 +175,7 @@ fn admitted_by_route_guards(plan: &Plan, route: usize, resource: &str) -> bool {
         return true;
     }
     let res = resource_id(plan, resource);
-    let (mut guarded, mut admitted, mut cursor) = (false, false, Some(route));
+    let (mut guarded, mut cursor) = (false, Some(route));
     while let Some(r_idx) = cursor {
         for g in plan
             .route_guards
@@ -177,14 +183,16 @@ fn admitted_by_route_guards(plan: &Plan, route: usize, resource: &str) -> bool {
             .filter(|g| g.route.0 as usize == r_idx)
         {
             guarded = true;
-            admitted |= res.is_some_and(|i| plan.route_guard_resources(g).contains(&i));
+            if plan.route_guard_resource_ids(g).any(|id| Some(id) == res) {
+                return true;
+            }
         }
         cursor = plan
             .routes
             .get(r_idx)
             .and_then(|r| r.parent.map(|p| p.0 as usize));
     }
-    !guarded || admitted
+    !guarded
 }
 
 /// The top route entry, its parameter record, and its matched route index when `plan` opens `url`.
@@ -279,7 +287,7 @@ fn write_fields_json(
     } else {
         (0..fields.len()).collect()
     };
-    idx.sort_by(|&a, &b| fields[a].0.cmp(&fields[b].0).then(a.cmp(&b)));
+    idx.sort_unstable_by(|&a, &b| fields[a].0.cmp(&fields[b].0).then(a.cmp(&b)));
     let mut first = true;
     for pos in 0..fields.len() {
         let i = if ordered { pos } else { idx[pos] };
@@ -287,7 +295,10 @@ fn write_fields_json(
             .get(pos + 1)
             .is_some_and(|&n| fields[n].0 == fields[i].0)
         {
-            write_launch_json(&fields[i].1, entry, params, &mut String::new())?;
+            // Only the last value is sent, but a bad earlier value still refuses the row.
+            let start = out.len();
+            write_launch_json(&fields[i].1, entry, params, out)?;
+            out.truncate(start);
             continue;
         }
         if !core::mem::take(&mut first) {

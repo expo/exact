@@ -6,7 +6,7 @@
 //! nothing is process-wide: two sessions run in one process.
 #![forbid(unsafe_code)]
 
-/// Reclaim excess heap capacity from truncated vectors once occupancy drops below 25%.
+/// Reclaim excess heap capacity from truncated vectors at or below a quarter full.
 macro_rules! shrink {
     ($($v:expr),+ $(,)?) => {
         $({

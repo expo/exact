@@ -56,6 +56,10 @@ impl<E: Engine, C> Loaded<E, C> {
     pub fn retained_refused_len(&self) -> usize {
         self.refused.len()
     }
+    #[cfg(test)]
+    pub(crate) fn retained_refused_capacity(&self) -> usize {
+        self.refused.capacity()
+    }
     #[inline]
     fn total_pruned(&self) -> u64 {
         self.pruned_before + self.pruned_tail.map_or(0, |(_, n)| n)

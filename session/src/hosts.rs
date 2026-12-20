@@ -1264,6 +1264,7 @@ impl Running {
             let (point, released) = points[n];
             let Reopened { at, url, work } = replay.reopen(point, check).map_err(not)?;
             points.truncate(n + 1);
+            shrink!(*points);
             held.at = at;
             for capability in held.released.drain(released..) {
                 scope.releases.remove(&release_key(&capability));
