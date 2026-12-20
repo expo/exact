@@ -2,10 +2,12 @@ apps	92
 plans	112
 fixtures	16
 plan	apple-alerts	app	0	0
-plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
+default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
+appkit	plan	apple-appearance	app	0	0
 plan	apple-fields	app	0	0
 plan	apple-gestures	app	0	0
-plan	apple-images	app	1	1	handlers.event.error=1
+default	plan	apple-images	app	1	1	handlers.event.error=1
+appkit	plan	apple-images	app	0	0
 plan	apple-list	app	0	0
 plan	apple-navigation	app	0	0
 plan	apple-tabs	app	0	0
@@ -19,7 +21,8 @@ plan	caltrain	service-alert	0	0
 plan	caltrain	watch	0	0
 plan	chat	app	2	2	command.copyText=1 command.saveFile=1
 plan	chronobounce	app	0	0
-plan	duo-lab	app	0	0
+default	plan	duo-lab	app	0	0
+appkit	plan	duo-lab	app	1	1	value.style.transition=1
 plan	fieldbook	app	0	0
 plan	files	app	1	1	command.copyText=1
 plan	forma-starter	app	0	0
@@ -30,7 +33,8 @@ plan	navigation-forms	app	0	0
 plan	notes	app	0	0
 plan	notes/document	app	0	0
 plan	plant-life	app	0	0
-plan	player	app	6	10	command.fastSeek=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.timeupdate=2 node.Audio=1
+default	plan	player	app	6	10	command.fastSeek=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.timeupdate=2 node.Audio=1
+appkit	plan	player	app	6	10	command.fastSeek=1 handlers.error-target=2 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.timeupdate=2 node.Audio=1
 plan	process-identity	app	0	0
 plan	product-tabs	app	0	0
 plan	sdui-demo	app	0	0
@@ -155,6 +159,7 @@ used	fetches.headers	12
 used	fetches.method	27
 used	fetches.params	45
 used	fetches.pointer	12
+appkit	used	handlers.error-target	2
 used	handlers.event.blur	9
 used	handlers.event.cancel	1
 used	handlers.event.change	4
@@ -643,14 +648,17 @@ used	types.kind.option	78
 used	types.kind.record	456
 used	types.kind.string	103
 used	types.kind.unit	1
+appkit	used	value.style.transition	1
 missing	command.copyText	4	4
-missing	handlers.event.error	2	3
+default	missing	handlers.event.error	2	3
 missing	command.saveFile	2	2
+appkit	missing	handlers.error-target	1	2
 missing	handlers.event.durationchange	1	2
 missing	handlers.event.ended	1	2
 missing	handlers.event.timeupdate	1	2
 missing	command.fastSeek	1	1
 missing	node.Audio	1	1
-missing	style.scroll_margin_left	1	1
-missing	style.scroll_padding_left	1	1
-missing	style.scroll_padding_right	1	1
+default	missing	style.scroll_margin_left	1	1
+default	missing	style.scroll_padding_left	1	1
+default	missing	style.scroll_padding_right	1	1
+appkit	missing	value.style.transition	1	1
