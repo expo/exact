@@ -33,6 +33,7 @@ extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 mod components;
+mod functions;
 mod mutation_failures;
 mod sheets;
 mod timers;
@@ -481,13 +482,8 @@ impl Plan {
         self.validate_base_semantics_in(&mut code)?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
+        self.validate_functions_in(&mut code)?;
         self.validate_components()
-    }
-
-    /// How many values `CallFn` of `functions[id]` takes from the stack; 0 for an
-    /// index the plan does not hold, which validation refuses.
-    pub fn call_arity(&self, id: u64) -> usize {
-        (self.functions.get(id as usize)).map_or(0, |f| usize::from(f.arity))
     }
 
     /// The continuation and identity of a paginated resource (LLP 1262).

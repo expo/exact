@@ -142,3 +142,47 @@ fn runner_refusals_are_ordered_standard_calls() {
         [Stdlib::EncodeRouteSegment],
     );
 }
+
+/// A compiled-once `fn` body (arithmetic on its arguments, as plan validation
+/// checks) called with `args`: an arrow over its parameters, so an argument
+/// is computed once however often the body reads it.
+pub(crate) fn function(
+    plan: &crate::plan::Plan,
+    body: exact_plan::Code,
+    args: &[String],
+) -> Result<String, String> {
+    use exact_plan::Opcode as O;
+    let mut stack = Vec::new();
+    for ins in exact_plan::bytecode::instructions(plan.code(body)) {
+        let ins = ins.map_err(|e| format!("{e:?}"))?;
+        let value = match ins.op {
+            O::Number => crate::expr::literal(&Value::Number(ins.number)).ok_or("function body")?,
+            O::LoadLocal => format!("p{}", ins.args[0]),
+            O::Neg => format!("(-{})", stack.pop().ok_or("function body")?),
+            O::Return => break,
+            op => {
+                let b = stack.pop().ok_or("function body")?;
+                let a = stack.pop().ok_or("function body")?;
+                let sign = match op {
+                    O::Add => "+",
+                    O::Sub => "-",
+                    O::Mul => "*",
+                    O::Div => "/",
+                    O::Rem => "%",
+                    _ => return Err(format!("function body {op:?}")),
+                };
+                format!("({a}{sign}{b})")
+            }
+        };
+        stack.push(value);
+    }
+    let [value] = &stack[..] else {
+        return Err("function body".into());
+    };
+    let params: Vec<String> = (0..args.len()).map(|n| format!("p{n}")).collect();
+    Ok(format!(
+        "(({})=>{value})({})",
+        params.join(","),
+        args.join(",")
+    ))
+}

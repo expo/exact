@@ -861,6 +861,52 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
+    /// A function body is arithmetic on its arguments, which plan validation
+    /// checks, so it runs here on numbers: no steps to select, no frame and no
+    /// call budget, as the inline expression it replaces takes none.
+    pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = f.index(s, f.plan.functions.len())?;
+        let row = &f.plan.functions[id as usize];
+        let malformed = || Trap::Malformed { pc: s.pc };
+        let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
+        let mut args = Vec::with_capacity(f.stack.len() - at);
+        for value in &f.stack[at..] {
+            let Value::Number(n) = value else {
+                return Err(s.mismatch(Opcode::CallFn));
+            };
+            args.push(*n);
+        }
+        let mut values = Vec::with_capacity(4);
+        for ins in exact_plan::bytecode::instructions(&f.plan.code_at(row.body)) {
+            let ins = ins.map_err(|_| malformed())?;
+            let binary = |values: &mut Vec<f64>, op: fn(f64, f64) -> f64| {
+                let b = values.pop().ok_or_else(malformed)?;
+                let a = values.last_mut().ok_or_else(malformed)?;
+                *a = op(*a, b);
+                Ok(())
+            };
+            match ins.op {
+                Opcode::Number => values.push(ins.number),
+                Opcode::LoadLocal => {
+                    values.push(*args.get(ins.args[0] as usize).ok_or_else(malformed)?)
+                }
+                Opcode::Neg => *values.last_mut().ok_or_else(malformed)? *= -1.0,
+                Opcode::Add => binary(&mut values, |a, b| a + b)?,
+                Opcode::Sub => binary(&mut values, |a, b| a - b)?,
+                Opcode::Mul => binary(&mut values, |a, b| a * b)?,
+                Opcode::Div => binary(&mut values, |a, b| a / b)?,
+                Opcode::Rem => binary(&mut values, expressions::rem_f64)?,
+                Opcode::Return => break,
+                _ => return Err(malformed()),
+            }
+        }
+        let [value] = values[..] else {
+            return Err(malformed());
+        };
+        f.stack.truncate(at);
+        f.stack.push(Value::Number(value));
+        Ok(())
+    }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
@@ -986,7 +1032,7 @@ handlers! {
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, NativeProps => native_props, Some => some, None => none,
-    CallActionProp => call_action_prop,
+    CallActionProp => call_action_prop, CallFn => call_fn,
 }
 
 /// Decode one validated wire instruction using the format's operand table.

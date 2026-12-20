@@ -1242,9 +1242,8 @@ component App:
     )
     .unwrap();
     let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
-    // The computed argument is bound once, by the call, and read inside the body.
-    assert_eq!(js.matches("(s0>0)").count(), 1, "{js}");
-    assert!(!js.contains("const "), "{js}");
+    assert_eq!(js.matches("l0)=>").count(), 1, "{js}");
+    assert!(!js.contains("const l0"), "{js}");
 }
 
 #[test]
@@ -1496,3 +1495,6 @@ fn seeded_nested_text_uses_the_enclosing_rows_cache() {
         assert!(caches(&changed), "a read outside the cell lost its cache");
     }
 }
+
+#[path = "expr_fn_tests.rs"]
+mod fn_tests;

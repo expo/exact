@@ -354,6 +354,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("slots", "name ty init owner late persist"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled"),
+        ("functions", "arity body"),
         ("args", "expr"),
         ("actions", "name params writes body"),
         ("writes", "slot"),

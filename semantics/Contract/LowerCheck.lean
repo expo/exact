@@ -60,6 +60,8 @@ structure PlanInfo where
   resources : List String := []
   /-- Every mutation: its name and slot. -/
   mutations : List (String × Nat) := []
+  /-- Each compiled-once function: its arity and body bytes, as hex. -/
+  functions : List (Nat × String) := []
   bodies : List Body := []
   deriving Inhabited
 
@@ -249,6 +251,8 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
     let (bytes, owner) ← row
     let code ← (decode pool (unhex bytes)).toOption
     pure { code, owner }
+  let functions := pi.functions.map fun (arity, bytes) =>
+    (arity, (decode pool (unhex bytes)).toOption.getD [])
   let mut t : Tally := {}
   let mut out : Array String := #[]
   -- The configurations to check in: boot, and after each event. A refused
@@ -315,7 +319,7 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
               let venv := vmEnv p pi cfg args b.writes
               let slots := (pi.slots.zip venv.slots).map fun ((n, owned), v) =>
                 if owned then lookup n rows else v
-              let venv := { venv with slots }
+              let venv := { venv with slots, functions }
               let vm := VmRows.run executableRows code venv
               let ls : Locals := ((a.params.map (·.1)).zip args).reverse
               let sem := (exec Contract.fuel { env with rows } ls a.body {}).map fun fx => (Value.unit, lowerFx L fx)
@@ -326,7 +330,7 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
           match exprOf p b with
           | .none => pure ()
           | .some e =>
-            let vm := VmRows.run executableRows code (vmEnv p pi cfg [] [])
+            let vm := VmRows.run executableRows code { vmEnv p pi cfg [] [] with functions }
             let sem := (eval Contract.fuel env false [] e).map fun v => (v, ({} : Vm.Effects))
             let (t', ls') := judge s!"{what} cfg{k}" vm sem t
             t := t'

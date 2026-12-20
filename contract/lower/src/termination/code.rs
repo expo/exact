@@ -542,6 +542,7 @@ impl Pass<'_> {
                 // as if it were written there.
                 Opcode::CallFn => {
                     let row = self.plan.functions.get(a as usize)?;
+                    self.visit_expression(super::Kind::Function, u64::from(a));
                     let locals = work.take(usize::from(row.arity))?;
                     let mut body = Reader::new(self.plan.code(row.body));
                     let called = State {
