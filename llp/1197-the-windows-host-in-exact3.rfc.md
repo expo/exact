@@ -246,6 +246,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Contract sources. Limit the grid to 512 rows and six columns.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
+    rectangle. Check both corners against the grid before reading.
+    Count each visit against the calculation limit. Include zeroes,
+    skip labels and blanks and propagate formula errors. With no
+    numbers return zero except for `AVERAGE`, which reports division
+    by zero. In direct arithmetic an empty cell contributes zero and
+    a text cell gives a value error.
   - Keep a replacement draft in a native textarea. Start at one
     selected cell. Separate columns with tabs and rows with LF.
     Ignore one final LF. Show the destination of a rectangular paste

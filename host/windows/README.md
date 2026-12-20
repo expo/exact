@@ -184,6 +184,13 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To average the prices in the sample, select C8 and apply
+`=AVERAGE(C1:C7)`. The heading in C1 is skipped. Try `=MIN(C2:C7)`,
+`=MAX(C2:C7)`, `=COUNT(C2:C7)` or `=SUM(C2:C7)` in the same cell.
+Each function takes one rectangular range. Labels and blanks are
+ignored. Zeroes count and formula errors carry through. An empty
+range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
+
 To change several cells, select one starting cell. Replace the input
 with tab-separated rows or type a column using Enter between rows.
 For example, start at B2, enter 50, press Enter and enter 27. Check
