@@ -725,6 +725,13 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
         for release in [false, true] {
             let mut config = MacosAppConfig::load(&dir).unwrap();
             let mut selected = app.select(&mut config, release);
+            let local = name == "notes/fixtures/local";
+            assert_eq!(selected.origin, local || expected, "{name}");
+            assert_eq!(selected.archive_plan.piece == "origin", local, "{name}");
+            if selected.origin {
+                assert!(!selected.no_std && !selected.tier2 && !selected.custom_fonts);
+                assert!(!selected.archive_plan.ibex_carrier && !selected.archive_plan.tier2);
+            }
             if expected {
                 assert_eq!(config.url_schemes, ["com.exact.notebookauth"]);
                 assert!(!selected.transport && !selected.worker_engine && !selected.multi_window);
