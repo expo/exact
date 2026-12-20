@@ -162,13 +162,14 @@ impl FlushMarks {
     pub(crate) const LIMIT: usize = 16;
 
     pub(crate) fn push(&mut self, slots: &mut Vec<SlotId>, slot: SlotId) {
-        if slots.len() < Self::LIMIT {
-            if !slots.contains(&slot) {
-                slots.push(slot);
-            }
-            return;
-        }
         if self.0.is_empty() {
+            if slots.contains(&slot) {
+                return;
+            }
+            if slots.len() < Self::LIMIT {
+                slots.push(slot);
+                return;
+            }
             debug_assert_eq!(slots.len(), Self::LIMIT);
             for &prev in slots.iter() {
                 self.0.insert(slot_key(prev));

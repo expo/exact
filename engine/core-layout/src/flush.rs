@@ -196,7 +196,7 @@ impl CoreLayoutDriver {
                 }
                 let slot = dirty_emit[index];
                 let key = slot_key(slot);
-                if dirty_emit.len() >= FlushMarks::LIMIT {
+                if dirty_emit.len() > FlushMarks::LIMIT {
                     dirty_seen.0.insert(key);
                 }
                 let first = self.nodes.find(&key).and_then(|meta| {
