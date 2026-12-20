@@ -1182,3 +1182,66 @@ fn web_checks_the_saved_or_overlaid_contract_against_the_typescript_export() {
         assert_eq!(warning["findings"][0]["severity"], "warning");
     }
 }
+
+#[test]
+fn authored_request_stays_on_the_selected_loopback_server() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  view:\n    text \"OK\"\n",
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let run = |server: &str, path: &str, status: u16| {
+        std::fs::write(dir.path().join("app.test.contract"), format!(
+            "test \"seed\":\n  request POST \"{path}\" {{\"title\":\"Bread\"}} as shopper expect {status}\n  expect no requests\n"
+        )).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(dir.path())
+            .env("EXACT_TEST_SERVER", server)
+            .env("EXACT_TEST_PERSONAS", r#"{"shopper":"fixture-shopper"}"#)
+            .arg("test")
+            .output()
+            .unwrap()
+    };
+    for (server, path) in [
+        ("", "/items"),
+        ("https://example.invalid", "/items"),
+        (origin.as_str(), "//example.invalid/items"),
+        (&origin, "https://example.invalid/items"),
+    ] {
+        let out = run(server, path, 201);
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("fixture-shopper"));
+    }
+    let answer = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(&conn);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(r.read_line(&mut headers).unwrap(), 0);
+        }
+        let mut body = [0; 17];
+        r.read_exact(&mut body).unwrap();
+        conn.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        (headers, body)
+    });
+    let out = run(&origin, "/items", 409);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (headers, body) = answer.join().unwrap();
+    assert!(headers.starts_with("POST /items HTTP/1.1"));
+    assert!(headers
+        .to_ascii_lowercase()
+        .contains("authorization: bearer fixture-shopper\r\n"));
+    assert_eq!(&body, br#"{"title":"Bread"}"#);
+}
