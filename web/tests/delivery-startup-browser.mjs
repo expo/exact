@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, stableScroll} from './support/browser.mjs';
 import {withoutStartupRefusal} from './support/reply-script.mjs';
-import {inlineDevelopment,routeScripts} from './support/route-scripts.mjs';
+import {inlineDevelopment, routeScripts} from './support/route-scripts.mjs';
 import {once} from './support/differential.mjs';
 import {firstCaptureTests} from './delivery-first-capture.mjs';
 import './delivery-cold-scroll-browser.test.mjs';
@@ -1274,7 +1274,6 @@ describe('cold shell', () => {
         url:new URL('/trigger', server.url).href, browserContextId:browser.browserContextId,
       });
       try {
-        // The inventory request and the witness can reach the server in either order.
         await fixtureReady({evaluate:() => !!witness && attempts.length > 0}, 'prerender witness and inventory request', '');
         expect(witness.activationState).toEqual(['hidden', true]);
         expect(witness.requests, 'prerender sends during activation').toEqual([['/inventory', false]]);
