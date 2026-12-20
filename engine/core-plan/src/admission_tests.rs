@@ -296,7 +296,7 @@ fn a_product_checks_each_nonempty_range_once_and_counts_every_reference() {
 }
 
 #[test]
-fn only_uikit_accepts_a_routed_grabber_and_requires_closed_values() {
+fn routed_grabbers_are_portable_and_require_closed_values() {
     let source = r#"routes nav:
   home "/":
     detail "/detail" modal-on-compact
@@ -310,13 +310,14 @@ component App:
     let plan = contract::compile(source).unwrap();
     let missing = |host, plan: &Plan| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
     let key = "prop.navigationGrabber";
-    assert!(!missing(AdmissionHost::UIKit, &plan).contains_key(key));
     for host in [
+        AdmissionHost::UIKit,
         AdmissionHost::AppKit,
         AdmissionHost::AndroidCanvas,
+        AdmissionHost::Gtk,
         AdmissionHost::Portable,
     ] {
-        assert_eq!(missing(host, &plan).get(key), Some(&1));
+        assert!(!missing(host, &plan).contains_key(key));
     }
     let mut seeded = plan.clone();
     let index = plan.strings.iter().position(|s| s == "hidden").unwrap();
