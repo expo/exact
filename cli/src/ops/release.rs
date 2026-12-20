@@ -8,7 +8,7 @@ mod store;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
-use exact_apple_stamp::classify::{classify, ClassifyRequest, DevelopmentHost};
+use exact_apple_stamp::classify::{classify_with_manifest, ClassifyRequest, DevelopmentHost};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::BundleOverrides;
 use exact_apple_stamp::stamp::{
@@ -78,6 +78,12 @@ fn plan_host(platform: ReleasePlatform) -> exact_toolchain_api::Result<HostBuild
         exact_android_tool::hybrid_preflight(from_source).map_err(|reason| {
             exact_toolchain_api::Refusal::new("setup.missing-android-prerequisite", reason)
         })?;
+        if cfg!(windows) {
+            return Err(exact_toolchain_api::Refusal::new(
+                "setup.missing-android-prerequisite",
+                "Prepare Android inputs on macOS or Linux. For staged inputs on Windows, run exact-android-tool package-hybrid STAGE APP.",
+            ));
+        }
     }
     Ok(mode)
 }
@@ -293,7 +299,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         Err(e) => return refuse(e, "Inspect host pack manifest or omit --host-pack", &help),
     };
 
-    let classification = match classify(&ClassifyRequest {
+    let (classification, manifest) = match classify_with_manifest(&ClassifyRequest {
         app_dir: &request.cwd,
         overrides: BundleOverrides {
             bundle_id: request.string("bundle-id"),
@@ -315,6 +321,10 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         }
         Err(e) => return refuse(e.message, "Inspect app.contract and app.json", &plan),
     };
+
+    if let Err(finding) = exact_apple_tool::build::check_worlds(&request.cwd, &manifest.json) {
+        return Outcome::refused(vec![finding]);
+    }
 
     let module_link = classification.module_link
         && matches!(
@@ -652,7 +662,16 @@ fn build_mobile(
             return host_unavailable(e);
         }
     }
-    let check = super::check::check_source(request, "app.contract", false, None);
+    let mut check = super::check::check_source(request, "app.contract", false, None);
+    if !ios && request.cwd.join("delivery.json").is_file() {
+        check.findings.push(
+            Diagnostic::new(
+                ids::CHECK_WARNING,
+                "The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md.",
+            )
+            .actual("delivery.json"),
+        );
+    }
     if exact_op::Verdict::of(&check.findings, request.flag("strict")) != exact_op::Verdict::Pass {
         return Outcome::refused(check.findings);
     }
