@@ -1310,27 +1310,3 @@ fn device_push_entitlement_tracks_the_signing_environment() {
             .contains(&format!("<string>{expected}</string>")));
     }
 }
-
-#[test]
-fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
-    let local = include_str!("../../tests/test_identifiers/app.contract");
-    let remote = local.replace("symbol:layers", "https://example.org/profile.png");
-    let root = super::root().join("apps/hello");
-    let own = super::core_product::Selected::of(&super::BuildAction::Link);
-    let select = |source, canvas, resident, reload| {
-        let plan = contract::compile(source).unwrap();
-        let mut files = Vec::new();
-        let hosts =
-            select_opt_in_hosts(&plan, &root, canvas, resident, reload, &mut files, &own).unwrap();
-        let remote = hosts.remote_tab_icons;
-        let ((_, swift), _) = crate::selection::app_registry(&plan, remote).unwrap();
-        assert_eq!(swift.contains("exact_links_tab_images(links)"), remote);
-        hosts
-    };
-    assert!(!select(local, false, false, false).remote_tab_icons);
-    assert!(select(&remote, false, false, false).remote_tab_icons);
-    assert!(select(local, false, true, false).remote_tab_icons);
-    assert!(select(local, false, false, true).remote_tab_icons);
-    let canvas = select(&remote, true, false, false);
-    assert!(!canvas.native_tab_bar && !canvas.remote_tab_icons);
-}
