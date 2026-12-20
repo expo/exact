@@ -289,7 +289,7 @@ can resize a retained field without replacing that draft. Linking the
 control alone cannot admit a text input in a supplied display plan.
 
 A packaged display with its own field presenter can select
-`Sources::SINGLE_INPUT`. Admit one permanent, labeled text input
+`Sources::SINGLE_INPUT`. Admit one permanent, labeled input or textarea
 outside scroll areas and conditional or repeated rows. Give it a
 constant initial string and a maximum of 1 to 4,096 UTF-16 units.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
@@ -306,7 +306,10 @@ Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.
 An edit can cross a frame that changes the list. Require the same
 window, field generation and next draft revision. Reject a split
-surrogate, line break or overflow before changing the value. While the
+surrogate, null character, carriage return or overflow before changing
+the value. Admit LF only in a textarea. Normalize pasted line endings
+in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
+across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
