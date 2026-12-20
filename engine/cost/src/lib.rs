@@ -371,6 +371,19 @@ pub fn summary(v: &[Sample]) -> Value {
 mod resident;
 mod rows;
 pub use rows::{rows_plan, rows_run};
+
+/// The row fixture used by both plan admission and window measurements.
+pub fn wide_source(virtualized: bool) -> String {
+    let rows = include_str!("../fixtures/rows.contract");
+    if !virtualized {
+        return rows.to_owned();
+    }
+    let column = "      column:\n        for";
+    assert_eq!(rows.matches(column).count(), 1);
+    let list = "      list testId=\"window\" virtualized=true height=96 estimated-item-height=32 scrollTop=offset:\n        for";
+    rows.replace(column, list)
+}
+
 pub fn ceiling(count: u64, limit: u64) -> Result<(), String> {
     if count > limit {
         Err(format!("{count} exceeds {limit}; reduce instructions"))

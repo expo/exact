@@ -202,8 +202,9 @@ pub fn body(n: usize, op: Op) -> Vec<u8> {
 
 /// `engine/cost/fixtures/rows.contract`: rows addressed by position, with a queue.
 pub fn rows_fixture() -> Vec<u8> {
-    let src = include_str!("../../cost/fixtures/rows.contract");
-    contract::compile(src).unwrap().encode()
+    contract::compile(&exact_engine_cost::wide_source(false))
+        .unwrap()
+        .encode()
 }
 
 /// One reading of `op` at `n` rows on a fresh engine; `observe` runs after setup and after
