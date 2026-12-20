@@ -59,11 +59,25 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Active cell.** Allow the four-argument element form of
   `scrollIntoView` on the shared display. Reveal the mounted element
   vertically at the nearest edge. The preview ignores alignment
-  and animation options and refuses the keyed list command. Keep
-  other host commands closed. [Sheet](../apps/sheet/app.contract)
-  uses the mounted neighbor for an arrow and native scrolling for
-  Home and End. Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
+  and animation options and refuses the keyed list command. Accept
+  `focus(id)` for a mounted target in the same display. Leave the
+  other commands closed. [Sheet](../apps/sheet/app.contract) keeps
+  one grid tab stop on the current address so pressing Enter after
+  a move cannot select a previously clicked cell. Use the mounted
+  neighbor for an arrow and native scrolling for Home and End.
+  Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
+- **Copy a value.** A packaged display can link `copy-text`. Require
+  the embedding's `clipboard.write` grant before admitting the
+  one-argument `copyText` command. Keep the loose display closed.
+  A button press or shortcut can copy on its first committed turn.
+  Attach the window's focus interval at input receipt. Reject stale
+  targets, repeats and later replies. Queue at most 16 writes of up
+  to 64 KiB of UTF-8 each. Drop pending writes on focus loss or close.
+  Recheck foreground, visibility and focus on the UI thread before
+  writing Unicode text. Grant no read access. Verify [admission and
+  order](../host/windows/tests/window.rs) and [copying values and
+  formulas](../host/windows/tests/sheet/app.rs).
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
@@ -3283,7 +3297,10 @@ dismissal against the picker window itself.
     with a terminator and CRLF on export, LF in multiline fields and no
     hard breaks in single-line fields on paste. Bound each transfer to
     16 MiB including the terminator in this trial. Count the extra units
-    for lone line breaks in the selection. Write the shared text chunks
+    for lone line breaks in the selection. Treat a CR and LF across
+    two chunks as one line break. Select the [Unicode writer](../host/windows/src/clipboard.rs)
+    with `clipboard-write` and the form's paste support with
+    `clipboard-paste`. The form owns selection and cut. Write the chunks
     directly to the [Windows allocation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setclipboarddata)
     before clearing the clipboard. Apply a cut only after a successful copy.
     On paste, look for the terminator within the limit. The [allocation size](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalsize)
