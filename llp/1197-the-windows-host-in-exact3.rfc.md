@@ -348,6 +348,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     for them. [Player](../apps/player/app.contract) shows the known
     duration at completion and resets the clock on failure, replacement
     or replay.
+  - A timed presenter may opt into `Sources::MEDIA_SEEK`. Route each
+    committed `fastSeek(id, seconds)` to the unique media element in
+    the action's input frame. Require finite seconds, the matching
+    load and a positive duration. Clamp to the native duration. Keep
+    pause state. Retire pending requests on completion or replacement.
+    [MediaPlaybackSession](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession)
+    supplies no request ID on `SeekCompleted`. Allow one outstanding
+    seek and queue up to sixteen more in order, including equal targets.
+    Discard old positions and pending frames when seeking. Resume
+    sampling from the actual landing position. Fail the load on
+    overflow, refusal or five seconds without acknowledgment.
   - With audio sources and `Sources::MEDIA_KEYS`, convert
     [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
     play, pause, play/pause, previous and next into unmodified desktop
