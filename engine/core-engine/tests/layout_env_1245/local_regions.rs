@@ -1496,3 +1496,7 @@ component App
     assert!(targets.contains(&(id("outer"), 0b1001)));
     assert!(targets.contains(&(id("inner"), 0b10_0001)));
 }
+
+#[cfg(exact_native)]
+#[path = "panes.rs"]
+mod panes;

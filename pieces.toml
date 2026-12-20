@@ -1441,6 +1441,7 @@ grow = [
   [233, "Make UIKit button faces (plain and configured), symbols, plain disabled appearance, and hatches idempotent across layout updates and re-layer hatches when a button face changes (LLP 1075.003.000)."],
   [-150, "Share Swift hook signatures and host selections in the Apple build tool. Keep 250 of the 400 lines saved (LLP 1177.010 W5 and LLP 1172.006 E9)."],
   [224, "Load matching account plan and bytecode, retire script workers per login and deliver image sizes to the mounted view (LLP 1172.026.006 §8)."],
+  [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
 ]
 
