@@ -61,6 +61,8 @@ component App:
 
 Place a `head` node in a page's view to set its document metadata: `title`, `description`, `image` (the `og:image` preview), `canonical` and `robots`. Exact prints the fields in the page's HTML. When the route or state changes which `head` is shown, Exact updates those fields, restores `app.json`'s `name` when no `head` sets `title`, and removes any omitted metadata tag. If several `head` nodes are shown, the deepest one wins for each field (or the later one at the same depth). `image` and `canonical` accept the same URLs as `image` and `link href`. A relative URL stays relative.
 
+Keep route paths, redirect sources and `web_entries` outside the directories and root files Exact generates. The build names the reserved prefix if a URL conflicts. For example, `/regions/map` would share a directory with scripts, while `/regions-map` is available.
+
 ## Routes with parameters
 
 A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
@@ -110,7 +112,6 @@ component App:
 
 The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS emitted for each Contract spelling. Some properties, values and interactions have further limits: omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](README.md#refusals).
 
-- For a static list, use `column role="list"` with `role="listitem"` on each row. For a heading with a related link, place the `link` beside the heading.
 - Use `markup="markdown"` on constant text (or baked static `data` fields). Write numeric `line-height` without quotes.
 - To show a local date, bind epoch milliseconds with `time datetime=event.at`. Add `format="relative"` for a live age. The browser sets the UTC `datetime` and updates the label. For a page without script, use formatted `text`.
 - Local `assets/*` `image` tags emit intrinsic `width`/`height` (PNG/JPEG/WebP/GIF) with responsive `auto` CSS when one axis is set; pass `loading="eager"` for above-the-fold hero images.

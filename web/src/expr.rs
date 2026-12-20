@@ -147,7 +147,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
         F::FormatDecimal | F::CalendarDiff => Refused(INTL),
-        F::T => Refused("the plan's localized strings are not carried to the page"),
+        F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
@@ -500,9 +500,7 @@ fn lower_checked(
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize)> = vec![];
     let transactional = scope.turns || transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
-    let ops = instructions(plan.code(code))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{e:?}"))?;
+    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
     let action = plan.is_action_body(code);
     let format_numbers = !scope.gesture
         && ops
