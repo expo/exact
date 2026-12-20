@@ -347,11 +347,8 @@ pub fn sets_root_font(used: &Counts) -> bool {
 }
 
 #[inline]
-fn url_opener(host: AdmissionHost, uikit: bool, preview: bool) -> bool {
-    preview
-        || uikit
-        || host == AdmissionHost::AppKit
-        || (support::URL_ROWS && host == AdmissionHost::AndroidCanvas)
+fn url_opener(host: AdmissionHost, apple: bool, preview: bool) -> bool {
+    preview || apple || (support::URL_ROWS && host == AdmissionHost::AndroidCanvas)
 }
 
 impl Links {
@@ -498,9 +495,11 @@ impl Links {
         let preview = self.preview(host);
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
+        let apple = appkit || uikit;
+        let clipboard_writer =
+            (preview || host.supports_clipboard()) && self.property_mask & CLIPBOARD_WRITER != 0;
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
-        let image_errors = uikit
-            || appkit
+        let image_errors = apple
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
@@ -538,13 +537,8 @@ impl Links {
                         && (host != AdmissionHost::Portable || uikit || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || host == AdmissionHost::Gtk || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
-                .or_else(|| {
-                    ((preview || host.supports_clipboard())
-                        && key == "command.copyText"
-                        && self.property_mask & CLIPBOARD_WRITER != 0)
-                        .then_some(Lower::Metadata)
-                })
-                .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
+                .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
+                .or_else(|| metadata(apple && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
@@ -560,8 +554,8 @@ impl Links {
                 .or_else(|| {
                     (selected & HOST_COMMANDS != 0
                         && ((matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && key == "command.share")
-                            || ((appkit || uikit) && matches!(key, "command.scrollIntoView" | "command.scrollBy" | "command.selectText" | "command.setRangeText"))
-                            || (url_opener(host, uikit, preview) && key == "command.openURL")
+                            || (apple && matches!(key, "command.scrollIntoView" | "command.scrollBy" | "command.selectText" | "command.setRangeText"))
+                            || (url_opener(host, apple, preview) && key == "command.openURL")
                             || (appkit && key.strip_prefix("command.").is_some_and(appkit_command))))
                     .then_some(Lower::Metadata)
                 })

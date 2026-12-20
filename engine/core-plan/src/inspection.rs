@@ -26,6 +26,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let (styles, clips) = (links.styles, links.clips);
     let uikit = native_tables::uikit_scene(host, links.style_column);
+    let apple = uikit || host == AdmissionHost::AppKit;
+    let one_way_url = SELECT & HOST_COMMANDS != 0 && url_opener(host, apple, preview);
     let mut a = Admission::default();
     if links.property_mask & TEXT_ROOT != 0 && !plain_text_root(p) {
         a.count_str("layout.text-root", 1, false);
@@ -134,21 +136,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             if i.op == Opcode::Command {
                 let name = p.str(StrId(i.args[0] as u32));
-                // Named actions without a native host entry point contribute no host commands.
-                let copy = i.args[1] == 1 && admits_clipboard(ClipboardSite::Command(name));
-                let dormant_copy = copy && !writer;
-                let name = if copy && writer { "copyText" } else { name };
-                if !dormant_copy && (!controls() || name == support::ROOT_FONT_COMMAND) {
-                    // A recorded or delegated URL has no result to send to a named element.
-                    if SELECT & HOST_COMMANDS != 0
-                        && name == "openURL"
-                        && i.args[1] == 2
-                        && url_opener(host, uikit, preview)
-                    {
-                        record("command.openURL.reply", count);
-                    } else {
-                        record(&format!("command.{name}"), count);
+                match (name, i.args[1]) {
+                    (_, 1) if admits_clipboard(ClipboardSite::Command(name)) => {
+                        // An unreachable write needs no host command.
+                        if writer && !controls() {
+                            record("command.copyText", count);
+                        }
                     }
+                    _ if controls() && name != support::ROOT_FONT_COMMAND => {}
+                    ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
+                    _ => record(&format!("command.{name}"), count),
                 }
             }
             if DATA
@@ -353,7 +350,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         inputs: None,
     };
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
-    let apple = uikit || host == AdmissionHost::AppKit;
     #[cfg(not(exact_core_no_std))]
     let rotations = styles.and_then(|unit| unit.paint?.rotation);
     let binding_gap = |paint: bool, closed: bool| {
