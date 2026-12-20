@@ -23,6 +23,18 @@ use exact_plan::{
     BindingsRow, Code, ComponentDefsId, ComponentUsesId, DerivesId, Opcode, TypeKind,
 };
 
+/// A display body with fixed inputs is already present in the rendered HTML.
+pub(crate) fn needs_turns(plan: &Plan) -> bool {
+    !plan.component_defs.is_empty()
+        && (plan.facts.development
+            || !plan.component_def_frames.is_empty()
+            || !plan.slots.is_empty()
+            || !plan.handlers.is_empty()
+            || !plan.resources.is_empty()
+            || !plan.timers.is_empty()
+            || crate::url_inputs::needed(plan))
+}
+
 /// Format a numeric or tint binding that reads a component prop.
 pub(crate) fn dynamic_style(
     plan: &Plan,
@@ -481,13 +493,30 @@ component Badge
         eprintln!("web component factories W10 body-span ratio: {ratio}% (limit 225%)");
     }
 
-    /// Verify `apps/hello` stays bit-identical (`286 B` `index.html`, `0 B` JS) alongside
-    /// compiled-once component emission (`apps/shop` factories are checked in `data_split_tests`).
     #[test]
-    fn hello_stays_zero_js_with_component_factories_enabled() {
+    fn hello_and_shared_static_components_ship_no_script() {
         let hello_html = app_index("hello");
         assert!(!hello_html.contains("<script"), "hello must emit 0 B JS");
         assert_eq!(hello_html.len(), 286, "hello index.html must remain 286 B");
+
+        let html = component_page(
+            r#"{"name":"Details","app":{"id":"test.details","name":"Details"}}"#,
+            r#"component App:
+  view:
+    column:
+      Detail(open=false)
+      Detail(open=true)
+component Detail(open: bool):
+  view:
+    text "Details" aria-hidden=!open aria-expanded=open aria-pressed=open
+"#,
+        );
+        for name in ["aria-hidden", "aria-expanded", "aria-pressed"] {
+            for value in ["true", "false"] {
+                assert_eq!(html.matches(&format!(r#"{name}="{value}""#)).count(), 1);
+            }
+        }
+        assert!(!html.contains("<script"));
     }
 
     fn curve_d_slot_wrapper_app(depth: usize) -> String {
