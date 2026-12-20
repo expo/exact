@@ -173,12 +173,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         var checks = 0
         if witness != nil { stackReports = [] }
       #endif
-      // Each command is its node, invocation code, and the popover's source node and mount.
-      var commands: [(UInt32, UInt32, UInt32, UInt32)] = []
+      typealias Command = (UInt32, UInt32, UInt32, UInt32, UInt32)
+      var commands: [Command] = []
       let accepted = withUnsafeMutablePointer(to: &commands) { buffer in
-        takeDialogCommands(session, &ack, buffer) { context, node, code, _, source, mount in
-          context!.assumingMemoryBound(to: [(UInt32, UInt32, UInt32, UInt32)].self).pointee
-            .append((node, code, source, mount))
+        takeDialogCommands(session, &ack, buffer) {
+          context, node, code, generation, source, mount in
+          context!.assumingMemoryBound(to: [Command].self).pointee.append(
+            (node, code, generation, source, mount))
         }
       }
       guard accepted else { return false }
@@ -194,25 +195,29 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       #endif
       reconcilePresented()
       publishRetiredStack()
-      for (node, code, source, mount) in commands {
+      for (node, code, generation, source, mount) in commands {
         #if DEVELOPMENT
           checks += 1
         #endif
-        let shown = presented[node] != nil && controllers[node].map(isRetiring) != true
-        let opens = code == 1 || code == 4 || (code == 6 && !shown)
-        guard row(node) != nil else {
+        guard let dialog = row(node) else {
           #if DEVELOPMENT
-            host?.refuse(
-              "\(opens ? "Show" : "Close") target \(node) is not a dialog in the applied revision"
-            )
+            host?.refuse("Command target \(node) is not a dialog in the applied revision")
           #endif
           continue
         }
+        if code == 4 || code == 5 || code == 6 {
+          guard dialog.kind == 3, host?.snapshot?.node(node)?.generation == generation,
+            source == 0 || host?.snapshot?.node(source)?.generation == mount
+          else { continue }
+        }
+        let opens =
+          code == 1 || code == 4
+          || (code == 6 && pendingShows[node] == nil
+            && (presented[node] == nil || controllers[node].map(isRetiring) == true))
         if opens {
           guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
             continue
           }
-          // A popover shown from a source anchors there; no source means the window.
           if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }
         } else {
           removePendingShow(node)

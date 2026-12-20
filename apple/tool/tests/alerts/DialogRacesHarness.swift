@@ -90,8 +90,7 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 
 final class DialogCommandBridge {
   var queued: [(UInt32, Bool)] = []
-  // Popover commands: node, invocation code, source node, source mount.
-  var popovers: [(UInt32, UInt32, UInt32, UInt32)] = []
+  var popovers: [(UInt32, UInt32, UInt32, UInt32, UInt32)] = []
   var stacks: [[UInt32]] = []
   var nextDecision: ExactSceneNativeDecision?
 }
@@ -106,7 +105,9 @@ func takeDialogCommands(
   let items = bridge.queued
   bridge.queued.removeAll()
   for (node, opens) in items { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
-  for (node, code, source, mount) in bridge.popovers { recv(ctx, node, code, 1, source, mount) }
+  for (node, code, generation, source, mount) in bridge.popovers {
+    recv(ctx, node, code, generation, source, mount)
+  }
   bridge.popovers.removeAll()
   return true
 }
@@ -298,7 +299,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     if shouldRun("commanded_popover_follows_its_source") {
       registerSheet(60, kind: 3)
-      var sources: [UIView] = []
+      var anchors: [(UInt32, CGRect)] = []
       for (i, node) in [UInt32(61), 62].enumerated() {
         let view = UIView(frame: CGRect(x: 40 + 200 * CGFloat(i), y: 120, width: 44, height: 44))
         host.addSubview(view)
@@ -306,25 +307,28 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         s.nodes[node] = ExactSceneNode(
           node: node, generation: 1, kind: SceneKind.button.rawValue, flags: 0, width: 44,
           height: 44)
-        sources.append(view)
+        anchors.append((node, view.frame))
       }
+      anchors.append((0, CGRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)))
       d.refresh(replaced: [], animated: false)
-      for (node, view) in zip([UInt32(61), 62], sources) {
-        var show = ExactSceneAcknowledgement()
-        bridge.popovers = [(60, 4, node, 1)]
-        _ = d.acknowledge(host.session!, &show)
+      var ack = ExactSceneAcknowledgement()
+      bridge.popovers = [(60, 4, 2, 61, 1), (60, 4, 1, 62, 2)]
+      _ = d.acknowledge(host.session!, &ack)
+      check(rootVC.presentedViewController == nil, "A stale panel or source must stay closed")
+      for (node, frame) in anchors {
+        bridge.popovers = [(60, 4, 1, node, node == 0 ? 0 : 1)]
+        _ = d.acknowledge(host.session!, &ack)
         await waitShown(60)
         let pop = d.controllers[60]?.popoverPresentationController
         check(
-          pop?.sourceView === host && pop?.sourceRect == view.frame,
-          "showPopover(source=\(node)) must anchor at \(view.frame); got \(String(describing: pop?.sourceRect))"
+          rootVC.presentedViewController === d.controllers[60] && pop?.sourceView === host
+            && pop?.sourceRect == frame,
+          "Expected source \(node) at \(frame), got \(String(describing: pop?.sourceRect))"
         )
-        var hide = ExactSceneAcknowledgement()
-        bridge.popovers = [(60, 5, 0, 0)]
-        _ = d.acknowledge(host.session!, &hide)
-        _ = await waitUntil { rootVC.presentedViewController == nil && !d.moving }
-        await drain()
-        check(rootVC.presentedViewController == nil, "hidePopover must dismiss the popover")
+        bridge.popovers = [(60, 5, 1, 0, 0)]
+        _ = d.acknowledge(host.session!, &ack)
+        let hidden = await waitUntil { rootVC.presentedViewController == nil && !d.moving }
+        check(hidden, "hidePopover must dismiss the popover")
       }
     }
 

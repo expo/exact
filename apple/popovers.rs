@@ -2,15 +2,15 @@
 //! Only the per-app compiler can exclude sites using fixed data answers.
 
 use exact_core_plan::native_tables::{
-    is_alertdialog_role, is_popover_command, is_popover_hide_action, uikit_admits_popover_close,
-    uikit_refuses_popover_root,
+    is_alertdialog_role, is_popover_command, is_popover_hide_action, panel_commands,
+    uikit_admits_popover_close, uikit_refuses_popover_root,
 };
 use exact_plan::{ArmsId, BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 use std::collections::BTreeSet;
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Point a button at a unique popover id outside repeated content, or open a menu from a navigation bar button, a button beside it or a routed link.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node.bindings
@@ -552,15 +552,16 @@ pub fn anchored(
     let panels = std::cell::LazyCell::new(move || panel_nodes(plan));
     move |site| {
         plan.node(site).node_type == NodeType::View as u8
-            && (menus.contains(&site) || panels.contains(&site))
+            && (menus.contains(&site) || panels.as_ref().is_some_and(|ids| ids.contains(&site)))
     }
 }
 
 /// The engine resolves ordinary invocations by id. A repeated route or a
 /// second matching name needs the visit-aware menu resolver instead.
-fn panel_nodes(plan: &Plan) -> BTreeSet<NodesId> {
+fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
     use exact_core_plan::native_tables::{uikit_panel_mode, uikit_panel_role};
     use PropId::*;
+    let commands = panel_commands(plan)?;
     let mut names = std::collections::BTreeMap::new();
     let mut panels = std::collections::BTreeMap::new();
     let mut buttons = Vec::new();
@@ -574,7 +575,7 @@ fn panel_nodes(plan: &Plan) -> BTreeSet<NodesId> {
                     .or_insert_with(BTreeSet::new)
                     .insert(id);
             }) {
-                return BTreeSet::new();
+                return commands.is_empty().then(BTreeSet::new);
             }
             if prop(Popover).is_some_and(|mode| all_closed_words(plan, &mode, uikit_panel_mode))
                 && prop(AccessibilityRole)
@@ -614,13 +615,33 @@ fn panel_nodes(plan: &Plan) -> BTreeSet<NodesId> {
         }
     }
     let mut accepted = BTreeSet::new();
+    let unique_panel = |name: &str| panels.get(name).filter(|_| names[name].len() == 1);
+    for command in commands {
+        let &(panel, owner) = unique_panel(command.target)?;
+        if let Some(source) = command.source {
+            let sites = names.get(source)?;
+            let id = *sites.first()?;
+            let binding = last_prop(plan, &plan.node(id), Id)?;
+            let (root, arms) = node_scope(plan, id)?;
+            if sites.len() != 1
+                || panel == id
+                || root != owner
+                || !arms.is_empty()
+                || single_constant_word(plan, &binding).as_deref() != Some(source)
+            {
+                return None;
+            }
+        }
+        if command.opens {
+            accepted.insert(panel);
+        }
+    }
     let mut controls = Vec::new();
     for (id, target, opens) in buttons {
-        let Some(&(panel, owner)) = panels.get(&target) else {
+        let Some(&(panel, owner)) = unique_panel(&target) else {
             continue;
         };
-        if names[&target].len() == 1 && node_scope(plan, id).is_some_and(|(root, _)| root == owner)
-        {
+        if node_scope(plan, id).is_some_and(|(root, _)| root == owner) {
             if opens {
                 accepted.insert(panel);
             }
@@ -632,83 +653,19 @@ fn panel_nodes(plan: &Plan) -> BTreeSet<NodesId> {
             accepted.insert(button);
         }
     }
-    accepted
-}
-
-/// `showPopover(id, source=…)` and `hidePopover(id)` from actions. UIKit presents the target
-/// as one popover anchored to its source, so each target must be a constant id naming exactly
-/// one popover outside repeated content, and a source a constant id naming exactly one node.
-/// Returns the commanded popovers, or None when some command names anything else.
-fn commanded_popovers(plan: &Plan) -> Option<BTreeSet<NodesId>> {
-    use exact_plan::{Opcode, StrId};
-    use PropId::*;
-    // Each id: how many nodes carry it, and the node when it is one top-level popover.
-    let mut names = std::collections::BTreeMap::<String, (usize, Option<NodesId>)>::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let Some(binding) = last_prop(plan, &node, Id) else {
-            continue;
-        };
-        let id = NodesId(index as u32);
-        let panel = last_prop(plan, &node, Popover)
-            .is_some_and(|mode| all_closed_words(plan, &mode, |_| true))
-            && node_scope(plan, id).is_some_and(|(_, arms)| arms.is_empty());
-        let single = single_constant_word(plan, &binding);
-        if !exact_core_plan::closed_string_words(plan, &binding, |word| {
-            let entry = names.entry(word.to_owned()).or_insert((0, None));
-            entry.0 += 1;
-            entry.1 = (panel && single.as_deref() == Some(word)).then_some(id);
-        }) {
-            return None;
-        }
-    }
-    let popover = |id: &str| names.get(id).filter(|e| e.0 == 1).and_then(|e| e.1);
-    let node = |id: &str| names.get(id).is_some_and(|e| e.0 == 1);
-    let mut targets = BTreeSet::new();
-    for row in plan.actions.iter() {
-        let code: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
-            .map_while(core::result::Result::ok)
-            .collect();
-        for (at, ins) in code.iter().enumerate() {
-            if ins.op != Opcode::Command {
-                continue;
-            }
-            let literal = |back: usize| {
-                at.checked_sub(back)
-                    .map(|i| &code[i])
-                    .filter(|i| i.op == Opcode::Str)
-                    .map(|i| plan.str(StrId(i.args[0] as u32)))
-            };
-            let target = match (plan.str(StrId(ins.args[0] as u32)), ins.args[1]) {
-                ("hidePopover", 1) => literal(1).and_then(popover),
-                ("showPopover", 2) => {
-                    let target = literal(2);
-                    let no_source = at
-                        .checked_sub(1)
-                        .is_some_and(|i| code[i].op == Opcode::None);
-                    let source_ok =
-                        no_source || literal(1).is_some_and(|s| Some(s) != target && node(s));
-                    target.and_then(popover).filter(|_| source_ok)
-                }
-                ("showPopover" | "hidePopover", _) => None,
-                _ => continue,
-            };
-            targets.insert(target?);
-        }
-    }
-    Some(targets)
+    Some(accepted)
 }
 
 #[derive(Default)]
 pub struct Admission {
     pub menus: BTreeSet<NodesId>,
     pub refused: Vec<NodesId>,
-    /// Every `showPopover`/`hidePopover` command names a unique popover and source.
-    pub commands: bool,
+    pub invalid_command: bool,
 }
 
 impl Admission {
     pub fn message(&self) -> Option<String> {
-        (!self.refused.is_empty() || !self.commands).then(|| format!("{MESSAGE}. {GUIDANCE}"))
+        (!self.refused.is_empty() || self.invalid_command).then(|| format!("{MESSAGE}. {GUIDANCE}"))
     }
 }
 
@@ -722,14 +679,14 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
             )
     }) {
         return Admission {
-            commands: commanded_popovers(plan).is_some(),
+            invalid_command: panel_commands(plan).is_none_or(|c| !c.is_empty()),
             ..Admission::default()
         };
     }
     let menus = menu_nodes(plan, inactive_site);
-    let commanded = commanded_popovers(plan);
-    let mut panels = panel_nodes(plan);
-    panels.extend(commanded.iter().flatten().copied());
+    let panels = panel_nodes(plan);
+    let invalid_command = panels.is_none();
+    let panels = panels.unwrap_or_default();
     let mut refused = Vec::new();
     let mut alert_popover_targets = None;
     for (idx, node) in plan.nodes.iter().enumerate() {
@@ -775,6 +732,6 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
     Admission {
         menus,
         refused,
-        commands: commanded.is_some(),
+        invalid_command,
     }
 }
