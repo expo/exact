@@ -106,7 +106,12 @@ beforeAll(async () => {
     if (stable) authored = once(authored, 'key=position - prepended:', 'key=position:');
     if ((stable || selection === '-fragment-baked') && port === 'document') {
       authored = once(authored, ' id=`row-${position - prepended}`', '');
-      authored = once(authored, '                for card in ', '                if position >= 0:\n                  text "Anchor" id=`row-${position - prepended}`\n                for card in ');
+      const anchor = stable
+        ? 'list virtualized=true estimated-item-height=32 height=32 overflow-y="auto":\n' +
+          '                  for part in range(1) key=part:\n' +
+          '                    row height=32:\n                      text "Anchor" id=`row-${position - prepended + part}`'
+        : 'if position >= 0:\n                  text "Anchor" id=`row-${position - prepended}`';
+      authored = once(authored, '                for card in ', '                ' + anchor + '\n                for card in ');
     }
     if (selection === '-anchor') {
       authored = once(authored, 'row height=96 gap=8', 'row height=(position == 839 ? 97 : 96) gap=8');

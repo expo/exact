@@ -1160,40 +1160,32 @@ pub(crate) fn runtime(
         )?);
     }
     if selection.fragments {
+        // Search copies of unmounted rows, including stubs inside another list.
+        let preview = when(selection.lazy)(if scoped {
+            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
+        } else {
+            "if(row._w)row=row._r||windowResolve(null,{...row});"
+        });
+        let read = counter("state.node.windowRowWork.fragments++;");
         let (test, target) = if selection.fragment_children {
             let arg = counter(",work");
             let count = counter("work.fragmentNodes++;");
             source.push_str(&format!(
-                "function windowFragmentRow(row,id{arg}){{{count}return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id{arg}));}}\n"
+                "function windowFragmentRow(row,id{arg}){{{count}{preview}return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id{arg}));}}\n"
             ));
-            let test = if development {
-                "windowFragmentRow(row,id,state.node.windowRowWork)"
-            } else {
-                "windowFragmentRow(row,id)"
-            };
+            let work = counter(",state.node.windowRowWork");
+            let test = format!("{read}return windowFragmentRow(row,id{work})");
             (test, "document.getElementById(id)")
         } else {
             (
-                "row.attrs.id===id",
+                format!("{read}{preview}return row.attrs.id===id"),
                 "state.slots.get(index)?.firstElementChild",
             )
         };
         source.push_str(&crate::control_emission::parts(
             include_str!("list-window-fragment.js"),
             &[
-                (
-                    "fragment-read",
-                    // Retire the preview scope so searches do not cache unmounted rows.
-                    &format!("{}{}",
-                        counter("state.node.windowRowWork.fragments++;"),
-                        when(selection.lazy)(if scoped {
-                            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
-                        } else {
-                            "if(row._w)row=row._r||windowResolve(null,{...row});"
-                        }),
-                    ),
-                ),
-                ("fragment-match", test),
+                ("fragment-match", &test),
                 ("fragment-target", target),
                 ("native-link", crate::routes::NATIVE_LINK),
                 (
