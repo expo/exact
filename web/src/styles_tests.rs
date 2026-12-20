@@ -522,6 +522,12 @@ pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
         "animation-timeline:auto;",
     ),
     (
+        "the view timeline swaps its start and end insets",
+        r#"view_timeline_inset="10% auto""#,
+        "view-timeline-inset:10% auto;",
+        "view-timeline-inset:auto 10%;",
+    ),
+    (
         "lost rotation axis",
         "rotate=\"x 30deg\"",
         "rotate:x 30deg",

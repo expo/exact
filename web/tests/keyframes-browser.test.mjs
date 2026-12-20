@@ -33,10 +33,6 @@ component App:
       view animation=(on ? "grow 1s linear both" : "none") animation-timeline="--feed" animation-range="0% 50%" width=100 height=10 testId="changing"
 `;
 
-// The card is 100px tall in a 100px scrollport, below 200px of filler. Its
-// view timeline, inset 20px at each end, starts when the card's top meets the
-// inset end edge (scrollTop 120) and ends when its bottom leaves the inset
-// start edge (scrollTop 280).
 const view = `keyframes grow:
   from scale=0.5
   to scale=1
@@ -51,37 +47,33 @@ component App:
       view animation="grow 1s linear both" animation-timeline="--card" width=100 height=10 testId="bar"
 `;
 
-async function checkView(page) {
-  const scroller = page.getByTestId('scroller');
-  const width = () => page.evaluate(async () => {
+function barWidths(page, ids) {
+  return page.evaluate(async ids => {
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    return document.querySelector('[data-testid="bar"]').getBoundingClientRect().width;
-  });
-  for (const top of [0, 120, 200, 280, 400, 160]) {
+    return ids.map(id => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect().width);
+  }, ids);
+}
+
+async function checkProgress(page, ids, samples) {
+  const scroller = page.getByTestId('scroller');
+  for (const [top, expected] of samples) {
     await scroller.evaluate((node, y) => { node.scrollTop = y; }, top);
-    const progress = Math.min(Math.max((top - 120) / 160, 0), 1);
-    expect(await width(), `bar width at scrollTop ${top}`).toBeCloseTo(50 + 50 * progress, 1);
+    const widths = await barWidths(page, ids);
+    for (const [i, id] of ids.entries()) {
+      expect(widths[i], `${id} width at scrollTop ${top}`).toBeCloseTo(expected, 1);
+    }
   }
 }
 
 async function checkScroll(page) {
-  const scroller = page.getByTestId('scroller');
-  const widths = () => page.evaluate(async () => {
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    return ['bar', 'changing'].map(id => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect().width);
-  });
+  const ids = ['bar', 'changing'];
   // The scroller travels 300px. The range ends halfway, so both bars reach full size at 150px.
-  for (const top of [0, 75, 150, 300, 30]) {
-    await scroller.evaluate((node, y) => { node.scrollTop = y; }, top);
-    for (const width of await widths()) {
-      expect(width, `bar width at scrollTop ${top}`).toBeCloseTo(50 + 50 * Math.min(top / 150, 1), 1);
-    }
-  }
+  await checkProgress(page, ids, [[0, 50], [75, 75], [150, 100], [300, 100], [30, 60]]);
   const toggle = page.getByTestId('toggle');
   await toggle.click();
-  expect(await widths()).toEqual([60, 100]);
+  expect(await barWidths(page, ids)).toEqual([60, 100]);
   await toggle.click();
-  expect(await widths()).toEqual([60, 60]);
+  expect(await barWidths(page, ids)).toEqual([60, 60]);
 }
 
 test('the browser runs the document’s selected keyframes and changes animations on a press', async () => {
@@ -113,7 +105,8 @@ test('the browser runs the document’s selected keyframes and changes animation
           if (name === 'view') {
             expect(names).toEqual(['grow']);
             if (!dev) expect(await page.locator('script').count()).toBe(0);
-            await checkView(page);
+            // With a 20px inset, the card enters at 200 − 80 and leaves at 300 − 20.
+            await checkProgress(page, ['bar'], [[0, 50], [120, 50], [200, 75], [280, 100], [400, 100], [160, 62.5]]);
           } else if (name === 'scroll') {
             expect(names).toEqual(['grow']);
             await checkScroll(page);

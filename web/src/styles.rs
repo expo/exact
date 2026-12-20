@@ -742,7 +742,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Translate | S::TranslateZ => NotYet("only planar translations have a static printer"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::ScrollTimelineName
         | S::ViewTimelineName | S::ViewTimelineInset => Print(Text),
-        S::AnimationTrigger => NotYet("timeline values need an animated target and scroll-driven browser cases"),
+        S::AnimationTrigger => NotYet("starting an animation when a virtualized row first appears requires tracking its visibility"),
         S::ShapeOutside => NotYet("a structured value needing a dedicated CSS printer and browser cases"),
     }
 }
