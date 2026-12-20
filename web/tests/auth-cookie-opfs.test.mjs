@@ -16,11 +16,13 @@ import {webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const fixture = join(root, 'web/tests/auth-cookie');
-const engines = {
-  chromium: {},
-  firefox: process.env.FIREFOX_BIN ? {executablePath: process.env.FIREFOX_BIN} : {},
-  webkit: process.env.WEBKIT_BIN ? {executablePath: process.env.WEBKIT_BIN} : {},
-};
+async function freshContext(engine) {
+  const options = engine === 'chromium' ? {} : {executablePath: process.env[engine.toUpperCase() + '_BIN']};
+  // WebKitGTK disables OPFS in private mode. An empty path gives each case a temporary profile.
+  if (engine === 'webkit' && process.platform === 'linux')
+    return (await import('playwright-core')).webkit.launchPersistentContext('', options);
+  return (await suiteBrowser(engine, options)).newContext();
+}
 const MANIFEST = JSON.parse(readFileSync(join(fixture, 'app.json'), 'utf8'));
 const APP = MANIFEST.app.id, ISSUER = MANIFEST.auth.issuer, OTHER_ISSUER = 'https://issuer.example';
 // The channel the fixture's tabs tell each other on: one per app and configured issuer.
@@ -359,11 +361,10 @@ async function withBrowser(engine, edit, seeds, wait, body, development = false)
     ? Object.entries(development ? published.routesDev : published.routes)
     : [['/', development ? published.development : published.release], ...['/reading', '/leaving', '/issuer'].map(p => [p, published[p]])];
   pages = Object.fromEntries(documents.map(([path, html]) => [path, edit(html)]));
-  const browser = await suiteBrowser(engine, engines[engine]);
+  const context = await freshContext(engine);
   const violations = [];
   tabs = [];
   try {
-    const context = await browser.newContext();
     await body(context, violations);
     assert.deepEqual(violations, []);
     assert.deepEqual(tabs.flatMap(tab => tab.errors), []);
@@ -372,7 +373,7 @@ async function withBrowser(engine, edit, seeds, wait, body, development = false)
     if (errors.length) error.message += '\npage errors: ' + errors.join('\n');
     throw error;
   } finally {
-    await browser.close();
+    await context.close();
   }
 }
 
@@ -803,7 +804,7 @@ const routed = async (context, violations) => {
     await recordFetches(page);
     await page.route('**/auth/session', async route => { await session.promise; await route.continue(); });
   });
-  await until(peer, 'profile', 'route');
+  await Promise.all([until(peer, 'profile', 'route'), peer.waitForFunction(() => window.reads.length, null, {timeout: patience})]);
   assert.deepEqual(await peer.evaluate(() => window.reads), ['/auth/session'], 'read before confirmation');
   session.release();
   await until(peer, 'first', 'profile');
@@ -1158,7 +1159,7 @@ async function confined(context, violations) {
   await until(tab, 'first', 'profile');
   await tab.goBack();
   await until(tab, 'home', 'route');
-  await Promise.all([tab.waitForResponse('**/api/me', {timeout: patience}), tab.goForward()]);
+  await Promise.all([tab.waitForResponse(r => new URL(r.url()).pathname === '/api/me', {timeout: patience}), tab.goForward()]);
   await until(tab, 'first', 'profile');
   assert.equal(sessions().length, 2, 'extra session reads');
   assert(sessions().every(c => !c.claimed));
@@ -1167,9 +1168,8 @@ async function confined(context, violations) {
   log.push(await tab.evaluate(() => [localStorage, sessionStorage, messages, document.cookie,
     navigation.entries().map(e => e.getState()), history.state, [...document.querySelectorAll('*')].find(n => n.exact)?.exact.work]));
   log.push(await directories(tab), await tab.evaluate(() => indexedDB.databases()));
-  for (const {generation} of backend.sessions.values()) {
-    assert(!JSON.stringify(log).includes(generation), 'generation escaped');
-  }
+  const observed = JSON.stringify(log);
+  assert([...backend.sessions.values()].every(({generation}) => !observed.includes(generation)), 'generation escaped');
 }
 
 // A document that opens under the same login leaves this tab's draft and outstanding write
@@ -1330,7 +1330,7 @@ const cases = {
   'reports a partition that cannot open as storage unavailable': unavailable,
 };
 
-for (const engine of Object.keys(engines)) {
+for (const engine of ['chromium', 'firefox', 'webkit']) {
   for (const [name, body] of Object.entries(cases)) {
     for (const development of routedCases.has(body) || body === plainRedirect || body === plainSignOut ? [false, true] : [false]) {
       test(`${engine} ${development ? 'development ' : ''}${name}`,
@@ -1356,9 +1356,8 @@ for (const engine of Object.keys(engines)) {
       writeFileSync(document, recorded);
     }
     const policy = policyOf(await served(published.out));
-    const browser = await suiteBrowser(engine, engines[engine]);
+    const context = await freshContext(engine);
     try {
-      const context = await browser.newContext();
       const tab = await context.newPage();
       const violations = [];
       await tab.exposeFunction('reportViolation', v => violations.push(v));
@@ -1373,7 +1372,7 @@ for (const engine of Object.keys(engines)) {
       assert.ok(violations.some(v => v.startsWith('script-src')), violations.join('\n'));
       assert.deepEqual(backend.askedSince(0, '/auth/session'), []);
     } finally {
-      await browser.close();
+      await context.close();
     }
   }, 30000);
 
@@ -1431,7 +1430,7 @@ for (const engine of Object.keys(engines)) {
       [], /read before confirmation/],
     'routed history preserves a private answer': [routed, edit('else accountFenceTurn();', ''),
       [], /cached a private answer/],
-    'routed sign-in keeps prior answers': [changing, edit('    accountFence();\n    request.change=true;', '    request.change=true;'), [], /prior answer at cookie change/],
+    'routed sign-in keeps prior answers': [changing, edit('    accountFence();\n', ''), [], /prior answer at cookie change/],
     'routed sign-in commits its buffered draft': [changing, edit('if(!accountLeaving(true))', ''),
       [], /prior draft at cookie change/],
     'routed sign-in keeps a private draft': [changing, edit('restore(initial);', ''),
@@ -1467,8 +1466,8 @@ for (const engine of Object.keys(engines)) {
     'redirect unannounced': [changing, edit('if(accountTell)accountChannel.postMessage', 'if(accountTell===true)accountChannel.postMessage'),
       [], /Timeout/],
     'heard switch unfenced': [changing, edit('    accountFenceTurn();\n    accountRelease();', '    accountRelease();'), [], /prior answer at cookie change/],
-    'sources asked during a sign-out': [leaving, edit('request.change=true;',
-      'request.change=true;if(request.url.endsWith("/sign-out")){accountHold=false;accountLogin=request.login;for(const i of accountScoped)forced.add(i);}'), [], /greeting|alice|api/],
+    'sources asked during a sign-out': [leaving, edit('request.change=change;',
+      'request.change=change;if(request.url.endsWith("/sign-out")){accountHold=false;accountLogin=request.login;for(const i of accountScoped)forced.add(i);}'), [], /greeting|alice|api/],
     'one reader fenced': [variants, edit("for(const i of accountRows){",
       "for(const i of raw.state==='signed-out'?accountRows.slice(0,1):accountRows){"), [], /alice/],
     'sign-out unannounced': [variants, edit("accountChannel.postMessage({tab:accountTab,subject:'',sure:false});",
