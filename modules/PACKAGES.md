@@ -37,7 +37,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `takePhoto` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders | `scheduleLocal` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal`, `subscribePush`, `unsubscribePush` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -274,7 +274,7 @@ camera.
 ### `@exact/notifications`
 
 The web and standalone iOS and macOS apps support `scheduleLocal`.
-None of the five targets can subscribe or unsubscribe from Contract.
+Standalone iOS apps can also register for Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -304,6 +304,32 @@ with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
 The notification belongs to the current session. Closing it removes
 the notifications it posted.
+
+For remote notifications on iOS, enable push on the app identifier,
+use a matching provisioning profile and add `notifications.push` to
+`grants`. Request registration from a button press.
+
+```contract
+use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
+component Alerts:
+  mutation registered as shape PushSubscription
+  action enable:
+    send registered = subscribePush()
+  action disable:
+    unsubscribePush()
+  view:
+    column:
+      button "Enable alerts" press=enable
+      button "Stop alerts" press=disable
+```
+
+Send the returned hex token and `apnsEnvironment` to your service
+over HTTPS. The development build uses `sandbox` and a distribution
+build uses `production`. Refresh registration on subsequent launches.
+Unregistering applies to the app on this device. Remove the token
+from your server when the user opts out. The OS delivers visible alerts.
+Silent background wakes and notification actions are outside this API.
+See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
 
 ### `@exact/oauth`
 
