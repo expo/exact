@@ -3,6 +3,7 @@
 //! blocks are replayed step by step.
 
 pub const PROGRAMS: &[(&str, &str)] = &[
+    ("local-action-calls-an-action-prop", super::STEPPER),
     (
         "uses-under-section-containers",
         r#"component App:
@@ -72,42 +73,6 @@ component Badge:
 test "flip":
   tap "flip"
   tap "flip"
-"#,
-    ),
-    (
-        "local-action-calls-an-action-prop",
-        r#"component App:
-  state total = 0
-  state log = ""
-  action add(k: number):
-    total = total + k
-    log = `${log}+${k}`
-  view:
-    column:
-      text `${total} ${log}` testId="total"
-      Stepper(label="a", step=add)
-      Stepper(label="b", step=add)
-component Stepper:
-  props:
-    label: string
-    step: action(number)
-  state taps = 0
-  state seen = ""
-  action tap:
-    let next = taps + 1
-    taps = next
-    step(next)
-    seen = `${label}${next}`
-  view:
-    button appearance="none" press=tap testId=label:
-      text `${label} ${taps} ${seen}` testId=`${label}-text`
-test "taps":
-  tap "a"
-  expect text "total" == "1 +1"
-  expect text "a-text" == "a 1 a1"
-  tap "a"
-  tap "b"
-  expect text "total" == "4 +1+2+1"
 "#,
     ),
     (
@@ -439,25 +404,6 @@ component Meter(label: string, active: bool):
         let (plan, _) = accepted(&refresh);
         assert!(plan.component_defs.is_empty());
         assert_eq!(plan.resources.len(), 1);
-    }
-
-    #[test]
-    fn a_local_action_calling_an_action_prop_runs_the_binding_in_its_turn() {
-        let src = program("local-action-calls-an-action-prop");
-        let plan = contract::compile_at_tier(src, contract::ComponentTier::Frames).unwrap();
-        assert_eq!(plan.component_defs.len(), 1);
-        assert_eq!(plan.component_uses.len(), 2);
-        let mut runner = boot(plan.redecode().unwrap()).unwrap();
-        let b = find_by_test_id(&runner, "b").unwrap();
-        runner.dispatch(b, Event::Press).unwrap();
-        runner.dispatch(b, Event::Press).unwrap();
-        let text = |runner: &Runner<StubData>, id: &str| {
-            let view = find_by_test_id(runner, id).unwrap();
-            (runner.kernel().node(view).unwrap().props.str(PropId::Text)).map(str::to_owned)
-        };
-        assert_eq!(text(&runner, "total").as_deref(), Some("3 +1+2"));
-        assert_eq!(text(&runner, "b-text").as_deref(), Some("b 2 b2"));
-        assert_eq!(text(&runner, "a-text").as_deref(), Some("a 0 "));
     }
 
     #[test]
