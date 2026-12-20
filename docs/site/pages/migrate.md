@@ -113,10 +113,10 @@ On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with 
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
-| Authenticated requests | The web uses a same-origin cookie session. The iOS account build can fill a `{secret:name}` header from the Keychain. Linux account requests are limited to the issuer's `GET /api/me`. Android and macOS refuse account reads. See [Sign-in and secrets](sign-in.md). |
+| Authenticated requests | The web uses a same-origin cookie session. The iOS and single-window macOS account builds can fill a `{secret:name}` header from the data protection Keychain. macOS sign-in is unverified for distribution. Linux account requests are limited to the issuer's `GET /api/me`. Android refuses account reads. See [Sign-in and secrets](sign-in.md). |
 | A live feed | The web supports [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream). The four native targets refuse `event_streams`. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android and macOS can save it. Linux starts from the declared value on each launch. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
-| Durable rows | macOS and Linux support local collections. iOS and Linux support account collections. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| Durable rows | macOS and Linux support local collections. iOS, Linux and single-window macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
 
 ## Plan the installed app upgrade
 

@@ -5,14 +5,12 @@ enum MacAccountStartup {
   static func begin(in view: SessionView) {
     guard let window = view.window as? ExactWindow else { return }
     guard let id = Bundle.main.bundleIdentifier, MacAccountSigning.allows(id) else {
-      let why =
-        "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group."
-      let label = NSTextField(wrappingLabelWithString: why)
+      let label = NSTextField(wrappingLabelWithString: macAccountSigningRemedy)
       label.frame = view.bounds.insetBy(dx: 20, dy: 20)
       label.autoresizingMask = [.width, .height]
       view.originStartupStorage = label
       view.addSubview(label)
-      view.presentRefusal(why)
+      view.presentRefusal(macAccountSigningRemedy)
       return
     }
     let size = view.bounds.size

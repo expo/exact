@@ -38,16 +38,13 @@ pub(crate) fn collection_product(
     let plan = collection.plan();
     let selected = select_for_plan(plan, &config, false);
     let name = &collection.declaration().name;
-    if collection.declaration().authority != exact_plan::collection::ORIGIN {
-        return Err(format!("The macOS account collection `{name}` requires origin storage. Change served to origin."));
-    }
     if selected.multi_window
         || selected.workspace
         || selected.keep_running
         || selected.accessory
         || crate::launches_documents(&contract::Manifest::read(dir)?.json)
     {
-        return Err(format!("The macOS account collection `{name}` supports one window. Remove new window links, window commands and document windows. Leave keepRunning and accessory off."));
+        return Err(format!("The macOS account collection `{name}` supports one window. Remove new window links, window commands, workspaces and document windows. Leave keepRunning and accessory off."));
     }
     if dir.join("delivery.json").exists()
         || dir.join("app.ts").exists()
@@ -66,7 +63,7 @@ pub(crate) fn collection_product(
         || selected.menus
         || selected.viewport
     {
-        return Err(format!("The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls, custom fonts, host commands and viewport reads."));
+        return Err(format!("The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, video, menus and viewport reads."));
     }
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))

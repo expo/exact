@@ -499,6 +499,9 @@ impl From<String> for BuildError {
     }
 }
 
+pub(crate) const ACCOUNT_SIGNING_REMEDY: &str =
+    "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group.";
+
 /// Compile and check all requested products in one private generation.
 pub fn build_artifacts(
     app_dir: &Path,
@@ -543,6 +546,11 @@ pub fn build_artifacts(
     config.validate()?;
 
     let compiled = compile_presented_app(&app_dir, None)?;
+    if compiled.account.is_some() && options.signing_identity.is_some() {
+        return Err(BuildError::Admission(format!(
+            "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
+        )));
+    }
     let documents =
         crate::reader::documents(&compiled.plan, &app_dir, compiled.origin_envelope.is_some())
             .map_err(BuildError::Admission)?;

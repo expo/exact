@@ -18,8 +18,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     window.sessionView = initial
     MacAccountStartup.begin(in: initial)
     if CommandLine.arguments.contains("unsigned") {
-      precondition(initial.refusal.contains("Sign-in unavailable"))
-      precondition(initial.refusal.contains("provisioning profile") && initial.mount == 0)
+      precondition(initial.refusal == macAccountSigningRemedy && initial.mount == 0)
+      let label = initial.originStartupStorage as? NSTextField
+      precondition(label?.stringValue == macAccountSigningRemedy)
       return
     }
     guard let host = initial.originStartupStorage as? AccountOriginHost else {
@@ -72,6 +73,8 @@ final class SessionView: NSView {
     retired = true
   }
 }
+
+let macAccountSigningRemedy = "Signing refused"
 
 enum MacAccountSigning {
   static func allows(_ id: String) -> Bool { !CommandLine.arguments.contains("unsigned") }

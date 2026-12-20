@@ -752,6 +752,7 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
                     has("AuthHost.swift"),
                     header.contains("exact_account_origin_begin"),
                     swift.contains("MacAccountStartup.begin"),
+                    swift.contains(super::ACCOUNT_SIGNING_REMEDY),
                     swift.contains("let queryAppScrollQuiet = exact_account_view_scroll_quiet"),
                     swift.contains("closeAuthHost(host)"),
                     swift.contains("com.exact.notebookauth:/oauth"),
@@ -773,12 +774,40 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn seeded_macos_account_refuses_identity_only_signing_before_staging() {
+    let output = tempfile::NamedTempFile::new().unwrap();
+    let options = super::MacosBuildOptions {
+        release: true,
+        signing_identity: Some("test".into()),
+        out_dir: Some(output.path().into()),
+        ..Default::default()
+    };
+    let dir = super::root().join("apps/notes/release");
+    let why = super::build_app(&dir, &options).unwrap_err();
+    assert!(
+        why.contains("Sign-in unavailable") && why.contains("provisioning profile"),
+        "{why}"
+    );
+    assert!(why.contains("--unsigned"), "{why}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn seeded_macos_account_requires_a_private_keychain_group() {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.swift");
     fs::write(
         &main,
         r#"
+import Foundation
+import Security
+
+// Give the ad hoc probe a valid private group. Only its code signature should refuse it.
+func SecTaskCopyValuesForEntitlements(
+  _ task: SecTask, _ names: CFArray, _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> CFDictionary? {
+  ["com.apple.application-identifier": app] as CFDictionary
+}
 let id = "com.exact.notes"
 let app = "PREFIX." + id
 let allows = MacAccountSigning.privateGroup

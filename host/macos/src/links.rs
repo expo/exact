@@ -223,6 +223,10 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         if let Some(account) = &selected.account {
             account.appkit_links(header, swift);
             swift.push_str(include_str!("../swift/AccountSigning.swift"));
+            swift.push_str(&format!(
+                "let macAccountSigningRemedy = {:?}\n",
+                crate::build::ACCOUNT_SIGNING_REMEDY
+            ));
             swift.push_str("let exact_session_identifiers = exact_account_view_identifiers\n");
             swift.push_str("let queryAppScrollQuiet = exact_account_view_scroll_quiet\nlet setAppScrollInteractive = exact_account_view_scroll_interactive\n");
         } else {

@@ -422,27 +422,121 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap();
     assert!(envelope.is_some());
 
-    let windows = notes.replace(
-        "column gap=8:",
-        "column gap=8:\n      link href=\"/\" target=\"_blank\":\n        text \"Open another window\"",
+    // The parser rejects a served account before either host selects an archive.
+    let served = br#"type Note = { id: string }
+source rows() -> Note[]:
+  url "https://example.org/notes"
+collection notes: Note key id from rows():
+  order (id)
+  partition account keep-sealed
+component Notes:
+  view:
+    text "Notes"
+"#;
+    let (out, _) = super::run("exact check macos", &[("app.contract", served), account[1]]);
+    let error = &out.findings[0];
+    assert!(
+        error.message.contains("only an `origin` collection"),
+        "{error:?}"
     );
-    let second = [("app.contract", windows.as_bytes()), account[1]];
-    let field = notes.replace("input=typeDraft", "input=typeDraft submit=add");
-    let submit = [("app.contract", field.as_bytes()), account[1]];
-    for (files, reason) in [
-        (bundled.as_slice(), "bundled `app.ibc`"),
-        (second.as_slice(), "one window"),
-        (submit.as_slice(), "a field's `submit` handler"),
-    ] {
+    let start = error.range.as_ref().unwrap().start;
+    assert!(served[start..].starts_with(b"partition account"));
+
+    let refuse = |files: super::Files<'_>, reason: &str| {
         let (refused, scratch) = super::run("exact check macos", files);
-        assert_eq!(refused.verdict, Verdict::Findings, "{refused:?}");
+        assert_eq!(refused.verdict, Verdict::Findings, "{reason}: {refused:?}");
         let finding = &refused.findings[0];
-        assert!(finding.message.contains(reason), "{finding:?}");
+        assert!(finding.message.contains(reason), "{reason}: {finding:?}");
         let range = finding.range.as_ref().unwrap();
         assert_eq!(range.file, "app.contract");
         assert!(files[0].1[range.start..].starts_with(b"collection notes"));
         let build = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap_err();
         assert_eq!(build, finding.message);
+    };
+    refuse(&bundled, "bundled `app.ibc`");
+    let window = "one window";
+    let inputs = "Remove delivery.json";
+    let native = "supports plain text";
+    for file in ["delivery.json", "app.ts"] {
+        refuse(&[account[0], account[1], (file, b"")], inputs);
+    }
+    use serde_json::json;
+    for (path, value, reason) in [
+        ("/host/macos/window/keepRunning", json!(true), window),
+        ("/host/macos/activationPolicy", json!("accessory"), window),
+        (
+            "/host/macos/workspace",
+            json!({
+                "panes":["a","b"], "dividers":["c"], "rows":"d",
+                "documentField":"e", "documentTitle":"f"
+            }),
+            window,
+        ),
+        (
+            "/launch_handler",
+            json!({"client_mode":"navigate-new"}),
+            window,
+        ),
+        ("/worlds", json!({"game":"game"}), inputs),
+        ("/host/macos/store", json!(true), inputs),
+    ] {
+        let mut config: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        config.pointer_mut(parent).unwrap()[key] = value;
+        refuse(
+            &[
+                account[0],
+                ("app.json", &serde_json::to_vec(&config).unwrap()),
+            ],
+            reason,
+        );
+    }
+    let viewport = r#"type Viewport = { prefersColorScheme: string }
+component Notes:
+  resource vp = exactViewport() as shape Viewport
+  derive scheme = vp.prefersColorScheme"#;
+    let change = |from: &str, to: &str, reason| {
+        let changed = notes.replace(from, to);
+        refuse(&[("app.contract", changed.as_bytes()), account[1]], reason);
+    };
+    change(
+        "input=typeDraft",
+        "input=typeDraft submit=add",
+        "a field's `submit` handler",
+    );
+    let column = "column gap=8:";
+    change(
+        column,
+        "column:\n      link href=\"/\" target=\"_blank\":\n        text \"Open\"",
+        window,
+    );
+    for (from, to) in [
+        (
+            column,
+            "column:\n      link href=\"/\":\n        text \"Open\"",
+        ),
+        (
+            "action signIn:",
+            "action signIn:\n    openURL(\"https://example.org/\")",
+        ),
+        ("font-weight=500", "font-family=\"Menlo\""),
+        ("whoAmI() when", "readProfile() when"),
+        (
+            column,
+            "main navigationKey=`${top(nav).id}` navigate=typeDraft:",
+        ),
+        (
+            column,
+            "column:\n      iframe \"data:text/html,Hello\" sandbox=\"\"",
+        ),
+        (
+            column,
+            "column:\n      video src=\"https://example.org/a.mp4\"",
+        ),
+        ("press=signIn", "press=signIn aria-keyshortcuts=\"Meta+S\""),
+        ("component Notes:", viewport),
+    ] {
+        change(from, to, native);
     }
 }
 
