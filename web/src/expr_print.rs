@@ -342,7 +342,7 @@ pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> boo
     matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
 }
 
-pub(super) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
+pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
     let id = instruction.args[0] as usize;
     match instruction.op {
         Opcode::Concat | Opcode::Unwrap => true,

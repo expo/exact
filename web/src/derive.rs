@@ -435,8 +435,7 @@ pub(crate) fn reply_order(plan: &Plan, resources: bool) -> Result<Vec<usize>, &'
         .collect())
 }
 
-// The copied runner settles root derives even when no binding reads them.
-// Preserve its refusal boundary for code which can trap; pure unread work stays absent.
+// A root that can refuse must settle before the view, even if no binding reads it.
 pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String> {
     let mut eager = Vec::new();
     let mut boot = String::new();
@@ -446,7 +445,7 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
     let ids = reply_order(plan, false)?;
     for (rank, &id) in ids.iter().enumerate() {
         let derive = &plan.derives[id];
-        if derive.owner.is_some() || derive.unsettled {
+        if !candidate(plan, id as u32) {
             continue;
         }
         if indexed_range(plan, derive) {
@@ -465,7 +464,7 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
                     ranges.entry(index).or_default().push(rank);
                 }
             }
-        } else if validates(plan, id as u32) {
+        } else if active_on_route(plan, id as u32) {
             if standalone(plan) && range_may_refuse(plan, derive.body, action_bodies(plan)) {
                 crate::expr::Helper::RangeLimit.require(plan);
             }
@@ -595,14 +594,7 @@ pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
 /// Validation roots active on the currently selected route (`plan.facts.route_arms`).
 pub(crate) fn route_validators(plan: &Plan) -> Vec<u32> {
     (0..plan.derives.len() as u32)
-        .filter(|&id| {
-            let d = &plan.derives[id as usize];
-            d.owner.is_none()
-                && !d.unsettled
-                && page_derive(plan, id as usize).is_none()
-                && candidate(plan, id)
-                && !validator_disjoint_on_route(plan, id)
-        })
+        .filter(|&id| candidate(plan, id) && !validator_disjoint_on_route(plan, id))
         .collect()
 }
 
@@ -610,35 +602,67 @@ pub(crate) fn route_validators(plan: &Plan) -> Vec<u32> {
 // can cut off an enclosing subtree without entering its retained instances.
 pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
     let d = &plan.derives[id as usize];
-    // The page transaction validates the projected list before exposing the new version.
-    if d.owner.is_some() || d.unsettled || page_derive(plan, id as usize).is_some() {
+    if !candidate(plan, id) {
         return false;
     }
     if indexed_range(plan, d) {
         return crate::active::depends(plan, d.body);
     }
-    if plan.facts.route_arms.is_some() {
-        if plan.facts.tx_split {
-            if validator_disjoint_on_route(plan, id) {
-                return false;
-            }
-        } else {
-            let writes = plan
-                .facts
-                .validation_writes
-                .get_or_init(|| crate::active::stores(plan, crate::regions::codes(plan), false));
-            if crate::active::access(plan, d.body, Opcode::LoadSlot).is_disjoint(writes) {
-                return false;
-            }
+    active_on_route(plan, id)
+}
+
+fn active_on_route(plan: &Plan, id: u32) -> bool {
+    if plan.facts.route_arms.is_none() {
+        return true;
+    }
+    if plan.facts.tx_split {
+        return !validator_disjoint_on_route(plan, id);
+    }
+    let writes = plan
+        .facts
+        .validation_writes
+        .get_or_init(|| crate::active::stores(plan, crate::regions::codes(plan), false));
+    !dependencies(plan, plan.derives[id as usize].body).is_disjoint(writes)
+}
+
+// The page transaction validates a projected list before exposing its new version.
+fn settled_root(plan: &Plan, id: usize) -> bool {
+    let d = &plan.derives[id];
+    d.owner.is_none() && !d.unsettled && page_derive(plan, id).is_none()
+}
+
+// Skip a reader only when its checks belong to settled inputs. An input
+// evaluated at the read can still refuse here.
+pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
+    use Opcode::*;
+    if !settled_root(plan, id) {
+        return false;
+    }
+    let d = &plan.derives[id];
+    let mut inherited = false;
+    for i in instructions(plan.code(d.body)).map(Result::unwrap) {
+        match i.op {
+            LoadDerive if settled_root(plan, i.args[0] as usize) => inherited = true,
+            LoadDerive => return true,
+            // The finite check on a record does not inspect its numeric fields.
+            Field if crate::active::numeric(plan, d.ty) => return true,
+            op if arithmetic(op) || crate::expr::can_refuse(plan, &i) => return true,
+            _ => {}
         }
     }
-    candidate(plan, id)
+    !inherited
+}
+
+fn arithmetic(op: Opcode) -> bool {
+    use Opcode::*;
+    matches!(op, Add | Sub | Mul | Div | Rem)
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {
-    *checks(plan, id)
-        .candidate
-        .get_or_init(|| validation_candidate(plan, plan.derives[id as usize].body))
+    let index = id as usize;
+    *checks(plan, id).candidate.get_or_init(|| {
+        may_need_root_guard(plan, index) && validation_candidate(plan, plan.derives[index].body)
+    })
 }
 
 /// Reachable refusal triggers. Route-specific decisions stay with the caller.
@@ -668,7 +692,7 @@ pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
         }
         e.nonliteral = true;
         match i.op {
-            Add | Sub | Mul | Div | Rem => e.arithmetic = true,
+            op if arithmetic(op) => e.arithmetic = true,
             Concat => e.concat = true,
             Call if i.args[0] == exact_plan::Stdlib::Range as u64 => e.range = true,
             Call if i.args[0] == exact_plan::Stdlib::ToFixed as u64 => e.to_fixed = true,
