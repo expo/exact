@@ -158,6 +158,7 @@ class ExactOAuthSession(
     private val lock = Any()
     private var issuer: String? = null
     private var refreshToken: String? = null
+    private var fallbackAccessToken: String? = null
     private var idToken: String? = null
     private var rotationEpoch: Long = 0L
     private var authEpoch: Long = 0L
@@ -206,7 +207,8 @@ class ExactOAuthSession(
             inFlightRefresh = null
             activeRefreshFlightId = null
             issuer = args.issuer
-            refreshToken = outcome.refreshToken
+            refreshToken = outcome.refreshToken?.takeIf { it.isNotEmpty() }
+            fallbackAccessToken = if (refreshToken == null) outcome.bundle.accessToken else null
             idToken = outcome.idToken
             rotationEpoch += 1L
             prev
@@ -263,7 +265,7 @@ class ExactOAuthSession(
                 if (authEpoch != flight.capturedEpoch || activeRefreshFlightId != flight.flightId) {
                     throw IllegalStateException("AuthEpochStale: refresh superseded by signOut or new signIn")
                 }
-                if (outcome.refreshToken != null) {
+                if (!outcome.refreshToken.isNullOrEmpty()) {
                     refreshToken = outcome.refreshToken
                 }
                 if (outcome.idToken != null) {
@@ -295,20 +297,18 @@ class ExactOAuthSession(
         val snapshot = synchronized(lock) {
             ensureAlive()
             authEpoch += 1L
-            val prev = inFlightRefresh
+            val current = SignOutSnapshot(issuer, refreshToken ?: fallbackAccessToken, idToken, inFlightRefresh)
             inFlightRefresh = null
             activeRefreshFlightId = null
-            val currentIssuer = issuer
-            val currentTok = refreshToken
-            val currentIdTok = idToken
             refreshToken = null
+            fallbackAccessToken = null
             idToken = null
-            SignOutSnapshot(currentIssuer, currentTok, currentIdTok, prev)
+            current
         }
         snapshot.pending?.cancel()
         var revoked = false
-        if (snapshot.issuer != null && snapshot.refreshToken != null) {
-            transport.revoke(snapshot.issuer, snapshot.refreshToken)
+        if (snapshot.issuer != null && !snapshot.token.isNullOrEmpty()) {
+            transport.revoke(snapshot.issuer, snapshot.token)
             revoked = true
         }
         if (!options.endSession) {
@@ -351,6 +351,7 @@ class ExactOAuthSession(
             inFlightRefresh = null
             activeRefreshFlightId = null
             refreshToken = null
+            fallbackAccessToken = null
             idToken = null
             issuer = null
             prev
@@ -366,7 +367,7 @@ class ExactOAuthSession(
 
     private data class SignOutSnapshot(
         val issuer: String?,
-        val refreshToken: String?,
+        val token: String?,
         val idToken: String?,
         val pending: CompletableDeferred<TokenBundle>?,
     )

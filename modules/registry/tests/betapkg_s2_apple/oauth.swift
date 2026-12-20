@@ -37,7 +37,7 @@ final class Transport: ExactOAuthTransport, @unchecked Sendable {
   }
 
   /// Answers every sign-in at once with `state` transformed by `returned`.
-  func answerSignIns(refreshToken: String, returned: @escaping @Sendable (String) -> String) {
+  func answerSignIns(refreshToken: String?, returned: @escaping @Sendable (String) -> String) {
     lock.withLock {
       signInReply = { state in
         let held = Held<SignInReply>()
@@ -143,6 +143,23 @@ struct Probe {
       _ = try await session.refresh(context: context(), args: ExactOauth_RefreshArgs())
     } catch let e { error = e }
     checks.that(code(error) == "NoRefreshToken", "a fenced refresh stored its rotated token")
+
+    for (refresh, expected) in [(nil, "a"), ("", "a"), ("r", "r")] {
+      let provider = Transport()
+      provider.answerSignIns(refreshToken: refresh, returned: { $0 })
+      let login = ExactOAuthSession(transport: provider)
+      _ = try? await login.signIn(
+        context: context(), args: ExactOauth_SignInArgs(issuer: "https://issuer.example"))
+      let first = try? await login.signOut(options: .init())
+      let second = try? await login.signOut(options: .init())
+      checks.that(
+        provider.lock.withLock { provider.revoked } == [expected],
+        "two sign-outs must revoke only the expected token for refreshToken=\(String(describing: refresh))"
+      )
+      checks.that(
+        first?.revoked == true && second?.revoked == false,
+        "only the first sign-out should report revocation")
+    }
 
     // A sign-in in flight when the session is destroyed ends refused; later calls are refused.
     let doomed = ExactOAuthSession(transport: transport)

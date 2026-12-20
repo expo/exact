@@ -145,6 +145,11 @@ const KOTLIN_TESTS: &[(&str, &str, &str)] = &[
         "exact.modules.exact_auth_session.ExactAuthSessionAppContextLaunchTest",
     ),
     (
+        "oauth",
+        "android/test/ExactOAuthSignOutTest.kt",
+        "exact.modules.exact_oauth.ExactOAuthSignOutTest",
+    ),
+    (
         "sign-in",
         "android/test/ExactSignInDestroyTest.kt",
         "exact.modules.exact_sign_in.ExactSignInDestroyTest",
@@ -487,7 +492,7 @@ fn mutated(mut source: String, edits: &[(&str, &str)]) -> String {
     source
 }
 
-const KOTLIN_TEST_COUNT: usize = 39;
+const KOTLIN_TEST_COUNT: usize = 40;
 
 #[test]
 #[ignore = "needs a JDK, a Kotlin compiler, Robolectric and Android 15's instrumented platform"]
@@ -511,6 +516,14 @@ struct Seed {
 }
 
 const SEEDS: &[Seed] = &[
+    Seed {
+        tag: "oauth-access-revocation",
+        dir: "oauth",
+        edits: &[("refreshToken ?: fallbackAccessToken", "refreshToken")],
+        test: "signOutRevokesTheRefreshOrAccessTokenOnce",
+        message: "two sign-outs must revoke exactly one token",
+        failures: 1,
+    },
     // An application-context launch starts its Custom Tab without a task, which Android refuses.
     Seed {
         tag: "auth-session-new-task",
