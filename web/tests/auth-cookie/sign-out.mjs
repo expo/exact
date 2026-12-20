@@ -210,23 +210,23 @@ export function signOutCases({backend, openTab, install, until, text, pressed, h
   }
 
   // The callback sets the cookie before the returning document can announce it.
-  // Only the continuation server can see that the visit is stale.
+  // Use the page without a greeting request, which would also check the new cookie.
   async function unannouncedLoginDuringLogout(context, violations) {
-    const tab = await signedIn(context, violations);
-    const home = tab.url();
+    await install(context, 'first');
+    const tab = await openTab(context, violations, '/leaving', watch);
+    await tab.waitForFunction(() => notices.includes(true));
+    const home = new URL('/', tab.url()).href;
     backend.signOut.location = '/logout';
-    const check = held();
-    await tab.route('**/auth/session', route => check.release(route), {times: 1});
     await tab.evaluate(() => window.allowLogout = true);
+    await hold(tab, 'Response', 'json', 'Session');
+    const check = tab.waitForResponse('**/auth/session');
     await pressed(tab, 'sign-out');
-    const old = await check.promise;
-    const response = await old.fetch();
-    assert.equal(response.headers()['exact-login'], 'none');
+    await waiting(tab, 'Session');
+    assert.equal((await check).headers()['exact-login'], 'none');
     const provider = await context.newPage();
     await provider.goto(home + 'auth/provider?subject=second&hold', {waitUntil: 'commit'});
-    const visit = tab.waitForRequest('**/logout', {timeout: 10000});
-    await old.fulfill({response});
-    await visit;
+    await release(tab, 'Session');
+    await tab.waitForURL(home, {timeout: 10000});
     await until(tab, 'second', 'greeting');
     assert.equal(tab.url(), home);
     assert.equal(await tab.evaluate(() => sessionStorage.destination), home + 'logout');
@@ -293,9 +293,9 @@ export function signOutCases({backend, openTab, install, until, text, pressed, h
   }
 
   const routed = {confirmedLogout, localLogout, unconfirmedLogout, supersededLogout,
-    interveningLogin, delayedLogoutBody, unannouncedLoginDuringLogout, failedLogoutCheck, staleLogout,
+    interveningLogin, delayedLogoutBody, failedLogoutCheck, staleLogout,
     logoutState: (context, violations) => sessionStates(context, violations, false)};
-  const plain = {unroutedLogout, issuerSignIn,
+  const plain = {unroutedLogout, issuerSignIn, unannouncedLoginDuringLogout,
     directLogoutState: (context, violations) => sessionStates(context, violations, true)};
   const seeds = edit => ({
     'logout on POST': [confirmedLogout, edit('accountAsk(logout);', 'if(logout)location.assign(logout);accountAsk(logout);'),
