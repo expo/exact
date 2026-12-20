@@ -45,7 +45,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page. Retire the
   previous keys on a successful read. Sort the full name list before
-  requesting metadata for up to 128 entries. [Check navigation,
+  requesting metadata for up to 128 entries. Keep a selection on the
+  current page. Clear it when the listing changes. Arrow keys move
+  one row and Home and End reveal the first and last row on the page.
+  Focus the selection action so Enter opens a selected folder. With
+  the packaged clipboard grant, copy only the selected display name.
+  [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
 - **Display shortcuts.** Forward F5 and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
@@ -3952,7 +3957,18 @@ before publishing the frame or its targets.
 
 Keep up to 32 recent DirectWrite layouts per window for labels of at most
 256 UTF-8 bytes each. A scroll can reuse a label when the source text,
-style, logical width and height, horizontal and vertical alignment all match.
+style, logical width and height, alignment and trimming all match.
+For hidden overflow publish the padding clip even on a text node
+without children. The desktop painter clips the label itself to that
+edge and its ancestors. With visible overflow keep the ancestor clip
+so glyphs can extend past the label.
+
+For `text-overflow="ellipsis"` with `nowrap` or `pre`, set
+[character trimming](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextformat-settrimming)
+with a [DirectWrite ellipsis](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritefactory-createellipsistrimmingsign)
+on the drawing layout. Leave intrinsic measurements unchanged. Compare
+three copies of the same label at 100% and 200%. Only the middle
+label requests an ellipsis. The first and last must match exactly.
 Set alignment only on creation because a displayed frame can still hold
 that layout. Recompute ink bounds, scale, placement, clip and color for
 each draw. Compare repeated titles against a fresh paint after changing
