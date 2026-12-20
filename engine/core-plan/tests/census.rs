@@ -329,6 +329,24 @@ fn app_and_declared_fixture_plans() {
         .unwrap();
 }
 
+#[cfg(feature = "desktop-audio")]
+#[test]
+fn desktop_audio_refuses_video_on_its_existing_node() {
+    use exact_core_plan::{native_tables::NativeTables, AdmissionHost, Links};
+
+    let plan = contract::compile("component App:\n  view:\n    video \"clip.mp4\"\n").unwrap();
+    let links = Links {
+        native: Some(&NativeTables::DESKTOP_AUDIO),
+        ..exact_core_link::DYNAMIC
+    };
+    let admission = links
+        .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
+        .unwrap();
+    assert_eq!(admission.missing.get("node.UnsupportedVideo"), Some(&1));
+    let schema = serde_json::from_str(include_str!("../../../plan/tables/format.json")).unwrap();
+    audit::check(&plan, &plan.encode(), &admission.used, &schema);
+}
+
 #[cfg(exact_native)]
 #[test]
 fn review_native_document_title_requires_its_scene_row() {
