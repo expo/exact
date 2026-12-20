@@ -828,6 +828,18 @@ fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
     let built = build_with_default_tools(&req).unwrap();
     let code = exact_js_ts_build::compile_to_ibc(&built).unwrap();
     assert!(code.ends_with(b"net.fetch https://api.example.test"));
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"export const grants = "net.fetch https://api.example.test";
+export function load(): string { return "exact:http"; }"#,
+    )
+    .unwrap();
+    let plain = build_with_default_tools(&req).unwrap();
+    let code = exact_js_ts_build::compile_to_ibc(&plain).unwrap();
+    assert!(!code.ends_with(b"net.fetch https://api.example.test"));
+    let direct =
+        exact_js_ibex_compile::compile_module("app.bundle.mjs", &plain.bundle_mjs).unwrap();
+    assert_eq!(code, direct.bytes);
     for other in ["exact:fs", "exact:env"] {
         write(other);
         let err = build_with_default_tools(&req).unwrap_err();

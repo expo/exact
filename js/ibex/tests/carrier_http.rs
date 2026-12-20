@@ -65,8 +65,9 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     let plan = b.finish().unwrap();
     let range = SOURCE.rfind("export {").unwrap()..SOURCE.len();
     let bindings = ["label", "save", "sneak"].map(|n| (n.to_owned(), n.to_owned()));
-    let input =
-        exact_js_ibex_compile::BundleInput::admit(SOURCE, range.clone(), &bindings).unwrap();
+    let input = exact_js_ibex_compile::BundleInput::admit(SOURCE, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
     let module =
         exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range)).unwrap();
     let lines: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
