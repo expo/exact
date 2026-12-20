@@ -182,22 +182,28 @@ fn detail<E: Engine>(e: &mut E, s: &mut Snapshot) {
     accepted(e.deliver(&c, response(br#"{"id":1,"title":"Note 1"}"#)));
     settle(e, s);
 }
-pub fn bodies_with(n: usize, changed: impl Fn(usize) -> bool) -> Vec<u8> {
+/// Encode the measured reply in row order. Equal replies reverse the two fields.
+pub fn row_body(n: usize, reverse: bool, row: impl Fn(usize) -> (usize, bool)) -> Vec<u8> {
     use std::io::Write;
     let mut out = Vec::with_capacity(2 + n * 32);
     out.push(b'[');
-    for id in 1..=n {
-        if id > 1 {
+    for i in 0..n {
+        if i > 0 {
             out.push(b',');
         }
-        let x = if changed(id) { "x" } else { "" };
-        let _ = write!(out, "{{\"id\":{id},\"title\":\"Note {id}{x}\"}}");
+        let (id, changed) = row(i);
+        let x = if changed { "x" } else { "" };
+        if reverse {
+            write!(out, r#"{{"title":"Note {id}{x}","id":{id}}}"#).unwrap();
+        } else {
+            write!(out, r#"{{"id":{id},"title":"Note {id}{x}"}}"#).unwrap();
+        }
     }
     out.push(b']');
     out
 }
 pub fn bodies(n: usize, changed: bool) -> Vec<u8> {
-    bodies_with(n, |id| changed && id == 1)
+    row_body(n, false, |i| (i + 1, changed && i == 0))
 }
 pub fn run<E: Engine>(e: E, n: usize, turn: usize) -> Sample {
     run_with(e, n, turn, false)
