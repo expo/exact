@@ -232,93 +232,86 @@ impl Session {
             return Some(&self.delta_buf);
         }
         self.take_failed = false;
-        let rev = {
-            let mut chosen = None;
-            for _attempt in 0..2 {
-                let previous = self
-                    .dynamic_test_ids
-                    .then_some(|node| self.test_ids.get(&node).map(String::as_str));
-                match self.engine.take_revision_with_test_ids(previous) {
-                    Ok(Some((rev, renamed))) => {
-                        let h = rev.header;
-                        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-                        #[cfg(not(exact_dynamic_colours))]
-                        {
-                            #[cfg(not(exact_no_scene_colours))]
-                            let has_colour_roles = !rev.colour_roles.is_empty();
-                            #[cfg(exact_no_scene_colours)]
-                            let has_colour_roles = false;
-                            #[cfg(exact_canvas_images)]
-                            let has_symbol_ink = rev.imagery.iter().any(|s| s.symbol_ink != 0);
-                            #[cfg(not(exact_canvas_images))]
-                            let has_symbol_ink = false;
-                            if has_colour_roles || has_symbol_ink {
-                                self.error =
-                                    "scene emitted colour roles without --cfg exact_dynamic_colours"
-                                        .into();
-                                let _ = self.engine.refuse(ack);
-                                return None;
-                            }
-                        }
-                        if let Err(err) = self.snapshot.apply(&rev) {
-                            self.error = err;
+        let mut chosen = None;
+        for _attempt in 0..2 {
+            let previous = self
+                .dynamic_test_ids
+                .then_some(|node| self.test_ids.get(&node).map(String::as_str));
+            match self.engine.take_revision_with_test_ids(previous) {
+                Ok(Some((rev, renamed))) => {
+                    let h = rev.header;
+                    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                    #[cfg(not(exact_dynamic_colours))]
+                    {
+                        #[cfg(not(exact_no_scene_colours))]
+                        let has_colour_roles = !rev.colour_roles.is_empty();
+                        #[cfg(exact_no_scene_colours)]
+                        let has_colour_roles = false;
+                        #[cfg(exact_canvas_images)]
+                        let has_symbol_ink = rev.imagery.iter().any(|s| s.symbol_ink != 0);
+                        #[cfg(not(exact_canvas_images))]
+                        let has_symbol_ink = false;
+                        if has_colour_roles || has_symbol_ink {
+                            self.error =
+                                "scene emitted colour roles without --cfg exact_dynamic_colours"
+                                    .into();
                             let _ = self.engine.refuse(ack);
-                            self.invalidate_encoder_caches();
-                            self.need_whole_delta = true;
-                            continue;
+                            return None;
                         }
-                        #[cfg(any(exact_back_fence, not(target_os = "android")))]
-                        if !self.snapshot.entries().is_empty() {
-                            self.snapshot_back_top = self.engine.back_top_visit();
-                            self.snapshot_back_popped = self.engine.back_popped_visits();
-                            self.snapshot_col_rects = self.column_rects();
-                            #[cfg(not(exact_native))]
-                            {
-                                self.snapshot_selected_orders = self.engine.selected_tab_orders();
-                            }
-                            #[cfg(exact_native)]
-                            {
-                                self.snapshot_back_guarded = self.engine.back_top_is_guarded();
-                            }
-                        } else {
-                            self.snapshot_back_top = None;
-                            self.snapshot_back_popped.clear();
-                            self.snapshot_col_rects.clear();
-                            #[cfg(not(exact_native))]
-                            {
-                                self.snapshot_selected_orders = None;
-                            }
-                            #[cfg(exact_native)]
-                            {
-                                self.snapshot_back_guarded = false;
-                            }
-                        }
-                        #[cfg(all(exact_native, exact_hrefs))]
-                        {
-                            self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
-                        }
-                        chosen = Some((rev, ack, renamed));
-                        break;
                     }
-                    Ok(None) => {
-                        #[cfg(any(
-                            exact_android_open_url,
-                            exact_list_reveals,
-                            exact_field_commands
-                        ))]
-                        self.queue_commands(None);
-                        break;
-                    }
-                    Err(err) => {
+                    if let Err(err) = self.snapshot.apply(&rev) {
                         self.error = err;
-                        self.take_failed = true;
-                        return None;
+                        let _ = self.engine.refuse(ack);
+                        self.invalidate_encoder_caches();
+                        self.need_whole_delta = true;
+                        continue;
                     }
+                    #[cfg(any(exact_back_fence, not(target_os = "android")))]
+                    if !self.snapshot.entries().is_empty() {
+                        self.snapshot_back_top = self.engine.back_top_visit();
+                        self.snapshot_back_popped = self.engine.back_popped_visits();
+                        self.snapshot_col_rects = self.column_rects();
+                        #[cfg(not(exact_native))]
+                        {
+                            self.snapshot_selected_orders = self.engine.selected_tab_orders();
+                        }
+                        #[cfg(exact_native)]
+                        {
+                            self.snapshot_back_guarded = self.engine.back_top_is_guarded();
+                        }
+                    } else {
+                        self.snapshot_back_top = None;
+                        self.snapshot_back_popped.clear();
+                        self.snapshot_col_rects.clear();
+                        #[cfg(not(exact_native))]
+                        {
+                            self.snapshot_selected_orders = None;
+                        }
+                        #[cfg(exact_native)]
+                        {
+                            self.snapshot_back_guarded = false;
+                        }
+                    }
+                    #[cfg(all(exact_native, exact_hrefs))]
+                    {
+                        self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
+                    }
+                    chosen = Some((rev, ack, renamed));
+                    break;
+                }
+                Ok(None) => {
+                    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
+                    self.queue_commands(None);
+                    break;
+                }
+                Err(err) => {
+                    self.error = err;
+                    self.take_failed = true;
+                    return None;
                 }
             }
-            chosen
-        };
-        let Some((rev, ack, renamed)) = rev else {
+        }
+        let Some((rev, ack, renamed)) = chosen else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {
                 return None;
