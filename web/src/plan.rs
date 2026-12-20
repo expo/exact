@@ -105,6 +105,7 @@ pub(crate) struct ViewIndex {
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
+    pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
@@ -235,6 +236,7 @@ pub(crate) struct Facts {
     pub(crate) bound_split: OnceCell<bool>,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
+    pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
@@ -371,6 +373,71 @@ pub(crate) struct ColdRegion {
 }
 
 impl<'p> Plan<'p> {
+    /// Operands consumed and whether a value replaces them on the fallthrough path.
+    /// Map and filter account for their callback as one operation. A return ends
+    /// the path, leaving the result for the analysis to inspect.
+    pub(crate) fn stack_effect(
+        &self,
+        ins: &exact_plan::bytecode::Instruction,
+    ) -> Option<(usize, bool)> {
+        use exact_plan::Opcode as O;
+        let id = ins.args[0] as usize;
+        Some(match ins.op {
+            O::Jump
+            | O::JumpIfNone
+            | O::DropLocal
+            | O::Refresh
+            | O::MoreResource
+            | O::RetryResource
+            | O::Return => (0, false),
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
+            O::Command => (ins.args[1] as usize, false),
+            O::Send => (ins.args[2] as usize, false),
+            O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
+            O::Number
+            | O::Bool
+            | O::Str
+            | O::None
+            | O::Unit
+            | O::LoadSlot
+            | O::LoadDerive
+            | O::LoadResource
+            | O::LoadParam
+            | O::LoadItem
+            | O::LoadIndex
+            | O::LoadBound
+            | O::LoadLocal
+            | O::PendingResource
+            | O::FailedResource
+            | O::CurrentResource
+            | O::HasMoreResource
+            | O::CappedResource
+            | O::FailedMoreResource
+            | O::FailureMoreResource
+            | O::PendingMoreResource
+            | O::FailureResource
+            | O::PendingMutation
+            | O::FailedMutation
+            | O::FailureMutation => (0, true),
+            O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
+            O::Add
+            | O::Sub
+            | O::Mul
+            | O::Div
+            | O::Rem
+            | O::Eq
+            | O::Ne
+            | O::Lt
+            | O::Le
+            | O::Gt
+            | O::Ge
+            | O::Concat => (2, true),
+            O::List => (id, true),
+            O::NativeProps => (id * 2, true),
+            O::Record => (self.types[id].fields.len as usize, true),
+        })
+    }
+
     pub(crate) fn new(plan: &'p exact_plan::Plan) -> Self {
         Self::with_facts(plan, Facts::default())
     }
