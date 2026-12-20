@@ -29,6 +29,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the caption on the window thread. Use **Exact** for absent, empty,
   null-containing or oversized titles. Limit titles to 4,096 UTF-8
   bytes. [Check a changing Unicode title](../host/windows/tests/desktop/mod.rs).
+  Give Chat history a fixed title. In Files show the path within the
+  chosen folder. In Sheet flag unsaved changes while at least one
+  edit remains applied.
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
