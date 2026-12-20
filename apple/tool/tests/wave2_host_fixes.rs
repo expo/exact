@@ -758,7 +758,7 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             "let rounded = false",
             1,
         )
-        .replacen("clipBoxCorners(id, layer)", "let _ = layer", 1);
+        .replacen("clipBoxCorners(id)", "", 1);
     assert_ne!(
         seeded_style, style_src,
         "W1 Style rounded clip anchor must exist"
@@ -1018,28 +1018,28 @@ extension SessionView {{
     );
     // Exercise the mounted child without requiring the arrangement container SDK.
     let arrangement = include_str!("../../swift/ArrangementHost.swift");
-    let pane = arrangement
-        .find("private final class MeasuredPane:")
-        .unwrap();
+    let pane = arrangement.find("func reportArrangedOwners(").unwrap();
     let end = arrangement[pane..].find("@available(iOS 27.1, *)").unwrap() + pane;
     let sidebar = include_str!("../../swift/TabSidebar.swift");
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
     let text = format!(
         r#"{text}
+{}
 @MainActor
 {}
 @MainActor func arrangedPane(_ host: SessionView) -> UIViewController {{
-  MeasuredPane(host, 30, 1)
+  ContentPane(host, 30, 1, mounted: arrangedParent)
 }}
 @MainActor private struct Arrangements {{
-  let roots: [UInt32: MeasuredPane]
+  let roots: [UInt32: ContentPane]
   static func installed(_ host: SessionView) -> Arrangements? {{
-    guard let pane = host.views[30]?.next as? MeasuredPane else {{ return nil }}
+    guard let pane = host.views[30]?.next as? ContentPane else {{ return nil }}
     return Arrangements(roots: [30: pane])
   }}
 }}
 {}
 "#,
+        include_str!("../../swift/ContentPane.swift"),
         &arrangement[pane..end],
         &sidebar[report..]
     );
@@ -1076,13 +1076,33 @@ extension SessionView {{
     }
     for (from, to, failure) in [
         (
-            "view.isHidden = true\n    watchOwnerEdge(view) { [weak self] in self?.report() }",
-            "view.isHidden = true",
+            "self.mounted(host, self.root) === self.view",
+            "true",
+            "a replaced pane reported its old safe area",
+        ),
+        (
+            "mounted(host, id.node) == nil",
+            "true",
+            "a remount lost its safe area",
+        ),
+        (
+            "host.snapshot?.node(id.node)?.generation == id.generation,",
+            "",
+            "a retired generation cleared a new owner",
+        ),
+        (
+            "    releaseOwner()",
+            "",
+            "retiring a live result must withdraw its safe area once",
+        ),
+        (
+            "watchOwnerEdge(view) { [weak self] in self?.report() }",
+            "if !(self is ResultPane) { watchOwnerEdge(view) { [weak self] in self?.report() } }",
             "missed or repeated pane bar edge",
         ),
         (
-            "view.backgroundColor = .systemBackground\n    watchOwnerEdge(view) { [weak self] in self?.report() }",
-            "view.backgroundColor = .systemBackground",
+            "watchOwnerEdge(view) { [weak self] in self?.report() }",
+            "if self is ResultPane { watchOwnerEdge(view) { [weak self] in self?.report() } }",
             "missed or repeated pane bar edge",
         ),
         (
