@@ -257,6 +257,9 @@ extension FrameObserver {
           if let presentation = stack.sheetPresentationController {
             reading["undimmed"] = presentation.largestUndimmedDetentIdentifier?.rawValue
             reading["firstStop"] = presentation.detents.first?.identifier.rawValue
+            reading["largeFirst"] = presentation.detents.first?.identifier == .large
+            reading["stopCount"] = presentation.detents.count
+            reading["hasGrabber"] = presentation.prefersGrabberVisible
             reading["edgeAttached"] = presentation.prefersEdgeAttachedInCompactHeight
             reading["scrollExpands"] = presentation.prefersScrollingExpandsWhenScrolledToEdge
             reading["widthFollows"] = presentation.widthFollowsPreferredContentSizeWhenEdgeAttached

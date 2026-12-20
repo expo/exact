@@ -594,6 +594,9 @@ fn duo_nested_sheets_follow_the_immediate_presenter() -> Result<()> {
             );
             continue;
         }
+        assert_eq!(state["largeFirst"], true, "default sheet at step {index}");
+        assert_eq!(state["stopCount"], 1, "default sheet at step {index}");
+        assert_eq!(state["hasGrabber"], false, "default sheet at step {index}");
         assert_ne!(state["hits"][taps[depth - 1]], taps[depth - 1]);
         check_guide(
             index,
@@ -792,6 +795,8 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
                 &state["sheetScrollFrame"],
                 &state["sheetContentFrame"],
             );
+            assert_eq!(state["stopCount"], 2);
+            assert_eq!(state["hasGrabber"], true);
             assert_eq!(state["edgeAttached"], true);
             assert_eq!(state["scrollExpands"], !custom);
             assert_eq!(state["widthFollows"], custom);
