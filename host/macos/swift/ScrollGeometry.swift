@@ -21,9 +21,9 @@
   private typealias Reader = (id: ExactContentOwnerId, fields: UInt8, reported: Reading)
   private var readers: [UInt32: Reader] = [:]
 
-  func schedule(_ host: SessionView, node: UInt32? = nil) {
+  func schedule(_ host: SessionView, node: UInt32? = nil, fields: UInt8 = .max) {
     if let node {
-      guard readers[node] != nil else { return }
+      guard let reader = readers[node], reader.fields & fields != 0 else { return }
       // The queued callback already carries the first clip.
       if pending { dirty.insert(node) }
     }
