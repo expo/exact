@@ -414,8 +414,7 @@ pub(super) fn split_drafts(
                 literal_build,
                 redirects,
                 timers: carries_timers,
-                covering,
-                tabpanel_covering: crate::output::plan_has_tabpanel(plan),
+                covering: crate::output::covering_script_if(plan, covering),
                 keep_covering,
                 route_url: shared_url.unwrap_or_default(),
                 paths: &paths,
@@ -594,7 +593,7 @@ fn navigation_manifest(plan: &Plan, paths: &str) -> String {
         .map(|r| {
             [
                 serde_json::json!(plan.str(r.name)),
-                serde_json::json!(plan.str(r.pattern)),
+                serde_json::json!(crate::routes::codec::pattern_literals(plan.str(r.pattern))),
                 serde_json::json!(r.notfound),
             ]
         })

@@ -35,7 +35,7 @@ fn extended_events(plan: &Plan) -> bool {
     )
 }
 fn independent_turns(plan: &Plan) -> bool {
-    !plan.component_defs.is_empty()
+    !plan.component_defs.is_empty() && crate::projection::nodes::turns(plan)
         || crate::texts::enabled(plan)
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
@@ -207,6 +207,7 @@ fn nested(
             census.development,
             census.region_template,
         ) {
+            plan.facts.live_rows.borrow_mut().kept = true;
             rows.push((node.order, format!("{{key:'n{id}',keep:1}}")));
             continue;
         }
@@ -511,7 +512,7 @@ fn nested(
                         return Ok(());
                     }
                     if let Some(field) = head {
-                        let value = crate::head::expression(prop, value)?;
+                        let value = crate::head::expression(plan, prop, value)?;
                         attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
@@ -737,10 +738,10 @@ fn nested(
                 }
             };
             let link = tag == "a" && h.event == EventKind::Press;
-            if tag == "a" && plan.router.is_some() {
-                if plan.facts.route_options.client_shell && link {
+            if link && plan.router.is_some() {
+                if plan.facts.route_options.client_shell {
                     body.insert_str(0, &format!("if({})e.preventDefault();", plain_link(plan)));
-                } else if census.development && !plan.facts.route_options.client_shell {
+                } else if census.development {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
@@ -1463,8 +1464,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &(page.cold.bind_action(plan, false) + "node.onclick=row.press||null;"),
     );
     let runtime = crate::number_rows::wire(plan, runtime, false)?;
-    let runtime = crate::active::events::wire(plan, &runtime, "node.onclick=row.press||null;")?;
-    let runtime = runtime.as_str();
+    let mut runtime = crate::active::events::wire(plan, &runtime, "node.onclick=row.press||null;")?;
+    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan
         .nodes
         .iter()
@@ -1475,7 +1476,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             "node._press=row.press;node._door=e=>r.contains(node)?(node._press(e),'Accepted'):'Dropped';node.onclick=row.press?node._door:null;",
         ));
     } else {
-        js.push_str(runtime);
+        js.push_str(&runtime);
     }
     if page.cold.actions() {
         js.push_str(if turned {

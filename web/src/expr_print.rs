@@ -197,8 +197,12 @@ pub(super) fn resource_failure(js: String) -> Entry {
 pub(super) fn resource_value(plan: &Plan, id: u32) -> Entry {
     use crate::resource::sources::{form, Form};
     let js = format!("resources[{id}].value");
-    match form(plan.type_(plan.resources[id as usize].ty).kind) {
-        Form::Scalar(_) => entry(js, true),
+    let kind = plan.type_(plan.resources[id as usize].ty).kind;
+    match form(kind) {
+        Form::Scalar(_) => Entry {
+            unbounded_text: kind == exact_plan::TypeKind::String,
+            ..entry(js, true)
+        },
         _ => unprojected_payload(js),
     }
 }
@@ -533,6 +537,7 @@ pub(super) fn call(
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
+    value.unbounded_text = f.returns() == "string";
     // The escape helper checks expansion before allocating its output on every path.
     if ordered && f == Stdlib::EscapeHtml {
         *traps = true;
