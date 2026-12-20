@@ -147,10 +147,11 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
 }
 
-/// The exports allowed to send `exact:http` requests, and the flag the carrier reads.
+/// The `(mutation, source)` calls allowed to send `exact:http` requests, and the flag the
+/// carrier reads.
 #[derive(Clone)]
 pub(crate) struct HttpOperations {
-    pub(crate) names: std::collections::BTreeSet<String>,
+    pub(crate) sends: Vec<(String, String)>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -343,17 +344,23 @@ impl IbexEngine {
         }
     }
 
-    /// Send `exact:http` requests only while one of `operations` runs: module evaluation and
-    /// every other export find the gate shut.
+    /// Send `exact:http` requests only while one of `operations` runs: module evaluation,
+    /// every other export and a call issued for any other target find the gate shut.
     pub(crate) fn set_http_operations(&mut self, operations: HttpOperations) {
         self.http_operations = Some(operations);
     }
 
-    pub(crate) fn http_gate(&self, export: &str) -> HttpArmed {
+    /// Open the gate for `export` when the engine issued it for `target`, a mutation an
+    /// action sends through it.
+    pub(crate) fn http_gate(&self, target: Option<&str>, export: &str) -> HttpArmed {
         HttpArmed(
             self.http_operations
                 .as_ref()
-                .filter(|ops| ops.names.contains(export))
+                .filter(|ops| {
+                    target.is_some_and(|target| {
+                        ops.sends.iter().any(|(m, s)| m == target && s == export)
+                    })
+                })
                 .map(|ops| {
                     ops.armed.store(true, Ordering::Release);
                     ops.armed.clone()
@@ -961,6 +968,7 @@ impl IbexEngine {
             signature,
             refuse_shape,
             None,
+            None,
         )
     }
 
@@ -980,6 +988,7 @@ impl IbexEngine {
             ArgsInput::Bytes(args_bytes),
             signature,
             refuse_shape,
+            None,
             None,
         )
     }
@@ -1009,6 +1018,7 @@ impl IbexEngine {
             signature,
             |detail| Err(reply_fault(detail)),
             Some(turn),
+            None,
         )
     }
 
@@ -1020,6 +1030,7 @@ impl IbexEngine {
         signature: Option<&CallSignature>,
         refuse_shape: impl FnOnce(String) -> Result<Vec<u8>, RuntimeFault>,
         turn: Option<&TurnCall>,
+        target: Option<&str>,
     ) -> Result<CallOutcome, RuntimeFault> {
         if let ArgsInput::Bytes(bytes) = args_source {
             wire::validate_plan_list_bytes(bytes)?;
@@ -1038,7 +1049,7 @@ impl IbexEngine {
             }
         };
         let exports = self.prepare_turn_vm(module, host_state.clone(), custom_seed.is_some())?;
-        let gate = self.http_gate(export);
+        let gate = self.http_gate(target, export);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
         drop(gate);
         self.finish_turn();

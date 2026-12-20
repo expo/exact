@@ -88,7 +88,7 @@ impl App {
                     }
                     let call = job.call.as_ref().unwrap();
                     let reply = match &mut carrier {
-                        Ok(runtime) => runtime.call_reply(&call.source, &call.args),
+                        Ok(runtime) => runtime.answer(call),
                         Err(why) => failure(why),
                     };
                     if let Some(queue) = job.reply.upgrade() {

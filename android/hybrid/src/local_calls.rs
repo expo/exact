@@ -146,7 +146,7 @@ impl Session {
                     if plan.modules.is_empty() {
                         carrier.answer(&call)
                     } else {
-                        let script = carrier.start_local_call(&call.source, &call.args);
+                        let script = carrier.start_local_answer(&call);
                         let id = self.local_calls.next();
                         let Some(reply) =
                             self.local_calls
