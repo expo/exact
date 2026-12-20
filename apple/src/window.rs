@@ -351,32 +351,24 @@ pub unsafe extern "C" fn exact_app_find_window_by_target(
 /// # Safety
 /// `raw` was returned by `exact_app_create`. Returns the monotonic auth-fence epoch, or `0` if null.
 #[no_mangle]
-pub unsafe extern "C" fn exact_app_auth_epoch(raw: *mut c_void) -> u64 {
+pub unsafe extern "C" fn exact_app_auth_epoch(_raw: *mut c_void) -> u64 {
     #[cfg(exact_core_product)]
-    return (!raw.is_null())
-        .then(|| (&*raw.cast::<AppHandle>()).app.auth_epoch())
-        .unwrap_or(0);
-    #[cfg(not(exact_core_product))]
-    {
-        let _ = raw;
-        0
+    if let Some(handle) = _raw.cast::<AppHandle>().as_ref() {
+        return handle.app.auth_epoch();
     }
+    0
 }
 
 /// # Safety
 /// `raw` was returned by `exact_app_create`. Returns the shared app-level scheme preference
 /// (`0 = system`, `1 = light`, `2 = dark`).
 #[no_mangle]
-pub unsafe extern "C" fn exact_app_scheme(raw: *mut c_void) -> u8 {
+pub unsafe extern "C" fn exact_app_scheme(_raw: *mut c_void) -> u8 {
     #[cfg(exact_core_product)]
-    return (!raw.is_null())
-        .then(|| (&*raw.cast::<AppHandle>()).app.app_scheme())
-        .unwrap_or(0);
-    #[cfg(not(exact_core_product))]
-    {
-        let _ = raw;
-        0
+    if let Some(handle) = _raw.cast::<AppHandle>().as_ref() {
+        return handle.app.app_scheme();
     }
+    0
 }
 
 /// Both catalogue sessions and plan-specific products resolve commands in Core.

@@ -1,5 +1,68 @@
-//! Parity and regression tests for `ImageDecodeScheduler` priority buckets and
-//! `AppleKeyframeTracks` zero-allocation stop sampling and Horner cubic-bezier evaluation.
+//! Allocation and output checks for host commands, image scheduling and keyframe sampling.
+
+#[path = "../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
+#[test]
+fn command_words_fit_inline_or_in_one_string_buffer() {
+    use exact_apple_session::window::host_command_wire;
+    use exact_core_engine::{
+        HostCommand, RangeMode, ReplacementSelection, TextRange, TextReplacement,
+    };
+
+    let check = |command, expected: &[(u32, u32)], limit| {
+        let (matches, count, ..) = allocations::measure(|| {
+            host_command_wire(std::hint::black_box(command)).eq(expected.iter().copied())
+        });
+        assert!(matches);
+        assert!(
+            count <= limit,
+            "{count} allocations for {} words",
+            expected.len()
+        );
+    };
+    check(
+        HostCommand::TextRange(
+            9,
+            Box::new(TextRange {
+                offsets: [1, 3],
+                mode: RangeMode::Backward,
+                generation: 17,
+                revision: (2_u64 << 32) | 4,
+            }),
+        ),
+        &[
+            (67, 9),
+            (68, 17),
+            (69, 4),
+            (70, 2),
+            (71, 1),
+            (72, 3),
+            (73, RangeMode::Backward as u32),
+        ],
+        0,
+    );
+    let mut url = vec![(57, 0)];
+    url.extend([(58, 'a' as u32); 64]);
+    url.push((59, 0));
+    check(HostCommand::OpenUrl("a".repeat(64)), &url, 1);
+
+    let mut edit = vec![(61, 3), (62, 0), (63, 1)];
+    edit.extend([(64, 'é' as u32); 49]);
+    edit.push((65, ReplacementSelection::End as u32));
+    check(
+        HostCommand::ReplaceText(
+            3,
+            Box::new(TextReplacement {
+                text: "é".repeat(49),
+                range: Some([0, 1]),
+                selection: ReplacementSelection::End,
+            }),
+        ),
+        &edit,
+        1,
+    );
+}
 
 #[cfg(target_os = "macos")]
 #[test]

@@ -8,8 +8,8 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
-use core::hash::{BuildHasherDefault, Hasher};
-use exact_layout::no_std_collections::HashMap;
+use core::hash::BuildHasherDefault;
+use exact_layout::no_std_collections::{DefaultHasher, HashMap};
 use exact_layout::{Direction, Epoch, InlineCacheTable, NodeKey};
 use exact_text::lines::PreparedCore;
 
@@ -19,27 +19,7 @@ pub(crate) const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 const NONE_SLOT: u32 = u32::MAX;
 
-#[derive(Default)]
-struct KeyHasher(u64);
-
-impl Hasher for KeyHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
-        }
-    }
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0.rotate_left(7) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
-    }
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type Unseeded = BuildHasherDefault<KeyHasher>;
+type Unseeded = BuildHasherDefault<DefaultHasher>;
 
 /// Sound O(1) cache key for strictly plain single-style text runs
 /// (`LLP 1186.004` D3, `1186/bounded-runs`).
@@ -121,9 +101,7 @@ impl PreparedCoreCache {
         if self.tail == slot_u32 {
             return;
         }
-        let s = &self.slots[slot];
-        let (prev, next) = (s.prev, s.next);
-        self.link(prev, next);
+        self.link(self.slots[slot].prev, self.slots[slot].next);
         self.push_back(slot_u32);
     }
 
@@ -141,9 +119,10 @@ impl PreparedCoreCache {
             let LruSlot {
                 key, prev, next, ..
             } = self.slots[slot];
-            if let Some(entry) = self.index.get_mut(&(key.block_node, key.run_index)) {
-                *entry = slot;
-            }
+            *self
+                .index
+                .get_mut(&(key.block_node, key.run_index))
+                .expect("resident cache slot") = slot;
             let slot_u32 = slot as u32;
             self.link(prev, slot_u32);
             self.link(slot_u32, next);

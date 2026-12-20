@@ -39,17 +39,6 @@ pub(crate) struct CoreLeaf {
 }
 
 impl CoreLeaf {
-    #[cfg(test)]
-    pub(crate) fn new(
-        kind: LayoutKind,
-        text: DriverText,
-        font: FontSize,
-        measurer: Rc<RefCell<TextSource>>,
-        asked: Rc<Cell<u64>>,
-    ) -> Self {
-        Self::with_natural(kind, text, None, font, None, None, measurer, asked)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_natural(
         kind: LayoutKind,
@@ -805,15 +794,7 @@ pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDr
     Ok(driver)
 }
 
-/// The leaf a node with these measurement typography rows is given.
-#[cfg(test)]
-pub(crate) fn styled(base: CoreLeaf, typography: TypographyRows) -> Rc<dyn MeasureLeaf> {
-    Rc::new(TypographicLeaf {
-        base,
-        typography: Some(typography),
-        runs: None,
-    })
-}
-
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::styled;

@@ -459,17 +459,18 @@ impl WorkerCore {
 
     // Neither a successful acknowledgement nor a cancel decision needs a new frame.
     fn publish_updates(&self, updates: impl IntoIterator<Item = WindowUpdate>) {
-        let mut iter = updates.into_iter();
-        let Some(first) = iter.next() else { return };
+        // Encoding a command can walk a whole string. Keep that work outside the main-thread lock.
+        let batch: Vec<_> = updates.into_iter().collect();
+        if batch.is_empty() {
+            return;
+        }
         let wake = {
             let mut meta = self.meta.0.lock().unwrap();
-            let was_empty = meta.appkit.updates.is_empty();
-            meta.appkit.updates.reserve(1 + iter.size_hint().0);
-            meta.appkit.updates.push(first);
-            meta.appkit.updates.extend(iter);
-            if !was_empty {
+            if !meta.appkit.updates.is_empty() {
+                meta.appkit.updates.extend(batch);
                 return;
             }
+            meta.appkit.updates = batch;
             meta.wake.clone()
         };
         if let Some(wake) = wake {
@@ -612,15 +613,15 @@ mod reader {
 
     impl Readers {
         pub(super) fn project(engine: &CoreEngine, previous: Option<&Frame>, r: &Revision) -> Self {
+            let previous = previous.filter(|f| f.readers.session == r.header.session);
             let mut next = Self {
                 session: r.header.session,
                 revision: r.header.revision,
-                ..Self::default()
+                documents: previous
+                    .filter(|_| r.header.whole == 0)
+                    .map(|f| f.readers.documents.clone())
+                    .unwrap_or_default(),
             };
-            let previous = previous.filter(|f| f.readers.session == next.session);
-            if let Some(last) = previous.filter(|_| r.header.whole == 0) {
-                next.documents = Arc::clone(&last.readers.documents);
-            }
             if !next.documents.is_empty() {
                 for removed in &r.removals {
                     if removed.table == exact_scene::Table::Node as u32
@@ -1051,7 +1052,12 @@ impl WorkerCore {
                 prior.map(|f| &f.clearance),
                 engine.navigation_scroll_clearances().into_iter(),
             ),
-            ..Frame::default()
+            #[cfg(test)]
+            identifier_visits: 0,
+            fixed_identifiers: false,
+            reader_stamp: None,
+            stamp: None,
+            rows: None,
         };
         #[cfg(all(exact_core_product, exact_tier2_text))]
         names.fonts.project(engine, revision);

@@ -112,13 +112,13 @@ pub(super) struct SimpleItem {
     pub(super) cross_used: U,
     pub(super) prebuilt_size: [U; 2],
     pub(super) prebuilt_overflow: LayoutRect,
-    pub(super) prebuilt_baselines: [OptU; 2],
+    // A leaf replaces its natural first baseline during cross sizing. Containers
+    // keep both fragment baselines. Negative margins can take either to U::MIN.
+    pub(super) baselines: Baselines,
     pub(super) nat_min_w: U,
     pub(super) nat_w: U,
     pub(super) nat_h: U,
     pub(super) nat_block_cap: OptU,
-    pub(super) nat_baseline: OptU,
-    pub(super) baseline: OptU,
     pub(super) align: AlignItems,
     pub(super) child_display: Display,
     pub(super) prebuilt_proof: HeightProof,
@@ -166,13 +166,14 @@ impl SimpleItem {
             width: ZERO,
             height: ZERO,
         },
-        prebuilt_baselines: [OptU::NONE; 2],
+        baselines: Baselines {
+            first: None,
+            last: None,
+        },
         nat_min_w: ZERO,
         nat_w: ZERO,
         nat_h: ZERO,
         nat_block_cap: OptU::NONE,
-        nat_baseline: OptU::NONE,
-        baseline: OptU::NONE,
         align: AlignItems::Stretch,
         child_display: Display::Flex,
         prebuilt_proof: HeightProof::Measured,
@@ -1110,7 +1111,8 @@ pub(super) fn measure_leaf_cross(
     env: EnvRevision,
     leaf_memos: &mut Pages<LeafMemo>,
 ) -> Option<()> {
-    if a == 0 {
+    let natural = it.baselines.first;
+    let baseline = if a == 0 {
         let w_content = it.target;
         let h_fixed = it.cross_known.get().map(|v| (v - it.edges[1]).max(ZERO));
         let min_h_c = (it.min[1] - it.edges[1]).max(ZERO);
@@ -1119,9 +1121,9 @@ pub(super) fn measure_leaf_cross(
             .map_or(U::MAX, |v| (v - it.edges[1]).max(ZERO));
         let hit = it.measured_unconstrained()
             && w_content >= it.nat_w
-            && baseline_unclamped(it.nat_baseline.get(), it.nat_block_cap, h_fixed);
+            && baseline_unclamped(natural, it.nat_block_cap, h_fixed);
         let (nat_h, bl) = if hit {
-            (it.nat_h, it.nat_baseline.get())
+            (it.nat_h, natural)
         } else {
             let src = tree.leaf_source(it.node).flatten()?;
             let (_, _, nh, b) = measure_leaf_cached(
@@ -1137,15 +1139,15 @@ pub(super) fn measure_leaf_cross(
         let h_c = h_fixed.unwrap_or(nat_h).min(max_h_c).max(min_h_c);
         let bl = bl.map(|bl| bl.min(h_c));
         it.cross_used = h_c + it.edges[1];
-        it.baseline = OptU::from_opt(bl.map(|bl| bl + it.padding.top + it.border.top));
+        bl
     } else {
         let h_content = it.target;
         if let Some(w_border) = it.cross_known.get() {
             let w_content = (w_border - it.edges[0]).max(ZERO);
             let bl = if it.measured_constrained()
-                && baseline_unclamped(it.nat_baseline.get(), it.nat_block_cap, Some(h_content))
+                && baseline_unclamped(natural, it.nat_block_cap, Some(h_content))
             {
-                it.nat_baseline.get().map(|bl| bl.min(h_content))
+                natural.map(|bl| bl.min(h_content))
             } else {
                 let src = tree.leaf_source(it.node).flatten()?;
                 let (_, _, _, bl) = measure_leaf_cached(
@@ -1159,12 +1161,12 @@ pub(super) fn measure_leaf_cross(
                 bl.map(|bl| bl.min(h_content))
             };
             it.cross_used = w_border;
-            it.baseline = OptU::from_opt(bl.map(|bl| bl + it.padding.top + it.border.top));
+            bl
         } else if col_max_content {
             let (w_c, bl) = if it.measured_unconstrained()
-                && baseline_unclamped(it.nat_baseline.get(), it.nat_block_cap, Some(h_content))
+                && baseline_unclamped(natural, it.nat_block_cap, Some(h_content))
             {
-                (it.nat_w, it.nat_baseline.get().map(|bl| bl.min(h_content)))
+                (it.nat_w, natural.map(|bl| bl.min(h_content)))
             } else {
                 let src = tree.leaf_source(it.node).flatten()?;
                 let (_, max_w, nat_h, bl) = measure_leaf_cached(
@@ -1178,16 +1180,16 @@ pub(super) fn measure_leaf_cross(
                 it.set_measured_unconstrained(true);
                 it.nat_w = max_w;
                 it.nat_h = nat_h;
-                it.nat_baseline = OptU::from_opt(bl);
                 it.nat_block_cap = OptU::some(h_content);
                 (it.nat_w, bl.map(|bl| bl.min(h_content)))
             };
             it.cross_used = it.clamp(0, w_c + it.edges[0]);
-            it.baseline = OptU::from_opt(bl.map(|bl| bl + it.padding.top + it.border.top));
+            bl
         } else {
             return None;
         }
-    }
+    };
+    it.baselines.first = baseline.map(|bl| bl + it.padding.top + it.border.top);
     Some(())
 }
 

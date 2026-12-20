@@ -47,27 +47,21 @@ impl WorkerSession {
         if !cancelled.is_empty() {
             // A request and its cancellation can arrive between carrier polls.
             // Only abort requests the host has actually started.
-            let (mut small, mut len, mut mask) = ([0u64; 8], 0usize, 0u16);
-            let mut big = std::collections::BTreeSet::new();
-            if cancelled.len() <= small.len() {
-                for &t in &cancelled {
-                    if !small[..len].contains(&t) {
-                        small[len] = t;
-                        len += 1;
-                    }
+            // Duplicate tickets share the bit at their first position.
+            let mut taken = 0u8;
+            let mut large: Option<std::collections::BTreeSet<_>> =
+                (cancelled.len() > u8::BITS as usize).then(|| cancelled.iter().copied().collect());
+            let mut take = |ticket: Ticket| {
+                if let Some(set) = &mut large {
+                    return set.remove(&ticket);
                 }
-                mask = (1u16 << len) - 1;
-            } else {
-                big.extend(cancelled.iter().copied());
-            }
-            let mut take = |t: Ticket| match len {
-                0 => big.remove(&t),
-                n => small[..n].iter().position(|&x| x == t).is_some_and(|i| {
-                    let bit = 1u16 << i;
-                    let was = (mask & bit) != 0;
-                    mask &= !bit;
-                    was
-                }),
+                let Some(i) = cancelled.iter().position(|&t| t == ticket) else {
+                    return false;
+                };
+                let bit = 1 << i;
+                let first = taken & bit == 0;
+                taken |= bit;
+                first
             };
             self.work_queue
                 .retain(|request| !take(request.capability.ticket));
@@ -83,7 +77,7 @@ impl WorkerSession {
                 !take(capability.ticket)
             });
             self.cancelled_queue
-                .extend(cancelled.into_iter().filter(|&ticket| take(ticket)));
+                .extend(cancelled.iter().copied().filter(|&ticket| take(ticket)));
         }
     }
 

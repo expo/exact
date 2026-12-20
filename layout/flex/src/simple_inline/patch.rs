@@ -1214,7 +1214,7 @@ fn patch_row_wrap_flex(
             if j == di {
                 continue;
             }
-            let nat_guard = FragGuard(ctx.arena, sib_nat_ids.take(j - line_start));
+            let mut nat_guard = FragGuard(ctx.arena, sib_nat_ids.take(j - line_start));
             let nat_run = sib_nat_runs[j - line_start];
             let jk = kids[j];
             let jinfo = tree.node_info(jk);
@@ -1247,8 +1247,7 @@ fn patch_row_wrap_flex(
                 .1
                 .filter(|&nid| ctx.arena.with(nid, |f| f.size.height == j_target_h))
             {
-                let mut g = nat_guard;
-                let _ = g.1.take();
+                nat_guard.1 = None;
                 (nid, nat_run)
             } else {
                 drop(nat_guard);

@@ -80,7 +80,7 @@ fn slot_key(slot: SlotId) -> NodeKey {
 }
 
 // A repeated row can evict its first style before the next row starts.
-// Search up to `TURN_STYLES` during a turn, then keep only the newest eight.
+// Keep a small group of styles between turns.
 const KEPT_STYLES: usize = 8;
 const TURN_STYLES: usize = 48;
 
@@ -150,7 +150,7 @@ pub struct CoreLayoutDriver {
     meta_saved: NodeMarks,
     text_saved: NodeMarks,
     dirty_seen: NodeMarks,
-    /// The styles of the boxes most recently styled, most recent last.
+    /// The last eight entries survive commit. Hits in that group keep their order.
     styled: Vec<(LayoutKind, Rc<ComputedStyle>, Rc<BoxStyle>)>,
     /// Those styles as the turn found them, once it first changed them: a style the
     /// turn converted may name a calculation its rollback takes back.
@@ -267,7 +267,6 @@ impl CoreLayoutDriver {
                 drop(item);
             }
         }
-        self.txn_active = false;
         self.styled
             .drain(..self.styled.len().saturating_sub(KEPT_STYLES));
         if self.styled.capacity() > KEPT_STYLES * 2 {
@@ -276,13 +275,6 @@ impl CoreLayoutDriver {
         if self.roots.capacity() > 64 && self.roots.len() * 4 <= self.roots.capacity() {
             self.roots.shrink_to(self.roots.len().max(16));
         }
-        if let Some(buttons) = &self.buttons {
-            let mut map = buttons.borrow_mut();
-            if map.capacity() > 64 && map.len() * 4 <= map.capacity() {
-                let target = map.len().max(32);
-                map.shrink_to(target);
-            }
-        }
         self.observations_before = None;
         self.styled_before = None;
         self.viewport_space_before = None;
@@ -290,10 +282,7 @@ impl CoreLayoutDriver {
         self.env_before = None;
         self.tables_before = None;
         self.commit_math();
-        self.meta_saved.reclaim(self.job.arena());
-        self.text_saved.reclaim(self.job.arena());
-        self.undo.settle();
-        self.poll_releases();
+        self.finish_turn();
         true
     }
 
@@ -312,21 +301,11 @@ impl CoreLayoutDriver {
                 self.undo_one(item);
             }
         }
-        self.txn_active = false;
         self.observations = self.observations_before.take();
-        self.meta_saved.reclaim(self.job.arena());
-        self.text_saved.reclaim(self.job.arena());
         // A leaf the turn replaced is put back: nothing is to be published again.
         self.releafed.clear();
         if self.releafed.capacity() > 256 {
             self.releafed.shrink_to(64);
-        }
-        if let Some(buttons) = &self.buttons {
-            let mut map = buttons.borrow_mut();
-            if map.capacity() > 64 && map.len() * 4 <= map.capacity() {
-                let target = map.len().max(32);
-                map.shrink_to(target);
-            }
         }
         macro_rules! restore {
             ($($field:ident <- $before:ident),* $(,)?) => {
@@ -341,8 +320,7 @@ impl CoreLayoutDriver {
             tables <- tables_before,
         );
         self.rollback_math();
-        self.undo.settle();
-        self.poll_releases();
+        self.finish_turn();
         self.rollback_count.take().map(|n| n as u64)
     }
 
@@ -680,6 +658,21 @@ impl CoreLayoutDriver {
         }
     }
 
+    fn finish_turn(&mut self) {
+        self.txn_active = false;
+        self.meta_saved.reclaim(self.job.arena());
+        self.text_saved.reclaim(self.job.arena());
+        self.undo.settle();
+        self.poll_releases();
+        if let Some(buttons) = &self.buttons {
+            let mut map = buttons.borrow_mut();
+            if map.capacity() > 64 && map.len() * 4 <= map.capacity() {
+                let target = map.len().max(32);
+                map.shrink_to(target);
+            }
+        }
+    }
+
     fn set_button_entry(&mut self, key: NodeKey, entry: Option<(bool, Solver)>) {
         let Some(map) = &self.buttons else { return };
         if entry.is_none() && map.borrow().is_empty() {
@@ -778,24 +771,19 @@ impl CoreLayoutDriver {
                 && computed.font_size == style.font_size
                 && **computed == *style
         };
-        if let Some(at) = self.styled.iter().rposition(same) {
-            let kept_start = self.styled.len().saturating_sub(KEPT_STYLES);
-            if at >= kept_start {
-                let (_, computed, solved) = &self.styled[at];
-                return Ok((computed.clone(), solved.clone()));
-            }
-            if at + 1 < self.styled.len() {
-                if self.txn_active && self.styled_before.is_none() {
-                    self.styled_before = Some(self.styled.clone());
-                }
-                self.styled[at..].rotate_left(1);
-            }
+        let hit = self.styled.iter().rposition(same);
+        if let Some(at) = hit.filter(|&at| self.styled.len() - at <= KEPT_STYLES) {
+            let (_, computed, solved) = &self.styled[at];
+            return Ok((computed.clone(), solved.clone()));
+        }
+        if self.txn_active && self.styled_before.is_none() {
+            self.styled_before = Some(self.styled.clone());
+        }
+        if let Some(at) = hit {
+            self.styled[at..].rotate_left(1);
         } else {
             let mut solved = self.box_style(kind, style)?;
             solved.overflow = Overflow::computed_pair(solved.overflow);
-            if self.txn_active && self.styled_before.is_none() {
-                self.styled_before = Some(self.styled.clone());
-            }
             if self.styled.len() == TURN_STYLES {
                 self.styled.remove(0);
             }
@@ -1039,9 +1027,7 @@ impl LayoutDriver for CoreLayoutDriver {
         if self.table_place_before(id, parent, before) {
             return Ok(());
         }
-        let Some(parent_key) = self.key_of(parent) else {
-            return Err(CoreFault::StaleSlot);
-        };
+        let parent_key = self.key_of(parent).ok_or(CoreFault::StaleSlot)?;
         let children = self.job.tree().children(parent_key);
         let index = |key| {
             self.job
@@ -1056,11 +1042,7 @@ impl LayoutDriver for CoreLayoutDriver {
             Some(b) => {
                 let b_key = self.key_of(b).ok_or(CoreFault::StaleBase)?;
                 let b_idx = index(b_key)?;
-                if b_idx > old_idx {
-                    b_idx - 1
-                } else {
-                    b_idx
-                }
+                b_idx - usize::from(b_idx > old_idx)
             }
         };
         if post_removal_idx != old_idx {
