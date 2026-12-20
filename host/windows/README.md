@@ -309,6 +309,11 @@ still marks changes against it and discards them on close.
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
+Sheet shows up to six columns at a time. Use the arrows beside the
+column letters to browse without moving the selection. Choose **Show**
+and the cell address to return. For example, from A1 press Shift+Right
+six times to select A1 through G1. The grid shows B through G. Copy
+includes A1 even though it is out of view.
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
 Press Ctrl+C or choose
@@ -318,8 +323,10 @@ exceeds 64 KiB, select a smaller range.
 
 Drop a UTF-8 `.tsv` file onto
 the executable to open your own table. Each tab starts a cell and each
-line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. Omit null characters. The original file stays
+line break starts a row. The preview opens up to 64 KiB, 512 rows,
+26 columns and 3,072 cells. Count missing cells in short rows too.
+For example, a table spanning A through Z can have up to 118 rows.
+Omit null characters. The original file stays
 unchanged. Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and

@@ -361,9 +361,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
   [the calculation module](../apps/sheet/app.ts) against the remaining
-  Contract sources. Limit the grid to 512 rows and six columns.
+  Contract sources. Limit the grid to 512 rows, 26 columns and
+  3,072 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Show at most six adjacent columns in the header and each mounted
+    row. Use the full address for identity. Arrow keys reveal the
+    active cell with the smallest shift. Browsing by five columns
+    keeps an overlap and changes neither the selection nor the draft.
+    Let the user return to the active cell. Keep range operations,
+    formulas, undo and export in whole-table coordinates. [Check a
+    range crossing the visible columns](../host/windows/tests/sheet/app.rs)
+    through copy, paste, recalculation, export and reopening.
   - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
     rectangle. Check both corners against the grid before reading.
     Count each visit against the calculation limit. Include zeroes,
