@@ -1,4 +1,4 @@
-//! Loopback HTTP dev server with run-unique generations, `routes.json` resolution,
+//! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
 use exact_op::Verdict;
@@ -6,7 +6,7 @@ use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -25,7 +25,7 @@ use std::net::{TcpStream as Stop, TcpStream as Wake};
 // shutdown still works when the process can't open another descriptor.
 #[cfg(windows)]
 fn shutdown_pair() -> std::io::Result<(Stop, Wake)> {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let wake = TcpStream::connect(listener.local_addr()?)?;
     let (stop, peer) = listener.accept()?;
     if peer != wake.local_addr()? {
@@ -77,7 +77,7 @@ pub struct DevServer {
     app: PathBuf,
     run_id: String,
     run_root: PathBuf,
-    port: u16,
+    bound: SocketAddr,
     generation: u64,
     retained: Vec<PathBuf>,
     session: exact_static_web::DevSession,
@@ -86,18 +86,20 @@ pub struct DevServer {
 }
 
 impl DevServer {
-    /// `lan` also listens on every interface and admits a private IPv4 address as the Host.
     pub fn bind(app: PathBuf, requested_port: Option<u16>, lan: bool) -> Result<Self, String> {
-        let address = if lan { "0.0.0.0" } else { "127.0.0.1" };
+        let address = if lan {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
         let listener = match requested_port {
             Some(port) => TcpListener::bind((address, port))
                 .map_err(|e| format!("cannot bind {address}:{port}: {e}"))?,
             None => bind_range(address, 8765, 8864)?,
         };
-        let port = listener
+        let bound = listener
             .local_addr()
-            .map_err(|e| format!("read bound port: {e}"))?
-            .port();
+            .map_err(|e| format!("read bound address: {e}"))?;
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
@@ -121,13 +123,13 @@ impl DevServer {
             }),
         });
         let worker_state = Arc::clone(&state);
-        let worker = thread::spawn(move || serve_loop(listener, port, lan, worker_state, stop));
+        let worker = thread::spawn(move || serve_loop(listener, bound, worker_state, stop));
 
         Ok(Self {
             app,
             run_id,
             run_root,
-            port,
+            bound,
             generation: 0,
             retained: Vec::new(),
             session: Default::default(),
@@ -137,12 +139,12 @@ impl DevServer {
     }
 
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/", self.port)
+        format!("http://127.0.0.1:{}/", self.bound.port())
     }
 
     #[cfg(test)]
     pub fn port(&self) -> u16 {
-        self.port
+        self.bound.port()
     }
 
     pub fn rebuilds(&self) -> u64 {
@@ -208,7 +210,7 @@ impl Drop for DevServer {
     }
 }
 
-fn bind_range(address: &str, from: u16, to: u16) -> Result<TcpListener, String> {
+fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, String> {
     let mut last = None;
     for port in from..=to {
         match TcpListener::bind((address, port)) {
@@ -308,7 +310,7 @@ fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
     Some(ConnectionGuard(Arc::clone(active)))
 }
 
-fn serve_loop(listener: TcpListener, port: u16, lan: bool, state: Arc<Publication>, stop: Stop) {
+fn serve_loop(listener: TcpListener, bound: SocketAddr, state: Arc<Publication>, stop: Stop) {
     let active = Arc::new(AtomicUsize::new(0));
     let mut fds = [
         PollFd::new(&listener, PollFlags::IN),
@@ -319,7 +321,10 @@ fn serve_loop(listener: TcpListener, port: u16, lan: bool, state: Arc<Publicatio
             break;
         }
         match listener.accept() {
-            Ok((mut stream, _)) => {
+            Ok((mut stream, peer)) => {
+                if !accepts_peer(bound, peer.ip()) {
+                    continue;
+                }
                 let _ = stream.set_nonblocking(false);
                 let Some(guard) = try_acquire_slot(&active) else {
                     let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -337,7 +342,7 @@ fn serve_loop(listener: TcpListener, port: u16, lan: bool, state: Arc<Publicatio
                 let state = Arc::clone(&state);
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    handle_connection(stream, port, lan, &state);
+                    handle_connection(stream, bound, &state);
                 });
             }
             Err(_) => thread::sleep(Duration::from_millis(20)),
@@ -345,37 +350,33 @@ fn serve_loop(listener: TcpListener, port: u16, lan: bool, state: Arc<Publicatio
     }
 }
 
-/// An IP literal cannot be rebound by DNS, so a private one is safe to admit as a Host.
-fn allowed_host(port: u16, lan: bool, host: &str) -> bool {
-    let ip = host
-        .strip_suffix(&format!(":{port}"))
-        .and_then(|ip| ip.parse::<Ipv4Addr>().ok());
-    if lan && ip.is_some_and(|ip| ip.is_private() || ip.is_link_local()) {
-        return true;
-    }
-    let allowed = [
-        format!("127.0.0.1:{port}"),
-        format!("localhost:{port}"),
-        format!("[::1]:{port}"),
-    ];
-    if allowed.iter().any(|ok| host.eq_ignore_ascii_case(ok)) {
-        return true;
-    }
-    port == 80
-        && ["127.0.0.1", "localhost", "[::1]"]
-            .iter()
-            .any(|ok| host.eq_ignore_ascii_case(ok))
+fn lan_ip(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if ip.is_private() || ip.is_link_local())
 }
 
-fn allowed_origin(port: u16, lan: bool, origin: &str) -> bool {
-    let Some(rest) = origin
-        .get(..7)
-        .filter(|s| s.eq_ignore_ascii_case("http://"))
-        .map(|_| &origin[7..])
-    else {
-        return false;
-    };
-    allowed_host(port, lan, rest)
+fn accepts_peer(bound: SocketAddr, peer: IpAddr) -> bool {
+    bound.ip().is_loopback() || peer.is_loopback() || lan_ip(peer)
+}
+
+// Keep the loopback aliases interchangeable. A LAN origin must name the same IP as Host.
+fn dev_host(bound: SocketAddr, authority: &str) -> Option<IpAddr> {
+    let port = bound.port();
+    let host = authority
+        .strip_suffix(&format!(":{port}"))
+        .or_else(|| (port == 80).then_some(authority))?;
+    if host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]") {
+        return Some(Ipv4Addr::LOCALHOST.into());
+    }
+    let ip = host.parse().ok()?;
+    (bound.ip().is_unspecified() && lan_ip(ip)).then_some(ip)
+}
+
+fn origin_host(bound: SocketAddr, origin: &str) -> Option<IpAddr> {
+    let (scheme, authority) = origin.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    dev_host(bound, authority)
 }
 
 fn is_header_token(b: u8) -> bool {
@@ -438,8 +439,7 @@ fn read_bounded_line(
 
 fn parse_request(
     stream: &TcpStream,
-    port: u16,
-    lan: bool,
+    bound: SocketAddr,
     deadline: Instant,
 ) -> Result<(String, String), (u16, &'static str)> {
     let mut reader = BufReader::new(stream);
@@ -513,13 +513,11 @@ fn parse_request(
     let Some(host) = host else {
         return Err((400, "missing Host header"));
     };
-    if !allowed_host(port, lan, &host) {
+    let Some(host) = dev_host(bound, &host) else {
         return Err((403, "Host must name this dev server"));
-    }
-    if let Some(origin_val) = origin.as_deref() {
-        if !allowed_origin(port, lan, origin_val) {
-            return Err((403, "Origin must match this dev server"));
-        }
+    };
+    if origin.is_some_and(|value| origin_host(bound, &value) != Some(host)) {
+        return Err((403, "Origin must match this dev server"));
     }
     if let Some(site_val) = fetch_site.as_deref() {
         let ok =
@@ -531,11 +529,11 @@ fn parse_request(
     Ok((method.to_string(), target.to_string()))
 }
 
-fn handle_connection(mut stream: TcpStream, port: u16, lan: bool, state: &Publication) {
+fn handle_connection(mut stream: TcpStream, bound: SocketAddr, state: &Publication) {
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let (method, raw_target) = match parse_request(&stream, port, lan, deadline) {
+    let (method, raw_target) = match parse_request(&stream, bound, deadline) {
         Ok(parsed) => parsed,
         Err((status, msg)) => {
             write_response(
@@ -901,3 +899,7 @@ fn write_response(
     }
     let _ = stream.flush();
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

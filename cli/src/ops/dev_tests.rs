@@ -1,6 +1,6 @@
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, TcpStream};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let now = SystemTime::now()
@@ -363,6 +363,21 @@ fn dev_watch_detects_edits_and_new_optional_files() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn request_status(port: u16, raw: &[u8]) -> u16 {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let _ = stream.write_all(raw);
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    resp.lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
 #[test]
 fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     let dir = temp_dir("hardened");
@@ -373,20 +388,7 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     assert!(built.passed, "{}", built.summary);
     let port = server.port();
 
-    let send_raw = |raw: &[u8]| -> u16 {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let _ = stream.write_all(raw);
-        let mut resp = String::new();
-        let _ = stream.read_to_string(&mut resp);
-        resp.lines()
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0)
-    };
+    let send_raw = |raw: &[u8]| request_status(port, raw);
 
     // 1. DNS-rebinding Host and cross-origin Origin headers are refused with 403.
     assert_eq!(
@@ -447,37 +449,69 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
 
 #[test]
 fn lan_dev_server_admits_only_a_private_ipv4_host() {
-    let dir = temp_dir("lan");
-    fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
-    fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let status = |lan: bool, host: String| {
-        let mut server = DevServer::bind(dir.clone(), Some(0), lan).unwrap();
-        assert!(server.rebuild().passed);
-        let port = server.port();
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let host = host.replace("PORT", &port.to_string());
-        write!(
-            stream,
-            "GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nConnection: close\r\n\r\n"
-        )
-        .unwrap();
-        let mut raw = String::new();
-        stream.read_to_string(&mut raw).unwrap();
-        server.shutdown();
-        raw.split_whitespace().nth(1).unwrap().to_owned()
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.contract"), SAMPLE_APP).unwrap();
+    fs::write(app.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let private = Ipv4Addr::new(192, 168, 1, 20);
+    let status = |port: u16, host: &str, origin: &str| {
+        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n");
+        request_status(port, request.as_bytes())
     };
-    let ip = |octets: [u8; 4], port: &str| format!("{}:{port}", std::net::Ipv4Addr::from(octets));
-    let private = ip([192, 168, 1, 20], "PORT");
-    assert_eq!(status(false, private.clone()), "403");
-    assert_eq!(status(true, private), "200");
-    assert_eq!(status(true, ip([10, 0, 0, 5], "PORT")), "200");
-    assert_eq!(status(true, ip([169, 254, 1, 2], "PORT")), "200");
-    assert_eq!(status(true, ip([127, 0, 0, 1], "PORT")), "200");
-    // A name can be rebound by DNS to a private address, and a public address is not this LAN.
-    assert_eq!(status(true, "phone.example:PORT".into()), "403");
-    assert_eq!(status(true, ip([8, 8, 8, 8], "PORT")), "403");
-    assert_eq!(status(true, ip([192, 168, 1, 20], "1")), "403");
-    let _ = fs::remove_dir_all(&dir);
+    let mut local = DevServer::bind(app.into(), Some(0), false).unwrap();
+    let port = local.port();
+    let host = format!("{private}:{port}");
+    let origin = format!("http://{host}");
+    assert_eq!(status(port, &host, &origin), 403);
+    assert_eq!(status(port, &format!("localhost:{port}"), &origin), 403);
+    local.shutdown();
+
+    let mut lan = DevServer::bind(app.into(), Some(0), true).unwrap();
+    assert!(lan.rebuild().passed);
+    let port = lan.port();
+    for ip in [
+        private,
+        Ipv4Addr::new(10, 0, 0, 5),
+        Ipv4Addr::new(172, 16, 0, 7),
+        Ipv4Addr::new(169, 254, 1, 2),
+        Ipv4Addr::LOCALHOST,
+    ] {
+        let host = format!("{ip}:{port}");
+        assert_eq!(
+            status(port, &host, &format!("http://{host}")),
+            200,
+            "{host}"
+        );
+    }
+    let host = format!("{private}:{port}");
+    for invalid in [
+        format!("phone.example:{port}"),
+        format!("192.0.2.1:{port}"),
+        format!("{private}:1"),
+        private.to_string(),
+    ] {
+        let request = format!("GET / HTTP/1.1\r\nHost: {invalid}\r\n\r\n");
+        assert_eq!(request_status(port, request.as_bytes()), 403, "{invalid}");
+        assert_eq!(
+            status(port, &host, &format!("http://{invalid}")),
+            403,
+            "{invalid}"
+        );
+    }
+    assert_eq!(status(port, &host, &format!("https://{host}")), 403);
+    let other = Ipv4Addr::new(10, 0, 0, 5);
+    assert_eq!(status(port, &host, &format!("http://{other}:{port}")), 403);
+}
+
+#[test]
+fn linux_dev_refuses_lan_before_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), SAMPLE_APP).unwrap();
+    let args = ["dev", "linux", "--lan", "--once"].map(String::from);
+    let env = crate::run(&args, dir.path());
+    assert_eq!(env.verdict, Verdict::Environment);
+    assert_eq!(env.findings[0].id, "dev.refused");
+    assert!(exact_diag::render(&env.findings[0]).contains("--lan"));
 }
 
 #[test]
