@@ -544,7 +544,7 @@ func macSameUTF8(_ lhs: String, _ rhs: String) -> Bool {
 }
 
 // Preserve the exact spelling that supplies both the pixels and the accessibility label.
-private struct MacLabelText: Hashable {
+struct MacLabelText: Hashable {
   let value: String
   static func == (lhs: Self, rhs: Self) -> Bool { macSameUTF8(lhs.value, rhs.value) }
   func hash(into hasher: inout Hasher) {

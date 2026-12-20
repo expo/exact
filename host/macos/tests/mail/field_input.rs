@@ -2,8 +2,7 @@ use std::process::Command;
 
 pub(super) fn text_comparison() -> &'static str {
     let text = include_str!("../../swift/Text.swift");
-    &text
-        [text.find("func macSameUTF8(").unwrap()..text.find("private struct MacLabelText").unwrap()]
+    &text[text.find("func macSameUTF8(").unwrap()..text.find("struct MacLabel:").unwrap()]
 }
 
 #[test]

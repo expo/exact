@@ -81,13 +81,9 @@ private let macAreaLight = NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha
 private let macAreaDark = NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha: 0.85)
 
 struct MacPlaceholderCache: Equatable {
-  let text: String, color: NSColor, font: NSFont
   let alignment: NSTextAlignment, lineBreakMode: NSLineBreakMode
-  static func == (l: Self, r: Self) -> Bool {
-    l.alignment == r.alignment && l.lineBreakMode == r.lineBreakMode
-      && (l.font === r.font || l.font == r.font) && (l.color === r.color || l.color == r.color)
-      && macSameUTF8(l.text, r.text)
-  }
+  let color: NSColor, font: NSFont
+  let text: MacLabelText
 }
 
 extension NSTextField {
@@ -115,8 +111,8 @@ extension NSTextField {
     let resolvedFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
     let align = currentEditor()?.alignment ?? alignment
     let key = MacPlaceholderCache(
-      text: text, color: resolved, font: resolvedFont, alignment: align,
-      lineBreakMode: lineBreakMode)
+      alignment: align, lineBreakMode: lineBreakMode, color: resolved, font: resolvedFont,
+      text: MacLabelText(value: text))
     if insetCell?.placeholderCache == key { return }
     var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: resolved, .font: resolvedFont]
     if align != .natural {
@@ -498,8 +494,8 @@ class SceneTextAreaView: NSTextView {
         ? macAreaDark : macAreaLight)
     let targetFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
     let key = MacPlaceholderCache(
-      text: text, color: resolved, font: targetFont, alignment: alignment,
-      lineBreakMode: .byWordWrapping)
+      alignment: alignment, lineBreakMode: .byWordWrapping, color: resolved, font: targetFont,
+      text: MacLabelText(value: text))
     if !attached || placeholderCache != key {
       if !macSameUTF8(placeholderField.stringValue, text) {
         placeholderField.stringValue = text
