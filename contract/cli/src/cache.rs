@@ -1,4 +1,4 @@
-//! Session-scoped Layer 1 content-addressed front-end cache (`LLP 1243.003` D2).
+//! Front-end and plan caches for a single session (LLP 1243.003 D2, D4).
 //!
 //! Caches strictly **pure, context-independent** per-file artifacts keyed by SHA-256 of
 //! exact file bytes (never mtime alone):
@@ -9,8 +9,8 @@
 //!   `(canonical_path, sha256(bytes))`.
 //! - Bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
 //!   `exact dev-preflight` sessions keep bounded memory with zero process-wide state (`P12`).
-//! - `Lowered`: the last plan this session lowered, reused when the merged program, every
-//!   lowering input and every file lowering read are what they were (`LLP 1243.003` D4).
+//!
+//! The session also keeps one plan and the inputs needed to validate it.
 
 use contract_syntax::{scope::FileRefSummary, File};
 use exact_forma as forma;
@@ -19,10 +19,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// What a lowered plan was made from: the merged program and the lowering inputs.
-#[derive(Clone, PartialEq)]
+/// Lowering inputs supplied alongside the merged program.
+#[derive(PartialEq)]
 pub(crate) struct LoweredKey {
-    pub(crate) file: File,
     pub(crate) strings: Option<Arc<contract_types::strings::Strings>>,
     pub(crate) asset_root: Option<PathBuf>,
     pub(crate) manifest: Option<serde_json::Value>,
@@ -32,10 +31,11 @@ pub(crate) struct LoweredKey {
     pub(crate) declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 
-/// The last lowered plan, its key, and each file lowering read with its digest.
+/// Compare the program by reference so a hit never clones the syntax tree.
 pub(crate) struct Lowered {
+    pub(crate) file: File,
     pub(crate) key: LoweredKey,
-    pub(crate) reads: Vec<(PathBuf, Option<[u8; 32]>)>,
+    pub(crate) reads: contract_lower::LowerReads,
     pub(crate) plan: exact_plan::Plan,
     pub(crate) sites: Option<contract_lower::Sites>,
     pub(crate) icon_paths: Vec<PathBuf>,
@@ -66,7 +66,7 @@ pub(crate) struct FileLoad {
     evicted: HashMap<FileKey, CachedFileUnit>,
 }
 
-/// Session-scoped parse/design/data cache counters for observability and W10 checks.
+/// Session cache counters for observability and W10 checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheStats {
     /// Number of `.contract` files served from the content-addressed parse cache.
@@ -81,16 +81,18 @@ pub struct CacheStats {
     pub data_hits: u64,
     /// Number of static `data` files decoded fresh.
     pub data_misses: u64,
+    /// Number of builds that reused the last lowered plan.
+    pub plan_hits: u64,
 }
 
-/// Layer 1 content-addressed cache owned by one [`crate::CompileSession`] (`P12`).
+/// Caches owned by one [`crate::CompileSession`] (`P12`).
 #[derive(Default)]
 pub struct SessionCache {
     tick: u64,
     files: HashMap<FileKey, Entry<CachedFileUnit>>,
     designs: HashMap<[u8; 32], Entry<Arc<forma::Design>>>,
     data: HashMap<(PathBuf, [u8; 32]), Entry<Arc<str>>>,
-    pub(crate) lowered: Option<Lowered>,
+    pub(crate) lowered: Option<Box<Lowered>>,
     stats: CacheStats,
 }
 
@@ -113,14 +115,18 @@ impl SessionCache {
         self.lowered = None;
     }
 
-    /// The last plan, when `key` is what it was lowered from and every file it read
-    /// still has the bytes it read.
-    pub(crate) fn reuse_lowered(&self, key: &LoweredKey) -> Option<&Lowered> {
-        let last = self.lowered.as_ref()?;
-        (last.key == *key
-            && (last.reads.iter())
-                .all(|(path, digest)| contract_lower::file_digest(path) == *digest))
-        .then_some(last)
+    pub(crate) fn reuse_lowered(&mut self, file: &File, key: &LoweredKey) -> Option<&Lowered> {
+        let last = self.lowered.as_deref()?;
+        if last.key != *key
+            || last.file != *file
+            || !last
+                .reads
+                .reusable(key.asset_root.as_deref(), key.manifest.as_ref())
+        {
+            return None;
+        }
+        self.stats.plan_hits += 1;
+        Some(last)
     }
 
     fn next_tick(&mut self) -> u64 {

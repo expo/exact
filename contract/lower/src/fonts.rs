@@ -158,7 +158,18 @@ impl Lowerer<'_> {
                 // `@font-face`'s `auto` descriptors are the file's own
                 // ranges: a static face is normal width at 400.
                 let bytes = std::fs::read(&canonical).ok();
-                self.cx.note_read(&canonical, bytes.as_deref());
+                if let Some(reads) = &mut self.cx.reads {
+                    if let Some(bytes) = &bytes {
+                        reads.assets.push(crate::cx::AssetRead::Local {
+                            path: full.clone(),
+                            resolved: canonical.clone(),
+                            digest: crate::cx::digest(bytes),
+                        });
+                    } else {
+                        // A failed read after a successful open says nothing about a later open.
+                        self.cx.reads = None;
+                    }
+                }
                 let axes = bytes
                     .map(|b| crate::font_axes::read(&b))
                     .unwrap_or_default();

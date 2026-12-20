@@ -1,5 +1,4 @@
-//! Session-owned Layer 1 incremental cache, byte-identity, concurrent overlay isolation,
-//! and W10 1-file edit verification (`LLP 1243.003` D1–D3).
+//! Session caches, byte identity and concurrent overlay isolation (LLP 1243.003 D1–D4).
 
 use contract::CompileSession;
 use std::fs;
@@ -556,52 +555,114 @@ component App:
     refused();
 }
 
-/// A 10 ms 16-bit mono WAV whose samples are all `fill`.
-fn wav(fill: u8) -> Vec<u8> {
-    let (rate, frames) = (48_000u32, 480u32);
-    let mut fmt = Vec::new();
-    for x in [1u16, 1] {
-        fmt.extend_from_slice(&x.to_le_bytes());
-    }
-    fmt.extend_from_slice(&rate.to_le_bytes());
-    fmt.extend_from_slice(&(rate * 2).to_le_bytes());
-    for x in [2u16, 16] {
-        fmt.extend_from_slice(&x.to_le_bytes());
-    }
-    let mut body = b"WAVEfmt ".to_vec();
-    body.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
-    body.extend_from_slice(&fmt);
-    body.extend_from_slice(b"data");
-    body.extend_from_slice(&(frames * 2).to_le_bytes());
-    body.resize(body.len() + frames as usize * 2, fill);
-    let mut out = b"RIFF".to_vec();
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    out.extend_from_slice(&body);
-    out
-}
+const TICK: &[u8] = include_bytes!("../../../semantics/corpus/actions/assets/tick.wav");
 
-/// A warm session reuses its last plan only while every file lowering read keeps its
-/// bytes: a comment edit reuses it, and an edited sound gives the plan a fresh build would.
-/// A plan cached on the program alone would keep the old sound's digest.
 #[test]
 fn warm_session_lowers_again_when_an_asset_it_read_changes() {
     let tmp = TempDir::new("assets");
     let entry = tmp.path().join("app.contract");
     let sound = tmp.path().join("assets/tap.wav");
     fs::create_dir_all(sound.parent().unwrap()).unwrap();
-    fs::write(&sound, wav(0)).unwrap();
+    fs::write(&sound, TICK).unwrap();
     let source = "sound \"assets/tap.wav\"\ncomponent App\n  action tap\n    playSound(\"assets/tap.wav\")\n  view\n    button \"Tap\" press=tap\n";
     fs::write(&entry, source).unwrap();
     let mut session = CompileSession::new();
     let first = session.compile_path(&entry).unwrap().encode();
 
-    fs::write(&entry, format!("// a comment\n{source}")).unwrap();
+    fs::write(&entry, format!("{source}// a comment\n")).unwrap();
     let commented = session.compile_path(&entry).unwrap().encode();
     assert_eq!(commented, first, "a comment edit keeps the plan");
+    assert_eq!(session.cache_stats().plan_hits, 1);
 
-    fs::write(&sound, wav(9)).unwrap();
+    let mut changed = TICK.to_vec();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&sound, changed).unwrap();
     let warm = session.compile_path(&entry).unwrap().encode();
     let fresh = CompileSession::new().compile_path(&entry).unwrap().encode();
+    assert_eq!(session.cache_stats().plan_hits, 1);
     assert_ne!(warm, first, "the edited sound changes the plan");
-    assert_eq!(warm, fresh, "a warm build after an asset edit is a fresh build");
+    assert_eq!(
+        warm, fresh,
+        "a warm build after an asset edit is a fresh build"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_session_rechecks_asset_links_even_when_bytes_match() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new("links");
+    let app = tmp.path().join("app");
+    fs::create_dir_all(app.join("assets")).unwrap();
+    let entry = app.join("app.contract");
+    for (name, declaration, bytes, error) in [
+        (
+            "face.ttf",
+            "font \"Body\" =",
+            &b"static"[..],
+            "lower-font-unreadable",
+        ),
+        ("tap.wav", "sound", TICK, "lower-sound-unreadable"),
+    ] {
+        fs::write(
+            &entry,
+            format!("{declaration} \"assets/{name}\"\ncomponent App\n  view\n    text \"App\"\n"),
+        )
+        .unwrap();
+        let link = app.join("assets").join(name);
+        fs::write(app.join(name), bytes).unwrap();
+        fs::write(tmp.path().join(name), bytes).unwrap();
+        symlink(app.join(name), &link).unwrap();
+        let mut session = CompileSession::new();
+        session.compile_path(&entry).unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink(tmp.path().join(name), &link).unwrap();
+        assert_eq!(contract::compile_path(&entry).unwrap_err().id, error);
+        assert_eq!(session.compile_path(&entry).unwrap_err().id, error);
+    }
+}
+
+#[test]
+fn web_plan_hits_keep_current_sources_and_observe_capture_mode() {
+    let tmp = TempDir::new("publication");
+    let path = tmp.path().join("app.contract");
+    let source = "component App\n  view\n    image \"assets/picture.svg\"\n";
+    fs::create_dir(tmp.path().join("assets")).unwrap();
+    fs::write(
+        tmp.path().join("assets/picture.svg"),
+        "<svg><script/></svg>",
+    )
+    .unwrap();
+    let mut session = CompileSession::new();
+    let build = |session: &mut CompileSession| {
+        let (plan, map) = session
+            .compile_path_mapped_with_omissions(&path, true)
+            .unwrap();
+        let bytes = plan.encode();
+        let json = map.json(&bytes);
+        (bytes, json)
+    };
+    fs::write(&path, source).unwrap();
+    let first = build(&mut session);
+    fs::write(&path, format!("{source}// edit\n")).unwrap();
+    let edited = build(&mut session);
+    assert_eq!(edited.0, first.0);
+    assert_ne!(edited.1, first.1);
+    assert_eq!(edited, build(&mut CompileSession::new()));
+    assert_eq!(session.cache_stats().plan_hits, 1);
+    let mut warnings = Vec::new();
+    session
+        .compile_path_mapped_with_omissions_and_warnings(&path, true, &mut warnings)
+        .unwrap();
+    assert!(warnings.iter().any(|w| w.id == "lower-image-svg"));
+    session.compile_path(&path).unwrap();
+    assert_eq!(session.cache_stats().plan_hits, 1);
+    assert_eq!(build(&mut session), edited);
+    fs::write(&path, format!("// edit\n{source}")).unwrap();
+    let moved = build(&mut session);
+    assert_ne!(moved.1, first.1);
+    assert_eq!(moved, build(&mut CompileSession::new()));
+    session.clear_cache();
+    assert_eq!(build(&mut session), moved);
+    assert_eq!(session.cache_stats().plan_hits, 1);
 }

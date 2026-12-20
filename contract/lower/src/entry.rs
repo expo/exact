@@ -364,14 +364,8 @@ fn lower_for_port_tier(
     };
     let full_ex = transformed_ex.as_ref().unwrap_or(&checked.expanded);
     let targets = crate::icons::targets(asset_root, manifest);
-    // Recorded whether or not the manifest was admitted: a superset of what `targets` read.
-    for path in asset_root
-        .into_iter()
-        .flat_map(|r| crate::icons::TARGET_FILES.iter().map(|f| r.join(f)))
-    {
-        if cx.reads.is_some() {
-            cx.note_read(&path, std::fs::read(&path).ok().as_deref());
-        }
+    if let Some(reads) = &mut cx.reads {
+        reads.targets = targets.clone();
     }
     let (asset_errors, asset_warnings) = asset_root
         .filter(|_| !cx.stops_at_retention())
@@ -380,7 +374,7 @@ fn lower_for_port_tier(
                 &full_ex.root.view,
                 root,
                 targets.iter().any(|target| target.name != "web"),
-                &mut cx,
+                cx.reads.as_mut(),
             )
         })
         .unwrap_or_default();

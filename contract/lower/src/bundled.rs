@@ -20,7 +20,7 @@ pub(crate) fn check(
     view: &[Node],
     root: &Path,
     native: bool,
-    cx: &mut crate::cx::LowerCx,
+    mut reads: Option<&mut crate::LowerReads>,
 ) -> (Vec<LowerError>, Vec<LowerError>) {
     let (mut out, mut warnings) = (Vec::new(), Vec::new());
     let mut images = HashMap::new();
@@ -39,7 +39,7 @@ pub(crate) fn check(
         };
         let result = images
             .entry(path.to_owned())
-            .or_insert_with(|| image_svg(root, path, cx));
+            .or_insert_with(|| image_svg(root, path, reads.as_deref_mut()));
         let diagnostic = |reason: &str, fix: &str| LowerError {
             id: "lower-image-svg",
             message: format!("image source `{source}` on native hosts: {reason}. To fix it, {fix}"),
@@ -139,9 +139,17 @@ fn svg_path(source: &str) -> Option<&str> {
 
 /// A literal SVG under a bundled folder; remote, mutable and computed
 /// sources and files unavailable at build are the host's to check at run time.
-fn image_svg(root: &Path, path: &str, cx: &mut crate::cx::LowerCx) -> Result<Vec<String>, String> {
-    let read = std::fs::read(root.join(path));
-    cx.note_read(&root.join(path), read.as_deref().ok());
+fn image_svg(
+    root: &Path,
+    path: &str,
+    reads: Option<&mut crate::LowerReads>,
+) -> Result<Vec<String>, String> {
+    let path = root.join(path);
+    let read = std::fs::read(&path);
+    if let Some(reads) = reads {
+        let digest = read.as_deref().ok().map(crate::cx::digest);
+        reads.assets.push(crate::cx::AssetRead::Svg(path, digest));
+    }
     let Ok(bytes) = read else {
         return Ok(Vec::new());
     };
