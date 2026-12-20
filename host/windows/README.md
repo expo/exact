@@ -290,6 +290,19 @@ Use a Unicode path on a local drive. Files rejects network drives and
 reparse points, including junctions anywhere in the selected path.
 For a linked folder, choose the original folder instead.
 
+Drop one folder on the file list in an open window. Check the path,
+then choose **Yes** to open a second window. **No** cancels. The first
+window keeps its current folder and filter. Use the picker for paths
+longer than 512 UTF-16 units. The shell can show a drop cursor even
+for a file or several folders. Files checks the offer on release.
+
+To accept folder drops, link `folder-drop` and set
+`Sources::OPEN_FOLDER`. The callback runs on a worker after native
+confirmation. Validate the folder there. Keep the original session's
+grants unchanged. Files passes the opened directory as the new
+process's standard input handle. Its command line contains no path
+to the selected folder.
+
 Press Ctrl+F or click **Filter this page** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
 search term shows the first match, even after End. The filter stays

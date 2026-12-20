@@ -93,6 +93,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the packaged clipboard grant, copy only the selected display name.
   [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
+- **Open a dropped folder.** An embedding with `folder-drop` and
+  `Sources::OPEN_FOLDER` can receive a
+  [shell drop](https://learn.microsoft.com/en-us/windows/win32/shell/wm-dropfiles).
+  Treat a drop as an offer, even from a process on the same desktop.
+  [Copy](../host/windows/src/win32/incoming.rs) one absolute drive
+  path of up to 512 UTF-16 units. Reject malformed text, controls and
+  directional overrides. Release the shell data before asking for
+  confirmation. Default to No. Admit one offer per window through
+  launch. Leave the loose viewer closed to drops.
+
+  After confirmation, the Files worker opens a local folder through
+  the same directory walk as the picker. Pass that directory as the
+  standard input handle of a new instance. Use its name only for
+  display. Give the new instance its own document grant and entry
+  keys. The original session never sees the dropped path. This
+  gesture opens a window. It cannot copy, move or delete entries.
 - **Secondary press.** Deliver [WM_CONTEXTMENU](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-contextmenu)
   to the displayed control's `contextmenu` handler. Convert signed
   screen coordinates to client pixels. Leave the caption to Windows.
