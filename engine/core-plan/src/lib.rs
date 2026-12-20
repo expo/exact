@@ -535,6 +535,13 @@ impl Links {
             {
                 return Some(Lower::Metadata);
             }
+            #[cfg(feature = "text-export")]
+            if host == AdmissionHost::Portable
+                && self.native.is_some_and(|tables| tables.text_export)
+                && key == "command.saveFile.text"
+            {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
