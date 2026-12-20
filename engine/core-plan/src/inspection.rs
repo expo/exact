@@ -19,6 +19,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     use exact_core::vm::KeyTable;
     use exact_plan::{BindingsId, Code, EventKind as E, NodesId, ResourcesId, StrId};
     use vocab::{NodeType, PropId, StyleId};
+    use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
     #[cfg(exact_native)]
     let native_tables = links.native.map_or(0, |unit| unit.mask());
     let host = target.presenter();
@@ -26,7 +27,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let (styles, clips) = (links.styles, links.clips);
     let uikit = native_tables::uikit_scene(host, links.style_column);
-    let apple = uikit || host == AdmissionHost::AppKit;
+    let apple = uikit || host == AppKit;
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
     let mut a = Admission::default();
@@ -358,8 +359,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
     #[cfg(not(exact_core_no_std))]
     let rotations = styles.and_then(|unit| unit.paint?.rotation);
-    #[cfg(not(exact_core_no_std))]
-    let check_angles = apple || preview;
     let binding_gap = |paint: bool, closed: bool| {
         if SELECT & BOUND_STYLE == 0 || links.product.is_none() {
             "style-binding.computed"
@@ -444,9 +443,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         #[cfg(not(exact_core_no_std))]
         // Android checks the angle on the node because only a painted leaf can move.
-        if (check_angles || host == AdmissionHost::AndroidCanvas)
+        if rule.is_some()
             && presentation::rotates(&b)
-            && rotations.is_none_or(|check| check_angles && !(check.binding)(p, &b, host))
+            && rotations.is_none_or(|check| host != AndroidCanvas && !(check.binding)(p, &b, host))
         {
             emit(&format!("value.{key}"));
         }
@@ -487,7 +486,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 refused_layout += 1;
                 c.refused_layout = true;
             }
-        } else if host != AdmissionHost::UIKit && key == "style.press_haptic" {
+        } else if host != UIKit && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
             match scan.literal(&code_at(b.expr)) {
@@ -811,8 +810,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let mut horizontal_ports = None;
     let mut glyph_sites = None;
     let mut offsets = bound_styles.and_then(|s| Some((s.offsets?, s.parse, Default::default())));
-    let opt_outs = StyleOptOuts::<SELECT>::new(p, if uikit { AdmissionHost::UIKit } else { host });
-    let filters = host == AdmissionHost::UIKit && has_style(StyleId::Filter);
+    let opt_outs = StyleOptOuts::<SELECT>::new(p, if uikit { UIKit } else { host });
+    let filters = host == UIKit && has_style(StyleId::Filter);
     let has_semantic_tag = has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
@@ -822,7 +821,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
     #[cfg(not(exact_core_no_std))]
-    let android_motion = host == AdmissionHost::AndroidCanvas
+    let android_motion = host == AndroidCanvas
         && (has_style(StyleId::Rotate)
             || has_style(StyleId::RotateAxis)
             || has_style(StyleId::LayoutTransition));
@@ -926,7 +925,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
         if name == Some("Video") && !listening {
-            use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
             if audio && !sound {
@@ -1175,8 +1173,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             #[cfg(not(exact_core_no_std))]
             if let Some(check) = rotations.filter(|_| {
                 (uikit || preview)
-                    && b.kind == BindingKind::Prop
-                    && b.id == vocab::PropId::TransformDragFor as u16
+                    && (b.kind, b.id) == (BindingKind::Prop, PropId::TransformDragFor as u16)
             }) {
                 if let Some((at, key)) = match check.photo {
                     Some(photo) => photo(p, node_id)
@@ -1187,7 +1184,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 }
             }
             #[cfg(not(exact_core_no_std))]
-            if (check_angles || android_motion)
+            if rule.is_some()
                 && presentation::rotates(&b)
                 && rotations.zip(styles).is_some_and(|(check, unit)| {
                     !*rotation.get_or_insert_with(|| (check.node)(p, &n, host, unit.parse))
@@ -1401,7 +1398,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         (columns.admit)(p, &mut a);
     }
     #[cfg(any(exact_native, not(exact_core_no_std)))]
-    let sheet_host = apple || host == AdmissionHost::AndroidCanvas;
+    let sheet_host = apple || host == AndroidCanvas;
     #[cfg(exact_native)]
     if let Some(native) = links.native.filter(|_| native_required != 0) {
         native.admit(p, sheet_host, &mut a);
