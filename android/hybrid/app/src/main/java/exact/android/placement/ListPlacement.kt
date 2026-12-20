@@ -64,6 +64,8 @@ internal class ListPlacement {
 
         fun current(next: Request?): Request? =
             if (next != null && Integer.compareUnsigned(next.sequence, latest) <= 0) request else next
+
+        fun unapplied(request: Request) = request.total.toDouble() - if (run == request.run) applied else 0f
     }
 
     private val mounts = HashMap<Int, Mount>()
@@ -138,7 +140,16 @@ internal class ListPlacement {
         }
         if (request == null || request.end) return node.scrollY
         val applied = if (state.run == request.run) state.applied else 0f
-        return (node.scrollY + (request.total.toDouble() - applied)).toFloat().coerceIn(0f, node.maxScrollY)
+        return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
+    }
+
+    // Translate the measured end back into gesture coordinates. A simultaneous
+    // shrink below the anchor must also leave a stationary finger in place.
+    fun gestureMaxY(node: SceneNode): Float {
+        val state = mounts[node.id] ?: return node.maxScrollY
+        val request = state.request ?: return node.maxScrollY
+        if (state.generation != node.generation || state.gesture == null || request.end) return node.maxScrollY
+        return (node.maxScrollY - state.unapplied(request)).toFloat().coerceAtLeast(node.scrollY)
     }
 
     fun attach(deliver: (ListReport) -> Unit, invalidate: (SceneNode) -> Unit) {
@@ -178,8 +189,11 @@ internal class ListPlacement {
         }
     }
 
-    private fun report(scene: SceneState, node: SceneNode) =
-        ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, node.maxScrollY), node.maxScrollY)
+    private fun report(scene: SceneState, node: SceneNode): ListReport {
+        val maximum = gestureMaxY(node)
+        return ListReport(scene.revision, node.id, node.generation,
+            node.scrollY.coerceIn(0f, maximum), maximum)
+    }
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
         val node = scene.nodes[id] ?: return
@@ -239,13 +253,15 @@ internal class ListPlacement {
         }
         val node = scene.nodes[id] ?: return
         if (node.generation != state.generation) return
+        // Capture the final live sample in gesture coordinates before releasing
+        // the adjusted maximum. The following rest notice uses the new native range.
+        val last = report(scene, node)
         state.gesture = null
         state.liveReport = null
         // A stationary drag still settles the planner, but has no scrollend.
-        val last = report(scene, node)
         // The owner can withdraw the run on any live sample or on the last
         // report. Wait for the UI to receive that decision, even on an empty drain.
-        val finish = last.copy(sequence = 0, epoch = state.epoch, resting = true)
+        val finish = report(scene, node).copy(sequence = 0, epoch = state.epoch, resting = true)
         state.restReport = finish
         send(last.copy(completed = state.scrolled))
         send(finish)
@@ -266,10 +282,10 @@ internal class ListPlacement {
                 cancelled || request == null -> old
                 request.end -> maximum
                 else -> {
-                    val done = if (state.run == request.run) state.applied else 0f
+                    val remaining = state.unapplied(request)
                     state.run = request.run
                     state.applied = request.total
-                    (old.toDouble() + (request.total.toDouble() - done)).toFloat()
+                    (old.toDouble() + remaining).toFloat()
                 }
             }.coerceIn(0f, maximum)
             if (old != target) node.scrollY = target
