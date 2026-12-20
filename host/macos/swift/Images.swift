@@ -8,14 +8,20 @@ import QuartzCore
 // Each loader owns one session. Its delegate limits encoded bytes before decode (LLP 1240.003).
 final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let lock = NSLock()
-  private var buffers: [Int: Data] = [:], responses: [Int: HTTPURLResponse] = [:]
-  private var refusals: [Int: Error] = [:],
-    handlers: [Int: (Data?, HTTPURLResponse?, Error?) -> Void] = [:]
+  private var buffers: [Int: Data] = [:]
+  private var responses: [Int: HTTPURLResponse] = [:]
+  private var refusals: [Int: Error] = [:]
+  private var handlers: [Int: (Data?, HTTPURLResponse?, Error?) -> Void] = [:]
+
   func register(
     _ task: URLSessionDataTask, done: @escaping (Data?, HTTPURLResponse?, Error?) -> Void
   ) {
-    lock.withLock { (handlers[task.taskIdentifier], buffers[task.taskIdentifier]) = (done, Data()) }
+    lock.withLock {
+      handlers[task.taskIdentifier] = done
+      buffers[task.taskIdentifier] = Data()
+    }
   }
+
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -27,6 +33,7 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
     completionHandler(nil)
   }
+
   func urlSession(
     _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
@@ -38,6 +45,7 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
     completionHandler(.allow)
   }
+
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     let id = dataTask.taskIdentifier
     let cancel = lock.withLock { () -> Bool in
@@ -55,6 +63,7 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
     if cancel { dataTask.cancel() }
   }
+
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let id = task.taskIdentifier
     let (done, buf, resp, refusal) = lock.withLock {
@@ -67,6 +76,7 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
     done?(refusal == nil && error == nil ? buf : nil, resp, refusal ?? error)
   }
+
   private func compactLocked() {
     compactMacDict(&buffers, floor: 32)
     compactMacDict(&responses, floor: 32)
@@ -79,7 +89,11 @@ final class MacLoadedImage {
   let cgImage: CGImage
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
-  init(cgImage: CGImage, natural: CGSize) { (self.cgImage, self.natural) = (cgImage, natural) }
+  init(cgImage: CGImage, natural: CGSize) {
+    self.cgImage = cgImage
+    self.natural = natural
+  }
+
   var bytes: Int { cgImage.bytesPerRow * cgImage.height }
 }
 
@@ -89,15 +103,18 @@ final class MacImageLoader {
     let bundled: Bool
     let pixels: CGSize
     let fit: UInt32
+
     init(_ source: String, _ pixels: CGSize, _ fit: UInt32, bundled: Bool = false) {
       (self.source, self.bundled, self.fit) = (source, bundled, fit)
       self.pixels = CGSize(width: ceil(pixels.width), height: ceil(pixels.height))
     }
+
     static func == (a: Self, b: Self) -> Bool {
       a.bundled == b.bundled && a.fit == b.fit && a.pixels == b.pixels
         && a.source.utf8.elementsEqual(b.source.utf8)
     }
   }
+
   private final class Flight {
     typealias Waiter = (
       pixels: CGSize, key: CacheKey, done: (Result<MacLoadedImage, Error>) -> Void
@@ -107,6 +124,7 @@ final class MacImageLoader {
     var pendingMeta: DiskMeta?
     var cancelled = false, decoding = false
     var waiters: [UUID: Waiter] = [:]
+
     func start(_ task: URLSessionDataTask) {
       let stopped = lock.withLock { () -> Bool in
         if cancelled { return true }
@@ -115,6 +133,7 @@ final class MacImageLoader {
       }
       if stopped { task.cancel() } else { task.resume() }
     }
+
     func finishGroup(matching key: CacheKey) -> [Waiter] {
       lock.withLock {
         decoding = false
@@ -124,11 +143,13 @@ final class MacImageLoader {
       }
     }
   }
+
   private struct DiskMeta {
     let url: String
     let storedAtWallMs, maxAgeMs: Int64
     let noCache, mustRevalidate, immutable: Bool
   }
+
   private let decodeQueue = DispatchQueue(
     label: "exact.macos.image.decode", qos: .userInitiated, attributes: .concurrent)
   private let diskQueue = DispatchQueue(label: "exact.macos.image.disk", qos: .utility)
@@ -152,24 +173,39 @@ final class MacImageLoader {
   private final class Entry {
     let key: CacheKey
     let image: MacLoadedImage
-    unowned var older: Entry?, newer: Entry?
-    init(_ key: CacheKey, _ image: MacLoadedImage) { (self.key, self.image) = (key, image) }
+    unowned var older: Entry?
+    unowned var newer: Entry?
+
+    init(_ key: CacheKey, _ image: MacLoadedImage) {
+      self.key = key
+      self.image = image
+    }
   }
-  private var decoded: [CacheKey: Entry] = [:], oldest: Entry?, newest: Entry?, decodedBytes = 0
-  private let decodedLimit: Int, pressure: DispatchSourceMemoryPressure
+
+  private var decoded: [CacheKey: Entry] = [:]
+  private var oldest, newest: Entry?
+  private var decodedBytes = 0
+  private let decodedLimit: Int
+  private let pressure: DispatchSourceMemoryPressure
   var originOverride = ""
+
   init(decodedLimit: Int = 48 * 1024 * 1024) {
     self.decodedLimit = max(1, decodedLimit)
     pressure = DispatchSource.makeMemoryPressureSource(
       eventMask: [.warning, .critical], queue: .main)
-    pressure.setEventHandler { [weak self] in self.map { $0.trimForPressure($0.pressure.data) } }
+    pressure.setEventHandler { [weak self] in
+      guard let self else { return }
+      self.trimForPressure(self.pressure.data)
+    }
     pressure.resume()
   }
+
   func trimForPressure(_ event: DispatchSource.MemoryPressureEvent) {
     let critical = event.contains(.critical)
     trimDecoded(to: critical ? 0 : decodedLimit / 4)
     if critical { releaseMacAllocatorPages() }
   }
+
   private func remoteSession() -> URLSession {
     if let session { return session }
     let cfg = URLSessionConfiguration.ephemeral
@@ -183,28 +219,33 @@ final class MacImageLoader {
     self.session = session
     return session
   }
+
   deinit {
     pressure.cancel()
     session?.invalidateAndCancel()
   }
+
   private static func sanitizeCachePart(_ raw: String) -> String {
     let clean = raw.lowercased().filter {
       ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-" || $0 == "_"
     }
     return clean.isEmpty ? "exact-macos" : String(clean.prefix(64))
   }
+
   private func unlink(_ entry: Entry) {
     let (older, newer) = (entry.older, entry.newer)
     if let older { older.newer = newer } else { oldest = newer }
     if let newer { newer.older = older } else { newest = older }
     (entry.older, entry.newer) = (nil, nil)
   }
+
   private func append(_ entry: Entry) {
     (entry.older, entry.newer) = (newest, nil)
     newest?.newer = entry
     newest = entry
     if oldest == nil { oldest = entry }
   }
+
   private func cachedImage(_ key: CacheKey) -> MacLoadedImage? {
     guard let entry = decoded[key] else { return nil }
     if entry !== newest {
@@ -213,11 +254,13 @@ final class MacImageLoader {
     }
     return entry.image
   }
+
   private func evict(_ entry: Entry) {
     unlink(entry)
     decoded.removeValue(forKey: entry.key)
     decodedBytes -= entry.image.bytes
   }
+
   private func remember(_ img: MacLoadedImage, _ key: CacheKey) {
     if let old = decoded[key] { evict(old) }
     let bytes = img.bytes
@@ -228,7 +271,9 @@ final class MacImageLoader {
     append(entry)
     decodedBytes += bytes
   }
+
   private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
   private func diskFile(for url: URL) -> URL {
     var raw = url.absoluteString
     let digest = raw.withUTF8 { SHA256.hash(data: UnsafeRawBufferPointer($0)) }
@@ -239,15 +284,20 @@ final class MacImageLoader {
         (dst[i], dst[i + 1]) = (hex[Int(b >> 4)], hex[Int(b & 0xF)])
         i += 2
       }
-      (dst[64], dst[65], dst[66], dst[67], dst[68]) = (0x2E, 0x65, 0x78, 0x69, 0x63)
-      return 69
+      for byte in ".exic".utf8 {
+        dst[i] = byte
+        i += 1
+      }
+      return i
     }
     return cacheDir.appendingPathComponent(file)
   }
+
   private func trimDecoded(to cap: Int) {
     while decodedBytes > cap, let oldest { evict(oldest) }
     compactMacDict(&decoded, floor: 64)
   }
+
   func trimForIdle() {
     trimDecoded(to: min(decodedLimit, 4 << 20))
     compactMacDict(&flights, floor: 32)
@@ -364,6 +414,7 @@ final class MacImageLoader {
       if (try? FileManager.default.removeItem(at: u)) != nil { total = max(0, total - sz) }
     }
   }
+
   private func rewriteURL(_ url: URL) -> URL {
     guard !originOverride.isEmpty, let base = URL(string: originOverride),
       var next = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -371,6 +422,7 @@ final class MacImageLoader {
     (next.scheme, next.host, next.port) = (base.scheme, base.host, base.port)
     return next.url ?? url
   }
+
   static func decodeCGImage(_ source: CGImageSource?, pixels: CGSize, fit: UInt32) throws
     -> MacLoadedImage
   {
@@ -380,6 +432,7 @@ final class MacImageLoader {
       return MacLoadedImage(cgImage: cg, natural: natural)
     }
   }
+
   @discardableResult
   func loadRemote(
     _ rawURL: URL, pixels: CGSize, fit: UInt32,
@@ -448,6 +501,7 @@ final class MacImageLoader {
     }
     return ticket
   }
+
   private func decodeAndFinish(url: URL, flight: Flight, data: Data, fromDisk _: Bool) {
     flight.lock.withLock { flight.data = data }
     DispatchQueue.main.async { [weak self, weak flight] in
@@ -455,6 +509,7 @@ final class MacImageLoader {
       self.decodeNextWaiterGroup(url: url, flight: flight)
     }
   }
+
   // Recheck the live waiters after delivery. A callback can request
   // another size using the same bytes before it returns.
   private func decodeNextWaiterGroup(url: URL, flight: Flight) {
@@ -511,6 +566,7 @@ final class MacImageLoader {
       }
     }
   }
+
   func cancel(_ rawURL: URL, _ ticket: UUID) {
     let url = rewriteURL(rawURL)
     guard let flight = flights[url] else { return }
@@ -525,10 +581,13 @@ final class MacImageLoader {
       task?.cancel()
     }
   }
+
   private var assetWaiters: [CacheKey: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
   private lazy var appFiles = ImagePixels.AppFiles(
     home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory()))
+
   var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
+
   func loadBundledAsset(
     _ relPath: String, pixels: CGSize, fit: UInt32 = 0,
     done: @escaping (Result<MacLoadedImage, Error>) -> Void
@@ -577,7 +636,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var interest: (URL, UUID)?
   private struct RasterTarget: Equatable { let pixels: CGSize, fit: UInt32 }
   private var rasterTarget: RasterTarget?
-  private var displayScale: CGFloat = 1, requestedPointSize: CGFloat = 0, layerScale: CGFloat = 1
+  private var displayScale: CGFloat = 1, requestedPointSize: CGFloat = 0
+  private var layerScale: CGFloat = 1
   private var layerGravity: CALayerContentsGravity = .resize
   private var loadingRaster = false, needsMeasurement = false
   private var source = "", axLabel = ""
@@ -623,6 +683,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     loadRaster()
   }
   deinit { if let (url, ticket) = interest { loader?.cancel(url, ticket) } }
+  // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   private func remountEdges() {
     imageLayer.removeFromSuperlayer()
@@ -637,12 +698,15 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let clips = ((fit == 3 || fit == 4) && backdrop == nil) || layer.cornerRadius > 0
     if layer.masksToBounds != clips { layer.masksToBounds = clips }
   }
+
   private var onNatural: ((CGSize?) -> Void)?
+
   private static let noLayerActions: [String: CAAction] = [
     "position": NSNull(), "bounds": NSNull(), "contents": NSNull(), "contentsGravity": NSNull(),
     "contentsScale": NSNull(),
   ]
   private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
   private static let darkSymbolInk = NSColor(srgbRed: 0.92, green: 0.93, blue: 0.96, alpha: 1)
   private static let lightSymbolInk = NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1)
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -654,12 +718,14 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     layer?.cornerCurve = .continuous
     layer?.addSublayer(imageLayer)
   }
+
   private func clearImage() {
     incarnation &+= 1
     if let (url, ticket) = interest { loader?.cancel(url, ticket) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
   }
+
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
     (imageEdges, nodeId) = (0, newId)
     // A finished bundled raster is immutable, unlike a file the app wrote. The new row still
@@ -684,6 +750,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if appearance != nil { appearance = nil }
     applyBoxChrome(nil, dark: false)
   }
+
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: NSColor?, drawing: NSAppearance? = nil,
     generation: UInt32 = 0, label: String, symbolPointSize: CGFloat? = nil,
@@ -732,6 +799,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         width: hintSize.width > 0 ? hintSize.width : bounds.width,
         height: hintSize.height > 0 ? hintSize.height : bounds.height))
   }
+
   private func sizeRaster(_ size: CGSize) {
     let pixels = CGSize(
       width: ceil(max(64, size.width > 0 ? size.width : 256) * displayScale),
@@ -741,6 +809,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     rasterTarget = target
     loadRaster()
   }
+
   private func loadRaster() {
     guard !loadingRaster, let target = rasterTarget, let loader else { return }
     if let currentImage {
@@ -777,12 +846,14 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       if currentImage == nil { onNatural?(nil) }
     }
   }
+
   private func updateDisplayScale() {
     guard let window, !source.isEmpty else { return }
     let scale = macRasterScale(self, window.backingScaleFactor)
     guard displayScale != scale else { return }
     (displayScale, needsLayout) = (scale, true)
   }
+
   private func renderSymbol(_ name: String, tint: NSColor?, hintSize: CGSize) {
     let pointSize = requestedPointSize
     let drawing = symbolAppearance ?? effectiveAppearance
@@ -812,6 +883,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       drawSymbol(name, next)
     }
   }
+
   private func drawSymbol(_ name: String, _ drawing: SymbolDrawing) {
     let symbolName = name.hasPrefix("sf/") ? String(name.dropFirst(3)) : name
     // Feeding the placed frame into AppKit's measurement can make the next frame grow.
@@ -842,6 +914,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       symbolDrawing = nil
     }
   }
+
   // The symbol bitmap already fills the layer. Fit the glyph inside it before
   // rasterizing, so a crop only allocates pixels for the visible box.
   private func symbolRect(_ natural: CGSize, in box: CGRect) -> CGRect {
@@ -858,6 +931,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let (w, h) = (natural.width * factor, natural.height * factor)
     return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
   }
+
   // AppKit can choose a single-resolution bitmap when drawing without a context.
   private func symbolBitmap(_ image: NSImage, size: CGSize, tint: NSColor?) -> CGImage? {
     guard let space = Self.srgbSpace else { return nil }
@@ -871,6 +945,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       }
     }
   }
+
   override func layout() {
     if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
     super.layout()
@@ -885,10 +960,12 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if rasterTarget != nil && bounds.width > 0 && bounds.height > 0 { sizeRaster(bounds.size) }
     applyImageLayer()
   }
+
   func applyBoxChrome(_ paint: ExactScenePaint?, dark: Bool) {
     applySurfacePaint(paint, dark: dark, curve: .circular)
     updateClip()
   }
+
   private func tintedRasterImage(_ cg: CGImage, tint: CGColor) -> CGImage {
     let (w, h) = (cg.width, cg.height)
     guard w > 0, h > 0, let cs = Self.srgbSpace, let ctx = macBitmapContext(w, h, 1, cs)
@@ -900,6 +977,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     ctx.fill(rect)
     return ctx.makeImage() ?? cg
   }
+
   // Core retires the size on a generation change. Keep valid pixels, but
   // wait for a successful drawing before reporting a replacement's size.
   private func displayImage(_ size: CGSize) {

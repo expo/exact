@@ -2,22 +2,27 @@ import AppKit
 import CoreText
 import Foundation
 
-/// Session-scoped custom bundled font registry (`LLP 1019`, `P12`) loading `Resources/font-stacks.json`.
+// Register bundled faces once and share only the immutable lookup tables (LLP 1019).
 final class MacCustomFontRegistry {
+  /// Immutable read-only bundle font map for stateless `ExactStyledMeasure` callbacks (`P12`).
   static let sharedReadOnly = MacCustomFontRegistry()
+
   struct FaceSpec {
     let postScriptName: CFString
     let weight, weightMax: Int
     let italic: Bool
   }
+
   private enum Member {
     case system(UInt32)
     case bundled([FaceSpec])
     case family(CFString)
     case postScript(CFString)
   }
+
   private static let weightStops: [CGFloat] = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
   private let stacks: [UInt32: [Member]]
+
   init() {
     var parsedFaces: [String: [FaceSpec]] = [:]
     var parsedStacks: [UInt32: [Member]] = [:]
@@ -61,6 +66,7 @@ final class MacCustomFontRegistry {
           let desc = CTFontDescriptorCreateWithAttributes(
             [kCTFontFamilyNameAttribute: name] as CFDictionary)
           let fam = CTFontCopyFamilyName(CTFontCreateWithFontDescriptor(desc, 12, nil))
+          // CoreText substitutes another font when a family or PostScript name is missing.
           let found: Member? =
             CFStringCompare(fam, name, .compareCaseInsensitive) == .compareEqualTo
             ? .family(name)
@@ -74,9 +80,7 @@ final class MacCustomFontRegistry {
     }
     self.stacks = parsedStacks
   }
-  private func faceScore(_ f: FaceSpec, w: Int, it: Bool) -> Int {
-    (f.italic == it ? 0 : 1000) + (w < f.weight ? f.weight - w : max(0, w - f.weightMax))
-  }
+
   private func resolveFamily(_ name: CFString, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32)
     -> CTFont
   {
@@ -91,12 +95,17 @@ final class MacCustomFontRegistry {
       [kCTFontFamilyNameAttribute: name, kCTFontTraitsAttribute: traits] as CFDictionary)
     return CTFontCreateWithFontDescriptor(desc, size, nil)
   }
+
   func resolve(
     _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32,
     system: (UInt32) -> CTFont
   ) -> CTFont? {
     guard let members = stacks[familyIndex], !members.isEmpty else { return nil }
     let (wantWeight, wantItalic) = (weight == 0 ? 400 : Int(weight), slant != 0)
+    func score(_ face: FaceSpec) -> Int {
+      let distance = max(0, face.weight - wantWeight, wantWeight - face.weightMax)
+      return (face.italic == wantItalic ? 0 : 1000) + distance
+    }
     var first: CTFont?
     var cascade: [CTFontDescriptor] = []
     for member in members {
@@ -104,11 +113,7 @@ final class MacCustomFontRegistry {
       switch member {
       case .system(let id): font = system(id)
       case .bundled(let faces):
-        var (best, bestScore) = (faces[0], faceScore(faces[0], w: wantWeight, it: wantItalic))
-        for i in 1..<faces.count {
-          let s = faceScore(faces[i], w: wantWeight, it: wantItalic)
-          if s < bestScore { (best, bestScore) = (faces[i], s) }
-        }
+        guard let best = faces.min(by: { score($0) < score($1) }) else { continue }
         font = CTFontCreateWithName(best.postScriptName, size, nil)
       case .family(let name): font = resolveFamily(name, size, weight, slant)
       case .postScript(let name):
@@ -130,6 +135,7 @@ final class MacCustomFontRegistry {
   }
 }
 
+// Direct measurements have no view. Only the window caches resolved AppKit fonts.
 private final class MacPresentedFonts {
   struct Key: Hashable {
     let family: UInt32
@@ -138,9 +144,11 @@ private final class MacPresentedFonts {
   }
   var faces: [Key: NSFont] = [:]
 }
+
 @MainActor func trimMacFontCaches(_ host: SessionView) {
   (host.fontRegistryStorage as? MacPresentedFonts)?.faces = [:]
 }
+
 func resolveMacCustomFont(
   _ host: SessionView?, _ family: UInt32, _ size: CGFloat, _ weight: UInt32,
   _ slant: UInt32, _ numeric: UInt32

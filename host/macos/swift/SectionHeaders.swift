@@ -45,7 +45,9 @@ struct MacHeaderFace: Equatable {
     mounted.removeAll(keepingCapacity: false)
   }
 
-  fileprivate func bind(_ list: SceneScrollView, _ host: SessionView, _ snapshot: Snapshot) {
+  fileprivate func bind(
+    _ list: SceneScrollView, _ host: SessionView, _ snapshot: Snapshot
+  ) {
     let (_, _, point, grid) = host.placement(list.nodeId, in: snapshot)
     let origin = point.y
     func edge(_ y: CGFloat) -> CGFloat { grid.snap(origin + y) - grid.snap(origin) }

@@ -8,11 +8,13 @@ private enum MacMaterial {
 // cacheDisplay. Bound just its decoration while copying the window.
 @MainActor struct MacMaterialCapture {
   private var changed: [NSView] = []
+
   mutating func prepare(_ view: NSView) {
     guard view is MacMaterialView, !view.clipsToBounds else { return }
     changed.append(view)
     view.clipsToBounds = true
   }
+
   func restore() {
     for view in changed { view.clipsToBounds = false }
   }
@@ -21,8 +23,12 @@ private enum MacMaterial {
 private final class MacMaterialView: NSView {
   var behindField = false
   fileprivate private(set) var effect: NSView?
-  private var tint: (UInt32, UInt32)?, accent = false, tintSynced = false
+  private var tint: (UInt32, UInt32)?
+  private var accent = false
+  private var tintSynced = false
+
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
   private func use<T: NSView>(_ type: T.Type, make: () -> T) -> T {
     if let current = effect as? T { return current }
     effect?.removeFromSuperview()
@@ -34,6 +40,7 @@ private final class MacMaterialView: NSView {
     effect = next
     return next
   }
+
   func configure(_ material: MacMaterial, row: ExactSceneMaterial, radius: CGFloat, active: Bool) {
     switch material {
     case .glass(let clear, let prominent):
@@ -61,6 +68,7 @@ private final class MacMaterialView: NSView {
       blur(style, radius)
     }
   }
+
   private func blur(_ style: NSVisualEffectView.Material, _ radius: CGFloat) {
     let blur = use(NSVisualEffectView.self) {
       let view = NSVisualEffectView(frame: bounds)
@@ -76,10 +84,12 @@ private final class MacMaterialView: NSView {
       layer.masksToBounds = radius > 0
     }
   }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     updateTint()
   }
+
   func updateTint() {
     if #available(macOS 26.0, *), let glass = effect as? NSGlassEffectView {
       tintSynced = true
@@ -122,6 +132,7 @@ struct MacGlassBackdrops {
   fileprivate var regular: MacMaterialView?
   fileprivate var clear: MacMaterialView?
   fileprivate weak var deferredDialog: SceneBoxView?
+
   fileprivate mutating func take(_ material: MacMaterial) -> MacMaterialView? {
     guard case .glass(let transparent, _) = material else { return nil }
     if transparent {

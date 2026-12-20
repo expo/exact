@@ -2,16 +2,19 @@ import AppKit
 
 class SessionViewBase: NSView {
   let geometryObservers = MacGeometryObservers()
+
   override func setFrameSize(_ newSize: NSSize) {
     let previous = bounds.size
     super.setFrameSize(newSize)
     viewportChanged(from: previous)
   }
+
   override func setBoundsSize(_ newSize: NSSize) {
     let previous = bounds.size
     super.setBoundsSize(newSize)
     viewportChanged(from: previous)
   }
+
   private func viewportChanged(from previous: NSSize) {
     if previous != bounds.size, let host = self as? SessionView {
       geometryObservers.moved(host, nil)
@@ -23,19 +26,26 @@ class SessionViewBase: NSView {
   static let batchLimit = 16
   static let backpressureDelay = 0.008
   private struct Root: Equatable { let node, generation: UInt32 }
+
   private struct Reading {
     let generation: UInt32
     var size: CGSize?
     var root: Root?
     var inside: Bool?
   }
-  private var session: UInt64 = 0, revision: UInt64 = 0, scheduleToken: UInt64 = 0,
-    generation: UInt32 = 0
-  private var readings = [UInt32: Reading](), order = [UInt32](), byRoot = [Int64: [UInt32]]()
-  private var dirty = Set<Int64>(), pending: ArraySlice<UInt32> = [], layout = false,
-    scheduledDelay: Double?
+
+  private var session: UInt64 = 0, revision: UInt64 = 0, scheduleToken: UInt64 = 0
+  private var generation: UInt32 = 0
+  private var readings = [UInt32: Reading]()
+  private var order = [UInt32]()
+  private var byRoot = [Int64: [UInt32]]()
+  private var dirty = Set<Int64>()
+  private var pending: ArraySlice<UInt32> = []
+  private var layout = false
+  private var scheduledDelay: Double?
   var hasListeners: Bool { !order.isEmpty }
   var scheduled: Bool { scheduledDelay != nil }
+
   func applied(_ host: SessionView, _ change: Revision, _ accepted: Bool) {
     guard accepted, let scene = host.snapshot else {
       revision = 0
@@ -85,11 +95,14 @@ class SessionViewBase: NSView {
     layout = !pending.isEmpty
     if layout { schedule(host, preempt: true) } else { cancelSchedule() }
   }
+
   private func rootKey(_ node: UInt32?) -> Int64 { node.map(Int64.init) ?? -1 }
+
   private func cancelSchedule() {
     scheduledDelay = nil
     scheduleToken &+= 1
   }
+
   func moved(_ host: SessionView, _ root: UInt32?) {
     guard !byRoot.isEmpty else { return }
     let key = rootKey(root)
@@ -97,6 +110,7 @@ class SessionViewBase: NSView {
     dirty.insert(key)
     schedule(host)
   }
+
   private func schedule(_ host: SessionView, after delay: Double = 0, preempt: Bool = false) {
     if let pending = scheduledDelay, !(preempt && pending > 0 && delay == 0) { return }
     scheduledDelay = delay
@@ -112,6 +126,7 @@ class SessionViewBase: NSView {
       DispatchQueue.main.async(execute: fire)
     }
   }
+
   private func drain(_ host: SessionView) {
     scheduledDelay = nil
     guard !host.retired, let handle = host.session, let scene = host.snapshot,
@@ -188,12 +203,14 @@ class SessionViewBase: NSView {
     }
     if finished > 0 { host.take() }
   }
+
   private func intersection(
     _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ site: ExactSceneSite
   ) -> (Root?, Bool, CGFloat) {
     let placement = host.placement(id, in: scene)
     let view = host.views[id]
     let source = view ?? placement.parent
+    // A layout-only leaf borrows its parent's coordinates but has its own display state.
     let hidden = source.isHiddenOrHasHiddenAncestor || (view == nil && scene.displayNone(id))
     let box = view?.bounds ?? placement.frame
     var visible = box
@@ -205,37 +222,29 @@ class SessionViewBase: NSView {
       guard let container = host.views[owner] else { continue }
       if let scroll = container as? NSScrollView {
         if !hidden { port = source.convert(scroll.contentView.bounds, from: scroll.contentView) }
-        root = Root(node: owner, generation: ancestor.generation)
-        break
-      }
-      let info: ExactSceneSite? = scene.row(owner, .site)
-      if info?.observer_root == 1 {
-        if !hidden {
-          let clip: ExactSceneClipRect? = scene.row(owner, .cliprect)
-          let rect =
-            clip.map {
-              CGRect(
-                x: Double($0.x), y: Double($0.y), width: Double($0.width), height: Double($0.height)
-              )
-            } ?? container.bounds
-          port = source.convert(rect, from: container)
+      } else {
+        let info: ExactSceneSite? = scene.row(owner, .site)
+        let clip: ExactSceneClipRect? = hidden ? nil : scene.row(owner, .cliprect)
+        let rect = clip.map {
+          CGRect(
+            x: Double($0.x), y: Double($0.y), width: Double($0.width), height: Double($0.height))
         }
-        root = Root(node: owner, generation: ancestor.generation)
-        break
+        if info?.observer_root == 1 {
+          if !hidden { port = source.convert(rect ?? container.bounds, from: container) }
+        } else {
+          if let rect { visible = visible.intersection(source.convert(rect, from: container)) }
+          continue
+        }
       }
-      if !hidden, let c: ExactSceneClipRect = scene.row(owner, .cliprect) {
-        visible = visible.intersection(
-          source.convert(
-            CGRect(
-              x: Double(c.x), y: Double(c.y), width: Double(c.width), height: Double(c.height)),
-            from: container))
-      }
+      root = Root(node: owner, generation: ancestor.generation)
+      break
     }
     if hidden { return (root, false, 0) }
     if root == nil {
       let viewport = source.window === host.window ? host : source.window?.contentView ?? host
       port = source.convert(viewport.bounds, from: viewport)
     }
+    // IntersectionObserver resolves all four percentage margins against the root width.
     func margin(_ value: Float, _ bit: UInt32) -> CGFloat {
       CGFloat(value) * (site.margin_percent & bit == 0 ? 1 : port.width / 100)
     }
