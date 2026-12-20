@@ -290,11 +290,23 @@ fn quit<W, B>(
     if !side.state.1 {
         side.close();
     }
+    let fix = "Close the window before quitting to wait for the save.";
+    last_note(last, wait, "the quit", fix)
+}
+
+/// Waits no longer than `wait` after `cause` for the world's last note: whether
+/// it wrote its store. A world that stopped has printed why.
+pub(crate) fn last_note(
+    last: &Receiver<bool>,
+    wait: Duration,
+    cause: &str,
+    fix: &str,
+) -> Result<(), String> {
     match last.recv_timeout(wait) {
         Ok(true) => Ok(()),
         Ok(false) => Err(String::new()),
         Err(RecvTimeoutError::Timeout) => Err(format!(
-            "the world did not close within {} s of the quit. The last save is unconfirmed. Close the window before quitting to wait for the save.",
+            "the world did not close within {} s of {cause}. The last save is unconfirmed. {fix}",
             wait.as_secs_f64()
         )),
         Err(RecvTimeoutError::Disconnected) => Err(
@@ -326,7 +338,7 @@ fn before_cleanup(stop: &Arc<Stop>) -> impl FnOnce() + Send + 'static {
 /// note. Send the outcome directly to the quit handler as well.
 fn telling(
     stop: Arc<Stop>,
-    end: Option<Sender<bool>>,
+    ends: Vec<Sender<bool>>,
     send: impl Fn(Note) + Send + 'static,
 ) -> impl Fn(crate::Told) + Send + 'static {
     move |told| {
@@ -337,8 +349,10 @@ fn telling(
         if cfg!(any(target_os = "macos", test)) && matches!(note, Note::Stopped(_)) {
             stop.failed.store(true, Ordering::SeqCst);
         }
-        if let (Some(end), Note::Closed(_) | Note::Stopped(_)) = (&end, &note) {
-            let _ = end.send(matches!(note, Note::Closed(_)));
+        if let Note::Closed(_) | Note::Stopped(_) = note {
+            for end in &ends {
+                let _ = end.send(matches!(note, Note::Closed(_)));
+            }
         }
         send(note)
     }
@@ -578,7 +592,7 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         };
         let (end, last) = quit_channel(&options.start).unzip();
         let send = move |note| drop(tell.send_event(note));
-        let tell = telling(self.stop.clone(), end, send);
+        let tell = telling(self.stop.clone(), end.into_iter().collect(), send);
         let wake = Some(Wake::new(&events));
         let surface_wake = self.overlay.is_some().then(|| {
             let proxy = self.proxy.clone();
