@@ -25,7 +25,7 @@ pub(super) struct Observations {
     pub(super) queries: BTreeMap<SlotId, PaneQuery>,
     pub(super) owners: BTreeMap<SlotId, OwnerBlock>,
     pub(super) readers: BTreeMap<SlotId, Depths>,
-    pub(super) views: BTreeMap<SlotId, exact_core::layout_seam::driver::ViewRegions>,
+    pub(super) views: BTreeMap<SlotId, ViewRegions>,
 }
 
 // An ancestor scroll port stops the walk. A path to the document keeps
@@ -255,18 +255,14 @@ impl CoreLayoutDriver {
         Ok(result)
     }
 
-    pub(super) fn record_view_regions(
-        &mut self,
-        id: SlotId,
-        generation: u32,
-        bands: Option<[[i32; 4]; 4]>,
-    ) {
+    pub(super) fn record_view_regions(&mut self, id: SlotId, report: ViewReport) {
         let Some(state) = self.observations.as_mut() else {
             return;
         };
         if let Some(reader) = Rc::make_mut(state).views.get_mut(&id) {
-            reader.generation = generation;
-            reader.measured_edges = if bands.is_some() { reader.edges } else { 0 };
+            reader.generation = report.generation;
+            reader.measured_edges = reader.edges & report.edges;
+            let bands = report.bands.filter(|_| reader.measured_edges != 0);
             if reader.measured.as_deref() != bands.as_ref() {
                 reader.measured = bands.map(Rc::new);
             }

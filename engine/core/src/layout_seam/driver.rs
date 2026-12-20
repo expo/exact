@@ -16,6 +16,14 @@ pub struct ViewRegions {
     pub measured: Option<alloc::rc::Rc<[[i32; 4]; 4]>>,
 }
 
+/// A mounted measurement can wait for publication while the style changes.
+#[derive(Default)]
+pub struct ViewReport {
+    pub generation: u32,
+    pub edges: u16,
+    pub bands: Option<[[i32; 4]; 4]>,
+}
+
 impl ViewRegions {
     pub fn changed(&self, old: Option<&[[i32; 4]; 4]>, next: Option<&[[i32; 4]; 4]>) -> bool {
         match (old, next) {
@@ -419,7 +427,7 @@ pub trait LayoutDriver: core::any::Any {
     fn view_regions(&self) -> Option<&alloc::collections::BTreeMap<SlotId, ViewRegions>> {
         None
     }
-    fn set_view_regions(&mut self, _id: SlotId, _generation: u32, _bands: Option<[[i32; 4]; 4]>) {}
+    fn set_view_regions(&mut self, _id: SlotId, _report: ViewReport) {}
     /// Settled padding and matching math inset limits, in 1/64 px.
     /// A matching source remains present while its inset is zero.
     fn scroll_padding(&self, _id: SlotId) -> ([i32; 4], [Option<i32>; 4]) {
