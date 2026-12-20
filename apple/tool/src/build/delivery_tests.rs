@@ -292,7 +292,7 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     };
     let path = dir.path().join(EXPRESSION_RECORD);
     fs::hard_link(&product.executable, &path).unwrap();
-    record_expressions(&product, Some(b"bootstrap"), linked.bodies).unwrap();
+    record_expressions(&product, Some(b"bootstrap"), linked.bodies.as_deref()).unwrap();
     let record: LinkedExpressions = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(!record.bodies.is_empty());
     assert_eq!(
@@ -307,4 +307,45 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
     record_expressions(&product, None, None).unwrap();
     assert!(!path.exists());
+}
+
+#[test]
+fn archive_forces_its_own_evaluator_even_with_inherited_core_links() {
+    let plan = CoreArchivePlan {
+        catalogue: "rust".into(),
+        piece: "session".into(),
+        target: "aarch64-apple-ios".into(),
+        ..Default::default()
+    };
+    let args = core_archive_recipe("out", &plan, Some("Single.rs")).unwrap();
+    for setting in [
+        r#"env.EXACT_CORE_LINKS.value="Single.rs""#,
+        "env.EXACT_CORE_LINKS.force=true",
+    ] {
+        assert!(
+            args.windows(2).any(|pair| pair == ["--config", setting]),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn world_archive_does_not_claim_the_generated_body_table() {
+    use core_product::{Own, Selected};
+    let plan = contract::compile("component App:\n  state n = 1\n  view:\n    text n\n").unwrap();
+    let mut world = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    world.set_worlds(true);
+    world
+        .register(
+            &plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+    assert!(world.bodies.is_none());
 }

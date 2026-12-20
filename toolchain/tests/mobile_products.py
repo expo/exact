@@ -519,11 +519,17 @@ class Products(unittest.TestCase):
         (app / "Info.plist").write_bytes(plistlib.dumps({}))
         record = app.with_name("linked-expressions.json")
         record.write_bytes(b"linked bodies")
-        result = SimpleNamespace(returncode=0, stdout=json.dumps({"result": {"bundle": str(app)}}))
+        artifact = {"path": str(record), "revision": "sha256:" + release.sha(record)}
+        receipt = {"result": {"bundle": str(app)}, "artifacts": [artifact]}
+        result = SimpleNamespace(returncode=0, stdout=json.dumps(receipt))
         meta = dict(product="ios", name="Shop", id="dev.exact.shop", version="1", build="2")
         with patch("mobile_worker.subprocess.run", return_value=result), \
              patch.object(release, "apple_product", return_value=("uuid", "plan")), \
              patch.object(release, "uuid", return_value="uuid"):
+            record.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "expression record"):
+                worker.device_product(self.app, self.root, self.root, meta)
+            record.write_bytes(b"linked bodies")
             copied, _ = worker.device_product(self.app, self.root, self.root, meta)
         self.assertEqual((self.root / record.name).read_bytes(), record.read_bytes())
         self.assertFalse((copied / record.name).exists())

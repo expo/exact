@@ -107,11 +107,16 @@ def device_product(app, work, dest, meta):
     if result.returncode:
         sys.stderr.buffer.write(result.stdout)
         raise ValueError("the device host did not produce a payload")
-    product = Path(json.loads(result.stdout)["result"]["bundle"])
+    receipt = json.loads(result.stdout)
+    product = Path(receipt["result"]["bundle"])
     release.inventory(product)
     record = product.with_name("linked-expressions.json")
-    if record.is_file():
-        shutil.copyfile(record, dest / record.name)
+    for artifact in receipt["artifacts"]:
+        if ROOT / artifact["path"] == record:
+            archived = dest / record.name
+            shutil.copyfile(record, archived)
+            check(artifact["revision"] == "sha256:" + release.sha(archived),
+                  "expression record differs from the build receipt")
     copied = work / "Payload" / product.name
     shutil.copytree(product, copied)
     info = copied / "Info.plist"

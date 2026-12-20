@@ -152,33 +152,41 @@ runs the named predecessor or tests recovery on hardware.
 
 ### Check expressions for an iOS build
 
-Archive the linked `.app` and the `linked-expressions.json` beside it from
-the same release build. The Mac worker keeps the record at the top of its
-output directory. For a worker build, copy the unsigned app from the archive
-or unpack it from the unsigned IPA into a separate directory and put the
-record next to the app. Keep the original executable. Signing changes its
-digest. Verify the provenance of both artifacts independently.
+Keep the unsigned `.app`, its sibling `linked-expressions.json` and a
+trusted copy of the release build receipt. Signing changes the executable
+digest. For a Mac worker build, extract the unsigned app from its archive
+or IPA and put the worker's top-level record beside the app.
 
-Pass the path to the executable inside the app to require the check.
-Use the app's bundled `delivery.json`, which can differ from the source file.
+Set `record_sha256` to the 64 hex digits in the build receipt's artifact
+revision for `linked-expressions.json` (omit the `sha256:` prefix). For
+a worker build, use `files["linked-expressions.json"].sha256` from the
+verified `input.json`. Calculating the digest from the record you are
+checking would let edits to the body list pass undetected.
+
+Use the bundled bootstrap, which can differ from the source file.
 
 ```sh
-exact push --check --ios-build App.app/App --bootstrap App.app/delivery.json \
-  --recovery prior/update.json --candidate next/manifest.json --json
+exact push --check --ios-build "$record_sha256:App.app/App" \
+  --bootstrap App.app/delivery.json --recovery prior/update.json \
+  --candidate next/manifest.json --json
 ```
 
-Check `result.ios_expressions` before signing. Pass the same `--ios-build`
-and bootstrap to `--stage`. For a local release set, pass the same
-`--ios-build` to both `--check` and `--publish`. The changed iOS route must
-use that build's bootstrap. Changing or dropping the record invalidates the
-comparison. A missing or mismatched record stops the command. Omitting
-`--ios-build` from the workflow reports `not checked`.
+Require `result.ios_expressions.status` to be `checked` for each compatible
+installed build before signing. Each invocation checks one build. The signer
+runs independently. Pass the same option and bootstrap to `--stage`. For
+a local set, supply the option to both `--check` and `--publish`. Coverage
+must pass before any route stages. Changing or dropping the record invalidates
+approval. An unchanged publication retry acknowledges the earlier check.
 
-The check counts every use of an expression body the executable lacks.
-If it reports `evaluator.body-unlinked`, ship a new binary or revert the
-edit. One check covers one build. Check each compatible installed build
-before signing. Styles, native providers, bytecode execution and Android
-remain outside this check. Full `plan_decoding` stays `pending`.
+A missing or mismatched record stops the command with `not checked`.
+Dynamic world products and separate Canvas archives have no fixed record.
+Omitting the option skips the check and leaves the receipt unchanged.
+
+The check counts missing expression uses in `hello.plan`. If it reports
+`evaluator.body-unlinked`, ship a new binary or revert the edit. Coverage
+cannot establish update safety. It excludes styles and CSS keyframes,
+native providers, imported modules, `app.ibc` execution, origin collection
+writes, other builds and Android. Full `plan_decoding` stays `pending`.
 
 ## Show the release in the app
 

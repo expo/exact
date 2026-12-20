@@ -39,39 +39,22 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::Io(io::Error::new(io::ErrorKind::InvalidData, message.into()))
 }
 
-fn check_plan(
-    build: &dyn PlanCheck,
-    boot: &str,
-    dir: &Directory,
-    manifest: &BundleManifest,
-) -> Result<()> {
-    let plan = asset(dir, manifest, "hello.plan", BUNDLE_JSON_LIMIT)?;
-    build.verify(boot, &plan).map_err(invalid)
-}
-
 pub fn open_input(path: &Path) -> Result<File> {
     record::open(path)?.ok_or_else(|| Error::MissingAsset(path.display().to_string()))
 }
 
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let file = open_input(path)?;
+fn bounded(file: File, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        return Err(Error::OversizedMetadata {
-            bytes: bytes.len(),
-            limit,
-        });
+    match bytes.len() {
+        n if n <= limit => Ok(bytes),
+        _ if limit == BUNDLE_JSON_LIMIT => Err(invalid("release document exceeds 64 MiB")),
+        bytes => Err(Error::OversizedMetadata { bytes, limit }),
     }
-    Ok(bytes)
-}
-
-pub fn document(path: &Path) -> Result<Vec<u8>> {
-    read(path, BUNDLE_JSON_LIMIT)
 }
 
 fn input(path: &Path) -> Result<Vec<u8>> {
-    read(path, METADATA_JSON_LIMIT)
+    bounded(open_input(path)?, METADATA_JSON_LIMIT)
 }
 
 fn blobs(path: &Path) -> Result<Directory> {
@@ -86,8 +69,7 @@ fn open(dir: &Directory, name: &str) -> Result<File> {
 }
 
 fn evolution(dir: &Directory, m: &BundleManifest) -> Result<EvolutionManifest> {
-    let bytes = asset(dir, m, "evolution.json", METADATA_JSON_LIMIT)?;
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(serde_json::from_slice(&asset(dir, m, "evolution.json")?)?)
 }
 
 fn configuration(app: &DeliveryBootstrap) -> crate::host::HostConfig {
@@ -209,20 +191,23 @@ fn clock() -> Result<u64> {
         .map_err(|_| Error::Trust(TrustError::ClockUnavailable))
 }
 
-fn asset(dir: &Directory, m: &BundleManifest, name: &str, limit: usize) -> Result<Vec<u8>> {
-    let blob = m
+fn asset(dir: &Directory, m: &BundleManifest, name: &str) -> Result<Vec<u8>> {
+    let blob = *m
         .assets
         .get(name)
         .ok_or_else(|| Error::MissingAsset(name.into()))?;
-    if blob.bytes > limit as u64 {
-        return Err(Error::Envelope(format!("oversized {name}")));
+    if name == "app.exact" && blob.bytes > BUNDLE_JSON_LIMIT as u64 {
+        return Err(Error::Envelope("oversized Linux package".into()));
     }
+    let file = open(dir, &encode_hex(blob.sha256))?;
+    if name == "evolution.json" {
+        let bytes = bounded(file, METADATA_JSON_LIMIT)?;
+        verify_blob(&bytes[..], blob)?;
+        return Ok(bytes);
+    }
+    // Binary assets stream to the manifest length. Do not reserve an unverified size.
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(blob.bytes as usize)
-        .map_err(io::Error::other)?;
-    let file = crate::digest_hex::with_hex(blob.sha256, |n| open(dir, n))?;
-    transfer_blob(file, *blob, &mut bytes)?;
+    transfer_blob(file, blob, &mut bytes)?;
     Ok(bytes)
 }
 
@@ -298,11 +283,10 @@ pub fn compare_with(
                 "Linux sequences must be positive and below 2^53",
             ));
         }
-        let package = |d, m| asset(d, m, "app.exact", BUNDLE_JSON_LIMIT);
         validate(
             &app,
-            (&old, &package(&source, &old)?),
-            (&new, &package(&src, &new)?),
+            (&old, &asset(&source, &old, "app.exact")?),
+            (&new, &asset(&src, &new, "app.exact")?),
         )
         .map_err(Error::Envelope)?;
     } else {
@@ -325,7 +309,9 @@ pub fn compare_with(
         if app.target != "ios-arm64" {
             return Err(invalid("select an iOS bootstrap for --ios-build"));
         }
-        check_plan(build, &encode_hex(base), &src, &new)?;
+        build
+            .verify(&encode_hex(base), &asset(&src, &new, "hello.plan")?)
+            .map_err(invalid)?;
         comp.extend(build.record_sha256());
     }
     let comparison = encode_hex(sha256_bytes(&comp));

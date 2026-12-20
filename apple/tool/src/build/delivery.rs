@@ -7,16 +7,16 @@ pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 /// bootstrap can serve as delivery evidence.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct LinkedExpressions {
+pub struct LinkedExpressions<B = Vec<Vec<u8>>> {
     pub version: u32,
     pub target: String,
     pub executable_sha256: String,
     pub bootstrap_sha256: Option<String>,
-    pub bodies: Vec<Vec<u8>>,
+    pub bodies: B,
 }
 
-impl LinkedExpressions {
-    pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, bodies: Vec<Vec<u8>>) -> Self {
+impl<B> LinkedExpressions<B> {
+    pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, bodies: B) -> Self {
         let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         Self {
             version: 1,
@@ -31,7 +31,7 @@ impl LinkedExpressions {
 pub(super) fn record_expressions(
     product: &Product,
     bootstrap: Option<&[u8]>,
-    bodies: Option<Vec<Vec<u8>>>,
+    bodies: Option<&[Vec<u8>]>,
 ) -> Result<()> {
     let path = product.bundle.with_file_name(EXPRESSION_RECORD);
     let Some(bodies) = bodies else {
@@ -42,7 +42,7 @@ pub(super) fn record_expressions(
     };
     let executable = fs::read(&product.executable).map_err(|e| e.to_string())?;
     let record = LinkedExpressions::new(&executable, bootstrap, bodies);
-    let dir = product.bundle.parent().ok_or("missing build directory")?;
+    let dir = path.parent().unwrap();
     let temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     let mut writer = std::io::BufWriter::new(temp);
     serde_json::to_writer(&mut writer, &record).map_err(|e| e.to_string())?;
@@ -85,18 +85,11 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = fs::read(&path).map_err(|e| {
-        format!(
-            "read {}: {e}; supply a readable delivery.json",
-            path.display()
-        )
-    })?;
-    let (cfg, _) = exact_delivery::DeliveryBootstrap::parse_and_validate(&raw).map_err(|e| {
-        format!(
-            "invalid {}: {e}; fix the signed root or delivery.json fields",
-            path.display()
-        )
-    })?;
+    let file = path.display();
+    let raw = fs::read(&path)
+        .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
+    let (cfg, _) = exact_delivery::DeliveryBootstrap::parse_and_validate(&raw)
+        .map_err(|e| format!("invalid {file}: {e}; fix the signed root or delivery.json fields"))?;
     use exact_module_schema::local::Release;
     if cfg
         .linked_capabilities

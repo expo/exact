@@ -1,6 +1,32 @@
 use super::*;
 use serde_json::json;
 
+pub(super) fn plist(identifier: &str, images: bool) -> String {
+    plist_for_world(identifier, images, false)
+}
+fn plist_for_world(identifier: &str, images: bool, high_refresh: bool) -> String {
+    plist_with_network(identifier, "Hello", images, high_refresh, false)
+}
+fn plist_with_network(
+    identifier: &str,
+    name: &str,
+    images: bool,
+    high_refresh: bool,
+    multiple_scenes: bool,
+) -> String {
+    let opts = publication::plist_options(
+        identifier,
+        name,
+        images,
+        high_refresh,
+        multiple_scenes,
+        Vec::new(),
+        &contract::Manifest::default(),
+    )
+    .unwrap();
+    exact_apple_stamp::plist::render_info_plist(&opts)
+}
+
 #[test]
 fn manifest_launch_link_defaults_and_refuses_wrong_values() {
     for (manifest, expected) in [
@@ -276,8 +302,7 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));
-    let multi_plist =
-        publication::plist_with_network("org.exact.notes", "Hello", false, false, true);
+    let multi_plist = plist_with_network("org.exact.notes", "Hello", false, false, true);
     assert!(multi_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><true/>"));
 
     let hello_plan = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();

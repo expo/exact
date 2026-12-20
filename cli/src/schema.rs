@@ -61,7 +61,12 @@ pub fn input(op: &OpSpec) -> Value {
         }
         args.insert(a.name.into(), arg);
     }
-    let arg_names: Vec<&str> = op.args.iter().map(|a| a.name).collect();
+    let arg_names: Vec<&str> = op
+        .args
+        .iter()
+        .filter(|a| !a.omit_if_absent)
+        .map(|a| a.name)
+        .collect();
     json!({
         "$schema": DRAFT,
         "title": format!("exact {}: input", op.verb),

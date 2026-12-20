@@ -486,7 +486,7 @@ fn emit_for_with_sites(
     literal_colours: bool,
     module_development: bool,
     paint_gaps: &mut Vec<exact_plan::BindingsId>,
-    linked: impl FnOnce(&BTreeSet<exact_plan::CodeSlice<'_>>),
+    linked: impl FnOnce(&native::Bodies<'_>),
 ) -> Result<(String, bool), String> {
     let target = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
     let host = target.presenter();

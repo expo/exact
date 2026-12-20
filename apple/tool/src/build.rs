@@ -133,11 +133,11 @@ use session_archive::SessionArchive;
 pub(crate) mod sharing;
 mod swift_hooks;
 mod swift_link;
+#[cfg(test)]
+use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
 pub use publication::{build_app_with_launch_audit, outcome};
 use publication::{launch_link, worlds};
-#[cfg(test)]
-use publication::{plist, plist_for_world};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_hooks::is_gesture_commit;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
@@ -232,6 +232,11 @@ impl SwiftFiles for Vec<PathBuf> {
     }
 }
 
+fn build_fix(platform: &str) -> [&str; 7] {
+    let tool = "exact-apple-tool";
+    ["cargo", "run", "-p", tool, "--", "build", platform]
+}
+
 fn build_at(
     options: Options,
     (app, source): (&str, &Path),
@@ -286,8 +291,7 @@ fn build_at(
     let compiled = if reference {
         None
     } else {
-        let tool = "exact-apple-tool";
-        let fix = ["cargo", "run", "-p", tool, "--", "build", platform];
+        let fix = build_fix(platform);
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(_)
@@ -449,6 +453,12 @@ fn build_at(
         BuildAction::OriginLinkSeed { out, .. } => out.to_path_buf(),
         _ => out,
     };
+    // A resident already owns its directory. Standalone builds share the
+    // generated include, archive and bundle until the record is published.
+    let _output = resident
+        .is_none()
+        .then(|| publication::Output::claim(&out))
+        .transpose()?;
     let swift_cache_root = matrix.as_deref().unwrap_or(&out);
     let shared_host = resident.is_some() || reference || own.is_shared_host();
     let (names, bundle, executable) =
@@ -1394,7 +1404,7 @@ fn build_at(
         }
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let product = swift_link::compile_and_link(
+    swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
             flags,
             shared_host,
@@ -1440,14 +1450,7 @@ fn build_at(
         },
         sources,
         action,
-    )?;
-    if let Some(product) = &product {
-        let bodies = own
-            .bodies
-            .filter(|_| origin.is_none() && session_archive.is_none());
-        delivery::record_expressions(product, delivery_json.as_deref(), bodies)?;
-    }
-    Ok(product)
+    )
 }
 
 #[path = "../../transport/build.rs"]

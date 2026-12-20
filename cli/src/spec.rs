@@ -22,6 +22,7 @@ pub struct ArgSpec {
     pub name: &'static str,
     pub kind: ArgKind,
     pub positional: bool,
+    pub omit_if_absent: bool,
     pub required: bool,
     pub help: &'static str,
     /// An integer's inclusive bounds.
@@ -136,6 +137,16 @@ pub struct OpSpec {
 }
 
 impl OpSpec {
+    pub fn receipt_input(&self, request: &exact_op::Request) -> serde_json::Value {
+        let mut input = request.input();
+        for arg in self.args {
+            if arg.omit_if_absent && request.arg(arg.name).is_none() {
+                input["args"].as_object_mut().unwrap().remove(arg.name);
+            }
+        }
+        input
+    }
+
     pub fn writes(&self) -> bool {
         !self.side_effects.is_empty()
     }

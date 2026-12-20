@@ -25,6 +25,7 @@
 #                 prints it ("builds for the web")
 #   target        optional: name, required, help
 #   flags         its own flags (each a boolean switch): name, help
+#   omit_if_absent on an argument preserves earlier receipts when omitted.
 #   args          its named arguments, each taking a value as `--name <value>`
 #                 or `--name=<value>`: name, type (string | path, a file that
 #                 exists | integer), required, help; refused by id when
@@ -2478,7 +2479,7 @@ flags = [
 ]
 args = [
   { name = "set", type = "path", required = false, help = "Release set JSON." },
-  { name = "ios-build", type = "path", required = false, help = "Require expression coverage for this executable." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions for RECORD_SHA256:EXECUTABLE." },
   { name = "fleet-sha256", type = "string", required = false, help = "Pin this digest and require all routes." },
   { name = "profile", type = "string", required = false, help = "Policy check only." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
@@ -2491,14 +2492,15 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
+refused = '{ "type":"object","required":["ios_expressions"],"properties":{"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","refused"]}}}} }'
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
   "anyOf": [
-    {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","ios_expressions","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
+    {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
-    {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding","ios_expressions"]}
+    {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding"]}
   ],
   "properties": {
     "profile": {"type":"string"}, "admitted": {"type":"boolean"}, "published": {"enum":[false]}, "verdict": {"type":"string"},

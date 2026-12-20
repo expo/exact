@@ -1219,32 +1219,33 @@ fn policy(request: &Request) -> Outcome {
 
 /// Compare before signing or stage the signed pair locally (LLP 1209.002.000 D3).
 pub fn push(request: &Request) -> Outcome {
-    let refuse = |message: String| {
-        Outcome::refused(vec![Diagnostic::new(ids::PUSH_UPDATE_REFUSED, message)
-            .lost("No update was staged or published.")
-            .fix(Fix::command(
-                "Inspect the check and stage inputs",
-                Applicability::None,
-                ["exact", "help", "push"],
-            ))])
+    let Some(selected) = request.string("ios-build") else {
+        return compare(request, None);
     };
-    let build = match request
-        .path("ios-build")
-        .as_deref()
-        .map(expressions::Build::load)
-        .transpose()
-    {
-        Ok(build) => build,
-        Err(error) => return refuse(format!("iOS expressions not checked. {error}")),
-    };
-    let ios = build
-        .as_ref()
-        .map(|b| b as &dyn exact_delivery::prepare::PlanCheck);
+    match expressions::Build::load(&request.cwd, selected) {
+        Ok(build) => build.receipt(compare(request, Some(&build))),
+        Err(error) => {
+            expressions::unchecked(refuse(format!("iOS expressions not checked. {error}")))
+        }
+    }
+}
+
+fn refuse(message: String) -> Outcome {
+    Outcome::refused(vec![Diagnostic::new(ids::PUSH_UPDATE_REFUSED, message)
+        .lost("No update was staged or published.")
+        .fix(Fix::command(
+            "Inspect the check and stage inputs",
+            Applicability::None,
+            ["exact", "help", "push"],
+        ))])
+}
+
+fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanCheck>) -> Outcome {
     if request.path("set").is_some()
         || request.flag("publish")
         || request.string("fleet-sha256").is_some()
     {
-        return expressions::receipt(sets::run(request, ios), build.as_ref());
+        return sets::run(request, ios);
     }
     if request.path("bootstrap").is_none()
         && ios.is_none()
@@ -1279,7 +1280,7 @@ pub fn push(request: &Request) -> Outcome {
         _ => return refuse("Use --check alone, or --stage with --expect and --out.".into()),
     };
     let mut plan_decoding = "pending";
-    let comparison = exact_delivery::prepare::compare_with(
+    match exact_delivery::prepare::compare_with(
         &bootstrap,
         &recovery,
         &candidate,
@@ -1290,8 +1291,7 @@ pub fn push(request: &Request) -> Outcome {
             plan_decoding = "passed";
             Ok(())
         },
-    );
-    let outcome = match comparison {
+    ) {
         Ok(receipt) => {
             let text = format!(
                 "{state} {} against recovery {} with supplied bootstrap {} (provenance unverified). \
@@ -1318,9 +1318,8 @@ pub fn push(request: &Request) -> Outcome {
                 ..Outcome::default()
             }
         }
-        Err(e) => return refuse(format!("Update comparison refused: {e}")),
-    };
-    expressions::receipt(outcome, build.as_ref())
+        Err(e) => refuse(format!("Update comparison refused: {e}")),
+    }
 }
 
 /// `exact symbolicate <fault-json> --symbols <archive-json>`: resolves release fault envelopes

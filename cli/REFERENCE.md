@@ -5247,7 +5247,7 @@ Its result, when it passes:
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [--set <path>] [--ios-build <path>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
 Check before signing. Mobile decoding stays pending.
 
@@ -5255,7 +5255,7 @@ Hosts: none; it takes no host.
 Target: none.
 Arguments:
   --set <path>  optional. Release set JSON.
-  --ios-build <path>  optional. Require expression coverage for this executable.
+  --ios-build <string>  optional. Check expressions for RECORD_SHA256:EXECUTABLE.
   --fleet-sha256 <string>  optional. Pin this digest and require all routes.
   --profile <string>  optional. Policy check only.
   --bootstrap <path>  optional. Binary delivery.json.
@@ -5287,7 +5287,6 @@ Its result, when it passes:
         "bootstrap_sha256",
         "bootstrap_provenance",
         "plan_decoding",
-        "ios_expressions",
         "recovery",
         "release",
         "manifest_sha256",
@@ -5311,8 +5310,7 @@ Its result, when it passes:
         "fleet_sha256",
         "comparison",
         "bootstrap_provenance",
-        "plan_decoding",
-        "ios_expressions"
+        "plan_decoding"
       ]
     }
   ],
