@@ -1038,6 +1038,11 @@ pub(crate) fn collect(
             add(result, name, false)
         })?;
     }
+    for row in &plan.icons {
+        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
+            add(&mut result, &file, false)?;
+        }
+    }
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name, false)?;
     }
@@ -1047,6 +1052,10 @@ pub(crate) fn collect(
         }
     }
     Ok(result)
+}
+
+pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {
+    (icon.path.is_empty() && !icon.svg.is_empty()).then(|| format!("assets/{}", icon.svg))
 }
 
 pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap<String, Vec<u8>>) {
