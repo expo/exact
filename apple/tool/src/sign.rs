@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub(crate) const SIGNER_VARIABLE: &str = "EXACT_IOS_SIGNER";
 
@@ -60,23 +60,20 @@ impl Signer {
 }
 
 pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
-    let identity = request.string("sign-identity");
-    let profile = request.string("provisioning-profile");
-    if profile.is_none()
-        && request.string("device").is_none()
-        && (identity.is_none() || request.host == Some("macos"))
-    {
+    let arg = |key| request.string(key);
+    let identity = arg("sign-identity");
+    let profile = arg("provisioning-profile");
+    let ios_only = profile.is_some() || arg("device").is_some();
+    if !ios_only && (identity.is_none() || request.host == Some("macos")) {
         return Ok(());
     }
+    let incompatible = ["release", "plan", "unsigned", "allow-unpinned-host-pack"];
     if request.host != Some("ios")
-        || SdkTarget::parse(request.string("sdk").unwrap_or("device")) != Ok(SdkTarget::Device)
-        || request.string("profile").unwrap_or("direct") != "direct"
-        || ["release", "plan", "unsigned", "allow-unpinned-host-pack"]
-            .iter()
-            .any(|k| request.flag(k))
-        || ["store-input", "expect"]
-            .iter()
-            .any(|k| request.string(k).is_some())
+        || SdkTarget::parse(arg("sdk").unwrap_or("device")) != Ok(SdkTarget::Device)
+        || arg("profile").unwrap_or("direct") != "direct"
+        || incompatible.iter().any(|key| request.flag(key))
+        || arg("store-input").is_some()
+        || arg("expect").is_some()
     {
         return Err("Use development signing only with exact build ios --sdk device --profile direct. Omit --unsigned, --release, --plan, unpinned hosts and store inputs.");
     }
@@ -106,11 +103,8 @@ pub fn prepare(
         let signer = if cfg!(target_os = "macos") {
             Signer::codesign()
         } else {
-            resolve(
-                std::env::var_os(SIGNER_VARIABLE),
-                std::env::var_os("PATH").as_deref(),
-            )
-            .map_err(refused)?
+            let configured = std::env::var_os(SIGNER_VARIABLE);
+            resolve(configured, std::env::var_os("PATH").as_deref()).map_err(refused)?
         };
         return Ok(Box::new(move |bundle, _| {
             if module_link {
@@ -154,7 +148,6 @@ pub fn development_driver() -> Command {
 // Keep the validated bytes in memory across linking. The child never receives
 // signing inputs on its command line or inherits the CLI's output streams.
 fn run_driver(mut command: Command, input: Value) -> Result<Value, StampError> {
-    use std::process::Stdio;
     let failure = || refused("signer: check the Xcode command line tools");
     let mut child = command
         .stdin(Stdio::piped())
@@ -222,38 +215,30 @@ fn unsigned_bundle(
     frameworks: &[PathBuf],
     verify: fn(&Path, bool) -> bool,
 ) -> std::io::Result<bool> {
-    use std::fs;
+    let nested = [".app", ".appex", ".xpc", ".dylib", ".plugin"];
     let mut pending = vec![root.to_owned()];
-    let mut code = vec![root.join(executable)];
+    let mut code = std::collections::BTreeSet::from([root.join(executable)]);
     for path in frameworks {
-        code.push(root.join(path).join(path.file_stem().unwrap()));
+        code.insert(root.join(path).join(path.file_stem().unwrap()));
     }
     while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(dir)? {
+        for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let kind = entry.file_type()?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if matches!(
-                name.as_str(),
-                "_codesignature" | "coderesources" | "embedded.mobileprovision"
-            ) || [".app", ".appex", ".xpc", ".dylib", ".plugin"]
-                .iter()
-                .any(|s| name.ends_with(s))
+            if name == "_codesignature"
+                || name == "coderesources"
+                || name == "embedded.mobileprovision"
+                || nested.iter().any(|s| name.ends_with(s))
                 || name.ends_with(".framework") && !frameworks.iter().any(|p| root.join(p) == path)
             {
                 return Ok(false);
             }
             if kind.is_dir() {
                 pending.push(path);
-            } else {
-                let index = code.iter().position(|p| p == &path);
-                if !kind.is_file() || !verify(&path, index.is_some()) {
-                    return Ok(false);
-                }
-                if let Some(index) = index {
-                    code.swap_remove(index);
-                }
+            } else if !kind.is_file() || !verify(&path, code.remove(&path)) {
+                return Ok(false);
             }
         }
     }
