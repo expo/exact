@@ -11,7 +11,7 @@ mod system;
 
 /// Every probe and every seed, when no filter is set.
 pub const PROBE_COUNT: usize = 16;
-pub const SEED_COUNT: usize = 78;
+pub const SEED_COUNT: usize = 80;
 
 const FILTER: &str = "EXACT_BETAPKG_APPLE_PROBES";
 

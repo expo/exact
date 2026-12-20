@@ -9,13 +9,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExactOAuthSignOutTest {
-    private class Provider(val refreshToken: String?) : OAuthTransport {
+    private val context = CallContext(1, 1, 1, 1, CallOrigin.APP, false, true)
+    private val args = ExactOauth_SignInArgs("https://issuer.example")
+
+    private class Provider(
+        private val refreshToken: String?,
+        private val accessToken: String = "access",
+    ) : OAuthTransport {
         val revoked = mutableListOf<String>()
 
         override fun signIn(issuer: String, codeChallenge: String, codeVerifier: String, state: String) =
-            ExchangeOutcome(TokenBundle("access", 1), refreshToken, state)
+            ExchangeOutcome(TokenBundle(accessToken, 1), refreshToken, state)
 
-        override fun refresh(issuer: String, refreshToken: String) = error("unexpected refresh")
+        override fun refresh(issuer: String, refreshToken: String) =
+            ExchangeOutcome(TokenBundle("next", 2), "")
 
         override fun revoke(issuer: String, token: String) {
             revoked.add(token)
@@ -23,9 +30,28 @@ class ExactOAuthSignOutTest {
     }
 
     @Test
+    fun signOutWithNoTokenSendsNothing() = runBlocking {
+        val provider = Provider(null, accessToken = "")
+        val session = ExactOAuthSession(provider)
+        session.signIn(context, args)
+        val result = session.signOut(SignOutOptions())
+        assertTrue("a sign-out with no token sent a revocation", provider.revoked.isEmpty())
+        assertFalse(result.revoked)
+    }
+
+    @Test
+    fun anEmptyReplacementKeepsTheRefreshTokenForRevocation() = runBlocking {
+        val provider = Provider("refresh")
+        val session = ExactOAuthSession(provider)
+        session.signIn(context, args)
+        session.refresh(context, ExactOauth_RefreshArgs)
+        val result = session.signOut(SignOutOptions())
+        assertEquals("an empty replacement refresh token displaced the stored one", listOf("refresh"), provider.revoked)
+        assertTrue(result.revoked)
+    }
+
+    @Test
     fun signOutRevokesTheRefreshOrAccessTokenOnce() = runBlocking {
-        val context = CallContext(1, 1, 1, 1, CallOrigin.APP, false, true)
-        val args = ExactOauth_SignInArgs("https://issuer.example")
         for ((refresh, expected) in listOf(null to "access", "" to "access", "refresh" to "refresh")) {
             val provider = Provider(refresh)
             val session = ExactOAuthSession(provider)

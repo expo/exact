@@ -497,7 +497,7 @@ fn mutated(mut source: String, edits: &[(&str, &str)]) -> String {
     source
 }
 
-const KOTLIN_TEST_COUNT: usize = 43;
+const KOTLIN_TEST_COUNT: usize = 45;
 
 #[test]
 #[ignore = "needs a JDK, a Kotlin compiler, Robolectric and Android 15's instrumented platform"]
@@ -527,6 +527,22 @@ const SEEDS: &[Seed] = &[
         edits: &[("refreshToken ?: fallbackAccessToken", "refreshToken")],
         test: "signOutRevokesTheRefreshOrAccessTokenOnce",
         message: "two sign-outs must revoke exactly one token",
+        failures: 1,
+    },
+    Seed {
+        tag: "oauth-empty-replacement",
+        dir: "oauth",
+        edits: &[("!outcome.refreshToken.isNullOrEmpty()", "outcome.refreshToken != null")],
+        test: "anEmptyReplacementKeepsTheRefreshTokenForRevocation",
+        message: "an empty replacement refresh token displaced the stored one",
+        failures: 1,
+    },
+    Seed {
+        tag: "oauth-empty-revocation",
+        dir: "oauth",
+        edits: &[("!snapshot.token.isNullOrEmpty()", "snapshot.token != null")],
+        test: "signOutWithNoTokenSendsNothing",
+        message: "a sign-out with no token sent a revocation",
         failures: 1,
     },
     // An ID token is accepted whatever issuer it names.
