@@ -19,6 +19,8 @@ text:
 
 The web publisher rejects `rel` on a run without `href` (`<span>`) and on standalone `text` (`<div>`), even with `role="tab"`.
 
+In a resource row, a constant `role="heading"` with a constant `aria-level` from 1 to 6 prints `h1` to `h6` (`h2` when `aria-level` is omitted); levels above 6 are refused. When the role or level can change, as in `text row.title role=(row.head ? "heading" : "note") aria-level=2`, the row keeps its element and updates its `role` and `aria-level` attributes. Each role alternative must be a constant string. The web publisher refuses a role taken from response text, such as `role=(row.head ? "heading" : row.title)`, even when the level is also live.
+
 <!-- Generated admission table -->
 
 | Contract element | Web projection |
