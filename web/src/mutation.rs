@@ -813,6 +813,7 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan));
     js.push_str(crate::wall_time::elements(plan));
+    js.push_str(&crate::texts::runtime(plan, reached));
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()

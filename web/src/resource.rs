@@ -36,6 +36,7 @@ fn extended_events(plan: &Plan) -> bool {
 }
 fn independent_turns(plan: &Plan) -> bool {
     !plan.component_defs.is_empty()
+        || crate::texts::enabled(plan)
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
