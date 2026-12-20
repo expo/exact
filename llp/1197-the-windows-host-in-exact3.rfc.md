@@ -5413,6 +5413,14 @@ Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
 
+Attach the native File menu only to a window with a document. Measure
+the client area after attaching it. Give the field and its text service
+first refusal on keys. For Open or Ctrl+O, start the same executable
+without paths. Its picker runs independently so the current window can
+keep saving and handling errors. Save queues the same operation as Ctrl+S.
+Close and Ctrl+W follow the window close path. [Check the menu, queued
+edit and held close key](../host/windows/form/tests/desktop/actions.rs).
+
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
 At the next opportunity, flush a sibling file, check the original content
