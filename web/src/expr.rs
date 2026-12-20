@@ -1462,6 +1462,7 @@ fn lower_checked(
                                 | Opcode::Unit
                                 | Opcode::BindLocal
                                 | Opcode::LoadLocal
+                                | Opcode::LoadParam
                                 | Opcode::DropLocal
                                 | Opcode::Pop
                                 | Opcode::Return

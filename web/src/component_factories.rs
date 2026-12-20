@@ -555,6 +555,49 @@ if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
         );
     }
 
+    // A caller action whose body only binds a local (`let n = i`) leaves no statement and no
+    // value; passed as an action prop it was refused as "resource expression result".
+    #[test]
+    fn a_no_op_caller_action_passed_as_an_action_prop_does_nothing() {
+        let app_json = r#"{"name":"noop","id":"com.example.noop","app":{"id":"com.example.noop","name":"noop"}}"#;
+        let src = r##"component App
+  action ignore(i: number)
+    let n = i
+  view
+    column
+      Stepper(label="a", step=ignore)
+      Stepper(label="b", step=ignore)
+
+component Stepper
+  props
+    label: string
+    step: action(number)
+  state taps = 0
+  action tap
+    let next = taps + 1
+    taps = next
+    step(next)
+  view
+    button appearance="none" press=tap
+      text `${label} ${taps}`
+"##;
+        let js = extract_scripts(&component_page(app_json, src));
+        assert!(
+            js.contains("function _c0("),
+            "expected Stepper compiled once"
+        );
+        super::component_dom::run(
+            &js,
+            r#"
+buttons(root)[1].onclick(ev());
+const t = walk(root);
+if (JSON.stringify(t) !== JSON.stringify(['a 0', 'b 1'])) {
+  throw new Error('after a tap on b: ' + JSON.stringify(t));
+}
+"#,
+        );
+    }
+
     /// Slice B framed components on web (`LLP 1243.002` D3):
     /// 1. Stateful sibling components with local state, local actions, typed curried
     ///    `action(string)` props, and nested DAG child defs compile once into top-level
