@@ -462,23 +462,27 @@ fn drop_under<T: Clone>(
     if map.is_empty() {
         return;
     }
-    let (mut first, mut rest) = (None, Vec::new());
+    let mut inline: [Option<Rc<str>>; 4] = [None, None, None, None];
+    let mut inline_len = 0usize;
+    let mut overflow = Vec::new();
     map.for_each_from(prefix, |k, _| {
         if !k.starts_with(prefix) {
             return core::ops::ControlFlow::Break(());
         }
-        let tail = k.as_bytes().get(prefix.len()).copied();
-        let sep = tail.is_none_or(|b| b == b'/' || (root && b == b':'));
+        let sep = k.len() == prefix.len()
+            || k.as_bytes()[prefix.len()] == b'/'
+            || (root && k.as_bytes()[prefix.len()] == b':');
         if sep && !stays.contains_key(&**k) {
-            if first.is_none() {
-                first = Some(k.clone());
+            if inline_len < inline.len() {
+                inline[inline_len] = Some(k.clone());
+                inline_len += 1;
             } else {
-                rest.push(k.clone());
+                overflow.push(k.clone());
             }
         }
         core::ops::ControlFlow::Continue(())
     });
-    for k in first.into_iter().chain(rest) {
+    for k in inline.into_iter().flatten().chain(overflow) {
         map.remove(&*k);
     }
 }

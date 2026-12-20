@@ -388,6 +388,7 @@ fn put_in<T: Clone>(node: &mut Rc<Node<T>>, key: u64, value: T) {
 impl<T: Clone> Directory<T> {
     pub fn get_mut(&mut self, key: u64) -> Option<&mut T> {
         let mut node = self.0.as_mut()?;
+        let mut checked = false;
         loop {
             match node.as_ref() {
                 Node::Entry(k, _) => return (*k == key).then(|| entry_val_mut(node)),
@@ -414,8 +415,9 @@ impl<T: Clone> Directory<T> {
                         return None;
                     }
                     let idx = child_index(*mask, bit);
-                    if Rc::strong_count(node) > 1 && get_in(&children[idx], key).is_none() {
-                        return None;
+                    if !checked && Rc::strong_count(node) > 1 {
+                        get_in(&children[idx], key)?;
+                        checked = true;
                     }
                     node = &mut branch_mut(node).1[idx];
                 }

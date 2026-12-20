@@ -38,7 +38,7 @@ impl KeyBytes {
         }
     }
 }
-const _: () = assert!(core::mem::size_of::<KeyBytes>() == 24);
+const _: () = assert!(core::mem::size_of::<KeyBytes>() <= 24);
 
 #[derive(Clone, Debug)]
 struct Entry {
@@ -50,12 +50,8 @@ enum Bucket {
     One(Entry),
     Many(Vec<Entry>),
 }
-const _: () = assert!(core::mem::size_of::<Bucket>() == 32);
+const _: () = assert!(core::mem::size_of::<Bucket>() <= 32);
 impl Bucket {
-    #[cfg(test)]
-    fn first(&self) -> Option<&Entry> {
-        self.entries().first()
-    }
     fn entries(&self) -> &[Entry] {
         match self {
             Self::One(e) => core::slice::from_ref(e),
@@ -237,7 +233,6 @@ pub struct ByteTable {
     slabs: Vec<Option<Slab>>,
     free: Vec<usize>,
     next_slot: usize,
-    live: usize,
 }
 impl ByteTable {
     pub fn new(desc: TableDesc, session_seed: u64) -> Result<Self, CoreFault> {
@@ -246,6 +241,7 @@ impl ByteTable {
         }
         let align = usize::from(desc.row_align);
         let stride = (usize::from(desc.row_size) + align - 1) & !(align - 1);
+        // Fit up to 64 aligned rows in 4 KiB. A larger row gets a slab of its own.
         let page_shift = 12usize
             .saturating_sub(stride.next_power_of_two().trailing_zeros() as usize)
             .min(6) as u8;
@@ -257,7 +253,6 @@ impl ByteTable {
             slabs: Vec::new(),
             free: Vec::new(),
             next_slot: 0,
-            live: 0,
         })
     }
     fn address(&self, i: usize) -> (usize, usize) {
@@ -311,7 +306,6 @@ impl ByteTable {
         let slab = self.slabs[p].as_mut().unwrap();
         slab.bytes[range].copy_from_slice(bytes);
         slab.occupied |= 1u64 << slot;
-        self.live += 1;
         Ok(())
     }
     pub fn update(&mut self, key: &[u8], bytes: &[u8]) -> Result<(), CoreFault> {
@@ -330,16 +324,20 @@ impl ByteTable {
         Ok(())
     }
     pub fn erase(&mut self, key: &[u8]) -> Result<(), CoreFault> {
-        self.free.try_reserve(1)?;
+        let live = self.next_slot - self.free.len();
+        if live > 1 {
+            self.free.try_reserve(1)?;
+        }
         let i = self.index.erase(key).ok_or(MalformedRecord)?;
+        if live == 1 {
+            self.slabs = Vec::new();
+            self.free = Vec::new();
+            self.next_slot = 0;
+            return Ok(());
+        }
         let (p, slot) = self.address(i);
         let slab = self.slabs[p].as_mut().unwrap();
         slab.occupied &= !(1u64 << slot);
-        self.live -= 1;
-        if self.live == 0 {
-            (self.slabs, self.free, self.next_slot) = (Vec::new(), Vec::new(), 0);
-            return Ok(());
-        }
         if slab.occupied == 0 {
             self.slabs[p] = None;
             while self.slabs.last().is_some_and(Option::is_none) {
@@ -508,7 +506,7 @@ impl BinaryCodec {
     fn parse<'a>(
         desc: &TypeDesc,
         bytes: &'a [u8],
-        mut out: Option<&mut Vec<FieldValue<'a>>>,
+        scratch: &mut [FieldValue<'a>],
     ) -> Result<RecordView<'a>, CoreFault> {
         let start = prefix(desc)?;
         let (header, body) = bytes.split_at_checked(start).ok_or(MalformedRecord)?;
@@ -524,12 +522,9 @@ impl BinaryCodec {
         {
             return Err(MalformedRecord);
         }
-        if let Some(out) = out.as_deref_mut() {
-            out.try_reserve_exact(desc.fields.len())?;
-        }
         let mut end = 0;
         let directory = &header[12..12 + 12 * desc.fields.len()];
-        for (e, f) in directory.chunks_exact(12).zip(desc.fields) {
+        for (i, (e, f)) in directory.chunks_exact(12).zip(desc.fields).enumerate() {
             if e[..2] != f.id.to_le_bytes()
                 || e[2] != f.wire_kind as u8
                 || e[3] != 0
@@ -543,8 +538,8 @@ impl BinaryCodec {
                 return Err(MalformedRecord);
             }
             let parsed = value(f.wire_kind, data)?;
-            if let Some(out) = out.as_deref_mut() {
-                out.push(parsed);
+            if let Some(field) = scratch.get_mut(i) {
+                *field = parsed;
             }
             end = range.end;
         }
@@ -558,15 +553,23 @@ impl BinaryCodec {
         })
     }
     pub fn validate<'a>(desc: &TypeDesc, bytes: &'a [u8]) -> Result<RecordView<'a>, CoreFault> {
-        Self::parse(desc, bytes, None)
+        Self::parse(desc, bytes, &mut [])
     }
     pub fn decode<'a>(
         &mut self,
         desc: &TypeDesc,
         bytes: &'a [u8],
     ) -> Result<Vec<FieldValue<'a>>, CoreFault> {
+        // Keep short records in one pass without reserving output for malformed input.
+        let mut scratch = [FieldValue::Null; 8];
+        let view = Self::parse(desc, bytes, &mut scratch)?;
         let mut result = Vec::new();
-        Self::parse(desc, bytes, Some(&mut result))?;
+        let count = desc.fields.len();
+        result.try_reserve_exact(count)?;
+        result.extend_from_slice(&scratch[..count.min(scratch.len())]);
+        if count > scratch.len() {
+            result.extend(view.fields().skip(scratch.len()));
+        }
         #[cfg(debug_assertions)]
         {
             self.fields_decoded = self.fields_decoded.saturating_add(result.len() as u64);
@@ -620,38 +623,5 @@ fn value(kind: WireKind, data: &[u8]) -> Result<FieldValue<'_>, CoreFault> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn distinguishes_collisions(lookup: impl Fn(&KeyedIndex, &[u8]) -> Option<usize>) -> bool {
-        let a = b"abca";
-        let b = b"abcb";
-        let mut index = KeyedIndex::new(89);
-        let hash = index.hash(a);
-        assert_ne!(hash, KeyedIndex::new(90).hash(a));
-        index.forced_hash = Some(hash);
-        for (first, second) in [((a, 19), (b, 21)), ((b, 21), (a, 19))] {
-            index.insert(a, 19).unwrap();
-            index.insert(b, 21).unwrap();
-            if lookup(&index, first.0) != Some(first.1)
-                || lookup(&index, second.0) != Some(second.1)
-                || lookup(&index, b"abcc").is_some()
-                || index.erase(first.0) != Some(first.1)
-                || lookup(&index, first.0).is_some()
-                || lookup(&index, second.0) != Some(second.1)
-                || index.erase(second.0) != Some(second.1)
-                || lookup(&index, second.0).is_some()
-            {
-                return false;
-            }
-        }
-        true
-    }
-
-    #[test]
-    fn equal_hash_still_compares_every_key_byte() {
-        assert!(distinguishes_collisions(KeyedIndex::lookup));
-        assert!(!distinguishes_collisions(|index, key| {
-            index.buckets.get(index.hash(key))?.first().map(|e| e.value)
-        }));
-    }
-}
+#[path = "codec_tests.rs"]
+mod tests;

@@ -291,14 +291,14 @@ impl KeyedRow {
                 else {
                     return None;
                 };
-                (held_key == key).then_some(
+                (held_key == key).then(|| {
                     *held_decl == declaration
                         && *held_kind == kind
                         && *held_has_id == has_id
                         && *held_has_text == has_text
                         && held_val == value
-                        && held_id == id,
-                )
+                        && held_id == id
+                })
             }
         }
     }
@@ -738,22 +738,21 @@ impl Collections {
             }
             let mut items = core::array::from_fn(|_| None);
             items[index] = Some(Rc::new(collection));
-            if let CollectionGroup::One(first) =
+            let CollectionGroup::One(first) =
                 core::mem::replace(page, CollectionGroup::Many(items))
-            {
-                if let CollectionGroup::Many(items) = page {
-                    items[other] = Some(Rc::new(first));
-                }
+            else {
+                unreachable!()
+            };
+            let CollectionGroup::Many(items) = page else {
+                unreachable!()
+            };
+            items[other] = Some(Rc::new(first));
+        } else if let CollectionGroup::Many(items) = page {
+            if items[index].is_some() {
+                return Err(CoreFault::StaleBase);
             }
-            return Ok(());
+            items[index] = Some(Rc::new(collection));
         }
-        let CollectionGroup::Many(items) = page else {
-            unreachable!()
-        };
-        if items[index].is_some() {
-            return Err(CoreFault::StaleBase);
-        }
-        items[index] = Some(Rc::new(collection));
         Ok(())
     }
     fn detach(&mut self, parent: SlotId) {
@@ -761,7 +760,10 @@ impl Collections {
             return;
         }
         let (group, index) = Self::address(parent);
-        if let Some(CollectionGroup::Many(items)) = self.items.get_mut(group) {
+        if matches!(self.items.get(group), Some(CollectionGroup::Many(_))) {
+            let Some(CollectionGroup::Many(items)) = self.items.get_mut(group) else {
+                unreachable!()
+            };
             items[index] = None;
             if items.iter().any(Option::is_some) {
                 return;

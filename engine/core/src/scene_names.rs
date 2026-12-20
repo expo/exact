@@ -26,22 +26,22 @@ impl SlotSet {
             Self::Many(ids) => ids.put(id.slot.into(), id),
         }
     }
-    fn remove(&mut self, slot: u32) -> bool {
+    fn remove_and_is_empty(&mut self, slot: u32) -> bool {
         let Self::Many(ids) = self else {
-            return !matches!(self, Self::One(cur) if cur.slot == slot);
+            return matches!(self, Self::One(cur) if cur.slot == slot);
         };
         ids.remove(slot.into());
         let (first, sole) = {
             let mut iter = ids.iter();
             let Some((_, &first)) = iter.next() else {
-                return false;
+                return true;
             };
             (first, iter.next().is_none())
         };
         if sole {
             *self = Self::One(first);
         }
-        true
+        false
     }
 }
 
@@ -51,11 +51,11 @@ enum NameBucket {
     Many(Vec<(Rc<str>, SlotSet)>),
 }
 impl NameBucket {
-    fn remove(&mut self, name: &Rc<str>, slot: u32) -> bool {
+    fn remove_and_is_empty(&mut self, name: &Rc<str>, slot: u32) -> bool {
         match self {
-            Self::One(n, ids) => *n == *name && !ids.remove(slot),
+            Self::One(n, ids) => *n == *name && ids.remove_and_is_empty(slot),
             Self::Many(entries) => {
-                entries.retain_mut(|(n, ids)| *n != *name || ids.remove(slot));
+                entries.retain_mut(|(n, ids)| *n != *name || !ids.remove_and_is_empty(slot));
                 if entries.len() == 1 {
                     let (n, ids) = entries.pop().unwrap();
                     *self = Self::One(n, ids);
@@ -133,7 +133,7 @@ impl Names {
                 .buckets
                 .get_mut(key)
                 .expect("indexed name")
-                .remove(&old, id.slot)
+                .remove_and_is_empty(&old, id.slot)
             {
                 self.buckets.remove(key);
             }
@@ -606,55 +606,42 @@ impl NodeNumbers {
         use crate::scene_delta::StringProperty;
         self.prune_unmounted(reader);
         let (mut outlets, mut last_parent) = (BTreeMap::new(), None::<(SlotId, u32)>);
-        let mut pending: Vec<SlotId> = roots.iter().rev().copied().collect();
-        let mut child_ids = Vec::new();
-        core::iter::from_fn(move || {
-            let id = pending.pop()?;
-            Some((|| {
-                let row = reader.get(id).ok_or(crate::CoreFault::StaleSlot)?;
-                let node = self.record(row.id, row.number)?;
-                child_ids.clear();
-                reader.child_ids_into(id, &mut child_ids);
-                let (mut outlet, mut key) = (None, None);
-                if navigation {
-                    outlet = row.layout.and_then(|l| l.parent).and_then(|p| {
-                        let out = match last_parent {
-                            Some((c, o)) if c == p => o,
-                            _ => *outlets.get(&p)?,
-                        };
-                        last_parent = Some((p, out));
-                        Some(out)
-                    });
-                    key = row
+        reader.map_preorder(roots, move |row, child_ids| {
+            let node = self.record(row.id, row.number)?;
+            let (mut outlet, mut key) = (None, None);
+            if navigation {
+                outlet = row.layout.and_then(|l| l.parent).and_then(|p| {
+                    let out = match last_parent {
+                        Some((c, o)) if c == p => o,
+                        _ => *outlets.get(&p)?,
+                    };
+                    last_parent = Some((p, out));
+                    Some(out)
+                });
+                key = row
+                    .properties
+                    .with_string(StringProperty::NavigationKey, |s| s.parse().ok())
+                    .flatten();
+                if !child_ids.is_empty() {
+                    if let Some(below) = row
                         .properties
-                        .with_string(StringProperty::NavigationKey, |s| s.parse().ok())
-                        .flatten();
-                    if !child_ids.is_empty() {
-                        if let Some(below) = row
-                            .properties
-                            .string(StringProperty::NavigationBack)
-                            .map(|_| node)
-                            .or(outlet)
-                        {
-                            last_parent = Some((row.id, below));
-                            outlets.insert(row.id, below);
-                        }
+                        .string(StringProperty::NavigationBack)
+                        .map(|_| node)
+                        .or(outlet)
+                    {
+                        last_parent = Some((row.id, below));
+                        outlets.insert(row.id, below);
                     }
                 }
-                pending.extend(child_ids.iter().rev().copied());
-                let mut children = Vec::with_capacity(child_ids.len());
-                for &child in &child_ids {
-                    children.push(self.number(reader, child)?);
-                }
-                Ok(HostRow {
-                    node,
-                    generation: row.mount_generation,
-                    children,
-                    row,
-                    outlet,
-                    key,
-                })
-            })())
+            }
+            Ok(HostRow {
+                node,
+                generation: row.mount_generation,
+                children: self.numbers(reader, child_ids.iter().copied())?,
+                row,
+                outlet,
+                key,
+            })
         })
     }
 }

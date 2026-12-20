@@ -68,6 +68,18 @@ struct Ticket {
     free_next: Option<u32>,
     status: Option<CompletionStatus>,
 }
+impl Ticket {
+    fn close(&mut self, cap: CapabilityRecord, free: &mut Option<u32>, timers: &mut u32) {
+        *timers -= u32::from(cap.class == CapabilityClass::Timer);
+        self.status = None;
+        self.live = None;
+        if let Some(next) = self.generation.checked_add(1) {
+            self.generation = next;
+            self.free_next = *free;
+            *free = Some(cap.ticket_slot);
+        }
+    }
+}
 pub(crate) struct TicketPreimage {
     slot: u32,
     old: Option<Ticket>,
@@ -76,7 +88,6 @@ pub(crate) struct TicketPreimage {
     timers: u32,
 }
 
-#[derive(Default)]
 pub struct CompletionDoor {
     session_id: u64,
     ui_generation: u64,
@@ -97,7 +108,19 @@ impl CompletionDoor {
     pub(crate) fn new(session_id: u64) -> Self {
         Self {
             session_id,
-            ..Self::default()
+            ui_generation: 0,
+            lifecycle: SessionLifecycle::Active,
+            statuses: Pool::default(),
+            retired_ops: Vec::new(),
+            tickets: Pages::default(),
+            next: 0,
+            free: None,
+            live_timers: 0,
+            #[cfg(debug_assertions)]
+            admission_reads: 0,
+            #[cfg(debug_assertions)]
+            issuing_reads: Cell::new(0),
+            writer: false,
         }
     }
     pub fn lifecycle(&self) -> SessionLifecycle {
@@ -124,6 +147,12 @@ impl CompletionDoor {
             _ => Err(DoorVerdict::InvalidIdentity),
         }
     }
+    fn retired_index(&self, op_id: u64) -> Result<usize, usize> {
+        if self.retired_ops.last().is_none_or(|&last| op_id > last) {
+            return Err(self.retired_ops.len());
+        }
+        self.retired_ops.binary_search(&op_id)
+    }
     pub fn issue(
         &mut self,
         scope_id: ScopeId,
@@ -131,9 +160,7 @@ impl CompletionDoor {
     ) -> Result<CapabilityRecord, CoreFault> {
         let owner_kind = self.owner(scope_id).map_err(|_| CoreFault::StaleScope)?;
         if let ScopeId::Durable { op_id, .. } = scope_id {
-            if self.retired_ops.last().is_some_and(|&last| {
-                op_id <= last && self.retired_ops.binary_search(&op_id).is_ok()
-            }) {
+            if self.retired_index(op_id).is_ok() {
                 return Err(CoreFault::StaleScope);
             }
         }
@@ -228,12 +255,7 @@ impl CompletionDoor {
         if ticket.live.is_none() || ticket.generation != cap.ticket_gen {
             return;
         }
-        self.live_timers -= u32::from(cap.class == CapabilityClass::Timer);
-        (ticket.status, ticket.live) = (None, None);
-        if let Some(next) = ticket.generation.checked_add(1) {
-            (ticket.generation, ticket.free_next) = (next, self.free);
-            self.free = Some(cap.ticket_slot);
-        }
+        ticket.close(cap, &mut self.free, &mut self.live_timers);
     }
     /// Cancel the issuing identity even if an ordered element advanced since issue.
     pub fn cancel(&mut self, cap: CapabilityRecord) -> Result<(), DoorVerdict> {
@@ -249,12 +271,7 @@ impl CompletionDoor {
                 return Ok(());
             }
             ScopeId::Durable { op_id, .. } => {
-                let at = if self.retired_ops.last().is_none_or(|&last| op_id > last) {
-                    Ok(self.retired_ops.len())
-                } else {
-                    self.retired_ops.binary_search(&op_id).err().ok_or(())
-                };
-                if let Ok(index) = at {
+                if let Err(index) = self.retired_index(op_id) {
                     self.retired_ops.try_reserve(1)?;
                     self.retired_ops.insert(index, op_id);
                 }
@@ -271,23 +288,17 @@ impl CompletionDoor {
         self.ui_generation = generation;
     }
     fn close_scope(&mut self, scope: ScopeId) {
-        for (p, page) in self.tickets.pages.iter_mut().enumerate() {
-            let (Some(rows), base) = (page.as_deref_mut(), p * crate::slot::PAGE_SIZE) else {
-                continue;
-            };
-            if base >= self.next as usize {
-                break;
-            }
-            let end = (self.next as usize - base).min(crate::slot::PAGE_SIZE);
-            for (i, ticket) in rows[..end].iter_mut().enumerate() {
+        let mut left = self.next as usize;
+        for page in self.tickets.pages.iter_mut().flatten() {
+            let count = left.min(page.len());
+            for ticket in &mut page[..count] {
                 if let Some(cap) = ticket.live.filter(|c| c.scope_id == scope) {
-                    self.live_timers -= u32::from(cap.class == CapabilityClass::Timer);
-                    (ticket.status, ticket.live) = (None, None);
-                    if let Some(next) = ticket.generation.checked_add(1) {
-                        (ticket.generation, ticket.free_next) = (next, self.free);
-                        self.free = Some((base + i) as u32);
-                    }
+                    ticket.close(cap, &mut self.free, &mut self.live_timers);
                 }
+            }
+            left -= count;
+            if left == 0 {
+                break;
             }
         }
     }
@@ -410,24 +421,17 @@ mod tests {
         let cause = Some(RefusalCause::Fault(CoreFault::DivByZero));
         assert_eq!(door.finish(cap, cause), Err(DoorVerdict::Suspended));
         door.set_lifecycle(SessionLifecycle::Active);
+        let wrong = CapabilityRecord {
+            expected_seq: Some(1),
+            ..cap
+        };
+        assert_eq!(door.finish(wrong, cause), Err(DoorVerdict::WrongSequence));
+        let forged = CapabilityRecord {
+            class: CapabilityClass::Timer,
+            ..cap
+        };
         assert_eq!(
-            door.finish(
-                CapabilityRecord {
-                    expected_seq: Some(1),
-                    ..cap
-                },
-                cause
-            ),
-            Err(DoorVerdict::WrongSequence)
-        );
-        assert_eq!(
-            door.finish(
-                CapabilityRecord {
-                    class: CapabilityClass::Timer,
-                    ..cap
-                },
-                cause
-            ),
+            door.finish(forged, cause),
             Err(DoorVerdict::InvalidIdentity)
         );
         assert_eq!(status.refusal(), None);

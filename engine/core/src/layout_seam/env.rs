@@ -275,13 +275,7 @@ impl LayoutEnv {
     pub(crate) fn edges_units(edges: [f32; 4]) -> Option<[i32; 4]> {
         let mut out = [0i32; 4];
         for (dst, &pts) in out.iter_mut().zip(&edges) {
-            let scaled = f64::from(pts) * 64.0;
-            if !(0.0..=f64::from(i32::MAX) + 0.5).contains(&scaled) {
-                return None;
-            }
-            let trunc = scaled as u64;
-            let rounded = trunc + u64::from(scaled - trunc as f64 >= 0.5);
-            *dst = i32::try_from(rounded).ok()?;
+            *dst = super::point_units(pts).ok()?;
         }
         Some(out)
     }

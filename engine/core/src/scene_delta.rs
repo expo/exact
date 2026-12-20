@@ -610,11 +610,6 @@ impl ReaderProjection {
         }
         Ok(texts)
     }
-    pub(crate) fn child_ids_into(&self, parent: SlotId, out: &mut Vec<SlotId>) {
-        if let Some(order) = self.orders.get(parent.bits()) {
-            order.children(0, order.len(), out);
-        }
-    }
     pub fn ancestor(
         &self,
         mut id: SlotId,
@@ -635,21 +630,27 @@ impl ReaderProjection {
         &self,
         roots: &[SlotId],
     ) -> impl Iterator<Item = Result<(TextNode, Vec<SlotId>), CoreFault>> + '_ {
+        self.map_preorder(roots, |row, children| Ok((row, core::mem::take(children))))
+    }
+    pub(crate) fn map_preorder<'a, T>(
+        &'a self,
+        roots: &[SlotId],
+        mut visit: impl FnMut(TextNode, &mut Vec<SlotId>) -> Result<T, CoreFault> + 'a,
+    ) -> impl Iterator<Item = Result<T, CoreFault>> + 'a {
         let mut pending: Vec<_> = roots.iter().rev().copied().collect();
+        let mut children = Vec::new();
         core::iter::from_fn(move || {
             let id = pending.pop()?;
             Some((|| {
                 let row = self.get(id).ok_or(CoreFault::StaleSlot)?;
-                let children = match self.orders.get(id.bits()) {
-                    Some(order) => {
-                        let mut out = Vec::with_capacity(order.len() as usize);
-                        order.children(0, order.len(), &mut out);
-                        pending.extend(out.iter().rev().copied());
-                        out
-                    }
-                    None => Vec::new(),
-                };
-                Ok((row, children))
+                children.clear();
+                if let Some(order) = self.orders.get(id.bits()) {
+                    children.try_reserve(order.len() as usize)?;
+                    order.children(0, order.len(), &mut children);
+                    pending.try_reserve(children.len())?;
+                    pending.extend(children.iter().rev().copied());
+                }
+                visit(row, &mut children)
             })())
         })
     }

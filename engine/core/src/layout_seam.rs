@@ -974,10 +974,10 @@ impl LayoutSeam {
         }
         let was_last = self.row(parent)?.last.get();
         self.link_neighbors(parent, prev, next, j)?;
-        let left = before.map_or_else(
-            || self.row(parent).unwrap().last.get(),
-            |b| self.row(b).unwrap().prev,
-        );
+        let left = match before {
+            Some(b) => self.row(b)?.prev,
+            None => self.row(parent)?.last.get(),
+        };
         self.link_neighbors(parent, left, Some(id), j)?;
         self.link_neighbors(parent, Some(id), before, j)?;
         let last = self.row(parent)?.last.get();
@@ -1046,7 +1046,6 @@ impl LayoutSeam {
     fn start_unmount(
         &mut self,
         id: SlotId,
-        mark_insets: bool,
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<Option<(Option<SlotId>, Option<SlotId>)>, CoreFault> {
@@ -1056,10 +1055,8 @@ impl LayoutSeam {
         let (parent, prev, next, child) = (row.parent, row.prev, row.next, row.first.get());
         let (named, inherits) = {
             let style = row.style.get();
-            if mark_insets {
-                if let Some(insets) = &mut self.insets {
-                    insets.mark(id, Some(&style), None, j)?;
-                }
+            if let Some(insets) = &mut self.insets {
+                insets.mark(id, Some(&style), None, j)?;
             }
             (style.named || row.reads_body, style.inherits)
         };
@@ -1088,7 +1085,7 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        let Some((parent, mut child)) = self.start_unmount(id, true, j, driver)? else {
+        let Some((parent, mut child)) = self.start_unmount(id, j, driver)? else {
             return Ok(());
         };
         if let Some(d) = driver.as_mut() {
@@ -1109,7 +1106,7 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        let Some((parent, mut child)) = self.start_unmount(id, false, j, driver)? else {
+        let Some((parent, mut child)) = self.start_unmount(id, j, driver)? else {
             return Ok(());
         };
         if let Some(d) = driver.as_mut() {

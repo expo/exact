@@ -153,63 +153,63 @@ fn read_rule(input: &mut &[u8]) -> Result<StyleRule, CoreFault> {
 }
 fn write_value(out: &mut Vec<u8>, value: StyleValue) {
     use StyleValue as V;
-    fn w1(out: &mut Vec<u8>, tag: u8, bits: u32) {
+    fn word(out: &mut Vec<u8>, tag: u8, bits: u32) {
         out.push(tag);
         out.extend_from_slice(&bits.to_le_bytes());
     }
-    fn w2(out: &mut Vec<u8>, tag: u8, a: u32, b: u32) {
-        w1(out, tag, a);
+    fn pair(out: &mut Vec<u8>, tag: u8, a: u32, b: u32) {
+        word(out, tag, a);
         out.extend_from_slice(&b.to_le_bytes());
     }
-    fn s1(out: &mut Vec<u8>, tag: u8, v: u16) {
+    fn short_value(out: &mut Vec<u8>, tag: u8, v: u16) {
         out.push(tag);
         out.extend_from_slice(&v.to_le_bytes());
     }
     match value {
-        V::Length(x) => w1(out, 1, x as u32),
-        V::ControllerMargin(x) => w1(out, 30, x as u32),
-        V::ControllerPadding(a, b) => w2(out, 33, a as u32, b as u32),
-        V::Percent(x) => w1(out, 2, x as u32),
+        V::Length(x) => word(out, 1, x as u32),
+        V::ControllerMargin(x) => word(out, 30, x as u32),
+        V::ControllerPadding(a, b) => pair(out, 33, a as u32, b as u32),
+        V::Percent(x) => word(out, 2, x as u32),
         V::Auto => out.push(3),
-        V::Color(x) => w1(out, 4, x),
+        V::Color(x) => word(out, 4, x),
         V::Display(d) => out.extend_from_slice(&[5, d as u8]),
         V::FlexDirection(d) => out.extend_from_slice(&[6, d as u8]),
         V::Align(a) => out.extend_from_slice(&[7, a as u8]),
         V::Direction(d) => out.extend_from_slice(&[8, d as u8]),
-        V::Keyword(k) => s1(out, 12, k),
+        V::Keyword(k) => short_value(out, 12, k),
         V::LengthRamp(id) => out.extend_from_slice(&[29, id]),
-        V::NamedFont(id) => s1(out, 14, id),
+        V::NamedFont(id) => short_value(out, 14, id),
         V::CappedFont(id, bits) => {
-            s1(out, 28, id);
+            short_value(out, 28, id);
             out.extend_from_slice(&bits.to_le_bytes());
         }
         V::HeadingWeight => out.push(15),
         V::Hairline => out.push(32),
         V::ColorRole(id) => out.extend_from_slice(&[18, id]),
-        V::ColorPair([a, b]) => w2(out, 19, a, b),
-        V::Em(bits) => w1(out, 16, bits),
-        V::Points(bits) => w1(out, 17, bits),
+        V::ColorPair([a, b]) => pair(out, 19, a, b),
+        V::Em(bits) => word(out, 16, bits),
+        V::Points(bits) => word(out, 17, bits),
         V::Inset(inset) => {
             out.extend_from_slice(&[22, inset.edge]);
             out.extend_from_slice(&inset.adjustment.to_le_bytes());
         }
-        V::GridColumns(id) => w1(out, 20, id),
-        V::Integer(id) => w1(out, 21, id),
-        V::Factor(bits) => w1(out, 13, bits),
+        V::GridColumns(id) => word(out, 20, id),
+        V::Integer(id) => word(out, 21, id),
+        V::Factor(bits) => word(out, 13, bits),
         V::Calc(c) => {
             out.extend_from_slice(&[9, 1]);
             out.extend_from_slice(&c.length.to_le_bytes());
             out.extend_from_slice(&c.basis_points.to_le_bytes());
         }
-        V::Ratio([w, h]) => w2(out, 23, w, h),
-        V::AutoRatio([w, h]) => w2(out, 24, w, h),
-        V::Math(id) => w1(out, 25, id),
+        V::Ratio([w, h]) => pair(out, 23, w, h),
+        V::AutoRatio([w, h]) => pair(out, 24, w, h),
+        V::Math(id) => word(out, 25, id),
         V::MathPx(id, bits) => {
-            s1(out, 31, id);
+            short_value(out, 31, id);
             out.extend_from_slice(&bits);
         }
-        V::Rem(bits) => w1(out, 26, bits),
-        V::GridPlacement([a, b]) => w2(out, 27, a, b),
+        V::Rem(bits) => word(out, 26, bits),
+        V::GridPlacement([a, b]) => pair(out, 27, a, b),
     }
 }
 // The sorted inverse index follows the declarations. Each entry contains an
@@ -254,11 +254,17 @@ fn read_selector(input: &mut &[u8]) -> Result<Selector, CoreFault> {
 }
 impl StyleIr {
     pub fn encode(&self) -> Result<Vec<u8>, CoreFault> {
-        let est = 12usize
-            .saturating_add(self.rules.len().saturating_mul(20))
-            .saturating_add(self.subscriptions.len().saturating_mul(8));
         let mut out = Vec::new();
-        out.try_reserve(est)?;
+        // Leave a full record for the last reservation even in a one-rule style.
+        const RECORD: usize = 32;
+        let estimated = if self.rules.is_empty() {
+            12
+        } else {
+            (12 + RECORD)
+                .saturating_add((self.rules.len() - 1).saturating_mul(18))
+                .saturating_add(self.subscriptions.len().saturating_mul(8))
+        };
+        out.try_reserve(estimated)?;
         out.extend_from_slice(b"SIR1");
         out.extend_from_slice(
             &u32::try_from(self.rules.len())
@@ -267,6 +273,7 @@ impl StyleIr {
         );
         out.extend_from_slice(&[0; 4]);
         for rule in &self.rules {
+            out.try_reserve(RECORD)?;
             let start = out.len();
             out.extend_from_slice(&[0; 2]);
             out.extend_from_slice(&rule.specificity.to_le_bytes());
@@ -302,6 +309,7 @@ impl StyleIr {
             let len = (out.len() - start - 2) as u16;
             out[start..start + 2].copy_from_slice(&len.to_le_bytes());
         }
+        out.try_reserve(self.subscriptions.len().saturating_mul(8))?;
         for &(input, rule) in &self.subscriptions {
             out.extend_from_slice(&input_code(input).to_le_bytes());
             out.extend_from_slice(&(rule as u32).to_le_bytes());

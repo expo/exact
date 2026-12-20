@@ -160,7 +160,7 @@ impl PlatformText {
             }
             &inline[..runs.len()]
         } else {
-            heap.reserve_exact(runs.len());
+            heap.try_reserve_exact(runs.len())?;
             heap.extend(runs.iter().enumerate().map(|(i, r)| span(r, &displayed, i)));
             &heap
         };

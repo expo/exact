@@ -223,12 +223,14 @@ impl CountedOrderTree {
     pub fn rank_rendered(&self, id: SlotId) -> Result<u32, CoreFault> {
         match &self.repr {
             Repr::Small(small, _) => {
-                let entries = small.entries();
-                let i = entries
-                    .iter()
-                    .position(|&(s, _)| s == id)
-                    .ok_or(CoreFault::StaleBase)?;
-                Ok(entries[..i].iter().map(|&(_, w)| w).sum())
+                let mut before = 0u32;
+                for &(slot, w) in small.entries() {
+                    if slot == id {
+                        return Ok(before);
+                    }
+                    before += w;
+                }
+                Err(CoreFault::StaleBase)
             }
             Repr::Tree(t) => t[0].rank_rendered(id),
         }
@@ -329,9 +331,6 @@ impl CountedOrderTree {
         rendered_width: u32,
     ) -> Result<u32, CoreFault> {
         if let Repr::Tree(t) = &mut self.repr {
-            if index > t[0].len() {
-                return Err(CoreFault::OutOfBounds);
-            }
             return Self::change_tree(&mut t[0], |c| {
                 c.insert_in_turn(index, handle, rendered_width)
             });
