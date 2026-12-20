@@ -29,10 +29,8 @@ pub(super) fn select(
         return Ok(false);
     }
     let selected = exact_core_plan::lists::places(plan);
-    if selected {
-        sources.push(root().join("apple/list-placement/ListPlacement.swift"));
-        sources.push(root().join("apple/list-placement/AppliedPlacement.swift"));
-    }
+    sources.swift(selected, "list-placement/ListPlacement");
+    sources.swift(selected, "list-placement/AppliedPlacement");
     Ok(selected)
 }
 

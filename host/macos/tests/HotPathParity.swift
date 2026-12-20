@@ -65,6 +65,7 @@ enum SceneFlag {
   static let fieldInput: UInt32 = 1 << 13
   static let fieldChange: UInt32 = 1 << 14
   static let scrollCompletion: UInt32 = 1 << 15
+  static let layoutRtl: UInt32 = 1 << 18
   static let suppressFocusRing: UInt32 = 1 << 27
 }
 

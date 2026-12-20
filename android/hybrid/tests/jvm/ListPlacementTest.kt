@@ -236,7 +236,7 @@ object ListPlacementTest {
             check(writes == listOf(15f, 20f) && answers().size == 2)
         }
 
-        for (start in listOf(7700f, 7750f)) for (delta in listOf(10f, 0f)) with(Trace()) {
+        for (start in listOf(7700f, 7750f)) for (delta in listOf(10f, 0f)) with(Trace(autoDrain = false)) {
             extent = 8000f
             publish(top = start)
             val drag = Any()
@@ -254,6 +254,10 @@ object ListPlacementTest {
             val raw = held - delta
             val shown = scene.shownScrollY(node)
             rest(drag)
+            check(scene.placements.gestureMaxY(node) == 7800f && scene.shownScrollY(node) == shown) {
+                "the gesture range changed before the owner answered"
+            }
+            scene.placements.delivered(scene, reports.last())
             val answer = answers().single()
             check(shown == raw - 320f && node.scrollY == shown) {
                 "drag from $start by 50 then $delta showed $shown and settled at ${node.scrollY}"

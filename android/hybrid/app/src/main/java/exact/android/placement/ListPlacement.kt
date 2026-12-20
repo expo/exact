@@ -60,7 +60,7 @@ internal class ListPlacement {
         var maximum: Float? = null
         var liveReport: ListReport? = null
         var restReport: ListReport? = null
-
+        val holding get() = gesture != null || restReport != null
 
         fun current(next: Request?): Request? =
             if (next != null && Integer.compareUnsigned(next.sequence, latest) <= 0) request else next
@@ -129,9 +129,7 @@ internal class ListPlacement {
     // and its reports in platform coordinates until the placement settles.
     fun shownScrollY(scene: SceneState, node: SceneNode): Float {
         val state = mounts[node.id] ?: return node.scrollY
-        if (state.gesture == null && state.restReport == null || state.generation != node.generation) {
-            return node.scrollY
-        }
+        if (!state.holding || state.generation != node.generation) return node.scrollY
         // Native views project the incoming scene before commit.
         val rows = incoming
         val request = if (rows == null) state.request else {
@@ -139,7 +137,6 @@ internal class ListPlacement {
             state.current(rows[node.id]?.second)
         }
         if (request == null || request.end) return node.scrollY
-        val applied = if (state.run == request.run) state.applied else 0f
         return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
     }
 
@@ -148,7 +145,7 @@ internal class ListPlacement {
     fun gestureMaxY(node: SceneNode): Float {
         val state = mounts[node.id] ?: return node.maxScrollY
         val request = state.request ?: return node.maxScrollY
-        if (state.generation != node.generation || state.gesture == null || request.end) return node.maxScrollY
+        if (state.generation != node.generation || !state.holding || request.end) return node.maxScrollY
         return (node.maxScrollY - state.unapplied(request)).toFloat().coerceAtLeast(node.scrollY)
     }
 
@@ -191,8 +188,7 @@ internal class ListPlacement {
 
     private fun report(scene: SceneState, node: SceneNode): ListReport {
         val maximum = gestureMaxY(node)
-        return ListReport(scene.revision, node.id, node.generation,
-            node.scrollY.coerceIn(0f, maximum), maximum)
+        return ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, maximum), maximum)
     }
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
@@ -236,7 +232,7 @@ internal class ListPlacement {
         if (report.resting) {
             // A recovery or publication under way will settle the surviving mount.
             if (!recovering && incoming == null) settle(scene, node, state)
-        } else if (node.scrollY.coerceIn(0f, node.maxScrollY) != report.offset) {
+        } else if (node.scrollY.coerceIn(0f, gestureMaxY(node)) != report.offset) {
             // Recheck any motion during delivery against the new quiet interval.
             move(scene, node, force = false)
         }
@@ -253,15 +249,12 @@ internal class ListPlacement {
         }
         val node = scene.nodes[id] ?: return
         if (node.generation != state.generation) return
-        // Capture the final live sample in gesture coordinates before releasing
-        // the adjusted maximum. The following rest notice uses the new native range.
         val last = report(scene, node)
         state.gesture = null
         state.liveReport = null
-        // A stationary drag still settles the planner, but has no scrollend.
         // The owner can withdraw the run on any live sample or on the last
         // report. Wait for the UI to receive that decision, even on an empty drain.
-        val finish = report(scene, node).copy(sequence = 0, epoch = state.epoch, resting = true)
+        val finish = last.copy(sequence = 0, epoch = state.epoch, resting = true)
         state.restReport = finish
         send(last.copy(completed = state.scrolled))
         send(finish)
@@ -282,10 +275,10 @@ internal class ListPlacement {
                 cancelled || request == null -> old
                 request.end -> maximum
                 else -> {
-                    val remaining = state.unapplied(request)
+                    val shift = state.unapplied(request)
                     state.run = request.run
                     state.applied = request.total
-                    (old.toDouble() + remaining).toFloat()
+                    (old + shift).toFloat()
                 }
             }.coerceIn(0f, maximum)
             if (old != target) node.scrollY = target

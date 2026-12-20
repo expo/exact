@@ -58,15 +58,28 @@ MainActor.assumeIsolated {
     precondition(list.mainAxis().offset == atEdit)
     precondition(host.placed.allSatisfy { $0.sequence == 0 })
     list.contentView.scrollToPosition(CGPoint(x: 0, y: release))
+    if atEdit > 200 {
+      // Core withdraws the request on the report that leaves the edit window.
+      host.onTake = {
+        guard host.changes.last == release else { return }
+        host.onTake = nil
+        host.snapshot?.placements[8] = nil
+        host.snapshot?.header.revision += 1
+      }
+    }
     NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
     host.flushMacScrollReports()
     let rest = list.mainAxis().offset
     precondition(
       rest == expected,
       "edit at \(atEdit), release at \(release), rested at \(rest), expected \(expected)")
-    let answer = host.placed.last
-    precondition(answer?.sequence == host.sequence && answer?.offset == expected)
-    precondition(answer?.cancelled == (atEdit > 200))
+    let answers = host.placed.filter { $0.sequence != 0 }
+    if atEdit > 200 {
+      precondition(host.onTake == nil && answers.isEmpty)
+    } else {
+      precondition(answers.count == 1 && answers[0].sequence == host.sequence)
+      precondition(answers[0].offset == expected && !answers[0].cancelled)
+    }
   }
 }
 
@@ -317,7 +330,7 @@ MainActor.assumeIsolated {
 MainActor.assumeIsolated {
   enum Outcome: CaseIterable {
     case returned, finalStep, lateStep, retained, refused, nextDrag, recycled
-    case slowWorker, unreadRetired, unreadRetained, reversal
+    case slowWorker, unreadRetired, unreadRetained, reversal, reversalNearStart
   }
   for outcome in Outcome.allCases {
     let host = SessionView()
@@ -334,11 +347,13 @@ MainActor.assumeIsolated {
       list.updateExtent(size)
     }
     list.updateExtent(size)
-    move(1800)
+    move(outcome == .reversalNearStart ? 200 : 1800)
     host.flushMacScrollReports()
     list.beginScrollGesture()
     if outcome == .finalStep || outcome == .reversal { move(1950) }
     host.flushMacScrollReports()
+    // The request can arrive between the first drag sample and its report.
+    if outcome == .reversalNearStart { move(350) }
     func deliver() {
       host.anchorShift = 3040
       list.updateExtent(size)
@@ -359,6 +374,8 @@ MainActor.assumeIsolated {
       move(1800)
     case .reversal:
       move(1700)
+    case .reversalNearStart:
+      move(100)
     case .finalStep:
       // Core started the correction at 1800, before the host received it.
       move(2050)
