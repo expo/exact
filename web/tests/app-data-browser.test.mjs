@@ -650,6 +650,7 @@ export async function countLetters(text: string) {
     delete env.TEST_LETTER;
     const page = await publishedPage(app, site, browser, env);
     const answer = page.getByTestId('answer');
+    expect(readFileSync(join(site, 'exact-app-modules/index.mjs'), 'utf8')).not.toContain('indexedDB');
     await answer.filter({ hasText: /^6$/ }).waitFor();
     await page.getByRole('button', { name: 'Again' }).click();
     await answer.filter({ hasText: /^7$/ }).waitFor();
@@ -1101,5 +1102,74 @@ test('the visible row survives scrolling past virtual list padding', async () =>
   } finally {
     await browser?.close();
     rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
+test('named sources keep bytes and concurrent queue appends through a reload', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-offline-'));
+  const site = join(app, 'site');
+  let browser;
+  try {
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: { id: 'org.exact.fixture.files', name: 'Notes' },
+      modules: ['app-sources'],
+    }));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  resource answer = offline() as shape string
+  view:
+    text answer testId="answer"
+`);
+    writeFileSync(join(app, 'app.ts'), "export { offline } from './offline.ts'");
+    writeFileSync(join(app, 'offline.ts'), `
+export async function offline() {
+  const { fs } = import.meta.storage
+  const { data, cache } = fs.directories
+  const image = cache + '/attachment'
+  const queue = data + '/queue'
+  const first = !(await fs.readdir(cache)).includes('attachment')
+  if (first) {
+    const bytes = new Uint8Array(80002)
+    bytes[1] = 11
+    const writing = fs.atomicWriteFile(image, bytes.subarray(1, 80001))
+    bytes[1] = 77
+    await writing
+    await fs.writeFile(queue, new Uint8Array([1]))
+    await Promise.all([2, 3].map(n => fs.appendFile(queue, new Uint8Array([n]))))
+  }
+  const saved = new Uint8Array(await fs.readFile(image))
+  const jobs = new Uint8Array(await fs.readFile(queue))
+  try {
+    await fs.writeFile(data + '/../outside', jobs)
+    return 'bad path accepted'
+  } catch {}
+  if (!first) {
+    await fs.rm(image)
+    if ((await fs.readdir(cache)).length !== 0) return 'delete failed'
+  }
+  return [first, saved.length, saved[0], jobs.sort().join('')].join(':')
+}`);
+    browser = await suiteBrowser();
+    const page = await publishedPage(app, site, browser);
+    await page.getByTestId('answer').filter({ hasText: /^true:80000:11:123$/ }).waitFor();
+    await page.reload();
+    await page.getByTestId('answer').filter({ hasText: /^false:80000:11:123$/ }).waitFor();
+    // Reuse the same browser origin and tab with a different app identity.
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: { id: 'org.exact.fixture.other', name: 'Other' },
+      modules: ['app-sources'],
+    }));
+    writeFileSync(join(app, 'offline.ts'), `
+export async function offline() {
+  const { fs } = import.meta.storage
+  return (await fs.readdir(fs.directories.data)).length ? 'wrong app' : 'empty'
+}`);
+    rmSync(site, { recursive: true });
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
+    expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    await page.reload();
+    await page.getByTestId('answer').filter({ hasText: /^empty$/ }).waitFor();
+  } finally {
+    await browser?.close();
+    rmSync(app, { recursive: true, force: true });
   }
 }, 30000);
