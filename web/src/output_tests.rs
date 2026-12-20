@@ -1,4 +1,38 @@
 #[test]
+fn native_shell_props_publish_the_authored_tree() {
+    use crate::expr_tests::build;
+
+    let plain = r#"component App:
+  view:
+    column:
+      row role="toolbar":
+        button "Save"
+"#;
+    let page = build(plain).unwrap();
+    assert!(page.contains(r#"role="toolbar""#));
+    assert!(page.contains(">Save<"));
+    assert!(!page.contains("<script"));
+    let placed = plain
+        .replace("column:", "column glassGroup=12:")
+        .replace("row ", r#"row toolbarPlacement="bottom" "#);
+    assert_eq!(build(&placed).unwrap(), page);
+
+    let live = r#"component App:
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    column:
+      row role="toolbar":
+        button (saved ? "Saved" : "Save") press=save
+"#;
+    let bound = live
+        .replace("column:", r#"column glassGroup=(saved ? "auto" : 12):"#)
+        .replace("row ", r#"row toolbarPlacement=(saved ? "" : "bottom") "#);
+    assert_eq!(build(&bound).unwrap(), build(live).unwrap());
+}
+
+#[test]
 fn reply_only_list_maximum_stays_within_its_brotli_ceiling() {
     use std::fs;
     let rows: toml::Value =
