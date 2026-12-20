@@ -191,6 +191,13 @@ impl Asm {
         self
     }
 
+    /// Run the framed def's action prop `prop` with `n` arguments from the stack.
+    pub fn call_action_prop(&mut self, prop: u16, n: u16) -> &mut Self {
+        self.emit(Opcode::CallActionProp, &prop.to_le_bytes());
+        self.w.u16(n);
+        self
+    }
+
     /// Send a mutation to `source` with `n` arguments from the stack (LLP 1016).
     pub fn send(&mut self, m: MutationsId, source: StrId, n: u16) -> &mut Self {
         self.emit(Opcode::Send, &m.0.to_le_bytes());

@@ -214,10 +214,10 @@ fn fragment_sources(
             ),
             O::List => (id as usize, None),
             O::NativeProps => (id as usize * 2, None),
-            O::JumpIfFalse | O::Pop | O::Send | O::Command => {
+            O::JumpIfFalse | O::Pop | O::Send | O::Command | O::CallActionProp => {
                 let arity = match op.op {
                     O::Send => op.args[2],
-                    O::Command => op.args[1],
+                    O::Command | O::CallActionProp => op.args[1],
                     _ => 1,
                 };
                 values.truncate(values.len().checked_sub(arity as usize)?);

@@ -189,6 +189,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 mut writes,
+                called_writes,
                 mut journal,
                 mut demands,
                 sends,
@@ -417,6 +418,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
+            }
+            // A called action's instance writes stage where it ran, after this action's own.
+            for (id, value, at) in called_writes {
+                at.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
             }
             let mut names = self.mounted.names.clone();
             let mut runs = 0;

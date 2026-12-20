@@ -81,6 +81,12 @@ pub(crate) fn framed_candidate(
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
+    // An action may call one of the component's typed action props: the caller's binding
+    // runs in the same turn (`Opcode::CallActionProp`).
+    let action_props: BTreeSet<&str> = (c.props.iter().zip(&ct.props))
+        .filter(|(_, t)| matches!(t, Ty::Action(Some(_))))
+        .map(|(p, _)| p.name.as_str())
+        .collect();
     let actions_ok = ct
         .actions
         .iter()
@@ -89,7 +95,7 @@ pub(crate) fn framed_candidate(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && stmts_pure_local(&a.body)
+                && stmts_pure_local(&a.body, &action_props)
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -161,14 +167,16 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
 
 /// Restrict local actions in Slice B to pure local state writes/control flow (no host commands,
 /// sends, navigation, origin writes, or timers).
-fn stmts_pure_local(stmts: &[Stmt]) -> bool {
+fn stmts_pure_local(stmts: &[Stmt], action_props: &BTreeSet<&str>) -> bool {
+    let pure = |s: &[Stmt]| stmts_pure_local(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
+        Stmt::Command { name, .. } => action_props.contains(name.as_str()),
         Stmt::If {
             then, otherwise, ..
-        } => stmts_pure_local(then) && stmts_pure_local(otherwise),
-        Stmt::Match { some, none, .. } => stmts_pure_local(&some.1) && stmts_pure_local(none),
-        Stmt::MatchArms { arms, .. } => arms.iter().all(|a| stmts_pure_local(&a.body)),
+        } => pure(then) && pure(otherwise),
+        Stmt::Match { some, none, .. } => pure(&some.1) && pure(none),
+        Stmt::MatchArms { arms, .. } => arms.iter().all(|a| pure(&a.body)),
         _ => false,
     })
 }

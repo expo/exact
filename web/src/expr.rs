@@ -96,6 +96,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         | O::FailureMoreResource | O::MoreResource | O::RetryResource
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
+        O::CallActionProp => Lowered("$f[i](...), the caller's bound action, in this turn"),
         O::NativeProps => Refused(NATIVE),
     }
 }
@@ -1313,6 +1314,14 @@ fn lower_checked(
                     None
                 }
                 Opcode::Return => None,
+                // The use's callback for the prop runs the caller's action inside this turn.
+                Opcode::CallActionProp => {
+                    let at = (stack.len().checked_sub(i.args[1] as usize))
+                        .ok_or("action prop arguments")?;
+                    let args: Vec<String> = stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    statements.push_str(&format!("$f[{id}]({});", args.join(",")));
+                    None
+                }
                 Opcode::Command => {
                     let count = i.args[1] as usize;
                     let command = plan.str(exact_plan::StrId(id));
@@ -1387,6 +1396,7 @@ fn lower_checked(
                         | Opcode::MoreResource
                         | Opcode::RetryResource
                         | Opcode::Send
+                        | Opcode::CallActionProp
                         | Opcode::Command => {
                             statements.push(';');
                             None

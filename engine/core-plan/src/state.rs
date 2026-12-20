@@ -648,7 +648,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 exact_plan::NodesId(*id)
             })
             .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
-        let (mut action, mut args) = self
+        let (action, args) = self
             .mounted
             .invocation(
                 &self.plan,
@@ -660,47 +660,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.run,
             )
             .map_err(ActionError::Event)?;
-        // Resolve framed component action-prop placeholders (`LLP 1243.002` D1/D2):
-        // walk outward through enclosing `component_use_frames`, evaluating any curried
-        // arguments in the caller's lexical context and prepending them to `args`.
-        let mut depth = 0usize;
-        while let Some((def_id, prop_idx)) = self.plan.component_action_prop(action) {
-            if depth >= 16 {
-                return Err(ActionError::Event(EventError::Argument(Trap::CallDepth {
-                    pc: 0,
-                })));
-            }
-            depth += 1;
-            let Some((use_id, caller_context)) = snapshot.context.enclosing_component_use() else {
-                return Err(ActionError::UnknownAction(action));
-            };
-            let u = self.plan.component_use(exact_plan::ComponentUsesId(use_id));
-            if u.def != def_id {
-                snapshot.context = caller_context;
-                continue;
-            }
-            let Some(uf) = self.plan.use_frame(exact_plan::ComponentUsesId(use_id)) else {
-                return Err(ActionError::UnknownAction(action));
-            };
-            let Some(ua_id) = uf.action_args.iter().nth(prop_idx as usize) else {
-                return Err(ActionError::UnknownAction(action));
-            };
-            let ua = self.plan.component_use_action(ua_id);
-            snapshot.context = caller_context;
-            let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
-            for arg_id in ua.curried.iter() {
-                let expr = self.plan.arg(arg_id).expr;
-                let steps = state.bodies.resolve(&self.plan, expr).map_err(|_| {
-                    ActionError::Event(EventError::Argument(Trap::Malformed { pc: 0 }))
-                })?;
-                let val = eval(state.run, &steps, &self.plan, &mut snapshot)
-                    .map_err(|t| ActionError::Event(EventError::Argument(t)))?;
-                combined.push(val);
-            }
-            combined.extend(args);
-            args = combined;
-            action = ua.target;
-        }
+        let (action, args) = resolve_action_prop(&self.plan, state, &mut snapshot, action, args)
+            .map_err(|e| match e {
+                Resolve::Trap(t) => ActionError::Event(EventError::Argument(t)),
+                Resolve::Unknown(a) => ActionError::UnknownAction(a),
+            })?;
         Ok((action, args, snapshot.context))
     }
 
@@ -965,6 +929,9 @@ struct Prepared {
 #[derive(Default)]
 struct ActionIntents {
     writes: Vec<(SlotsId, Value)>,
+    /// Writes to instance slots by an action a framed def called through an action prop,
+    /// each in the context that action ran in; the turn's own `context` stages the rest.
+    called_writes: Vec<(SlotsId, Value, Context<Value>)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
@@ -1056,6 +1023,65 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
 }
 
+/// Why an action prop did not resolve to the caller's action.
+enum Resolve {
+    Trap(Trap),
+    Unknown(ActionsId),
+}
+
+/// Follow `action` while it is an action-prop placeholder of a framed def (`LLP 1243.002`
+/// D1/D2): walk outward through the enclosing `component_use_frames`, evaluating each
+/// curried argument in the caller's lexical context and prepending it to `args`. Leaves
+/// `scope.context` at the context the resolved action runs in.
+fn resolve_action_prop<const DATA: bool>(
+    plan: &Plan,
+    state: &State,
+    scope: &mut Image<'_, DATA>,
+    mut action: ActionsId,
+    mut args: Vec<Value>,
+) -> Result<(ActionsId, Vec<Value>), Resolve> {
+    // Resolve framed component action-prop placeholders (`LLP 1243.002` D1/D2):
+    // walk outward through enclosing `component_use_frames`, evaluating any curried
+    // arguments in the caller's lexical context and prepending them to `args`.
+    let mut depth = 0usize;
+    while let Some((def_id, prop_idx)) = plan.component_action_prop(action) {
+        if depth >= 16 {
+            return Err(Resolve::Trap(Trap::CallDepth { pc: 0 }));
+        }
+        depth += 1;
+        let Some((use_id, caller_context)) = scope.context.enclosing_component_use() else {
+            return Err(Resolve::Unknown(action));
+        };
+        let u = plan.component_use(exact_plan::ComponentUsesId(use_id));
+        if u.def != def_id {
+            scope.context = caller_context;
+            continue;
+        }
+        let Some(uf) = plan.use_frame(exact_plan::ComponentUsesId(use_id)) else {
+            return Err(Resolve::Unknown(action));
+        };
+        let Some(ua_id) = uf.action_args.iter().nth(prop_idx as usize) else {
+            return Err(Resolve::Unknown(action));
+        };
+        let ua = plan.component_use_action(ua_id);
+        scope.context = caller_context;
+        let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
+        for arg_id in ua.curried.iter() {
+            let expr = plan.arg(arg_id).expr;
+            let steps = state
+                .bodies
+                .resolve(&plan, expr)
+                .map_err(|_| Resolve::Trap(Trap::Malformed { pc: 0 }))?;
+            let val = eval(state.run, &steps, &plan, scope).map_err(Resolve::Trap)?;
+            combined.push(val);
+        }
+        combined.extend(args);
+        args = combined;
+        action = ua.target;
+    }
+    Ok((action, args))
+}
+
 struct Image<'a, const DATA: bool> {
     journal: Vec<String>,
     context: Context<Value>,
@@ -1068,10 +1094,13 @@ struct Image<'a, const DATA: bool> {
     params: &'a [Value],
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     writes: Vec<(SlotsId, Value)>,
+    called_writes: Vec<(SlotsId, Value, Context<Value>)>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     did_reset: bool,
+    /// Action props followed through calls in this turn: a cycle traps at 16.
+    called: u8,
 }
 impl<'a, const DATA: bool> Image<'a, DATA> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -1087,10 +1116,12 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             params: &[],
             allowed: None,
             writes: Vec::new(),
+            called_writes: Vec::new(),
             demands: BTreeMap::new(),
             sends: Vec::new(),
             commands: Vec::new(),
             did_reset: false,
+            called: 0,
         }
     }
     fn read_cell(&mut self, cell: usize, pc: usize) -> Result<Value, Trap> {
@@ -1187,6 +1218,56 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             source,
             args,
         });
+        Ok(())
+    }
+    fn call_action_prop(&mut self, prop: u16, args: Vec<Value>, pc: usize) -> Result<(), Trap> {
+        let Some((plan, _)) = self.allowed else {
+            return Err(Trap::Malformed { pc });
+        };
+        if self.called >= 16 {
+            return Err(Trap::CallDepth { pc });
+        }
+        let (use_id, _) =
+            (self.context.enclosing_component_use()).ok_or(Trap::BadScope { pc, depth: 0 })?;
+        let def = plan.component_use(exact_plan::ComponentUsesId(use_id)).def;
+        let df = plan.def_frame(def).ok_or(Trap::Malformed { pc })?;
+        if u32::from(prop) >= df.action_props.len {
+            return Err(Trap::Malformed { pc });
+        }
+        let placeholder = ActionsId(df.action_props.start + u32::from(prop));
+        // The caller's action runs in this turn, after the statements before the call and
+        // before those after it: its intents join this action's in statement order.
+        let mut callee = Image::<DATA>::new(self.state, self.changes);
+        callee.questions = self.questions;
+        callee.context = self.context.clone();
+        let (action, args) = resolve_action_prop(plan, self.state, &mut callee, placeholder, args)
+            .map_err(|e| match e {
+                Resolve::Trap(t) => t,
+                Resolve::Unknown(_) => Trap::Malformed { pc },
+            })?;
+        let context = callee.context.clone();
+        callee.called = self.called + 1;
+        callee
+            .evaluate(plan, action, &args, &context)
+            .map_err(|e| match e {
+                ActionError::Trap(t) => t,
+                _ => Trap::Malformed { pc },
+            })?;
+        let owner = |&(slot, _): &(SlotsId, Value)| plan.slot(slot).owner.is_some();
+        let (own, root): (Vec<_>, Vec<_>) = callee.writes.into_iter().partition(owner);
+        self.writes.extend(root);
+        self.called_writes
+            .extend(own.into_iter().map(|(slot, v)| (slot, v, context.clone())));
+        self.called_writes.extend(callee.called_writes);
+        self.journal.extend(callee.journal);
+        for (index, demand) in callee.demands {
+            (self.demands.entry(index))
+                .and_modify(|d| *d = d.merge(demand))
+                .or_insert(demand);
+        }
+        self.sends.extend(callee.sends);
+        self.commands.extend(callee.commands);
+        self.did_reset |= callee.did_reset;
         Ok(())
     }
     fn command(

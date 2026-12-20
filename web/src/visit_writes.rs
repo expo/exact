@@ -489,6 +489,16 @@ impl Graph {
                 Record => plan.types[id].fields.len as usize,
                 List => id,
                 NativeProps => id * 2,
+                // The bound caller action is its own graph node; here it only takes its arguments.
+                CallActionProp => {
+                    stack.truncate(
+                        stack
+                            .len()
+                            .checked_sub(op.args[1] as usize)
+                            .ok_or_else(shape)?,
+                    );
+                    continue;
+                }
                 Command => {
                     let start = stack
                         .len()

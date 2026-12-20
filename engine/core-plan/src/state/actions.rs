@@ -85,7 +85,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 }
 
 impl<'a, const DATA: bool> Image<'a, DATA> {
-    fn evaluate(
+    pub(super) fn evaluate(
         &mut self,
         plan: &'a Plan,
         id: ActionsId,
@@ -186,6 +186,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
         }
         Ok(ActionIntents {
             writes: self.writes,
+            called_writes: self.called_writes,
             journal: self.journal,
             demands: self.demands,
             sends: self.sends,

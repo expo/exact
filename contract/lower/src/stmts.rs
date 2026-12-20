@@ -260,6 +260,14 @@ impl Lowerer<'_> {
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
             // `name, sev, "a", x`, and `observeAttributes(Shape(a=x))` becomes `"a", x`.
+            // A framed def's action calling its own action prop runs the caller's binding.
+            Stmt::Command { name, args, span } if self.action_prop_index(name).is_some() => {
+                let prop = self.action_prop_index(name).unwrap_or_default();
+                for arg in args {
+                    expr::compile(self, asm, arg, scope, locals)?;
+                }
+                asm.call_action_prop(prop, arguments(args.len(), *span)?);
+            }
             Stmt::Command { args, span, .. }
                 if self
                     .origin

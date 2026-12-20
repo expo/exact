@@ -418,6 +418,11 @@ pub trait Scope {
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// Run the active framed def's action prop `prop` with `args` in this turn, through the
+    /// enclosing use's binding (`LLP 1243.002` D1). Only an action's scope can.
+    fn call_action_prop(&mut self, _prop: u16, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
+        Err(Trap::Malformed { pc })
+    }
     /// Journal a refused intent; the caller keeps it only when its turn commits.
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// Whole renders may isolate each static site's reads from its siblings.
@@ -903,6 +908,18 @@ pub mod op {
         let args = f.stack.split_off(start);
         f.scope.command(name, args, s.pc)
     }
+    pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let prop = (s.operand >> 16) as u16;
+        let arity = (s.operand & 0xffff) as usize;
+        if f.depth != 0 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let start = f
+            .arguments(arity)
+            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
+        let args = f.stack.split_off(start);
+        f.scope.call_action_prop(prop, args, s.pc)
+    }
     pub fn store_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let slot = f.index(s, f.plan.slots.len())?;
         if f.depth != 0 {
@@ -973,6 +990,7 @@ handlers! {
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, NativeProps => native_props, Some => some, None => none,
+    CallActionProp => call_action_prop,
 }
 
 /// Decode one validated wire instruction using the format's operand table.
@@ -1020,7 +1038,7 @@ fn resolve(
                 (args[0] << 40) | (args[1] << 16) | args[2]
             }
             Opcode::Send => return Err("send.operand-range".into()),
-            Opcode::Command => (args[0] << 16) | (args[1] & 0xffff),
+            Opcode::Command | Opcode::CallActionProp => (args[0] << 16) | (args[1] & 0xffff),
             _ => call.map_or(args[0], |f| f.arity() as u64),
         };
         steps.push(Step { run, pc, operand });

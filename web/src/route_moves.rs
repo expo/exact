@@ -110,7 +110,7 @@ pub(super) fn stores_live(
             O::Jump | O::JumpIfNone | O::DropLocal | O::Refresh
             | O::MoreResource | O::RetryResource | O::Return => (0, None),
             O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, None),
-            O::Command => (inst.args[1], None),
+            O::Command | O::CallActionProp => (inst.args[1], None),
             O::Send => (inst.args[2], None),
             O::Call => {
                 let f = Stdlib::from_wire(id as u8)?;

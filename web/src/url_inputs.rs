@@ -420,7 +420,7 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                 Opcode::DropLocal => {
                     locals.pop();
                 }
-                Opcode::Command => {
+                Opcode::Command | Opcode::CallActionProp => {
                     for _ in 0..(ins.args[1] as usize) {
                         stack.pop();
                     }
