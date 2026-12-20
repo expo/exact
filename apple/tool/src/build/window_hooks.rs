@@ -18,11 +18,8 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
         .iter()
         .enumerate()
         .filter_map(|(idx, route)| {
-            let raw = plan.str(route.detents).trim();
-            if raw.is_empty() {
-                return None;
-            }
-            let words: Vec<String> = raw
+            let words: Vec<String> = plan
+                .str(route.detents)
                 .split(|c: char| c == ',' || c.is_ascii_whitespace())
                 .filter(|w| !w.is_empty())
                 .map(str::to_owned)
@@ -171,9 +168,7 @@ pub(super) fn emit_initial_detent_hook(
     let cases: Vec<String> = route_detents
         .iter()
         .filter_map(|(route, words)| {
-            let (_, Some(initial)) = ordered_route_detents(*route, words)? else {
-                return None;
-            };
+            let initial = ordered_route_detents(*route, words)?.1?;
             Some(format!("  case {route}: return {initial}"))
         })
         .collect();
@@ -1129,7 +1124,8 @@ public func exactUIKitGroupedInsets(
             }
             out.push_str(
                 "}\n\
-                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n",
+                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n\
+                 @MainActor @inline(__always) func animatingKeyboardResize(_ view: SessionView) -> Bool { KeyboardHost.animatingResize(view) }\n",
             );
         }
     }
@@ -1174,6 +1170,9 @@ pub(crate) fn attach_effect_hosts(
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
+    }
+    if !canvas && (reloadable || exact_core_link::plan_paints_accent(plan)) {
+        sources.push(crate::root().join("apple/accent/AccentPaint.swift"));
     }
     let box_shadow = !canvas && (reloadable || exact_core_link::plan_uses_box_shadow(plan));
     let transform = !canvas && (reloadable || uses_transform);
