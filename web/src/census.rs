@@ -153,6 +153,7 @@ pub(crate) struct Census {
     pub(crate) route_selectors: BTreeMap<(String, String), usize>,
     pub(crate) shared_region_url: bool,
     pub(crate) region_template: bool,
+    pub(crate) defer_art: bool,
     #[cfg(test)]
     pub(crate) publication_work: std::rc::Rc<PublicationWork>,
     #[cfg(test)]

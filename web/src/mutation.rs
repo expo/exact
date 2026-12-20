@@ -1001,6 +1001,7 @@ pub(crate) fn script(
         .insert_str(0, crate::bindings::data_attr_step(plan));
     row_hooks.attrs.insert_str(0, guard);
     row_hooks.settle_cancelled_input = !routed;
+    row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.client_shell = plan.facts.route_options.client_shell;
@@ -1112,6 +1113,7 @@ pub(crate) fn script(
             dom,
             crate::head::enabled(authored.unwrap_or(plan)),
             routed && !omit_dead_each,
+            plan.facts.tx_split && plan.facts.live_rows.borrow().has_artwork(),
             plan.facts.fixed_buttons.get(),
             row_hooks.mount,
             row_hooks.placement(),
@@ -1228,6 +1230,9 @@ pub(crate) fn script(
         )?;
     }
     js = crate::tx_opt::prune_dead_mutation_runtime(plan, development, delivery, cold_patch, js);
+    if plan.facts.tx_split {
+        page.boot.writer = crate::region_tx::Writer::record(&mut js);
+    }
     let mut tail_remove = None;
     if !remove_script
         && crate::routes::joined(plan)
@@ -1293,6 +1298,7 @@ pub(crate) fn script(
         js.push_str(remove);
     }
     if plan.facts.tx_split {
+        page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
     }
     let adopt = js.len();

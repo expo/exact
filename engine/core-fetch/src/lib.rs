@@ -22,7 +22,14 @@ pub const FETCHES: FetchLink = FetchLink {
 pub const FAILURE_RECORDS: FetchLink = FetchLink {
     failure: Some(&exact_core_data::FetchFailures {
         decode: failure,
-        http_reason: exact_js_value::declared::http_reason,
+        http_reason: |_, _, body| exact_js_value::declared::http_reason(body),
+    }),
+    ..FETCHES
+};
+pub const REFUSAL_FIELDS: FetchLink = FetchLink {
+    failure: Some(&exact_core_data::FetchFailures {
+        decode: failure,
+        http_reason: exact_js_value::declared::http_refusal,
     }),
     ..FETCHES
 };

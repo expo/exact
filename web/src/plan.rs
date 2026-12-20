@@ -394,7 +394,7 @@ impl<'p> Plan<'p> {
             | O::RetryResource
             | O::Return => (0, false),
             O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
-            O::Command => (ins.args[1] as usize, false),
+            O::Command | O::CallActionProp => (ins.args[1] as usize, false),
             O::Send => (ins.args[2] as usize, false),
             O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
             O::Number

@@ -412,7 +412,7 @@ pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
@@ -438,6 +438,50 @@ impl LiveRows {
         self.href = true;
         format!("$href({value})")
     }
+
+    // A template can import a helper only if every opening session provides it.
+    pub fn common(self, other: Self) -> Self {
+        Self {
+            image: self.has_image() && other.has_image(),
+            media: self.media && other.media,
+            href: self.href && other.href,
+            motion: self.motion && other.motion,
+            symbols: self.symbols && other.symbols,
+            artwork: self.has_artwork() && other.has_artwork(),
+            kept: false,
+        }
+    }
+
+    fn has_image(self) -> bool {
+        self.image || self.symbols
+    }
+
+    pub fn has_artwork(self) -> bool {
+        self.symbols || self.artwork
+    }
+
+    pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
+        let mut helpers = String::new();
+        if defer_art && self.has_artwork() {
+            helpers.push_str(super::props::artwork::METHODS);
+        }
+        if self.symbols && !shared.symbols {
+            helpers.push_str(&super::props::artwork::runtime(plan, defer_art));
+        }
+        if self.has_image() && !shared.has_image() {
+            helpers.push_str(&super::props::image_runtime(plan));
+        }
+        if self.media && !shared.media {
+            helpers.push_str(&super::props::media_runtime(plan));
+        }
+        if self.href && !shared.href {
+            helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
+        }
+        if self.motion && !shared.motion {
+            helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
+        }
+        helpers
+    }
 }
 
 /// Specialise the DOM writer before combining it with authored expressions.
@@ -447,24 +491,8 @@ pub(crate) fn specialize(
     dom: &mut String,
 ) -> Result<(), String> {
     runtime(plan, dom)?;
-    let rows = plan.facts.live_rows.take();
-    page.boot.kept = rows.kept;
-    let helpers = &mut page.row_helpers;
-    if rows.symbols {
-        helpers.push_str(&super::props::artwork::runtime(plan));
-    }
-    if rows.symbols || rows.image {
-        helpers.push_str(&super::props::image_runtime(plan));
-    }
-    if rows.media {
-        helpers.push_str(&super::props::media_runtime(plan));
-    }
-    if rows.href {
-        helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
-    }
-    if rows.motion {
-        helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
-    }
+    page.boot.rows = plan.facts.live_rows.take();
+    page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
     Ok(())
 }
 
@@ -482,14 +510,28 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
+const ART: &str = "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}";
+const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
+
+// Reserve the branch before focus guards and ranges rewrite child traversal.
+pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
+    if !plan.facts.tx_split {
+        ""
+    } else if plan.facts.live_rows.borrow().has_artwork() {
+        ART
+    } else {
+        crate::region_tx::Writer::PAINT
+    }
+}
+
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
-    let rows = plan.facts.live_rows.borrow();
-    let artwork = rows.symbols || rows.artwork;
-    if artwork {
+    let artwork = plan.facts.live_rows.borrow().has_artwork();
+    if artwork && !plan.facts.tx_split {
+        let children = "else patch(node,row.children);";
         hook(
             dom,
-            "else patch(node,row.children);",
-            "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}else patch(node,row.children);",
+            children,
+            &format!("{ART}{children}"),
             "symbol contents",
         )?;
     }
@@ -498,14 +540,14 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             NodeType::from_wire(n.node_type)
                 .is_some_and(|kind| matches!(disposition(kind), Disposition::Element(_, SVG)))
         });
-    if svg {
+    if svg || plan.facts.tx_split {
         let from = "document.createElement(row.tag)";
-        hook(
-            dom,
-            from,
-            "row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag)",
-            "SVG live projection",
-        )?;
+        let create = if svg {
+            CREATE_NS
+        } else {
+            crate::region_tx::Writer::MAKE
+        };
+        hook(dom, from, &format!("{create}{from}"), "SVG live projection")?;
     }
     let removes_attribute = |site, b: exact_plan::BindingsRow| match PropId::from_wire(b.id) {
         Some(PropId::AccessibilityRole) => {
