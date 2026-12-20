@@ -640,23 +640,34 @@ pub(super) fn parse(
         }
         (PaintField::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
-            let role_paint =
-                allow_roles && matches!(field, PaintField::Background | PaintField::Border(_));
-            let literal = match colour {
-                ColorValue::Role(role) if role_paint => {
-                    return Some(PaintOp::role(field, role + 1))
-                }
-                ColorValue::Platform(_) if role_paint => return None,
-                ColorValue::Platform(pid) => {
+            let supports_roles = matches!(field, PaintField::Background | PaintField::Border(_));
+            let colour = match colour {
+                ColorValue::Platform(pid) if !allow_roles || !supports_roles => {
                     exact_kernel_style::style::roles::platform(pid)?.fallback
                 }
                 ColorValue::Wide(_) => colour.fallback(),
                 other => other,
             };
-            let pair = match literal {
+            let pair = match colour {
+                ColorValue::Role(role) if allow_roles && supports_roles => {
+                    return Some(PaintOp::role(field, role + 1))
+                }
+                ColorValue::Role(role) => {
+                    let pair = super::resolve_role_pair(p, role)?;
+                    if supports_roles
+                        && exact_kernel_style::style::roles::follows_accent(role, false)
+                        && presents(p)
+                    {
+                        return match field {
+                            PaintField::Background => Some(PaintOp::accent_background(pair)),
+                            PaintField::Border(i) => Some(PaintOp::accent_border(i, pair)),
+                            _ => None,
+                        };
+                    }
+                    pair
+                }
                 ColorValue::Fixed(c) => [c.0; 2],
                 ColorValue::LightDark(a, b) => [a.0, b.0],
-                ColorValue::Role(role) => super::resolve_role_pair(p, role)?,
                 _ => return None,
             };
             match field {
@@ -668,4 +679,13 @@ pub(super) fn parse(
         }
         _ => None,
     }
+}
+
+fn presents(p: &Plan) -> bool {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    exact_core_plan::dialog_commands_required(p)
+        || exact_core_plan::needs_dialogs(p)
+        || p.routes
+            .iter()
+            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
 }

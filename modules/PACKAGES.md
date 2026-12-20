@@ -8,11 +8,13 @@ before adding a package to `app.json`.
 
 ## Where packages run
 
-On **iOS, Android, macOS and Linux**, the only standard package call
-available from Contract is `writeText(text=value)` from `@exact/clipboard`
-as a statement. Wider iOS and Android support is planned. For other
-device features, check the [built-ins](BUILTINS.md) or supply an
-[app-owned module](AUTHORING.md) for each target.
+On **iOS, Android, macOS and Linux**, Contract can call
+`writeText(text=value)` from `@exact/clipboard` as a statement. In a
+standalone iOS app without collections, Canvas drawers or `worlds`, it
+can also call `startAudioRecording` and `stopAudioRecording` from
+[`@exact/media`](#exactmedia). Wider iOS and Android support is planned.
+For other device features, check the [built-ins](BUILTINS.md) or supply
+an [app-owned module](AUTHORING.md) for each target.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a
@@ -235,7 +237,10 @@ All five targets refuse the listener operations.
 
 ### `@exact/media`
 
-Web only. Records audio from the microphone and takes photos with the camera.
+Records audio from the microphone and takes photos with the camera. The
+web runs all three operations. A standalone iOS app without collections,
+Canvas drawers or `worlds` runs `startAudioRecording` and
+`stopAudioRecording`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -244,17 +249,22 @@ Web only. Records audio from the microphone and takes photos with the camera.
 | `takePhoto` | none | `string` | `media.camera` |
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
-On the web, match `result.path` and pass the string in `some(path)` to a
+On iOS and the web, match `result.path` and pass the string in `some(path)` to a
 `local/` provider. Each finished clip has its own `app:/tmp/` file.
 Cancelling before the microphone opens yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
-`"fs.read app:/tmp"` to the app's `grants`. In `implementation({storage})`,
-`await storage.fs.readFile(path)` returns a fresh `ArrayBuffer` on each
-attempt. To discard the clip, declare `requires fs.write`, grant
-`"fs.write app:/tmp"` and call `await storage.fs.rm(path)`. The session
-drops any remaining clips when it ends. A path cannot reopen a clip after
-a reload.
+`"fs.read app:/tmp"` to the app's `grants`. To discard a clip, declare `requires fs.write` and
+grant `"fs.write app:/tmp"`. Each read returns a fresh copy. The session
+deletes any remaining clips when it ends.
+
+- On iOS, add `apple.permissions.NSMicrophoneUsageDescription` to
+  `app.json` and start recording from a foreground user action. In the
+  Swift provider, use `try await self.context.readFile(path, for: call)`
+  for the bytes and `try await self.context.removeFile(path, for: call)`
+  to discard them. Pass the operation's `CallContext` as `call`.
+- On the web, use `await storage.fs.readFile(path)` and
+  `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo.
 
@@ -292,9 +302,10 @@ to an origin. For an app that signs in to its own backend, see the
 
 ### `@exact/photos`
 
-Only the web supports `pickMedia`. The web check also accepts
-`queryLibrary`, but the browser adapter has no implementation and the
-call fails at runtime. The four native targets refuse both calls.
+On the web, use `pickMedia` to let the user choose photos and videos.
+The browser picker returns only the selected files. `exact check web`
+refuses `queryLibrary` even with the `photos.library` grant. The four
+native targets refuse both calls.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|

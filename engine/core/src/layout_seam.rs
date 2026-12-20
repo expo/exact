@@ -325,7 +325,8 @@ pub struct Extended {
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
     // Scrollports and text interiors are mutually exclusive. Both keep four
-    // edges in `padding`; only a scrollport sets the scroll presence bit.
+    // edges in `padding`. A field uses the two vertical edges for its
+    // reveal margins. Only a scrollport sets the scroll presence bit.
     bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,
     pub interactive: Option<bool>,
@@ -349,7 +350,10 @@ impl Extended {
         if self.decoration != 0 {
             return true;
         }
-        self.snap != 0 || self.horizontal_scroll() || self.bounds.padding != [0; 4]
+        self.snap != 0
+            || self.horizontal_scroll()
+            || self.bounds.padding != [0; 4]
+            || self.field_margin_units() != [0; 2]
     }
     /// The nonempty sections, in wire order: border, scroll bounds, typography,
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
@@ -531,7 +535,7 @@ pub struct LayoutSeam {
     #[cfg(test)]
     recomputed: usize,
     #[cfg(test)]
-    mount_cascades: usize,
+    pub(crate) mount_cascades: usize,
     token_work: crate::style_ir::TokenWork,
     /// The session's column of the kernel's text-style table, by its index.
     column: u8,
@@ -911,12 +915,7 @@ impl LayoutSeam {
                 self.insets.as_deref(),
                 self.border_grid,
             )?;
-            let cacheable = (inline.is_empty()
-                && !style.has_custom_tokens()
-                && parent_style
-                    .as_deref()
-                    .is_none_or(|p| !p.has_custom_tokens()))
-            .then_some(mount_key);
+            let cacheable = inline.is_empty().then_some(mount_key);
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
             if let Some(insets) = &mut self.insets {
