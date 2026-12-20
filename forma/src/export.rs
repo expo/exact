@@ -117,35 +117,12 @@ fn modes(f: &Folding, mut tuple: usize) -> Vec<(String, String)> {
 /// and for the light side of one naming an axis `under scheme=dark`, the
 /// line that tuple's light side comes from.
 fn source<'a>(f: &Folding, t: &'a Token, modes: &[(String, String)], dark: bool) -> &'a str {
-    if t.whens.is_empty() {
-        return &t.value.value;
-    }
-    let under = |axis: &str| {
+    let chosen = select(t, modes, dark, |axis| {
         f.design
             .axes
             .iter()
             .any(|a| a.name.value == axis && a.under_dark)
-    };
-    let mut best: Option<(usize, usize, bool)> = None;
-    let mut best_base: Option<(usize, usize)> = None;
-    for (i, w) in t.whens.iter().enumerate() {
-        if !w.conds.iter().all(|c| modes.contains(c)) {
-            continue;
-        }
-        let len = w.conds.len();
-        let has_under = !dark && w.conds.iter().any(|(a, _)| under(a));
-        if best.is_none_or(|(_, n, _)| len > n) {
-            best = Some((i, len, has_under));
-        }
-        if !dark && !has_under && best_base.is_none_or(|(_, n)| len > n) {
-            best_base = Some((i, len));
-        }
-    }
-    let chosen = match best {
-        Some((_, _, true)) => best_base.map(|(i, _)| i),
-        Some((i, _, false)) => Some(i),
-        None => None,
-    };
+    });
     chosen.map_or(&t.value.value, |w| &t.whens[w].value.value)
 }
 
@@ -438,22 +415,7 @@ pub fn dtcg(f: &Folding, vocab: &Vocab) -> Result<String, Vec<Diagnostic>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let ir_text = f.ir();
-    let digest = ir_text
-        .lines()
-        .take(4)
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("\"digest\": \"")
-                .and_then(|rest| rest.strip_suffix("\","))
-                .map(str::to_owned)
-        })
-        .or_else(|| {
-            serde_json::from_str::<Value>(&ir_text)
-                .ok()
-                .and_then(|ir| ir["digest"].as_str().map(str::to_string))
-        })
-        .unwrap_or_default();
+    let digest = crate::ir::design_digest(f);
     let header = json!({
         "export": MARK,
         "design": f.design.name,
@@ -563,29 +525,26 @@ fn same(a: &Value, b: &Value) -> bool {
 /// hold; for the light side of one naming an axis `under scheme=dark`, the
 /// line without such axes.
 pub(crate) fn branch(t: &Token, under: &[&str], modes: &Modes, dark: bool) -> Option<usize> {
-    if t.whens.is_empty() {
-        return None;
-    }
-    let mut best: Option<(usize, usize, bool)> = None;
-    let mut best_base: Option<(usize, usize)> = None;
-    for (i, w) in t.whens.iter().enumerate() {
-        if !w.conds.iter().all(|c| modes.contains(c)) {
-            continue;
-        }
-        let len = w.conds.len();
-        let has_under = !dark && w.conds.iter().any(|(a, _)| under.contains(&a.as_str()));
-        if best.is_none_or(|(_, n, _)| len > n) {
-            best = Some((i, len, has_under));
-        }
-        if !dark && !has_under && best_base.is_none_or(|(_, n)| len > n) {
-            best_base = Some((i, len));
-        }
-    }
-    match best {
-        Some((_, _, true)) => best_base.map(|(i, _)| i),
-        Some((i, _, false)) => Some(i),
-        None => None,
-    }
+    select(t, modes, dark, |axis| under.contains(&axis))
+}
+
+fn select(
+    t: &Token,
+    modes: &[(String, String)],
+    dark: bool,
+    under: impl Fn(&str) -> bool,
+) -> Option<usize> {
+    t.whens
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, w)| {
+            w.conds
+                .iter()
+                .all(|c| modes.contains(c) && (dark || !under(&c.0)))
+        })
+        .max_by_key(|(_, w)| w.conds.len())
+        .map(|(i, _)| i)
 }
 
 /// The two sides of a top-level `light-dark(a, b)`, as written.

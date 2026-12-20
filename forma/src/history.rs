@@ -134,34 +134,16 @@ pub fn edits(old: Option<&Design>, new: Option<&Design>) -> Result<Vec<Edit>, St
         (What::Param, &a.params, &b.params),
     ] {
         for (name, x, y) in union(before, after, |t| &t.name.value) {
-            let no_whens =
-                x.is_none_or(|t| t.whens.is_empty()) && y.is_none_or(|t| t.whens.is_empty());
-            if no_whens {
-                let (bx, by) = (
-                    x.map(|t| t.value.value.trim()),
-                    y.map(|t| t.value.value.trim()),
-                );
+            for when in branches(x, y) {
+                let (bx, by) = (branch_str(x, when), branch_str(y, when));
                 if bx != by {
                     out.push(Edit {
                         what,
                         name: name.to_string(),
-                        when: Vec::new(),
+                        when: when.to_vec(),
                         before: bx.map(str::to_owned),
                         after: by.map(str::to_owned),
                     });
-                }
-            } else {
-                for when in branches(x, y) {
-                    let (bx, by) = (branch_str(x, &when), branch_str(y, &when));
-                    if bx != by {
-                        out.push(Edit {
-                            what,
-                            name: name.to_string(),
-                            when,
-                            before: bx.map(str::to_owned),
-                            after: by.map(str::to_owned),
-                        });
-                    }
                 }
             }
             if let (Some(x), Some(y)) = (x, y) {
@@ -244,64 +226,33 @@ fn same_component(a: &crate::component::Component, b: &crate::component::Compone
 /// What a design declares twice, in words, if anything: the checker refuses
 /// it, but a past version is read unchecked.
 fn ambiguous(d: &Design) -> Option<String> {
-    fn check<'a>(
+    fn twice<'a>(
         seen: &mut HashSet<&'a str>,
-        len: usize,
-        iter: impl Iterator<Item = &'a str>,
+        mut names: impl ExactSizeIterator<Item = &'a str>,
         what: &str,
     ) -> Option<String> {
-        if len <= 1 {
+        if names.len() < 2 {
             return None;
         }
         seen.clear();
-        seen.reserve(len);
-        for n in iter {
-            if !seen.insert(n) {
-                return Some(format!("declares the {what} `{n}` twice"));
-            }
-        }
-        None
+        seen.reserve(names.len());
+        names
+            .find(|n| !seen.insert(*n))
+            .map(|n| format!("declares the {what} `{n}` twice"))
     }
-    let mut seen: HashSet<&str> = HashSet::new();
-    if let Some(err) = check(
-        &mut seen,
-        d.axes.len(),
-        d.axes.iter().map(|x| x.name.value.as_str()),
-        "axis",
-    )
-    .or_else(|| {
-        check(
-            &mut seen,
-            d.dials.len(),
-            d.dials.iter().map(|x| x.name.value.as_str()),
-            "dial",
-        )
-    })
-    .or_else(|| {
-        check(
-            &mut seen,
-            d.tokens.len(),
-            d.tokens.iter().map(|x| x.name.value.as_str()),
-            "token",
-        )
-    })
-    .or_else(|| {
-        check(
-            &mut seen,
-            d.params.len(),
-            d.params.iter().map(|x| x.name.value.as_str()),
-            "param",
-        )
-    })
-    .or_else(|| {
-        check(
-            &mut seen,
-            d.icons.len(),
-            d.icons.iter().map(|x| x.name.value.as_str()),
-            "icon",
-        )
-    }) {
-        return Some(err);
+    let mut seen = HashSet::new();
+    let axes = d.axes.iter().map(|x| x.name.value.as_str());
+    let dials = d.dials.iter().map(|x| x.name.value.as_str());
+    fn names(t: &Token) -> &str {
+        t.name.value.as_str()
+    }
+    if let Some(error) = twice(&mut seen, axes, "axis")
+        .or_else(|| twice(&mut seen, dials, "dial"))
+        .or_else(|| twice(&mut seen, d.tokens.iter().map(names), "token"))
+        .or_else(|| twice(&mut seen, d.params.iter().map(names), "param"))
+        .or_else(|| twice(&mut seen, d.icons.iter().map(names), "icon"))
+    {
+        return Some(error);
     }
     // A `when` naming an axis twice reads as no set of conditions.
     for t in d.tokens.iter().chain(&d.params) {
@@ -416,72 +367,20 @@ pub fn revert(old: &Design, new: &Design, now: &Design) -> Revert {
     let has_params = all.iter().any(|e| e.what == What::Param);
     // Each version's entries by name, made once (linear: the checker
     // bound's sweep).
-    let empty_axes: &[Axis] = &[];
-    let empty_dials: &[Dial] = &[];
-    let empty_tokens: &[Token] = &[];
-    let new_axes = ByName::new(if has_axes { &new.axes } else { empty_axes }, |x| {
-        &x.name.value
-    });
-    let new_tokens = ByName::new(
-        if has_tokens {
-            &new.tokens
-        } else {
-            empty_tokens
-        },
-        |x| &x.name.value,
-    );
-    let new_params = ByName::new(
-        if has_params {
-            &new.params
-        } else {
-            empty_tokens
-        },
-        |x| &x.name.value,
-    );
-    let now_axes = ByName::new(if has_axes { &now.axes } else { empty_axes }, |x| {
-        &x.name.value
-    });
-    let now_dials = ByName::new(if has_dials { &now.dials } else { empty_dials }, |x| {
-        &x.name.value
-    });
-    let now_tokens = ByName::new(
-        if has_tokens {
-            &now.tokens
-        } else {
-            empty_tokens
-        },
-        |x| &x.name.value,
-    );
-    let now_params = ByName::new(
-        if has_params {
-            &now.params
-        } else {
-            empty_tokens
-        },
-        |x| &x.name.value,
-    );
-    let old_axes = ByName::new(if has_axes { &old.axes } else { empty_axes }, |x| {
-        &x.name.value
-    });
-    let old_dials = ByName::new(if has_dials { &old.dials } else { empty_dials }, |x| {
-        &x.name.value
-    });
-    let old_tokens = ByName::new(
-        if has_tokens {
-            &old.tokens
-        } else {
-            empty_tokens
-        },
-        |x| &x.name.value,
-    );
-    let old_params = ByName::new(
-        if has_params {
-            &old.params
-        } else {
-            empty_tokens
-        },
-        |x| &x.name.value,
-    );
+    fn index<T>(needed: bool, entries: &[T], name: impl Fn(&T) -> &String) -> ByName<'_, T> {
+        ByName::new(if needed { entries } else { &[] }, name)
+    }
+    let new_axes = index(has_axes, &new.axes, |x| &x.name.value);
+    let new_tokens = index(has_tokens, &new.tokens, |x| &x.name.value);
+    let new_params = index(has_params, &new.params, |x| &x.name.value);
+    let now_axes = index(has_axes, &now.axes, |x| &x.name.value);
+    let now_dials = index(has_dials, &now.dials, |x| &x.name.value);
+    let now_tokens = index(has_tokens, &now.tokens, |x| &x.name.value);
+    let now_params = index(has_params, &now.params, |x| &x.name.value);
+    let old_axes = index(has_axes, &old.axes, |x| &x.name.value);
+    let old_dials = index(has_dials, &old.dials, |x| &x.name.value);
+    let old_tokens = index(has_tokens, &old.tokens, |x| &x.name.value);
+    let old_params = index(has_params, &old.params, |x| &x.name.value);
     // The server resolves short and full names to the same line (LLP 1121
     // stage 7 B). An inverse must not set it by one name then unset the other.
     let respelled: HashSet<&str> = if has_params {
@@ -826,15 +725,18 @@ impl<'a, T> ByName<'a, T> {
 
 /// The default (no conditions) and every `when` either version has, in
 /// order; conditions the same in any order are one branch.
-fn branches(a: Option<&Token>, b: Option<&Token>) -> Vec<Vec<(String, String)>> {
-    let mut out = vec![Vec::new()];
-    let mut seen = HashSet::from([Vec::new()]);
-    for w in a.into_iter().chain(b).flat_map(|t| &t.whens) {
-        if seen.insert(conds_key(&w.conds)) {
-            out.push(w.conds.clone());
-        }
-    }
-    out
+fn branches<'a>(
+    a: Option<&'a Token>,
+    b: Option<&'a Token>,
+) -> impl Iterator<Item = &'a [(String, String)]> {
+    let mut seen = HashSet::new();
+    let whens = a
+        .into_iter()
+        .chain(b)
+        .flat_map(|t| &t.whens)
+        .filter(move |w| !w.conds.is_empty() && seen.insert(conds_key(&w.conds)))
+        .map(|w| w.conds.as_slice());
+    std::iter::once(&[][..]).chain(whens)
 }
 
 fn branch_str<'a>(t: Option<&'a Token>, when: &[(String, String)]) -> Option<&'a str> {
@@ -871,10 +773,9 @@ fn same_token(a: &Token, b: &Token) -> bool {
 
 /// Whether the values two lists share come in the same order.
 fn same_order(a: &[String], b: &[String]) -> bool {
-    let mut bi = b.iter().filter(|v| a.contains(v));
     a.iter()
         .filter(|v| b.contains(v))
-        .all(|v| bi.next() == Some(v))
+        .eq(b.iter().filter(|v| a.contains(v)))
 }
 
 /// For each of `old`'s tokens, the first after it that `now` has: where a

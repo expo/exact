@@ -642,23 +642,17 @@ fn when(l: &Line, errors: &mut Vec<Diagnostic>) -> Option<When> {
         errors.push(syntax(l, shape));
         return None;
     };
-    let needs_tight = {
-        let b = conds.as_bytes();
-        b.iter().enumerate().any(|(i, &c)| {
-            c == b'='
-                && (i.checked_sub(1).is_some_and(|p| b[p].is_ascii_whitespace())
-                    || b.get(i + 1).is_some_and(u8::is_ascii_whitespace))
-        })
-    };
-    let tight_owned;
-    let tight: &str = if needs_tight {
-        tight_owned = lex::tight_equals(conds);
-        &tight_owned
+    let tight;
+    let normalized = if conds.match_indices('=').any(|(i, _)| {
+        conds[..i].ends_with(char::is_whitespace) || conds[i + 1..].starts_with(char::is_whitespace)
+    }) {
+        tight = lex::tight_equals(conds);
+        tight.as_str()
     } else {
         conds
     };
     let mut parsed = Vec::with_capacity(2);
-    for c in tight.split_whitespace() {
+    for c in normalized.split_whitespace() {
         match c.split_once('=') {
             Some((a, v)) if lex::is_ident(a) && lex::is_ident(v) => {
                 parsed.push((a.to_string(), v.to_string()))

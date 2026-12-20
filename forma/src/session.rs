@@ -475,29 +475,10 @@ fn changed_tokens(before: Option<&Folding>, after: Option<&Folding>) -> Vec<Stri
     out
 }
 
-fn role_matches(r: &crate::Role, row: &str) -> bool {
-    if r.system {
-        r.name.eq_ignore_ascii_case(row)
-    } else {
-        row.as_bytes()
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case(b"-exact-"))
-            && r.name.eq_ignore_ascii_case(&row[7..])
-    }
-}
-
 fn eq_bare_role(a: &str, b: &str) -> bool {
-    fn strip(s: &str) -> &str {
-        if s.as_bytes()
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case(b"-exact-"))
-        {
-            &s[7..]
-        } else {
-            s
-        }
-    }
-    strip(a).eq_ignore_ascii_case(strip(b))
+    crate::exact_role(a)
+        .unwrap_or(a)
+        .eq_ignore_ascii_case(crate::exact_role(b).unwrap_or(b))
 }
 
 /// What decides live or rebuild, the plan's retained shape: the axes with
@@ -551,7 +532,7 @@ fn shape(f: &Folding, retention: Option<&Retention>, vocab: &Vocab) -> String {
         for v in &t.values {
             let is_accent = match v {
                 crate::Value::Color(crate::Folded::Host(crate::Host::Role(row))) => {
-                    vocab.roles.iter().any(|r| r.accent && role_matches(r, row))
+                    vocab.roles.iter().any(|r| r.accent && r.matches_row(row))
                 }
                 _ => false,
             };

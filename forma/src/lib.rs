@@ -135,6 +135,21 @@ pub struct Role {
     pub accent: bool,
 }
 
+fn exact_role(row: &str) -> Option<&str> {
+    let (prefix, name) = row.split_at_checked(7)?;
+    prefix.eq_ignore_ascii_case("-exact-").then_some(name)
+}
+
+impl Role {
+    fn matches_row(&self, row: &str) -> bool {
+        if self.system {
+            self.name.eq_ignore_ascii_case(row)
+        } else {
+            exact_role(row).is_some_and(|name| self.name.eq_ignore_ascii_case(name))
+        }
+    }
+}
+
 /// What a design is checked against: the schema's vocabulary, which the
 /// caller reads from `kernel/tables/schema.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -364,19 +379,8 @@ fn type_fixed(design: &Design, tokens: &[Checked]) -> Vec<Diagnostic> {
 /// WCAG 2's text ratio, below which a declared pair is warned of.
 pub const TEXT_CONTRAST: f64 = 4.5;
 
-/// Each declared pair (`pair=`, D3) whose colours, in some tuple and scheme,
-/// fall below 4.5:1: one warning a pair, at its lowest, naming the tuple,
-/// the scheme and the ratio. A residual side (a role, a platform colour) is
-/// read at its fallback, and the warning says so; a background that is not
-/// opaque has no one ratio, and is passed over.
 fn half_rgba(h: Half) -> [f64; 4] {
-    let c = match h {
-        Half::Legacy(c, _) => c,
-        Half::Wide(w) => match exact_color::parse(&w.css()) {
-            Some(exact_color::Parsed::Wide(read)) => read.srgb8(),
-            _ => w.srgb8(),
-        },
-    };
+    let c = h.clipped();
     [
         f64::from(c.r) / 255.0,
         f64::from(c.g) / 255.0,
@@ -424,6 +428,11 @@ fn ratio_rgba(f: [f64; 4], b: [f64; 4]) -> Option<f64> {
     Some((x.max(y) + 0.05) / (x.min(y) + 0.05))
 }
 
+/// Each declared pair (`pair=`, D3) whose colours, in some tuple and scheme,
+/// fall below 4.5:1: one warning a pair, at its lowest, naming the tuple,
+/// the scheme and the ratio. A residual side (a role, a platform colour) is
+/// read at its fallback, and the warning says so; a background that is not
+/// opaque has no one ratio, and is passed over.
 fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -> Vec<Diagnostic> {
     if !tokens.iter().any(|t| !t.pairs.is_empty()) {
         return Vec::new();
@@ -593,25 +602,12 @@ pub fn fallback(value: &Folded, vocab: &Vocab) -> Option<[String; 2]> {
             Some([c.clone(), c])
         }
         Folded::Pair(l, d) => Some([l.clip(), d.clip()]),
-        Folded::Host(Host::Role(row)) => vocab
-            .roles
-            .iter()
-            .find(|r| {
-                if r.system {
-                    r.name.eq_ignore_ascii_case(row)
-                } else {
-                    row.as_bytes()
-                        .get(..7)
-                        .is_some_and(|p| p.eq_ignore_ascii_case(b"-exact-"))
-                        && r.name.eq_ignore_ascii_case(&row[7..])
-                }
+        Folded::Host(Host::Role(row)) => vocab.roles.iter().find(|r| r.matches_row(row)).map(|r| {
+            r.fallback.clone().map(|c| match exact_color::parse(&c) {
+                Some(exact_color::Parsed::Legacy(c, _)) => Half::legacy(c).clip(),
+                _ => c,
             })
-            .map(|r| {
-                r.fallback.clone().map(|c| match exact_color::parse(&c) {
-                    Some(exact_color::Parsed::Legacy(c, _)) => Half::legacy(c).clip(),
-                    _ => c,
-                })
-            }),
+        }),
         Folded::Host(Host::Platform(_, pair)) => Some(pair.clone()),
     }
 }

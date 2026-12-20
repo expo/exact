@@ -231,20 +231,20 @@ fn step(
 }
 
 /// The restore that puts `before`'s lines back where `after` changed them.
-fn restore_lines(before: &str, after: &[String]) -> Op {
+fn restore_lines(before: &str, after: &[impl AsRef<str>]) -> Op {
     let newline = before.ends_with('\n');
     let body = before.strip_suffix('\n').unwrap_or(before);
     let a: Vec<&str> = body.split('\n').collect();
     let prefix = a
         .iter()
         .zip(after)
-        .take_while(|(x, y)| **x == y.as_str())
+        .take_while(|(x, y)| **x == y.as_ref())
         .count();
     let suffix = a[prefix..]
         .iter()
         .rev()
         .zip(after[prefix..].iter().rev())
-        .take_while(|(x, y)| **x == y.as_str())
+        .take_while(|(x, y)| **x == y.as_ref())
         .count();
     Op::Restore {
         line: prefix as u32 + 1,
@@ -258,33 +258,12 @@ fn restore_lines(before: &str, after: &[String]) -> Op {
 }
 
 fn restore_str(before: &str, after: &str) -> Op {
-    let newline = before.ends_with('\n');
-    let a: Vec<&str> = before
-        .strip_suffix('\n')
-        .unwrap_or(before)
-        .split('\n')
-        .collect();
-    let b: Vec<&str> = after
+    let lines: Vec<_> = after
         .strip_suffix('\n')
         .unwrap_or(after)
         .split('\n')
         .collect();
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let suffix = a[prefix..]
-        .iter()
-        .rev()
-        .zip(b[prefix..].iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    Op::Restore {
-        line: prefix as u32 + 1,
-        remove: (b.len() - prefix - suffix) as u32,
-        lines: a[prefix..a.len() - suffix]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect(),
-        newline,
-    }
+    restore_lines(before, &lines)
 }
 
 /// An operation's fields, each its own kind: a value on one line, names and
@@ -1184,85 +1163,61 @@ pub(crate) fn token_index(
     roles: &[(String, bool)],
     name: &str,
 ) -> Result<usize, Vec<Diagnostic>> {
-    design
-        .tokens
-        .iter()
-        .position(|t| t.name.value == name)
-        .or_else(|| {
-            let k = role_key(roles, name)?;
-            design
-                .tokens
-                .iter()
-                .position(|t| role_key(roles, &t.name.value).as_ref() == Some(&k))
-        })
-        .ok_or_else(|| refuse(format!("no token `{name}`")))
+    find_token(design, name, |n| {
+        role_name(roles.iter().map(|(r, sys)| (r.as_str(), *sys)), n)
+    })
 }
 
-pub(super) fn token_index_roles(
+fn token_index_roles(
     design: &Design,
     roles: &[crate::Role],
     name: &str,
+) -> Result<usize, Vec<Diagnostic>> {
+    find_token(design, name, |n| vocab_role_key(roles, n))
+}
+
+fn find_token<'a>(
+    design: &Design,
+    name: &str,
+    key: impl Fn(&str) -> Option<&'a str>,
 ) -> Result<usize, Vec<Diagnostic>> {
     design
         .tokens
         .iter()
         .position(|t| t.name.value == name)
         .or_else(|| {
-            let k = vocab_role_key(roles, name)?;
+            let k = key(name)?;
             design
                 .tokens
                 .iter()
-                .position(|t| vocab_role_key(roles, &t.name.value) == Some(k))
+                .position(|t| key(&t.name.value) == Some(k))
         })
         .ok_or_else(|| refuse(format!("no token `{name}`")))
 }
 
-/// The role a name spells, by its schema name, or `None` for a plain name.
-pub(super) fn vocab_role_key<'a>(roles: &'a [crate::Role], n: &str) -> Option<&'a str> {
-    let found = if n
-        .as_bytes()
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case(b"-exact-"))
-    {
-        let bare = &n[7..];
-        roles
-            .iter()
-            .find(|r| !r.system && r.name.eq_ignore_ascii_case(bare))
-    } else {
-        roles
-            .iter()
-            .find(|r| r.system && r.name.eq_ignore_ascii_case(n))
-            .or_else(|| {
-                roles
-                    .iter()
-                    .find(|r| !r.system && r.name.eq_ignore_ascii_case(n))
-            })
-    };
-    found.map(|r| r.name.as_str())
+fn vocab_role_key<'a>(roles: &'a [crate::Role], n: &str) -> Option<&'a str> {
+    role_name(roles.iter().map(|r| (r.name.as_str(), r.system)), n)
 }
 
-/// The role a name spells, by its schema name, or `None` for a plain name.
 pub(crate) fn role_key(roles: &[(String, bool)], n: &str) -> Option<String> {
-    let found = if n
-        .as_bytes()
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case(b"-exact-"))
-    {
-        let bare = &n[7..];
-        roles
-            .iter()
-            .find(|(r, system)| !system && r.eq_ignore_ascii_case(bare))
-    } else {
-        roles
-            .iter()
-            .find(|(r, system)| *system && r.eq_ignore_ascii_case(n))
-            .or_else(|| {
-                roles
-                    .iter()
-                    .find(|(r, system)| !system && r.eq_ignore_ascii_case(n))
-            })
-    };
-    found.map(|(r, _)| r.clone())
+    role_name(roles.iter().map(|(r, sys)| (r.as_str(), *sys)), n).map(str::to_owned)
+}
+
+/// A bare name prefers a system role. The `-exact-` prefix selects an Exact role.
+fn role_name<'a>(roles: impl Iterator<Item = (&'a str, bool)>, name: &str) -> Option<&'a str> {
+    let bare = crate::exact_role(name);
+    let mut exact = None;
+    for (row, system) in roles {
+        if row.eq_ignore_ascii_case(bare.unwrap_or(name)) {
+            if system && bare.is_none() {
+                return Some(row);
+            }
+            if !system {
+                exact.get_or_insert(row);
+            }
+        }
+    }
+    exact
 }
 
 /// A new token's lines (`add-token`'s), at the token and `when` indents.
@@ -1309,29 +1264,20 @@ pub(crate) fn added_lines(
 
 /// `a=b c=d`.
 fn conditions(conds: &[(String, String)]) -> String {
-    let cap: usize = conds.iter().map(|(a, v)| a.len() + 1 + v.len() + 1).sum();
-    let mut out = String::with_capacity(cap);
-    for (i, (a, v)) in conds.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        out.push_str(a);
-        out.push('=');
-        out.push_str(v);
-    }
+    condition_text(conds, "", 0)
+}
+
+fn when_code(conds: &[(String, String)], value: &str) -> String {
+    let mut out = condition_text(conds, "when ", 2 + value.len());
+    out.push_str(": ");
+    out.push_str(value);
     out
 }
 
-/// `when a=b c=d: value`.
-fn when_code(conds: &[(String, String)], value: &str) -> String {
-    let cap: usize = 7
-        + value.len()
-        + conds
-            .iter()
-            .map(|(a, v)| a.len() + 1 + v.len() + 1)
-            .sum::<usize>();
-    let mut out = String::with_capacity(cap);
-    out.push_str("when ");
+fn condition_text(conds: &[(String, String)], prefix: &str, extra: usize) -> String {
+    let len: usize = conds.iter().map(|(a, v)| a.len() + v.len() + 2).sum();
+    let mut out = String::with_capacity(prefix.len() + len + extra);
+    out.push_str(prefix);
     for (i, (a, v)) in conds.iter().enumerate() {
         if i > 0 {
             out.push(' ');
@@ -1340,8 +1286,6 @@ fn when_code(conds: &[(String, String)], value: &str) -> String {
         out.push('=');
         out.push_str(v);
     }
-    out.push_str(": ");
-    out.push_str(value);
     out
 }
 

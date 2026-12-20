@@ -394,28 +394,8 @@ fn func(
         let (id, why) = crate::bound::too_deep();
         return fail(id, why);
     };
-    // Fast path for single-arg `calc()` or parenthesized groups: zero Vec allocation.
-    if matches!(f, "calc" | "") {
-        return match args {
-            [only] => bounded(sum(only, text, names)?),
-            [] => fail("forma-syntax", format!("`{text}` is empty")),
-            _ => {
-                // Evaluate arguments to preserve exact error ordering on mixed types/bounds.
-                let mut each = Vec::with_capacity(args.len());
-                let mut atoms = 0;
-                for a in args {
-                    let q = sum(a, text, names)?;
-                    if let Quantity::Base(r) = &q {
-                        atoms += r.atoms();
-                        if atoms > MAX_RESIDUAL_ATOMS {
-                            return too_large();
-                        }
-                    }
-                    each.push(q);
-                }
-                bounded(func_of(f, each, text)?)
-            }
-        };
+    if let ("calc" | "", [only]) = (f, args) {
+        return bounded(sum(only, text, names)?);
     }
     // Bounded as it is made: each argument (a sum, bounded term by term),
     // the arguments together before any pick or clamp copies them, and the
@@ -456,7 +436,7 @@ fn too_large() -> Result<Quantity, FoldError> {
     )
 }
 
-fn func_of(f: &str, mut each: Vec<Quantity>, text: &str) -> Result<Quantity, FoldError> {
+fn func_of(f: &str, each: Vec<Quantity>, text: &str) -> Result<Quantity, FoldError> {
     if each.is_empty() {
         return fail("forma-syntax", format!("`{text}` is empty"));
     }
@@ -478,8 +458,6 @@ fn func_of(f: &str, mut each: Vec<Quantity>, text: &str) -> Result<Quantity, Fol
         with(&each[0], n)
     };
     match (f, each.len()) {
-        // `calc()`, or a group in one: `(2px + 3px)`.
-        ("calc" | "", 1) => Ok(each.pop().expect("one")),
         ("calc", _) => fail(
             "forma-syntax",
             format!("`{text}`: `calc()` takes one expression"),
@@ -518,37 +496,13 @@ fn with(q: &Quantity, n: f64) -> Quantity {
 
 /// `a + b - c …`, each term a product.
 fn sum(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity, FoldError> {
-    let mut rest = items;
-    let (first_slice, mut next_op) =
-        match rest.iter().position(|i| matches!(i, Item::Op('+' | '-'))) {
-            Some(pos) => {
-                let op = match rest[pos] {
-                    Item::Op(c) => c,
-                    _ => unreachable!(),
-                };
-                let head = &rest[..pos];
-                rest = &rest[pos + 1..];
-                (head, Some(op))
-            }
-            None => (rest, None),
-        };
-    let mut out = product(first_slice, text, names)?;
-    while let Some(op) = next_op {
-        let term = match rest.iter().position(|i| matches!(i, Item::Op('+' | '-'))) {
-            Some(pos) => {
-                next_op = match rest[pos] {
-                    Item::Op(c) => Some(c),
-                    _ => unreachable!(),
-                };
-                let head = &rest[..pos];
-                rest = &rest[pos + 1..];
-                head
-            }
-            None => {
-                next_op = None;
-                rest
-            }
-        };
+    let mut terms = items.split(|i| matches!(i, Item::Op('+' | '-')));
+    let mut out = product(terms.next().unwrap_or_default(), text, names)?;
+    let ops = items.iter().filter_map(|i| match i {
+        Item::Op(c @ ('+' | '-')) => Some(*c),
+        _ => None,
+    });
+    for (op, term) in ops.zip(terms) {
         let t = product(term, text, names)?;
         out = match (out, t) {
             (Quantity::Px(a), Quantity::Px(b)) => {

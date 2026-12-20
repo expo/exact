@@ -57,15 +57,26 @@ enum Target<'a> {
 /// name taken (the caller steps that one, with stepping's words). `None`
 /// when fewer than two would be taken.
 pub(super) fn added(src: &str, ops: &[Op], vocab: &Vocab) -> Option<(String, usize)> {
-    added_refs(src, &ops.iter().collect::<Vec<_>>(), vocab)
+    let adds = ops
+        .iter()
+        .take_while(|op| matches!(op, Op::AddToken { before: None, .. }))
+        .count();
+    if adds < 2 {
+        return None;
+    }
+    added_refs(src, ops[..adds].iter(), vocab)
 }
 
-fn added_refs(src: &str, ops: &[&Op], vocab: &Vocab) -> Option<(String, usize)> {
+fn added_refs<'a>(
+    src: &str,
+    mut ops: impl ExactSizeIterator<Item = &'a Op> + Clone,
+    vocab: &Vocab,
+) -> Option<(String, usize)> {
     let design = crate::parse(src).ok()?;
     let mut names: HashSet<&str> = HashSet::with_capacity(design.tokens.len() + ops.len());
     names.extend(design.tokens.iter().map(|t| t.name.value.as_str()));
     let taken = ops
-        .iter()
+        .clone()
         .take_while(|op| match op {
             Op::AddToken {
                 name, before: None, ..
@@ -78,11 +89,11 @@ fn added_refs(src: &str, ops: &[&Op], vocab: &Vocab) -> Option<(String, usize)> 
     }
     let mut doc = Doc::new(src);
     let indents = doc.indents(&design);
-    doc.apply(&design, &vocab.roles, ops[0], None).ok()?;
+    doc.apply(&design, &vocab.roles, ops.next()?, None).ok()?;
     let at = doc.added_at?;
     let cr = doc.lines.first().is_some_and(|f| f.ends_with('\r'));
     let mut extra = Vec::with_capacity((taken - 1) * 2);
-    for &op in &ops[1..taken] {
+    for op in ops.take(taken - 1) {
         let Op::AddToken {
             name,
             kind,
@@ -133,22 +144,10 @@ pub(super) fn present(src: &str, ops: &[Op], vocab: &Vocab) -> usize {
 /// did to them. `None` when either kind is missing, when a value names a new
 /// token (by its name or its role), or on any refusal: the caller steps them.
 pub(super) fn mixed(src: &str, ops: &[Op], vocab: &Vocab) -> Option<String> {
-    let add_count = ops
-        .iter()
-        .filter(|op| matches!(op, Op::AddToken { .. }))
-        .count();
-    let set_count = ops.len() - add_count;
-    if add_count < 2 || set_count < 2 {
+    let (adds, sets): (Vec<_>, Vec<_>) =
+        ops.iter().partition(|op| matches!(op, Op::AddToken { .. }));
+    if adds.len() < 2 || sets.len() < 2 {
         return None;
-    }
-    let mut adds = Vec::with_capacity(add_count);
-    let mut sets = Vec::with_capacity(set_count);
-    for op in ops {
-        if matches!(op, Op::AddToken { .. }) {
-            adds.push(op);
-        } else {
-            sets.push(op);
-        }
     }
     let mut new: HashSet<&str> = HashSet::with_capacity(adds.len());
     for &op in &adds {
@@ -181,11 +180,11 @@ pub(super) fn mixed(src: &str, ops: &[Op], vocab: &Vocab) -> Option<String> {
             return None;
         }
     }
-    let (text, taken) = added_refs(src, &adds, vocab)?;
+    let (text, taken) = added_refs(src, adds.iter().copied(), vocab)?;
     if taken != adds.len() {
         return None;
     }
-    stepped_refs(&text, &sets, vocab)
+    stepped_refs(&text, sets.into_iter(), vocab)
 }
 
 /// `ops` stepped on `src` with one parse, or `None` for the caller to step
@@ -198,18 +197,15 @@ pub(super) fn stepped(src: &str, ops: &[Op], vocab: &Vocab) -> Option<String> {
     {
         return None;
     }
-    let refs: Vec<&Op> = ops.iter().collect();
-    stepped_refs(src, &refs, vocab)
+    stepped_refs(src, ops.iter(), vocab)
 }
 
-fn stepped_refs(src: &str, ops: &[&Op], vocab: &Vocab) -> Option<String> {
-    if !ops
-        .iter()
-        .all(|op| matches!(op, Op::SetToken { .. } | Op::SetDial { .. }))
-    {
-        return None;
-    }
-    ops.iter().try_for_each(|op| valid(op)).ok()?;
+fn stepped_refs<'a>(
+    src: &str,
+    ops: impl ExactSizeIterator<Item = &'a Op> + Clone,
+    vocab: &Vocab,
+) -> Option<String> {
+    ops.clone().try_for_each(valid).ok()?;
     let mut design = crate::parse(src).ok()?;
     let mut doc = Doc::new(src);
     // Each target's operations, in their order; the targets bottom-up.
@@ -218,7 +214,7 @@ fn stepped_refs(src: &str, ops: &[&Op], vocab: &Vocab) -> Option<String> {
     {
         let index = Index::new(&design, &vocab.roles);
         let mut at: HashMap<Target<'_>, usize> = HashMap::with_capacity(ops.len());
-        for &op in ops {
+        for op in ops {
             let target = match op {
                 Op::SetToken { name, .. } => Target::Token(index.token(&vocab.roles, name).ok()?),
                 Op::SetDial { name, .. } => Target::Dial(name.as_str()),

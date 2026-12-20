@@ -142,68 +142,38 @@ fn math(
     ch: &Channels,
     names: &mut dyn Names,
 ) -> Result<Num, FoldError> {
-    if matches!(f, "calc" | "") {
-        return match args {
-            [one] => sum(one, ch, names),
-            _ => Err(syntax(format!("`{f}()` has the wrong number of arguments"))),
-        };
+    // Evaluate every operand before checking types and arity so its diagnostic wins.
+    let mut local = [Num::N(0.0); 3];
+    let mut extra;
+    let each = if args.len() <= local.len() {
+        &mut local[..args.len()]
+    } else {
+        extra = vec![Num::N(0.0); args.len()];
+        &mut extra[..]
+    };
+    for (slot, arg) in each.iter_mut().zip(args) {
+        *slot = sum(arg, ch, names)?;
     }
-    let val = |n: Num| match n {
+    let same = each
+        .windows(2)
+        .all(|w| std::mem::discriminant(&w[0]) == std::mem::discriminant(&w[1]));
+    if !same {
+        return Err(syntax(format!("`{f}()` over values of different types")));
+    }
+    let v = |n: &Num| match *n {
         Num::N(v) | Num::Angle(v) | Num::Pct(v) => v,
     };
-    let wrap = |first: Num, x: f64| match first {
+    let pick = |x: f64| match each[0] {
         Num::N(_) => Num::N(x),
         Num::Angle(_) => Num::Angle(x),
         Num::Pct(_) => Num::Pct(x),
     };
-    let mut iter = args.iter();
-    let Some(first_arg) = iter.next() else {
-        return Err(syntax(format!("`{f}()` has the wrong number of arguments")));
-    };
-    let first = sum(first_arg, ch, names)?;
-    let disc = std::mem::discriminant(&first);
-    match f {
-        "min" | "max" => {
-            let mut acc = val(first);
-            let is_min = f == "min";
-            for arg in iter {
-                let n = sum(arg, ch, names)?;
-                if std::mem::discriminant(&n) != disc {
-                    return Err(syntax(format!("`{f}()` over values of different types")));
-                }
-                let v = val(n);
-                acc = if is_min { acc.min(v) } else { acc.max(v) };
-            }
-            Ok(wrap(first, acc))
-        }
-        "clamp" => {
-            let (Some(mid_arg), Some(hi_arg), None) = (iter.next(), iter.next(), iter.next())
-            else {
-                // Still validate argument types on remaining args if needed.
-                for arg in iter {
-                    let n = sum(arg, ch, names)?;
-                    if std::mem::discriminant(&n) != disc {
-                        return Err(syntax(format!("`{f}()` over values of different types")));
-                    }
-                }
-                return Err(syntax(format!("`{f}()` has the wrong number of arguments")));
-            };
-            let mid = sum(mid_arg, ch, names)?;
-            let hi = sum(hi_arg, ch, names)?;
-            if std::mem::discriminant(&mid) != disc || std::mem::discriminant(&hi) != disc {
-                return Err(syntax(format!("`{f}()` over values of different types")));
-            }
-            Ok(wrap(first, val(mid).min(val(hi)).max(val(first))))
-        }
-        _ => {
-            for arg in iter {
-                let n = sum(arg, ch, names)?;
-                if std::mem::discriminant(&n) != disc {
-                    return Err(syntax(format!("`{f}()` over values of different types")));
-                }
-            }
-            Err(syntax(format!("`{f}()` has the wrong number of arguments")))
-        }
+    match (f, &*each) {
+        ("calc" | "", [one]) => Ok(*one),
+        ("min", [_, ..]) => Ok(pick(each.iter().map(v).fold(f64::INFINITY, f64::min))),
+        ("max", [_, ..]) => Ok(pick(each.iter().map(v).fold(f64::NEG_INFINITY, f64::max))),
+        ("clamp", [lo, x, hi]) => Ok(pick(v(x).min(v(hi)).max(v(lo)))),
+        _ => Err(syntax(format!("`{f}()` has the wrong number of arguments"))),
     }
 }
 
