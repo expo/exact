@@ -31,8 +31,8 @@ pub(crate) struct Handles {
     workers: Vec<JoinHandle<()>>,
 }
 impl Handles {
-    pub fn blocked(&self, op: &Op) -> Option<Refused> {
-        let host = match op {
+    pub fn target(op: &Op) -> Option<&str> {
+        Some(match op {
             Op::Host { host, .. }
             | Op::ReopenHost { host, .. }
             | Op::UndoHost { host, .. }
@@ -47,9 +47,12 @@ impl Handles {
             | Op::EditStyle {
                 host: Some(host), ..
             } => host,
+            Op::Why(subject) => return subject.strip_suffix("/publication"),
             _ => return None,
-        };
-        self.blocked_host(host)
+        })
+    }
+    pub fn blocked(&self, op: &Op) -> Option<Refused> {
+        self.blocked_host(Self::target(op)?)
     }
     pub fn blocked_host(&self, host: &str) -> Option<Refused> {
         self.work
