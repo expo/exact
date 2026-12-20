@@ -23,7 +23,7 @@ use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::RevocationEpoch;
 use ibex_vm::descriptor::freeze_object;
 use ibex_vm::modules_rt::CapabilityResolver;
-use ibex_vm::object::{alloc_object_with_proto, put_own_prop_unchecked};
+use ibex_vm::object::{alloc_object_with_proto, get_prop_result, put_own_prop_unchecked};
 use ibex_vm::Vm;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -767,6 +767,25 @@ impl CapSecResolver {
                     let Some(url) = args.first().copied().and_then(|v| js_str(vm, v)) else {
                         return Err(vm.make_type_error("http.fetch(url, method?) requires a URL"));
                     };
+                    let url = url.into_owned();
+                    let heap_headroom = vm
+                        .heap
+                        .max_heap_bytes
+                        .saturating_sub(vm.heap.charged_bytes());
+                    if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
+                        let (method, headers, body) = http_options(vm, options)?;
+                        return match carrier.fetch(
+                            &pkg,
+                            &url,
+                            &method,
+                            headers,
+                            body,
+                            heap_headroom,
+                        ) {
+                            Ok(resp) => http_response_js(vm, resp),
+                            Err(err) => Err(err.into_js_error(vm)),
+                        };
+                    }
                     let method = args
                         .get(1)
                         .copied()
@@ -778,14 +797,9 @@ impl CapSecResolver {
                         .and_then(|v| js_str(vm, v))
                         .map(Cow::into_owned)
                         .unwrap_or_default();
-                    let heap_headroom = vm
-                        .heap
-                        .max_heap_bytes
-                        .saturating_sub(vm.heap.charged_bytes());
                     let fetch_res =
                         carrier.fetch_simple(&pkg, &url, &method, body.into_bytes(), heap_headroom);
                     drop(method);
-                    drop(url);
                     match fetch_res {
                         Ok(resp) => {
                             let text = String::from_utf8_lossy(&resp.body);
@@ -924,6 +938,123 @@ fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     }
     let ptr = val.as_ptr()?;
     Some(borrow_vm_str(vm, ptr))
+}
+
+type HttpOptions = (String, Vec<(String, String)>, Vec<u8>);
+
+/// The method, header pairs and body of `fetch(url, { method, headers, body })`. Header
+/// values are strings; a string body is sent as UTF-8, an `ArrayBuffer` or view as its bytes.
+fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
+    let saved = vm.push_root(options);
+    let result = http_options_rooted(vm, saved);
+    vm.pop_roots(saved);
+    result
+}
+
+fn http_options_rooted(vm: &mut Vm, options: usize) -> Result<HttpOptions, JsValue> {
+    let field = |vm: &mut Vm, name: &str| {
+        let atom = vm.roots.atoms.intern(name);
+        get_prop_result(vm, vm.root_at(options), atom, None)
+    };
+    let method = field(vm, "method")?;
+    let method = if method.is_undefined() {
+        "GET".to_owned()
+    } else {
+        match js_str(vm, method) {
+            Some(text) => text.into_owned(),
+            None => return Err(vm.make_type_error("fetch: method must be a string")),
+        }
+    };
+    let body = field(vm, "body")?;
+    let body = if body.is_undefined() {
+        Vec::new()
+    } else if let Some(text) = js_str(vm, body) {
+        text.into_owned().into_bytes()
+    } else {
+        match ibex_seam::views::as_bytes(vm, body) {
+            Some(bytes) => bytes.to_vec(),
+            None => {
+                return Err(
+                    vm.make_type_error("fetch: body must be a string, an ArrayBuffer or a view")
+                )
+            }
+        }
+    };
+    let headers = field(vm, "headers")?;
+    let mut pairs = Vec::new();
+    if headers.is_undefined() {
+        return Ok((method, pairs, body));
+    }
+    if !headers.is_object() {
+        return Err(vm.make_type_error("fetch: headers must be an object"));
+    }
+    let entries = ibex_vm::descriptor::builtin_object_keys_values_entries(vm, headers, 2)?;
+    let mut strings = true;
+    if let Some(list) = ibex_seam::views::ArrayView::new(vm, entries) {
+        for entry in list.iter() {
+            let pair = ibex_seam::views::ArrayView::new(vm, entry);
+            let text = |i| pair.and_then(|p| p.get(i)).and_then(|v| js_str(vm, v));
+            match (text(0), text(1)) {
+                (Some(name), Some(value)) => pairs.push((name.into_owned(), value.into_owned())),
+                _ => strings = false,
+            }
+        }
+    }
+    if !strings {
+        return Err(vm.make_type_error("fetch: each header value must be a string"));
+    }
+    Ok((method, pairs, body))
+}
+
+/// `{ status, headers, body }`: the headers by lowercase name, with a repeated name's values
+/// joined by `, ` as Fetch combines them, and the body as one `ArrayBuffer`.
+fn http_response_js(
+    vm: &mut Vm,
+    resp: crate::capsec_carriers::HttpResponse,
+) -> Result<JsValue, JsValue> {
+    let mut joined: Vec<(String, String)> = Vec::new();
+    for (name, value) in resp.headers {
+        let name = name.to_ascii_lowercase();
+        match joined.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, all)) => {
+                all.push_str(", ");
+                all.push_str(&value);
+            }
+            None => joined.push((name, value)),
+        }
+    }
+    let saved = vm.push_root(JsValue::UNDEFINED);
+    let result = http_response_rooted(vm, resp.status, &joined, resp.body);
+    vm.pop_roots(saved);
+    result
+}
+
+fn http_response_rooted(
+    vm: &mut Vm,
+    status: u16,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+) -> Result<JsValue, JsValue> {
+    let oom = |vm: &mut Vm| vm.make_range_error("out of memory");
+    let object =
+        alloc_object_with_proto(vm, ibex_value::HeapPtr32::NULL, 8).map_err(|_| oom(vm))?;
+    let r_headers = vm.push_root(JsValue::from_object(object));
+    for (name, value) in headers {
+        let text = vm.alloc_str(value).map_err(|_| oom(vm))?;
+        let atom = vm.roots.atoms.intern(name);
+        let live = vm.root_at(r_headers).as_ptr().unwrap();
+        put_own_prop_unchecked(vm, live, atom, JsValue::from_string(text)).map_err(|_| oom(vm))?;
+    }
+    freeze_object(vm, vm.root_at(r_headers).as_ptr().unwrap());
+    let buffer = ibex_vm::typed_array::alloc_array_buffer_from_box(vm, body.into_boxed_slice())
+        .map_err(|_| oom(vm))?;
+    let r_body = vm.push_root(JsValue::from_object(buffer));
+    let status = JsValue::from_f64(f64::from(status));
+    let (headers, body) = (vm.root_at(r_headers), vm.root_at(r_body));
+    wrap_frozen_binding(
+        vm,
+        &[("status", status), ("headers", headers), ("body", body)],
+    )
 }
 
 fn wrap_frozen_binding(vm: &mut Vm, entries: &[(&str, JsValue)]) -> Result<JsValue, JsValue> {

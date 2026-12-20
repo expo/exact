@@ -24,6 +24,43 @@ use url::Url;
 
 const MAX_REDIRECT_HOPS: usize = 10;
 
+/// Request headers the transport writes itself: the authority the grant admitted, the
+/// message framing, and the connection. A caller's value would contradict them.
+const TRANSPORT_HEADERS: [&str; 9] = [
+    "connection",
+    "content-length",
+    "expect",
+    "host",
+    "keep-alive",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// Refuse a header name that is not an RFC 9110 token, a value with a line break or NUL,
+/// and any header the transport owns.
+fn check_request_headers(headers: &[(String, String)]) -> Result<(), CarrierError> {
+    for (name, value) in headers {
+        let token = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        if !token || value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+            return Err(CarrierError::InvalidInput(format!(
+                "invalid request header {name:?}"
+            )));
+        }
+        let lower = name.to_ascii_lowercase();
+        if TRANSPORT_HEADERS.contains(&lower.as_str()) {
+            return Err(CarrierError::InvalidInput(format!(
+                "the transport sets the `{lower}` header"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Error returned by CapSec carriers (either structured capability denial or transport/bounds error).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CarrierError {
@@ -128,6 +165,7 @@ impl ExactHttpCarrier {
             self.session.emit_denial(&denial);
             return Err(CarrierError::Denied(denial));
         }
+        check_request_headers(&headers)?;
         let mut current_url = url.to_string();
         let mut current_method = HttpMethod::parse(method_str).ok_or_else(|| {
             CarrierError::InvalidInput(format!("unsupported HTTP method `{method_str}`"))

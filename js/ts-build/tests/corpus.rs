@@ -812,7 +812,7 @@ fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
     };
     let app = tempfile::tempdir().unwrap();
     let write = |import: &str| {
-        let source = format!("export const grants = \"net.fetch https://api.example.test\";\nimport {{ fetch }} from \"{import}\";\nexport function load(): string {{ return fetch(\"https://api.example.test/x\"); }}\n");
+        let source = format!("export const grants = \"net.fetch https://api.example.test\";\nimport {{ fetch }} from \"{import}\";\nexport function load(): string {{ return fetch(\"https://api.example.test/x\") + put(); }}\nfunction put(): number {{ const r = fetch(\"https://api.example.test/x\", {{ method: \"PUT\", headers: {{ \"x-k\": \"v\" }}, body: new Uint8Array(4) }}); return r.status + r.body.byteLength + (r.headers[\"content-type\"] ?? \"\").length; }}\n");
         std::fs::write(app.path().join("app.ts"), source).unwrap();
     };
     let req = BuildRequest {

@@ -10,7 +10,21 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-struct Recorded(Mutex<Vec<String>>);
+struct Recorded(Mutex<Vec<HttpRequest>>);
+
+impl Recorded {
+    fn lines(&self) -> Vec<String> {
+        let seen = self.0.lock().unwrap();
+        seen.iter()
+            .map(|req| format!("{} {}", req.method.as_str(), req.url))
+            .collect()
+    }
+}
+
+/// Every byte value, so a lossy text conversion anywhere on the way changes it.
+fn every_byte() -> Vec<u8> {
+    (0..=255).collect()
+}
 
 impl HttpTransport for Recorded {
     fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
@@ -21,12 +35,25 @@ impl HttpTransport for Recorded {
         req: &HttpRequest,
         _: IpAddr,
     ) -> Result<HttpResponse<Box<dyn std::io::Read>>, String> {
-        let mut seen = self.0.lock().unwrap();
-        seen.push(format!("{} {}", req.method.as_str(), req.url));
+        self.0.lock().unwrap().push(req.clone());
+        if !req.url.ends_with("/blob") {
+            return Ok(HttpResponse {
+                status: 200,
+                headers: vec![("content-type".into(), "text/plain".into())],
+                body: Box::new(std::io::Cursor::new(b"hello".to_vec())),
+            });
+        }
+        let trace = req.headers.iter().find(|(n, _)| n == "x-trace");
         Ok(HttpResponse {
-            status: 200,
-            headers: vec![("content-type".into(), "text/plain".into())],
-            body: Box::new(std::io::Cursor::new(b"hello".to_vec())),
+            status: 201,
+            headers: vec![
+                ("Content-Type".into(), "application/octet-stream".into()),
+                (
+                    "X-Echo".into(),
+                    trace.map_or(String::new(), |(_, v)| v.clone()),
+                ),
+            ],
+            body: Box::new(std::io::Cursor::new(every_byte())),
         })
     }
 }
@@ -43,7 +70,20 @@ function save(url) {
 function sneak(url) {
     try { return fetch(url); } catch (e) { return "refused:" + e.reason; }
 }
-export { label, save, sneak };"#;
+function upload(url) {
+    const bytes = new Uint8Array(4096);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) & 255;
+    const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc" };
+    try {
+        const r = fetch(url, { method: "PUT", headers, body: bytes });
+        return [r.status, r.headers["content-type"], r.headers["x-echo"], new Uint8Array(r.body).join(",")].join("|");
+    } catch (e) { return "refused:" + (e.reason || e.message); }
+}
+function spoof(url) {
+    try { return "" + fetch(url, { headers: { Host: "other.example.test" } }).status; }
+    catch (e) { return "refused:" + (e.reason || e.message); }
+}
+export { label, save, sneak, upload, spoof };"#;
 
 fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     let mut b = PlanBuilder::new(0, 0);
@@ -51,20 +91,26 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     b.source("label", &[], text);
     b.source("save", &[text], text);
     b.source("sneak", &[text], text);
+    b.source("upload", &[text], text);
+    b.source("spoof", &[text], text);
     let maybe = b.option(text);
     let none = b.constant(&Value::Option(None));
-    let slot = b.slot("saved", maybe, none);
-    let saved = b.mutation("saved", slot, text);
-    let save = b.str("save");
     let url = b.str("https://api.example.test/items");
-    let mut send = Asm::new();
-    send.op(exact_plan::Opcode::Str, &[exact_plan::asm::Arg::Str(url)])
-        .send(saved, save, 1);
-    let send = b.code(send);
-    b.action("persist", &[], &[], send);
+    // Each operation an action sends: `label` and `sneak` are not among them.
+    for name in ["save", "upload", "spoof"] {
+        let slot = b.slot(name, maybe, none);
+        let target = b.mutation(name, slot, text);
+        let source = b.str(name);
+        let mut send = Asm::new();
+        send.op(exact_plan::Opcode::Str, &[exact_plan::asm::Arg::Str(url)])
+            .send(target, source, 1);
+        let send = b.code(send);
+        b.action(name, &[], &[], send);
+    }
     let plan = b.finish().unwrap();
     let range = SOURCE.rfind("export {").unwrap()..SOURCE.len();
-    let bindings = ["label", "save", "sneak"].map(|n| (n.to_owned(), n.to_owned()));
+    let bindings =
+        ["label", "save", "sneak", "upload", "spoof"].map(|n| (n.to_owned(), n.to_owned()));
     let input = exact_js_ibex_compile::BundleInput::admit(SOURCE, range.clone(), &bindings)
         .unwrap()
         .with_http();
@@ -101,7 +147,7 @@ fn loading_the_module_and_an_unrelated_export_send_nothing() {
         call(&mut carrier, "sneak", vec![url]),
         "refused:outside_grant"
     );
-    assert!(transport.0.lock().unwrap().is_empty());
+    assert!(transport.lines().is_empty());
 }
 
 /// The operation an action sends makes exactly its own request, and only to a granted origin.
@@ -115,10 +161,7 @@ fn the_declared_operation_sends_exactly_one_request() {
         call(&mut carrier, "save", vec![other]),
         "refused:outside_grant"
     );
-    assert_eq!(
-        *transport.0.lock().unwrap(),
-        ["POST https://api.example.test/items"]
-    );
+    assert_eq!(transport.lines(), ["POST https://api.example.test/items"]);
 }
 
 /// A local call opens its engine the same way, so its operation reaches the transport too.
@@ -134,7 +177,7 @@ fn a_local_call_runs_the_declared_operation() {
         panic!("{reply:?}");
     };
     assert_eq!(Value::from_bytes(&bytes).unwrap().as_str(), Some("hello"));
-    assert_eq!(transport.0.lock().unwrap().len(), 1);
+    assert_eq!(transport.lines().len(), 1);
 }
 
 /// Without `net.fetch` lines the module cannot load the capability, so no request goes out.
@@ -144,5 +187,51 @@ fn a_module_without_fetch_grants_has_no_http_capability() {
     let args = Value::list(vec![Value::str("https://api.example.test/items")]).to_bytes();
     let err = carrier.invoke_bytes("save", &args).unwrap_err().to_string();
     assert!(err.contains("fetch"), "{err}");
-    assert!(transport.0.lock().unwrap().is_empty());
+    assert!(transport.lines().is_empty());
+}
+
+/// The options form sends its method, headers and binary body unchanged, and reads the
+/// status, the response headers (by lowercase name) and a body that is not valid UTF-8.
+#[test]
+fn the_options_form_carries_headers_and_bytes_both_ways() {
+    let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
+    let url = Value::str("https://api.example.test/blob");
+    let every: Vec<String> = every_byte().iter().map(u8::to_string).collect();
+    assert_eq!(
+        call(&mut carrier, "upload", vec![url]),
+        format!("201|application/octet-stream|abc|{}", every.join(","))
+    );
+    let seen = transport.0.lock().unwrap();
+    let [req] = seen.as_slice() else {
+        panic!("{} requests", seen.len());
+    };
+    assert_eq!(req.method.as_str(), "PUT");
+    let headers = [
+        ("Authorization", "Bearer t"),
+        ("Content-Type", "application/octet-stream"),
+        ("x-trace", "abc"),
+    ]
+    .map(|(n, v)| (n.to_owned(), v.to_owned()));
+    assert_eq!(req.headers, headers);
+    let sent: Vec<u8> = (0..4096u32).map(|i| (i * 31) as u8).collect();
+    assert_eq!(req.body, sent);
+}
+
+/// A header the transport owns is refused before any request leaves, as is an origin
+/// outside the grants in the options form.
+#[test]
+fn a_transport_header_and_an_ungranted_origin_send_nothing() {
+    let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
+    let url = Value::str("https://api.example.test/items");
+    let refused = call(&mut carrier, "spoof", vec![url]);
+    assert!(
+        refused.starts_with("refused:") && refused.contains("host"),
+        "{refused}"
+    );
+    let other = Value::str("https://other.example.test/blob");
+    assert_eq!(
+        call(&mut carrier, "upload", vec![other]),
+        "refused:outside_grant"
+    );
+    assert!(transport.lines().is_empty());
 }
