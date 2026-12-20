@@ -250,10 +250,12 @@ pub(crate) fn resolve_reading_in(
         ));
     }
     if let Some(slug) = spec.strip_prefix("local/") {
-        if *from != Origin::App {
+        // A package is installed into one app, so its `local/` imports name
+        // that app's providers, under the app's roster.
+        if !matches!(from, Origin::App | Origin::Package { .. }) {
             return Err((
                 "contract-use-local",
-                format!("Import `{spec}` from an app source."),
+                format!("Import `{spec}` from an app or package source."),
             ));
         }
         // Resolve the reserved namespace before package lookup, even on a

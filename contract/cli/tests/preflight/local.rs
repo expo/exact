@@ -530,3 +530,28 @@ fn android_permission_approval_names_are_unique_and_literal() {
         );
     }
 }
+
+/// An installed Contract package resolves `local/<slug>` against the app that
+/// installs it, under the app's roster: a package of shared screens can use
+/// the app's local provider as the app's own files do.
+#[test]
+fn a_package_imports_a_local_provider_the_app_lists() {
+    let app = meters();
+    std::fs::create_dir_all(app.0.join("node_modules/@acme/ui")).unwrap();
+    app.write(
+        "node_modules/@acme/ui/package.json",
+        r#"{"name":"@acme/ui","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+    );
+    app.write(
+        "node_modules/@acme/ui/index.contract",
+        "use read from \"local/one\"\ncomponent Sampler\n  action sample\n    read(label=\"L\")\n  view\n    button \"Sample\" press=sample\n",
+    );
+    app.write(
+        "app.contract",
+        "use Sampler from \"@acme/ui\"\ncomponent App:\n  view:\n    Sampler()\n",
+    );
+    app.run(PREFLIGHT, 0);
+    app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},"packages":["local/two"]}));
+    let errors = app.run(PREFLIGHT, 1);
+    assert_eq!(errors[0]["id"], "contract-use-local", "{errors:?}");
+}
