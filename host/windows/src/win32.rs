@@ -35,9 +35,11 @@ const WRITE: u32 = WM_APP + 2;
 #[cfg(feature = "copy-text")]
 pub(crate) mod copies;
 #[cfg(feature = "player")]
-mod playback;
+pub(super) mod playback;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
+#[cfg(feature = "player")]
+mod transport;
 const INITIAL: (i32, i32) = (640, 480);
 
 fn error(operation: &str) -> String {
@@ -239,6 +241,9 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let size = client_size(hwnd)?;
     let handle = hwnd as usize;
     let targets = Targets {
+        #[cfg(feature = "player")]
+        playback: (C::SYSTEM_PLAYBACK && C::MEDIA_KEYS && app.calls.audio().is_some())
+            .then(Default::default),
         caption: app.program.caption.then(Default::default),
         ..Default::default()
     };
@@ -276,6 +281,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             result.map_err(|_| "engine panicked".to_string())?
         })
         .map_err(|e| format!("engine thread: {e}"))?;
+    #[cfg(feature = "player")]
+    let mut panel = None;
     let mut msg = MSG::default();
     let status = loop {
         match GetMessageW(&mut msg, null_mut(), 0, 0) {
@@ -283,6 +290,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             0 if msg.wParam == 0 => break Ok(()),
             0 if msg.wParam == 2 => break Err("Windows input queue exceeded 256 messages".into()),
             0 => break Err("window procedure failed".into()),
+            #[cfg(feature = "player")]
+            _ if msg.hwnd == hwnd && msg.message == transport::UPDATE => {
+                transport::update(&mut panel, &port);
+            }
             _ => {
                 #[cfg(feature = "fields")]
                 if C::SINGLE_INPUT {
@@ -297,6 +308,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             }
         }
     };
+    #[cfg(feature = "player")]
+    drop(panel);
     drop(notifier);
     drop(port);
     worker.join().map_err(|_| "worker failed")??;
@@ -609,7 +622,11 @@ fn engine<C: crate::Sources>(
     let (results, done) = mpsc::sync_channel(0);
     thread::scope(|scope| {
         #[cfg(feature = "player")]
-        let playback = audio.map(|files| playback::Playback::start(scope, files, wake));
+        let playback = audio.map(|files| {
+            let slot = targets.playback.clone();
+            let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
+            playback::Playback::start(scope, files, wake, publish)
+        });
         scope.spawn(move || {
             let aware =
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };

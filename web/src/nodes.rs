@@ -481,63 +481,70 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, html: &mut String) -> Result<usi
             "SVG live projection",
         )?;
     }
-    let removes_attribute = |site, b: exact_plan::BindingsRow| {
-        if b.kind != exact_plan::BindingKind::Prop {
-            return false;
+    let removes_attribute = |site, b: exact_plan::BindingsRow| match PropId::from_wire(b.id) {
+        Some(PropId::AccessibilityRole) => {
+            crate::routes::split::literal_value(plan, b.expr).is_none()
+                && super::props::literal(plan, site, PropId::Type).as_deref() == Some("select")
         }
-        match PropId::from_wire(b.id) {
-            Some(PropId::AccessibilityRole) => {
-                crate::routes::split::literal_value(plan, b.expr).is_none()
-                    && super::props::literal(plan, site, PropId::Type).as_deref() == Some("select")
-            }
-            Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
-            Some(id) if super::props::is_presence(id) => {
-                id == PropId::Inert && crate::routes::joined(plan)
-                    || !exact_plan::bytecode::instructions(plan.code(b.expr))
-                        .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
-            }
-            _ => false,
+        Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
+        Some(id) if super::props::is_presence(id) => {
+            id == PropId::Inert && crate::routes::joined(plan)
+                || !exact_plan::bytecode::instructions(plan.code(b.expr))
+                    .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
         }
+        _ => false,
     };
-    let presence = crate::routes::split::bound(plan)
-        || plan.view_nodes().any(|(site, node)| {
-            node.bindings
-                .iter()
-                .any(|id| removes_attribute(site, plan.binding(id)))
-        });
-    if presence {
-        let fresh =
-            "if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
-        let write = if html.contains(fresh) {
-            fresh
-        } else {
-            "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);"
-        };
-        let replace = format!("if(value===null)node.removeAttribute(name);else {write}");
-        hook(html, write, &replace, "attribute removal")?;
+    let mut presence = crate::routes::split::bound(plan);
+    let mut muted = false;
+    for (site, node) in plan.view_nodes() {
+        for b in node.bindings.iter().map(|id| plan.binding(id)) {
+            if b.kind == exact_plan::BindingKind::Prop {
+                muted |= b.id == PropId::Muted as u16;
+                presence = presence || removes_attribute(site, b);
+            }
+        }
+        if presence && muted {
+            break;
+        }
     }
-    if plan
-        .view_nodes()
-        .any(|(_, n)| n.node_type == NodeType::Video as u8)
-    {
-        let anchor = "node.setAttribute(name,value);";
-        if html.contains(anchor) {
+    if presence || muted {
+        let guard = [
+            "if(fresh||node.getAttribute(name)!==String(value))",
+            "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
+        ]
+        .into_iter()
+        .find(|guard| html.contains(guard))
+        .unwrap_or("if(node.getAttribute(name)!==String(value))");
+        let set = "node.setAttribute(name,value);";
+        let from = format!("{guard}{set}");
+        let write = if muted {
+            "{node.setAttribute(name,value);if(name==='muted')node.muted=true;}"
+        } else {
+            set
+        };
+        // The data writer consumes null before the ordinary attribute guard.
+        let data = crate::bindings::data_attr_step(plan);
+        let remove = if !presence {
+            ""
+        } else if !muted {
+            "if(value===null)node.removeAttribute(name);else "
+        } else if !data.is_empty() && html.contains(data) {
             hook(
                 html,
-                anchor,
-                "{node.setAttribute(name,value);if(name==='muted')node.muted=true;}",
-                "media muted projection",
+                data,
+                "if(value===null){if(node.hasAttribute(name))node.removeAttribute(name);if(name==='muted')node.muted=false;continue;}",
+                "media data attribute removal",
             )?;
-        }
-        let rem_anchor = "node.removeAttribute(name);";
-        if html.contains(rem_anchor) {
-            hook(
-                html,
-                rem_anchor,
-                "{node.removeAttribute(name);if(name==='muted')node.muted=false;}",
-                "media unmuted projection",
-            )?;
-        }
+            ""
+        } else {
+            "if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else "
+        };
+        hook(
+            html,
+            &from,
+            &format!("{remove}{guard}{write}"),
+            "attribute projection",
+        )?;
     }
     Ok(prefix)
 }

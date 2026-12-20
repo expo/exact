@@ -1023,6 +1023,14 @@ fn emit_checked(
             }
         }
     }
+    let implicit_role = match (node.node_type, tag) {
+        (NodeType::TextInput, _) => Some("textbox"),
+        (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
+        (NodeType::Control, "progress") => Some("progressbar"),
+        (NodeType::Control, "select") => Some(nodes::SELECT_ROLE),
+        (NodeType::Control, _) => Some("button"),
+        _ => None,
+    };
     let mut region_link = None;
     let mut img_src_at = None;
     for (id, value) in node.props.iter() {
@@ -1041,8 +1049,7 @@ fn emit_checked(
                 }
                 PropId::ListRows if cold_mount => {}
                 PropId::AccessibilityRole
-                    if node.node_type == NodeType::TextInput
-                        && value.as_str() == Some("textbox") => {}
+                    if implicit_role.is_some() && value.as_str() == implicit_role => {}
                 PropId::Text
                     if matches!(
                         node.node_type,
@@ -1171,23 +1178,12 @@ fn emit_checked(
                         attrs.push_str(&attribute()?);
                     }
                 }
-                PropId::AccessibilityRole
-                    if node.node_type == NodeType::Pressable
-                        && value.as_str() == Some(if pressable { "button" } else { "link" }) => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
                         && matches!(tag, "progress" | "select") => {}
                 PropId::Type if node.node_type == NodeType::Control && tag == "button" => {
                     attrs.push_str(" type=\"button\"")
                 }
-                PropId::AccessibilityRole
-                    if node.node_type == NodeType::Control
-                        && value.as_str()
-                            == Some(match tag {
-                                "progress" => "progressbar",
-                                "select" => nodes::SELECT_ROLE,
-                                _ => "button",
-                            }) => {}
                 PropId::AccessibilityRole | PropId::AccessibilityHeadingLevel
                     if heading.is_some() => {}
                 PropId::FontShorthand if heading.is_some() => {}

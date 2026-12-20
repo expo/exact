@@ -454,6 +454,7 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
   func ground(_ dark: Bool) -> CGColor? { nil }
 }
 struct MacSectionHeaders {
+  func reset() {}
   func position(_ list: NSScrollView) {}
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}
