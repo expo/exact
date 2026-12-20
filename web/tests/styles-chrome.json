@@ -6780,6 +6780,18 @@
    "absent": false,
    "inherited": true
   },
+  "text_shadow=\"-1px 2px\"": {
+   "generated": "position:relative;display:flex;text-shadow:-1px 2px 0px currentcolor;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "text_shadow=\"1px 2px 3px light-dark(#555555, #aaaaaa)\"": {
+   "generated": "position:relative;display:flex;text-shadow:1px 2px 3px light-dark(#555555ff, #aaaaaaff);",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
   "text_shadow=<absent>": {
    "generated": "position:relative;display:flex;",
    "same": true,
@@ -6794,6 +6806,12 @@
   },
   "font_variation_settings=\"'wght' 500\"": {
    "generated": "position:relative;display:flex;font-variation-settings:\"wght\" 500;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "font_variation_settings=\"'a\\\"bc' 25\"": {
+   "generated": "position:relative;display:flex;font-variation-settings:\"a\\\"bc\" 25;",
    "same": true,
    "absent": false,
    "inherited": true

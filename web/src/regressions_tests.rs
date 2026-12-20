@@ -1304,21 +1304,20 @@ fn retain_focus_on_a_container_marks_the_container_and_installs_the_listener() {
     assert!(html.contains("'[data-exact-retain-focus]'"), "{html}");
 }
 
-// text-shadow, font-variation-settings and font-feature-settings were
-// refused though each prints as the CSS the style table compares in Chrome.
 #[test]
 fn text_shadow_and_font_settings_print_as_css() {
     let (_dir, req) = fixture(
         r#"component App:
   view:
-    text "Hi" text-shadow="1px 2px 3px #555555" font-variation-settings="'wght' 500" font-feature-settings="'liga' 0"
+    text "Hi" text-shadow="1px 2px 3px light-dark(#555555, #aaaaaa)" font-variation-settings="'wght' 500" font-feature-settings="'liga' 0"
 "#,
     );
     let result = build(&req);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     for css in [
-        "text-shadow:1px 2px 3px #555555ff;",
+        "html{color-scheme:light dark}",
+        "text-shadow:1px 2px 3px light-dark(#555555ff, #aaaaaaff);",
         "font-variation-settings:&quot;wght&quot; 500;",
         "font-feature-settings:&quot;liga&quot; 0;",
     ] {

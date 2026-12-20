@@ -593,6 +593,7 @@ pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
             paired(*color)
         }
         RowValue::BoxShadow(shadows) => shadows.shadows().iter().any(|shadow| paired(shadow.color)),
+        RowValue::TextShadow(value) => value.shadow().and_then(|s| s.color).is_some_and(paired),
         RowValue::BackgroundImage(image) | RowValue::MaskImage(image) => image
             .layers()
             .iter()
@@ -641,7 +642,6 @@ pub(crate) enum Disposition {
     NotYet(&'static str),
 }
 
-const UNUSED: &str = "a structured value needing a dedicated CSS printer and browser cases";
 const MOTION: &str = "motion the engine runs; a static page carries none";
 const PRESS: &str = "a pressed look the host applies while a press is held";
 const NATIVE: &str = "a native host's behaviour, with no CSS property";
@@ -728,7 +728,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Translate | S::TranslateZ => NotYet("only planar translations have a static printer"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::ShapeOutside => NotYet(UNUSED),
+        S::ShapeOutside => NotYet("a structured value needing a dedicated CSS printer and browser cases"),
     }
 }
 
