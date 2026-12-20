@@ -13,6 +13,8 @@ type Changes = BTreeMap<usize, Value>;
 
 /// The router link supplies these operations at boot and during settlement.
 pub struct RouteOps {
+    pub(super) mount:
+        fn(crate::LaunchRoute, &Plan, &str) -> Result<(super::MountedRoutes, Value), String>,
     #[cfg(not(exact_core_product))]
     pub(super) reload_value: fn(&Routes, &routes::Router) -> Value,
     pub(super) lower: fn(&Plan, &mut State, crate::BodyLink) -> Result<BTreeSet<usize>, String>,
@@ -42,6 +44,10 @@ impl RouteOps {
             &Self {
                 #[cfg(not(exact_core_product))]
                 reload_value: Routes::value,
+                mount: |launch, p, location| {
+                    let (routes, value) = launch(p, location)?;
+                    Ok((alloc::boxed::Box::new(routes), value))
+                },
                 lower: lower_guards,
                 guards: evaluate_active_and_tabs::<DATA>,
                 reset: committed_reset,
@@ -212,7 +218,7 @@ pub(super) fn check_all_tabs<const DATA: bool>(
     if state.route_guards.is_empty() {
         return TabGuardVerdict::Allow;
     }
-    let Some(routes) = state.routes.as_ref() else {
+    let Some((routes, _)) = state.routing() else {
         return TabGuardVerdict::Allow;
     };
     let mut verdict = TabGuardVerdict::Allow;
@@ -252,7 +258,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
     settled: &BTreeSet<usize>,
     boot: bool,
 ) -> Option<GuardWrites> {
-    let routes = state.routes.as_ref()?;
+    let (routes, link) = state.routing()?;
     let current = |i: usize| {
         changes
             .get(&i)
@@ -376,7 +382,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
 
     let redirect = redirected_any.then(|| routes.value(&router));
     if let Some(value) = &redirect {
-        if !boot && !state.router?.admits(plan, routes, value) {
+        if !boot && !link.admits(plan, routes, value) {
             return None;
         }
     }
