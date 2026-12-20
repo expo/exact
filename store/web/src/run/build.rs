@@ -82,8 +82,7 @@ impl Tree {
             if out.is_empty() {
                 std::mem::swap(out, &mut self.leaves);
             } else {
-                out.extend_from_slice(&self.leaves);
-                self.leaves.clear();
+                out.append(&mut self.leaves);
             }
             return true;
         }
@@ -102,23 +101,17 @@ impl Tree {
             self.paged = after;
         }
         let page = &out[start..];
-        let sum = checksum_by(self.wide.as_deref(), page);
-        let Some((first_entry, _)) = entry(page, 0, 2) else {
+        let named = checksum_by(self.wide.as_deref(), page).to_le_bytes();
+        let Some((Entry { first, .. }, _)) = entry(page, 0, 2) else {
             return false;
         };
         let length = page.len() + CHECKSUM;
-        let named = sum.to_le_bytes();
-        put(
-            &mut self.above,
-            first_entry.first,
-            offset - self.start,
-            length,
-            &named,
-        );
+        let relative = offset - self.start;
+        put(&mut self.above, first, relative, length, &named);
         self.made += 1;
         self.root.clear();
         self.root.extend_from_slice(page);
-        out.extend_from_slice(&sum.to_le_bytes());
+        out.extend_from_slice(&named);
         true
     }
 

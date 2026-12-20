@@ -31,6 +31,7 @@ fn seeded_contract_history_preserves_messages_and_keyboard_selection() {
         })
         .collect::<Vec<_>>();
     let mut app = open(&serde_json::json!({"messages": entries}).to_string());
+    assert_eq!(app.host.title(), Some("Chat history"));
     assert_eq!(app.host.text("body").as_deref(), Some("海 0\n🥭"));
     assert!(app.host.presented().unwrap().controls.len() < 40);
     for (key, index) in [
@@ -170,6 +171,7 @@ fn seeded_search_uses_whole_messages_and_intersects_the_reply_filter() {
     search(&mut app, "tea");
     assert!(app.host.find("empty-search").is_some());
     assert!(app.host.find("copy").is_none());
+    assert!(app.host.find("note").is_none());
     search(&mut app, "海 🥭");
     let (tx, rx) = mpsc::channel();
     app.host
@@ -187,7 +189,46 @@ fn seeded_search_uses_whole_messages_and_intersects_the_reply_filter() {
     )
     .unwrap();
     assert_eq!(rx.try_recv().unwrap(), body);
+    let (save, note) = mpsc::channel();
+    app.host.on_text_export(move |name, text| {
+        save.send((name.to_owned(), text.to_owned())).unwrap();
+    });
+    let chord = Held {
+        control: true,
+        shift: true,
+        ..Default::default()
+    };
+    for repeat in [false, true] {
+        app.dispatch(Input::Stroke("s", chord, repeat), |f, _| Ok(f))
+            .unwrap();
+    }
+    assert_eq!(note.try_recv().unwrap(), ("Message 5.md".into(), body));
+    assert!(note.try_recv().is_err());
+    assert!(rx.try_recv().is_err());
     search(&mut app, "");
     key(&mut app, "End");
     assert_eq!(app.host.text("body").as_deref(), Some("Coffee"));
+}
+
+#[test]
+fn seeded_keyboard_search_keeps_the_count_clear_of_the_field() {
+    let mut app = open(
+        r#"{"messages":[{"role":"user","content":"Tea"},{"role":"assistant","content":"Coffee"}]}"#,
+    );
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    for (text, label) in [("ee", "1 match"), ("x", "0 matches"), ("e", "2 matches")] {
+        let edit = draft.replace(0..draft.units(), text).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        assert_eq!(app.host.text("matches").as_deref(), Some(label));
+        assert_eq!(app.input_face().unwrap().0.area, face.area);
+    }
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    app.dispatch(Input::Stroke("f", ctrl, false), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(app.host.focus(), Some(face.field.node));
+    assert_eq!(app.host.field_text(face.field.node), "e");
 }

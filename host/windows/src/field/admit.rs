@@ -178,12 +178,12 @@ fn inspect(
     if plan.type_(state.ty).kind != TypeKind::String {
         return Err("bind the field to a string".into());
     }
-    if !multiline {
-        if let Some(id) = direct(plan.code(state.init), Opcode::Str) {
-            check_input(plan.str(exact_plan::StrId(id)))?;
-        } else {
+    match direct(plan.code(state.init), Opcode::Str) {
+        Some(id) if !multiline => check_input(plan.str(exact_plan::StrId(id)))?,
+        None if !multiline || matches!(surface, Surface::Display) => {
             computed_inputs.push(plan.str(state.name).to_owned());
         }
+        _ => {}
     }
     if read_only {
         return Ok(Some(slot));
@@ -205,19 +205,30 @@ fn inspect(
             };
             actions.insert(handler.action);
             submit = true;
-        } else if !input
-            && handler.event == EventKind::Input
-            && handler.args.is_empty()
-            && action.params.len == 1
-            && (plan.code(action.body) == assign
-                || (matches!(surface, Surface::Display)
-                    && resets(plan, plan.code(action.body), &assign, slot)))
+            continue;
+        }
+        if input
+            || handler.event != EventKind::Input
+            || !handler.args.is_empty()
+            || action.params.len != 1
         {
-            input = true;
-        } else {
-            return Err(
-                "use one input action that assigns its argument to the field's own state".into(),
-            );
+            return Err("use one input action with one string parameter".into());
+        }
+        let body = plan.code(action.body);
+        match surface {
+            Surface::Form(_) if body != assign => {
+                return Err(format!(
+                    "assign the input argument only to the field's own state `{}`",
+                    plan.str(state.name)
+                ));
+            }
+            Surface::Display if !resets(plan, body, &assign, slot) => {
+                return Err(format!(
+                    "first assign the input argument directly to `{}`. Use only literals to reset other local, nonpersistent state",
+                    plan.str(state.name)
+                ));
+            }
+            _ => input = true,
         }
     }
     if !input {
@@ -242,8 +253,11 @@ fn resets(plan: &Plan, body: &[u8], assign: &[u8], field: SlotsId) -> bool {
         let Some(Ok(store)) = ops.next() else {
             return false;
         };
+        if store.op != Opcode::StoreSlot {
+            return false;
+        }
         let target = SlotsId(store.args[0] as u32);
-        if store.op != Opcode::StoreSlot || target == field || plan.slot(target).persist {
+        if target == field || plan.slot(target).persist {
             return false;
         }
     }
@@ -271,7 +285,7 @@ pub(crate) fn single(plan: &Plan) -> Result<(), String> {
         .nodes
         .iter()
         .filter(|n| n.node_type == NodeType::TextInput as u8);
-    let node = fields.next().ok_or("include one single-line input")?;
+    let node = fields.next().ok_or("include one input or textarea")?;
     if fields.next().is_some() || node.arm.is_some() || node.handlers.len != 1 {
         return Err("use one permanent input with only an input action".into());
     }

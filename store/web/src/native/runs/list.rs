@@ -18,10 +18,11 @@
 //! it are counted from the tree, which both decoders read whole. A list page dying so
 //! changes no entry, and a page lies only in a file a stream appends to, whose entry the
 //! slot holds, so no rewrite reaches past the entries a publication changed.
-use super::super::parts::table::Ref;
+use super::super::parts::table::{seal_page, Ref};
 use super::RunFile;
 use crate::format::{checksum, damage};
 use exact_store_api::Refusal;
+use std::io::Write;
 
 pub const PAGE: usize = 4096;
 const HEAD: usize = 20;
@@ -99,33 +100,24 @@ impl Tree {
 }
 
 fn encode_into(level: u8, items: &[Item], store: u128, b: &mut [u8; PAGE]) -> u32 {
-    b[0] = LEVEL | level;
-    b[1] = 0;
-    b[2..4].copy_from_slice(&(items.len() as u16).to_le_bytes());
-    b[4..20].copy_from_slice(&store.to_le_bytes());
-    let mut at = HEAD;
+    b[4..HEAD].copy_from_slice(&store.to_le_bytes());
+    let mut out = &mut b[HEAD..];
     for item in items {
         match *item {
             Item::File(f) => {
-                b[at..at + 4].copy_from_slice(&f.number.to_le_bytes());
-                b[at + 4..at + 12].copy_from_slice(&f.id.to_le_bytes());
-                b[at + 12..at + 20].copy_from_slice(&f.stated_end().to_le_bytes());
-                b[at + 20..at + 28].copy_from_slice(&f.referenced.to_le_bytes());
-                at += LEAF_ENTRY;
+                out.write_all(&f.number.to_le_bytes()).unwrap();
+                out.write_all(&f.id.to_le_bytes()).unwrap();
+                out.write_all(&f.stated_end().to_le_bytes()).unwrap();
+                out.write_all(&f.referenced.to_le_bytes()).unwrap();
             }
-            Item::Child { first, at: child } => {
-                b[at..at + 4].copy_from_slice(&first.to_le_bytes());
-                b[at + 4..at + 8].copy_from_slice(&child.file.to_le_bytes());
-                b[at + 8..at + 16].copy_from_slice(&child.offset.to_le_bytes());
-                b[at + 16..at + 20].copy_from_slice(&child.checksum.to_le_bytes());
-                at += INNER_ENTRY;
+            Item::Child { first, at } => {
+                out.write_all(&first.to_le_bytes()).unwrap();
+                at.write_into(&mut out);
             }
         }
     }
-    b[at..PAGE - 4].fill(0);
-    let sum = checksum(&[&b[..PAGE - 4]]);
-    b[PAGE - 4..].copy_from_slice(&sum.to_le_bytes());
-    sum
+    let used = PAGE - out.len();
+    seal_page(b, LEVEL | level, items.len() as u16, used)
 }
 
 /// Seals a page whose entries a check changed, as `encode` seals it.
@@ -239,15 +231,9 @@ pub fn read(
         count,
         levels,
     };
-    let (mut seen, mut prev) = (0usize, None);
-    for f in tree.files() {
-        if prev.is_some_and(|p| p >= f.number) {
-            return Err(bad());
-        }
-        prev = Some(f.number);
-        seen += 1;
-    }
-    if seen != count as usize {
+    let mut seen = 0usize;
+    let files = tree.files().inspect(|_| seen += 1);
+    if !files.is_sorted_by(|a, b| a.number < b.number) || seen != count as usize {
         return Err(bad());
     }
     Ok(tree)
@@ -308,27 +294,23 @@ fn regroup(
 ) -> Result<Vec<Page>, Refusal> {
     let most = if level == 0 { LEAF } else { INNER };
     let (mut out, mut pool) = (Vec::with_capacity(old.len().max(1)), Vec::new());
-    let mut last_kept = None;
-    let mut pos = 0;
+    let mut rest = items.as_slice();
     for (at, page) in old.iter().enumerate() {
         let below = old.get(at + 1).map(Page::first);
-        let start = pos;
-        while pos < items.len() && below.is_none_or(|b| items[pos].key() < b) {
-            pos += 1;
-        }
-        let mine = &items[start..pos];
+        let belongs = |i: &&Item| below.is_none_or(|b| i.key() < b);
+        let len = rest.iter().take_while(belongs).count();
+        let mine = rest.split_off(..len).unwrap();
         let small = !pool.is_empty() && pool.len() < most / 4;
         if page.items.as_slice() == mine && !moving(page.at.file) && !small {
             pack(&mut pool, &mut out, level, store, most, write)?;
-            last_kept = Some(out.len());
             out.push(page.clone());
         } else {
             pool.extend_from_slice(mine);
         }
     }
-    pool.extend_from_slice(&items[pos..]);
+    pool.extend_from_slice(rest);
     // A short stretch at the end takes the kept page before it.
-    if !pool.is_empty() && pool.len() < most / 4 && last_kept == Some(out.len().wrapping_sub(1)) {
+    if !pool.is_empty() && pool.len() < most / 4 && !out.is_empty() {
         let page: Page = out.pop().expect("a kept page");
         pool.splice(0..0, page.items);
     }
@@ -384,11 +366,8 @@ impl super::Parts {
         out: &mut super::write::Appends,
         dead: &[u32],
     ) -> Result<Tree, Refusal> {
-        let kept_len = self
-            .files
-            .values()
-            .filter(|f| !dead.contains(&f.number))
-            .count();
+        let live = self.files.values().filter(|f| !dead.contains(&f.number));
+        let kept_len = live.clone().count();
         let most = crate::native::SLOT_FILES;
         #[cfg(any(test, feature = "observe"))]
         let most = if self.slot == 0 { most } else { self.slot };
@@ -399,12 +378,7 @@ impl super::Parts {
             return Ok(Tree::default());
         }
         let mut kept = Vec::with_capacity(kept_len);
-        kept.extend(
-            self.files
-                .values()
-                .filter(|f| !dead.contains(&f.number))
-                .copied(),
-        );
+        kept.extend(live.copied());
         let mut over: std::collections::BTreeSet<u32> = (self.listed.files())
             .map(|f| f.number)
             .filter(|n| !dead.contains(n))

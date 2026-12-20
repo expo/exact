@@ -25,16 +25,7 @@ pub struct Ids {
 /// identities at 36 and 52, and a CRC-32 of the unit in its last four bytes. The engine's
 /// headers are in its segments' frames (LLP 1172.026.004.002.003 §4).
 pub fn log_first(store: u128, file: u64) -> Vec<u8> {
-    let mut b = vec![0; UNIT];
-    b[..16].copy_from_slice(&super::header_bytes(2));
-    b[11] = 12;
-    let sum = super::checksum(&[&b[..12]]);
-    b[12..16].copy_from_slice(&sum.to_le_bytes());
-    b[36..52].copy_from_slice(&store.to_le_bytes());
-    b[52..60].copy_from_slice(&file.to_le_bytes());
-    let sum = crc32(&[&b[..UNIT - 4]]);
-    b[UNIT - 4..].copy_from_slice(&sum.to_le_bytes());
-    b
+    super::file_header(2, UNIT, store, file, false)
 }
 
 /// Checks a log file's first unit: this store's file `file`, as `log_first` writes it.
@@ -380,19 +371,6 @@ impl Packet<'_> {
     }
 }
 
-fn take_bytes(b: &[u8], start: usize, pos: &mut usize, mut out: &mut [u8]) -> Option<()> {
-    while !out.is_empty() {
-        let old = *pos;
-        let (pad, size) = part(pos, out.len(), start);
-        if b.get(old..old + pad)?.iter().any(|&x| x != 0) {
-            return None;
-        }
-        out.split_off_mut(..size)?
-            .copy_from_slice(b.get(old + pad..*pos)?);
-    }
-    Some(())
-}
-
 fn packet<'a>(b: &'a [u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet<'a>> {
     #[cfg(any(test, feature = "observe"))]
     let (any, lengths) = (chain == Chain::ForeignFrames, chain != Chain::AnyLength);
@@ -405,9 +383,21 @@ fn packet<'a>(b: &'a [u8], ids: &Ids, chain: Chain, start: usize) -> Option<Pack
         return None;
     }
     let mut pos = start;
+    let mut take = |count| {
+        let old = pos;
+        let (pad, _) = part(&mut pos, count, start);
+        if b.get(old..old + pad)?.iter().any(|&x| x != 0) {
+            return None;
+        }
+        b.get(old + pad..pos)
+    };
     // A tag can straddle a unit boundary: it is read through the continuation word.
     let mut header = [0; FRAME];
-    take_bytes(b, start, &mut pos, &mut header)?;
+    let mut rest = &mut header[..];
+    while !rest.is_empty() {
+        let bytes = take(rest.len())?;
+        rest.split_off_mut(..bytes.len())?.copy_from_slice(bytes);
+    }
     let tag: [u8; 8] = header[..8].try_into().ok()?;
     if ![FIRST, MORE, FLOOR].contains(&&tag) {
         return None;
@@ -426,54 +416,39 @@ fn packet<'a>(b: &'a [u8], ids: &Ids, chain: Chain, start: usize) -> Option<Pack
         HOST_OFFSET => None,
         _ => Some(usize::try_from(raw).ok()?),
     };
-    let expected_crc = u32_at(&header, 60)?;
-    let data = if logical.is_none() {
-        if tag == *FLOOR || n != HOST || !start.is_multiple_of(UNIT) {
+    if logical.is_none() && (n != HOST || !start.is_multiple_of(UNIT)) {
+        return None;
+    }
+    let first = if n == 0 { &[][..] } else { take(n)? };
+    let mut data = if first.len() == n {
+        Cow::Borrowed(first)
+    } else {
+        let mut bytes = Vec::with_capacity(n);
+        bytes.extend_from_slice(first);
+        while bytes.len() < n {
+            bytes.extend_from_slice(take(n - bytes.len())?);
+        }
+        Cow::Owned(bytes)
+    };
+    if u32_at(&header, 60)? != crc32(&[&header[..60], &data]) {
+        return None;
+    }
+    if let Some(at) = logical {
+        if lengths && tag != *FLOOR && !one_record(at, &data) {
             return None;
         }
-        let buf = b.get(pos..pos + HOST)?;
-        pos += HOST;
-        if expected_crc != crc32(&[&header[..60], buf])
-            || buf[0] != SEGMENT
-            || buf[COPY] > 1
-            || buf[2..8].iter().any(|&x| x != 0)
-            || buf[NUMBER + 4..ENGINE].iter().any(|&x| x != 0)
-            || buf[ENGINE + ENGINE_HEADER..].iter().any(|&x| x != 0)
+    } else {
+        // A host frame fills one unit from a boundary, so its data is contiguous.
+        if first[0] != SEGMENT
+            || first[COPY] > 1
+            || first[2..8].iter().any(|&x| x != 0)
+            || first[NUMBER + 4..ENGINE].iter().any(|&x| x != 0)
+            || first[ENGINE + ENGINE_HEADER..].iter().any(|&x| x != 0)
         {
             return None;
         }
-        Cow::Borrowed(&buf[..ENGINE + ENGINE_HEADER])
-    } else {
-        let data = if n == 0 {
-            Cow::Borrowed(&[][..])
-        } else {
-            let mut p = pos;
-            if p != start && p.is_multiple_of(UNIT) {
-                if b.get(p..p + 8)?.iter().any(|&x| x != 0) {
-                    return None;
-                }
-                p += 8;
-            }
-            if n <= UNIT - p % UNIT {
-                let slice = b.get(p..p + n)?;
-                pos = p + n;
-                Cow::Borrowed(slice)
-            } else {
-                let mut data = vec![0; n];
-                take_bytes(b, start, &mut pos, &mut data)?;
-                Cow::Owned(data)
-            }
-        };
-        if expected_crc != crc32(&[&header[..60], &data]) {
-            return None;
-        }
-        if let Some(at) = logical {
-            if lengths && tag != *FLOOR && !one_record(at, &data) {
-                return None;
-            }
-        }
-        data
-    };
+        data = Cow::Borrowed(&first[..ENGINE + ENGINE_HEADER]);
+    }
     Some(Packet {
         tag,
         session: u64_at(&header, 32)?,

@@ -212,59 +212,34 @@ impl Parts {
             self.advise(files, &gather.extents, multiple);
         }
         // Each extent's members in file order, and whether its read was whole.
-        let mut members: Vec<(usize, u64, usize)> = Vec::with_capacity(pointers.len());
-        for (at, place) in gather.places.iter().enumerate() {
-            if let Some((extent, within)) = *place {
-                members.push((extent, within, at));
+        let mut values = vec![Vec::new(); pointers.len()];
+        let mut members = Vec::with_capacity(pointers.len());
+        for (at, slot) in values.iter_mut().enumerate() {
+            if let Some((extent, within)) = gather.places[at] {
+                members.push((extent, within, at, slot));
             }
         }
-        members.sort_unstable();
-        let mut values: Vec<Vec<u8>> = vec![Vec::new(); pointers.len()];
+        members.sort_unstable_by_key(|m| (m.0, m.1));
         let mut outcomes = Vec::with_capacity(gather.extents.len());
-        let mut cursor = 0;
-        let mut order: Vec<(usize, usize)> = Vec::new();
-        for (extent, &(file, offset, length)) in gather.extents.iter().enumerate() {
-            while cursor < members.len() && members[cursor].0 < extent {
-                cursor += 1;
-            }
-            let first = cursor;
-            while cursor < members.len() && members[cursor].0 == extent {
-                cursor += 1;
-            }
-            let last = cursor;
+        for run in members.chunk_by_mut(|a, b| a.0 == b.0) {
+            let (file, offset, length) = gather.extents[run[0].0];
             let read = self.check(files, file, Some(true)).and_then(|()| {
-                let count = last - first;
-                if count == 1 {
-                    let idx = members[first].2;
-                    values[idx] = vec![0; value_bytes(pointers[idx]) as usize];
-                    return match files.read_into(file, offset, &mut [values[idx].as_mut_slice()]) {
-                        Ok(()) => Ok(Outcome::Whole),
-                        Err(exact_store_files::Refusal::ShortRead) => Ok(Outcome::Refused),
-                        Err(error) => Err(file_error(error)),
-                    };
-                }
-                order.clear();
-                for (pos, m) in members[first..last].iter().enumerate() {
-                    values[m.2] = vec![0; value_bytes(pointers[m.2]) as usize];
-                    order.push((m.2, pos));
-                }
-                order.sort_unstable_by_key(|&(idx, _)| idx);
-                let mut outs: Vec<&mut [u8]> = Vec::with_capacity(count);
-                outs.resize_with(count, || &mut [][..]);
-                let mut rem: &mut [Vec<u8>] = &mut values;
-                let mut base = 0;
-                for &(idx, pos) in &order {
-                    let (_, tail) = rem.split_at_mut(idx - base);
-                    let (slot, rest) = tail.split_first_mut().expect("distinct member index");
-                    outs[pos] = slot.as_mut_slice();
-                    rem = rest;
-                    base = idx + 1;
-                }
-                match files.read_into(file, offset, &mut outs) {
+                let single = run.len() == 1;
+                let mut outs = run.iter_mut().map(|(_, _, at, slot)| {
+                    **slot = vec![0; value_bytes(pointers[*at]) as usize];
+                    slot.as_mut_slice()
+                });
+                let read = if single {
+                    files.read_into(file, offset, &mut [outs.next().unwrap()])
+                } else {
+                    files.read_into(file, offset, &mut outs.collect::<Vec<_>>())
+                };
+                match read {
                     Ok(()) => Ok(Outcome::Whole),
                     // A run reads short: each of its values is read alone, so the refusal
                     // is that value's. A value alone that reads short is refused as a get
                     // refuses it, at its turn among the requests.
+                    Err(exact_store_files::Refusal::ShortRead) if single => Ok(Outcome::Refused),
                     Err(exact_store_files::Refusal::ShortRead) => Ok(Outcome::Short),
                     Err(error) => Err(file_error(error)),
                 }
