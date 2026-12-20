@@ -12,7 +12,11 @@ const MANIFESTS: &str = ":(glob)**/Cargo.toml";
 fn declared_sources(package: &str) -> &'static [&'static str] {
     const SCHEMA: &str = "kernel/tables/schema.json";
     match package {
-        "exact-apple-session" => &["apple/canvas/commands.rs", "apple/canvas/session.rs"],
+        "exact-apple-session" => &[
+            "apple/canvas/commands.rs",
+            "apple/canvas/session.rs",
+            "apple/inset_readers.rs",
+        ],
         "exact-apple-inputs" | "exact-apple-shown" => &[
             "apple/link_table.rs",
             "apple/transport/carrier.rs",
@@ -412,9 +416,7 @@ fn cargo_metadata(recipe: &[String], loader: &[PathBuf]) -> Result<Metadata> {
         args.extend(strings(&["--manifest-path", manifest]));
     }
     // The release config is checked to contain only compiler and profile settings.
-    for config in
-        recipe_configs(recipe).filter(|config| *config != RELEASE_CONFIG && !only_rustflags(config))
-    {
+    for config in resolution_configs(recipe).filter(|config| *config != RELEASE_CONFIG) {
         args.extend(strings(&["--config", config]));
     }
     let mut metadata: Metadata = serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)
@@ -516,24 +518,11 @@ impl Inputs {
             .filter_map(|directory| directory.canonicalize().ok())
             .collect();
         let representative = recipes.first().ok_or("Apple catalogue has no recipes")?;
-        // Inline Rust flags select Rust code after dependency resolution.
-        let configs: Vec<_> = recipe_configs(representative)
-            .filter(|c| !only_rustflags(c))
-            .collect();
-        bypass = bypass.or_else(|| recipes.iter().find_map(|recipe| recipe_bypass(recipe)));
-        if configs.iter().any(|&c| c != RELEASE_CONFIG)
-            || recipes.iter().any(|r| {
-                recipe_configs(r)
-                    .filter(|c| !only_rustflags(c))
-                    .ne(configs.iter().copied())
-            })
-        {
-            bypass = bypass.or(Some("unkeyed recipe Cargo configuration"));
-        }
+        let lockfile = workspace.join("Cargo.lock");
+        bypass = bypass.or_else(|| recipes_bypass(recipes, &lockfile));
         // Watch the resolver's lockfile for races. A compiler record that reads
         // the whole lockfile keeps that archive local.
-        let lock = read_file(&workspace.join("Cargo.lock"))
-            .map_err(|e| format!("read Cargo.lock: {e}"))?;
+        let lock = read_file(&lockfile).map_err(|e| format!("read Cargo.lock: {e}"))?;
         let mut shared_watch: Vec<_> = snapshot.borrow().files.keys().cloned().collect();
         if bypass.is_some() {
             return Ok(Self {
@@ -553,7 +542,7 @@ impl Inputs {
         let manifests = run("git", &source_args(workspace, [Path::new(MANIFESTS)]))?;
         let manifests: BTreeSet<_> = listed_manifests(&manifests).map(str::to_owned).collect();
         let mut resolver_files: Vec<_> = manifests.iter().map(|n| workspace.join(n)).collect();
-        resolver_files.push(workspace.join("Cargo.lock"));
+        resolver_files.push(lockfile);
         for path in &resolver_files {
             watch(path)
                 .map_err(|error| format!("watch archive input {}: {error}", path.display()))?;
@@ -1211,16 +1200,35 @@ fn flags_bypass(value: &str) -> Option<&'static str> {
         .or_else(|| profile_flags(value).then_some("profile-guided flags"))
 }
 
-pub(super) fn recipe_bypass(args: &[String]) -> Option<&'static str> {
-    if args.iter().any(|a| response_file_flags(a)) {
-        Some("response file flags")
-    } else if recipe_configs(args).any(|c| c.starts_with("build.build-dir=")) {
-        Some("external Cargo build directory")
-    } else {
-        args.iter()
-            .any(|a| profile_flags(a))
-            .then_some("profile-guided flags")
+pub(super) fn lockfile_config(path: &Path) -> String {
+    format!(
+        "resolver.lockfile-path={}",
+        toml::Value::String(path.display().to_string())
+    )
+}
+
+// Inline Rust flags select code after dependency resolution.
+fn resolution_configs(args: &[String]) -> impl Iterator<Item = &str> {
+    recipe_configs(args).filter(|config| !only_rustflags(config))
+}
+
+pub(super) fn recipes_bypass(recipes: &[Vec<String>], lock: &Path) -> Option<&'static str> {
+    let first: Vec<_> = resolution_configs(recipes.first()?).collect();
+    for recipe in recipes {
+        if let Some(reason) = recipe.iter().find_map(|arg| flags_bypass(arg)) {
+            return Some(reason);
+        }
+        if recipe_configs(recipe).any(|c| c.starts_with("build.build-dir=")) {
+            return Some("external Cargo build directory");
+        }
+        if resolution_configs(recipe).ne(first.iter().copied()) {
+            return Some("unkeyed recipe Cargo configuration");
+        }
     }
+    first
+        .iter()
+        .any(|&c| c != RELEASE_CONFIG && c != lockfile_config(lock))
+        .then_some("unkeyed recipe Cargo configuration")
 }
 
 fn profile_flags(value: &str) -> bool {

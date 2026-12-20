@@ -32,10 +32,19 @@ fn both_scene_archives_key_the_shared_generator() {
 }
 
 #[test]
-fn core_plan_keys_the_clipboard_identity_it_compiles() {
-    assert!(
-        declared_sources("exact-core-plan").contains(&"modules/packages/clipboard/src/identity.rs")
-    );
+fn archives_key_shared_modules_outside_their_source_directories() {
+    for (package, source) in [
+        (
+            "exact-core-plan",
+            "modules/packages/clipboard/src/identity.rs",
+        ),
+        ("exact-apple-session", "apple/inset_readers.rs"),
+    ] {
+        assert!(
+            declared_sources(package).contains(&source),
+            "{package}: {source}"
+        );
+    }
 }
 
 #[test]
