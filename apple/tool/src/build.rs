@@ -859,7 +859,6 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
-            data_actor: own.config.data_actor.is_some(),
             gestures,
             layout_pan,
             gesture_commits,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::CoreEngine;
 use exact_engine_api::{Calls, Platform};
 use exact_js_ibex_compile::compile_module;
 use exact_plan::{builder::PlanBuilder, TypeKind, Value};

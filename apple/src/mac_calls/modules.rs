@@ -1,6 +1,6 @@
 //! The VM stays on the worker while an imported operation awaits the UI.
 //! Ordinary operations retain their caller. Shared promises belong to the actor.
-use super::{Answers, Batch, CoreEngine, Engine, Request, Runtime, Ticket};
+use super::{Answers, Batch, Engine, Interim, Request, Runtime, Ticket};
 use crate::app_modules::Nested;
 use exact_js_ibex::LocalCall;
 use std::{collections::BTreeMap, sync::mpsc};
@@ -27,7 +27,7 @@ pub(super) struct Completion {
 
 impl Dispatch {
     pub(super) fn bind(self, worker: mpsc::Sender<Request>) -> Nested<Ticket> {
-        let ticket = CoreEngine::info(&self.capability).ticket;
+        let ticket = Interim::info(&self.capability).ticket;
         let id = self.request.id;
         #[cfg(feature = "data-actor")]
         let actor = self
@@ -132,7 +132,7 @@ impl Jobs {
             answers.push((capability, reply));
             return;
         }
-        let ticket = CoreEngine::info(&capability).ticket;
+        let ticket = Interim::info(&capability).ticket;
         for request in job.take_requests() {
             if self
                 .dispatch
