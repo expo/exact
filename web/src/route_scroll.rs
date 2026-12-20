@@ -196,17 +196,28 @@ r.addEventListener('load',()=>{if(routeScrollWaiting)routeScrollRestore(true);},
 "#;
 
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    use exact_kernel_style::{NodeType, StyleId};
+    use crate::{mode::style, projection::props, routes::split::literal_value};
+    use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| {
-            [NodeType::ScrollView as u8, NodeType::List as u8].contains(&n.node_type)
-                || n.bindings.iter().any(|b| {
-                    let b = plan.binding(b);
-                    b.kind == exact_plan::BindingKind::Style
-                        && [StyleId::OverflowX as u16, StyleId::OverflowY as u16].contains(&b.id)
-                })
+        .filter(|(site, node)| {
+            if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
+                return true;
+            }
+            let axis = |id| match style(plan, node, id) {
+                None => Some(Overflow::Visible),
+                Some(b) => literal_value(plan, b.expr).and_then(Overflow::from_name),
+            };
+            let (Some(x), Some(y)) = (axis(StyleId::OverflowX), axis(StyleId::OverflowY)) else {
+                return true;
+            };
+            let scrolls = |value, offset| match value {
+                Overflow::Clip | Overflow::Visible => false,
+                Overflow::Hidden => props::has_prop(plan, *site, offset),
+                _ => true,
+            };
+            scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
         })
         .map(|(i, _)| i)
         .collect()
