@@ -12,8 +12,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. In a
 standalone iOS app without collections, Canvas drawers or `worlds`, it
 can also call `startAudioRecording` and `stopAudioRecording` from
-[`@exact/media`](#exactmedia). Standalone iOS and macOS apps can also call
-[`scheduleLocal`](#exactnotifications) without collections.
+[`@exact/media`](#exactmedia) and `scheduleLocal` from
+[`@exact/notifications`](#exactnotifications). Standalone macOS apps
+without collections can also call `scheduleLocal`.
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
 
@@ -83,10 +84,13 @@ names code that the app ships in its own `modules/` folder, such as a
 custom view tag or the browser code for its app sources. See the [web
 data guide](../web/DATA.md).
 
-Run `exact check` with a target, such as `exact check web` or
-`exact check ios`, to compare `app.json` with the operations the app
-calls. Without a target, `exact check` does not check grants, settings
-or permissions.
+Run `exact check` to compare `app.json` with the operations the app
+calls on each `web`, `ios`, `macos`, `android` and `linux` host
+configured under `host` in `app.json`. Name a target, such as
+`exact check web`, to check only that host. Without a target or
+`--strict`, `exact check` does not check grants, settings or
+permissions when `app.json` configures none of those hosts or the entry
+file is not named `app.contract`.
 
 | Diagnostic | Cause |
 |---|---|
@@ -271,8 +275,10 @@ deletes any remaining clips when it ends.
 
 ### `@exact/notifications`
 
-The web and standalone iOS and macOS apps support `scheduleLocal`.
-None of the five targets can subscribe or unsubscribe from Contract.
+The web, standalone iOS apps without collections, Canvas drawers or
+`worlds`, and standalone macOS apps without collections support
+`scheduleLocal`. None of the five targets can subscribe or unsubscribe
+from Contract.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -302,6 +308,12 @@ with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
 The notification belongs to the current session. Closing it removes
 the notifications it posted.
+
+In `exact test`, set `prefer permission.notifications granted` or
+`prefer permission.notifications denied` in the test or above the first
+test, or add an `answer call` or `fail call` step for `scheduleLocal`.
+The denied setting fails the call with `PermissionDenied`. Without one
+of these, the call fails.
 
 ### `@exact/oauth`
 
