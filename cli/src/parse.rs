@@ -3,6 +3,7 @@
 //! runs. Every refusal is a diagnostic record with its fix.
 
 use std::cell::OnceCell;
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -123,24 +124,20 @@ pub fn help_fix(verb: Option<&str>) -> Fix {
 /// The word in `candidates` nearest to `word`, if it is near enough to be a
 /// likely slip.
 pub fn nearest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let ascii = word.is_ascii();
-    let len = if ascii {
-        word.len()
-    } else {
-        word.chars().count()
+    let length = |s: &str| {
+        if s.is_ascii() {
+            s.len()
+        } else {
+            s.chars().count()
+        }
     };
+    let len = length(word);
     let limit = (len / 3).max(1);
     candidates
         .into_iter()
-        .filter(|c| {
-            len.abs_diff(if c.is_ascii() {
-                c.len()
-            } else {
-                c.chars().count()
-            }) <= limit
-        })
+        .filter(|c| len.abs_diff(length(c)) <= limit)
         .filter_map(|c| {
-            let d = if ascii && c.is_ascii() {
+            let d = if len == word.len() && c.is_ascii() {
                 edit_distance(word.bytes(), c.as_bytes())
             } else {
                 edit_distance(word.chars(), &c.chars().collect::<Vec<_>>())
@@ -178,13 +175,7 @@ fn edit_distance<T: Copy + Eq>(a: impl Iterator<Item = T>, b: &[T]) -> usize {
 
 fn one_of<'a>(prefix: &str, items: impl Iterator<Item = &'a str>) -> String {
     let mut out = String::from("one of: ");
-    for (n, item) in items.enumerate() {
-        if n > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(prefix);
-        out.push_str(item);
-    }
+    crate::help::push_joined(&mut out, prefix, items);
     out
 }
 
@@ -222,7 +213,7 @@ fn operation(grammar: &Grammar, args: &[String], at: usize) -> Option<&'static O
         .max_by_key(|op| op.verb.len())
 }
 
-type ValueToken<'a> = (usize, usize, usize, &'static ArgSpec, Option<&'a str>);
+type ValueToken<'a> = (usize, usize, &'static ArgSpec, Option<&'a str>);
 type Args = BTreeMap<&'static str, Option<Arg>>;
 
 /// The words of a command line. Only boolean flags may come before the verb, so the first
@@ -247,12 +238,12 @@ fn scan<'a>(
         let named = match (op, a.strip_prefix("--")) {
             (Some(op), Some(body)) if Some(i) > verb_at => {
                 let name = body.split_once('=').map_or(body, |(n, _)| n);
-                op.args.iter().enumerate().find(|(_, s)| s.name == name)
+                op.args.iter().find(|s| s.name == name)
             }
             _ => None,
         };
         match named {
-            Some((idx, spec)) => {
+            Some(spec) => {
                 let first = i;
                 let value = if let Some((_, inline)) = raw[i].split_once('=') {
                     Some(inline)
@@ -262,7 +253,7 @@ fn scan<'a>(
                 } else {
                     None
                 };
-                values.push((first, i, idx, spec, value));
+                values.push((first, i, spec, value));
             }
             None if dashed(a) => flags.push(i),
             None => words.push(i),
@@ -314,11 +305,9 @@ fn read_args<'a>(
     cwd: &Path,
     errors: &mut Vec<Diagnostic>,
 ) -> Args {
-    debug_assert!(op.args.len() <= 128);
-    let mut args: Args = op.args.iter().map(|a| (a.name, None)).collect();
-    let mut seen = 0u128;
-    for &(first, last, idx, spec, value) in values {
-        let (name, bit) = (spec.name, 1u128 << idx);
+    let mut args = Args::new();
+    for &(first, last, spec, value) in values {
+        let name = spec.name;
         let expected = || format!("`--{name} <{}>`", spec.kind.word());
         let refuse = |id, message: String, expected: String| {
             let line = line();
@@ -327,13 +316,16 @@ fn read_args<'a>(
                 .actual(format!("`{}`", line.argv[first + 1..=last + 1].join(" ")))
                 .fix(help_fix(Some(op.verb)))
         };
-        if seen & bit != 0 {
+        let Entry::Vacant(entry) = args.entry(name) else {
             let msg = format!("`--{name}` is given twice");
             errors.push(refuse(ids::CLI_UNEXPECTED_ARGUMENT, msg, expected()));
-        } else if let Some(value) = value {
-            seen |= bit;
+            continue;
+        };
+        // A malformed or missing value still counts as an occurrence.
+        let slot = entry.insert(None);
+        if let Some(value) = value {
             match read_arg(spec, value, cwd) {
-                Ok(arg) => drop(args.insert(name, Some(arg))),
+                Ok(arg) => *slot = Some(arg),
                 Err(want) => {
                     let value = if first == last {
                         value
@@ -345,7 +337,6 @@ fn read_args<'a>(
                 }
             }
         } else {
-            seen |= bit;
             let next = line()
                 .argv
                 .get(last + 2)
@@ -354,8 +345,12 @@ fn read_args<'a>(
             errors.push(refuse(ids::CLI_MISSING_ARGUMENT, msg, expected()));
         }
     }
-    for (idx, spec) in op.args.iter().enumerate() {
-        if !asked_help && spec.required && seen & (1u128 << idx) == 0 {
+    for spec in op.args {
+        let Entry::Vacant(entry) = args.entry(spec.name) else {
+            continue;
+        };
+        entry.insert(None);
+        if !asked_help && spec.required {
             let line = line();
             let msg = format!("`{}` needs `--{}`", op.verb, spec.name);
             let d = refusal(ids::CLI_MISSING_ARGUMENT, msg, line.end())
@@ -468,9 +463,9 @@ pub fn parse(
             errors.push(d);
         }
     }
-    for (idx, spec) in op.args.iter().enumerate().filter(|(_, a)| a.positional) {
+    for spec in op.args.iter().filter(|a| a.positional) {
         if let Some((&at, more)) = rest.split_first() {
-            values.push((at, at, idx, spec, Some(args[at].as_str())));
+            values.push((at, at, spec, Some(args[at].as_str())));
             rest = more;
         }
     }

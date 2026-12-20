@@ -58,7 +58,7 @@ struct SentReceipt {
 pub(crate) fn record_cli_exit(cwd: &Path, verb: &str, host: Option<&str>, envelope: &Envelope) {
     if matches!(verb, "feedback" | "help" | "version" | "ops" | "explain")
         || is_globally_disabled()
-        || (!cwd.join(".exact3").is_dir() && env::var_os("EXACT3_FEEDBACK_SESSION").is_none())
+        || (!cwd.join(".exact3").is_dir() && env::var("EXACT3_FEEDBACK_SESSION").is_err())
     {
         return;
     }

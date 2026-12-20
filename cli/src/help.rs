@@ -3,30 +3,22 @@
 use crate::spec::OpSpec;
 use crate::table::{GLOBAL_FLAGS, GLOBAL_REFUSALS, HOSTS, OPERATIONS};
 
-fn push_all(out: &mut String, parts: &[&str]) {
-    parts.iter().for_each(|s| out.push_str(s));
-}
-
-fn push_spaces(out: &mut String, mut n: usize) {
-    while n > 0 {
-        let take = n.min(32);
-        out.push_str(&"                                "[..take]);
-        n -= take;
-    }
-}
-
-fn push_joined(out: &mut String, prefix: &str, items: impl Iterator<Item = &'static str>) {
+pub(crate) fn push_joined<'a>(
+    out: &mut String,
+    prefix: &str,
+    items: impl Iterator<Item = &'a str>,
+) {
     for (i, item) in items.enumerate() {
-        push_all(out, &[if i > 0 { ", " } else { "" }, prefix, item]);
+        out.extend([if i > 0 { ", " } else { "" }, prefix, item]);
     }
 }
 
 fn flag_lines(out: &mut String, flags: &[crate::spec::FlagSpec]) {
     let width = flags.iter().map(|f| f.name.len()).max().unwrap_or(0);
     for f in flags {
-        push_all(out, &["  --", f.name]);
-        push_spaces(out, width - f.name.len() + 2);
-        push_all(out, &[f.help, "\n"]);
+        out.extend(["  --", f.name]);
+        out.extend(std::iter::repeat_n(' ', width - f.name.len() + 2));
+        out.extend([f.help, "\n"]);
     }
 }
 
@@ -36,9 +28,9 @@ pub fn top() -> String {
     let mut out = String::with_capacity(OPERATIONS.len() * 72 + 640);
     out.push_str("exact: Exact's one command.\n\nUsage: exact <verb> [host] [target] [--flag]...\n\nVerbs:\n");
     for op in OPERATIONS {
-        push_all(&mut out, &["  ", op.verb]);
-        push_spaces(&mut out, width - op.verb.len() + 2);
-        push_all(&mut out, &[op.summary, "\n"]);
+        out.extend(["  ", op.verb]);
+        out.extend(std::iter::repeat_n(' ', width - op.verb.len() + 2));
+        out.extend([op.summary, "\n"]);
     }
     out.push_str("\nHosts: ");
     push_joined(&mut out, "", HOSTS.iter().copied());
@@ -55,32 +47,26 @@ pub fn top() -> String {
 pub fn verb(op: &OpSpec) -> String {
     let cap = op.description.len() + op.summary.len() + (op.args.len() + op.flags.len()) * 64 + 384;
     let mut out = String::with_capacity(cap);
-    push_all(
-        &mut out,
-        &["exact ", op.verb, ": ", op.summary, "\n\nUsage: "],
-    );
+    out.extend(["exact ", op.verb, ": ", op.summary, "\n\nUsage: "]);
     op.usage_into(&mut out);
-    push_all(&mut out, &["\n\n", op.description, "\n\nHosts: "]);
+    out.extend(["\n\n", op.description, "\n\nHosts: "]);
     match (op.hosts.is_empty(), op.engine, op.without_host) {
         (true, false, _) => out.push_str("none; it takes no host.\n"),
         (true, true, _) => out.push_str("the session's engine.\n"),
         (false, false, Some(action)) => {
             push_joined(&mut out, "", op.hosts.iter().copied());
-            push_all(&mut out, &["; optional (with none, ", action, ").\n"]);
+            out.extend(["; optional (with none, ", action, ").\n"]);
         }
         (false, engine, _) => {
             let none = [" it needs one", " or none, for the session's engine"][engine as usize];
             push_joined(&mut out, "", op.hosts.iter().copied());
-            push_all(&mut out, &[";", none, ".\n"]);
+            out.extend([";", none, ".\n"]);
         }
     }
     match &op.target {
         Some(t) => {
             let need = if t.required { "required" } else { "optional" };
-            push_all(
-                &mut out,
-                &["Target: <", t.name, ">, ", need, ". ", t.help, "\n"],
-            );
+            out.extend(["Target: <", t.name, ">, ", need, ". ", t.help, "\n"]);
         }
         None => out.push_str("Target: none.\n"),
     }
@@ -89,11 +75,11 @@ pub fn verb(op: &OpSpec) -> String {
         for a in op.args {
             let need = if a.required { "required" } else { "optional" };
             let head = if a.positional { "  <" } else { "  --" };
-            push_all(&mut out, &[head, a.name]);
+            out.extend([head, a.name]);
             if !a.positional {
-                push_all(&mut out, &[" <", a.kind.word()]);
+                out.extend([" <", a.kind.word()]);
             }
-            push_all(&mut out, &[">  ", need, ". ", a.help, "\n"]);
+            out.extend([">  ", need, ". ", a.help, "\n"]);
         }
     }
     if !op.flags.is_empty() {
@@ -109,16 +95,13 @@ pub fn verb(op: &OpSpec) -> String {
         push_joined(&mut out, "", op.side_effects.iter().map(|s| s.word()));
     }
     let (prog, cancel) = (op.progress.word(), op.cancellation.word());
-    push_all(
-        &mut out,
-        &[
-            ".\nProgress: ",
-            prog,
-            ". Cancellation: ",
-            cancel,
-            ".\nRefusals: ",
-        ],
-    );
+    out.extend([
+        ".\nProgress: ",
+        prog,
+        ". Cancellation: ",
+        cancel,
+        ".\nRefusals: ",
+    ]);
     if !op.refusals.is_empty() {
         push_joined(&mut out, "", op.refusals.iter().map(|id| id.name));
         out.push_str(", and ");
