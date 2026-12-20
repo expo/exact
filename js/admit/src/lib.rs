@@ -725,7 +725,9 @@ fn inspect(
             }
 
             // Guarded probe 2: ONLY non-evaluating `typeof <ident>` or `typeof <ident>.<prop>`
-            // (must NOT be followed by `.`, `?.`, `(`, `[`, or `` ` ``).
+            // (must NOT be followed by `.`, `?.`, `(`, `[`, or `` ` ``). The member form
+            // evaluates `<ident>` and throws where no native realm defines it, so a name
+            // this pass knows to be absent is checked below as a read.
             if prev_is_typeof {
                 let dot_member = if matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::Dot))
                 {
@@ -741,7 +743,12 @@ fn inspect(
                     None
                 };
                 let (sym, after_idx, end) = match dot_member {
-                    Some((m, next_i, e)) if !matches!(m, "constructor" | "eval" | "Function") => {
+                    Some((m, next_i, e))
+                        if !matches!(m, "constructor" | "eval" | "Function")
+                            && !is_foreign_global(name)
+                            && !is_nondeterministic_global(name)
+                            && name != "setTimeout" =>
+                    {
                         (format!("typeof {name}.{m}"), next_i, e)
                     }
                     Some(_) => (String::new(), 0, 0),
@@ -1163,10 +1170,10 @@ fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
     false
 }
 
-/// `typeof X !== "undefined" && X.p` (or `? X.p`, `=== "object"`, or the bundler's
-/// `typeof X < "u"`): a foreign global no native realm defines, read only behind a
-/// check that it exists, so the read never runs. Returns the property, the read's
-/// first token, its end byte and the index after it.
+/// `typeof X !== "undefined" && X.p` (or `? X.p`, `&& typeof X.p`, `=== "object"`, or
+/// the bundler's `typeof X < "u"`): a foreign global no native realm defines, read only
+/// behind a check that it exists, so the read never runs. Returns the property, the
+/// read's first token, its end byte and the index after it.
 fn guarded_read<'a>(
     tokens: &'a [Tok<'a>],
     at: usize,
@@ -1222,6 +1229,10 @@ fn guarded_read<'a>(
     } else {
         return None;
     };
+    // `typeof X.p` behind the guard is the same read of `X`.
+    if matches!(tokens.get(i).map(|t| &t.kind), Some(Ident(word)) if word == "typeof") {
+        i += 1;
+    }
     if !matches!(tokens.get(i).map(|t| &t.kind), Some(TokKind::Ident(n)) if n == name) {
         return None;
     }

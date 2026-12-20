@@ -76,6 +76,52 @@ fn seeded_no_native_realm_defines_a_foreign_host_global() {
     assert_eq!(Value::from_bytes(&turn.value_bytes).unwrap(), expected);
 }
 
+/// `typeof X.member` evaluates `X`, so it throws where `X` is absent, and admission
+/// treats it as a read of `X` (LLP 1192 D3). `compile_module` refuses only the four
+/// browser names, so a probe of `process` compiles and shows what the runtime does.
+#[test]
+fn seeded_typeof_of_a_member_evaluates_an_absent_global() {
+    let read = "export function read() { return typeof navigator.userAgent; }";
+    assert!(matches!(
+        compile_module("probe.js", read),
+        Err(RuntimeFault::ForbiddenGlobal { name }) if name == "navigator"
+    ));
+    let module = compile_module(
+        "probes.js",
+        r#"
+export function member() { return typeof process.env; }
+export function bare() { return typeof process; }
+export function guarded() {
+    return typeof navigator !== "undefined" && typeof navigator.userAgent === "string";
+}
+"#,
+    )
+    .unwrap();
+    let check = |call: &mut dyn FnMut(&str) -> Result<Value, RuntimeFault>| {
+        let fault = call("member").unwrap_err().to_string();
+        assert!(
+            fault.contains("ReferenceError: process is not defined"),
+            "{fault}"
+        );
+        assert_eq!(call("bare").unwrap(), Value::str("undefined"));
+        assert_eq!(call("guarded").unwrap(), Value::Bool(false));
+    };
+
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    check(&mut |name| {
+        let outcome = engine.call_stateless(&module, name, &[], None)?;
+        Ok(Value::from_bytes(&outcome.value_bytes).unwrap())
+    });
+    let mut actor =
+        IbexActorRuntime::new(EngineConfig::default(), 1, ExecutionMode::StatefulActor, [])
+            .unwrap();
+    let instance = actor.instance();
+    check(&mut |name| {
+        let (_, turn) = actor.call_turn(&instance, &module, name, &[], None)?;
+        Ok(Value::from_bytes(&turn.value_bytes).unwrap())
+    });
+}
+
 #[test]
 fn ibex3_beta_sdk_pkce_sha256_and_validation_run_deterministically() {
     let module = compile_module(

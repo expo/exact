@@ -933,3 +933,63 @@ fn seeded_typeof_guard_exempts_only_a_plain_read_of_its_own_name() {
         }
     }
 }
+
+/// Only `typeof` of a bare name evaluates nothing. `typeof navigator.userAgent` evaluates
+/// `navigator` and throws where it is absent, so admission must report that read.
+#[test]
+fn seeded_typeof_of_a_member_reads_the_absent_global() {
+    // The finding admission must report, then the expression.
+    let refused = r#"
+        navigator       typeof navigator.userAgent
+        navigator       typeof navigator.userAgent === "string"
+        navigator       typeof navigator?.userAgent
+        navigator       typeof navigator["userAgent"]
+        navigator       typeof navigator.userAgent.length
+        navigator       typeof navigator()
+        navigator       typeof (navigator.userAgent)
+        process         typeof process.env
+        setInterval     typeof setInterval.name
+        setTimeout      typeof setTimeout.name
+        XMLHttpRequest  typeof XMLHttpRequest.DONE
+        navigator       typeof navigator !== "undefined" && typeof navigator.userAgent.length
+        navigator       typeof navigator !== "undefined" && typeof typeof navigator.userAgent
+        navigator       typeof navigator !== "undefined" || typeof navigator.userAgent
+        navigator       typeof navigator === "undefined" && typeof navigator.userAgent
+        navigator       typeof window !== "undefined" && typeof navigator.userAgent
+        navigator       flag || typeof navigator !== "undefined" ? typeof navigator.userAgent : 0
+    "#;
+    // The name is bare, behind its own guard, defined in every native realm, or a local.
+    let admitted = r#"
+        typeof navigator
+        typeof navigator === "undefined"
+        typeof navigator !== "undefined" && typeof navigator.userAgent === "string"
+        typeof navigator !== "undefined" ? typeof navigator.userAgent : "absent"
+        typeof process === "object" && typeof process.nextTick === "function"
+        typeof window < "u" && typeof window.document < "u"
+        typeof globalThis.navigator
+        typeof Math.random
+        typeof Date.now
+        typeof crypto.randomUUID
+        ((navigator) => typeof navigator.userAgent)({})
+    "#;
+    let cases = |text: &'static str| text.lines().map(str::trim).filter(|l| !l.is_empty());
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        for case in cases(refused) {
+            let (symbol, expr) = case.split_once(' ').unwrap();
+            let src = format!("const flag = 1;\nconst r = {};", expr.trim());
+            let report = admit_source(&src, origin, GrantedCapabilities::default());
+            let reads = report.findings.iter().filter(|f| f.symbol == symbol);
+            assert_eq!(reads.count(), 1, "{origin:?} {src}: {report:?}");
+        }
+        for expr in cases(admitted) {
+            let src = format!("const r = {expr};");
+            let report = admit_source(&src, origin, GrantedCapabilities::default());
+            assert!(report.passed(), "{origin:?} {src}: {report:?}");
+        }
+    }
+    // In a package function the read is trapped.
+    let src = "function ua() { return typeof navigator.userAgent; }";
+    let report = admit_source(src, ModuleOrigin::NodeModules, Default::default());
+    assert_eq!(report.admitted_traps.len(), 1, "{report:?}");
+    assert_eq!(report.admitted_traps[0].symbol, "navigator");
+}
