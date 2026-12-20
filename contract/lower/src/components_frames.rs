@@ -693,30 +693,64 @@ pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
     })
 }
 
+/// A local payload can carry a caller's string into the result. Keep that use
+/// inline so the web compiler can see the finite alternatives at the call.
+/// A condition that only chooses between literals contributes no value.
 pub(crate) fn style_prop_reads<'a>(
     value: &'a Expr,
     derives: &BTreeMap<&str, &'a Expr>,
-) -> BTreeSet<&'a str> {
-    let mut names = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        for result in style_results(value) {
-            for operand in result.walk() {
-                let Expr::Ident(name, _) = operand else {
-                    continue;
-                };
-                if let Some(&derive) = derives.get(name.as_str()) {
-                    if seen.insert(name.as_str()) {
-                        pending.push(derive);
+    view_bindings: &[&'a str],
+) -> Option<BTreeSet<&'a str>> {
+    fn collect<'a>(
+        value: &'a Expr,
+        bound: &mut Vec<&'a str>,
+        reads: &mut BTreeSet<&'a str>,
+    ) -> Option<()> {
+        if matches!(
+            value,
+            Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
+        ) {
+            // The first operand selects or binds a result. Only the remaining
+            // operands can return a value, each under its own bindings.
+            for (result, binds) in value.scoped_operands().skip(1) {
+                let depth = bound.len();
+                bound.extend(binds.iter());
+                collect(result, bound, reads)?;
+                bound.truncate(depth);
+            }
+        } else {
+            for operand in value.walk() {
+                if let Expr::Ident(name, _) = operand {
+                    if bound.contains(&name.as_str()) {
+                        return None;
                     }
-                } else {
-                    names.insert(name.as_str());
+                    reads.insert(name);
                 }
             }
         }
+        Some(())
     }
-    names
+
+    let mut names = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![value];
+    let mut bound = view_bindings.to_vec();
+    while let Some(expr) = pending.pop() {
+        let mut reads = BTreeSet::new();
+        collect(expr, &mut bound, &mut reads)?;
+        // Derives run in the declaration scope.
+        bound.clear();
+        for name in reads {
+            if let Some(&derive) = derives.get(name) {
+                if seen.insert(name) {
+                    pending.push(derive);
+                }
+            } else {
+                names.insert(name);
+            }
+        }
+    }
+    Some(names)
 }
 
 pub(crate) fn bundled_family(
