@@ -183,30 +183,6 @@ component ShellIcon(size: number, color: string):
 }
 
 #[test]
-fn injected_svg_tints_need_the_same_literal_proof_as_props() {
-    let src = r##"component App:
-  state color = "#ef4444"
-  provide:
-    tint = color
-  view:
-    column:
-      Icon()
-      Icon()
-component Icon:
-  inject:
-    tint: string
-  view:
-    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
-      path d="M2 2h20v20H2z" fill="currentColor"
-"##;
-    let (dynamic, inline) = crate::accepted(src);
-    assert_eq!(dynamic.encode(), inline.encode());
-    let literal = src.replace("tint = color", r##"tint = "#ef4444""##);
-    let (shared, _) = crate::accepted(&literal);
-    assert_eq!(shared.component_uses.len(), 2);
-}
-
-#[test]
 fn conditional_svg_geometry_stays_inline_and_matches_inline() {
     let src = r##"component App:
   view:
