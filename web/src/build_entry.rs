@@ -27,6 +27,24 @@ pub fn build_unmeasured(options: &Build) -> Envelope {
     build_recorded_with_measure(options, None, Measure::RawOnly)
 }
 
+/// Build a development publication with the browser test hooks
+/// (`crate::test_hooks`). A release build cannot carry them.
+pub fn build_with_test_hooks(options: &Build) -> Envelope {
+    if !options.development {
+        return crate::usage("--test-hooks needs --dev");
+    }
+    let mut census = census::Census::default();
+    census.test_hooks = true;
+    build_for(
+        options,
+        None,
+        ColdEntries::Automatic,
+        drawing::Transport::Worker,
+        Measure::RawOnly,
+        &mut census,
+    )
+}
+
 /// Only the publisher owns these files, under one run on one filesystem.
 #[derive(Default)]
 pub struct DevSession {

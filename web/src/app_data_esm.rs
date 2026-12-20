@@ -1131,11 +1131,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "", "settle(true,v)", "", "", "")
     };
-    let call = if owned {
-        "$sourceCall(fn,args)"
-    } else {
-        "fn(...args)"
-    };
+    let call = crate::test_hooks::source_call(
+        plan,
+        if owned {
+            "$sourceCall(fn,args)"
+        } else {
+            "fn(...args)"
+        },
+    );
     let immediate = landed.replace("cur.", "row.");
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.

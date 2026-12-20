@@ -182,6 +182,7 @@ pub(crate) struct Facts {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) development: bool,
+    pub(crate) test_hooks: std::cell::Cell<bool>,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
         OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,

@@ -11,6 +11,8 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
     let recording = Some(&recording);
     Ok(if let Some(embed) = &options.embed {
         web::build_recorded_embed(&options.build, embed, recording)
+    } else if options.test_hooks {
+        web::build_with_test_hooks(&options.build)
     } else if options.agent_manifest {
         web::build_recorded_with_agent_manifest(&options.build, recording)
     } else if json {
@@ -59,6 +61,7 @@ pub(super) struct Options {
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
     agent_manifest: bool,
+    test_hooks: bool,
     embed: Option<exact_static_web::EmbedBuild>,
 }
 
@@ -77,6 +80,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     let mut json = false;
     let mut closure = false;
     let mut agent_manifest = false;
+    let mut test_hooks = false;
     let mut embed_flag = false;
     let mut history: Option<String> = None;
     let mut element: Option<String> = None;
@@ -87,6 +91,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             "--json" if !json => json = true,
             "--closure" if !closure => closure = true,
             "--agent-manifest" if !agent_manifest => agent_manifest = true,
+            "--test-hooks" if !test_hooks => test_hooks = true,
             "--embed" if !embed_flag => embed_flag = true,
             flag @ ("--out" | "--fragment" | "--previous" | "--history" | "--element") => {
                 i += 1;
@@ -108,6 +113,12 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             flag => return Err(format!("Unexpected argument {flag}")),
         }
         i += 1;
+    }
+    if test_hooks && !development {
+        return Err("--test-hooks needs --dev".into());
+    }
+    if test_hooks && (agent_manifest || embed_flag) {
+        return Err("--test-hooks cannot be combined with --agent-manifest or --embed".into());
     }
     if agent_manifest && fragment.is_some() {
         return Err("--agent-manifest cannot be combined with --fragment".into());
@@ -161,6 +172,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         },
         previous: previous.map(PathBuf::from),
         agent_manifest,
+        test_hooks,
         embed,
     })
 }
@@ -261,5 +273,11 @@ mod tests {
             "x-notes"
         ]))
         .is_err());
+        // Test hooks exist only in a development build.
+        let hooks =
+            |extra: &[&str]| parse(&s(&[&["build", "app", "--out", "dist"], extra].concat()));
+        assert!(hooks(&["--dev", "--test-hooks"]).is_ok_and(|o| o.test_hooks));
+        assert!(hooks(&["--test-hooks"]).is_err());
+        assert!(hooks(&["--dev", "--test-hooks", "--agent-manifest"]).is_err());
     }
 }

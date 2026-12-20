@@ -25,7 +25,8 @@ mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
     build, build_dev, build_in_session, build_recorded, build_recorded_with_measure,
-    build_unmeasured, build_with_cold_entries, build_with_page_drawer_for_lab, check, DevSession,
+    build_unmeasured, build_with_cold_entries, build_with_page_drawer_for_lab,
+    build_with_test_hooks, check, DevSession,
 };
 use build_entry::{compile_publication, compile_publication_warned};
 pub mod build_record;
@@ -94,6 +95,7 @@ mod shapes;
 pub(crate) mod snapshot;
 mod static_pages;
 mod tab_keys;
+pub(crate) mod test_hooks;
 mod texts;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
@@ -265,6 +267,7 @@ fn prepare_for(
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
+        census.test_hooks = previous.test_hooks;
         census.compile_session = previous.compile_session;
         #[cfg(test)]
         {

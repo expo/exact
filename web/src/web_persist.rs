@@ -11,6 +11,11 @@ use exact_plan::{TypeKind, TypesId};
 mod settings;
 pub(crate) use settings::{runtime, Settings};
 
+/// The storage key prefix of a state persisted by plan digest; its name follows.
+pub(crate) fn persist_prefix(plan: &Plan) -> String {
+    format!("exact:persist:v1:{}:", crate::web_keep::plan_digest12(plan))
+}
+
 /// Root persisted slot `(reached_index, plan_slot_id)` pairs eligible for Web Storage.
 pub(crate) fn eligible_slots(plan: &Plan, census: &Census, reached: &[u32]) -> Vec<(usize, u32)> {
     if !standalone(plan, census) {

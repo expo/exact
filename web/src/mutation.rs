@@ -40,6 +40,7 @@ pub(crate) fn script(
     use crate::active::events;
     use exact_plan::EventKind as E;
     crate::commands::share_dialog_copies(plan, authored)?;
+    let hooks = crate::test_hooks::select(plan, census);
     plan.facts
         .length_stops
         .get_or_init(|| census.length_stops.clone());
@@ -1215,6 +1216,7 @@ pub(crate) fn script(
             "writes",
             !read_only,
         ));
+        js.push_str(&hooks(&reached, &persisted_slots));
     }
     if routed && development {
         js.push_str(&crate::routes::development(plan));
