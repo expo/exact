@@ -1043,12 +1043,14 @@ export function countLetters(text: string) { return text.length + word.length + 
             let mut observed = std::collections::BTreeSet::new();
             let files = exact_js_ts_build::bundle_app_sources(
                 &app,
+                "org.exact.fixture",
                 &Default::default(),
                 &Default::default(),
                 req.contract_dts,
                 req.expected_sources,
                 false,
                 false,
+                None,
                 |path| {
                     observed.insert(path.to_owned());
                 },

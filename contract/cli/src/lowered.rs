@@ -128,7 +128,19 @@ fn compile_path_lowered(
         );
     }
     let mut own = Vec::new();
-    let compiled = loaded.and_then(|file| {
+    let compiled = loaded.and_then(|mut file| {
+        if cx.authored_test && file.collections().is_empty() {
+            // Unit commands need a private mutation to receive a test reply.
+            for m in &mut file.modules {
+                if m.package.starts_with("@exact/")
+                    && m.package != "@exact/clipboard"
+                    && m.request.starts_with("schema:")
+                    && m.kind != contract_syntax::ModuleKind::Event
+                {
+                    m.package.insert_str(0, "local/");
+                }
+            }
+        }
         let warned = warned.is_some().then_some(&mut own);
         // A language check runs before the selected host admits collections and streams.
         let (tier, checking, holes) = match mode {
@@ -136,7 +148,7 @@ fn compile_path_lowered(
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
         sources.allow_web_options = checking;
-        let target = (capture, surfaces, profile, checking, tier);
+        let target = (capture, surfaces, profile, checking, tier, None);
         compile_loaded_lowered_with_holes(
             cx,
             path,
@@ -241,8 +253,8 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
-        if target == Some("ios") && file.collections().is_empty() {
-            exact_module_schema::local::bind_ios_calls(&mut file);
+        if matches!(target, Some("ios" | "macos")) && file.collections().is_empty() {
+            exact_module_schema::local::bind_apple_calls(&mut file, target == Some("ios"));
         }
         // All shipping targets (`CoreEngine` on Apple/Android/Desktop and `exact-static-web`)
         // execute Format-6 `FRAMES_FORMAT_DIGEST` framed components natively (`LLP 1243.002` D2/D3).
@@ -250,7 +262,14 @@ pub(crate) fn compile_publication_in(
         // `origin.is_some()`), while ordinary apps on the ported path use the same `Frames` tier
         // as `compile_path_mapped`.
         let tier = ComponentTier::Frames;
-        let options = (capture, true, contract_lower::Profile::Web, port, tier);
+        let options = (
+            capture,
+            true,
+            contract_lower::Profile::Web,
+            port,
+            tier,
+            target,
+        );
         compile_loaded_lowered(
             cx,
             path,
@@ -281,7 +300,14 @@ pub(crate) fn compile_loaded(
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
     let mut refused = sources::Refused::default();
-    let target = (capture, surfaces, profile, false, ComponentTier::Frames);
+    let target = (
+        capture,
+        surfaces,
+        profile,
+        false,
+        ComponentTier::Frames,
+        None,
+    );
     let compiled = compile_loaded_lowered(
         &mut cx,
         path,
@@ -296,14 +322,14 @@ pub(crate) fn compile_loaded(
     refused.join(compiled)
 }
 
-/// What a compile is for: its sites' capture, whether surface arguments are checked, its
-/// profile, whether its target carries the collection port, and its component lowering tier.
-type Target = (
+/// Site capture, surface checks, profile, collection port, component tier and publication host.
+type Target<'a> = (
     CaptureSites,
     bool,
     contract_lower::Profile,
     bool,
     ComponentTier,
+    Option<&'a str>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -313,7 +339,7 @@ pub(crate) fn compile_loaded_lowered(
     app_root: &Path,
     file: File,
     sources: sources::Sources,
-    target: Target,
+    target: Target<'_>,
     warned: Option<&mut Vec<CompileError>>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
@@ -329,7 +355,7 @@ fn compile_loaded_lowered_with_holes(
     app_root: &Path,
     file: File,
     mut sources: sources::Sources,
-    (capture, surfaces, profile, port, tier): Target,
+    (capture, surfaces, profile, port, tier, host): Target<'_>,
     mut warned: Option<&mut Vec<CompileError>>,
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
@@ -578,9 +604,16 @@ fn compile_loaded_lowered_with_holes(
     if !surface.is_empty() {
         return Err(cap_diagnostics(surface));
     }
+    // Only an account partition can select the door that fills sealed headers.
+    let finish_without_account = |plan: &mut Plan| {
+        if let Some(host) = host {
+            manifest::auth::check_unsealed_headers(host, &file, &sources)?;
+        }
+        finish(plan)
+    };
     let lowered = match lowered {
         LoweredPlan::Ordinary(mut plan) => {
-            finish(&mut plan)?;
+            finish_without_account(&mut plan)?;
             if let (Some(warnings), Some(grants)) = (warned, &sources.fetch_grants) {
                 warnings.extend(grants.warning(&file, &plan, &app_root));
             }
@@ -590,7 +623,7 @@ fn compile_loaded_lowered_with_holes(
             if collection.account_partition().is_none() =>
         {
             let mut plan = collection.plan().clone();
-            finish(&mut plan)?;
+            finish_without_account(&mut plan)?;
             match plan == *collection.plan() {
                 true => LoweredPlan::Collection(collection, envelope),
                 false => enveloped(path, plan, &collection, envelope)?,
@@ -922,4 +955,11 @@ fn compile_file_lowered_with_holes<'a>(
         ret.keep(file, &held, mapped, checked);
     }
     result
+}
+
+/// Lower one-shot module operations onto the test session's call carrier.
+pub fn compile_path_for_authored_test(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
+    let mut cx = CompileCx::empty();
+    cx.authored_test = true;
+    compile_path_mapped_in(&mut cx, path)
 }

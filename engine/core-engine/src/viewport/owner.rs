@@ -7,7 +7,8 @@ where
     Self: DataPath,
 {
     /// Requested UIKit view measurements. Bit zero selects layout regions,
-    /// bit one selects the readable content guide.
+    /// bit one selects the readable content guide. Bits two through five
+    /// restrict regions to the requested families when nonzero.
     pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u8)> {
         if self.view.status.in_flight() || self.view.status.recovering() {
             return None;
@@ -36,7 +37,7 @@ where
         regions: exact_engine_api::LayoutRegions,
         guide: Option<SafeAreaInsets>,
     ) -> Verdict {
-        let bands = to_core_regions(regions).units();
+        let bands = regions.units();
         if regions.present && bands.is_none() {
             return Verdict::AppRefused;
         }
@@ -289,7 +290,7 @@ where
         if !exact_core_plan::NativeBand::valid_chain(chain) {
             return Verdict::AppRefused;
         }
-        let bands = to_core_regions(regions).units();
+        let bands = regions.units();
         if regions.present && bands.is_none() {
             return Verdict::AppRefused;
         }

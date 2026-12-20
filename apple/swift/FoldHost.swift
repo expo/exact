@@ -119,7 +119,9 @@ final class FoldHost {
     return fold
   }
 
-  static func sampleRegions(of view: UIView, in target: UIView? = nil) -> ExactLayoutRegions {
+  static func sampleRegions(of view: UIView, in target: UIView? = nil, families: UInt8 = 0)
+    -> ExactLayoutRegions
+  {
     var out = ExactLayoutRegions()
     guard #available(iOS 26.0, *) else { return out }
     var d = UIEdgeInsets.zero
@@ -143,11 +145,14 @@ final class FoldHost {
       read(s ?? view, s == nil ? d : .zero, r(.vertical), r(.horizontal))
     }
     out.present = true
-    out.edges = (
-      adapt(UIView.LayoutRegion.safeArea, on: target ?? view),
-      read(view, d, .margins()), adapt(UIView.LayoutRegion.margins),
-      read(view, d, .readableContent()), adapt(UIView.LayoutRegion.readableContent)
-    )
+    // Only the controller projection supplies safe-area corners.
+    if families == 0 { out.edges.0 = adapt(UIView.LayoutRegion.safeArea, on: target ?? view) }
+    if families == 0 || families & 1 != 0 { out.edges.1 = read(view, d, .margins()) }
+    if families == 0 || families & 2 != 0 { out.edges.2 = adapt(UIView.LayoutRegion.margins) }
+    if families == 0 || families & 4 != 0 { out.edges.3 = read(view, d, .readableContent()) }
+    if families == 0 || families & 8 != 0 {
+      out.edges.4 = adapt(UIView.LayoutRegion.readableContent)
+    }
     return out
   }
 
@@ -258,7 +263,7 @@ final class FoldHost {
       && a.edges.3 == b.edges.3 && a.edges.4 == b.edges.4
   }
 
-  private static func sameSegment(_ a: ExactSegmentRect, _ b: ExactSegmentRect) -> Bool {
+  nonisolated static func sameSegment(_ a: ExactSegmentRect, _ b: ExactSegmentRect) -> Bool {
     a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
   }
 
@@ -301,7 +306,7 @@ final class FoldHost {
           && gap == $0.keyboardGap && Self.sameRegions(regions, $0.sample.regions)
           && Self.sameFold(fold, $0.sample.fold)
       } == true
-    let update = documentBands(view, matching: lastDocument)
+    let update = documentBands(view, insets: insets, matching: lastDocument)
     guard !unchanged || update != nil else { return nil }
     let document = update ?? lastDocument
     let result: Int32
@@ -799,7 +804,9 @@ final class FoldHost {
 @inline(__always) private func arrangementCapability<T: UIView>(_: T) -> UInt32 { 0 }
 
 @inline(__always)
-private func documentBands<T: UIView>(_ view: T, matching previous: [ExactNativeBand]?)
+private func documentBands<T: UIView>(
+  _ view: T, insets: ExactSafeAreaInsets, matching previous: [ExactNativeBand]?
+)
   -> [ExactNativeBand]?
 { nil }
 

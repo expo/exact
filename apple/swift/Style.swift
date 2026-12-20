@@ -28,10 +28,9 @@ final class SceneScroll: SceneScrollBase {
     super.layoutSubviews()
     if hasClipMask { host?.clip(UInt32(tag), self) }
   }
-  // A pop can place UIKit's edge below the retained rows. Move only scene layers,
-  // keeping their order, including backgrounds on wrappers without a view.
-  func lowerBarContent() {
-    guard let host, let snapshot = host.snapshot, let stack = layer.sublayers else { return }
+  // Include wrapper backgrounds and shadows, leaving UIKit's own layers in place.
+  func sceneContentLayers() -> Set<CALayer> {
+    guard let host, let snapshot = host.snapshot else { return [] }
     var pending = snapshot.children(UInt32(tag))
     var content = Set<CALayer>()
     while let id = pending.popLast() {
@@ -43,6 +42,12 @@ final class SceneScroll: SceneScrollBase {
         pending += snapshot.children(id)
       }
     }
+    return content
+  }
+  // A pop can place UIKit's edge below the retained rows.
+  func lowerBarContent() {
+    guard let stack = layer.sublayers else { return }
+    let content = sceneContentLayers()
     if stack.prefix(while: content.contains).count == content.count { return }
     for item in stack.reversed() where content.contains(item) {
       layer.insertSublayer(item, at: 0)
@@ -64,7 +69,7 @@ final class SceneScroll: SceneScrollBase {
 final class SceneControl: SceneControlBase {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
-    refreshGradient(self as UIView)
+    refreshGradientForTraits(self as UIView)
   }
   var slop = UIEdgeInsets.zero
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -77,7 +82,7 @@ final class SceneControl: SceneControlBase {
 class SceneBox: UIView {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
-    refreshGradient(self as UIView)
+    refreshGradientForTraits(self as UIView)
     refreshScopedPaint(after: previous)
   }
   weak var host: SessionView?
@@ -134,28 +139,22 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   if let scrollSurface { return scrollSurface }
   if let drop = localDropHit(view, clipped: clipped) { return inside && drop ? view : nil }
   func hitSelf() -> UIView? { inside && cssCanReceive(view) ? view : nil }
+  func ignoresTouch(_ node: ExactSceneNode) -> Bool {
+    !(inside && !clipped && hasMenuInteraction(view))
+      && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
+      && !hasGestureBridge(view)
+  }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
       let host = hover.host, let node = host.snapshot?.node(UInt32(clamping: view.tag))
     {
       if event?.type == .hover { return hitSelf() }
-      if view is SceneBox || view is UILabel,
-        !(inside && !clipped && hasMenuInteraction(view)),
-        node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-          && !hasGestureBridge(view)
-      {
-        return nil
-      }
+      if view is SceneBox || view is UILabel, ignoresTouch(node) { return nil }
     }
   #endif
   if isInlineLabel(view) { return nil }
-  if let box = view as? SceneBox, let host = box.host,
-    let n = host.snapshot?.node(UInt32(box.tag)),
-    !(inside && !clipped && hasMenuInteraction(view)),
-    n.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(box)
-  {
-    return nil
+  if let box = view as? SceneBox, let node = box.host?.snapshot?.node(UInt32(box.tag)) {
+    return ignoresTouch(node) ? nil : hitSelf()
   }
   return hitSelf()
 }
@@ -261,13 +260,11 @@ extension SessionView {
       for row in revision.scroll_policies { candidate(row.node) }
       for row in revision.removals {
         let id = UInt32(truncatingIfNeeded: row.key)
-        if row.table == SceneTable.chrome.rawValue {
+        switch SceneTable(rawValue: row.table) {
+        case .chrome:
           if let old = chrome(id), old.large == 1, old.scroll != 0 { frames.append(old.scroll) }
-        } else if row.table == SceneTable.cliprect.rawValue
-          || row.table == SceneTable.paint.rawValue
-          || row.table == SceneTable.scrollpolicy.rawValue
-        {
-          candidate(id)
+        case .cliprect, .paint, .scrollpolicy: candidate(id)
+        default: break
         }
       }
     }
@@ -374,31 +371,27 @@ extension SessionView {
       while at >= 0 && views[UInt32(at)] == nil { at = snapshot.parent(UInt32(at)) }
       if let changed, !changed.contains(at) { continue }
       stacked.insert(at >= 0 ? at : -1)
-      if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll,
-        let order: ExactScenePaintOrder = snapshot.row(id, .paintorder)
-      {
-        scroll.topPaintRank = max(scroll.topPaintRank, CGFloat(order.rank))
+      if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll {
+        scroll.topPaintRank = max(scroll.topPaintRank, paintRank(id, snapshot))
       }
     }
     return stacked
   }
 
-  // A transparent positioned wrapper can share its parent's UIKit container.
-  // Follow only the same viewless chain as placement. Its first rank applies
-  // to an unranked child. A mounted parent starts a new sibling list.
+  private func paintRank(_ id: UInt32, _ snapshot: Snapshot) -> CGFloat {
+    CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
+  }
+
+  // The nearest positioned wrapper supplies the rank up to the next mounted parent.
   func mountedRank(_ id: UInt32, _ snapshot: Snapshot) -> CGFloat {
     guard !paintOrderNodes.isEmpty else { return 0 }
     var node = id
     var rank: CGFloat?
     while true {
-      if rank == nil, paintOrderNodes.contains(node) {
-        rank = CGFloat((snapshot.row(node, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
-      }
+      if rank == nil, paintOrderNodes.contains(node) { rank = paintRank(node, snapshot) }
       guard let parent = UInt32(exactly: snapshot.parent(node)) else { return rank ?? 0 }
       if let owner = views[parent] {
-        let z = rank ?? 0
-        guard let scroll = owner as? SceneScroll else { return z }
-        return z - scroll.topPaintRank
+        return (rank ?? 0) - ((owner as? SceneScroll)?.topPaintRank ?? 0)
       }
       node = parent
     }
@@ -459,7 +452,7 @@ extension SessionView {
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearAccent(self, id)
       directBackground(nil)
-      removePaintLayer(id)
+      if views[id] != nil { removePaintLayer(id) }
       clipPaintCorners(id, nil)
       return
     }
@@ -522,6 +515,12 @@ extension SessionView {
     clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id)
   }
+  func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] {
+    let raw = snapshot.children(id)
+    guard raw.count > 1, !paintOrderNodes.isEmpty, raw.contains(where: paintOrderNodes.contains)
+    else { return raw }
+    return raw.sorted { paintRank($0, snapshot) < paintRank($1, snapshot) }
+  }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
     var (seen, result) = (Set<UInt32>(), [UInt32]())
@@ -532,18 +531,7 @@ extension SessionView {
     while let id = stack.popLast() {
       guard seen.insert(id).inserted else { continue }
       result.append(id)
-      var children = snapshot.children(id)
-      if !paintOrderNodes.isEmpty && children.count > 1
-        && children.contains(where: paintOrderNodes.contains)
-      {
-        // Stable sorting preserves scene order for equal ranks.
-        children.sort { a, b in
-          let x: ExactScenePaintOrder? = snapshot.row(a, .paintorder)
-          let y: ExactScenePaintOrder? = snapshot.row(b, .paintorder)
-          return (x?.rank ?? 0) < (y?.rank ?? 0)
-        }
-      }
-      stack.append(contentsOf: children.reversed())
+      stack.append(contentsOf: paintChildren(id, in: snapshot).reversed())
     }
     return result
   }
@@ -783,7 +771,7 @@ private func resolvingLocalDrop(_: some UIView) -> Bool { false }
 private func detachBackgroundPaint(_: some UIView, _: UInt32) {}
 
 private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
-private func refreshGradient(_: some UIView) {}
+private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
 

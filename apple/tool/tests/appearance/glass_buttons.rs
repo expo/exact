@@ -32,14 +32,14 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         name: "naive_srgb_luma",
-        file: GLASS,
+        file: CONFIGURATION,
         find: "let crossover: CGFloat = 0.179128784747792",
         replace: "let crossover: CGFloat = 0.72",
         expected: "initial light green chose non-black foreground on bright green",
     },
     Seed {
         name: "no_srgb_linearize",
-        file: GLASS,
+        file: CONFIGURATION,
         find: "return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)",
         replace: "return c",
         expected: "midtone #666666 must select white foreground via linear sRGB luminance",
@@ -71,6 +71,13 @@ const SEEDS: &[Seed] = &[
         find: "if entries[id] != nil { retire(id, restoringTo: hostView, on: session) }",
         replace: "retire(id, restoringTo: hostView, on: session)",
         expected: "handler did not re-run on live configuration update",
+    },
+    Seed {
+        name: "no_signature_idempotency",
+        file: GLASS,
+        find: "if button.configuration != nil, styledButtons[id] == signature { return }",
+        replace: "if false { return }",
+        expected: "unchanged syncMaterialFace replaced live configuration",
     },
     Seed {
         name: "no_configured_button_guard",
@@ -160,8 +167,14 @@ final class SessionView: UIView {
   var layers: [UInt32: CALayer] = [:]
   func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
   func clip(_ id: UInt32, _ view: UIView) {}
-  func mount(_ id: UInt32, ordering: Bool, framing: Bool) {}
+  func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
+  func mount(
+    _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
+    lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
+  ) {}
 }
+
+func refreshGradient(_ view: UIView) {}
 @main @MainActor struct ClearStyleProbe {
   static func main() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 80))

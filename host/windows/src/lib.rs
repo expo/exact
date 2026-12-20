@@ -2,6 +2,8 @@
 use display::host::ExactApp;
 pub use display::paint::{Effect, Quad};
 pub use display::{Answer, Calls, Frame, Held, Host};
+#[cfg(feature = "player")]
+pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
@@ -13,10 +15,21 @@ use std::sync::{
 };
 use std::{collections::HashMap, time::Duration};
 
+#[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
+#[path = "win32/choose.rs"]
+mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(feature = "fields")]
+pub mod field;
+#[cfg(feature = "picture-preview")]
+mod picture;
+#[cfg(feature = "picture-preview")]
+pub use picture::PicturePreview;
 #[cfg(windows)]
 mod win32;
+#[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
+pub use choose::choose;
 #[cfg(all(windows, feature = "quads"))]
 pub use win32::run_animated;
 #[cfg(windows)]
@@ -108,22 +121,195 @@ const LINKS: Links = Links {
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
+/// Read the selected regular file once, including a bound on concurrent growth.
+#[cfg(any(feature = "script-file", feature = "player"))]
+pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("Choose a regular file.".into());
+    }
+    if metadata.len() > limit {
+        return Err(too_large.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large.into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(feature = "player")]
+pub struct AudioFile {
+    pub mime: &'static str,
+    pub bytes: Box<[u8]>,
+}
+
+/// A window can play only these snapshots, addressed by opaque source IDs.
+#[cfg(feature = "player")]
+pub type AudioFiles = Arc<HashMap<String, AudioFile>>;
+
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Open a confirmed folder in a new window. Runs on a worker thread.
+    #[cfg(feature = "folder-drop")]
+    const OPEN_FOLDER: Option<fn(&std::path::Path) -> Result<(), String>> = None;
     const NAMES: &'static [&'static str];
+    /// The packaged GET endpoint and its app.json, independent of the loaded plan.
+    #[cfg(feature = "loopback")]
+    fn local_get(&self) -> Option<&LocalGet> {
+        None
+    }
+    #[cfg(feature = "loopback")]
+    fn local_post(&self) -> Option<&str> {
+        None
+    }
+    /// One explicitly requested snapshot at a time, shared with this window's worker.
+    #[cfg(feature = "picture-preview")]
+    fn preview(&self) -> Option<&PicturePreview> {
+        None
+    }
+    /// The embedding presents one permanent native input or textarea.
+    #[cfg(feature = "fields")]
+    const SINGLE_INPUT: bool = false;
+    /// Route Windows play, pause, toggle, previous and next commands to this audio window.
+    #[cfg(feature = "player")]
+    const MEDIA_KEYS: bool = false;
+    /// Publish play and pause for this window in the system media panel.
+    /// Requires MEDIA_KEYS. Other apps can observe playback status.
+    #[cfg(feature = "player")]
+    const SYSTEM_PLAYBACK: bool = false;
+    #[cfg(feature = "player")]
+    fn audio(&self) -> Option<&AudioFiles> {
+        None
+    }
     /// The packaged application's app.json, supplied by the embedding.
     #[cfg(feature = "copy-text")]
     const MANIFEST: Option<&'static str> = None;
+    /// Allow an application with a chosen-document write grant to export text.
+    #[cfg(feature = "text-export")]
+    const TEXT_EXPORT: bool = false;
 }
 
 impl Sources for () {
     const NAMES: &'static [&'static str] = &[];
 }
 
+#[cfg(feature = "loopback")]
+pub struct LocalGet {
+    pub url: String,
+    pub manifest: String,
+}
+
+#[cfg(feature = "loopback")]
+impl Calls for LocalGet {
+    fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: Answer) {
+        ().call(source, args, answer);
+    }
+}
+
+#[cfg(feature = "loopback")]
+impl Sources for LocalGet {
+    const NAMES: &'static [&'static str] = &[];
+    fn local_get(&self) -> Option<&LocalGet> {
+        Some(self)
+    }
+}
+
+/// A permanent editor, a catalogue GET and a separate JSON submission on the same origin.
+#[cfg(feature = "local-form")]
+pub struct LocalForm {
+    pub read: LocalGet,
+    pub post: String,
+}
+
+#[cfg(feature = "local-form")]
+impl Calls for LocalForm {
+    fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: Answer) {
+        ().call(source, args, answer);
+    }
+}
+
+#[cfg(feature = "local-form")]
+impl Sources for LocalForm {
+    const NAMES: &'static [&'static str] = &[];
+    const SINGLE_INPUT: bool = true;
+    fn local_get(&self) -> Option<&LocalGet> {
+        Some(&self.read)
+    }
+    fn local_post(&self) -> Option<&str> {
+        Some(&self.post)
+    }
+}
+
+#[cfg(feature = "loopback")]
+impl LocalGet {
+    fn admit(&self, plan: &Plan, mut post: Option<&str>) -> Result<(), String> {
+        let origin = display::Loopback::origin(&self.url)?;
+        let mut get = Some(self.url.as_str());
+        for row in plan.fetches.iter() {
+            let source = plan
+                .sources
+                .get(row.source.0 as usize)
+                .ok_or("missing loopback source")?;
+            let url = plan.str(row.url);
+            let valid = match plan.str(row.method) {
+                "GET" => {
+                    get.take() == Some(url)
+                        && plan.str(row.body).is_empty()
+                        && row.params.is_empty()
+                }
+                "POST" if cfg!(feature = "local-form") => {
+                    post.take() == Some(url)
+                        && url != self.url
+                        && display::Loopback::origin(url)? == origin
+                        && plan.str(row.body) == "json"
+                        && !row.params.is_empty()
+                }
+                _ => false,
+            };
+            if !valid
+                || plan.str(row.origin) == Plan::SERVING_ORIGIN
+                || !row.headers.is_empty()
+                || plan.resources.iter().any(|r| r.source == source.name)
+            {
+                return Err("use a fixed loopback GET or JSON POST from a button action".into());
+            }
+        }
+        if get.is_some() || post.is_some() {
+            return Err("declare each packaged loopback operation once".into());
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_str(&self.manifest).map_err(|e| format!("app.json: {e}"))?;
+        let grant = format!("net.fetch {origin}");
+        if !manifest["grants"]
+            .as_array()
+            .is_some_and(|grants| grants.iter().any(|g| g == &grant))
+        {
+            return Err(format!("add {grant} to app.json"));
+        }
+        Ok(())
+    }
+}
+
 /// Only checked plans can reach CreateWindowExW. The loose-plan runner has
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    #[cfg(windows)]
+    caption: bool,
     links: Links,
     next: AtomicU64,
     url: String,
@@ -150,12 +336,28 @@ impl Program {
     }
 
     pub fn admit(plan: Plan, url: &str) -> Result<Self, String> {
-        Self::checked::<()>(plan, url)
+        Self::checked(plan, url, &())
     }
 
-    fn checked<C: Sources>(plan: Plan, url: &str) -> Result<Self, String> {
-        let links = if C::NAMES.is_empty() {
+    fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
+        #[cfg(feature = "picture-preview")]
+        let pictures = !C::NAMES.is_empty() && _calls.preview().is_some();
+        #[cfg(not(feature = "picture-preview"))]
+        let pictures = false;
+        let offline = plan.fetches.is_empty();
+        if !offline {
+            #[cfg(not(feature = "loopback"))]
+            return Err("Windows preview has no HTTP carrier".into());
+            #[cfg(feature = "loopback")]
+            _calls
+                .local_get()
+                .ok_or("Windows preview has no HTTP carrier")?
+                .admit(&plan, _calls.local_post())?;
+        }
+        let links = if C::NAMES.is_empty() && offline {
             LINKS
+        } else if pictures {
+            exact_core_link::dynamic_images(StyleColumn::Neutral)
         } else {
             exact_core_link::dynamic(StyleColumn::Neutral)
         };
@@ -170,22 +372,93 @@ impl Program {
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
         let links = links.with_clipboard_writer(writer);
-        let admission = if C::NAMES.is_empty() {
+        #[cfg(feature = "player")]
+        let mut audio = _calls.audio().is_some();
+        #[cfg(feature = "player")]
+        let links = if audio {
+            Links {
+                native: Some(&exact_core_plan::native_tables::NativeTables::DESKTOP_AUDIO),
+                ..links
+            }
+        } else {
+            links
+        };
+        #[cfg(feature = "text-export")]
+        let links = if C::TEXT_EXPORT
+            && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
+        {
+            use exact_core_plan::native_tables::NativeTables;
+            let manifest: serde_json::Value = serde_json::from_str(C::MANIFEST.unwrap_or("{}"))
+                .map_err(|e| format!("app.json: {e}"))?;
+            if !manifest["grants"]
+                .as_array()
+                .is_some_and(|grants| grants.iter().any(|g| g == "fs.write doc:/"))
+            {
+                return Err(
+                    "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
+                );
+            }
+            let tables = &const { NativeTables::DYNAMIC.with_text_export() };
+            #[cfg(feature = "player")]
+            let tables = if audio {
+                &const { NativeTables::DESKTOP_AUDIO.with_text_export() }
+            } else {
+                tables
+            };
+            Links {
+                native: Some(tables),
+                ..links
+            }
+        } else {
+            links
+        };
+        let admission = if C::NAMES.is_empty() && offline {
             links.admit_selected::<false>(&plan)?
         } else {
             links.admit_selected::<true>(&plan)?
         };
+        #[cfg(feature = "fields")]
+        if C::SINGLE_INPUT {
+            field::admit::single(&plan)?;
+        }
+        let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
             match NodeType::from_wire(node.node_type) {
                 Some(View | Text | ScrollView | List | Pressable | Control) => (),
+                Some(Image) if pictures => (),
+                Some(Head) => {
+                    if caption
+                        || node.arm.is_some()
+                        || !node.parent.is_some_and(|id| {
+                            let parent = plan.node(id);
+                            parent.parent.is_none()
+                                && parent.arm.is_none()
+                                && parent.node_type == View as u8
+                        })
+                        || node.bindings.len != 1
+                        || !node.bindings.iter().all(|id| {
+                            let b = plan.binding(id);
+                            b.kind == exact_plan::BindingKind::Prop
+                                && b.id == exact_core_plan::vocab::PropId::HeadTitle as u16
+                        })
+                    {
+                        return Err(
+                            "put one permanent head with only a title under the root view".into(),
+                        );
+                    }
+                    caption = true;
+                }
+                #[cfg(feature = "player")]
+                Some(Video) if audio && exact_core_plan::native_tables::is_audio(&plan, &node) => {
+                    audio = false;
+                }
+                #[cfg(feature = "fields")]
+                Some(TextInput) if C::SINGLE_INPUT => (),
                 Some(TextInput) => return Err("Windows text services are unavailable".into()),
                 Some(kind) => return Err(format!("Windows preview cannot display {kind:?}")),
                 None => return Err("unknown node type".into()),
             }
-        }
-        if !plan.fetches.is_empty() {
-            return Err("Windows preview has no HTTP carrier".into());
         }
         if let Some(name) =
             exact_core_plan::app_source_names(&plan).find(|name| !C::NAMES.contains(name))
@@ -200,7 +473,10 @@ impl Program {
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             ("copyText", 1) if writer => false,
+            #[cfg(feature = "text-export")]
+            ("saveFile", 4) if C::TEXT_EXPORT => false,
             _ => {
                 command = Some(name.to_owned());
                 true
@@ -220,6 +496,8 @@ impl Program {
         admission.require_supported()?;
         Ok(Self {
             app: ExactApp::new(plan),
+            #[cfg(windows)]
+            caption,
             links,
             next: AtomicU64::new(1),
             url: url.into(),
@@ -237,9 +515,15 @@ pub enum Input {
     Resize((u32, u32), u32),
     Down(i32, i32),
     Up(i32, i32),
+    /// Secondary press at a client point, or on the focused control.
+    Context(Option<(i32, i32)>),
     Cancel,
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),
+    #[cfg(feature = "fields")]
+    FieldFocus(bool),
+    #[cfg(feature = "fields")]
+    FieldTab(bool),
     Expose,
     Tick,
     Close,
@@ -247,15 +531,32 @@ pub enum Input {
 
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
-pub struct Targets(
-    Arc<AtomicU64>,
-    #[cfg(all(windows, feature = "copy-text"))] Arc<std::sync::Mutex<win32::copies::Pending>>,
-);
+pub struct Targets {
+    #[cfg(all(windows, feature = "player"))]
+    playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
+    #[cfg(all(windows, feature = "system-theme"))]
+    dark: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(windows)]
+    caption: Option<Arc<std::sync::Mutex<Option<Vec<u16>>>>>,
+    #[cfg(all(windows, feature = "fields"))]
+    field: Arc<std::sync::Mutex<win32::entry::Pending>>,
+    version: Arc<AtomicU64>,
+    #[cfg(all(windows, feature = "copy-text"))]
+    copies: Arc<std::sync::Mutex<win32::copies::Pending>>,
+    #[cfg(all(windows, feature = "shortcut-menu"))]
+    popup: Arc<std::sync::Mutex<win32::shortcut::Pending>>,
+}
 
 pub struct Message {
     input: Input,
+    #[cfg(feature = "fields")]
+    edit: Option<exact_windows_editor::Edit>,
     #[cfg(all(windows, feature = "copy-text"))]
     press: Option<u64>,
+    #[cfg(all(windows, feature = "text-export"))]
+    save: Option<Box<win32::save::Job>>,
+    #[cfg(all(windows, feature = "shortcut-menu"))]
+    choice: Option<(Arc<display::host::shortcut::Shortcut>, usize)>,
     window: Targets,
     version: u64,
 }
@@ -264,15 +565,23 @@ impl Targets {
     pub fn capture(&self, input: Input) -> Message {
         Message {
             input,
+            #[cfg(feature = "fields")]
+            edit: None,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
+            #[cfg(all(windows, feature = "text-export"))]
+            save: None,
+            #[cfg(all(windows, feature = "shortcut-menu"))]
+            choice: None,
             window: self.clone(),
-            version: self.0.load(Ordering::Acquire),
+            version: self.version.load(Ordering::Acquire),
         }
     }
 }
 
 struct Viewport {
+    #[cfg(feature = "fields")]
+    entry: Option<field::Entry>,
     targets: Targets,
     text: TextLayer,
     wheel_since: u64,
@@ -287,13 +596,17 @@ struct Viewport {
 
 impl Viewport {
     fn accept(&self, message: &Message) -> Option<Input> {
-        if !Arc::ptr_eq(&message.window.0, &self.targets.0) {
+        if !Arc::ptr_eq(&message.window.version, &self.targets.version) {
             return None;
         }
-        let current = self.targets.0.load(Ordering::Acquire);
+        let current = self.targets.version.load(Ordering::Acquire);
         Some(match message.input {
             Input::Wheel(..) if message.version >= self.wheel_since => message.input,
-            Input::Down(..) | Input::Up(..) | Input::Wheel(..) | Input::Stroke(..)
+            Input::Down(..)
+            | Input::Up(..)
+            | Input::Context(..)
+            | Input::Wheel(..)
+            | Input::Stroke(..)
                 if message.version == 0 || message.version != current =>
             {
                 Input::Cancel
@@ -304,7 +617,7 @@ impl Viewport {
 
     fn publish(&mut self, changed: bool, same_port: bool) {
         if changed || self.shown != self.pixels {
-            let version = self.targets.0.fetch_add(1, Ordering::Release) + 1;
+            let version = self.targets.version.fetch_add(1, Ordering::Release) + 1;
             if !same_port || self.shown != self.pixels {
                 self.wheel_since = version;
             }
@@ -371,7 +684,7 @@ impl<C: Sources> Display<C> {
         dpi: u32,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        let program = Program::checked::<C>(plan, "/")?;
+        let program = Program::checked(plan, "/", &calls)?;
         Self::start(&program, calls, pixels, dpi, Targets::default(), wake)
     }
 
@@ -398,7 +711,7 @@ impl<C: Sources> Display<C> {
             .unwrap_or_else(|| Box::new(display::font::Measurer));
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = Box::new(display::font::Measurer);
-        let host = if C::NAMES.is_empty() {
+        let host = if C::NAMES.is_empty() && program.app.plan().fetches.is_empty() {
             Host::boot_window_measured(
                 &program.app,
                 (id, &program.url),
@@ -411,6 +724,8 @@ impl<C: Sources> Display<C> {
         } else {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
+            #[cfg(feature = "picture-preview")]
+            let pictures = calls.preview().cloned();
             let mut host = Host::boot_window_measured(
                 &program.app,
                 (id, &program.url),
@@ -420,6 +735,14 @@ impl<C: Sources> Display<C> {
                 move || wake(),
                 platform,
             )?;
+            #[cfg(feature = "picture-preview")]
+            if let Some(preview) = pictures {
+                host.pictures_with(Box::new(move |key| preview.take(key)));
+            }
+            #[cfg(feature = "loopback")]
+            if !program.app.plan().fetches.is_empty() {
+                host.loopback_with(program.app.plan())?;
+            }
             host.wake_with(Box::new(move || {
                 if let Some(wake) = notify.upgrade() {
                     wake();
@@ -430,8 +753,11 @@ impl<C: Sources> Display<C> {
             host
         };
         Ok(Self {
-            host,
             view: Viewport {
+                #[cfg(feature = "fields")]
+                entry: C::SINGLE_INPUT
+                    .then(|| field::Entry::mount(&host))
+                    .transpose()?,
                 targets,
                 text: TextLayer::default(),
                 wheel_since: 1,
@@ -443,6 +769,7 @@ impl<C: Sources> Display<C> {
                 #[cfg(all(windows, feature = "directwrite"))]
                 labels,
             },
+            host,
             spare: Vec::new(),
             batch: Vec::new(),
         })
@@ -452,12 +779,22 @@ impl<C: Sources> Display<C> {
         self.view.targets.clone()
     }
 
+    fn receive(&mut self, message: Message) -> Result<Option<Input>, String> {
+        let input = self.view.accept(&message);
+        #[cfg(feature = "fields")]
+        if let (Some(_), Some(edit), Some(entry)) = (input, message.edit, self.view.entry.as_mut())
+        {
+            entry.edit(&mut self.host, edit, message.version)?;
+        }
+        Ok(input)
+    }
+
     pub fn deliver(
         &mut self,
         message: Message,
         show: impl FnMut(Frame, (u32, u32)) -> Result<Frame, String>,
     ) -> Result<bool, String> {
-        let Some(input) = self.view.accept(&message) else {
+        let Some(input) = self.receive(message)? else {
             return Ok(true);
         };
         self.dispatch(input, show)
@@ -486,7 +823,7 @@ impl<C: Sources> Display<C> {
         animation: Option<(&mut Animation<C>, Duration)>,
         show: impl FnMut(Frame, Vec<Quad>, (u32, u32), TextLayer) -> Result<(Frame, Vec<Quad>), String>,
     ) -> Result<bool, String> {
-        let Some(input) = self.view.accept(&message) else {
+        let Some(input) = self.receive(message)? else {
             return Ok(true);
         };
         dispatch_frame::<true, true, _>(
@@ -507,7 +844,7 @@ impl<C: Sources> Display<C> {
         animation: Option<(&mut Animation<C>, Duration)>,
         mut show: impl FnMut(Frame, Vec<Quad>, (u32, u32)) -> Result<(Frame, Vec<Quad>), String>,
     ) -> Result<bool, String> {
-        let Some(input) = self.view.accept(&message) else {
+        let Some(input) = self.receive(message)? else {
             return Ok(true);
         };
         dispatch_frame::<true, false, _>(
@@ -603,7 +940,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     mut view: Option<&mut Viewport>,
     mut show: impl FnMut(Frame, Vec<Quad>, (u32, u32), TextLayer) -> Result<(Frame, Vec<Quad>), String>,
 ) -> Result<bool, String> {
-    if !C::NAMES.is_empty() && !matches!(input, Input::Close) {
+    if (!C::NAMES.is_empty() || cfg!(feature = "loopback")) && !matches!(input, Input::Close) {
         host.settle()?;
     }
     let revision = animation
@@ -643,10 +980,50 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
             let (x, y) = position(host, view.as_deref(), px, py);
             host.pointer_up(x, y)?;
         }
+        Input::Context(at) => {
+            let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
+            host.context_menu(at)?;
+        }
         Input::Cancel => host.pointer_leave(),
         Input::Wheel(px, py, dy) => {
             let (x, y) = position(host, view.as_deref(), px, py);
             host.wheel(x, y, dy)?;
+        }
+        #[cfg(feature = "fields")]
+        Input::FieldFocus(focused) => {
+            if let Some(field) = view.as_ref().and_then(|v| v.entry.as_ref()) {
+                if field.focused(host) != focused {
+                    host.set_focus(focused.then_some(field.node()));
+                }
+            }
+        }
+        #[cfg(feature = "fields")]
+        Input::FieldTab(shift) => {
+            if let Some(field) = view.as_ref().and_then(|v| v.entry.as_ref()) {
+                if field.focused(host) {
+                    host.stroke(
+                        "Tab",
+                        Held {
+                            shift,
+                            ..Held::default()
+                        },
+                        false,
+                    )?;
+                }
+            }
+        }
+        // A focused field receives text from its native store, including
+        // space and backspace. Let Tab move through the shared focus order.
+        #[cfg(feature = "fields")]
+        Input::Stroke(key, _, _)
+            if key != "Tab"
+                && C::SINGLE_INPUT
+                && view
+                    .as_ref()
+                    .and_then(|v| v.entry.as_ref())
+                    .is_some_and(|entry| entry.focused(host)) =>
+        {
+            ()
         }
         Input::Stroke(key, held, repeat) => {
             if host.stroke(key, held, repeat)? != display::After::Stay {
@@ -761,6 +1138,14 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         };
         if !painted.has_only_readonly_rows()
             && painted.controls.iter().any(|control| {
+                #[cfg(feature = "fields")]
+                if view
+                    .as_ref()
+                    .and_then(|v| v.entry.as_ref())
+                    .is_some_and(|entry| entry.matches(host, control.node))
+                {
+                    return false;
+                }
                 host.snapshot()
                     .item(control.node)
                     .is_some_and(|item| item.node.flags & exact_scene::flag::EDITABLE != 0)

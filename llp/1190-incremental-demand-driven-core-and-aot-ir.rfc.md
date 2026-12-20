@@ -117,6 +117,8 @@ When a conditional returns fixed colours, the product generator includes every r
 
 Only an open border, background, pressed background or text colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed colour refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
 
+For wide-gamut backgrounds, pressed backgrounds and borders, the product generator clips each literal to 8-bit sRGB at build time. It preserves alpha and clips each half of `light-dark()` separately. `wide_gamut_paint_bakes_both_appearances_on_apple_hosts` checks both appearances, the pressed colour and all four border sides in the UIKit and AppKit links.
+
 On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
 
 AppKit links the dynamic paint reader for open fill, stroke, caret colour, colour scheme and placeholder colour, even on a field with no other paint. An open shadow has at most eight layers. Each needs a colour and two to four consecutive lengths for offsets, blur and spread. The colour and optional `inset` may precede or follow the lengths. Commas inside a colour function stay in that layer (`appkit_open_paints_match_the_linked_values`).
@@ -222,12 +224,15 @@ The first edit copies the shared directory and the affected page.
 Further edits to a private page use it in place. Orders with one or
 two children fit in the reader entry.
 
-When a bulk revision releases its pending records, trim each empty
-scratch list to at most 2 KiB. Shrink the layout preimage directory
-when at most a quarter of its capacity is in use. Release bulk mark and
-staged text pages. A single edit at a high slot keeps its scratch pages for reuse.
-Once the journal is empty, check the node and layout pages touched by
-the frozen removals and discard those with no live rows.
+When a revision releases its pending records with an empty journal,
+trim each empty scratch list to at most 2 KiB. Shrink the layout preimage
+directory when at most a quarter of its capacity is in use. Release bulk
+mark and staged text pages. A single edit at a high slot keeps its scratch
+pages for reuse. The first removal reserves one bit per page, 128 bytes
+per session. Mark the pages touched by removals independently of the
+acknowledgement queue. At release, check only the marked node and layout
+pages and discard those with no live rows. This works in either order of
+acknowledgement and release. A refused turn can leave a mark on a live page.
 
 Freezing a revision links its removed slots in the delta's ascending
 slot order. A replacement for a refused revision keeps the earlier
@@ -238,10 +243,10 @@ within the first 64 slots and add at most 32 KiB after five replacements
 (`small_post_burst_scroll_reuses_low_slots_and_bounds_retention`).
 
 At each release, skip borrowed pools and pools without empty pages.
-A pool with at most 16 KiB in live entries and empty pages can keep
-one empty page while active or all its pages while idle. Other pools
-drop empty pages. Refill gaps from the lowest page up after all resident
-pages fill. A refused allocation leaves the next slot available for retry.
+A pool with one empty page can keep it if live entries and that page
+together take at most 16 KiB. Other pools drop all empty pages. Refill
+gaps from the lowest page up after all resident pages fill. A refused
+allocation leaves the next slot available for retry.
 In `unmount_reclamation`, removing 1,500 rows must leave less than a
 quarter of the additional bytes live across each of three cycles,
 including the turn that reuses the slots.
@@ -265,6 +270,8 @@ A write updates each branch count by the change in its edited child’s count. S
 ### C2. Phase snapshots and guarded demand
 
 `Revision` is a session-wide `u64` evaluation clock. Scene epochs and acknowledgements have their own identities. Each turn obtains a fresh per-slot deduplication stamp from a strictly increasing clock. Per-column first-touch and dedup mark arrays live in non-rollback bookkeeping outside `TxnJournal`, so journal replay never restores burned marks. Neither clock nor its issued marks rewinds on refusal. Reserve sufficient stamp space and bounded protocol outcome storage **before admission consumes the completion**; a failed reservation is an admission refusal that consumes nothing, runs no turn and skips both refusal steps. Retire the issuing session before wraparound.
+
+The session reuses eight demand scratch lists across turns. Commit and rollback clear each list and keep at most 2 KiB of its storage. Only commit swaps the new notification list with the published one. A refused burst leaves the previous notifications intact (`demand_scratch_survives_commit_and_bounds_refused_bursts`).
 
 The chronological phase order of an accepted turn is strictly fixed:
 
@@ -416,6 +423,11 @@ marker can each take a snapshot without allocating. Adding a second
 entry reserves a slice before changing the order. Removing either
 entry stores the survivor inline
 (`a_single_row_keeps_its_handle_and_width_without_allocating`).
+A move within a small order rotates the affected slice in place. It returns the rendered
+offsets before and after the move, including across zero-width markers
+(`moving_a_small_row_in_place_preserves_rendered_widths`).
+Removing the last entry releases the order arena and the keyed row
+directory. A snapshot keeps its own rows and order until it drops.
 
 Check the requested index against the corresponding logical or rendered
 count before descending. Selection returns the handle and offset from
@@ -690,7 +702,7 @@ A created or updated record shares the current row with the reader. An unpublish
 
 Iterators keep one page handle per level and visit occupied slots in order. The encoder writes the edits and child splices directly into the reserved output. In `encoding_interleaved_children_allocates_only_the_output`, 145 nodes and 49 child orders take one allocation. Synchronous preparation keeps two candidates per hash bucket in each of two 32-bucket tables. One shares entire property records. The other shares equal sections across records with different labels. A hit requires full equality and promotes the matching candidate. A write to a shared record leaves its other readers unchanged.
 
-Each mounted box subscribes to its own inset edges even when it reuses a computed style. A change to the environment clears the mount cache before the next lookup. The journal keeps room for four layout preimages between turns and grows by sixteen per page during a larger turn. Growing the journal preserves the addresses of earlier entries.
+Each mounted box subscribes to its own inset edges even when it reuses a computed style. Both synchronous and asynchronous removal end those subscriptions in the same turn so a later inset change visits only live boxes. A change to the environment clears the mount cache before the next lookup. The journal keeps room for four layout preimages between turns and grows by sixteen per page during a larger turn. Growing the journal preserves the addresses of earlier entries.
 
 **Splice composition.** `coalesce_splices(pending_against_acked, next_turn_edits)` is a pure function. Its first argument names the acknowledged epoch and order roots, the immutable prefix already sent if any, and the projected head after pending edits. Its second names the expected head and gives edits in execution order. A mismatched epoch, head, parent or required anchor, or an output head not past the input head, returns `Err(StaleBase)`, so a list is never taken twice (`1190/splice-replay`). No operand changes. Admission of a source receipt alone does not establish a scene base.
 
@@ -862,7 +874,18 @@ AppKit admits `caret-color` as paint. Its linked operations distinguish an expli
 
 Generate `TableDesc { tag, key_size, row_size, row_align }` from the owning schema, including `scene/tables/scene.json` under LLP 1185.000 D1. Typed accessors validate descriptors at the boundary. One implementation over aligned byte slices performs table lookup, insert, erase, copy and delta encoding. Session-owned instances share the implementation of keyed open addressing. Fixed-width slot addressing covers tables that require no hash. A single descriptor store replaces repeated collection, serializer and formatting instantiations across row shapes.
 
+A key of up to 22 bytes fits in its index entry. A bucket with one key holds
+the entry inline. A slab holds up to 64 rows with at most 4 KiB of row
+storage. A row whose aligned stride exceeds 4 KiB gets its own slab.
+Removing the last row releases the slab. Emptying the table also releases the directory
+and free list (`aligned_slabs_release_empty_pages_and_reuse_their_slots`).
+
 Generate `FieldDesc` with field id, wire kind, offset and bounds, and `TypeDesc` with tag, version and field span. The binary codec uses the owning format's declared byte order, alignment and version. Validate section lengths, limits, discriminants, offset arithmetic and alignment before reserving storage or exposing a typed value. `plan/tables/format.json` remains the plan-format authority. The loader validates supported existing plan versions. In-process scene delivery uses typed slices. The **binary decoder** handles binary plan, value and scene records. The separate HTTP streaming JSON decoder uses the field descriptors to build C3 receipts. Each decoder has its own calibration.
+
+The decoder keeps the first eight fields on the stack during validation. Only a valid
+record reserves its output vector. Longer records read the remaining fields
+again from the validated view
+(`a_long_record_validates_its_last_field_before_allocating`).
 
 The evaluator estimates the size of a join once. Count the separators and cap the estimate for the items at 16 KiB. The value encoder caps its initial estimate for a list or record at 64 KiB plus the five-byte header. Both buffers grow as needed within the operation’s limits. With one 16 KiB string and 4,095 empty strings, `lists_parity` and `value_codec_parity` check that each buffer holds at most twice the output length.
 
@@ -1095,6 +1118,13 @@ selection. The 1,024-arm fixture in `forest_storage` retains at most eight
 allocations before render, excluding the plan. The 2,000 repeated rows in
 `template_bodies` require ten validation calls. Giving each additional row
 a distinct label costs at most one extra allocation per row during lowering.
+
+The mounted argument cache holds at most 256 spans and 4,096 lowered
+steps. Evict the oldest spans first. A body larger than the step limit
+runs without displacing cached bodies. A direct load can select a record
+field using the evaluator’s field check and byte offset. Compare resource
+loads and their status reads with the evaluator in
+`direct_field_and_resource_ops_match_evaluator_without_growing_exec_body`.
 
 A hostless region mounts a keyed collection at its container and at each repeated node with children. Template lowering finds the lowest common container of the outer regions and retains the contiguous child interval that covers them. A dialog is a layout container, so a conditional row can switch between a button and text directly under the dialog. Admission rejects leaf boxes and metadata as region parents.
 
