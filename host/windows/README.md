@@ -42,6 +42,29 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
+## Play local audio
+
+Build [Player](../../apps/player/app.contract) on Windows.
+
+```powershell
+cargo build --release -p exact-windows --features player --bin exact-player
+.\target\release\exact-player.exe
+```
+
+Select one or more WAV or MP3 files in the dialog, or pass the paths
+on the command line. Player reads up to 32 files totaling at most
+64 MiB at launch. Later edits take effect the next time you open them.
+
+Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
+queue. Select a row to play it. Playback continues while minimized
+and stops at the end of the queue. If Windows cannot decode a track,
+choose another row or press Play to retry.
+
+To add playback to a packaged app, implement [Sources::audio](src/lib.rs)
+with a map of private IDs to audio bytes. Bind one audio element's source
+to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
+The preview has no video, seek bar or system media controls.
+
 ## Calculate a table
 
 [Sheet](../../apps/sheet/app.contract) displays a local tab-separated

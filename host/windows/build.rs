@@ -15,13 +15,9 @@ fn main() {
         &["calculate".to_owned()],
     );
     #[cfg(feature = "files")]
-    {
-        let source = include_str!("../../apps/files/app.contract");
-        println!("cargo:rerun-if-changed=../../apps/files/app.contract");
-        let plan = contract::compile(source).expect("compile Files");
-        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-        std::fs::write(out.join("files.plan"), plan.encode()).expect("write Files plan");
-    }
+    plain("files");
+    #[cfg(feature = "player")]
+    plain("player");
     println!("cargo:rustc-check-cfg=cfg(exact_baked_quads)");
     println!("cargo:rerun-if-changed=src/win32/quads.hlsl");
     #[cfg(all(windows, feature = "quads"))]
@@ -32,6 +28,16 @@ fn main() {
         std::fs::write(out.join("pixel.dxbc"), pixel).expect("write the pixel shader");
         println!("cargo:rustc-cfg=exact_baked_quads");
     }
+}
+
+#[cfg(any(feature = "files", feature = "player"))]
+fn plain(name: &str) {
+    let path = format!("../../apps/{name}/app.contract");
+    println!("cargo:rerun-if-changed={path}");
+    let source = std::fs::read_to_string(path).expect("read Contract");
+    let plan = contract::compile(&source).expect("compile Contract");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join(format!("{name}.plan")), plan.encode()).expect("write plan");
 }
 
 #[cfg(feature = "sheet")]
