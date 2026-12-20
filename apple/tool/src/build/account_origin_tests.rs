@@ -518,6 +518,14 @@ fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
         let app = account_app_with(edits);
         let source = app.path().join("app.contract");
         let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+        if matches!(named, "`svg`" | "dialogs" | "gestures") {
+            assert!(select(app.path(), &compiled.plan)
+                .unwrap_err()
+                .contains(named));
+            origin::admit_ios_collection(&source, compiled).unwrap();
+            assert!(super::selected(app.path()).unwrap().is_some());
+            continue;
+        }
         let checked = origin::admit_ios_collection(&source, compiled)
             .err()
             .expect(named);
@@ -545,8 +553,7 @@ fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
     }
 }
 
-/// A vector drawing beside the sign-out button: it selects the image companion, whose scroll
-/// reports the account archive does not carry.
+/// A drawing in the account view must keep the partition's own scroll reports.
 const SVG: [(&str, &str); 1] = [(
     "      button \"Sign out\" press=signOut\n",
     "      button \"Sign out\" press=signOut\n      svg width=24 height=24 viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" aria-label=\"Plus\"\n        path d=\"M12 5v14M5 12h14\"\n",
@@ -568,13 +575,13 @@ fn lacking_law(lacking: fn(&exact_plan::Plan) -> Vec<&'static str>) -> bool {
 
 #[test]
 fn seeded_account_selection_ignoring_the_archive_is_refused() {
-    assert!(lacking_law(unsupported));
+    assert!(lacking_law(|plan| unsupported(plan, false)));
     // Keep the vector drawing check independent of the input check.
     fn admitting(_: &exact_plan::Plan) -> Vec<&'static str> {
         Vec::new()
     }
     fn admitting_vectors(plan: &exact_plan::Plan) -> Vec<&'static str> {
-        let mut lacking = unsupported(plan);
+        let mut lacking = unsupported(plan, false);
         lacking.retain(|what| !what.contains("`svg`"));
         lacking
     }
@@ -753,4 +760,94 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     assert!(super::selected(app.path()).unwrap().is_some());
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
+}
+
+#[test]
+fn account_files_require_the_storage_grant_and_standard_shape() {
+    let app = account_app_with(&[
+        ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
+        ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
+    ]);
+    let dir = app.path();
+    let module = dir.join("modules/storage");
+    for (file, content) in exact_module_schema::local::install::files("storage").unwrap() {
+        let path = module.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        dir.join("app.ts"),
+        r#"import {listFiles} from "local/storage";
+export async function welcome() { return {subject: (await listFiles({cache:false})).join(",")} }"#,
+    )
+    .unwrap();
+    let path = dir.join("app.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    m["packages"] = serde_json::json!(["local/storage"]);
+    fs::write(&path, m.to_string()).unwrap();
+    assert!(super::selected(dir).unwrap_err().contains("storage.files"));
+    m["grants"] = serde_json::json!(["storage.files"]);
+    fs::write(&path, m.to_string()).unwrap();
+    assert!(super::selected(dir).unwrap().is_some());
+    let schema = module.join("module.contract");
+    fs::write(
+        &schema,
+        fs::read_to_string(&schema)
+            .unwrap()
+            .replace("removeFile", "erase"),
+    )
+    .unwrap();
+    assert!(super::selected(dir).is_err());
+}
+
+#[test]
+fn ios_account_confirmation_and_chart_keep_the_partition() {
+    let confirm = (
+        "  action signOut:",
+        "  action confirm:\n    showModal(\"confirm\")\n  action signOut:",
+    );
+    let modal = ("    column:", "    column:\n      dialog id=\"confirm\" role=\"alertdialog\" aria-label=\"Sign out?\":\n        button \"Continue\" press=signOut commandfor=\"confirm\" command=\"close\"\n      button \"Confirm\" press=confirm");
+    let app = account_app_with(&[SVG[0], confirm, modal]);
+    assert!(super::selected(app.path()).unwrap().is_some());
+    let entry = app.path().join("app.contract");
+    let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+    super::super::origin::admit_ios_collection(&entry, compiled).unwrap();
+}
+
+#[test]
+fn account_sharing_and_copy_use_the_current_mount() {
+    let app = account_app_with(&[
+        (
+            "  action signOut:",
+            r#"  action copy:
+    copyText("Note")
+  action sendNote:
+    share(text="Note")
+  action signOut:"#,
+        ),
+        (
+            "    column:",
+            r#"    column:
+      button "Copy" press=copy
+      button "Share" press=sendNote"#,
+        ),
+    ]);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["packages"] = serde_json::json!([exact_pkg_clipboard::schema().package_id]);
+    manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    fs::write(path, manifest.to_string()).unwrap();
+    let collection =
+        contract::compile_path_collection_mapped(&app.path().join("app.contract")).unwrap();
+    let plan = collection.plan.plan();
+    assert!(super::super::clipboard::select(plan, &manifest, false).unwrap());
+    manifest["grants"] = serde_json::json!([]);
+    assert!(super::super::clipboard::select(plan, &manifest, false).is_err());
+    let mut commands = super::super::sharing::select(plan, false, true, false).unwrap();
+    commands.origin = Some("exact_account_view_");
+    let mut swift = String::new();
+    super::super::sharing::emit(None, commands, &mut vec![], &mut String::new(), &mut swift);
+    assert!(swift.contains("= exact_account_view_acknowledge_host_commands"));
+    assert!(swift.contains("= exact_account_view_take_host_commands"));
 }
