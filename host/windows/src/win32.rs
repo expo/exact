@@ -478,6 +478,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
                 VK_F5 => "F5",
                 VK_A if held.control => "a",
+                VK_F if held.control => "f",
                 VK_Z if held.control => "z",
                 VK_Y if held.control => "y",
                 #[cfg(feature = "copy-text")]

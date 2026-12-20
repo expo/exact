@@ -95,7 +95,7 @@ Use system, user and assistant messages. The file can hold up to 4,096
 messages in 1 MiB, with up to 16,384 UTF-16 units per message. Images,
 tool calls and separate reasoning fields are unsupported.
 
-Type part of a message in **Search messages**. The search covers the
+Press Ctrl+F and type part of a message. The search covers the
 whole conversation, including text beyond the previews. It ignores
 case. Press Ctrl+A and Backspace to clear the field. Tab returns to
 the conversation.
@@ -178,7 +178,7 @@ cargo build --release -p exact-windows --features files --bin exact-files
 ```
 
 Choose a local folder at launch or pass its path as the only argument.
-Press Tab or click **Filter this page** and type part of a name. The
+Press Ctrl+F or click **Filter this page** and type part of a name. The
 filter applies to the current page of up to 128 items. It stays active
 as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.

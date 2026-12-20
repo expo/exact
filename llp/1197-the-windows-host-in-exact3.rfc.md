@@ -290,6 +290,11 @@ surrogate, line break or overflow before changing the value. While the
 field has focus, send only Tab traversal through desktop key handling.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
+Outside the editor, send Ctrl+F through desktop key handling. Files
+and Chat request focus in Contract. Reserve space beside Chat's field
+for the match count. [Check its bounds](../host/windows/tests/chat/app.rs)
+with no query and with zero, one and multiple matches. This keeps
+the old child rectangle from covering text in a new frame.
 
 The [Windows presenter](../host/windows/src/win32/entry.rs) publishes
 the latest field bounds and focus after a successful frame. Drop the
