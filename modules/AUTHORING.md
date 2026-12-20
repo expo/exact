@@ -275,6 +275,8 @@ private because it contains the profile.
 Use Xcode’s Devices and Simulators window to install the app. This path
 is **unverified on a physical iPhone** until a device test installs and
 launches the app, upgrades it in place and confirms the saved data survives.
+Its tests sign with a self-signed identity and a synthetic profile, so no
+Apple-issued development certificate or iOS profile has been through it.
 
 ##### Sign externally
 
