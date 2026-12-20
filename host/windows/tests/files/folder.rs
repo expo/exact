@@ -335,7 +335,19 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     press(&mut app, "preview");
     settle(&mut app);
     assert_eq!(app.host.text("dimensions").as_deref(), Some("417 × 126"));
-    assert!(app.host.find("thumb-0").is_some());
+    let tile = app.host.find("tile-0").unwrap();
+    let frame = app.host.presented().unwrap();
+    let rect = frame
+        .controls
+        .iter()
+        .find(|button| button.node == tile)
+        .unwrap()
+        .rect;
+    let center = rect.x + rect.w / 2;
+    let lines = (rect.y..rect.y + rect.h)
+        .filter(|&y| matches!(frame.frame.pixel(center, y), Some(0xff366ba0 | 0xff073e75)))
+        .count();
+    assert!(lines >= 24, "first thumbnail has {lines} visible rows");
     let key = |app: &mut Display<DirectoryCalls>, key| {
         app.dispatch(Input::Stroke(key, Default::default(), false), show)
             .unwrap()
@@ -348,6 +360,7 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     press(&mut app, "more-photos");
     settle(&mut app);
     assert_eq!(app.host.text("label-0").as_deref(), Some("5.png"));
+    assert_eq!(app.host.text("range").as_deref(), Some("Photos 5 of 5"));
     assert!(app.host.find("thumb-0").is_some());
     assert!(app.host.find("thumb-1").is_none());
     press(&mut app, "previous-photos");
