@@ -169,6 +169,25 @@ MainActor.assumeIsolated {
       window.contentView = content
       content.addSubview(view)
     }
+    let split = NSSplitView(frame: NSMakeRect(21, 13, 250, 170))
+    let inspector = AppRoutePane(frame: split.bounds)
+    view.addSubview(split)
+    split.addSubview(inspector)
+    inspector.split = split
+    let column = SheetSource()
+    let sheet = SheetWindow(
+      contentRect: NSMakeRect(210, 190, 400, 260), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let pane = AppRoutePane(frame: .zero)
+    sheet.contentView = pane
+    sheet.presenter = window
+    let reader = SheetSource()
+    let original = reader.sample(pane, view, safe: pane.safeAreaInsets)!
+    let expectedFrame = CGRect(
+      x: window.frame.minX - sheet.frame.minX, y: sheet.frame.maxY - window.frame.maxY,
+      width: window.frame.width, height: window.frame.height)
+    precondition(!original.embedded && original.session == original.parent)
+    precondition(original.session == expectedFrame)
     let source = WindowSource()
     let plain = source.sample(view, safe: view.windowInsets, view.pageZoom)
     precondition(plain.content!.x > 0 && plain.screen != nil)
@@ -177,6 +196,14 @@ MainActor.assumeIsolated {
       let zoomed = source.sample(view, safe: view.windowInsets, view.pageZoom)
       precondition(zoomed.content == plain.content && zoomed.screen == plain.screen)
       precondition(zoomed.frames == plain.frames)
+      let presented = reader.sample(pane, view, safe: pane.safeAreaInsets)!
+      precondition(presented == original, "Sheet moved at \(factor) to \(presented.session)")
+      let embedded = column.sample(inspector, view, safe: inspector.safeAreaInsets)!
+      precondition(
+        embedded.embedded && embedded.session == plain.frames!.session,
+        "Inspector at \(factor) reports \(embedded.session), document \(plain.frames!.session)")
+      precondition(
+        embedded.parent == source.topDown(view.convert(split.frame, to: nil), in: window))
       var expected = factor
       let status = zoomed.report(
         &expected, Float(view.bounds.width), Float(view.bounds.height),
