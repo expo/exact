@@ -1264,15 +1264,6 @@ pub(crate) fn script(
             .map(|id| plan.str(plan.slots[*id as usize].name))
             .collect();
         let state_schema = exact_plan_observe::state_schema(plan)?;
-        let (sites, styles) = if census.edit_only {
-            ("[]".into(), "{}".into())
-        } else {
-            (
-                esc(&serde_json::to_string(&census.sites).unwrap()),
-                esc(&serde_json::to_string(&census.styles).unwrap()),
-            )
-        };
-        let sites = host::inspector_sites(sites);
         let targets = esc(&serde_json::to_string(&(&res_names, &mut_names)).unwrap());
         let state_schema = esc(&serde_json::to_string(&state_schema).unwrap());
         let slots_js = esc(&serde_json::to_string(&held).unwrap());
@@ -1281,7 +1272,15 @@ pub(crate) fn script(
             "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
         );
         let start = js.len();
-        let _ = write!(js, "let hostSites={sites};const hostStyles={styles};");
+        let inspector = census.inspector.get_or_insert_with(|| {
+            Inspector::new(
+                &census.sites,
+                &census.styles,
+                census.inspector_documents,
+                census.edit_only,
+            )
+        });
+        js.push_str(&inspector.declarations);
         if census.edit_scripts.is_some() {
             edit_tables = Some(start..js.len());
         }
@@ -1491,6 +1490,7 @@ pub(crate) use gates::{
 mod host;
 #[cfg(test)]
 pub(crate) use host::template_tests::{full_transaction, plan_transaction};
+pub(crate) use host::Inspector;
 pub(crate) use host::{check_local_delivery, replace_many, request};
 use host::{
     checkpoint, host_runtime, local_request_rows, reply_recovery, route_turn,

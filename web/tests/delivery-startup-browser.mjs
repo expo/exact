@@ -1256,6 +1256,7 @@ describe('cold shell', () => {
       let witness;
       const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
         const path = new URL(request.url).pathname;
+        if (path.startsWith('/regions/')) return routeScripts().region(join(output, mode), path);
         if (path === '/witness') {
           witness = await request.json();
           return new Response();
