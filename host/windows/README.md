@@ -143,7 +143,15 @@ the conversation.
 
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
-replies within the results. Ctrl+C copies the full selected message.
+replies within the results.
+
+Choose **Show in chat** or press Ctrl+Enter outside the search field
+to read the messages around a match. Use Up and Down to browse the
+conversation. **Back to results** or Ctrl+Enter takes you back to the
+same match. Editing the search starts a new search with the same
+reply filter.
+
+Ctrl+C copies the full selected message.
 Choose **Save note** or press Ctrl+Shift+S in the conversation to
 save the selected message as a new Markdown file. Open that file
 with Notes. The suggested name keeps the message number from the

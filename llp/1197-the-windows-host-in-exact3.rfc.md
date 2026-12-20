@@ -174,7 +174,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   selection, full-message search and reply filtering in Contract.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
-  message number and body for each match. Allow clipboard writing
+  message number and body for each match. Let the reader open
+  a match in the full thread by its original number. Keep the
+  result position, query and reply filter while the reader moves
+  through the thread. Return to the same match. A new query ends
+  that visit and selects the first result. Allow clipboard writing
   and text export. Save only the selected body to a new Markdown
   file. Use the original message number in the suggested name.
   Opening history cannot issue a network request.
