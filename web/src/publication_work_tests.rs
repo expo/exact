@@ -168,3 +168,26 @@ component App:
         assert_eq!(plan.facts.publication_work.owner_paths.get(), 1);
     }
 }
+
+#[test]
+fn development_routes_share_the_codec_and_history_scope() {
+    for count in [4, 16] {
+        let mut source = String::from("routes nav:\n  home \"/\" render=build\n");
+        for i in 1..count {
+            source.push_str(&format!("  page{i} \"/r{i}\" render=build\n"));
+        }
+        source.push_str("component App:\n  view:\n    text top(nav).url\n");
+        let (_temp, request) = crate::regressions_tests::fixture(&source);
+        let mut census = Census::default();
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
+        for i in 1..count {
+            let html = std::str::from_utf8(&site.files[&format!("r{i}/index.html")]).unwrap();
+            assert!(html.contains(&format!(">/r{i}<")));
+        }
+        let work = &census.publication_work;
+        assert_eq!(
+            (work.codec_builds.get(), work.scope_key_builds.get()),
+            (1, 1)
+        );
+    }
+}

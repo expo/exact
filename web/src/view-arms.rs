@@ -16,10 +16,7 @@ pub(super) fn initializers(
     use super::sources;
     let mut initializers = Vec::new();
     #[cfg(test)]
-    {
-        let count = &plan.facts.publication_work.arm_emissions;
-        count.set(count.get() + 1);
-    }
+    crate::census::record_visit(&plan.facts.publication_work.arm_emissions);
     let locals = plan.local_slots(owner);
     if locals.is_empty() {
         return initializers;

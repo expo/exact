@@ -60,10 +60,7 @@ fn arm_frame<'p>(
             }
             let Some(a) = arm else {
                 #[cfg(test)]
-                {
-                    let visits = &plan.facts.publication_work.owner_paths;
-                    visits.set(visits.get() + 1);
-                }
+                crate::census::record_visit(&plan.facts.publication_work.owner_paths);
                 let (path_depth, path_routes) = path_frame(plan, &path)?;
                 if *depth.get_or_insert(path_depth) != path_depth
                     || path_routes.into_iter().any(|route| !routes.insert(route))
@@ -286,19 +283,25 @@ fn restore_bounds(plan: &Plan, slots: &[OwnSlot<'_>]) -> String {
 }
 
 pub(crate) fn scope_key(plan: &Plan) -> Result<(String, bool), String> {
-    let mut key = super::record_key(plan);
+    let fingerprint = |key: serde_json::Value| {
+        let hash = Sha256::digest(key.to_string());
+        format!("{hash:x}")[..16].to_owned()
+    };
     let slots = eligible(plan, true)?;
-    let own = !slots.is_empty();
-    if own {
-        key.as_array_mut()
-            .expect("route scope key")
-            .push(json!(slots
-                .iter()
-                .map(|slot| &slot.key)
-                .collect::<Vec<_>>()));
+    if slots.is_empty() {
+        let key = plan
+            .facts
+            .view
+            .unowned_scope
+            .get_or_init(|| fingerprint(super::record_key(plan)));
+        return Ok((key.clone(), false));
     }
-    let fingerprint = format!("{:x}", Sha256::digest(key.to_string()));
-    Ok((fingerprint[..16].to_owned(), own))
+    let mut key = super::record_key(plan);
+    let layout = slots.iter().map(|slot| &slot.key).collect::<Vec<_>>();
+    key.as_array_mut()
+        .expect("route scope key")
+        .push(json!(layout));
+    Ok((fingerprint(key), true))
 }
 
 pub(super) fn session(plan: &Plan, source: &str, dev: bool) -> Result<String, String> {

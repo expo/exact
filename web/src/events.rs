@@ -303,10 +303,7 @@ pub(crate) fn multiple(plan: &crate::plan::Plan) -> bool {
     *plan.facts.multiple_handlers.get_or_init(|| {
         plan.nodes.iter().any(|n| {
             #[cfg(test)]
-            {
-                let visits = &plan.facts.publication_work.handler_node_visits;
-                visits.set(visits.get() + 1);
-            }
+            crate::census::record_visit(&plan.facts.publication_work.handler_node_visits);
             n.handlers.len > 1
         })
     })

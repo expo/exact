@@ -28,6 +28,11 @@ impl RouterWork {
 }
 
 #[cfg(test)]
+pub(crate) fn record_visit(counter: &std::cell::Cell<usize>) {
+    counter.set(counter.get() + 1);
+}
+
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct PublicationWork {
     pub(crate) location_checks: std::cell::Cell<usize>,
@@ -55,6 +60,8 @@ pub(crate) struct PublicationWork {
     pub(crate) action_body_visits: std::cell::Cell<usize>,
     pub(crate) initializer_visits: std::cell::Cell<usize>,
     pub(crate) owner_paths: std::cell::Cell<usize>,
+    pub(crate) codec_builds: std::cell::Cell<usize>,
+    pub(crate) scope_key_builds: std::cell::Cell<usize>,
     pub(crate) handler_node_visits: std::cell::Cell<usize>,
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,

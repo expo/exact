@@ -526,9 +526,14 @@ mod route_walk;
 
 pub(crate) fn url_prelude(plan: &Plan) -> String {
     emit_url_prelude(plan, || {
-        plan.facts
-            .url_prelude
-            .get_or_init(|| codec::emit_for_plan(plan))
+        // The selected route can change which window commands are reachable.
+        let windows = crate::route_window::enabled(plan);
+        plan.facts.view.url_prelude[usize::from(windows)]
+            .get_or_init(|| {
+                #[cfg(test)]
+                crate::census::record_visit(&plan.facts.publication_work.codec_builds);
+                codec::emit_for_plan(plan)
+            })
             .clone()
     })
 }
@@ -916,6 +921,8 @@ fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Option<u32> {
 }
 
 fn record_key(plan: &Plan) -> serde_json::Value {
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.scope_key_builds);
     use exact_plan::RoutesRow;
     let text = |id| plan.str(id);
     let parent = stack_parent(plan);

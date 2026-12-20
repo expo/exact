@@ -102,6 +102,8 @@ type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
 
 #[derive(Default)]
 pub(crate) struct ViewIndex {
+    pub(crate) url_prelude: [OnceLock<String>; 2],
+    pub(crate) unowned_scope: OnceLock<String>,
     pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
@@ -248,7 +250,6 @@ pub(crate) struct Facts {
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,
     pub(crate) route_options: crate::routes::codec::Options,
-    pub(crate) url_prelude: OnceCell<String>,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
@@ -571,10 +572,9 @@ impl<'p> Plan<'p> {
                     .iter()
                     .map(|action| {
                         #[cfg(test)]
-                        {
-                            let visits = &self.facts.publication_work.action_body_visits;
-                            visits.set(visits.get() + 1);
-                        }
+                        crate::census::record_visit(
+                            &self.facts.publication_work.action_body_visits,
+                        );
                         action.body
                     })
                     .collect()

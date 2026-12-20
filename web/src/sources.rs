@@ -964,10 +964,7 @@ pub(crate) fn delayed(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
 fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
     use exact_plan::Opcode::*;
     #[cfg(test)]
-    {
-        let visits = &plan.facts.publication_work.initializer_visits;
-        visits.set(visits.get() + 1);
-    }
+    crate::census::record_visit(&plan.facts.publication_work.initializer_visits);
     let slot = plan
         .slots
         .get(index as usize)
