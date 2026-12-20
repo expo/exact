@@ -1,4 +1,4 @@
-# The same updater on a page whose heads set an image, a canonical URL and robots.
+# The document updater with description, image, canonical URL and robots.
 [root_head_tags]
-raw = 1062
-brotli = 450
+raw = 942
+brotli = 432
