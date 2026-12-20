@@ -654,7 +654,15 @@ pub fn compile_applier_probe(
     .unwrap();
 
     let compile = |applier: &Path, probe: &Path, out: &Path| {
-        let files = [applier, fold_path, &links_path, &no_test_ids, probe];
+        let attachment = root.join("apple/swift/SessionAttachment.swift");
+        let files = [
+            applier,
+            &attachment,
+            fold_path,
+            &links_path,
+            &no_test_ids,
+            probe,
+        ];
         let mut args = vec![
             "--sdk".to_owned(),
             "iphonesimulator".to_owned(),
@@ -1037,6 +1045,7 @@ void exact_session_free(void *raw) { (void)raw; }
         for file in [
             clock.as_path(),
             applier,
+            &root.join("apple/swift/SessionAttachment.swift"),
             fold_path,
             links_path.as_path(),
             no_test_ids.as_path(),

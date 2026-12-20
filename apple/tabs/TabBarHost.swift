@@ -1,9 +1,4 @@
-import ObjectiveC
 import UIKit
-
-private final class TabBarHostAssocKey {
-  static let token = TabBarHostAssocKey()
-}
 
 /// Presents a root `role="tablist"` and its accessory in UIKit (LLP 1172.007 E7).
 /// Only apps with a native tab bar link this host. UIKit can adapt the bar to a
@@ -11,7 +6,9 @@ private final class TabBarHostAssocKey {
 /// A tap sends a press to the authored control. UIKit can select a realized stack
 /// immediately, while a shared outlet keeps the outgoing preview until commit.
 @MainActor
-final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationControllerDelegate {
+final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationControllerDelegate,
+  SessionAttachment
+{
   private struct ItemSpec: Equatable {
     let node: UInt32
     let ordinal: UInt32
@@ -63,28 +60,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   private var updating = false
   private var pendingSelectionToken: UInt64 = 0
 
-  private static func assocKey() -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(TabBarHostAssocKey.token).toOpaque())
+  func willDetach(from view: SessionView) {
+    teardown(restoringSession: nil)
   }
 
-  static func attached(to view: SessionView) -> TabBarHost? {
-    objc_getAssociatedObject(view, assocKey()) as? TabBarHost
-  }
-
-  static func ensure(on view: SessionView) -> TabBarHost {
-    if let existing = attached(to: view) { return existing }
-    let host = TabBarHost(sessionView: view)
-    objc_setAssociatedObject(view, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    return host
-  }
-
-  static func detach(from view: SessionView) {
-    guard let host = attached(to: view) else { return }
-    host.teardown(restoringSession: nil)
-    objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  }
-
-  private init(sessionView: SessionView) {
+  init(on sessionView: SessionView) {
     self.sessionView = sessionView
     super.init()
   }

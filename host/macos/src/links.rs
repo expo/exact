@@ -782,7 +782,10 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 }
 
 const IMAGE_PIXELS: &str = include_str!("../../../apple/image-pipeline/ImagePixels.swift");
-const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
+const IMAGE_LOAD: &str = concat!(
+    include_str!("../../../apple/swift/SessionAttachment.swift"),
+    include_str!("../../../apple/swift/ImageLoad.swift")
+);
 
 pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
     use sha2::Digest;

@@ -1,3 +1,5 @@
+use crate::selection;
+use exact_schema::PropId;
 use std::fmt::Write;
 
 // A hook has one signature for both implementations. Omit the body when
@@ -96,7 +98,7 @@ impl SwiftSource for String {
     }
 }
 
-fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> &'a str {
+pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> &'a str {
     if selected {
         enabled
     } else {
@@ -219,34 +221,26 @@ impl SwiftHooks {
         development: bool,
         dynamic_core: bool,
     ) {
+        let reloadable = self.resident || dynamic_core;
+        let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
-        self.search_field =
-            self.field && (self.resident || dynamic_core || crate::selection::search_field(plan));
-        self.keyboard_geometry = self.resident || crate::selection::keyboard_geometry(plan);
+        self.search_field = self.field && (reloadable || selection::search_field(plan));
+        self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
-        self.modal_sheets =
-            navigation && (self.resident || dynamic_core || crate::selection::route_sheets(plan));
+        self.modal_sheets = navigation && reloadable || sheets;
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         self.sheet_options = window_hooks::sheet_options(plan);
-        self.route_grabber = navigation
-            && crate::selection::route_sheets(plan)
-            && plan.nodes.iter().any(|node| {
-                let has = |prop| crate::selection::has_prop(plan, &node, prop);
-                has(exact_schema::PropId::NavigationGrabber)
-                    && has(exact_schema::PropId::NavigationKey)
-            });
-        self.selected_stop = navigation
-            && crate::selection::native_property(
-                plan,
-                &[exact_schema::PropId::NavigationSelectedDetent],
-            );
-        if self.live_routes() {
-            self.selected_stop = true;
-            self.route_grabber = true;
-        }
+        self.route_grabber = self.live_routes()
+            || sheets
+                && plan.nodes.iter().any(|node| {
+                    selection::has_prop(plan, &node, PropId::NavigationGrabber)
+                        && selection::has_prop(plan, &node, PropId::NavigationKey)
+                });
+        self.selected_stop = self.live_routes()
+            || navigation && selection::native_property(plan, &[PropId::NavigationSelectedDetent]);
         self.route_sheet_sizes.clone_from(&plan.route_sheet_sizes);
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
@@ -360,7 +354,7 @@ pub(super) struct SwiftHooks {
     pub slider: bool,
     pub switch_control: bool,
     pub file_picker: bool,
-    pub date_picker: crate::selection::DatePickers,
+    pub date_picker: selection::DatePickers,
     pub material: bool,
     pub box_shadow: bool,
     pub transform: bool,
@@ -679,7 +673,7 @@ impl SwiftHooks {
         if self.gestures {
             let paint = if self.appearance { "layers[id]" } else { "nil" };
             gesture_hooks::emit_face(out, self.transform);
-            out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
+            out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.ensure(on: self).syncReorder(in: self) }\n");
             let _ = writeln!(
                 out,
                 "  @inline(__always) func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
@@ -692,19 +686,19 @@ impl SwiftHooks {
   }
   @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ payload: String) {
     guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else {
-      if wire == 17 { GestureSessionHost.forHost(self).rejectReorderHold() }
+      if wire == 17 { GestureSessionHost.ensure(on: self).rejectReorderHold() }
       return
     }
     let ok = nativeInput(target, kind, value: payload, reportError: false)
-    if ok && kind == .transformrelease { GestureSessionHost.forHost(self).reconcilePhoto(nodeId) }
-    if wire == 17 && !ok { GestureSessionHost.forHost(self).rejectReorderHold() }
+    if ok && kind == .transformrelease { GestureSessionHost.ensure(on: self).reconcilePhoto(nodeId) }
+    if wire == 17 && !ok { GestureSessionHost.ensure(on: self).rejectReorderHold() }
   }
 "#]
                     else "  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? { nil }\n";
             }
-            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { GestureSessionHost.forHost(self).resetRecycledRow(view) }\n");
+            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { GestureSessionHost.ensure(on: self).resetRecycledRow(view) }\n");
             out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
-            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self) }\n");
+            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.detach(from: self) }\n");
         } else {
             out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func syncReorderScene() {}\n");

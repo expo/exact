@@ -2,6 +2,8 @@
 //! generation for `Links.swift` (`LLP 1212.003` D2, `P9`).
 use super::SwiftSource;
 use crate::build::SwiftFiles;
+use crate::selection;
+use exact_core_plan::BindingKey;
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -483,7 +485,7 @@ impl OwnerPolicy {
         self.scroll_geometry |= reloadable && !canvas;
         self.view_geometry |= reloadable && !canvas;
         self.reloadable = reloadable && !canvas;
-        self.enabled || resident || self.view_geometry || crate::selection::fold_env(plan)
+        self.enabled || resident || self.view_geometry || selection::fold_env(plan)
     }
 
     pub(crate) fn reports_owners(self) -> bool {
@@ -508,12 +510,12 @@ fn fitted_routes(specs: &[(u32, Vec<String>)]) -> impl Iterator<Item = u32> + '_
 
 pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     use exact_schema::{safe_area, PropId};
-    let has = |prop| crate::selection::native_property(plan, &[prop]);
-    let listens = |event| crate::selection::listens(plan, event);
-    let widget = crate::selection::property_values(plan, PropId::InteractiveWidget)
+    let has = |prop| selection::native_property(plan, &[prop]);
+    let listens = |event| selection::listens(plan, event);
+    let widget = selection::property_values(plan, PropId::InteractiveWidget)
         .next()
-        .and_then(|code| crate::selection::literal_string(plan, code));
-    let insets = crate::selection::inset_readers::inset_readers(plan);
+        .and_then(|code| selection::literal_string(plan, code));
+    let insets = selection::inset_readers::inset_readers(plan);
     let routed = insets.routed;
     let regions = insets.regions;
     // A clear bar needs the controller's top edge even without a CSS inset read.
@@ -521,10 +523,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         && plan.nodes.iter().any(|node| {
             let mut clear = false;
             let mut scroll = false;
-            for b in crate::selection::node_props(plan, &node) {
+            for b in selection::node_props(plan, &node) {
                 if b.id == PropId::NavigationBar as u16 {
-                    clear = crate::selection::literal_string(plan, b.expr)
-                        .is_none_or(|s| s == "transparent");
+                    clear =
+                        selection::literal_string(plan, b.expr).is_none_or(|s| s == "transparent");
                 }
                 scroll |= b.id == PropId::NavigationScroll as u16;
             }
@@ -535,8 +537,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let reorder_credit = scroll_credit && has(PropId::ReorderFor);
     let hatch = |name: &str| {
         routed
-            && crate::selection::property_values(plan, PropId::Hatch)
-                .any(|code| crate::selection::literal_string(plan, code) == Some(name))
+            && selection::property_values(plan, PropId::Hatch)
+                .any(|code| selection::literal_string(plan, code) == Some(name))
     };
     let arrangement = hatch("arranged-panes");
     let route_bar = hatch("navigation-bar");
@@ -544,32 +546,31 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || routed
-            && (crate::selection::header_search(plan)
-                || plan.bindings.iter().any(|b| {
-                    b.kind == exact_plan::BindingKind::Style
-                        && b.id == exact_schema::StyleId::SafeArea as u16
-                }));
-    let chain = crate::selection::native_chain(plan);
+            && (selection::header_search(plan)
+                || plan
+                    .bindings
+                    .iter()
+                    .any(|b| b.is_style(exact_schema::StyleId::SafeArea)));
+    let chain = selection::native_chain(plan);
     let bar_width = exact_core_plan::geometry_bar(plan)
-        || crate::selection::style_reads(plan, |_, _, s| {
+        || selection::style_reads(plan, |_, _, s| {
             exact_kernel_style::style::env::reads_bar_inset(s)
         });
     let (vertical_bar, sidebar) = exact_core_plan::geometry_chrome(plan);
-    let scroll_policy = crate::selection::native_property(plan, &safe_area::SCROLL_PROPERTIES);
+    let scroll_policy = selection::native_property(plan, &safe_area::SCROLL_PROPERTIES);
     OwnerPolicy {
         chain,
         reloadable: false,
         bar_width,
         vertical_bar,
         sidebar,
-        view_geometry: exact_core_plan::geometry_view(plan)
-            || crate::selection::view_region_styles(plan),
+        view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
         arrangement,
         route_bar,
         scroll_policy,
         scroll_content_inset,
         controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins),
-        view_margins: crate::selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
+        view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         enabled: chain
             || bar_width
             || vertical_bar
@@ -585,18 +586,16 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || fitted_routes(&route_detent_specs(plan)).next().is_some(),
         regions,
         document_regions: regions
-            || crate::selection::style_reads(plan, |_, _, s| {
-                crate::selection::reads_layout_region(s)
-            }),
+            || selection::style_reads(plan, |_, _, s| selection::reads_layout_region(s)),
         routed,
         owner_keyboard: owner_keyboard || keyboard_reader,
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
-        scroll_geometry: crate::selection::geometry_scroll(plan),
-        scroll_indicators: crate::selection::scroll_indicators(plan),
-        scroll_drag_start: crate::selection::scroll_drag_start(plan),
+        scroll_geometry: selection::geometry_scroll(plan),
+        scroll_indicators: selection::scroll_indicators(plan),
+        scroll_drag_start: selection::scroll_drag_start(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend),
         inset_padding: insets.padding,
@@ -987,7 +986,7 @@ impl super::SwiftHooks {
         sources: &mut Vec<PathBuf>,
     ) {
         self.select_chrome_badges(chrome, sources);
-        self.chrome_readouts = chrome && (reloadable || crate::selection::status_role(plan));
+        self.chrome_readouts = chrome && (reloadable || selection::status_role(plan));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
 
@@ -1005,8 +1004,7 @@ impl super::SwiftHooks {
         dynamic: bool,
         sources: &mut Vec<PathBuf>,
     ) {
-        self.pinned_headers =
-            self.appearance && (dynamic || crate::selection::pinned_headers(plan));
+        self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
         self.grouped_rows =
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
         sources.swift(self.pinned_headers, "swift/SectionHeaders");

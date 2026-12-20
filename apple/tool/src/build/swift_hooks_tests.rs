@@ -285,7 +285,7 @@ fn gesture_bridge_hooks_are_empty_stubs_until_opted_in() {
     assert!(wired.contains("SceneTable.gesture.rawValue"));
     assert!(wired.contains("ExactGestureBridge.sync(view, in: self, row: row, dsl: dsl)"));
     assert!(wired.contains("ExactGestureBridge.detach(view, returningTo: self)"));
-    assert!(wired.contains("GestureSessionHost.closeHost(self)"));
+    assert!(wired.contains("GestureSessionHost.detach(from: self)"));
     assert!(wired.contains("ExactGestureBridge.detach(view)"));
     assert!(!wired.contains("func syncGestureBridge("));
     assert!(!wired.contains("func detachGestureBridge(_ bridge:"));

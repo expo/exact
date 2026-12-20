@@ -1250,6 +1250,7 @@ fn compile_tab_bar_host(
         bin_path.to_str().unwrap(),
     ]);
     let out = Command::new("xcrun")
+        .arg(repo_root().join("apple/swift/SessionAttachment.swift"))
         .args(&args)
         .output()
         .expect("compile a TabBarHost harness");
@@ -1412,7 +1413,7 @@ mod tab_stacks;
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let src = fs::read_to_string(repo_root().join("apple/swift/GestureBridge.swift")).unwrap();
     let geometry = src
-        .split_once("private let gestureSessionAssocKey")
+        .split_once("@MainActor\nprivate final class GestureDisplayLinkProxy")
         .unwrap()
         .0;
     let probe = include_str!("gestures/ReorderViewport.swift");

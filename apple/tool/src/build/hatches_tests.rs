@@ -352,6 +352,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/NativeAppearance.swift"),
             r.join("apple/swift/NativeInput.swift"),
             r.join("apple/swift/KeyboardHost.swift"),
+            r.join("apple/swift/SessionAttachment.swift"),
             r.join("apple/tabs/TabBarHost.swift"),
         ];
         if colour_scopes {

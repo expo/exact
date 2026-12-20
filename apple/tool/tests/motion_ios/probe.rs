@@ -1447,6 +1447,10 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .join("apple/motion/KeyframeTracks.swift")
                 .to_str()
                 .unwrap(),
+            repo_root()
+                .join("apple/swift/SessionAttachment.swift")
+                .to_str()
+                .unwrap(),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),

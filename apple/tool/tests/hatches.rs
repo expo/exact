@@ -315,6 +315,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(test_ids_swift)
             .arg(applier_take_swift)
             .arg(repo_root().join("apple/swift/RowRecycle.swift"))
+            .arg(repo_root().join("apple/swift/SessionAttachment.swift"))
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
             .arg(links_swift)
             .arg(&harness)

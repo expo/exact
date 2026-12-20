@@ -64,6 +64,7 @@ paths = [
     "apple/selection/GlyphLayout.swift",
     "apple/vectors/swift/VectorRecord.swift",
     "apple/swift/ScrollPositionAxes.swift",
+    "apple/swift/SessionAttachment.swift",
     "apple/swift/ShareRequest.swift",
     "apple/swift/SnapAreas.swift",
     "apple/swift/Clock.c",

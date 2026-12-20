@@ -194,18 +194,18 @@ fn clipboard_writer_keeps_providers_private_to_registration() {
     let out = dir.join("build");
     fs::create_dir(&out).unwrap();
     let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
-    let ctx = Build {
+    let mut ctx = Build {
         out: &out,
         cache: dir,
         resources: &out,
         sdk: &sdk,
         sdk_name: "macosx",
         triple: "arm64-apple-macos14",
-        has_exact_modules: true,
+        has_exact_modules: false,
     };
     let mut args = vec![];
     let mut link = vec![];
-    crate::build::clipboard::attach(&out, &sdk, ctx.triple, dir, &mut args, Some(&mut link))
+    ctx.attach_adapter(Adapter::Clipboard, &mut args, Some(&mut link))
         .unwrap();
     assert!(link.iter().any(|s| s == "-lExactClipboardAdapter"));
     assert!(!args.iter().any(|s| s == "-lExactClipboardAdapter"));

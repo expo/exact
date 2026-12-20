@@ -1,34 +1,23 @@
-import ObjectiveC
 import UIKit
 
 /// Keep outgoing edges through an interactive pop. Reset authored overrides
 /// when the row retires or the host reuses a view (LLP 1172.002 E7).
 @MainActor
-final class ScrollEdgeHost {
+final class ScrollEdgeHost: SessionAttachment {
   private struct Applied: Equatable {
     let scroll: ObjectIdentifier
     let rtl: Bool
     let effect, soft, hard, hidden: UInt32
   }
   private var active: [UInt32: Applied] = [:]
-  private static let token = NSObject()
-  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  static func attached(to view: SessionView) -> ScrollEdgeHost? {
-    objc_getAssociatedObject(view, key) as? ScrollEdgeHost
+  init(on _: SessionView) {}
+
+  func willDetach(from view: SessionView) {
+    for id in active.keys { Self.resetEffects(on: view.views[id]) }
+    active.removeAll()
   }
-  static func ensure(on view: SessionView) -> ScrollEdgeHost {
-    if let existing = attached(to: view) { return existing }
-    let host = ScrollEdgeHost()
-    objc_setAssociatedObject(view, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    return host
-  }
-  static func detach(from view: SessionView) {
-    guard let host = attached(to: view) else { return }
-    for id in host.active.keys { resetEffects(on: view.views[id]) }
-    host.active.removeAll()
-    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  }
+
   private static func scrollView(for view: UIView?) -> UIScrollView? {
     guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
     return scroll

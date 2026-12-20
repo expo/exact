@@ -923,6 +923,9 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
                 &triple,
                 stubs_path.to_str().unwrap(),
                 host_path.to_str().unwrap(),
+                root.join("apple/swift/SessionAttachment.swift")
+                    .to_str()
+                    .unwrap(),
                 load_path.to_str().unwrap(),
                 image_view.to_str().unwrap(),
                 image_loader.to_str().unwrap(),

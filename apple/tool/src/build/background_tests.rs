@@ -2,6 +2,8 @@ use super::*;
 use crate::build::native_views::calls::WORKER as LOCAL_WORKER_C_HEADER;
 use crate::build::swift_hooks::row_raster::IBEX_CARRIER_C_HEADER;
 use crate::build::swift_hooks::SwiftHooks;
+use crate::root;
+use std::fs;
 
 fn sample_plan() -> exact_plan::Plan {
     contract::compile(
@@ -185,16 +187,23 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
 
                     let mut args = Vec::new();
                     let mut link = Vec::new();
-                    attach(
-                        &dir,
+                    use crate::build::native_views::local::{Adapter, Build};
+                    let mut build = Build {
+                        out: &dir,
+                        cache: &dir,
+                        resources: &dir,
                         sdk,
-                        "arm64-apple-ios17.0-simulator",
-                        &dir,
-                        false,
-                        &mut args,
-                        separate.then_some(&mut link),
-                    )
-                    .expect("build ExactModules and ExactBackgroundAdapter");
+                        sdk_name: "iphonesimulator",
+                        triple: "arm64-apple-ios17.0-simulator",
+                        has_exact_modules: false,
+                    };
+                    build
+                        .attach_adapter(
+                            Adapter::Background,
+                            &mut args,
+                            separate.then_some(&mut link),
+                        )
+                        .expect("build ExactModules and ExactBackgroundAdapter");
                     if separate {
                         assert!(link.iter().any(|s| s == "-lExactBackgroundAdapter"));
                         assert!(dir

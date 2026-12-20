@@ -78,6 +78,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             .arg(ios_support.join("System/Library/Frameworks"))
             .arg("-L")
             .arg(ios_support.join("usr/lib"))
+            .arg(apple.join("swift/SessionAttachment.swift"))
             .arg(&fold_path)
             .arg(&fold_continuous)
             .arg(&vp_path)

@@ -798,27 +798,24 @@ fn build_compiled(
     .map_err(|e| format!("query macOS Swift compiler: {e:?}"))?;
     let mut clipboard_args = Vec::new();
     let mut clipboard_links = Vec::new();
-    if selected.archive_plan.clipboard_writer {
-        exact_apple_tool::build::clipboard::attach(
-            &work_dir,
-            &sdk,
-            &swift_triple,
-            &work_dir,
-            &mut clipboard_args,
-            reuse_host.then_some(&mut clipboard_links),
-        )
-        .map_err(|e| format!("compile macOS clipboard adapter: {e:?}"))?;
-        swift_sources.push(ws.join("apple/clipboard/ClipboardCommands.swift"));
-    }
-    let ctx = local::Build {
+    let mut ctx = local::Build {
         out: &work_dir,
         cache: &work_dir,
         resources: &resources_dir,
         sdk: &sdk,
         sdk_name: "macosx",
         triple: &swift_triple,
-        has_exact_modules: selected.archive_plan.clipboard_writer,
+        has_exact_modules: false,
     };
+    if selected.archive_plan.clipboard_writer {
+        ctx.attach_adapter(
+            local::Adapter::Clipboard,
+            &mut clipboard_args,
+            reuse_host.then_some(&mut clipboard_links),
+        )
+        .map_err(|e| format!("compile macOS clipboard adapter: {e:?}"))?;
+        swift_sources.push(ws.join("apple/clipboard/ClipboardCommands.swift"));
+    }
     let mut attach = || {
         if reuse_host {
             packages.attach_development(&ctx, &mut swift_sources)
