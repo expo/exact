@@ -1005,7 +1005,7 @@ fn build_at(
             sources.push(root().join("apple/swift/RowRecycle.swift"));
         }
         sources.extend(swift_if(clock, "Wake"));
-        if button || field || hooks.select_control || colour_scopes || hrefs {
+        if button || field || hooks.select_control || colour_scopes || hrefs || hooks.window_tint {
             sources.push(root().join("apple/swift/Control.swift"));
         }
         sources.extend(swift_if(button || hooks.material, "ButtonCaption"));
