@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { decodePng } from '../../../tools/browser/png.mjs';
 import { ogSiteName, site } from '../constants/site.ts';
 
 export function registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, headTags, headBecomes, getOrigin }) {
@@ -388,6 +389,82 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       articleUrl: null,
       breadcrumbs: [],
     });
+  }));
+
+  test('the landing headline overlaps the Docs fade and preserves a selection made during the reveal', () => withPage({
+    reducedMotion: 'no-preference', colorScheme: 'light',
+  }, async page => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    const headline = page.locator('#landing-copy');
+    const advance = ms => page.evaluate(async time => {
+      for (const animation of document.getAnimations()) animation.currentTime = time;
+      await new Promise(requestAnimationFrame);
+      return Number(getComputedStyle(document.querySelector('[data-testid="placeholder-start-link"]')).opacity);
+    }, ms);
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await visit(page, '/');
+      const lines = await headline.evaluate(element =>
+        Math.round(element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight)));
+      expect(lines).toBeGreaterThan(1);
+      await advance(180);
+      const frame = decodePng(await headline.screenshot());
+      const painted = (x, y) => frame.data[(y * frame.width + x) * 4] < 240;
+      let leading = 0, trailing = 0, below = 0;
+      for (let y = 0; y < frame.height; y++) {
+        for (let x = 0; x < frame.width; x++) {
+          if (!painted(x, y)) continue;
+          if (y >= Math.ceil(frame.height / lines)) below++;
+          else if (x < frame.width / 3) leading++;
+          else if (x > frame.width * 2 / 3) trailing++;
+        }
+      }
+      expect(leading).toBeGreaterThan(20);
+      expect([trailing, below]).toEqual([0, 0]);
+      const docsStart = 900 + (lines - 1) * 200 - 120;
+      expect(await advance(docsStart)).toBe(0);
+      expect(await advance(docsStart + 16)).toBeGreaterThan(0);
+      await advance(docsStart + 600);
+      expect(await headline.evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
+    }
+    await visit(page, '/');
+    await advance(500);
+    const box = await headline.boundingBox();
+    await page.mouse.move(box.x, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 150, box.y + 10, { steps: 4 });
+    await page.mouse.up();
+    const selected = () => page.evaluate(() => getSelection().toString());
+    const text = await selected();
+    expect(text).toContain('Exact. Ultra');
+    await advance(2000);
+    expect(await selected()).toBe(text);
+  }));
+
+  test('the landing confirmation clears the platform icons on a phone and stays dismissed after a late copy', () => withPage({
+    viewport: { width: 320, height: 700 }, reducedMotion: 'reduce',
+  }, async page => {
+    await visit(page, '/');
+    const trial = page.getByRole('button', { name: 'Try it', exact: true });
+    const feedback = page.getByTestId('landing-copy-feedback');
+    await page.evaluate(() => {
+      window.pending = Promise.withResolvers();
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => window.pending.promise } });
+    });
+    await trial.click();
+    await page.keyboard.press('Escape');
+    await page.evaluate(async () => {
+      window.pending.resolve();
+      await new Promise(requestAnimationFrame);
+    });
+    expect(await feedback.textContent()).toBe('');
+    await trial.click();
+    await page.getByText('prompt copied to clipboard').waitFor();
+    const box = await feedback.boundingBox();
+    const icons = await page.locator('#landing-platforms').boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(icons.y);
   }));
 
   test('the landing prompt stays available for manual copying when clipboard access fails', () => withPage({}, async page => {

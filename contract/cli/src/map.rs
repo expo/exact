@@ -337,24 +337,32 @@ impl SourceMap {
         self.wrote_notfound
     }
 
+    fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
+        let text = self.sources.texts.get(span.source_id as usize)?;
+        Some((self.sources.path(span), text, span))
+    }
+
+    /// The `detents` fields of modal routes in the admission map.
+    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
+        self.sites
+            .modal_detents
+            .iter()
+            .filter_map(|&span| self.source_at(span))
+    }
+
     /// The declaration that selected the collection port, in its original source.
-    pub fn collection_source(&self) -> Option<(&std::path::Path, &str, Span)> {
-        let span = self.collection.as_ref()?.declaration;
-        Some((
-            self.sources.path(span),
-            self.sources.texts.get(span.source_id as usize)?.as_ref(),
-            span,
-        ))
+    pub fn collection_source(&self) -> Option<(&Path, &str, Span)> {
+        self.source_at(self.collection.as_ref()?.declaration)
     }
 
     /// The first authored call to `name` in a collection resource, fallback or send.
     pub fn collection_call(&self, name: &str) -> Option<(&Path, &str, std::ops::Range<usize>)> {
         let mut lines = Default::default();
         self.collection.as_ref()?.calls.iter().find_map(|&span| {
-            let text = self.sources.texts.get(span.source_id as usize)?.as_ref();
+            let (file, text, _) = self.source_at(span)?;
             let [start, end] = self.source_range(span, span, &mut lines).ok()?;
             let range = start as usize..end as usize;
-            (text.get(range.clone())? == name).then(|| (self.sources.path(span), text, range))
+            (text.get(range.clone())? == name).then_some((file, text, range))
         })
     }
 

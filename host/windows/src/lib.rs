@@ -166,6 +166,10 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Route Windows play, pause, toggle, previous and next commands to this audio window.
     #[cfg(feature = "player")]
     const MEDIA_KEYS: bool = false;
+    /// Publish play and pause for this window in the system media panel.
+    /// Requires MEDIA_KEYS. Other apps can observe playback status.
+    #[cfg(feature = "player")]
+    const SYSTEM_PLAYBACK: bool = false;
     #[cfg(feature = "player")]
     fn audio(&self) -> Option<&AudioFiles> {
         None
@@ -396,6 +400,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "player"))]
+    playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
     dark: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(windows)]
