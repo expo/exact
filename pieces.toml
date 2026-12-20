@@ -3706,6 +3706,7 @@ grow = [
   [161, "Find text in a Windows document with the native dialog and repeat a search in either direction (LLP 1197 D2)."],
   [-110, "Move bounded Unicode transfer to the shared Windows host and keep selection edits in the form (LLP 1197 D2)."],
   [-1878, "Move the native field control to the shared Windows library and keep the form's focus and event policy here (LLP 1197 D2)."],
+  [-215, "Share input validation and the projection of field properties with packaged displays (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3830,6 +3831,7 @@ grow = [
   [165, "Present an optional Windows shortcut menu on the window thread and queue a choice for the same displayed frame (LLP 1197 D1)."],
   [1, "Route Ctrl+A to desktop shortcuts so Sheet can select every cell (LLP 1197 D1)."],
   [1937, "Share the form's field control, text services and accessibility provider through the optional fields feature (LLP 1197 D2)."],
+  [461, "Validate and deliver ordered edits to one permanent input beside changing list rows using the form's field rules (LLP 1197 D2)."],
 ]
 
 [[piece]]
