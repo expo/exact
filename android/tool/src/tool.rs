@@ -73,7 +73,8 @@ pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
 pub use hybrid_verify::{
-    parse_verify_hybrid_args, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    check_hybrid_entries, parse_verify_hybrid_args, verify_hybrid_apk, HybridSizes,
+    HybridVerifyOptions,
 };
 pub use native_views::stage_android_native_views;
 pub use world_table::{
