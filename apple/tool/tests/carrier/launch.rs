@@ -1166,13 +1166,19 @@ fn launch_at_detail_pumps_in_the_open_turn() -> Result<()> {
         eprintln!("two launch URLs, swapped={swap}: {row}");
     }
 
-    let wide_source = source_with(&source, "wide-source", |code| {
-        replace_once(
-            code,
-            "    column\n",
-            "    column\n      for row in range(7) key=row\n        text `pumpAppTransport ${row}`\n",
-        )
-    });
+    let with_content = |name: &str, nodes: &str| {
+        source_with(&source, name, |code| {
+            replace_once(
+                code,
+                "    column:\n",
+                &format!("    column:\n      {nodes}\n"),
+            )
+        })
+    };
+    let wide_source = with_content(
+        "wide-source",
+        "for row in range(7) key=row:\n        text `pumpAppTransport ${row}`",
+    );
     let wide = audited_product("launch-notes-wide", &wide_source)?;
     device.install(&wide)?;
     let before = server.received.len();
@@ -1187,18 +1193,13 @@ fn launch_at_detail_pumps_in_the_open_turn() -> Result<()> {
     eprintln!("eight-label launch: {row}");
 
     for (kind, node) in [
-        (
-            "image",
-            "      image \"symbol:sf/star.fill\" width=24 height=24\n",
-        ),
+        ("image", "image \"symbol:sf/star.fill\" width=24 height=24"),
         (
             "vector",
-            "      svg width=24 height=24 viewBox=\"0 0 24 24\"\n        circle cx=12 cy=12 r=6\n",
+            "svg width=24 height=24 viewBox=\"0 0 24 24\":\n        circle cx=12 cy=12 r=6",
         ),
     ] {
-        let fixture = source_with(&source, kind, |code| {
-            replace_once(code, "    column\n", &format!("    column\n{node}"))
-        });
+        let fixture = with_content(kind, node);
         let routed = audited_product(&format!("launch-notes-{kind}"), &fixture)?;
         device.install(&routed)?;
         let row = launch(&mut device, &events, &routed, &mut server, 1, URL)?;
