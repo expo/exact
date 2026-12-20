@@ -57,6 +57,21 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn http_selection_reaches_both_session_and_core_archives() {
+    let plan = contract::compile("component App:\n  view:\n    text \"App\"\n").unwrap();
+    for http in [false, true] {
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected.config.ibex_carrier = true;
+        selected.config.app_http = http;
+        let (_, archive) = selected.select_session_archive(Some(&plan), false, None);
+        assert_eq!(archive.unwrap().app_http, http);
+        let product = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "inputs"), false);
+        let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
+        assert_eq!(args.iter().any(|s| s.contains("exact_app_http")), http);
+    }
+}
+
+#[test]
 fn only_computed_after_selects_the_delay_reader() {
     for simulator in [false, true] {
         assert!(archive_recipes(simulator)

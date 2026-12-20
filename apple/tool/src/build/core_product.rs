@@ -314,13 +314,18 @@ impl Selected {
         &self,
         plan: Option<&exact_plan::Plan>,
         dedicated_base: bool,
-        ibex_carrier: bool,
         development_app: Option<&Path>,
     ) -> (bool, Option<SessionArchive>) {
         let dedicated = self.is_some() || dedicated_base;
         let archive = plan
             .filter(|_| !dedicated)
-            .and_then(|plan| SessionArchive::for_plan(plan, ibex_carrier, development_app));
+            .and_then(|plan| {
+                SessionArchive::for_plan(plan, self.config.ibex_carrier, development_app)
+            })
+            .map(|archive| SessionArchive {
+                app_http: self.config.app_http,
+                ..archive
+            });
         (dedicated, archive)
     }
 
@@ -789,6 +794,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(cfgs([
         (plan.worlds, "exact_apple_world"),
         (plan.data_actor.is_some(), "exact_data_actor"),
+        (plan.app_http, APP_HTTP),
         (plan.tier2, TIER2_TEXT),
         (plan.switch_control, "exact_switch_control"),
         (plan.grouped_rows, "exact_grouped_rows"),
@@ -953,6 +959,7 @@ pub struct CoreArchivePlan {
     pub host_requires_std: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
+    pub app_http: bool,
     pub data_actor: Option<String>,
     pub app_modules: bool,
     pub app_module_views: bool,

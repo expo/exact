@@ -109,12 +109,9 @@ mod modules;
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
 
-#[cfg(feature = "ibex-carrier")]
-type Configure = Box<dyn FnOnce(AppleIbexCarrier) -> Result<AppleIbexCarrier, String> + Send>;
-
 enum Request {
-    #[cfg(feature = "ibex-carrier")]
-    Configure(Configure),
+    #[cfg(all(feature = "ibex-carrier", any(test, exact_app_http)))]
+    Http(crate::url_session::Sender),
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
@@ -176,10 +173,11 @@ impl Worker {
                 }
                 for request in receive {
                     let answers = match request {
-                        #[cfg(feature = "ibex-carrier")]
-                        Request::Configure(configure) => {
+                        #[cfg(all(feature = "ibex-carrier", any(test, exact_app_http)))]
+                        Request::Http(sender) => {
                             if runtime.ibex.is_ok() {
-                                runtime.ibex = runtime.ibex.and_then(configure);
+                                runtime.ibex =
+                                    runtime.ibex.and_then(|vm| vm.with_host_transport(sender));
                                 if runtime.ibex.is_err() {
                                     wake.post(true);
                                 }
@@ -380,13 +378,12 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
     modules.as_ref().is_some_and(|p| !p.inbox.is_empty())
 }
 
-/// The owner posts configuration before the first pump. Type erasure lets
-/// the linker omit the entire HTTP adapter from other workers.
-#[cfg(feature = "ibex-carrier")]
-pub(crate) unsafe fn configure(raw: *mut c_void, configure: Configure) -> bool {
+/// The owner posts the sender before the first pump.
+#[cfg(all(feature = "ibex-carrier", any(test, exact_app_http)))]
+pub(crate) unsafe fn configure(raw: *mut c_void, sender: crate::url_session::Sender) -> bool {
     raw.cast::<Worker>()
         .as_ref()
-        .is_some_and(|worker| worker.requests.send(Request::Configure(configure)).is_ok())
+        .is_some_and(|worker| worker.requests.send(Request::Http(sender)).is_ok())
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.

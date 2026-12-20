@@ -151,6 +151,7 @@ pub mod resident;
 pub mod seed_patches;
 mod vectors;
 pub mod wakelock;
+const APP_HTTP: &str = "exact_app_http";
 const SWIFT_OPTIMIZATION: &str = "-Osize";
 
 pub(crate) fn swift_args<'a>(
@@ -409,10 +410,15 @@ fn build_at(
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
     let ibex_carrier = origin.is_none() && app_bytecode.is_some();
+    let app_http = ibex_carrier
+        && app_bytecode.as_deref().is_some_and(|bytes| {
+            exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty())
+        });
+    own.config.ibex_carrier = ibex_carrier;
+    own.config.app_http = app_http;
     let (dedicated, session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
-        ibex_carrier,
         development.then_some(app_dir),
     );
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
@@ -486,7 +492,10 @@ fn build_at(
             &out,
             options,
             standalone_drawers,
-            canvas::Host::Standalone { ibex_carrier },
+            canvas::Host::Standalone {
+                ibex_carrier,
+                app_http,
+            },
             false,
             plan,
         )?)
@@ -866,10 +875,7 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
-            app_http: ibex_carrier
-                && app_bytecode.as_deref().is_some_and(|bytes| {
-                    exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty())
-                }),
+            app_http,
             gestures,
             layout_pan,
             gesture_commits,
@@ -1180,7 +1186,6 @@ fn build_at(
             "swift/GestureScroll",
         );
         hooks.attach_optional_bridges(app_dir, simulator, &mut header, &mut sources);
-        own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
         own.select_plan_updates(own.config.delivery_check || is_resident);
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;

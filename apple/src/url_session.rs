@@ -26,7 +26,7 @@ type Start =
 /// Cancels a task if it is still running and releases it.
 type Close = unsafe extern "C" fn(*mut c_void);
 
-struct Sender {
+pub(crate) struct Sender {
     start: Start,
     close: Close,
 }
@@ -41,10 +41,7 @@ pub unsafe extern "C" fn exact_http_sender_install(
     start: Start,
     close: Close,
 ) -> bool {
-    crate::mac_calls::configure(
-        worker,
-        Box::new(move |carrier| carrier.with_host_transport(Arc::new(Sender { start, close }))),
-    )
+    crate::mac_calls::configure(worker, Sender { start, close })
 }
 
 enum Message {

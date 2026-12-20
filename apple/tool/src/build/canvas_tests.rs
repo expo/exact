@@ -9,11 +9,31 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     let bundled: &[_] = &["canvas-draw", "ibex-carrier"];
     let remote: &[_] = &["canvas-draw", "app-calls"];
     let resident = Host::Resident(ResidentKind::CanvasCalls);
+    for app_http in [false, true] {
+        let host = Host::Standalone {
+            ibex_carrier: true,
+            app_http,
+        };
+        assert_eq!(
+            Configuration::default()
+                .rust_flags(host, false)
+                .contains("exact_app_http"),
+            app_http
+        );
+    }
     for (host, session, development) in [
-        (Host::Standalone { ibex_carrier: true }, bundled, canvas),
+        (
+            Host::Standalone {
+                ibex_carrier: true,
+                app_http: false,
+            },
+            bundled,
+            canvas,
+        ),
         (
             Host::Standalone {
                 ibex_carrier: false,
+                app_http: false,
             },
             canvas,
             canvas,
