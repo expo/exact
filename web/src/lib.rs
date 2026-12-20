@@ -109,6 +109,7 @@ pub(crate) mod web_keep;
 pub(crate) mod web_persist;
 mod window_mode;
 pub mod witness;
+mod woff2;
 pub(crate) mod world;
 
 use std::{
@@ -356,6 +357,24 @@ fn prepare_inner(
         compiled_here = (compiled, map);
         &compiled_here
     };
+    if let Some(unpruned) = map.unpruned() {
+        // The emitter checks references across arms, including those the
+        // caller's arguments exclude from the published document.
+        let mut checking = census::Census::default();
+        if let Err(mut refusals) = prepare_for(
+            options,
+            &mut checking,
+            None,
+            cold_entries,
+            drawing_transport,
+            Some(unpruned),
+            resolve,
+        ) {
+            let last = refusals.pop().expect("a refused preparation has a refusal");
+            census.additional_refusals.extend(refusals);
+            return Err(Box::new(last));
+        }
+    }
     let reading = timed();
     let (admitted, manifest_bytes) = map
         .admitted_manifest()
@@ -878,6 +897,7 @@ fn prepare_inner(
     census.split_regions = !options.development && (request_regions || literal_regions);
     // SDUI's document policy excludes the blob modules used by transactional route splits.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
         options,

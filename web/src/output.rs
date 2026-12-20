@@ -348,7 +348,7 @@ pub(crate) fn publish_recorded(
     for (name, bytes) in &files {
         let revision = assets.get(name).map_or_else(
             || format!("{:x}", Sha256::digest(bytes)),
-            |asset| asset.digest.clone(),
+            |asset| asset.published_digest().to_owned(),
         );
         if measure == Measure::ExactBrotli {
             distinct_blobs.entry(revision.clone()).or_insert(bytes);
@@ -403,7 +403,7 @@ pub(crate) fn publish_recorded(
                 (_, Some(size)) => Some(size),
                 (_, None) => Some(brotli_bytes(&std::fs::read(&path).map_err(write_refusal)?)?),
             };
-            (raw, brotli, asset.digest.clone())
+            (raw, brotli, asset.published_digest().to_owned())
         };
         if let Some(asset) = asset {
             asset

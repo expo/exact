@@ -60,12 +60,18 @@ component Choice(label: string):
   inject:
     pick: action(string)
     current: string
+  action select:
+    pick(label)
   view:
-    button appearance="none" press=pick(label) testId=label:
-      text `${label}/${current}` testId=`text-${label}`
+    column:
+      button appearance="none" press=pick(label) testId=label:
+        text `${label}/${current}` testId=`text-${label}`
+      button "select" appearance="none" press=select testId=`select-${label}`
 test "pick":
   tap "a"
   expect text "text-b" == "b/a"
+  tap "select-b"
+  expect text "text-c" == "c/b"
   tap "c"
   expect text "text-a" == "a/c"
 "#;
