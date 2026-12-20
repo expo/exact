@@ -777,10 +777,10 @@ pub fn exec<V: Val, H: Host<V>>(
                 capability: "resource pagination",
             })
         }
-        Opcode::CallFn => {
+        Opcode::CallActionProp => {
             return Err(Trap::MissingCapability {
                 pc,
-                capability: "compiled-once functions",
+                capability: "framed component action props",
             })
         }
         Opcode::Refresh => host.refresh(a0),

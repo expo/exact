@@ -16,8 +16,10 @@ pub use row_number::{row_number, RowNumber};
 pub mod calls;
 mod expressions;
 pub mod native_props;
-mod record;
-pub use record::untyped;
+/// Write records positionally, integers below 10^15 in magnitude as integers
+/// and other finite numbers as their shortest decimal. Escape only quotes,
+/// backslashes and control bytes in strings.
+pub use exact_plan::value::untyped_json as untyped;
 /// The `en-US` and localized formatters, owned by `exact-core-eval`.
 #[allow(dead_code)]
 pub mod format;
@@ -32,7 +34,7 @@ pub fn format_number(n: f64) -> String {
     exact_num::push_js(n, &mut s);
     s
 }
-use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Stdlib, Value};
+use exact_plan::{bytes::Reader, ActionsId, Opcode, Operand, Plan, SlotsId, Stdlib, StrId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionSite {
@@ -175,10 +177,8 @@ impl Trap {
             Self::ValueTooLarge { .. } => ": past the 16,777,216 nodes or 64 MiB a value may hold",
             Self::ValueTooDeep { .. } => ": past 64 levels",
             Self::IterationLimit { .. } => ": past the 65,536 list steps one evaluation may take",
-            Self::CallLimit { .. } => {
-                ": past the 65,536 derive and function calls one evaluation may take"
-            }
-            Self::CallDepth { .. } => ": past 64 derive and function call levels",
+            Self::CallLimit { .. } => ": past the 65,536 derive calls one evaluation may take",
+            Self::CallDepth { .. } => ": past 64 derive call levels",
             _ => "",
         }
     }
@@ -406,15 +406,19 @@ pub trait Scope {
     fn send(
         &mut self,
         _index: usize,
-        _source: exact_plan::StrId,
+        _source: StrId,
         _args: Vec<Value>,
         pc: usize,
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
-    fn command(
+    fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    /// Only an action scope can call a component binding (LLP 1243.002 D1).
+    fn call_action_prop(
         &mut self,
-        _name: exact_plan::StrId,
+        _prop: ActionsId,
         _args: Vec<Value>,
         pc: usize,
     ) -> Result<(), Trap> {
@@ -571,6 +575,16 @@ impl<'a> Frame<'a> {
             .len()
             .checked_sub(count)
             .filter(|&at| at >= self.stack_base)
+    }
+    /// Send, command and action prop instructions store the arity in the low 16 bits.
+    fn intent_args(&mut self, s: &Step) -> Result<Vec<Value>, Trap> {
+        if self.depth != 0 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let start = self
+            .arguments(s.operand as u16 as usize)
+            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
+        Ok(self.stack.split_off(start))
     }
     #[inline]
     fn pop(&mut self, pc: usize) -> Result<Value, Trap> {
@@ -777,18 +791,6 @@ pub mod op {
         derive_value(&mut frame, id, 0)
     }
 
-    /// A derive or function call takes one level and one call of the evaluation's budget.
-    fn enter(f: &mut Frame<'_>, pc: usize) -> Result<(), Trap> {
-        if f.depth >= 64 {
-            return Err(Trap::CallDepth { pc });
-        }
-        f.fuel.calls += 1;
-        if f.fuel.calls > 65_536 {
-            return Err(Trap::CallLimit { pc });
-        }
-        Ok(())
-    }
-
     fn derive_value(f: &mut Frame<'_>, derive: u32, pc: usize) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
             if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
@@ -800,7 +802,13 @@ pub mod op {
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
-            enter(f, pc)?;
+            if f.depth >= 64 {
+                return Err(Trap::CallDepth { pc });
+            }
+            f.fuel.calls += 1;
+            if f.fuel.calls > 65_536 {
+                return Err(Trap::CallLimit { pc });
+            }
             let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
             // A derive starts above the caller's values and suspended callbacks.
             // A trap discards the entire evaluation, including the borrowed storage.
@@ -853,29 +861,6 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
-    pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let id = f.index(s, f.plan.functions.len())?;
-        let row = &f.plan.functions[id as usize];
-        let arity = usize::from(row.arity);
-        let base = f
-            .stack
-            .len()
-            .checked_sub(arity)
-            .ok_or(Trap::Malformed { pc: s.pc })?;
-        enter(f, s.pc)?;
-        let args: Vec<Value> = f.stack.drain(base..).collect();
-        let steps = lower(&f.plan.code_at(row.body)).map_err(|_| Trap::Malformed { pc: s.pc })?;
-        let mut callee = Frame {
-            stack: Vec::with_capacity(16),
-            locals: args,
-            depth: f.depth + 1,
-            cut: f.cut,
-            ..Frame::new(&steps, f.plan, f.scope, f.fuel)
-        };
-        let value = execute(&mut callee)?;
-        f.stack.push(value);
-        Ok(())
-    }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
@@ -908,31 +893,28 @@ pub mod op {
     }
     pub fn send(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let index = (s.operand >> 40) as usize;
-        let source = exact_plan::StrId(((s.operand >> 16) & 0xff_ffff) as u32);
-        let arity = (s.operand as u16) as usize;
-        if f.depth != 0
-            || index >= f.plan.mutations.len()
-            || source.0 as usize >= f.plan.strings.len()
-        {
+        let source = StrId(((s.operand >> 16) & 0xff_ffff) as u32);
+        if index >= f.plan.mutations.len() || source.0 as usize >= f.plan.strings.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
-        let start = f
-            .arguments(arity)
-            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
-        let args = f.stack.split_off(start);
+        let args = f.intent_args(s)?;
         f.scope.send(index, source, args, s.pc)
     }
     pub fn command(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let name = exact_plan::StrId((s.operand >> 16) as u32);
-        let arity = (s.operand & 0xffff) as usize;
-        if f.depth != 0 || name.0 as usize >= f.plan.strings.len() {
+        let name = StrId((s.operand >> 16) as u32);
+        if name.0 as usize >= f.plan.strings.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
-        let start = f
-            .arguments(arity)
-            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
-        let args = f.stack.split_off(start);
+        let args = f.intent_args(s)?;
         f.scope.command(name, args, s.pc)
+    }
+    pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let prop = ActionsId((s.operand >> 16) as u32);
+        if f.plan.component_action_prop(prop).is_none() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let args = f.intent_args(s)?;
+        f.scope.call_action_prop(prop, args, s.pc)
     }
     pub fn store_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let slot = f.index(s, f.plan.slots.len())?;
@@ -1003,7 +985,8 @@ handlers! {
     Lt => less, Le => at_most, Gt => greater, Ge => at_least, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
-    Record => record, List => list, NativeProps => native_props, Some => some, None => none, CallFn => call_fn,
+    Record => record, List => list, NativeProps => native_props, Some => some, None => none,
+    CallActionProp => call_action_prop,
 }
 
 /// Decode one validated wire instruction using the format's operand table.
@@ -1051,7 +1034,7 @@ fn resolve(
                 (args[0] << 40) | (args[1] << 16) | args[2]
             }
             Opcode::Send => return Err("send.operand-range".into()),
-            Opcode::Command => (args[0] << 16) | (args[1] & 0xffff),
+            Opcode::Command | Opcode::CallActionProp => (args[0] << 16) | (args[1] & 0xffff),
             _ => call.map_or(args[0], |f| f.arity() as u64),
         };
         steps.push(Step { run, pc, operand });

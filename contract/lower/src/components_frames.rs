@@ -8,6 +8,7 @@
 //! - `slot` / `Node::Children` (`component_slots` + `component_use_frames.slot_arm`)
 //! - interactive controls (`button`, `link`, `input`, `scroll`) and inline `Node::WithStyle`
 
+use crate::components::component_inputs;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
 use contract_types::{ComponentTypes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +69,11 @@ pub(crate) fn framed_candidate(
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
+    let action_props: BTreeSet<&str> = component_inputs(c)
+        .zip(&ct.props)
+        .filter(|(_, t)| matches!(t, Ty::Action(Some(_))))
+        .map(|(p, _)| p.name.as_str())
+        .collect();
     let actions_ok = ct
         .actions
         .iter()
@@ -76,7 +82,7 @@ pub(crate) fn framed_candidate(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && stmts_pure_local(&a.body)
+                && framed_statements(&a.body, &action_props)
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -146,16 +152,20 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
     }
 }
 
-/// Restrict local actions in Slice B to pure local state writes/control flow (no host commands,
-/// sends, navigation, origin writes, or timers).
-fn stmts_pure_local(stmts: &[Stmt]) -> bool {
+/// A shared action can write its own state and call a typed action supplied by the caller.
+fn framed_statements(stmts: &[Stmt], action_props: &BTreeSet<&str>) -> bool {
+    let allowed = |s: &[Stmt]| framed_statements(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
+        Stmt::Command { name, .. } => {
+            action_props.contains(name.as_str())
+                && !contract_syntax::HOST_COMMANDS.contains(&name.as_str())
+        }
         Stmt::If {
             then, otherwise, ..
-        } => stmts_pure_local(then) && stmts_pure_local(otherwise),
-        Stmt::Match { some, none, .. } => stmts_pure_local(&some.1) && stmts_pure_local(none),
-        Stmt::MatchArms { arms, .. } => arms.iter().all(|a| stmts_pure_local(&a.body)),
+        } => allowed(then) && allowed(otherwise),
+        Stmt::Match { some, none, .. } => allowed(&some.1) && allowed(none),
+        Stmt::MatchArms { arms, .. } => arms.iter().all(|a| allowed(&a.body)),
         _ => false,
     })
 }
@@ -179,7 +189,7 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
 /// Filter `keep` to a valid acyclic DAG of depth <= 16.
 ///
 /// A kept component may reference either:
-/// - another component in `keep` (compiled as a nested `component_use`), or
+/// - another component in `keep` with no injects to resolve at the caller, or
 /// - a stateless, pure-display, slot-free component NOT in `keep` (e.g., a conditional `<svg>`
 ///   icon like `Icon`), which `expand_selective_sites` selectively inlines into the kept
 ///   component's body before lowering.
@@ -225,14 +235,17 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
                 Node::Use {
                     name: target, args, ..
                 } => {
-                    !keep.contains(target)
-                        && (has_children_slot(c)
-                            || !inlineable_pure_child(target)
-                            || by_name.get(target.as_str()).is_some_and(|child| {
-                                crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                    child, args,
-                                )
-                            }))
+                    // Only expansion at the caller can bind the child's nearest provider.
+                    if keep.contains(target) {
+                        return by_name
+                            .get(target.as_str())
+                            .is_some_and(|child| !child.injects.is_empty());
+                    }
+                    has_children_slot(c)
+                        || !inlineable_pure_child(target)
+                        || by_name.get(target.as_str()).is_some_and(|child| {
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
+                        })
                 }
                 _ => false,
             });
@@ -313,16 +326,8 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
 pub(crate) fn drop_uncovered_nested_parents(
     file: &contract_syntax::File,
     next_keep: &mut BTreeSet<String>,
-    body_sites: &BTreeMap<(&str, Span), BTreeSet<&str>>,
-    site_contexts: &BTreeMap<(String, Span), crate::components::ContextKey>,
+    bad_parents: BTreeSet<&str>,
 ) -> Vec<(String, &'static str)> {
-    let mut bad_parents = BTreeSet::new();
-    for (&(name, span), owners) in body_sites {
-        if !next_keep.contains(name) || site_contexts.contains_key(&(name.to_owned(), span)) {
-            continue;
-        }
-        bad_parents.extend(owners.iter().copied());
-    }
     if bad_parents.is_empty() {
         return Vec::new();
     }
@@ -409,6 +414,11 @@ fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
         match s {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => {
                 collect_expr_idents(expr, names);
+            }
+            Stmt::Command { args, .. } => {
+                for arg in args {
+                    collect_expr_idents(arg, names);
+                }
             }
             Stmt::If {
                 cond,
