@@ -1,5 +1,6 @@
 //! Build-time font-stack inspection and shared `font-stacks.json` serialization (`LLP 1019`, `P9`, `P11`).
 use crate::predicates::binds_style;
+use exact_kernel_style::StyleId;
 use exact_plan::Plan;
 use std::fmt::Write;
 
@@ -14,19 +15,17 @@ pub fn plan_uses_custom_fonts(p: &Plan) -> bool {
 /// Whether `p` binds `font-family` (including built-in generic families like `monospace`/`serif`)
 /// or `font-style` (`italic`), used by Apple builds to enable `exact_typography` projection.
 pub fn plan_uses_font_typography(p: &Plan) -> bool {
-    use exact_kernel_style::StyleId::{FontFamily, FontStyle};
-    plan_uses_custom_fonts(p) || binds_style(p, &[FontFamily, FontStyle])
+    plan_uses_custom_fonts(p) || binds_style(p, &[StyleId::FontFamily, StyleId::FontStyle])
 }
 
 /// Keep the styles the Android measurer and canvas need even with the default font.
 pub fn plan_uses_android_typography(p: &Plan) -> bool {
-    use exact_kernel_style::StyleId::*;
     let styles = [
-        FontVariantNumeric,
-        LetterSpacing,
-        LineHeight,
-        LineClamp,
-        WhiteSpace,
+        StyleId::FontVariantNumeric,
+        StyleId::LetterSpacing,
+        StyleId::LineHeight,
+        StyleId::LineClamp,
+        StyleId::WhiteSpace,
     ];
     plan_uses_font_typography(p) || crate::plan_uses_paragraphs(p) || binds_style(p, &styles)
 }
