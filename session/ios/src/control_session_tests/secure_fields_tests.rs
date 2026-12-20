@@ -380,7 +380,7 @@ component App
         column navigationKey=`${e.id}` navigationScroll="content" navigationBar="none" width="100%" height="100%"
           if e.name == "home"
             scroll id="content" flex=1
-              input type="password" value=saved input=store testId="editor" aria-label="Editor"
+              input type="password" width="100%" value=saved input=store testId="editor" aria-label="Editor"
               text saved == "" ? "Empty" : "Saved" testId="status"
               text `Returns ${returns}` testId="returns"
           else
