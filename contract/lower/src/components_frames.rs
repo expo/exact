@@ -672,81 +672,63 @@ pub(crate) fn is_numeric_only_sides_expr(
 }
 
 pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
-    let mut pending = vec![value];
+    scoped_style_results(value).map(|(result, _)| result)
+}
+
+/// Only the result arms supply a style value. Keep their local bindings
+/// separate from props and derives with the same name.
+fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)> {
+    let mut pending = vec![(value, Vec::new())];
     std::iter::from_fn(move || {
-        while let Some(value) = pending.pop() {
+        while let Some((value, mut bound)) = pending.pop() {
             match value {
-                Expr::Ternary(_, yes, no, _)
-                | Expr::Match {
-                    some: yes,
-                    none: no,
-                    ..
-                } => {
-                    pending.push(no);
-                    pending.push(yes);
+                Expr::Ternary(_, yes, no, _) => {
+                    pending.push((no, bound.clone()));
+                    pending.push((yes, bound));
                 }
-                Expr::Let { body, .. } => pending.push(body),
-                _ => return Some(value),
+                Expr::Match {
+                    var, some, none, ..
+                } => {
+                    pending.push((none, bound.clone()));
+                    bound.push(var.as_str());
+                    pending.push((some, bound));
+                }
+                Expr::Let { name, body, .. } => {
+                    bound.push(name.as_str());
+                    pending.push((body, bound));
+                }
+                _ => return Some((value, bound)),
             }
         }
         None
     })
 }
 
-/// A local payload can carry a caller's string into the result. Keep that use
-/// inline so the web compiler can see the finite alternatives at the call.
-/// A condition that only chooses between literals contributes no value.
 pub(crate) fn style_prop_reads<'a>(
     value: &'a Expr,
     derives: &BTreeMap<&str, &'a Expr>,
-    view_bindings: &[&'a str],
 ) -> Option<BTreeSet<&'a str>> {
-    fn collect<'a>(
-        value: &'a Expr,
-        bound: &mut Vec<&'a str>,
-        reads: &mut BTreeSet<&'a str>,
-    ) -> Option<()> {
-        if matches!(
-            value,
-            Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
-        ) {
-            // The first operand selects or binds a result. Only the remaining
-            // operands can return a value, each under its own bindings.
-            for (result, binds) in value.scoped_operands().skip(1) {
-                let depth = bound.len();
-                bound.extend(binds.iter());
-                collect(result, bound, reads)?;
-                bound.truncate(depth);
-            }
-        } else {
-            for operand in value.walk() {
-                if let Expr::Ident(name, _) = operand {
-                    if bound.contains(&name.as_str()) {
-                        return None;
-                    }
-                    reads.insert(name);
-                }
-            }
-        }
-        Some(())
-    }
-
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![value];
-    let mut bound = view_bindings.to_vec();
-    while let Some(expr) = pending.pop() {
-        let mut reads = BTreeSet::new();
-        collect(expr, &mut bound, &mut reads)?;
-        // Derives run in the declaration scope.
-        bound.clear();
-        for name in reads {
-            if let Some(&derive) = derives.get(name) {
-                if seen.insert(name) {
-                    pending.push(derive);
+    while let Some(value) = pending.pop() {
+        for (result, bound) in scoped_style_results(value) {
+            for operand in result.walk() {
+                let Expr::Ident(name, _) = operand else {
+                    continue;
+                };
+                // A matched payload can carry a caller's string. Web publication
+                // needs the call to resolve its possible colors.
+                if bound.contains(&name.as_str()) {
+                    return None;
                 }
-            } else {
-                names.insert(name);
+                if let Some(&derive) = derives.get(name.as_str()) {
+                    if seen.insert(name.as_str()) {
+                        pending.push(derive);
+                    }
+                } else {
+                    names.insert(name.as_str());
+                }
             }
         }
     }

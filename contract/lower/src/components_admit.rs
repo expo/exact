@@ -141,22 +141,7 @@ fn literal_inputs<'a>(
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
 
-    let mut bound = Vec::new();
-    let mut pending = vec![(c.view.as_slice(), 0, contract_syntax::Binds::default())];
-    while let Some((nodes, depth, bindings)) = pending.pop() {
-        bound.truncate(depth);
-        bound.extend(bindings.iter());
-        let Some((node, rest)) = nodes.split_first() else {
-            continue;
-        };
-        if !rest.is_empty() {
-            pending.push((rest, bound.len(), contract_syntax::Binds::default()));
-        }
-        for (children, binds) in node.scoped_child_lists() {
-            if !children.is_empty() {
-                pending.push((children, bound.len(), binds));
-            }
-        }
+    for node in Node::walk(&c.view) {
         let Node::Element {
             tag,
             positional,
@@ -221,7 +206,7 @@ fn literal_inputs<'a>(
             if (syntax != values::StyleSyntax::Value || !props.is_empty())
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                let Some(read) = style_prop_reads(&a.value, &derives, &bound) else {
+                let Some(read) = style_prop_reads(&a.value, &derives) else {
                     return true;
                 };
                 if syntax != values::StyleSyntax::Value

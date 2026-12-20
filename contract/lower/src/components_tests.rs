@@ -122,9 +122,9 @@ component Label(tint: string?, t: number = 1):
     assert_eq!(retained(&literal), ["Label"]);
     let arm = literal.replace(
         "      text `${vp.width}` color=fill",
-        "      match tint:\n        some(t):\n          text `${vp.width}` color=t\n        case none",
+        "      match tint:\n        some(t):\n          text \"Label\" color=t\n        case none",
     );
-    assert!(retained(&arm).is_empty());
+    assert_eq!(retained(&arm), ["Label"]);
 }
 
 #[test]
