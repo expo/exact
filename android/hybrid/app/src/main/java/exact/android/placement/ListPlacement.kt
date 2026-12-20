@@ -211,21 +211,17 @@ internal class ListPlacement {
 
     fun delivered(scene: SceneState, report: ListReport) {
         val state = mounts[report.id] ?: return
-        if (report.resting) {
-            if (state.restReport !== report) return
-            state.restReport = null
-            // A recovery or publication under way will settle the surviving mount.
-            if (recovering || incoming != null) return
-            val node = scene.nodes[report.id] ?: return
-            if (node.generation == state.generation) settle(scene, node, state)
-            return
+        when {
+            state.restReport === report -> state.restReport = null
+            state.liveReport === report -> state.liveReport = null
+            else -> return
         }
-        if (state.liveReport !== report) return
-        state.liveReport = null
-        // The finger can come to a stop outside the window while the owner is busy.
-        // Recheck the latest position against the newly published quiet interval.
-        val node = scene.nodes[report.id] ?: return
-        if (node.generation == state.generation && node.scrollY.coerceIn(0f, node.maxScrollY) != report.offset) {
+        val node = scene.nodes[report.id]?.takeIf { it.generation == state.generation } ?: return
+        if (report.resting) {
+            // A recovery or publication under way will settle the surviving mount.
+            if (!recovering && incoming == null) settle(scene, node, state)
+        } else if (node.scrollY.coerceIn(0f, node.maxScrollY) != report.offset) {
+            // Recheck any motion during delivery against the new quiet interval.
             move(scene, node, force = false)
         }
     }
