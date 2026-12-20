@@ -3,7 +3,7 @@
 //! Extends compiled-once components beyond pure display when `ComponentTier::Frames` is active:
 //! - local `state` slots owned by `def.arm` (`component_def_frames.slots`)
 //! - local `action` bodies writing local slots
-//! - typed `action(...)` props (`component_def_frames.action_props` + `component_use_actions`)
+//! - action props with a known signature (`component_def_frames.action_props` + `component_use_actions`)
 //! - nested `Node::Use` DAGs up to depth 16
 //! - `slot` / `Node::Children` (`component_slots` + `component_use_frames.slot_arm`)
 //! - interactive controls (`button`, `link`, `input`, `scroll`) and inline `Node::WithStyle`
@@ -52,28 +52,28 @@ fn framed_placed(a: &Attr) -> bool {
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
-/// Check the closed interface before pruning nested uses. The result records
-/// whether the body needs a frame or why it must stay inline.
-pub(crate) fn framed_candidate(
-    c: &Component,
+/// Return whether the body needs a frame and which action props need a
+/// zero-argument binding at each retained use.
+pub(crate) fn framed_candidate<'a>(
+    c: &'a Component,
     ct: &ComponentTypes,
     classes: bool,
-) -> Result<bool, &'static str> {
-    // Check that all value props, action prop parameters, local states, derives, and local
-    // action parameters have complete types.
-    let props_ok = component_inputs(c).zip(&ct.props).all(|(p, t)| match t {
-        Ty::Action(Some(params)) => params.iter().all(Ty::is_complete),
-        Ty::Action(None) => called_without_arguments(c, &p.name),
-        other => other.is_complete(),
-    });
+) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
+    let mut untyped = BTreeSet::new();
+    let mut action_props = BTreeMap::new();
+    for (p, ty) in component_inputs(c).zip(&ct.props) {
+        if matches!(ty, Ty::Action(None)) {
+            untyped.insert(p.name.as_str());
+        }
+        if let Some(params) = action_prop_params(ty) {
+            action_props.insert(p.name.as_str(), params.len());
+        }
+    }
+    let props_ok = ct.props.iter().all(Ty::is_complete)
+        && (untyped.is_empty() || called_without_arguments(c, &untyped));
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
-    let action_props: BTreeSet<&str> = component_inputs(c)
-        .zip(&ct.props)
-        .filter(|(_, t)| matches!(t, Ty::Action(_)))
-        .map(|(p, _)| p.name.as_str())
-        .collect();
     let actions_ok = ct
         .actions
         .iter()
@@ -92,9 +92,8 @@ pub(crate) fn framed_candidate(
         return Err("disallowed-view-root");
     };
     let in_svg = root_tag == "svg";
-    let mut saw_framed_feature = !c.states.is_empty()
-        || !c.actions.is_empty()
-        || ct.props.iter().any(|t| matches!(t, Ty::Action(_)));
+    let mut saw_framed_feature =
+        !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
     for n in Node::walk(&c.view) {
         match n {
@@ -138,7 +137,7 @@ pub(crate) fn framed_candidate(
             _ => {}
         }
     }
-    Ok(saw_framed_feature)
+    Ok((saw_framed_feature, untyped))
 }
 
 fn root_element_tag(view: &[Node]) -> Option<&str> {
@@ -152,8 +151,8 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
     }
 }
 
-/// The parameters a shared body's action prop takes. An untyped `action` prop takes none: the
-/// body is shared only when it calls the prop with no arguments (`called_without_arguments`).
+/// A bare `action` can share the signature of `action()` only after
+/// admission checks both the body and the caller's bound arguments.
 pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
     match ty {
         Ty::Action(Some(params)) => Some(params),
@@ -162,24 +161,9 @@ pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
     }
 }
 
-/// Whether `c` only calls its untyped action prop `name` with no arguments: as a handler whose
-/// event passes no payload (`press=name`) or as a statement (`name()`), and nowhere else.
-fn called_without_arguments(c: &Component, name: &str) -> bool {
-    fn calls(stmts: &[Stmt], name: &str) -> bool {
-        stmts.iter().all(|s| match s {
-            Stmt::Command { name: n, args, .. } if n == name => args.is_empty(),
-            Stmt::If {
-                then, otherwise, ..
-            } => calls(then, name) && calls(otherwise, name),
-            Stmt::Match { some, none, .. } => calls(&some.1, name) && calls(none, name),
-            Stmt::MatchArms { arms, .. } => arms.iter().all(|a| calls(&a.body, name)),
-            _ => true,
-        })
-    }
-    let mentions = |e: &Expr| {
-        e.walk()
-            .any(|e| matches!(e, Expr::Ident(n, _) | Expr::Call(n, _, _) if n == name))
-    };
+/// Statement calls already have their arity checked by `framed_statements`.
+/// Elsewhere a bare action may only name a handler that can take no arguments.
+fn called_without_arguments(c: &Component, untyped: &BTreeSet<&str>) -> bool {
     let mut reads = BTreeSet::new();
     for s in &c.states {
         collect_expr_idents(&s.expr, &mut reads);
@@ -190,34 +174,39 @@ fn called_without_arguments(c: &Component, name: &str) -> bool {
     for a in &c.actions {
         collect_stmt_idents(&a.body, &mut reads);
     }
-    !reads.contains(name)
-        && c.actions.iter().all(|a| calls(&a.body, name))
-        && Node::walk(&c.view).all(|n| match n {
-            Node::Element {
-                positional, attrs, ..
-            } => {
-                !positional.iter().any(mentions)
-                    && attrs.iter().all(|a| match split_action_arg(&a.value) {
-                        Some((target, args))
-                            if target == name
-                                && contract_analyze::is_handler(&a.name, &a.value) =>
-                        {
-                            args.is_empty() && contract_analyze::handler_accepts(&a.name, 0, &[])
-                        }
-                        _ => !mentions(&a.value),
-                    })
+    for node in Node::walk(&c.view) {
+        if let Node::Element {
+            positional, attrs, ..
+        } = node
+        {
+            for e in positional {
+                collect_expr_idents(e, &mut reads);
             }
-            other => !other.exprs().any(mentions),
-        })
+            for attr in attrs {
+                if contract_analyze::is_handler(&attr.name, &attr.value)
+                    && contract_analyze::handler_accepts(&attr.name, 0, &[])
+                    && matches!(split_action_arg(&attr.value), Some((_, [])))
+                {
+                    continue;
+                }
+                collect_expr_idents(&attr.value, &mut reads);
+            }
+        } else {
+            for e in node.exprs() {
+                collect_expr_idents(e, &mut reads);
+            }
+        }
+    }
+    reads.is_disjoint(untyped)
 }
 
-/// A shared action can write its own state and call a typed action supplied by the caller.
-fn framed_statements(stmts: &[Stmt], action_props: &BTreeSet<&str>) -> bool {
+/// A shared action can write its own state and call an action supplied by the caller.
+fn framed_statements(stmts: &[Stmt], action_props: &BTreeMap<&str, usize>) -> bool {
     let allowed = |s: &[Stmt]| framed_statements(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
-        Stmt::Command { name, .. } => {
-            action_props.contains(name.as_str())
+        Stmt::Command { name, args, .. } => {
+            action_props.get(name.as_str()) == Some(&args.len())
                 && !contract_syntax::HOST_COMMANDS.contains(&name.as_str())
         }
         Stmt::If {

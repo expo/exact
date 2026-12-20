@@ -265,36 +265,84 @@ component Badge(label: string = "New")
     assert_eq!(plan, lower(&explicit));
 }
 
-// An untyped `action` prop that every use in the body calls with no arguments kept its
-// component inline at every use, as if the prop needed arguments it never receives.
 #[test]
 fn an_untyped_action_prop_called_with_no_arguments_is_shared() {
     let source = r#"component App
   state taps = 0
-  action retry
-    taps = taps + 1
+  action add(step: number)
+    taps = taps + step
   view
     column
       text `${taps}`
-      Retry(label="A", retry=retry)
-      Retry(label="B", retry=retry)
+      Retry(label="A", retry=add(2))
+      Retry(label="B", retry=add(5))
 
 component Retry(label: string, retry: action)
   view
     button press=retry appearance="none"
       text label
 "#;
-    let reason = |src: &str| {
-        let census = lower_with_census(src, None, crate::ComponentTier::Frames, true).1;
-        census.unwrap().components[0].rejection_reason.clone()
-    };
-    assert_eq!(reason(source), None);
-    // A local action that calls the prop with no arguments is shared too.
+    let unbound = |src: &str| src.replace("add(2)", "add").replace("add(5)", "add");
+    let direct = unbound(source)
+        .replace("add(step: number)", "add")
+        .replace("taps + step", "taps + 1");
     let local = source.replace(
         "  view\n    button press=retry",
         "  action tap\n    retry()\n  view\n    button press=tap",
     );
-    assert_eq!(reason(&local), None);
+    let lower = |src: &str| lower_with_census(src, None, crate::ComponentTier::Frames, false).0;
+    for src in [source, &direct, &local] {
+        let plan = lower(src);
+        assert_eq!(plan.component_defs.len(), 1);
+        assert_eq!(plan.component_uses.len(), 2);
+        assert_eq!(
+            plan,
+            lower(&src.replace("retry: action", "retry: action()"))
+        );
+    }
+
+    // A press can supply a MouseEvent even when the handler binds no arguments.
+    let mixed = source
+        .replace(
+            "  action add",
+            "  action click(e: MouseEvent)\n    taps = taps + e.detail\n  action add",
+        )
+        .replace(
+            "    column",
+            r#"    column
+      Retry(label="C", retry=click)"#,
+        );
+    let plan = lower(&mixed);
+    assert!(plan.takes_mouse_record());
+    assert_eq!(plan.component_uses.len(), 2);
+    assert!(plan
+        .component_use_actions
+        .iter()
+        .all(|a| a.curried.len == plan.action(a.target).params.len));
+
+    for src in [
+        source.replace(
+            "    button press=retry",
+            r#"    column
+      Child(label=label, retry=retry)
+component Child(label: string, retry: action)
+  view
+    button press=retry"#,
+        ),
+        unbound(source).replace("press=retry", "press=retry(2)"),
+        unbound(&local).replace("retry()", "retry(2)"),
+        unbound(source)
+            .replace("press=retry", "hover=retry")
+            .replace("step: number", "step: bool")
+            .replace("taps + step", "step ? 1 : 0"),
+    ] {
+        let (_, census) = lower_with_census(&src, None, crate::ComponentTier::Frames, true);
+        assert_eq!(
+            census.unwrap().components[0].rejection_reason.as_deref(),
+            Some("incomplete-types-or-impure-action"),
+            "{src}"
+        );
+    }
 }
 
 // A shared body's width query read `@exact_rm` through the `Ref::Resource(u32::MAX)`
