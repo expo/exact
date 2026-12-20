@@ -548,7 +548,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             configureSheetDetents(
               sheet, overrideDetents: self.routeDetents[root.route],
               declared: { self.declaredRouteDetents(root.route, visit: root.visit) },
-              declaredInitial: { routeInitialDetent(self, root.route) })
+              declaredInitial: {
+                requestedSheetStop(self, root) ?? routeInitialDetent(self, root.route)
+              })
             if self.routeDetents[root.route] == nil { routeSheetOptions(self, root.route, sheet) }
           }
         }
@@ -1425,6 +1427,9 @@ private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
 private func routeSheetStyle(_: some UIView, _: UInt32) -> UIModalPresentationStyle { .automatic }
+private func requestedSheetStop(_: some UIView, _: ExactSceneEntry) -> UISheetPresentationController
+  .Detent.Identifier?
+{ nil }
 private func routeInitialDetent(_: some UIView, _: UInt32) -> UISheetPresentationController.Detent
   .Identifier?
 { nil }

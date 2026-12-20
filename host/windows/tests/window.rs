@@ -44,6 +44,33 @@ fn pointer_and_keyboard_reach_the_visible_controls() {
     assert_ne!(frames[0], added);
 }
 
+const TITLE: &str = "head title=`来場者 ${count}`";
+
+fn tally_with(head: &str) -> String {
+    format!(
+        "{}\n      {head}\n",
+        include_str!("tally.contract").trim_end()
+    )
+}
+
+#[test]
+fn seeded_caption_cannot_depend_on_mount_order() {
+    let with = |head| contract::compile(&tally_with(head)).unwrap();
+    let mut display = Display::boot(with(TITLE), (320, 240), 96).unwrap();
+    display.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    assert_eq!(display.host.title(), Some("来場者 0"));
+    for invalid in [
+        "head title=\"A\"\n      head title=\"B\"",
+        "if count == 1\n        head title=\"A\"",
+        "head title=\"A\" description=\"B\"",
+    ] {
+        assert!(
+            Display::boot(with(invalid), (320, 240), 96).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
 #[test]
 fn seeded_keyboard_record_keeps_the_key_modifiers_and_repeat() {
     let source = r#"component App:
@@ -795,10 +822,55 @@ mod entry {
           text item height=32 testId=item
 "#;
     #[test]
+    fn seeded_input_error_names_the_field_and_assignment_order() {
+        let source = SOURCE
+            .replace("  action update", "  state row = 1\n  action update")
+            .replace("query = value", "row = 0\n    query = value");
+        let plan = contract::compile(&source).unwrap();
+        let error = Display::with_calls(plan, App, (360, 200), 96, || {})
+            .err()
+            .expect("accepted a reset before the input assignment");
+        assert!(
+            error.contains("query") && error.contains("first"),
+            "{error}"
+        );
+        let corrected = source.replace("row = 0\n    query = value", "query = value\n    row = 0");
+        let plan = contract::compile(&corrected).unwrap();
+        Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+    }
+    #[test]
+    fn seeded_textarea_preserves_rows_and_rejects_invalid_replacements() {
+        let source = SOURCE.replace("input value", "textarea value");
+        let plan = contract::compile(&source).unwrap();
+        let mut display = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+        let show = |f, _| Ok(f);
+        display.dispatch(Expose, show).unwrap();
+        let (face, shown) = display.input_face().unwrap();
+        assert!(face.multiline);
+        let targets = display.targets();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let edit = draft.replace(0..0, "青\t3\n🦊\t4").unwrap().unwrap();
+        for text in ["\0".to_owned(), "\r".to_owned(), "🦊".repeat(41)] {
+            let mut invalid = edit.clone();
+            invalid.inserted = text;
+            assert!(display.deliver(targets.edit(invalid), show).is_err());
+            assert_eq!(display.host.field_text(face.field.node), "");
+        }
+        display.deliver(targets.edit(edit), show).unwrap();
+        assert_eq!(display.host.field_text(face.field.node), "青\t3\n🦊\t4");
+        let edit = draft.replace(3..4, "\n茶\n").unwrap().unwrap();
+        display.deliver(targets.edit(edit), show).unwrap();
+        assert_eq!(display.host.field_text(face.field.node), "青\t3\n茶\n🦊\t4");
+    }
+
+    #[test]
     fn seeded_persistent_input_rejects_other_writers_and_unstable_mounts() {
         let input = SOURCE.lines().find(|s| s.contains("input value")).unwrap();
         for invalid in [
-            SOURCE.replace("input value", "textarea value"),
+            SOURCE.replace("input value", "textarea value").replace(
+                "state query = \"\"",
+                "state base = \"sea\"\n  state query = base.toLowerCase()",
+            ),
             SOURCE.replace("query = value", "query = value.toLowerCase()"),
             SOURCE.replace("query = value", "query = value\n    query = \"other\""),
             SOURCE

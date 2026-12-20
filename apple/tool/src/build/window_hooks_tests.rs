@@ -903,7 +903,56 @@ component App:
         .replace(r#" undimmed="300""#, "")
         .replace(" edgeAttached=true", "");
     assert!(!render(&plain, true).contains("func routeSheetOptions("));
+    assert!(!emitted.contains("prefersScrollingExpandsWhenScrolledToEdge"));
+    assert!(!emitted.contains("widthFollowsPreferredContentSizeWhenEdgeAttached"));
+
+    let scroll = plain.replace("modal detents", "modal scrollExpands=false detents");
+    let first = render(&scroll, true);
+    assert_eq!(
+        first
+            .matches("sheet.prefersScrollingExpandsWhenScrolledToEdge = false")
+            .count(),
+        2
+    );
+    assert!(!first.contains("func reportSheetInteraction("));
+    assert!(!first.contains("widthFollowsPreferredContentSizeWhenEdgeAttached"));
+    assert!(!render(&scroll, false).contains("func routeSheetOptions("));
+
+    let attached = source.replace(
+        "edgeAttached=true",
+        "edgeAttached=true widthFollowsPreferredContentSize=true scrollExpands=true",
+    );
+    let enabled = render(&attached, true);
+    assert_eq!(
+        enabled
+            .matches("sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true")
+            .count(),
+        2
+    );
+    assert_eq!(
+        enabled
+            .matches("sheet.prefersScrollingExpandsWhenScrolledToEdge = true")
+            .count(),
+        2
+    );
+    let disabled = render(
+        &attached.replace("ContentSize=true", "ContentSize=false"),
+        true,
+    );
+    assert!(disabled.contains("sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = false"));
     for invalid in [
+        scroll.replace("scrollExpands=false", r#"scrollExpands="false""#),
+        attached.replace(
+            "widthFollowsPreferredContentSize=true",
+            "widthFollowsPreferredContentSize=1",
+        ),
+        scroll
+            .replace(
+                "modal scrollExpands=false",
+                "fullscreen scrollExpands=false",
+            )
+            .replace(r#" detents="large 300""#, "")
+            .replace(r#" detents="medium,large""#, ""),
         source.replace("large 300", "large"),
         source.replace("large 300", "300,300"),
         source.replace(r#"undimmed="300""#, "undimmed=300"),
@@ -915,4 +964,52 @@ component App:
             "route-sheet-options"
         );
     }
+}
+
+#[test]
+fn routed_sheet_selection_tracks_declaration_order_only_for_selected_products() {
+    let source = r#"
+routes nav:
+  home "/":
+    detail "/detail" modal detents="large,300"
+component App:
+  state stop = "300"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSelectedDetent=stop:
+          text "Content"
+"#;
+    let render = |source: &str, navigation| {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, navigation, false, false, false, false);
+        let mut emitted = String::new();
+        hooks.emit(&mut emitted);
+        emitted
+    };
+    let output = render(source, true);
+    assert!(output.contains("func requestedSheetStop("));
+    assert!(output.contains("old.detent_request != row.detent_request"));
+    assert_eq!(
+        contract::compile(
+            &source.replace("navigationSelectedDetent=stop", "navigationDetentRequest=1")
+        )
+        .unwrap_err()
+        .id,
+        "lower-attr-value"
+    );
+    assert!(output.contains(r#"case 2: ids = [.large, .init("exact.route.2.pt.1")]"#));
+    assert!(output.contains("sheet.animateChanges"));
+    assert!(!render(source, false).contains("func requestedSheetStop("));
+    assert!(
+        !render(&source.replace(" navigationSelectedDetent=stop", ""), true)
+            .contains("func requestedSheetStop(")
+    );
+    assert_eq!(
+        contract::compile(&source.replace("column navigationKey=`${e.id}`", "column"))
+            .unwrap_err()
+            .id,
+        "lower-attr-value"
+    );
 }

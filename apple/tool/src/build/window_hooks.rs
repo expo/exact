@@ -20,119 +20,34 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
         .iter()
         .enumerate()
         .filter_map(|(idx, route)| {
-            let words: Vec<String> = plan
-                .str(route.detents)
-                .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                .filter(|w| !w.is_empty())
-                .map(str::to_owned)
-                .collect();
+            let words: Vec<_> = plan.sheet_stops(route).map(str::to_owned).collect();
             (!words.is_empty()).then_some((idx as u32 + 1, words))
         })
         .collect()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DetentKind {
-    FitContent,
-    Points,
-    Fraction,
-    Large,
-}
+use exact_schema::detents::{route_order, Detent};
 
-struct SwiftDetent {
-    expr: String,
-    identifier: String,
-    kind: DetentKind,
-    value: f64,
-    declared: usize,
-}
-
-fn swift_detent_spec(word: &str, route: u32, declared: usize) -> Option<SwiftDetent> {
-    use DetentKind::*;
-    let spec = |expr, identifier, kind, value| SwiftDetent {
-        expr,
-        identifier,
-        kind,
-        value,
-        declared,
+fn identifier(stop: Detent, route: u32, declared: usize) -> String {
+    let unit = match stop {
+        Detent::Medium => return ".medium".into(),
+        Detent::Large => return ".large".into(),
+        Detent::Fit => "fit",
+        Detent::Percent(_) => "pct",
+        Detent::Points(_) => "pt",
     };
-    let id = |unit| format!(".init(\"exact.route.{route}.{unit}.{declared}\")");
-    match word {
-        "medium" => return Some(spec(".medium()".into(), ".medium".into(), Fraction, 50.0)),
-        "large" => return Some(spec(".large()".into(), ".large".into(), Large, 100.0)),
-        "fit-content" => {
-            let id = id("fit");
-            return Some(spec(
-                format!("fittedRouteDetent(self, visit, {id})"),
-                id,
-                FitContent,
-                0.0,
-            ));
-        }
-        _ => {}
-    }
-    let percent = word.strip_suffix('%');
-    let value = percent.unwrap_or(word).parse::<f64>().ok()?;
-    if !value.is_finite() || value <= 0.0 || (percent.is_some() && value > 100.0) {
-        return None;
-    }
-    let (unit, kind, height) = if percent.is_some() {
-        (
-            "pct",
-            if value == 100.0 { Large } else { Fraction },
-            format!(
-                "max(1, ctx.maximumDetentValue * CGFloat({:e}))",
-                value / 100.0
-            ),
-        )
-    } else {
-        (
-            "pt",
-            Points,
-            format!("min(max(1, CGFloat({value:e})), ctx.maximumDetentValue)"),
-        )
-    };
-    let id = id(unit);
-    Some(spec(
-        format!(".custom(identifier: {id}) {{ ctx in {height} }}"),
-        id,
-        kind,
-        value,
-    ))
+    format!(".init(\"exact.route.{route}.{unit}.{declared}\")")
 }
 
-/// Sort comparable detents into UIKit's ascending height order, giving `medium` a nominal 50%
-/// sort key and always placing `large` (and `100%`) last without reordering cross-kind detents
-/// across one another. Reports the first declared detent's identifier when sorting moves it out
-/// of index 0 (`LLP 1212`, `P18`). Actual system detent heights and availability remain UIKit's.
-fn ordered_route_detents(route: u32, words: &[String]) -> Option<(Vec<String>, Option<String>)> {
-    let mut specs: Vec<SwiftDetent> = words
-        .iter()
-        .enumerate()
-        .filter_map(|(i, w)| swift_detent_spec(w, route, i))
-        .collect();
-    let first_declared = specs.first()?.declared;
-    let first_id = specs[0].identifier.clone();
-    let mut kinds = specs
-        .iter()
-        .map(|s| s.kind)
-        .filter(|&k| k != DetentKind::Large);
-    let first = kinds.next();
-    let comparable = kinds.all(|k| Some(k) == first);
-    specs.sort_by(|a, b| {
-        (a.kind == DetentKind::Large)
-            .cmp(&(b.kind == DetentKind::Large))
-            .then_with(|| {
-                if comparable {
-                    a.value.total_cmp(&b.value)
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-    });
-    let initial = (specs[0].declared != first_declared).then_some(first_id);
-    let exprs = specs.into_iter().map(|s| s.expr).collect();
-    Some((exprs, initial))
+fn swift_detent(stop: Detent, route: u32, declared: usize) -> String {
+    let id = identifier(stop, route, declared);
+    let height = match stop {
+        Detent::Medium | Detent::Large => return format!("{id}()"),
+        Detent::Fit => return format!("fittedRouteDetent(self, visit, {id})"),
+        Detent::Percent(v) => format!("max(1, ctx.maximumDetentValue * CGFloat({:e}))", v / 100.0),
+        Detent::Points(v) => format!("min(max(1, CGFloat({v:e})), ctx.maximumDetentValue)"),
+    };
+    format!(".custom(identifier: {id}) {{ ctx in {height} }}")
 }
 
 /// Emit module-scope `routeInitialDetent` hook when any route's first declared detent
@@ -148,7 +63,12 @@ pub(super) fn emit_initial_detent_hook(
     let cases: Vec<String> = route_detents
         .iter()
         .filter_map(|(route, words)| {
-            let initial = ordered_route_detents(*route, words)?.1?;
+            let stops = route_order(words);
+            let &(i, stop) = stops.iter().min_by_key(|(i, _)| *i)?;
+            if stops[0].0 == i {
+                return None;
+            }
+            let initial = identifier(stop, *route, i);
             Some(format!("  case {route}: return {initial}"))
         })
         .collect();
@@ -165,21 +85,79 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.selected_stop {
+        out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
+  guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }
+  let ids: [UISheetPresentationController.Detent.Identifier]
+  switch root.route {
+"#);
+        for (route, words) in &hooks.route_detents {
+            let Some(ids) = words
+                .iter()
+                .enumerate()
+                .map(|(i, w)| Some(identifier(Detent::parse(w)?, *route, i)))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let ids = ids.join(", ");
+            let _ = writeln!(out, "  case {route}: ids = [{ids}]");
+        }
+        out.push_str(r#"  default: return nil
+  }
+  let index = Int(row.selected_detent) - 1
+  return ids.indices.contains(index) ? ids[index] : nil
+}
+@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> (() -> Void)? {
+  guard !revision.chrome.isEmpty, !view.modals.navigation.isEmpty else { return nil }
+  let changes = revision.chrome.compactMap { row -> UInt32? in
+    guard row.selected_detent != 0, let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome),
+      old.selected_detent != row.selected_detent || old.detent_request != row.detent_request else { return nil }
+    return row.node
+  }
+  guard !changes.isEmpty else { return nil }
+  return {
+    for item in view.modalEntryGroups() {
+      guard let root = item.entries.first, changes.contains(root.node), view.routeDetents[root.route] == nil,
+        let nav = view.modals.navigation[item.group], !nav.isBeingDismissed, let sheet = nav.sheetPresentationController,
+        let id = requestedSheetStop(view, root), id != sheet.selectedDetentIdentifier else { continue }
+      sheet.animateChanges { sheet.selectedDetentIdentifier = id }
+      view.scheduleModalBoundsSync()
+    }
+  }
+}
+"#);
+    }
     if !hooks.window_host || hooks.sheet_options.is_empty() {
         return;
     }
     out.push_str("@MainActor func routeSheetOptions(_ view: SessionView, _ route: UInt32, _ sheet: UISheetPresentationController) {\n  switch route {\n");
-    for (route, limit, edge) in &hooks.sheet_options {
+    for (row, limit) in &hooks.sheet_options {
+        let route = row.route.0 + 1;
         let _ = writeln!(out, "  case {route}:");
-        if *edge {
+        if row.edge_attached {
             out.push_str("    sheet.prefersEdgeAttachedInCompactHeight = true\n");
+        }
+        for (property, preference) in [
+            (
+                "prefersScrollingExpandsWhenScrolledToEdge",
+                row.scroll_expands(),
+            ),
+            (
+                "widthFollowsPreferredContentSizeWhenEdgeAttached",
+                row.width_follows(),
+            ),
+        ] {
+            if let Some(value) = preference {
+                let _ = writeln!(out, "    sheet.{property} = {value}");
+            }
         }
         if let Some(id) = limit {
             let _ = writeln!(out, "    sheet.largestUndimmedDetentIdentifier = {id}");
         }
     }
     out.push_str("  default: break\n  }\n}\n");
-    if hooks.sheet_options.iter().any(|(_, id, _)| id.is_some()) {
+    if hooks.sheet_options.iter().any(|(_, id)| id.is_some()) {
         out.push_str(r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {
   guard let limit = sheet.largestUndimmedDetentIdentifier,
     let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
@@ -198,21 +176,16 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
 
 pub(super) fn sheet_options(
     plan: &exact_plan::Plan,
-    detents: &[(u32, Vec<String>)],
-) -> Vec<(u32, Option<String>, bool)> {
+) -> Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)> {
     plan.route_sheet_options
         .iter()
         .map(|o| {
             let route = o.route.0 + 1;
             let stop = plan.str(o.undimmed);
-            let id = detents
-                .iter()
-                .find(|(r, _)| *r == route)
-                .and_then(|(_, words)| {
-                    let i = words.iter().position(|w| w == stop)?;
-                    Some(swift_detent_spec(stop, route, i)?.identifier)
-                });
-            (route, id, o.edge_attached)
+            let id = plan
+                .sheet_stop(&plan.routes[o.route.0 as usize], stop)
+                .and_then(|i| Some(identifier(Detent::parse(stop)?, route, i)));
+            (o.clone(), id)
         })
         .collect()
 }
@@ -282,7 +255,13 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             .route_detents
             .iter()
             .filter_map(|(route, words)| {
-                let (exprs, _) = ordered_route_detents(*route, words)?;
+                let exprs: Vec<_> = route_order(words)
+                    .into_iter()
+                    .map(|(i, s)| swift_detent(s, *route, i))
+                    .collect();
+                if exprs.is_empty() {
+                    return None;
+                }
                 Some(format!("    case {route}: return [{}]", exprs.join(", ")))
             })
             .collect();
