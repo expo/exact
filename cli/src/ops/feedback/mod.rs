@@ -27,11 +27,11 @@ use identity::{
 use redact::{redact_text, sanitize_repro_url};
 use session::{
     append_ack, append_cli_telemetry, append_note, begin_session, evaluate_session_audit,
-    feedback_root, format_utc_rfc3339, is_safe_session_id, now_epoch_secs, now_rfc3339,
+    feedback_root, is_safe_session_id, now_epoch_secs, now_rfc3339,
     resolve_or_create_active_session, seal_session, with_file_lock, write_atomic, AuditEvaluation,
     CliTelemetryLine, FeedbackNote, NoteDetail, ReceiptAck,
 };
-use surface::{compute_exact3_surface_summary, Exact3SurfaceSummary};
+use surface::compute_exact3_surface_summary;
 
 const DEFAULT_ENDPOINT: &str = "https://expo-authoring-diaries-v2.ccheever-0f6.workers.dev";
 
@@ -73,15 +73,9 @@ pub(crate) fn record_cli_exit(cwd: &Path, verb: &str, host: Option<&str>, envelo
         .findings
         .iter()
         .map(|f| {
-            f.id.chars()
-                .map(|c| {
-                    if c == '.' {
-                        '_'
-                    } else {
-                        c.to_ascii_uppercase()
-                    }
-                })
-                .collect()
+            let mut code = f.id.replace('.', "_");
+            code.make_ascii_uppercase();
+            code
         })
         .collect();
     error_codes.dedup();
@@ -127,9 +121,7 @@ pub fn run(request: &Request) -> Outcome {
     match action {
         "status" => Ok(act_status(cwd)),
         "begin" => act_begin(cwd, request),
-        "note" => act_note(cwd, request),
-        "need" => act_need(cwd, request),
-        "checkpoint" => act_checkpoint(cwd, request),
+        "note" | "need" | "checkpoint" => act_note(request, action),
         "ack" => act_ack(cwd, request),
         "audit" => act_audit(cwd),
         "preview" => act_preview(cwd, request),
@@ -263,39 +255,102 @@ fn nonempty<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn act_note(cwd: &Path, request: &Request) -> Result<Outcome, String> {
+fn act_note(request: &Request, action: &str) -> Result<Outcome, String> {
+    let cwd = &request.cwd;
     let consent = effective_consent(cwd);
     if consent.mode == ConsentMode::Never {
-        return Ok(disabled_outcome("note"));
+        return Ok(disabled_outcome(action));
     }
-    let kind = request
-        .string("kind")
-        .ok_or("`exact feedback note` requires `--kind workaround|rough|win`")?;
-    if !matches!(kind, "workaround" | "rough" | "win") {
-        return Err(format!(
-            "invalid --kind `{kind}` (expected: workaround | rough | win)"
-        ));
+    let mut note = FeedbackNote {
+        component: "exact3".to_owned(),
+        ..FeedbackNote::default()
+    };
+    if action != "checkpoint" {
+        note.area = request.string("area").map(str::to_owned);
+        note.seam = request.string("seam").map(str::to_owned);
+        note.receipt_ref = request.string("for").map(str::to_owned);
+        note.cost_min = request
+            .integer("cost-min")
+            .and_then(|v| u32::try_from(v).ok());
     }
-    let summary_raw = nonempty(request, "summary")
-        .ok_or("`exact feedback note` requires `--summary \"<factual line>\"`")?;
+    let summary = if action == "note" {
+        let kind = request
+            .string("kind")
+            .ok_or("`exact feedback note` requires `--kind workaround|rough|win`")?;
+        if !matches!(kind, "workaround" | "rough" | "win") {
+            return Err(format!(
+                "invalid --kind `{kind}` (expected: workaround | rough | win)"
+            ));
+        }
+        note.kind = kind.to_owned();
+        note.error_code = request.string("code").map(str::to_owned);
+        let raw = nonempty(request, "summary")
+            .ok_or("`exact feedback note` requires `--summary \"<factual line>\"`")?;
+        redact_text(raw)
+    } else {
+        note.kind = action.to_owned();
+        let (label, subject, statuses) = if action == "need" {
+            let cap = request
+                .string("capability")
+                .ok_or("`exact feedback need` requires `--capability <name>`")?;
+            note.capability = Some(cap.to_owned());
+            ("capability", cap, "provided|by-hand|missing")
+        } else {
+            let stage = request.string("area").unwrap_or("milestone");
+            note.area = Some(stage.to_owned());
+            ("checkpoint", stage, "smooth|rough")
+        };
+        let status = request
+            .string("status")
+            .ok_or_else(|| format!("`exact feedback {action}` requires `--status {statuses}`"))?;
+        if !statuses.split('|').any(|s| s == status) {
+            return Err(format!("invalid --status `{status}`"));
+        }
+        note.status = Some(status.to_owned());
+        request
+            .string("summary")
+            .map(redact_text)
+            .unwrap_or_else(|| redact_text(&format!("{label} `{subject}` ({status})")))
+    };
     let meta = resolve_or_create_active_session(cwd, consent.cohort_project_id)?;
-    let sr = redact_text(summary_raw);
-    let mut secret_matches = sr.secret_matches;
-    let mut high_entropy_hits = sr.high_entropy_hits;
+    let sid = &meta.session_id;
+    note.summary = summary.redacted;
+    note.secret_matches = summary.secret_matches;
+    note.high_entropy_hits = summary.high_entropy_hits;
+    if action == "note" {
+        add_detail(request, sid, &mut note)?;
+    }
+    note.ts = now_rfc3339();
+    let saved = append_note(cwd, sid, note)?;
+    let mut result = json!({ "action": action, "ok": true, "data": { "id": saved.id } });
+    if action != "checkpoint" {
+        result["data"]["sessionId"] = json!(sid);
+    }
+    Ok(Outcome::new(
+        result,
+        format!("Recorded {} [{}] in session {sid}", saved.kind, saved.id),
+    ))
+}
+
+fn add_detail(request: &Request, sid: &str, note: &mut FeedbackNote) -> Result<(), String> {
+    let mut scrub = |text: &str| {
+        let report = redact_text(text);
+        note.secret_matches += report.secret_matches;
+        note.high_entropy_hits += report.high_entropy_hits;
+        report.redacted
+    };
     let mut detail = NoteDetail::default();
     if let Some(id) = request.string("receipt") {
-        let command = session::command_receipts(cwd, &meta.session_id)
+        let command = session::command_receipts(&request.cwd, sid)
             .into_iter()
             .find(|command| command.id == id)
             .ok_or("Unknown command receipt in this session. Run `exact feedback audit --json` to list commands.")?;
+        note.receipt_ref.get_or_insert_with(|| id.to_owned());
         detail.command = Some(command);
     }
     if let Some(url) = request.string("repro-url") {
         let url = sanitize_repro_url(url).ok_or("--repro-url requires an HTTPS fixture URL")?;
-        let report = redact_text(&url);
-        secret_matches += report.secret_matches;
-        high_entropy_hits += report.high_entropy_hits;
-        detail.repro_url = Some(report.redacted);
+        detail.repro_url = Some(scrub(&url));
     }
     if request
         .string("repro-input")
@@ -312,115 +367,13 @@ fn act_note(cwd: &Path, request: &Request) -> Result<Outcome, String> {
         ("detail", &mut detail.detail),
         ("repro-input", &mut detail.repro_input),
     ] {
-        if let Some(v) = request.string(arg_name) {
-            let r = redact_text(v);
-            secret_matches += r.secret_matches;
-            high_entropy_hits += r.high_entropy_hits;
-            *slot = Some(r.redacted);
-        }
+        *slot = request.string(arg_name).map(&mut scrub);
     }
-    let note = FeedbackNote {
-        area: request.string("area").map(str::to_owned),
-        error_code: request.string("code").map(str::to_owned),
-        seam: request.string("seam").map(str::to_owned),
-        receipt_ref: request
-            .string("for")
-            .or(request.string("receipt"))
-            .map(str::to_owned),
-        cost_min: request
-            .integer("cost-min")
-            .and_then(|v| u32::try_from(v).ok()),
-        detail: (!detail.is_empty()).then(|| {
-            detail.exact_revision = option_env!("EXACT_SOURCE_REVISION").map(str::to_owned);
-            detail
-        }),
-        secret_matches,
-        high_entropy_hits,
-        ..new_note(kind, sr)
-    };
-    record_note(cwd, &meta.session_id, "note", note)
-}
-
-fn record_note(cwd: &Path, sid: &str, action: &str, note: FeedbackNote) -> Result<Outcome, String> {
-    let saved = append_note(cwd, sid, note)?;
-    let mut result = json!({ "action": action, "ok": true, "data": { "id": saved.id } });
-    if action != "checkpoint" {
-        result["data"]["sessionId"] = json!(sid);
+    if !detail.is_empty() {
+        detail.exact_revision = option_env!("EXACT_SOURCE_REVISION").map(str::to_owned);
+        note.detail = Some(detail);
     }
-    Ok(Outcome::new(
-        result,
-        format!("Recorded {} [{}] in session {sid}", saved.kind, saved.id),
-    ))
-}
-
-fn new_note(kind: &str, r: redact::RedactReport) -> FeedbackNote {
-    FeedbackNote {
-        ts: now_rfc3339(),
-        component: "exact3".to_owned(),
-        kind: kind.to_owned(),
-        summary: r.redacted,
-        secret_matches: r.secret_matches,
-        high_entropy_hits: r.high_entropy_hits,
-        ..FeedbackNote::default()
-    }
-}
-
-fn act_need(cwd: &Path, request: &Request) -> Result<Outcome, String> {
-    let consent = effective_consent(cwd);
-    if consent.mode == ConsentMode::Never {
-        return Ok(disabled_outcome("need"));
-    }
-    let cap = request
-        .string("capability")
-        .ok_or("`exact feedback need` requires `--capability <name>`")?;
-    let status = request
-        .string("status")
-        .ok_or("`exact feedback need` requires `--status provided|by-hand|missing`")?;
-    if !matches!(status, "provided" | "by-hand" | "missing") {
-        return Err(format!("invalid --status `{status}`"));
-    }
-    let meta = resolve_or_create_active_session(cwd, consent.cohort_project_id)?;
-    let raw = request
-        .string("summary")
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("capability `{cap}` ({status})"));
-    let note = FeedbackNote {
-        area: request.string("area").map(str::to_owned),
-        capability: Some(cap.to_owned()),
-        status: Some(status.to_owned()),
-        seam: request.string("seam").map(str::to_owned),
-        receipt_ref: request.string("for").map(str::to_owned),
-        cost_min: request
-            .integer("cost-min")
-            .and_then(|v| u32::try_from(v).ok()),
-        ..new_note("need", redact_text(&raw))
-    };
-    record_note(cwd, &meta.session_id, "need", note)
-}
-
-fn act_checkpoint(cwd: &Path, request: &Request) -> Result<Outcome, String> {
-    let consent = effective_consent(cwd);
-    if consent.mode == ConsentMode::Never {
-        return Ok(disabled_outcome("checkpoint"));
-    }
-    let stage = request.string("area").unwrap_or("milestone");
-    let status = request
-        .string("status")
-        .ok_or("`exact feedback checkpoint` requires `--status smooth|rough`")?;
-    if !matches!(status, "smooth" | "rough") {
-        return Err(format!("invalid --status `{status}`"));
-    }
-    let meta = resolve_or_create_active_session(cwd, consent.cohort_project_id)?;
-    let raw = request
-        .string("summary")
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("checkpoint `{stage}` ({status})"));
-    let note = FeedbackNote {
-        area: Some(stage.to_owned()),
-        status: Some(status.to_owned()),
-        ..new_note("checkpoint", redact_text(&raw))
-    };
-    record_note(cwd, &meta.session_id, "checkpoint", note)
+    Ok(())
 }
 
 fn act_ack(cwd: &Path, request: &Request) -> Result<Outcome, String> {
@@ -535,11 +488,9 @@ fn build_staged(
         Some(raw) => Some(sanitize_repro_url(raw).ok_or("invalid --repro-url (must be https://)")?),
         None => None,
     };
-    let surface: Option<Exact3SurfaceSummary> = if include_surface {
-        Some(compute_exact3_surface_summary(cwd)?)
-    } else {
-        None
-    };
+    let surface = include_surface
+        .then(|| compute_exact3_surface_summary(cwd))
+        .transpose()?;
     let mut secret_matches = 0usize;
     let mut high_entropy_hits = 0usize;
     for n in &eval.notes {
@@ -577,7 +528,7 @@ fn build_staged(
         "runId": eval.meta.run_id,
         "sessionId": eval.meta.session_id,
         "startedAt": eval.meta.started_at,
-        "endedAt": eval.meta.ended_at.clone().unwrap_or_else(|| format_utc_rfc3339(now_epoch_secs())),
+        "endedAt": eval.meta.ended_at.clone().unwrap_or_else(now_rfc3339),
         "cohortProjectId": eval.meta.cohort_project_id.clone().or(consent.cohort_project_id),
         "workspaceId": compute_workspace_id_for(&key),
         "ephemeral": is_ephemeral_env(),

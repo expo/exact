@@ -68,36 +68,15 @@ impl Outcome {
     }
 }
 
-/// An edit of a record's fix, before its file is decided.
+/// An edit, and what became of it.
 #[derive(Clone, Debug)]
-pub struct Asked<'a> {
+pub struct Item<'a> {
     /// The record's place among all records, depth first.
     pub record: usize,
     pub fix: &'a Fix,
     pub edit: &'a FileEdit,
     pub file: File,
-}
-
-/// An edit, and what became of it.
-#[derive(Clone, Debug)]
-pub struct Item<'a> {
-    pub record: usize,
-    pub fix: &'a Fix,
-    pub edit: &'a FileEdit,
-    pub file: File,
     pub outcome: Outcome,
-}
-
-impl<'a> Item<'a> {
-    pub fn new(asked: Asked<'a>, outcome: Outcome) -> Item<'a> {
-        Item {
-            record: asked.record,
-            fix: asked.fix,
-            edit: asked.edit,
-            file: asked.file,
-            outcome,
-        }
-    }
 }
 
 /// The items of one file with one outcome: what a file row reports.
@@ -134,7 +113,7 @@ pub fn rows<'i, 'a>(items: &'i [Item<'a>]) -> Vec<Row<'i, 'a>> {
 }
 
 /// How many items had each outcome.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Counts {
     pub applied: usize,
     pub would_apply: usize,
@@ -211,7 +190,7 @@ pub fn artifacts(rows: &[Row<'_, '_>]) -> Vec<Artifact> {
 }
 
 fn help_step(title: &str) -> Fix {
-    Fix::command(title, Applicability::None, ["exact", "help", "fix"])
+    crate::ops::help::step("fix", title)
 }
 
 /// The record of a row that was not applied.
@@ -306,9 +285,7 @@ pub fn findings(
         .expected("a machine-applicable edit")
         .actual(&record.message);
         d.range = record.range.clone();
-        for fix in &record.fixes {
-            d = d.fix(fix.clone());
-        }
+        d.fixes.clone_from(&record.fixes);
         if d.fixes.is_empty() {
             d = d.fix(help_step("Repair it by hand; `fix` applies only edits"));
         }
@@ -338,13 +315,11 @@ pub fn result(
                     "reason": r.outcome.reason_json(), "items": r.items.len() })
         })
         .collect();
-    let c = counts(items);
     json!({
         "dry_run": dry_run,
         "items": items_json,
         "files": files,
-        "counts": { "applied": c.applied, "would_apply": c.would_apply,
-                    "skipped": c.skipped, "failed": c.failed },
+        "counts": counts(items),
     })
 }
 
