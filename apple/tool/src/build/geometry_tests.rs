@@ -307,12 +307,18 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
                 resident: resident && reload,
                 development: reload,
                 scroll: true,
+                window_host: true,
                 viewport: true,
                 ..Default::default()
             };
             let mut out = String::new();
             hooks.emit(&mut out);
             for entry in [
+                "exact_session_reads_native_hierarchy",
+                "route != 0 && readsNativeHierarchy(view)",
+                "func usesOwnerViewport(_ view: SessionView) -> Bool { readsNativeHierarchy(view, routed: true) }",
+                "func usesScrollTerms(_ view: SessionView) -> Bool { readsNativeHierarchy(view) }",
+                "view.scheduleOwnerReport(c)",
                 "exact_session_next_view_geometry(",
                 "exact_session_update_view_geometry(",
                 "FoldHost.sampleRegions(of: view",
@@ -324,6 +330,7 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
                     "{entry} resident={resident} reload={reload} canvas={canvas}"
                 );
             }
+            assert_eq!(owner.samples_bands(), reload && !canvas);
             if !canvas {
                 assert_eq!(out.contains("func usesDocumentRegions("), reload);
                 assert_eq!(out.contains("func sendViewportSample("), reload);

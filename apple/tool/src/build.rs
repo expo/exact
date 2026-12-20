@@ -700,7 +700,7 @@ fn build_at(
         };
         let navigation = router || dynamic_core;
         sources.extend(swift_if(owner.samples_bands(), "SessionChain"));
-        if owner.enabled && navigation {
+        if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.extend(swift_if(owner.bar_width, "AdjacentBar"));
             if owner.sidebar && paths::sdk_version(&sdk)? >= (27, 0) {
@@ -859,7 +859,7 @@ fn build_at(
             && !worker_engine
             && (reloadable || crate::selection::dialog_sheet(&plan));
         sources.extend(swift_if(dialog_sheet, "DialogOwner"));
-        if dialog_sheet || (owner.enabled && navigation) {
+        if dialog_sheet || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
             sources.extend(swift_if(owner.samples_bands(), "NativeChain"));
         }
