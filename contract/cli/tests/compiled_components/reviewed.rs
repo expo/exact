@@ -853,6 +853,8 @@ fn unread_arguments_select_no_formatting_or_binding_work() {
 
 #[path = "generated_styles.rs"]
 mod generated_styles;
+#[path = "literal_inputs.rs"]
+mod literal_inputs;
 
 #[test]
 fn shared_body_readers_follow_the_arguments_of_each_use() {
@@ -913,108 +915,6 @@ component Badge
         !correct(&seeded),
         "the second use read the first caller's arguments: {wrong:?}"
     );
-}
-
-#[test]
-fn prop_fed_literal_attributes_match_inline() {
-    for (name, ty, value, body, refusal) in [
-        (
-            "aria-hidden",
-            "string",
-            r#""false""#,
-            "text id testId=id aria-hidden=value",
-            None,
-        ),
-        (
-            "aria-pressed",
-            "string",
-            r#""mixd""#,
-            "text id testId=id aria-pressed=value",
-            Some("lower-attr-value"),
-        ),
-        (
-            "hover",
-            "number",
-            "0.5",
-            "text id testId=id\n      :hover\n        opacity=value",
-            None,
-        ),
-        (
-            "loading",
-            "string",
-            r#""lazy""#,
-            "column\n      image \"/sample.png\" loading=value testId=id",
-            None,
-        ),
-        (
-            "intersect-margin",
-            "string",
-            r#""20px""#,
-            "text id testId=id intersect-margin=value",
-            None,
-        ),
-        (
-            "glassGroup",
-            "number",
-            "4",
-            "column glassGroup=value testId=id",
-            None,
-        ),
-        (
-            "negative glassGroup",
-            "number",
-            "-2",
-            "column glassGroup=value testId=id",
-            Some("lower-attr-value"),
-        ),
-        (
-            "image src",
-            "string",
-            r#""symbol:gear""#,
-            "column\n      image value testId=id",
-            None,
-        ),
-        (
-            "backgroundMaterial",
-            "string",
-            r#""nope""#,
-            "column testId=id backgroundMaterial=value",
-            Some("lower-attr-value"),
-        ),
-        (
-            "markup",
-            "string",
-            r#""nope""#,
-            "text id testId=id markup=value",
-            Some("lower-attr-value"),
-        ),
-    ] {
-        let source = format!("component App\n  view\n    column\n      Badge(id=\"a\", value={value})\n      Badge(id=\"b\", value={value})\ncomponent Badge\n  props\n    id: string\n    value: {ty}\n  view\n    {body}\n");
-        let pair = super::compile_both_source(&source).unwrap();
-        match (&pair.0, &pair.1, refusal) {
-            (super::Outcome::Accepted(compiled), super::Outcome::Accepted(_), None) => {
-                assert!(compiled.component_uses.is_empty(), "{name}");
-                if name == "image src" {
-                    let runner = super::boot(compiled.redecode().unwrap()).unwrap();
-                    for id in ["a", "b"] {
-                        let node = runner
-                            .kernel()
-                            .node(super::find_by_test_id(&runner, id).unwrap())
-                            .unwrap();
-                        assert_eq!(
-                            node.props.str(exact_kernel_style::PropId::ImageSource),
-                            Some("symbol:settings")
-                        );
-                    }
-                }
-            }
-            (super::Outcome::Refused(a), super::Outcome::Refused(b), Some(id)) => {
-                assert_eq!((*a, *b), (id, id), "{name}");
-            }
-            _ => panic!("{name} has unexpected admission"),
-        }
-        super::compare(name, pair, &[]).unwrap();
-    }
 }
 
 #[test]
@@ -1211,30 +1111,6 @@ component Badge
         &[],
     )
     .unwrap();
-}
-
-#[test]
-fn shared_admission_checks_constant_derives() {
-    for (row, value) in [
-        ("margin-top", "nope"),
-        ("color", "not-a-color"),
-        ("aria-pressed", "mixd"),
-    ] {
-        let source = format!(
-            "component App\n  view\n    column\n      Badge()\n      Badge()\n\
-             component Badge\n  derive styled = {value:?}\n  view\n    text \"Badge\" {row}=styled\n"
-        );
-        assert!(
-            matches!(
-                super::compile_both_source(&source).unwrap(),
-                (
-                    super::Outcome::Refused("lower-attr-value"),
-                    super::Outcome::Refused("lower-attr-value")
-                )
-            ),
-            "{row}"
-        );
-    }
 }
 
 #[test]
