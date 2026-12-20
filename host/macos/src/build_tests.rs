@@ -752,6 +752,7 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
                     has("AuthHost.swift"),
                     header.contains("exact_account_origin_begin"),
                     swift.contains("MacAccountStartup.begin"),
+                    swift.contains("let queryAppScrollQuiet = exact_account_view_scroll_quiet"),
                     swift.contains("closeAuthHost(host)"),
                     swift.contains("com.exact.notebookauth:/oauth"),
                 ]
