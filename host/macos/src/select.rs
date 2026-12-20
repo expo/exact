@@ -99,6 +99,7 @@ selection_flags! {
     core {
         development: true,
         images: true,
+        remote_tab_icons: false,
         worlds: false,
         tier2: false,
         gestures: false,

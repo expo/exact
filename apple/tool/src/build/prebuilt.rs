@@ -149,91 +149,79 @@ impl Recipe {
         } else {
             ",'--cfg','exact_tab_images','--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control','--cfg','exact_switch_control','--cfg','exact_grouped_rows','--cfg','exact_key_routes','--cfg','exact_wall_clock'"
         };
-        let calls = if self.kind.calls() {
-            ",'--cfg','exact_app_calls'"
-        } else {
-            ""
-        };
-        let counts = if development && self.kind.draws() {
-            ",'--cfg','exact_canvas_measure'"
-        } else {
-            ""
-        };
-        let flavor = if development {
-            format!(",'--cfg','{IOS_DEVELOPMENT}'")
-        } else {
-            String::new()
-        };
-        format!(
-            "['--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission'{selected}{calls}{counts}{flavor}]"
-        )
+        let mut flags = format!("['--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission'{selected}");
+        for (enabled, cfg) in [
+            (self.kind.calls(), "exact_app_calls"),
+            (development && self.kind.draws(), "exact_canvas_measure"),
+            (development, IOS_DEVELOPMENT),
+        ] {
+            if enabled {
+                flags.push_str(&format!(",'--cfg','{cfg}'"));
+            }
+        }
+        flags.push(']');
+        flags
     }
 
     pub(super) fn swift_defines(&self) -> impl Iterator<Item = String> + '_ {
+        let native = !self.kind.draws();
         [
-            "RESIDENT",
-            "SCROLL",
-            "ACCESSIBILITY_HIDDEN",
-            "REPORTS",
-            "IMAGE_REPORTS",
-            "CLOCK",
-            "HEADING",
-            "BUTTON",
-            "FIELD",
-            "APPEARANCE",
-            "BOX_PAINT",
-            "TEXT_STYLES",
-            "TYPOGRAPHY",
-            "NATIVE_HINTS",
-            "ALERTS",
-            "VISUAL_STYLE",
-            "SNAP",
-            "NAV_CHROME",
-            "HREFS",
-            "VIEWPORT",
-            "DOCUMENT_HEAD",
-            "LANDMARKS",
-            "STATUS_ANNOUNCEMENTS",
-            "AUTHORED_INERT",
-            "COLOUR_SCOPES",
-            "IMAGES",
-            "REMOTE_TAB_ICONS",
-            "IMAGE_CONTROL_HIT",
-            "VECTORS",
-            "ACCESSIBILITY",
-            "TEST_IDENTIFIERS",
-            "ACCEPTANCE",
-            "NAVIGATION",
-            "ROUTED_PAINT",
-            "DEVELOPMENT",
+            (true, "RESIDENT"),
+            (true, "SCROLL"),
+            (native, "ACCESSIBILITY_HIDDEN"),
+            (true, "REPORTS"),
+            (native, "IMAGE_REPORTS"),
+            (true, "CLOCK"),
+            (true, "HEADING"),
+            (true, "BUTTON"),
+            (true, "FIELD"),
+            (true, "APPEARANCE"),
+            (true, "BOX_PAINT"),
+            (true, "TEXT_STYLES"),
+            (true, "TYPOGRAPHY"),
+            (true, "NATIVE_HINTS"),
+            (true, "ALERTS"),
+            (true, "VISUAL_STYLE"),
+            (true, "SNAP"),
+            (true, "NAV_CHROME"),
+            (true, "HREFS"),
+            (true, "VIEWPORT"),
+            (true, "DOCUMENT_HEAD"),
+            (true, "LANDMARKS"),
+            (native, "STATUS_ANNOUNCEMENTS"),
+            (native, "AUTHORED_INERT"),
+            (true, "COLOUR_SCOPES"),
+            (native, "IMAGES"),
+            (native, "REMOTE_TAB_ICONS"),
+            (native, "IMAGE_CONTROL_HIT"),
+            (native, "VECTORS"),
+            (true, "ACCESSIBILITY"),
+            (true, "TEST_IDENTIFIERS"),
+            (native, "ACCEPTANCE"),
+            (true, "NAVIGATION"),
+            (true, "ROUTED_PAINT"),
+            (true, "DEVELOPMENT"),
+            (self.kind.calls(), "APP_CALLS"),
+            (!native, "CANVAS"),
+            (!native, "CANVAS_DEVELOPMENT"),
         ]
         .into_iter()
-        .filter(|flag| {
-            !self.kind.draws()
-                || !matches!(
-                    *flag,
-                    "ACCESSIBILITY_HIDDEN"
-                        | "STATUS_ANNOUNCEMENTS"
-                        | "AUTHORED_INERT"
-                        | "IMAGE_REPORTS"
-                        | "IMAGES"
-                        | "REMOTE_TAB_ICONS"
-                        | "IMAGE_CONTROL_HIT"
-                        | "VECTORS"
-                        | "ACCEPTANCE"
-                )
-        })
-        .chain((self.kind.calls()).then_some("APP_CALLS"))
-        .chain(
-            (self.kind.draws())
-                .then_some("CANVAS CANVAS_DEVELOPMENT")
-                .into_iter()
-                .flat_map(str::split_whitespace),
-        )
-        .flat_map(|flag| strings(&["-D", flag]))
+        .filter(|(selected, _)| *selected)
+        .flat_map(|(_, flag)| strings(&["-D", flag]))
     }
 
     pub(super) fn ordinary_swift_flags(&self) -> impl Iterator<Item = String> + '_ {
+        let controls = [
+            "FIELD_POLICY",
+            "FIELD_INPUT",
+            "FIELD_KEYS",
+            "HOVER",
+            "CAPTURED_SESSION",
+            "CAPTURED_CLOCK",
+            "CAPTURED_SHOWN",
+            "DIALOG_COMMANDS",
+            "BACK_GUARDS",
+        ];
         strings(SWIFT_IMAGES)
             .into_iter()
             .chain(strings(SWIFT_VECTORS))
@@ -241,44 +229,22 @@ impl Recipe {
             .chain(strings(SWIFT_SCENE_ADMISSION))
             .chain(strings(&["-D", "FIELD_CHANGE"]))
             .chain(self.swift_defines())
-            .chain(strings(&[
-                "-D",
-                "FIELD_POLICY",
-                "-D",
-                "FIELD_INPUT",
-                "-D",
-                "FIELD_KEYS",
-                "-D",
-                "HOVER",
-                "-D",
-                "CAPTURED_SESSION",
-                "-D",
-                "CAPTURED_CLOCK",
-                "-D",
-                "CAPTURED_SHOWN",
-                "-D",
-                "DIALOG_COMMANDS",
-                "-D",
-                "BACK_GUARDS",
-            ]))
+            .chain(controls.into_iter().flat_map(|flag| strings(&["-D", flag])))
     }
 
     fn selection(&self, sdk: String, swift: String) -> BTreeMap<String, String> {
+        let features = if self.kind.calls() {
+            "app-calls"
+        } else {
+            "default"
+        };
         BTreeMap::from([
             ("catalogue".into(), self.archive().into()),
             ("deployment target".into(), TRIPLE.into()),
             ("mode".into(), "development".into()),
             ("sdk".into(), sdk),
             ("rust flag selection".into(), self.rust_flags(true)),
-            (
-                "rust features".into(),
-                if self.kind.calls() {
-                    "app-calls"
-                } else {
-                    "default"
-                }
-                .into(),
-            ),
+            ("rust features".into(), features.into()),
             ("swift flag selection".into(), swift),
         ])
     }

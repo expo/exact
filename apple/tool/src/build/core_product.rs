@@ -739,25 +739,11 @@ fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
 /// base, typography, native, admission, and vector catalogues, in both release and development builds.
 fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static str, &'static str)> {
     let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
-    if !matches!(
-        base_catalogue,
-        "rust"
-            | "rust-typography"
-            | "rust-native"
-            | "rust-admission"
-            | "rust-vectors"
-            | "rust-vectors-typography"
-            | "rust-vectors-native"
-            | "rust-vectors-admission"
-    ) {
-        return Err(Failure::finding(
-            format!(
-                "a core product's session has no {piece} archive of the {catalogue} catalogue; build this product on the current engine"
-            ),
-            &FIX,
-        ));
-    }
-    package_for(piece).ok_or_else(|| {
+    let style = base_catalogue
+        .strip_prefix("rust-vectors")
+        .or_else(|| base_catalogue.strip_prefix("rust"));
+    let supported = matches!(style, Some("" | "-typography" | "-native" | "-admission"));
+    package_for(piece).filter(|_| supported).ok_or_else(|| {
         Failure::finding(
             format!(
                 "a core product's session has no {piece} archive of the {catalogue} catalogue; build this product on the current engine"
@@ -956,13 +942,8 @@ fn dynamic_archive(
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
     let cfgs = selected.remote_tab_icons.then_some("exact_tab_images");
-    let mut args = dynamic_recipe(
-        archive_path(&dir)?,
-        target,
-        catalogue,
-        piece,
-        cfgs.as_slice(),
-    );
+    let directory = archive_path(&dir)?;
+    let mut args = dynamic_recipe(directory, target, catalogue, piece, cfgs.as_slice());
     if selected.module_host {
         args.extend(strings(&[
             "--features",
