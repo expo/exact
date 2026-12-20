@@ -348,13 +348,17 @@ fn range_validation_indexes_only_the_root_that_builds_the_range() {
 }
 
 #[test]
-fn a_projected_number_still_checks_its_own_finiteness() {
+fn numeric_fields_and_list_items_still_check_their_own_finiteness() {
     let compiled = contract::compile(
         r#"type Quote = { price: number }
 component App:
   state denom = 1
   derive quote = Quote(price=10 / denom)
   derive price = quote.price
+  derive prices = [10 / denom]
+  derive firstPrice = first(prices)
+  derive lastPrice = prices.at(-1)
+  derive count = prices.length
   action zero:
     denom = 0
   view:
@@ -364,4 +368,7 @@ component App:
     .unwrap();
     let plan = Plan::new(&compiled);
     assert!(validates(&plan, 1));
+    assert!(validates(&plan, 3));
+    assert!(validates(&plan, 4));
+    assert!(!validates(&plan, 5));
 }
