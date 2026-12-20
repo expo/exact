@@ -798,7 +798,7 @@ async function timedReadings(page, property, easing, duration, delay, from, to) 
       reference.currentTime=fraction*${duration};
       const value = running.transitionProperty === 'translate'
         ? target.getBoundingClientRect().x
-        : parseFloat(getComputedStyle(target)[running.transitionProperty]);
+        : parseFloat(getComputedStyle(target)[running.transitionProperty].replace('blur(', ''));
       return [value, reference.effect.getComputedTiming().progress];
     });
     reference.cancel();
@@ -962,6 +962,7 @@ test('timed transition checks refuse missing, wrong and unsuspended CSS', async 
       for (const [property, pose, end] of [
         ['translate', 'left=0 translate=(done ? "50% 0px" : "10px 0px")', 260 / 2],
         ['rotate', 'rotate=(done ? "90deg" : "10deg")', 90],
+        ['filter', 'filter=(done ? "blur(40px)" : "blur(10px)")', 40],
       ]) {
         const name = `${property}-${dev}`;
         const html = await publish(dir, name, transitionSource(`${property} 200ms ease`, {pose}), dev);

@@ -1380,6 +1380,24 @@ fn translate_transition_prints_as_css() {
 }
 
 #[test]
+fn filter_transition_prints_as_css() {
+    let (_dir, mut req) = fixture(
+        r#"component App:
+  view:
+    column filter="blur(4px)" transition="filter 200ms ease":
+      text "Hi"
+"#,
+    );
+    req.development = false;
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(html.contains("filter:blur(4px);"), "{html}");
+    assert!(html.contains("transition:filter 0.2s ease 0s;"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
 fn retain_focus_on_a_container_marks_the_container_and_installs_the_listener() {
     let (_dir, req) = fixture(
         r#"component App:
