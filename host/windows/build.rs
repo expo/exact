@@ -8,12 +8,9 @@ mod manifest;
 fn main() {
     manifest::main();
     #[cfg(feature = "sheet")]
-    script(
-        "../../apps/sheet",
-        "sheet",
-        &["tableText".to_owned()],
-        &["calculate".to_owned()],
-    );
+    script("sheet", "tableText", "calculate");
+    #[cfg(feature = "chat")]
+    script("chat", "conversationText", "history");
     #[cfg(feature = "files")]
     plain("files");
     #[cfg(feature = "player")]
@@ -40,17 +37,20 @@ fn plain(name: &str) {
     std::fs::write(out.join(format!("{name}.plan")), plan.encode()).expect("write plan");
 }
 
-#[cfg(feature = "sheet")]
-fn script(dir: &str, name: &str, native: &[String], exports: &[String]) {
+#[cfg(feature = "script-file")]
+fn script(name: &str, source: &str, export: &str) {
+    let dir = format!("../../apps/{name}");
     use exact_js_ts_build::{app_bytecode, BuildMode};
     use std::{fs, path::Path};
     println!("cargo:rerun-if-changed={dir}");
     println!("cargo:rerun-if-env-changed=EXACT_TS_TOOLS_DIR");
-    let input = Path::new(dir);
+    let input = Path::new(&dir);
     let text = fs::read_to_string(input.join("app.contract")).expect("read Contract");
     let plan = contract::compile(&text).expect("compile Contract");
-    let types = contract::typescript_exporting(&plan, None, native).expect("generate declarations");
-    let code = app_bytecode(input, &types, exports, BuildMode::Release).expect("build app.ts");
+    let types = contract::typescript_exporting(&plan, None, &[source.into()])
+        .expect("generate declarations");
+    let code =
+        app_bytecode(input, &types, &[export.into()], BuildMode::Release).expect("build app.ts");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join(format!("{name}.plan")), plan.encode()).expect("write plan");
     fs::write(out.join(format!("{name}.ibc")), code).expect("write bytecode");
