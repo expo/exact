@@ -234,8 +234,17 @@ impl Session {
         let rev = {
             let mut chosen = None;
             for _attempt in 0..2 {
-                match self.engine.take_revision() {
-                    Ok(Some(rev)) => {
+                let next = if self.dynamic_test_ids {
+                    self.engine.take_revision_with_test_ids(|node, name| {
+                        self.test_ids.get(&node).map(String::as_str) != name
+                    })
+                } else {
+                    self.engine
+                        .take_revision()
+                        .map(|rev| rev.map(|r| (r, Vec::new())))
+                };
+                match next {
+                    Ok(Some((rev, renamed))) => {
                         let h = rev.header;
                         let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                         #[cfg(not(exact_dynamic_colours))]
@@ -293,7 +302,7 @@ impl Session {
                         {
                             self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
                         }
-                        chosen = Some((rev, ack));
+                        chosen = Some((rev, ack, renamed));
                         break;
                     }
                     Ok(None) => {
@@ -313,7 +322,7 @@ impl Session {
             }
             chosen
         };
-        let Some((rev, ack)) = rev else {
+        let Some((rev, ack, renamed)) = rev else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {
                 return None;
@@ -354,7 +363,7 @@ impl Session {
         let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
         .then(|| std::mem::take(&mut self.host_commands));
-        self.encode_delta(&rev, &renewed, force_whole);
+        self.encode_delta_with_ids(&rev, &renewed, &renamed, force_whole);
         #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
         if let Some(commands) = held {
             self.host_commands = commands;

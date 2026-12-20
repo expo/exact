@@ -168,7 +168,7 @@ pub struct Session {
     pub(crate) dynamic_colours: dynamic_colours::DynamicColourState,
     pub(crate) gesture_nodes: BTreeSet<u32>,
     pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
-    pub(crate) test_id_cursor: Option<(u64, u64)>,
+    dynamic_test_ids: bool,
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
     dark: bool,
@@ -398,6 +398,12 @@ impl Session {
             }
             d
         };
+        let plan = engine.plan();
+        let dynamic_test_ids = plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_core_plan::vocab::PropId::TestId as u16
+                && exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str).is_none()
+        });
         Self {
             engine,
             #[cfg(exact_native)]
@@ -422,8 +428,8 @@ impl Session {
             dynamic_colours: dynamic_colours::DynamicColourState::default(),
             gesture_nodes: BTreeSet::new(),
             prev_gesture_styles: HashMap::new(),
-            test_id_cursor: None,
-            test_ids: HashMap::with_capacity(256),
+            dynamic_test_ids,
+            test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
             dark: false,
             pending_theme_refresh: false,

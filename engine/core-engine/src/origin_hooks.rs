@@ -597,6 +597,49 @@ where
         Some(state)
     }
 
+    /// The test identifier of one published host node, including a keyed row.
+    pub fn test_identifier(&self, node: u32) -> Option<&str> {
+        let slot = self.view.numbers.id(node)?;
+        self.session.as_ref()?.display_site(slot).1
+    }
+
+    /// Pair a revision with the mounted nodes whose test identifiers the host needs
+    /// to replace. An identifier can change without changing any scene table.
+    pub fn take_revision_with_test_ids(
+        &mut self,
+        mut changed: impl FnMut(u32, Option<&str>) -> bool,
+    ) -> Result<Option<(Revision, Vec<u32>)>, String> {
+        let mut ids = Vec::new();
+        let next = self.take_revision_observing_edits(|engine| {
+            if !engine.view.scene.based() {
+                return;
+            }
+            let session = engine.session.as_ref().expect("a booted session");
+            for slot in session.core().pending_edit_ids() {
+                if let Some(node) = engine.view.numbers.held(slot) {
+                    if changed(node, session.display_site(slot).1) {
+                        ids.push(node);
+                    }
+                }
+            }
+        })?;
+        if let Some(revision) = next {
+            return Ok(Some((revision, ids)));
+        }
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        #[cfg(exact_native)]
+        let revision = self.view.scene.effect_revision()?;
+        #[cfg(not(exact_native))]
+        let revision = {
+            let last = self.view.last.as_ref().expect("an acknowledged projection");
+            self.view.scene.empty_delta(&last.tables.roots)?
+        };
+        self.freeze_revision(Some(&revision))?;
+        Ok(Some((revision, ids)))
+    }
+
     /// Whether a text edit for this displayed field target is waiting in the input queue.
     pub fn field_edit_queued(&self, target: Target) -> bool {
         let live_matches = || {

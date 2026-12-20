@@ -152,7 +152,18 @@ impl Session {
         (f32::INFINITY, f32::NEG_INFINITY, across)
     }
 
+    #[cfg(test)]
     pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
+        self.encode_delta_with_ids(rev, renewed, &[], force_whole);
+    }
+
+    pub(crate) fn encode_delta_with_ids(
+        &mut self,
+        rev: &Revision,
+        renewed: &[u32],
+        renamed: &[u32],
+        force_whole: bool,
+    ) {
         let whole = rev.header.whole != 0 || force_whole;
         let removed: Vec<u32> = rev
             .removals
@@ -171,6 +182,7 @@ impl Session {
             let was_inert = !self.sent_inert.is_empty();
             for &id in &removed {
                 self.sent_nodes.remove(&id);
+                self.test_ids.remove(&id);
                 self.sent_children.remove(&id);
                 // Preserve prior inert/entry/scope state when a node ID is replaced in place
                 // (`rev.removals` + `rev.nodes`) so the replacement diffs against its previous
@@ -299,6 +311,9 @@ impl Session {
             }
             for &id in renewed {
                 add_mask(id, MASK_ALL);
+            }
+            for &id in renamed {
+                add_mask(id, MASK_META_STR);
             }
             // Only re-encode scrollables whose descendants changed, after removals, or when quiet
             // intervals shifted; avoids walking unchanged subtrees on unrelated single-node edits.
@@ -673,19 +688,6 @@ impl Session {
         gesture_updates: &[(u32, String)],
         removed_gestures: &[u32],
     ) {
-        // The engine reads every identifier in the scene, so ask only for a delta that writes one.
-        let writes_ids = (node_entries.iter()).any(|&(_, mask)| mask & MASK_META_STR != 0);
-        #[cfg(all(exact_native, exact_dialogs))]
-        let writes_ids = writes_ids || !self.dialogs.hidden_roots.is_empty();
-        if writes_ids {
-            let mut fresh = HashMap::new();
-            let next = (self.engine).test_identifiers(self.test_id_cursor, |_, id, name| {
-                fresh.insert(id, name.to_owned());
-            });
-            if let Some(cursor) = next {
-                (self.test_id_cursor, self.test_ids) = (Some(cursor), fresh);
-            }
-        }
         let host_dark = self.dark;
         #[cfg(test)]
         let ignore_colour_scope = self.seed_ignore_colour_scope;
@@ -703,6 +705,7 @@ impl Session {
 
         if whole {
             self.prev_quiet.clear();
+            self.test_ids.clear();
         }
         push_u32(&mut buf, node_entries.len() as u32);
         let mut valued_entries: Vec<(u32, u32)> = Vec::new();
@@ -1091,8 +1094,13 @@ impl Session {
 
             if mask & MASK_META_STR != 0 {
                 push_row_str(&mut buf, self.snapshot.row::<Label>(id));
-                let test_id = self.test_ids.get(&id).map_or("", String::as_str);
-                push_str(&mut buf, test_id);
+                let name = self.engine.test_identifier(id);
+                push_str(&mut buf, name.unwrap_or_default());
+                if let Some(name) = name {
+                    self.test_ids.insert(id, name.to_owned());
+                } else {
+                    self.test_ids.remove(&id);
+                }
                 #[cfg(exact_canvas_images)]
                 let image_url = match self.snapshot.row::<ImageSource>(id) {
                     Some((src, s)) if src.kind == 2 => crate::symbols::encode_symbol(s)
