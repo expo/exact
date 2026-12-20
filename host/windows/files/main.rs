@@ -211,12 +211,7 @@ impl Folder {
     }
 
     fn picture(&self, id: &str, preview: &PicturePreview) -> Result<Value, String> {
-        let (key, width, height) = preview.publish(&self.bytes(id, 8 << 20)?)?;
-        Ok(Value::record(vec![
-            key.into(),
-            Value::Number(width as f64),
-            Value::Number(height as f64),
-        ]))
+        preview.record(&self.bytes(id, 8 << 20)?)
     }
 
     fn worker(mut self) -> Result<DirectoryCalls, String> {

@@ -79,7 +79,7 @@ fn notification_targets_admit_only_bound_operations() {
         (
             "scheduleLocal",
             r#"  action notify:
-    scheduleLocal(id="note", title="Review note")"#,
+    scheduleLocal(id="note", title="Review note", body="Chapter 3", requestPermission=true)"#,
         ),
         (
             "PushSubscription, subscribePush",
@@ -118,7 +118,10 @@ component App:
             }
         }
     }
-    assert_eq!(admitted, [("web", "scheduleLocal")]);
+    assert_eq!(
+        admitted,
+        [("web", "scheduleLocal"), ("macos", "scheduleLocal")]
+    );
 }
 
 #[test]

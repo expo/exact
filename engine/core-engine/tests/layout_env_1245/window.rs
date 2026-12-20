@@ -919,6 +919,7 @@ component App
         content: rect,
         display: SegmentRect::new(-100., 0., 1440., 900.),
         content_safe: insets(51.),
+        page_zoom: 1.,
     };
     for (x, screen, expected) in [
         (-100., Some(0.), "88 51 44 0 -100"),
@@ -1219,7 +1220,6 @@ component App
 
 #[test]
 fn mounted_view_distinguishes_readable_region_guide_and_controller_margins() {
-    use exact_engine_api::LayoutRegions;
     let plan = compile(
         r#"
 type Insets = { top: number, right: number, bottom: number, left: number }
@@ -1254,7 +1254,7 @@ component App
     sync_snapshot(&mut engine, &mut scene);
     let id = mounted(&mut engine, &scene, "mounted");
     let mut cursor = 0;
-    assert_eq!(engine.next_view_geometry(&mut cursor), Some((id, 3)));
+    assert_eq!(engine.next_view_geometry(&mut cursor), Some((id, 0b110111)));
     assert_eq!(engine.next_view_geometry(&mut cursor), None);
     let projected = node_text(&mut engine, &scene, "regions");
     assert_eq!(projected, "20 20 20");
