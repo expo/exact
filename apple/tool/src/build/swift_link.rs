@@ -903,7 +903,7 @@ fn link_and_finalize(
                 ctx.delivery_json.is_some(),
                 development,
             )?;
-            origin_product::link(&mut args, (ctx.bundle, ctx.identifier, simulator), origin)?;
+            origin_product::link(&mut args, ctx.bundle, origin)?;
             archive
         } else {
             ctx.own.archive(
@@ -960,14 +960,19 @@ fn link_and_finalize(
     ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
-    let entitlements = entitle_simulator_app_modules(
-        &mut args,
-        ctx.bundle,
+    let entitlements = exact_apple_stamp::plist::Entitlements::new(
+        ctx.manifest,
         ctx.identifier,
-        simulator,
-        &ctx.own.packages,
+        if simulator {
+            exact_apple_stamp::SdkTarget::Simulator
+        } else {
+            exact_apple_stamp::SdkTarget::Device
+        },
+        development,
+        ctx.own.packages.views || ctx.own.packages.calls,
         ctx.origin.is_some_and(|origin| origin.account.is_some()),
-    )?;
+    );
+    let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     world::link_if_selected(
         &root(),
         ctx.app_dir,
@@ -1012,7 +1017,7 @@ fn link_and_finalize(
         ctx.executable,
         !ctx.app_worlds.is_empty(),
     )?;
-    entitlements.remove()?;
+    sections.remove()?;
     if let Some(path) = symbols_out {
         fs::rename(dsym_path(ctx.executable), path)
             .map_err(|e| format!("preserve device dSYM: {e}"))?;
@@ -1169,7 +1174,7 @@ fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        simulator,
+        (!simulator).then_some(entitlements),
     )?))
 }
 
@@ -1205,28 +1210,14 @@ impl Drop for SimulatorEntitlements {
     }
 }
 
-/// Whether a Simulator link for `packages` needs Keychain entitlements embedded.
-pub(super) fn needs_simulator_keychain_entitlements(
-    simulator: bool,
-    packages: &native_views::local::Packages,
-    has_account_origin: bool,
-) -> bool {
-    simulator && (packages.views || packages.calls) && !has_account_origin
-}
-
-/// Embed Simulator Keychain entitlements when linking app-owned Swift calls or views
-/// (`LLP 1024`, `LLP 1172.008.003`) without an `origin.account` product so `SecItem*`
-/// calls succeed on Simulator.
-pub(super) fn entitle_simulator_app_modules(
+pub(super) fn entitle_simulator(
     args: &mut Vec<String>,
     bundle: &Path,
-    identifier: &str,
     simulator: bool,
-    packages: &native_views::local::Packages,
-    has_account_origin: bool,
+    entitlements: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<SimulatorEntitlements> {
-    if needs_simulator_keychain_entitlements(simulator, packages, has_account_origin) {
-        account_origin::entitle(args, bundle, identifier)?;
+    if simulator && !entitlements.keychain_access_groups.is_empty() {
+        account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle
             .parent()
             .ok_or("the bundle has no product directory")?
