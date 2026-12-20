@@ -4,7 +4,9 @@ use exact_plan::bytecode::{
     instructions, page_derive, page_projection, Instruction, PageProjection,
 };
 use exact_plan::{Code, Opcode, Stdlib};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -109,12 +111,24 @@ pub(crate) fn length_input(
     Some(loaded_view(plan, ops[0].op, ops[0].args[0] as u32)?.0)
 }
 
-pub(crate) fn resource_input(plan: &Plan, id: u32) -> String {
+fn resource_input(plan: &Plan, id: u32) -> String {
     if plan.pagination(exact_plan::ResourcesId(id)).is_some() {
         format!("resources[{id}].version")
     } else {
         format!("resources[{id}].value")
     }
+}
+
+pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
+    Some(match op {
+        Opcode::LoadResource => resource_input(plan, id),
+        Opcode::PendingResource => format!("resources[{id}].pending"),
+        Opcode::FailedResource => format!("resources[{id}].failed"),
+        Opcode::FailureResource => format!("resources[{id}].failure"),
+        Opcode::PendingMutation => format!("mutations[{id}].pending"),
+        Opcode::FailedMutation | Opcode::FailureMutation => format!("mutations[{id}].failure"),
+        _ => return crate::expr::page_read(plan, op, id),
+    })
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
@@ -164,15 +178,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     }
                     continue;
                 }
-                Opcode::LoadResource => resource_input(plan, id),
-                Opcode::PendingResource => format!("resources[{id}].pending"),
-                Opcode::FailedResource => format!("resources[{id}].failed"),
-                Opcode::FailureResource => format!("resources[{id}].failure"),
-                Opcode::PendingMutation => format!("mutations[{id}].pending"),
-                Opcode::FailedMutation | Opcode::FailureMutation => {
-                    format!("mutations[{id}].failure")
-                }
-                op => match crate::expr::page_read(plan, op, id) {
+                op => match request_input(plan, op, id) {
                     Some(value) => value,
                     None => continue,
                 },
@@ -309,9 +315,34 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         owner.values(plan).join(",")
     };
     if !functions.borrow().contains_key(&id) {
+        if let Some(pending) = &scope.pending_derives {
+            pending.borrow_mut().push_back(id);
+        } else {
+            define(plan, id)?;
+        }
+    }
+    Ok(format!(
+        "d{id}({}{}{args})",
+        if d.owner.is_none() { "''" } else { "k" },
+        if args.is_empty() { "" } else { "," }
+    ))
+}
+
+// A body needs only the names of its callees. Queue them in read order so
+// lowering a dependency never nests another cached derive on the Rust stack.
+fn define(plan: &Plan, root: u32) -> Result<(), String> {
+    let pending = Pending::default();
+    pending.borrow_mut().push_back(root);
+    let mut definitions = BTreeMap::new();
+    for id in std::iter::from_fn(|| pending.borrow_mut().pop_front()) {
+        let std::collections::btree_map::Entry::Vacant(entry) = definitions.entry(id) else {
+            continue;
+        };
+        let d = &plan.derives[id as usize];
+        let joined = d.owner.is_some() && crate::routes::joined(plan);
         let mut declared = d.owner.map(|a| Scope::at_arm(plan, a)).unwrap_or_default();
         declared.turns = true;
-        declared.derive_body = true;
+        declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
         declared.ordered = string_checks(plan, d.body)
@@ -399,14 +430,13 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
             ));
         }
         definition.push('}');
-        functions.borrow_mut().insert(id, definition);
+        entry.insert(definition);
     }
-    Ok(format!(
-        "d{id}({}{}{args})",
-        if d.owner.is_none() { "''" } else { "k" },
-        if args.is_empty() { "" } else { "," }
-    ))
+    // A failed probe must not leave a cached caller with a missing dependency.
+    plan.facts.derive_functions.borrow_mut().extend(definitions);
+    Ok(())
 }
+
 // A trusted browser source runs after commit. Its prior reply may feed a
 // different read on the next turn. Only cut those edges if the full graph
 // cycles. Pending flags, joins, pages and derive edges still impose order.

@@ -1,6 +1,62 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
+/// Why an action prop did not resolve to the caller's action.
+pub(super) enum Resolve {
+    Trap(Trap),
+    Unknown(ActionsId),
+}
+
+/// Follow `action` while it is an action-prop placeholder of a framed def (`LLP 1243.002`
+/// D1/D2): walk outward through the enclosing `component_use_frames`, evaluating each
+/// curried argument in the caller's lexical context and prepending it to `args`. Leaves
+/// `scope.context` at the context the resolved action runs in.
+pub(super) fn resolve_action_prop<const DATA: bool>(
+    plan: &Plan,
+    state: &State,
+    scope: &mut Image<'_, DATA>,
+    mut action: ActionsId,
+    mut args: Vec<Value>,
+) -> Result<(ActionsId, Vec<Value>), Resolve> {
+    let mut depth = 0usize;
+    while let Some((def_id, prop_idx)) = plan.component_action_prop(action) {
+        if depth >= 16 {
+            return Err(Resolve::Trap(Trap::CallDepth { pc: 0 }));
+        }
+        depth += 1;
+        let Some((use_id, caller_context)) = scope.context.enclosing_component_use() else {
+            return Err(Resolve::Unknown(action));
+        };
+        let u = plan.component_use(exact_plan::ComponentUsesId(use_id));
+        if u.def != def_id {
+            scope.context = caller_context;
+            continue;
+        }
+        let Some(uf) = plan.use_frame(exact_plan::ComponentUsesId(use_id)) else {
+            return Err(Resolve::Unknown(action));
+        };
+        let Some(ua_id) = uf.action_args.iter().nth(prop_idx as usize) else {
+            return Err(Resolve::Unknown(action));
+        };
+        let ua = plan.component_use_action(ua_id);
+        scope.context = caller_context;
+        let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
+        for arg_id in ua.curried.iter() {
+            let expr = plan.arg(arg_id).expr;
+            let steps = state
+                .bodies
+                .resolve(plan, expr)
+                .map_err(|_| Resolve::Trap(Trap::Malformed { pc: 0 }))?;
+            let val = eval(state.run, &steps, plan, scope).map_err(Resolve::Trap)?;
+            combined.push(val);
+        }
+        combined.extend(args);
+        args = combined;
+        action = ua.target;
+    }
+    Ok((action, args))
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn press_invocation(
         &self,

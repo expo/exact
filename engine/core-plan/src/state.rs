@@ -204,6 +204,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+use actions::{resolve_action_prop, Resolve};
 #[cfg(exact_host_appkit)]
 pub use actions::HistoryStep;
 mod columns;
@@ -218,7 +219,7 @@ pub(crate) mod scheduled;
 mod settlement;
 mod splits;
 pub use geometry::{
-    geometry_bar, geometry_chrome, geometry_keyboard, geometry_keyboard_guide,
+    geometry_bar, geometry_chrome, geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide,
     geometry_keyboard_tracking, geometry_view, NativeBand,
 };
 pub use splits::OwnerBlock;
@@ -1021,65 +1022,6 @@ fn install<const DATA: bool, const SELECT: u32>(
     if let Some(live_times) = live_times {
         state.live_times = Some(live_times);
     }
-}
-
-/// Why an action prop did not resolve to the caller's action.
-enum Resolve {
-    Trap(Trap),
-    Unknown(ActionsId),
-}
-
-/// Follow `action` while it is an action-prop placeholder of a framed def (`LLP 1243.002`
-/// D1/D2): walk outward through the enclosing `component_use_frames`, evaluating each
-/// curried argument in the caller's lexical context and prepending it to `args`. Leaves
-/// `scope.context` at the context the resolved action runs in.
-fn resolve_action_prop<const DATA: bool>(
-    plan: &Plan,
-    state: &State,
-    scope: &mut Image<'_, DATA>,
-    mut action: ActionsId,
-    mut args: Vec<Value>,
-) -> Result<(ActionsId, Vec<Value>), Resolve> {
-    // Resolve framed component action-prop placeholders (`LLP 1243.002` D1/D2):
-    // walk outward through enclosing `component_use_frames`, evaluating any curried
-    // arguments in the caller's lexical context and prepending them to `args`.
-    let mut depth = 0usize;
-    while let Some((def_id, prop_idx)) = plan.component_action_prop(action) {
-        if depth >= 16 {
-            return Err(Resolve::Trap(Trap::CallDepth { pc: 0 }));
-        }
-        depth += 1;
-        let Some((use_id, caller_context)) = scope.context.enclosing_component_use() else {
-            return Err(Resolve::Unknown(action));
-        };
-        let u = plan.component_use(exact_plan::ComponentUsesId(use_id));
-        if u.def != def_id {
-            scope.context = caller_context;
-            continue;
-        }
-        let Some(uf) = plan.use_frame(exact_plan::ComponentUsesId(use_id)) else {
-            return Err(Resolve::Unknown(action));
-        };
-        let Some(ua_id) = uf.action_args.iter().nth(prop_idx as usize) else {
-            return Err(Resolve::Unknown(action));
-        };
-        let ua = plan.component_use_action(ua_id);
-        scope.context = caller_context;
-        let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
-        for arg_id in ua.curried.iter() {
-            let expr = plan.arg(arg_id).expr;
-            let steps = state
-                .bodies
-                .resolve(&plan, expr)
-                .map_err(|_| Resolve::Trap(Trap::Malformed { pc: 0 }))?;
-            let val = eval(state.run, &steps, &plan, scope).map_err(Resolve::Trap)?;
-            combined.push(val);
-        }
-        combined.extend(args);
-        args = combined;
-        action = ua.target;
-    }
-    Ok((action, args))
 }
 
 struct Image<'a, const DATA: bool> {

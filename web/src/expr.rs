@@ -170,7 +170,7 @@ pub(crate) type RangeReads = std::rc::Rc<std::cell::RefCell<std::collections::BT
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     pub turns: bool,
-    pub(crate) derive_body: bool,
+    pub(crate) pending_derives: Option<crate::derive::Pending>,
     pub(crate) gesture: bool,
     pub(crate) ordered: bool,
     pub(crate) page: bool,
@@ -298,6 +298,7 @@ impl Scope {
 struct Entry {
     js: String,
     template: Option<Box<finite_eval::Template>>,
+    unbounded_text: bool,
     condition_key: Option<String>,
     condition_taken: Option<bool>,
     subject: Option<std::rc::Rc<printer::Subject>>,
@@ -805,6 +806,7 @@ fn lower_checked(
                     }
                     Some(Entry {
                         option,
+                        unbounded_text: plan.type_(slot.ty).kind == TypeKind::String,
                         slot: (option || scope.swatch.is_some()).then_some(id),
                         ..entry(value, false)
                     })
@@ -816,8 +818,10 @@ fn lower_checked(
                 {
                     let (_, start, _, _) = scope.component_def.unwrap();
                     let prop_idx = id - start;
+                    let ty = plan.derives[id as usize].ty;
                     Some(Entry {
-                        option: is_option(plan.derives[id as usize].ty),
+                        option: is_option(ty),
+                        unbounded_text: plan.type_(ty).kind == TypeKind::String,
                         ..entry(format!("$p[{prop_idx}]"), false)
                     })
                 }
@@ -834,7 +838,11 @@ fn lower_checked(
                     // The root cannot change during a derive. Wait for the
                     // first taken read so empty lists and short circuits
                     // retain their refusal boundary.
-                    if scope.derive_body && !callbacks.is_empty() && d.owner.is_none() && !option {
+                    if scope.pending_derives.is_some()
+                        && !callbacks.is_empty()
+                        && d.owner.is_none()
+                        && !option
+                    {
                         let name = format!("$d{id}");
                         read = format!("({name}??={read})");
                         callback_reads.insert(name);
@@ -942,7 +950,8 @@ fn lower_checked(
                         printer::check_list(plan, &mut list);
                         materialize(format!("$v{}", i.pc), &mut list, &mut statements);
                     }
-                    if scope.credential_alternatives.is_some()
+                    if scope.string_choices
+                        || scope.credential_alternatives.is_some()
                         || scope.finite_items && i.op == Opcode::List
                     {
                         list.value = values
@@ -1111,6 +1120,7 @@ fn lower_checked(
                     };
                     if scope.numeric_style.is_some() && i.op == Opcode::Concat {
                         value.template = finite_eval::Template::join(&args[0], &args[1]);
+                        value.unbounded_text = value.template.is_none();
                     }
                     if scope.credential_alternatives.is_some() && i.op == Opcode::Concat {
                         value =
@@ -1146,7 +1156,8 @@ fn lower_checked(
                         projection: Some((record.js.clone(), id)),
                         ..entry(format!("{}[{id}]", record.js), false)
                     };
-                    Some(if scope.credential_alternatives.is_some() {
+                    let project = record.value.is_some() || scope.credential_alternatives.is_some();
+                    Some(if project {
                         alternatives::attach(printed, alternatives::field(&record, id as usize))
                     } else {
                         printed
