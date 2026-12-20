@@ -8,7 +8,10 @@ use recipes::{recipe, recipe_with_options};
 fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
     use publication::{identifier, manifest_id};
     let sim = Options::release(true);
-    let action = BuildAction::LinkPath { core: true };
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
     let strict = BuildAction::LinkSimulatorApp;
     let core = BuildAction::LinkOwn(Own::Core);
     let manifest = |id: &str| contract::Manifest {

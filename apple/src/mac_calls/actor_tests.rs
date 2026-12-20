@@ -16,14 +16,15 @@ impl Platform for Fixed {
 }
 
 const SOURCE: &str = r#"
-let n = 0;
+let n = 0, shared;
 const pending = new Map();
 export function count(input) {
+  if (input === "join") return shared;
   if (input === "spin") while (true) {}
   if (input === "wait") {
     const id = __exact_turn_host("local/probe#wait", "{}");
     const before = ++n;
-    return new Promise(resolve => pending.set(id, value => resolve(before + value)));
+    return shared = new Promise(resolve => pending.set(id, value => resolve(before + value)));
   }
   return ++n;
 }
@@ -43,7 +44,7 @@ struct Host {
     jobs: modules::Jobs,
     runtime: Runtime,
     batch: Batch,
-    login: actor::Login,
+    scope: actor::Scope,
     requests: mpsc::Receiver<modules::Dispatch>,
 }
 
@@ -85,8 +86,8 @@ fn host(session: u64, source: &str) -> Host {
     engine.open("/").unwrap();
     let batch = engine.take_calls();
     assert_eq!(batch.len(), 2);
-    let login = actor::Login::default();
-    let actor = actor::Actor::new("count", login.clone(), &code).unwrap();
+    let scope = actor::Scope::default();
+    let actor = actor::Actor::new("count", scope.clone(), &code).unwrap();
     assert_eq!(actor.vm.live_vm_count(), 0);
     let runtime = Runtime {
         ibex: crate::ibex_carrier::AppleIbexCarrier::open(
@@ -104,7 +105,7 @@ fn host(session: u64, source: &str) -> Host {
         jobs: modules::Jobs::new(tx, actor),
         runtime,
         batch,
-        login,
+        scope,
         requests,
     }
 }
@@ -117,7 +118,7 @@ impl Host {
     fn expect(&mut self, n: f64) {
         let replies = self
             .jobs
-            .start(&mut self.runtime, self.batch.clone(), self.login.capture());
+            .start(&mut self.runtime, self.batch.clone(), self.scope.capture());
         assert_eq!(replies.len(), 2);
         for ((_, reply), call) in replies.into_iter().zip(&self.batch) {
             assert_eq!(
@@ -134,13 +135,13 @@ impl Host {
         call.source = "count".into();
         call.args = Value::list(vec![Value::str(input)]).to_bytes();
         self.jobs
-            .start(&mut self.runtime, vec![call], self.login.capture())
+            .start(&mut self.runtime, vec![call], self.scope.capture())
     }
 
     fn parked(&mut self, index: usize) -> modules::Completion {
         assert!(self.invoke(index, "wait").is_empty());
         let (tx, rx) = mpsc::channel();
-        let nested = self.requests.try_recv().unwrap().bind(tx);
+        let nested = modules::bind(self.requests.try_recv().unwrap(), tx);
         (nested.complete.send)(Some(Ok(Value::Number(10.).to_bytes())));
         let Request::Complete(reply) = rx.try_recv().unwrap() else {
             panic!()
@@ -150,19 +151,26 @@ impl Host {
 }
 
 #[test]
-fn seeded_data_actor_isolates_sibling_and_login() {
+fn seeded_data_actor_isolates_sibling_and_scope() {
     let mut a = host(1, SOURCE);
     a.expect(1.);
     a.expect(2.);
     host(2, SOURCE).expect(1.);
     a.expect(3.);
     let late = a.parked(0);
-    let stale = a.login.capture();
-    assert!(stale.live(&a.engine));
+    let early = a.parked(1);
+    let stale = a.scope.capture();
+    assert!(stale.live(a.engine.navigation_epoch()));
     assert_eq!(a.engine.reset("/"), exact_engine_api::Verdict::Accepted);
-    assert!(!stale.live(&a.engine));
-    a.login.advance(a.engine.seen_auth_epoch());
-    assert_eq!(a.jobs.actor.reset(a.login.clone()).len(), 1);
+    assert!(!stale.live(a.engine.navigation_epoch()));
+    a.scope.advance(a.engine.navigation_epoch());
+    assert!(!stale.current());
+    assert!(a.jobs.complete(early).is_empty());
+    let retired = a.jobs.actor.reset(a.scope.clone());
+    assert_eq!(retired.len(), 2);
+    assert!(retired
+        .iter()
+        .all(|(_, reply)| matches!(reply, Reply::Called(Err(_)))));
     assert_eq!(a.jobs.actor.vm.live_vm_count(), 0);
     a.expect(1.);
     assert!(a.jobs.complete(late).is_empty());
@@ -208,28 +216,23 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
         let send = |calls| {
             worker
                 .requests
-                .send(Request::Calls(calls, worker.login.capture()))
+                .send(Request::Calls(calls, worker.scope.capture()))
                 .unwrap()
         };
         let limit = Duration::from_secs(10);
         for n in [1., second] {
             send(batch.clone());
             let output = worker.replies.recv_timeout(limit).unwrap();
-            assert_eq!(output.answers.len(), 2);
-            for ((_, reply), call) in output.answers.into_iter().zip(&batch) {
+            assert_eq!(output.len(), 2);
+            for ((_, reply), call) in output.into_iter().zip(&batch) {
                 assert_eq!(reply, value(if call.source == "count" { n } else { 1. }));
             }
         }
         let mut call = batch.iter().find(|c| c.source == "count").unwrap().clone();
         call.args = Value::list(vec![Value::str("wait")]).to_bytes();
         send(vec![call]);
-        late = Some(
-            worker
-                .nested
-                .recv_timeout(limit)
-                .unwrap()
-                .bind(worker.requests.clone()),
-        );
+        let work = worker.nested.recv_timeout(limit).unwrap();
+        late = Some(modules::bind(work, worker.requests.clone()));
     }
 }
 
@@ -258,7 +261,7 @@ fn seeded_data_actor_matches_tickets_across_awaits() {
 fn seeded_data_actor_timeout_fails_neighbors_and_rejects_queued_work() {
     let mut h = host(1, SOURCE);
     let late = h.parked(0);
-    let queued = h.login.capture();
+    let queued = h.scope.capture();
     let errors = h.invoke(1, "spin");
     assert_eq!(errors.len(), 2);
     for (_, reply) in errors {
@@ -267,10 +270,178 @@ fn seeded_data_actor_timeout_fails_neighbors_and_rejects_queued_work() {
         );
     }
     assert_eq!(h.jobs.actor.vm.live_vm_count(), 0);
+    assert!(!queued.live(h.engine.navigation_epoch()));
     let answers = h.jobs.start(&mut h.runtime, h.batch.clone(), queued);
     assert!(answers
         .iter()
         .any(|(_, r)| matches!(r, Reply::Called(Err(e)) if e.message.contains("retired"))));
     assert!(h.jobs.complete(late).is_empty());
     h.expect(1.);
+}
+
+#[test]
+fn seeded_data_actor_pump_settles_both_writes_across_reset() {
+    use exact_engine_api::{Acknowledgement, Answered, Event, Question, Verdict};
+    type Signal = mpsc::Sender<bool>;
+    unsafe extern "C" fn notify(ctx: *mut c_void, refused: bool) {
+        let _ = (&*ctx.cast::<Signal>()).send(refused);
+    }
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        drop(Box::from_raw(ctx.cast::<Signal>()));
+    }
+    let plan = contract::compile(r#"
+routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state step = 0
+  mutation saved as shape number
+  mutation plain as shape number
+  action save:
+    let now = step + 1
+    step = now
+    send saved = countCalls(now)
+    send plain = ordinary(now)
+  action resetOnly:
+    nav = reset(nav, path("home"))
+  action open:
+    nav = push(nav, "/detail")
+  view:
+    column:
+      text `${pending(saved) ? "saving" : failed(saved) ? "failed" : "idle"} ${match saved { case some(n) => n, case none => 0 }}` testId="actor"
+      text `${pending(plain) ? "saving" : "idle"} ${match plain { case some(n) => n, case none => 0 }}` testId="ordinary"
+      button "Save" press=save testId="save"
+      button "Reset" press=resetOnly testId="reset"
+      button "Open" press=open testId="open"
+"#).unwrap();
+    let bytes = plan.encode();
+    let app = exact_core_engine::ExactApp::new(plan);
+    let start = |id| {
+        let mut engine =
+            crate::core_engine(&bytes, id, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+        engine.attach_app(app.clone(), id == 1, || {});
+        let (tx, rx) = mpsc::channel::<bool>();
+        let wake = Wake {
+            context: Box::into_raw(Box::new(tx)).cast(),
+            notify,
+            release,
+        };
+        let module = compile_module(
+            "app.ts",
+            r#"
+let count = 0;
+export function countCalls(step) { return ++count; }
+export function ordinary(step) { return step * 10 + (++count); }
+"#,
+        )
+        .unwrap();
+        let worker = Worker::start(
+            BootBytes::from(bytes.as_slice()),
+            module.bytes,
+            String::new(),
+            wake,
+            "countCalls",
+        )
+        .unwrap();
+        (Session::prepared::<true>(engine).unwrap(), worker, rx)
+    };
+    let node = |s: &mut Session, id: &str| {
+        let Ok(Answered::Node(Some(n))) = s
+            .engine()
+            .unwrap()
+            .sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}")
+        };
+        n
+    };
+    let press = |s: &mut Session, id| {
+        let n = node(s, id);
+        let engine = s.engine().unwrap();
+        assert_eq!(engine.post(Event::Press { node: n }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let read = |s: &mut Session, id| {
+        let n = node(s, id);
+        let Ok(Answered::Texts(text)) = s.engine().unwrap().sync(Question::Text { node: n }) else {
+            panic!("missing text")
+        };
+        text.join("")
+    };
+    let pump = |s: &mut Session, w: &mut Worker| {
+        w.pump(s).unwrap();
+        while let Some(r) = s.take() {
+            s.acknowledge_revision(Acknowledgement {
+                session: r.header.session,
+                revision: r.header.revision,
+                generation: r.header.generation,
+            });
+        }
+    };
+    let save = |s: &mut Session, w: &mut Worker, rx: &mpsc::Receiver<bool>, reset: bool| {
+        press(s, "save");
+        pump(s, w);
+        assert_eq!(w.waiting, 2);
+        // Force a successful batch into the channel before retirement, without delivering it.
+        assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+        if reset {
+            press(s, "reset");
+        }
+        pump(s, w);
+        assert_eq!(w.waiting, 0);
+        (read(s, "actor"), read(s, "ordinary"))
+    };
+    let (mut s, mut w, rx) = start(1);
+    let (mut other, mut sibling, other_rx) = start(2);
+    pump(&mut s, &mut w);
+    pump(&mut other, &mut sibling);
+    assert_eq!(
+        save(&mut s, &mut w, &rx, false),
+        ("idle 1".into(), "idle 11".into())
+    );
+    press(&mut other, "open");
+    assert_eq!(save(&mut other, &mut sibling, &other_rx, false).0, "idle 1");
+    assert_eq!(save(&mut s, &mut w, &rx, false).0, "idle 2");
+    assert_eq!(save(&mut s, &mut w, &rx, false).0, "idle 3");
+    let (actor, ordinary) = save(&mut s, &mut w, &rx, true);
+    assert!(actor.starts_with("failed "), "{actor} / {ordinary}");
+    assert_eq!(ordinary, "idle 41");
+    assert_eq!(app.auth_epoch(), 0);
+    assert_eq!(w.scope.epoch, 1);
+    assert_eq!(save(&mut other, &mut sibling, &other_rx, false).0, "idle 2");
+    // Reset posts its own wake.
+    assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    assert_eq!(
+        save(&mut s, &mut w, &rx, false),
+        ("idle 1".into(), "idle 51".into())
+    );
+}
+
+#[test]
+fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
+    use crate::app_modules::{Notice, Pending};
+    let mut h = host(1, SOURCE);
+    assert!(h.invoke(0, "wait").is_empty());
+    assert!(h.invoke(1, "join").is_empty());
+    let (tx, rx) = mpsc::channel();
+    let mut pending = Pending::default();
+    pending
+        .inbox
+        .push(modules::bind(h.requests.try_recv().unwrap(), tx));
+    let first = &h.batch[0].capability;
+    h.engine.deliver(first, value(42.));
+    assert!(!h.engine.accepts_reply(first));
+    let notices = pending.collect(&mut h.engine, false);
+    let [Notice::Start { id, .. }] = notices.as_slice() else {
+        panic!("provider request cancelled with its first caller")
+    };
+    pending.complete(&mut h.engine, *id, true, b"10");
+    let Request::Complete(done) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    let replies = h.jobs.complete(done);
+    assert_eq!(replies.len(), 2);
+    assert!(replies
+        .iter()
+        .any(|(cap, reply)| cap.info() == h.batch[1].capability.info() && *reply == value(11.)));
 }

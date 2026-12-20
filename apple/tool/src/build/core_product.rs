@@ -158,7 +158,7 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
 
 /// Link an app selected by source path, preserving the identity declared in app.json.
 pub fn build_path(options: Options, app: &str, source: &Path, core: bool) -> Result<Product> {
-    options.link_standalone(app, source, BuildAction::LinkPath { core })
+    options.link_standalone(app, source, BuildAction::LinkPath { core, out: None })
 }
 
 /// Require an explicit identity for a standalone Simulator app.
@@ -210,7 +210,7 @@ impl Selected {
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true } | BuildAction::LinkSimulatorApp => {
+            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkSimulatorApp => {
                 (Some(Own::Core), false)
             }
             BuildAction::LinkOwn(own) => (Some(*own), false),
@@ -865,6 +865,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     // AppKit module packs need these callbacks even without a per-plan links file.
     for (enabled, flag) in [
         (plan.worlds, "exact_apple_world"),
+        (plan.data_actor.is_some(), "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
         (plan.switch_control, "exact_switch_control"),
         (plan.grouped_rows, "exact_grouped_rows"),
@@ -1140,7 +1141,7 @@ fn host_cfgs(plan: &CoreArchivePlan, links_path: Option<&str>) -> Vec<&'static s
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
-        (mac && calls, "exact_mac_calls"),
+        (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ]
     .into_iter()
     .filter_map(|(enabled, flag)| enabled.then_some(flag))

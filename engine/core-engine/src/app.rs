@@ -608,9 +608,6 @@ where
         if let Some(app) = &self.window.app {
             let next = app.broadcast_fence(self.view.scene.session(), self.url.clone());
             self.window.seen_auth_epoch = next;
-        } else if cfg!(feature = "login-reset") {
-            // A single-window login reset has no ExactApp to broadcast the fence.
-            self.window.seen_auth_epoch += 1;
         }
     }
 
@@ -666,13 +663,10 @@ where
         self.window.seen_auth_epoch
     }
 
-    /// Provider callbacks can arrive before this window processes a sibling's sign-out.
-    #[cfg(feature = "login-reset")]
-    pub fn current_auth_epoch(&self) -> u64 {
-        self.window
-            .app
-            .as_ref()
-            .map_or(self.seen_auth_epoch(), |app| app.auth_epoch())
+    /// A reset is local unless the app broadcasts an authentication fence.
+    #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+    pub fn navigation_epoch(&self) -> u64 {
+        self.window.navigation_epoch + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
     }
 
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).

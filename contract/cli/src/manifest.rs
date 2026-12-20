@@ -76,6 +76,14 @@ fn read_manifest(
 }
 
 impl Manifest {
+    /// Include malformed declarations so packaging reports the same errors as checking.
+    pub fn declares_data_actor(dir: &Path) -> bool {
+        match Self::read_diagnostics(dir) {
+            Ok(m) => m.data_actor().is_some(),
+            Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
+        }
+    }
+
     /// The manifest schema fixes the lifetime and admits exactly one name.
     pub fn data_actor(&self) -> Option<&str> {
         self.json["dataActor"]["sources"][0].as_str()
@@ -87,13 +95,8 @@ impl Manifest {
         standalone_apple: bool,
         development: bool,
     ) -> Result<(), String> {
-        if self.data_actor().is_some() {
-            if !standalone_apple {
-                return Err("app.json/dataActor requires a standalone iOS or macOS app. Remove dataActor for other hosts.".into());
-            }
-            if !development {
-                return Err("app.json/dataActor requires a development build pending device qualification. Remove dataActor for release.".into());
-            }
+        if self.data_actor().is_some() && !(standalone_apple && development) {
+            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
     }

@@ -114,19 +114,8 @@ pub use origin_product::{
 };
 mod app_bytecode;
 
-/// Check the actor and its ordinary siblings with the same TypeScript compiler as the build.
-pub fn check_data_actor(
-    plan: &exact_plan::Plan,
-    map: &contract::SourceMap,
-) -> std::result::Result<(), String> {
-    if map
-        .admitted_manifest()
-        .is_some_and(|(m, _)| m.data_actor().is_some())
-    {
-        app_bytecode::resolve(map.compiled_app_root(), plan, map, true, false)?;
-    }
-    Ok(())
-}
+pub mod actor;
+
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -184,6 +173,7 @@ enum BuildAction<'a> {
     LinkOwn(core_product::Own),
     LinkPath {
         core: bool,
+        out: Option<&'a Path>,
     },
     LinkSimulatorApp,
     ModuleHost(&'a Path),
@@ -269,7 +259,7 @@ fn build_at(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(_)
-            | BuildAction::LinkPath { core: true }
+            | BuildAction::LinkPath { core: true, .. }
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
@@ -426,6 +416,10 @@ fn build_at(
     let out = resident
         .map(|(_, out, _)| out.to_path_buf())
         .or_else(|| matrix.as_ref().map(|root| root.join(&name)))
+        .or_else(|| match action {
+            BuildAction::LinkPath { out, .. } => out.map(Path::to_owned),
+            _ => None,
+        })
         .unwrap_or_else(|| product_directory(&name));
     #[cfg(test)]
     let out = match &action {

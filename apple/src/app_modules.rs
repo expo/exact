@@ -18,7 +18,7 @@ pub(crate) struct Completion {
 fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool {
     #[cfg(feature = "data-actor")]
     if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
-        return lease.live(engine);
+        return lease.live(engine.navigation_epoch());
     }
     engine.accepts_reply(cap)
 }

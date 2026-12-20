@@ -17,6 +17,36 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
+fn check_actor(
+    request: &Request,
+    host: &str,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Result<(), String> {
+    let Some((manifest, _)) = map
+        .admitted_manifest()
+        .filter(|(m, _)| m.data_actor().is_some())
+    else {
+        return Ok(());
+    };
+    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
+    let flag = |name| request.flags.get(name) == Some(&true);
+    let standalone = matches!(host, "ios" | "macos" | "preview")
+        && arg("host-pack").is_none()
+        && !flag("export-host-pack")
+        && !flag("allow-unpinned-host-pack")
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    manifest.admit_data_actor(
+        standalone,
+        !flag("release") && arg("profile").unwrap_or("direct") == "direct",
+    )?;
+    if host == "ios" {
+        exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+        exact_apple_tool::build::actor::check(plan, map)?;
+    }
+    Ok(())
+}
+
 fn diag_id_for(error: &contract::CompileError) -> Id {
     if error.is_warning() {
         return match error.id.as_str() {
@@ -117,10 +147,13 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         return None;
     }
     let manifest = contract::Manifest::read(path.parent()?).ok()?;
-    let hosts = ["ios", "macos", "android", "web", "linux"]
+    let mut hosts = ["ios", "macos", "android", "web", "linux"]
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
+    if hosts.is_empty() && manifest.data_actor().is_some() {
+        hosts.push("ios");
+    }
     if hosts.is_empty() {
         return None;
     }
@@ -242,12 +275,7 @@ pub(super) fn check_source(
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
-    let actor_only = host.is_none()
-        && report.ok
-        && path.parent().is_some_and(|dir| {
-            contract::Manifest::read(dir).is_ok_and(|m| m.data_actor().is_some())
-        });
-    let admission_plan = host.or(actor_only.then_some("ios")).and_then(|host| {
+    let admission_plan = host.and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
         let blocks_admission = |d: &contract::CheckDiagnostic| {
@@ -268,12 +296,6 @@ pub(super) fn check_source(
         }
         match session.check_target(&path, request.host, &mut report.files) {
             Ok(Ordinary(plan, map)) if host == "ios" => {
-                if let Err(why) = exact_apple_tool::build::check_data_actor(&plan, &map) {
-                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
-                }
-                if actor_only {
-                    return None;
-                }
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
                     Ok(plan) => Some((host, plan, map, false)),
                     Err(why) => {
@@ -399,6 +421,9 @@ pub(super) fn check_source(
     }
     if let Some((host, plan, ref map, is_origin)) = admission_plan {
         let app_dir = map.compiled_app_root();
+        if let Err(why) = check_actor(request, host, &plan, map) {
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+        }
         let ctx = admit::AdmissionContext {
             plan: &plan,
             map,

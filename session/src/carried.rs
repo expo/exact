@@ -579,6 +579,9 @@ fn compile_module(
     build: Option<crate::cli::AppBuilder>,
 ) -> Result<Module, String> {
     use exact_js_ibex_compile::{compile_app_entry, AppEntry};
+    if let Some((manifest, _)) = map.admitted_manifest() {
+        manifest.admit_data_actor(false, true)?;
+    }
 
     if let Some(build) = build {
         if let Some(answers) = (build.rust)(app, plan)? {

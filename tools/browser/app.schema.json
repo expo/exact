@@ -1098,12 +1098,12 @@
       "x-ios-impact": "native-binary"
     },
     "dataActor": {
-      "description": "Keep one app.ts source in a private realm for the current session and login.",
+      "description": "Keep one app.ts source in a private realm until navigation resets or the session ends.",
       "type": "object",
       "additionalProperties": false,
       "required": ["scope", "sources"],
       "properties": {
-        "scope": { "const": "session-login" },
+        "scope": { "const": "session-reset" },
         "sources": {
           "type": "array",
           "minItems": 1,

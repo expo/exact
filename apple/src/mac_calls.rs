@@ -109,17 +109,11 @@ impl Runtime {
 mod modules;
 
 #[cfg(feature = "data-actor")]
-pub(crate) mod actor;
-
-struct Output {
-    answers: Answers,
-    #[cfg(feature = "data-actor")]
-    epoch: u64,
-}
+pub(crate) use exact_js_ibex::actor::session as actor;
 
 enum Request {
     #[cfg(feature = "data-actor")]
-    Reset(actor::Login),
+    Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
     Close,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -131,9 +125,11 @@ enum Request {
 
 struct Worker {
     requests: mpsc::Sender<Request>,
-    replies: mpsc::Receiver<Output>,
+    replies: mpsc::Receiver<Answers>,
     #[cfg(feature = "data-actor")]
-    login: actor::Login,
+    issued: actor::Issued,
+    #[cfg(feature = "data-actor")]
+    scope: actor::Scope,
     waiting: usize,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     nested: mpsc::Receiver<modules::Dispatch>,
@@ -152,9 +148,9 @@ impl Worker {
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         let (dispatch, nested) = mpsc::channel();
         #[cfg(feature = "data-actor")]
-        let login = actor::Login::default();
+        let scope = actor::Scope::default();
         #[cfg(feature = "data-actor")]
-        let initial = login.clone();
+        let initial = scope.clone();
         thread::Builder::new()
             .name("exact.mac.calls".into())
             .spawn(move || {
@@ -176,11 +172,9 @@ impl Worker {
                     wake.post(true);
                 }
                 for request in receive {
-                    #[cfg(feature = "data-actor")]
-                    let epoch = jobs.actor.login.epoch;
                     let answers = match request {
                         #[cfg(feature = "data-actor")]
-                        Request::Reset(login) => jobs.actor.reset(login),
+                        Request::Reset(scope) => jobs.actor.reset(scope),
                         #[cfg(feature = "data-actor")]
                         Request::Close => break,
                         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -207,15 +201,7 @@ impl Worker {
                             continue;
                         }
                     };
-                    if !answers.is_empty()
-                        && send
-                            .send(Output {
-                                answers,
-                                #[cfg(feature = "data-actor")]
-                                epoch,
-                            })
-                            .is_err()
-                    {
+                    if !answers.is_empty() && send.send(answers).is_err() {
                         break;
                     }
                     wake.post(false);
@@ -232,7 +218,9 @@ impl Worker {
             replies,
             waiting: 0,
             #[cfg(feature = "data-actor")]
-            login,
+            issued: actor::Issued::new(source),
+            #[cfg(feature = "data-actor")]
+            scope,
             #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
             nested,
         })
@@ -240,18 +228,13 @@ impl Worker {
 
     fn exchange(
         &mut self,
-        next: impl FnOnce(Answers) -> Result<Batch, String>,
+        next: impl FnOnce(&mut Self, Answers) -> Result<Batch, String>,
     ) -> Result<(), String> {
         let mut answers = Vec::new();
         while self.waiting != 0 {
             match self.replies.try_recv() {
-                Ok(output) => {
-                    let replies = output.answers;
+                Ok(replies) => {
                     self.waiting -= replies.len();
-                    #[cfg(feature = "data-actor")]
-                    if self.login.epoch != output.epoch {
-                        continue;
-                    }
                     if answers.is_empty() {
                         answers = replies;
                     } else {
@@ -268,14 +251,16 @@ impl Worker {
         if self.waiting != 0 {
             return Ok(());
         }
-        let calls = next(answers)?;
+        let calls = next(self, answers)?;
+        #[cfg(feature = "data-actor")]
+        self.issued.record::<CoreEngine>(&calls, self.scope.epoch);
         if !calls.is_empty() {
             self.waiting += calls.len();
             self.requests
                 .send(Request::Calls(
                     calls,
                     #[cfg(feature = "data-actor")]
-                    self.login.capture(),
+                    self.scope.capture(),
                 ))
                 .map_err(|_| "Mac app worker closed")?;
         }
@@ -286,36 +271,44 @@ impl Worker {
     fn drain_nested(&self) -> impl Iterator<Item = crate::app_modules::Nested<Ticket>> + '_ {
         self.nested
             .try_iter()
-            .map(move |work| work.bind(self.requests.clone()))
+            .map(move |work| modules::bind(work, self.requests.clone()))
     }
 
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
-        #[cfg(feature = "data-actor")]
-        {
-            let engine = &mut session.engine()?.engine;
-            engine.sync_auth_fence();
-            let epoch = engine.seen_auth_epoch();
-            if epoch != self.login.epoch {
-                self.login.advance(epoch);
-                self.requests
-                    .send(Request::Reset(self.login.clone()))
-                    .map_err(|_| "actor worker closed")?;
-            }
-        }
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         for work in self.drain_nested() {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
             pending.inbox.push(work);
         }
-        self.exchange(|answers| {
+        self.exchange(|_worker, answers| {
             for (ticket, reply) in answers {
                 // Only the engine can decide whether a reply still applies after navigation.
                 let settle = session.settler();
                 let loaded = session.engine()?;
                 let before = loaded.engine.next_turn_index();
+                #[cfg(feature = "data-actor")]
+                let reply = _worker.issued.settle(
+                    ticket.info().ticket,
+                    loaded.engine.navigation_epoch(),
+                    reply,
+                );
                 let _ = loaded.engine.deliver(&ticket, reply);
                 if before != loaded.engine.next_turn_index() {
                     settle(loaded);
+                }
+            }
+            #[cfg(feature = "data-actor")]
+            {
+                // A reply handler can itself reset navigation before issuing the next call.
+                let engine = &mut session.engine()?.engine;
+                engine.sync_auth_fence();
+                let epoch = engine.navigation_epoch();
+                if epoch != _worker.scope.epoch {
+                    _worker.scope.advance(epoch);
+                    _worker
+                        .requests
+                        .send(Request::Reset(_worker.scope.clone()))
+                        .map_err(|_| "actor worker closed")?;
                 }
             }
             session.ordinary_calls()
@@ -378,6 +371,7 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
 /// # Safety
 /// The live call worker belongs to this window and is exclusively borrowed on main.
 #[doc(hidden)]
+#[cfg(not(feature = "data-actor"))]
 pub unsafe fn exchange_worker_calls(
     raw: *mut c_void,
     next: impl FnOnce(Answers) -> Result<Batch, String>,
@@ -385,7 +379,7 @@ pub unsafe fn exchange_worker_calls(
     raw.cast::<Worker>()
         .as_mut()
         .ok_or("missing app worker")?
-        .exchange(next)
+        .exchange(|_, answers| next(answers))
 }
 
 /// # Safety
@@ -511,7 +505,7 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
 #[cfg(feature = "data-actor")]
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.login.invalidate();
+        self.scope.invalidate();
         // Provider callbacks can still own senders after the window closes.
         let _ = self.requests.send(Request::Close);
     }

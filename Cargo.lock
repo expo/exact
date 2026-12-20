@@ -1446,7 +1446,6 @@ dependencies = [
  "exact-text-typeset",
  "libc",
  "serde_json",
- "sha2 0.10.9",
  "toml",
 ]
 
@@ -1473,6 +1472,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-module-schema",
+ "exact-op",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",

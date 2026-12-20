@@ -32,6 +32,49 @@ pub struct NativeReason {
     pub key: Option<String>,
 }
 
+pub fn standalone_sdk(sdk: Option<&str>, unsigned: bool) -> Result<SdkTarget, String> {
+    let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
+    if (sdk == SdkTarget::Device) != unsigned {
+        return Err("For dataActor use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately. Release awaits verification on a physical iPhone.".into());
+    }
+    Ok(sdk)
+}
+
+/// The standalone linker uses the manifest's identity and leaves device signing to the caller.
+pub fn standalone_plan(
+    request: &exact_op::Request,
+) -> Result<(SdkTarget, exact_op::Outcome), String> {
+    let sdk = standalone_sdk(request.string("sdk"), request.flag("unsigned"))?;
+    if [
+        "bundle-id",
+        "version",
+        "build-number",
+        "sign-identity",
+        "store-input",
+        "expect",
+        "notary-profile",
+    ]
+    .iter()
+    .any(|key| request.arg(key).is_some())
+        || request.flag("dmg")
+    {
+        return Err("dataActor uses the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately. Release awaits verification on a physical iPhone.".into());
+    }
+    let mut result = serde_json::json!({
+        "target":"ios","release":false,"profile":"direct","flavor":"development","sdk":sdk.as_str(),
+        "build_mode":"local-xcode","stampable":false,"distributable":false,
+        "permits_native_code_ota":false,"privacy_manifest":null,"symbol_archive":null
+    });
+    if request.flag("plan") {
+        result["state"] = serde_json::json!("prepared");
+    }
+    let text = format!(
+        "Link a standalone {} development bundle locally with Xcode.",
+        sdk.as_str()
+    );
+    Ok((sdk, exact_op::Outcome::new(result, text)))
+}
+
 fn push(
     out: &mut Vec<NativeReason>,
     kind: &str,

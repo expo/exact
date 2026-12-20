@@ -1,6 +1,6 @@
 # Write app logic in TypeScript
 
-An app's `app.ts` holds functions that Contract calls by name, for work that is easier to write in TypeScript than in Contract, such as parsing, formatting, checking input and calculating. The web runs `app.ts` as JavaScript modules in the browser. Native hosts compile it to bytecode and run it in ibex, Exact's JavaScript engine, and `exact test` runs it the same way.
+An app's `app.ts` holds functions that Contract calls by name, for work that is easier to write in TypeScript than in Contract, such as parsing, formatting, checking input and calculating. The web runs `app.ts` as JavaScript modules in the browser. Native hosts compile it to bytecode and run it in ibex, Exact's JavaScript engine, and `exact test` uses ibex for ordinary sources.
 
 By default, a function in `app.ts` computes its answer from its arguments or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
 
@@ -155,11 +155,13 @@ No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any pr
 
 ## Share TypeScript state across calls
 
-In a standalone iOS or macOS development app, one named source can keep a client in memory for one session and login. Add this field to `app.json` and call `countCalls` from Contract as usual.
+**Only development builds support this declaration until verification on a physical iPhone and approval of the beta waiver.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
+
+Add this field to `app.json` to keep one TypeScript client in memory between calls. Name exactly one Contract app source exported from `app.ts`.
 
 ```json
 {
-  "dataActor": { "scope": "session-login", "sources": ["countCalls"] }
+  "dataActor": { "scope": "session-reset", "sources": ["countCalls"] }
 }
 ```
 
@@ -175,9 +177,11 @@ For example, bind `resource calls = countCalls(step) as shape number else empty(
 
 Use the same pattern to share a pending write or a token refresh. Await an operation from an app-owned module and keep credentials in that module. The actor cannot use fetch, sockets or timers. It returns one answer per call. Save anything you need after a restart separately.
 
-On sign-out, reset navigation with `nav = reset(nav, path("home"))`, using your own route name. The next call starts fresh. Closing the session, reloading code, installing an update or rolling back also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+**Reset navigation when you change users.** Standalone apps have no host sign-in event. Changing a user ID in state leaves the client intact. Run `nav = reset(nav, path("home"))` on sign-out or an account switch, using your own route name. Every reset discards the client, even when returning home for another reason. Push and back keep it. Each window has its own client. An unguarded reset affects only that window. Guarded routes share the app’s sign-out notification.
 
-Run `exact check ios` or `exact check macos` first. Build with `exact-apple-tool build simulator development --app app.contract` or `exact build macos`. Release builds, shared development hosts (including `exact build ios`), account apps, web, Android and `render=build` do not support this field.
+A reset fails outstanding actor calls. Ordinary calls still deliver their replies. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+
+Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. Exercise the client in the built app. The hostless runner, including `exact test`, refuses this declaration. Shared development hosts, account and collection apps, Canvas products, web, Android and `render=build` also refuse it.
 
 ## Keep a client for one iOS session
 
@@ -311,7 +315,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `fetch` and `setTimeout` | No | No |
 | `window`, `document`, `navigator`, `self` | No | No |
 
-The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no `fetch` or `Intl`: the build accepts them, and a call that uses one fails.
+The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no `fetch` or `Intl`. In an ordinary app a call that uses either fails. An app declaring `dataActor` also rejects `fetch` at build time.
 
 `app.ts` declares grants in one export, one grant on each line:
 

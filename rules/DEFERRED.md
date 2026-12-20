@@ -144,14 +144,15 @@ Without one of the two, a reviewer refuses the change.
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
 
-- **One TypeScript data actor per session and login** (LLP 1192 D1,
+- **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   declared source in ordinary standalone iOS and macOS development apps.
-  The Apple worker retains its realm from first use until the session,
-  login or code changes. Release builds await ratification and physical
-  iPhone qualification. New globals, durable state, streaming and heap
-  migration remain deferred.
+  The Apple worker retains its realm from first use until navigation
+  resets, the session ends or code changes. Standalone apps must reset
+  navigation on every account change. Release builds await ratification
+  and physical iPhone qualification. New globals, durable state, streaming
+  and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,

@@ -194,6 +194,9 @@ fn process(
             return start(begun, &app, prepared, carriers);
         }
     };
+    if let Some((manifest, _)) = map.admitted_manifest() {
+        manifest.admit_data_actor(false, true)?;
+    }
     let compiled = Compiled::mapped(plan, &map, app.clone())?;
     let session = identity(&app);
     let mut engine = match build.host {

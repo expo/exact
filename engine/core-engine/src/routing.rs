@@ -546,7 +546,7 @@ where
             },
             &mut writes,
         );
-        if broadcast && verdict == Verdict::Accepted && resets_login(&self.plan) {
+        if broadcast && verdict == Verdict::Accepted && self.window.record_reset(&self.plan) {
             #[cfg(not(exact_core_no_std))]
             Self::discard_android_urls(self.session.as_mut(), &mut self.window);
             self.broadcast_auth_fence_if_attached();
@@ -994,6 +994,13 @@ where
     }
 }
 
-pub(super) fn resets_login(plan: &Plan) -> bool {
-    cfg!(feature = "login-reset") || !plan.route_guards.is_empty()
+impl WindowState {
+    pub(super) fn record_reset(&mut self, plan: &Plan) -> bool {
+        let guarded = !plan.route_guards.is_empty();
+        #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+        if !guarded || self.app.is_none() {
+            self.navigation_epoch += 1;
+        }
+        guarded
+    }
 }
