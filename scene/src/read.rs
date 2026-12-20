@@ -63,6 +63,12 @@ impl PartialEq for StackEntry<'_> {
 }
 
 impl Snapshot {
+    /// Number of live nodes, including those without a platform view.
+    #[doc(hidden)]
+    pub fn node_count(&self) -> usize {
+        self.items.len()
+    }
+
     pub fn item(&self, node: u32) -> Option<&Item> {
         self.items.get(&node)
     }
