@@ -13,7 +13,7 @@ use super::check_admit::{self as admit, rel_display};
 mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "Use a literal angle around the z axis on a view, text, image or button with no children.";
+    "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
     if error.is_warning() {
