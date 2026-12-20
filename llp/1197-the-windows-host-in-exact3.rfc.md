@@ -58,8 +58,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   For a keyboard request use the focused control only if some part
   is visible. Reject stale frames as for a primary press. Do not
   invoke `press` or authorize a clipboard write. Files selects the
-  row and shows its actions without opening the folder. The display
-  does not yet present a native shortcut menu for `contextPopover`.
+  row and shows its actions without opening the folder.
   [Check the two targets at 200%](../host/windows/tests/window.rs).
 - **Shortcut actions.** With `shortcut-menu` link the displayed
   control's `contextPopover` to one automatic popover with role
@@ -76,6 +75,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   states before pressing the chosen button. A new request invalidates
   the old one even when the commands are identical. Files declares
   its actions in Contract. Only a folder enables Open folder.
+
+  Post a snapshot to the window thread after presentation. Anchor
+  a keyboard request below the visible portion of the focused control.
+  For a pointer use the request point. Show a [Windows shortcut menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-trackpopupmenuex)
+  without holding a lock during the nested message loop. Use literal
+  labels and reserve zero for cancellation. Queue the returned command
+  behind earlier input. Drop it on a different frame or lost focus.
+  Only a foreground choice can authorize a clipboard write.
+  [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
 - **Display shortcuts.** Forward F5 and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button

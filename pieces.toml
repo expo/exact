@@ -3823,6 +3823,7 @@ grow = [
   [10, "Trim nonwrapping DirectWrite labels with an ellipsis without reusing clipped layouts (LLP 1197 D3)."],
   [1, "Supply the Files manifest for copying selected names (LLP 1197 D1)."],
   [24, "Route keyboard and client requests for a shortcut menu through the versioned input queue (LLP 1197 D1)."],
+  [165, "Present an optional Windows shortcut menu on the window thread and queue a choice for the same displayed frame (LLP 1197 D1)."],
 ]
 
 [[piece]]
