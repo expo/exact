@@ -137,8 +137,11 @@ impl<C: Clone> Books<C> {
     }
     /// HTTP work not yet answered or cancelled; a call is the carrier's to answer.
     fn outstanding(&self) -> Vec<Seen> {
-        self.outstanding
-            .iter()
+        self.requests(self.outstanding.iter())
+    }
+
+    fn requests<'a>(&self, tickets: impl Iterator<Item = &'a Ticket>) -> Vec<Seen> {
+        tickets
             .filter(|t| !self.is_call(t))
             .map(|t| self.held[t].1.clone())
             .collect()
@@ -545,6 +548,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 )
             }
             Op::Turns(from) => Answer::Turns(self.engine.turns(from)),
+            Op::Progress => Answer::Progress(self.progress()),
+            Op::Effects { from, reply } => self.effects(from, reply),
             Op::Outstanding => Answer::Work(self.books.outstanding()),
             Op::Reopen(id) => return self.reopen(&id),
             Op::Record(range) => return self.record(&range).map(Answer::Record),
@@ -574,12 +579,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 unreachable!("the session's loop answers these")
             }
         };
-        match &answer {
-            Answer::Revision(Ok(Some(r))) => self.seen.engine = r.header.revision,
-            Answer::Verdict(Verdict::Accepted) => {
-                if let Some(Acknowledge(shown)) = &host {
-                    self.seen.presented = shown.revision;
-                }
+        match (&answer, &host) {
+            (Answer::Revision(Ok(Some(r))), _) => self.seen.engine = r.header.revision,
+            (Answer::Verdict(Verdict::Accepted), Some(Acknowledge(shown))) => {
+                self.seen.presented = shown.revision;
             }
             _ => {}
         }
