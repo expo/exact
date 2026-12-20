@@ -53,6 +53,7 @@ pub(crate) struct PublicationWork {
     pub(crate) copied_route_rows: std::cell::Cell<usize>,
     pub(crate) rebuild_view_index: bool,
     pub(crate) action_body_visits: std::cell::Cell<usize>,
+    pub(crate) initializer_visits: std::cell::Cell<usize>,
     pub(crate) handler_node_visits: std::cell::Cell<usize>,
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,

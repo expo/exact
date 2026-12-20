@@ -961,8 +961,17 @@ pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
 pub(crate) fn delayed(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
     (slot.owner.is_some() || slot.late) && !constant(plan, slot)
 }
-pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
+fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
     use exact_plan::Opcode::*;
+    #[cfg(test)]
+    {
+        let visits = &plan.facts.publication_work.initializer_visits;
+        visits.set(visits.get() + 1);
+    }
+    let slot = plan
+        .slots
+        .get(index as usize)
+        .ok_or("initializer slot is absent")?;
     if slot.persist && slot.owner.is_some() {
         return Err(crate::list_maximum::without_carrier(
             plan,
@@ -971,11 +980,6 @@ pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
             "source persisted state needs a session persistence carrier; remove persist",
         ));
     }
-    let index = plan
-        .slots
-        .iter()
-        .position(|s| s.name == slot.name)
-        .ok_or("initializer slot is absent")?;
     for instruction in exact_plan::bytecode::instructions(plan.code(slot.init)) {
         let i = instruction.map_err(|e| format!("source state initializer instruction: {e:?}"))?;
         let allowed = match i.op {
@@ -1016,18 +1020,17 @@ pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
             return Err(format!("source state initializer `{}` {read} before its input is available; read earlier state, route inputs, or a resource in an activated component", plan.str(slot.name)));
         }
     }
-    Ok(())
+    Ok(slot)
 }
 pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) -> String {
-    let slot = &plan.slots[id as usize];
     let site = format!("slot:{id}");
-    match state(plan, slot) {
+    match state(plan, id) {
         Err(why) => {
             census.refuse(site, why);
             "null".into()
         }
-        Ok(()) if delayed(plan, slot) => "null".into(),
-        Ok(()) => crate::list_maximum::admit(
+        Ok(slot) if delayed(plan, slot) => "null".into(),
+        Ok(slot) => crate::list_maximum::admit(
             plan,
             slot.ty,
             census.expression(plan, slot.init, &crate::expr::Scope::default(), &site),

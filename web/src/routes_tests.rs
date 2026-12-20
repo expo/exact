@@ -656,3 +656,27 @@ fn lowering_a_page_visits_each_action_body_once_for_membership() {
         assert_eq!(plan.facts.publication_work.action_body_visits.get(), count);
     }
 }
+
+#[test]
+fn initializer_admission_visits_one_declaration_per_slot() {
+    for count in [4, 32] {
+        let mut source = String::from("component App:\n");
+        for i in 0..count {
+            source.push_str(&format!("  state v{i} = {i}\n"));
+        }
+        source.push_str("  view:\n    text v0.toString()\n");
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let mut census = Census::default();
+        for id in 0..count {
+            assert_eq!(
+                crate::resource::sources::initial(&plan, id, &mut census),
+                id.to_string()
+            );
+        }
+        assert_eq!(
+            plan.facts.publication_work.initializer_visits.get(),
+            count as usize
+        );
+    }
+}
