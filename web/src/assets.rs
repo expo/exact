@@ -962,7 +962,7 @@ pub(crate) fn collect(
     if !dynamic_seeds.is_empty() {
         sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
     }
-    let mut add = |result: &mut Collected, name: &str| -> Result<(), String> {
+    let mut add = |result: &mut Collected, name: &str, font: bool| -> Result<(), String> {
         if result.fingerprints.contains_key(name) {
             return Ok(());
         }
@@ -1002,7 +1002,11 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let published_path = hashed_path(name, &digest);
+        // The web serves a face as WOFF2, whatever source the native hosts bundle.
+        let published_path = match name.rsplit_once('.') {
+            Some((stem, _)) if font => hashed_path(&format!("{stem}.woff2"), &digest),
+            _ => hashed_path(name, &digest),
+        };
         let dims = Some(crate::img_dims::decode(&bytes));
         let emitted = prior
             .filter(|asset| asset.digest == digest)
@@ -1018,17 +1022,29 @@ pub(crate) fn collect(
             },
         );
         if emit {
+            let bytes = if font {
+                crate::woff2::encode(&bytes).map_err(|why| {
+                    format!("Cannot encode the font {name} as WOFF2: {why}; use a valid TTF or OTF file")
+                })?
+            } else {
+                bytes
+            };
             result.files.insert(published_path, bytes);
         }
         Ok(())
     };
     if let Some(m) = manifest {
-        head::emit(plan, m, &mut result, &mut add)?;
+        head::emit(plan, m, &mut result, |result, name| {
+            add(result, name, false)
+        })?;
     }
-    let fonts = plan.faces.iter().map(|face| plan.str(face.source));
-    let urls = sources.iter().map(String::as_str).chain(fonts);
-    for (name, _) in urls.filter_map(local_asset) {
-        add(&mut result, name)?;
+    for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
+        add(&mut result, name, false)?;
+    }
+    for face in plan.faces.iter() {
+        if let Some((name, _)) = local_asset(plan.str(face.source)) {
+            add(&mut result, name, true)?;
+        }
     }
     Ok(result)
 }

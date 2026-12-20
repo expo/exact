@@ -551,14 +551,14 @@ component App
     .unwrap();
     let result = build(app.path(), &out);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let font = published_asset(&out, "Book", "ttf");
+    // The web serves the TTF face as WOFF2; native hosts bundle the TTF.
+    let font = published_asset(&out, "Book", "woff2");
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains(&format!(
-        "@font-face{{font-family:\"Book\";src:url(\"/assets/{}\");font-weight:100 900;",
+        "@font-face{{font-family:\"Book\";src:url(\"/assets/{}\") format(\"woff2\");font-weight:100 900;",
         font.file_name().unwrap().to_str().unwrap()
     )));
-    assert_eq!(
-        std::fs::read(font).unwrap(),
-        include_bytes!("fixtures/InterVariable.ttf").as_slice()
-    );
+    let woff2 = std::fs::read(font).unwrap();
+    assert_eq!(&woff2[..4], b"wOF2");
+    assert!(woff2.len() < include_bytes!("fixtures/InterVariable.ttf").len() / 2);
 }

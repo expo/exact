@@ -81,7 +81,10 @@ impl Lowerer<'_> {
                 if lower.ends_with(".woff2") {
                     return err(
                         "lower-font-format",
-                        format!("`{}` is WOFF2; v1 font sources are TTF or OTF", face.source),
+                        format!(
+                            "`{}` is WOFF2; declare the TTF or OTF file, which the web build encodes as WOFF2",
+                            face.source
+                        ),
                         face.span,
                     );
                 }

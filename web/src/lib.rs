@@ -109,6 +109,7 @@ pub(crate) mod web_keep;
 pub(crate) mod web_persist;
 mod window_mode;
 pub mod witness;
+mod woff2;
 pub(crate) mod world;
 
 use std::{
