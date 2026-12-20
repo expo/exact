@@ -135,7 +135,12 @@ impl<T: LayoutTree> LayoutJob<T> {
                 let id = counts.len() as u32;
                 let (owner, key) = if positioned || isolates {
                     let z = level.unwrap_or(0);
-                    (context, ([-1, 2, 3][(z.signum() + 1) as usize], z))
+                    let phase = match z.cmp(&0) {
+                        core::cmp::Ordering::Less => -1,
+                        core::cmp::Ordering::Equal => 2,
+                        core::cmp::Ordering::Greater => 3,
+                    };
+                    (context, (phase, z))
                 } else {
                     (flow, (1, 0))
                 };
@@ -153,12 +158,11 @@ impl<T: LayoutTree> LayoutJob<T> {
                     head = painted[head as usize].1;
                 }
                 counts[flow as usize] += (entries.len() - start) as u32;
-                if entries.len() - start > 1 {
-                    entries[start..].sort_by_key(|&(_, _, e)| match e {
-                        Entry::Box(i) => painted[i as usize].0.index,
-                        Entry::Group(_) => 0,
-                    });
-                }
+                // The chain is newest first. Break index ties in traversal order.
+                entries[start..].sort_unstable_by_key(|&(_, _, e)| match e {
+                    Entry::Box(i) => (painted[i as usize].0.index, i),
+                    Entry::Group(_) => unreachable!(),
+                });
             }
             let items = matches!(s.display, Display::Flex | Display::Grid);
             let order_key = |c| {
@@ -181,16 +185,18 @@ impl<T: LayoutTree> LayoutJob<T> {
         if !boxes.is_empty() {
             return Err(LayoutRefusal::UnlinkedSolver("paint-anonymous-fragment"));
         }
-        let mut sum = 0u32;
-        for c in &mut counts {
-            (*c, sum) = (sum, sum + *c);
+        // Each end offset becomes the start of its group as we fill it backwards.
+        let mut sum = 0;
+        for count in &mut counts {
+            sum += *count;
+            *count = sum;
         }
-        let mut cursor = counts.clone();
+        counts.push(sum);
         let mut flat = vec![((0i8, 0i32), Entry::Group(0)); entries.len()];
-        for (group, key, entry) in entries {
-            let slot = &mut cursor[group as usize];
+        for (group, key, entry) in entries.into_iter().rev() {
+            let slot = &mut counts[group as usize];
+            *slot -= 1;
             flat[*slot as usize] = (key, entry);
-            *slot += 1;
         }
         let mut output = Vec::with_capacity(painted.len());
         let mut stack = vec![Entry::Group(0)];
@@ -198,11 +204,9 @@ impl<T: LayoutTree> LayoutJob<T> {
             match entry {
                 Entry::Box(i) => output.push(painted[i as usize].0),
                 Entry::Group(id) => {
-                    let slice =
-                        &mut flat[counts[id as usize] as usize..cursor[id as usize] as usize];
-                    if slice.len() > 1 {
-                        slice.sort_by_key(|(key, _)| *key);
-                    }
+                    let i = id as usize;
+                    let slice = &mut flat[counts[i] as usize..counts[i + 1] as usize];
+                    slice.sort_by_key(|(key, _)| *key);
                     stack.extend(slice.iter().rev().map(|&(_, e)| e));
                 }
             }
@@ -226,7 +230,7 @@ mod tests {
                     let mut styles = 0;
                     let mut read = |id| {
                         reads += 1;
-                        job.arena().get(id)
+                        job.arena().borrow(id)
                     };
                     let start = std::time::Instant::now();
                     let order = job

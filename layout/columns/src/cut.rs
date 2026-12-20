@@ -1007,8 +1007,10 @@ impl Pieces<'_, '_> {
                 return Err(refuse("column break before the first paragraph line"));
             }
         }
+        // Recursive cuts insert fragments, so release the arena borrow first.
+        let piece = (*frag).clone();
         drop(frag);
-        let frag = self.ctx.arena.get(c.fragment);
+        let frag = piece;
         let index = match open {
             Some(index) => index,
             None if before_start => return Err(refuse("stale block continuation")),
@@ -1124,7 +1126,7 @@ impl Pieces<'_, '_> {
             baselines,
             break_token: None,
             scroll: None,
-            ..(*frag).clone()
+            ..frag
         });
         if let Some(lines) = lines {
             self.ctx.arena.release_lines(lines);

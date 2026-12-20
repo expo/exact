@@ -439,11 +439,11 @@ fn write_theme_property(out: &mut String, role: &ColorRole) {
     match role.name {
         "AccentColor" => out.push_str("accent"),
         n if is_css_system(role) => {
-            for (i, b) in n.bytes().enumerate() {
-                if b.is_ascii_uppercase() && i > 0 {
+            for (i, c) in n.chars().enumerate() {
+                if c.is_ascii_uppercase() && i > 0 {
                     out.push('-');
                 }
-                out.push(b.to_ascii_lowercase() as char);
+                out.push(c.to_ascii_lowercase());
             }
         }
         n => out.push_str(n),
@@ -692,7 +692,7 @@ pub fn parse_platform(text: &str) -> Option<ColorValue> {
         .trim()
         .strip_prefix("-exact-platform-color(")?
         .strip_suffix(')')?;
-    let mut parts = [""; 4];
+    let mut parts = [""; 3];
     let mut nparts = 0usize;
     let (mut depth, mut start) = (0i32, 0);
     for (i, c) in inner.char_indices() {
@@ -710,16 +710,11 @@ pub fn parse_platform(text: &str) -> Option<ColorValue> {
             _ => {}
         }
     }
-    if nparts == parts.len() {
-        return None;
-    }
-    parts[nparts] = inner[start..].trim();
-    nparts += 1;
-    let fallback_text = parts[nparts - 1];
+    let fallback_text = inner[start..].trim();
     let fallback = super::ColorValue::parse_pair(fallback_text)
         .or_else(|| Color::parse(fallback_text).map(ColorValue::Fixed))?;
     let (mut ios, mut macos, mut web) = (None, None, None);
-    for &part in &parts[..nparts - 1] {
+    for &part in &parts[..nparts] {
         let (platform, name) = part.split_once(char::is_whitespace)?;
         let name = name.trim();
         let slot = match platform {
@@ -812,8 +807,8 @@ pub fn reference_css(out: &mut String, c: ColorValue, mode: ColorText) {
                 if named {
                     // An Exact role's name is lower case already.
                     out.push_str("var(--exact-");
-                    for b in r.name.bytes() {
-                        out.push(b.to_ascii_lowercase() as char);
+                    for c in r.name.chars() {
+                        out.push(c.to_ascii_lowercase());
                     }
                     out.push_str(", ");
                 }

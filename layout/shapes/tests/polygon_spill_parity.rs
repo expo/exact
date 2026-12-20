@@ -1,6 +1,9 @@
 //! Parity tests covering `SmallBuf` heap-spill paths (>16 polygon edges, >32
 //! slab breaks, >16 crossings, >8 simultaneous shapes) in `exact-layout-shapes`.
 
+#[path = "../../api/tests/support/allocations.rs"]
+mod allocations;
+
 use exact_layout_shapes::*;
 use exact_layout_unit::{LayoutPoint, LayoutRect, LayoutUnit};
 
@@ -83,4 +86,17 @@ fn more_than_eight_excluded_shapes_spill_and_merge_identically() {
     // WrapFlow::Clear collapses all free space.
     shapes[5].wrap_flow = WrapFlow::Clear;
     assert!(free_inline_segments(px(260), px(10), px(20), &shapes).is_empty());
+}
+
+#[test]
+fn a_rectangle_allocates_only_the_output_segments() {
+    let shape = PlacedShape::new(ShapeOutside::Polygon {
+        points: vec![pt(2, 0), pt(4, 0), pt(4, 5), pt(2, 5)],
+        even_odd: false,
+    });
+    let (free, calls, bytes, _) =
+        allocations::measure(|| free_inline_segments(px(6), px(1), px(2), &[shape]));
+    assert_eq!(free, [(px(0), px(2)), (px(4), px(6))]);
+    println!("polygon {calls} allocations, {bytes} bytes");
+    assert_eq!(calls, 1);
 }

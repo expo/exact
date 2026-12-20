@@ -84,9 +84,7 @@ pub(crate) fn write_hex(out: &mut String, bytes: &[u8]) {
     for chunk in bytes.chunks(64) {
         let len = chunk.len() * 2;
         encode_hex_into(chunk, &mut buf[..len]);
-        if let Ok(s) = std::str::from_utf8(&buf[..len]) {
-            out.push_str(s);
-        }
+        out.push_str(std::str::from_utf8(&buf[..len]).expect("hex digits are ASCII"));
     }
 }
 

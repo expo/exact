@@ -96,68 +96,51 @@ fn verify_threshold(
 ) -> Result<(), TrustError> {
     let cap = max_checks.min(MAX_SIGS_PER_ROLE);
     let threshold = usize::from(role.threshold);
-    // Group deduplicated candidate signatures per trusted role key so round-robin
-    // verification checks each distinct key's 1st signature before any key's 2nd,
-    // preventing bogus copies of one key from starving others while still allowing
-    // a later valid signature for a key after earlier bogus copies up to `cap`.
-    let mut pairs = [(0usize, 0u8); MAX_SIGS_PER_ROLE];
-    let mut n_pairs = 0usize;
-    for (sig_idx, sig) in env.signatures.iter().enumerate() {
-        if env.signatures[..sig_idx]
+    // The parser caps the envelope at MAX_SIGS_PER_ROLE. Sort by attempt
+    // number, then trusted key order, so each key gets a turn before a retry.
+    let mut schedule = [(0, 0, 0); MAX_SIGS_PER_ROLE];
+    let mut len = 0;
+    for (index, sig) in env.signatures.iter().enumerate() {
+        let Some(key) = role
+            .keys
             .iter()
-            .any(|p| p.key_id == sig.key_id && p.signature == sig.signature)
-        {
+            .position(|entry| entry.key_id == sig.key_id)
+        else {
+            continue;
+        };
+        if env.signatures[..index].contains(sig) {
             continue;
         }
-        if let Some(key_idx) = role.keys.iter().position(|e| e.key_id == sig.key_id) {
-            if n_pairs < MAX_SIGS_PER_ROLE {
-                pairs[n_pairs] = (key_idx, sig_idx as u8);
-                n_pairs += 1;
-            }
-        }
+        let round = schedule[..len].iter().filter(|(_, k, _)| *k == key).count();
+        schedule[len] = (round, key, index);
+        len += 1;
     }
-    for i in 1..n_pairs {
-        let mut j = i;
-        while j > 0 && pairs[j - 1].0 > pairs[j].0 {
-            pairs.swap(j - 1, j);
-            j -= 1;
+    schedule[..len].sort_unstable();
+    let mut verified = [0; MAX_SIGS_PER_ROLE];
+    let mut verified_count = 0;
+    let mut role_checks = 0;
+    for &(_, key, index) in &schedule[..len] {
+        if verified[..verified_count].contains(&key) {
+            continue;
         }
-    }
-    let mut runs = [(0u8, 0u8); MAX_SIGS_PER_ROLE];
-    let (mut n_keys, mut max_depth, mut pos) = (0usize, 0usize, 0usize);
-    while pos < n_pairs {
-        let (start, key_idx) = (pos, pairs[pos].0);
-        while pos < n_pairs && pairs[pos].0 == key_idx {
-            pos += 1;
+        if role_checks >= cap {
+            return Err(TrustError::WorkBoundExceeded {
+                checks: role_checks + 1,
+                max: cap,
+            });
         }
-        let len = pos - start;
-        runs[n_keys] = (start as u8, len as u8);
-        max_depth = max_depth.max(len);
-        n_keys += 1;
-    }
-    let (mut verified_mask, mut verified_count, mut role_checks) = (0u16, 0usize, 0usize);
-    for round in 0..max_depth {
-        for (k, &(start, len)) in runs[..n_keys].iter().enumerate() {
-            if (verified_mask & (1u16 << k)) != 0 || round >= usize::from(len) {
-                continue;
-            }
-            if role_checks >= cap {
-                return Err(TrustError::WorkBoundExceeded {
-                    checks: role_checks + 1,
-                    max: cap,
-                });
-            }
-            role_checks += 1;
-            *sig_counter += 1;
-            let (key_idx, sig_idx) = pairs[usize::from(start) + round];
-            let entry = &role.keys[key_idx];
-            let sig = &env.signatures[usize::from(sig_idx)].signature;
-            if verifier.verify(&entry.public_key, env.payload.as_bytes(), sig) {
-                verified_mask |= 1u16 << k;
-                verified_count += 1;
-                if verified_count >= threshold {
-                    return Ok(());
-                }
+        role_checks += 1;
+        *sig_counter += 1;
+        let signature = &env.signatures[index].signature;
+        if verifier.verify(
+            &role.keys[key].public_key,
+            env.payload.as_bytes(),
+            signature,
+        ) {
+            verified[verified_count] = key;
+            verified_count += 1;
+            if verified_count >= threshold {
+                return Ok(());
             }
         }
     }

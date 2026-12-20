@@ -2,6 +2,9 @@
 //! UTC civil-date fast path, non-canonical warm hits, parts formatting, and
 //! `PostcardBlobProvider` sorted marker binary search.
 
+#[path = "../../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
 use exact_js_intl_catalogue::{
     DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberOptions, NumberStyle,
     PostcardBlobProvider, RelativeNumeric, RelativeUnit, RelativeWidth, StyleLength,
@@ -35,6 +38,29 @@ fn collator_canonicalization_eviction_and_options_parity() {
         Ordering::Less
     );
     assert_eq!(cat.formatter_builds(), 1);
+
+    let (_, calls, bytes, _) = allocations::measure(|| {
+        for tag in ["en-US", "EN-us"] {
+            assert_eq!(
+                cat.compare(tag, &default_opts, "a", "b").unwrap(),
+                Ordering::Less
+            );
+        }
+    });
+    println!("warm collators {calls} allocations, {bytes} bytes");
+    assert_eq!(calls, 0);
+
+    // A canonical key longer than the inline buffer must retain the final subtag.
+    let long = "en-Latn-US-u-ca-gregory-co-standard-kf-upper-kn-nu-latn-tz-usnyc-va-posix";
+    cat.compare(long, &default_opts, "a", "b").unwrap();
+    let builds = cat.formatter_builds();
+    cat.compare(&long.to_ascii_uppercase(), &default_opts, "a", "b")
+        .unwrap();
+    assert_eq!(cat.formatter_builds(), builds);
+
+    cat.compare(&long.replace("posix", "other"), &default_opts, "a", "b")
+        .unwrap();
+    assert_eq!(cat.formatter_builds(), builds + 1);
 
     // Numeric ordering distinguishes "item 2" < "item 10".
     let numeric_opts = CollatorOptions {
@@ -80,6 +106,7 @@ fn collator_canonicalization_eviction_and_options_parity() {
         evict_cat.formatter_builds(),
         (MAX_FORMATTER_CACHE_ENTRIES + 8) as u64
     );
+    assert_eq!(evict_cat.cache_len(), MAX_FORMATTER_CACHE_ENTRIES);
     // Oldest entry ("en-001") was evicted and rebuilds on reuse.
     let _ = evict_cat
         .compare("en-001", &default_opts, "alpha", "beta")
@@ -139,15 +166,15 @@ fn datetime_utc_fast_path_parts_and_noncanon_cache_parity() {
         let formatted_utc = cat.format_datetime("en-US", &utc_opts, ts).unwrap();
         let formatted_gmt = cat.format_datetime("en-US", &gmt_opts, ts).unwrap();
         assert_eq!(
-            formatted_utc.strip_suffix(" UTC"),
-            formatted_gmt.strip_suffix(" GMT"),
+            formatted_utc.strip_suffix(" UTC").unwrap(),
+            formatted_gmt.strip_suffix(" GMT").unwrap(),
             "ts={ts}"
         );
         if ts >= 0 {
             let formatted_reyk = cat.format_datetime("en-US", &reyk_opts, ts).unwrap();
             assert_eq!(
-                formatted_utc.strip_suffix(" UTC"),
-                formatted_reyk.strip_suffix(" GMT"),
+                formatted_utc.strip_suffix(" UTC").unwrap(),
+                formatted_reyk.strip_suffix(" GMT").unwrap(),
                 "non-UTC chrono parity ts={ts}"
             );
         }

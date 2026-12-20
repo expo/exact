@@ -173,7 +173,7 @@ impl StackLocale {
     #[inline]
     pub(crate) fn from_writeable(value: &impl writeable::Writeable) -> Self {
         let mut out = Self::empty();
-        let _ = value.write_to(&mut out);
+        value.write_to(&mut out).expect("infallible string writer");
         out
     }
 
@@ -182,7 +182,7 @@ impl StackLocale {
         if let Some(ref owned) = self.overflow {
             owned.as_str()
         } else {
-            std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+            std::str::from_utf8(&self.buf[..self.len]).expect("only complete strings were written")
         }
     }
 
@@ -191,7 +191,7 @@ impl StackLocale {
         if let Some(owned) = self.overflow {
             owned
         } else {
-            String::from(std::str::from_utf8(&self.buf[..self.len]).unwrap_or(""))
+            self.as_str().to_owned()
         }
     }
 }
@@ -209,7 +209,7 @@ impl std::fmt::Write for StackLocale {
             self.len = next;
         } else {
             let mut owned = String::with_capacity(next);
-            owned.push_str(std::str::from_utf8(&self.buf[..self.len]).unwrap_or(""));
+            owned.push_str(self.as_str());
             owned.push_str(s);
             self.overflow = Some(owned);
         }
@@ -281,20 +281,13 @@ impl RawBlobProvider {
                 },
             ));
         }
-        markers.sort_unstable_by_key(|(h, _)| *h);
-        // Deduplicate by keeping the last entry per marker hash, matching HashMap::insert.
-        let mut unique = 0usize;
-        for i in 0..markers.len() {
-            if unique > 0 && markers[unique - 1].0 == markers[i].0 {
-                markers.swap(unique - 1, i);
-            } else {
-                if unique != i {
-                    markers.swap(unique, i);
-                }
-                unique += 1;
-            }
+        // The builder emits unique hashes in order. For other input, keep
+        // the last wire entry for each hash, as the original index did.
+        if !markers.is_sorted_by(|a, b| a.0 < b.0) {
+            markers.reverse();
+            markers.sort_by_key(|m| m.0);
+            markers.dedup_by_key(|m| m.0);
         }
-        markers.truncate(unique);
         let total_payload_bytes: usize = wire.payloads.iter().map(|s| s.len()).sum();
         let mut arena_bytes = Vec::with_capacity(total_payload_bytes);
         let mut payload_spans = Vec::with_capacity(wire.payloads.len());

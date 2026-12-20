@@ -115,7 +115,7 @@ pub fn row_json(row: StyleId, v: RowValue<'_>, out: &mut String) {
             crate::LineHeight::Normal => out.push_str("\"normal\""),
             crate::LineHeight::Length(n) => {
                 out.push('"');
-                let _ = write!(out, "{}px\"", exact_num::Shortest(f64::from(n)));
+                let _ = write!(out, "{}px\"", exact_num::Shortest32(n));
             }
         },
         RowValue::Number(n) => write_num(n, out),

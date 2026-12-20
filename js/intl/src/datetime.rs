@@ -321,21 +321,20 @@ pub(crate) fn resolve_datetime_fields(
         let days = secs.div_euclid(86_400);
         if (-95_000_000..=95_000_000).contains(&days) {
             let sod = secs.rem_euclid(86_400) as u32;
-            let z = days + 719_468;
-            let era = z.div_euclid(146_097);
-            let doe = (z - era * 146_097) as u64;
-            let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-            let y = (yoe as i64) + era * 400;
-            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            let mp = (5 * doy + 2) / 153;
-            let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
-            let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
-            let year = (y + i64::from(month <= 2)) as i32;
+            let (year, month, day) = exact_num::date::civil(days);
             let hour = (sod / 3_600) as u8;
             let rem = sod % 3_600;
             let minute = (rem / 60) as u8;
             let second = (rem % 60) as u8;
-            return Ok((year, month, day, hour, minute, second, UtcOffset::zero()));
+            return Ok((
+                year as i32,
+                month as u8,
+                day as u8,
+                hour,
+                minute,
+                second,
+                UtcOffset::zero(),
+            ));
         }
     }
     let nanos = (epoch_ms.rem_euclid(1000) as u32) * 1_000_000;
@@ -396,5 +395,40 @@ impl PartsWrite for DateParts {
             value: text.0.into_string(),
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_matches_the_zone_path_at_day_and_range_boundaries() {
+        let gmt = "Etc/GMT".parse().unwrap();
+        assert_ne!(gmt, Tz::UTC);
+        for day in [
+            -95_000_001i64,
+            -95_000_000,
+            -719_468,
+            -1,
+            0,
+            95_000_000,
+            95_000_001,
+        ] {
+            for ms in [0, 1, 45_296_789, 86_399_999] {
+                let epoch = day * 86_400_000 + ms;
+                assert_eq!(
+                    resolve_datetime_fields(Tz::UTC, epoch).unwrap(),
+                    resolve_datetime_fields(gmt, epoch).unwrap(),
+                    "{epoch} ms",
+                );
+            }
+        }
+        for epoch in [i64::MIN, i64::MAX] {
+            assert_eq!(
+                resolve_datetime_fields(Tz::UTC, epoch).unwrap_err(),
+                format!("timestamp out of range: {epoch}")
+            );
+        }
     }
 }

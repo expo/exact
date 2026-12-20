@@ -2,7 +2,8 @@
 use crate::{
     hex_decode, hex_encode_32, sha256_bytes, write_hex, FreshnessPolicy, PublicKeyEntry, RoleKeys,
     RootMetadata, TargetsMetadata, TimestampMetadata, TrustError, DEFAULT_AUTOMATED_MAX_AGE,
-    MAX_ROLE_KEYS, MAX_SIGNED_HEAD_AGE, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT,
+    MAX_ROLE_KEYS, MAX_SIGNED_HEAD_AGE, MAX_SIGS_PER_ROLE, ROOT_LIMIT, TARGETS_LIMIT,
+    TIMESTAMP_LIMIT,
 };
 use std::fmt::Write;
 
@@ -44,7 +45,7 @@ pub fn parse_envelope<'a>(
     let (payload, sig_block) = text
         .split_once("\n---\n")
         .ok_or_else(|| malformed(role, "missing signature separator"))?;
-    let est_sigs = (sig_block.bytes().filter(|&b| b == b'\n').count() + 1).min(MAX_ROLE_KEYS * 2);
+    let est_sigs = sig_block.lines().take(MAX_SIGS_PER_ROLE).count();
     let mut signatures = Vec::with_capacity(est_sigs);
     for line in sig_block.lines() {
         let rest = line
@@ -53,11 +54,11 @@ pub fn parse_envelope<'a>(
         let (kid, sig_hex) = rest
             .split_once(' ')
             .ok_or_else(|| malformed(role, "signature missing fields"))?;
-        if kid.len() != 64 || !kid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        if kid.len() != 64 || !kid.bytes().all(|b| crate::hex_nibble(b).is_some()) {
             return Err(malformed(role, "invalid key_id hex"));
         }
         let sig = hex_decode::<64>(sig_hex).ok_or_else(|| malformed(role, "invalid sig hex"))?;
-        if signatures.len() >= MAX_ROLE_KEYS * 2 {
+        if signatures.len() >= MAX_SIGS_PER_ROLE {
             return Err(malformed(role, "too many signature entries"));
         }
         // Retain all signature copies up to the cap so a bogus earlier copy for a

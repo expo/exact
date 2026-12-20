@@ -1014,7 +1014,7 @@ fn parse_locale(tag: &str) -> Result<Locale, String> {
 /// `-x-1`, `-x-2`, ... tags collapse to one cache entry. Keeps Unicode extensions (`-u-...`)
 /// when relevant (`keep_unicode = true`, e.g. `-u-ca-` for `DateTimeFormat`, or `-u-nu-` for
 /// number formatting).
-fn canonicalize_locale_for_cache(
+pub(crate) fn canonicalize_locale_for_cache(
     tag: &str,
     keep_all_unicode: bool,
 ) -> Result<(StackLocale, Locale), String> {

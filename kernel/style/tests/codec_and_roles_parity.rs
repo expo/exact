@@ -1,10 +1,13 @@
 //! Parity and edge-case tests for zero-allocation CSS/JSON codecs and role CSS
 //! emitters across `exact-schema` and `exact-kernel-style`.
 
+#[path = "../../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
 use exact_kernel_style::gradient::ColorText;
 use exact_kernel_style::row_json::row_json;
 use exact_kernel_style::style::roles::{
-    bind, parse_platform, reference_css, role, scheme_classes, theme_css, Roles,
+    bind, parse_platform, reference_css, role, scheme_classes, theme_css, theme_property, Roles,
 };
 use exact_kernel_style::{
     Color, ColorValue, Dimension, Edge, LineHeight, RowValue, ShapeOutside, StyleId, Vec2,
@@ -98,8 +101,8 @@ fn row_json_formats_all_value_kinds_and_edge_floats() {
         ),
         (
             StyleId::LineHeight,
-            RowValue::LineHeight(LineHeight::Length(20.0)),
-            "\"20px\"",
+            RowValue::LineHeight(LineHeight::Length(20.1)),
+            "\"20.1px\"",
         ),
     ];
     for (id, val, expected) in cases {
@@ -166,6 +169,10 @@ fn roles_css_and_platform_parser_parity() {
     ]);
     let _guard = bind(&roles);
 
+    let mut named = exact_kernel_style::generated::COLOR_ROLES[0];
+    named.name = "CaféText";
+    assert_eq!(theme_property(&named), "--exact-café-text");
+
     let css = theme_css();
     assert!(css.contains("#2563eb"), "{css}");
     assert!(css.contains("#60a5fa"), "{css}");
@@ -175,13 +182,37 @@ fn roles_css_and_platform_parser_parity() {
         "display:flex;padding:8px".to_string(),
     ];
     let schemes = scheme_classes(&classes);
-    assert!(!schemes.is_empty());
+    assert_eq!(
+        schemes,
+        "#exact-root :is(.c1){color:var(--exact-scheme-color,currentcolor)}"
+    );
 
     let mut ref_buf = String::new();
     reference_css(&mut ref_buf, ColorValue::Role(link_id), ColorText::Css);
-    assert!(!ref_buf.is_empty());
+    assert_eq!(
+        ref_buf,
+        "var(--exact-linktext, var(--exact-accent, AccentColor))"
+    );
 
     let parsed = parse_platform("-exact-platform-color(ios labelColor, macos labelColor, #112233)");
     assert!(parsed.is_some());
     assert!(parse_platform("not-a-platform-color()").is_none());
+}
+
+#[test]
+fn font_scanning_and_writing_to_a_reserved_row_allocate_nothing() {
+    let mut out = String::with_capacity(64);
+    let (features, calls, bytes, _) = allocations::measure(|| {
+        row_json(
+            StyleId::Width,
+            RowValue::Dimension(Dimension::Calc(100., -12.)),
+            &mut out,
+        );
+        FontFeatures::check(r#""tnum" +123, "c\76 05" o\66 f"#).unwrap()
+    });
+    assert_eq!(out, r#""calc(100% - 12px)""#);
+    assert_eq!(features.get(b"cv05"), Some(0));
+    assert_eq!(features.get(b"tnum"), Some(123));
+    println!("font and row {calls} allocations, {bytes} bytes");
+    assert_eq!(calls, 0);
 }

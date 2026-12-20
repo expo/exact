@@ -22,7 +22,7 @@ impl<T: Copy + Default, const N: usize> SmallBuf<T, N> {
         }
     }
     pub(crate) fn push(&mut self, value: T) {
-        if self.heap.is_empty() {
+        if self.heap.capacity() == 0 {
             if self.len < N {
                 self.buf[self.len] = value;
                 self.len += 1;
@@ -40,7 +40,7 @@ impl<T: Copy + Default, const N: usize> SmallBuf<T, N> {
     }
 
     pub(crate) fn slice(&mut self) -> &mut [T] {
-        if self.heap.is_empty() {
+        if self.heap.capacity() == 0 {
             &mut self.buf[..self.len]
         } else {
             &mut self.heap
@@ -278,7 +278,8 @@ pub fn free_inline_segments(
     }
     let excluded = excluded.slice();
     excluded.sort_unstable();
-    let mut free = Vec::with_capacity(excluded.len() + 1);
+    // Slabs of a complex polygon can overlap in one band.
+    let mut free = Vec::with_capacity((excluded.len() + 1).min(8));
     let mut cursor = 0;
     let mut add = |left, right| {
         if left < right {
