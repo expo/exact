@@ -130,7 +130,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Load one explicitly selected local conversation of at most 1 MiB.
   [Parse](../apps/chat/app.ts) up to 4,096 text messages in TypeScript.
   Reject unsupported content before displaying the thread. Keep
-  selection and reply filtering in Contract. Grant only clipboard
+  selection, full-message search and reply filtering in Contract.
+  Key the results pane by query so the first match stays visible
+  on a new search and after clearing the field. Retain the original
+  message number and body for each match. Grant only clipboard
   writing. Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify the first reply is fully visible and the next can be copied.
@@ -170,13 +173,31 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - With audio sources and `Sources::MEDIA_KEYS`, convert
+    [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
+    play, pause, play/pause, previous and next into unmodified desktop
+    keys. Keep the window and frame identity. Ignore device flags and
+    leave other commands to Windows. This registers no global shortcut.
+    [Check the full queue](../host/windows/tests/player/app.rs) through
+    wraparound, repeated play and pause, and automatic advance. Keep
+    the current row visible by its source ID.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
   [the calculation module](../apps/sheet/app.ts) against the remaining
-  Contract sources. Limit the first viewer to 512 rows and six columns.
+  Contract sources. Limit the grid to 512 rows and six columns.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Keep a replacement draft in the native field. Apply it to one
+    selected cell only on an explicit command. Keep up to 128 edits
+    of at most 256 UTF-16 units each in window state. Undo and redo
+    move through the applied prefix. After undo, a new edit replaces
+    the remaining history. The input owns its editing keys while focused.
+  - Recalculate the snapshot and applied prefix in TypeScript. Typing
+    into the draft issues no calculation. Disable copying while a result
+    is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
+    references, cycles, undo, redo, formula export and an edit to F512.
+    A window cannot write to the original file.
 - **One application owner.** Use LLP 1172.017 E11 and LLP 1212.000 D1. The app owns shared facts and durable writes. Each session owns its router, viewport, focus, capture, scroll offsets, presentation and live edit. Navigation causes zero writes or wakes in another window. Both windows see an app-scoped write within one commit. Close A during a reply and verify that B continues without duplicate work. Keep the preview single-window until these checks pass.
 - **Input at acquisition.** Publish the displayed window, revision, target
   identities, clips and physical transform as one immutable result. Capture
@@ -255,6 +276,11 @@ outside scroll areas and conditional or repeated rows. Give it a
 constant initial string and a maximum of 1 to 4,096 UTF-16 units.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
 and the assignment. Only its input action may write the slot.
+In a packaged display the assignment can precede literal writes to
+other transient state. Accept only number, string and boolean literals.
+Reject a transformed input, another write to the field, a computed
+value or a persisted target. A search can then reset its cursor
+in the same action without replacing the editor.
 
 Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.

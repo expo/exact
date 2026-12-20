@@ -60,10 +60,18 @@ queue. Select a row to play it. Playback continues while minimized
 and stops at the end of the queue. If Windows cannot decode a track,
 choose another row or press Play to retry.
 
+With Player active, try the play, pause, previous and next keys on your
+keyboard. Player responds when Windows sends the command to its window.
+Changing tracks brings the selected row into view.
+
 To add playback to a packaged app, implement [Sources::audio](src/lib.rs)
 with a map of private IDs to audio bytes. Bind one audio element's source
 to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
-The preview has no video, seek bar or system media controls.
+Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
+`MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
+space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
+in a `keydown` action to set the state directly. Player does not register
+with the system transport panel. Video and seeking remain unsupported.
 
 ## Read a conversation offline
 
@@ -87,10 +95,15 @@ Use system, user and assistant messages. The file can hold up to 4,096
 messages in 1 MiB, with up to 16,384 UTF-16 units per message. Images,
 tool calls and separate reasoning fields are unsupported.
 
-Use Up and Down to move between messages. Home and End jump to the
-first and last message. F5 switches between all messages and assistant
-replies. Ctrl+C copies the full selected text. This preview cannot send
-messages or contact a service.
+Type part of a message in **Search messages**. The search covers the
+whole conversation, including text beyond the previews. It ignores
+case. Press Ctrl+A and Backspace to clear the field. Tab returns to
+the conversation.
+
+Use Up and Down to move between matches. Home and End jump to the
+first and last match. F5 switches between all messages and assistant
+replies within the results. Ctrl+C copies the full selected message.
+This preview cannot send messages or contact a service.
 
 The list keeps stable message numbers across filters. Enable
 `list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
@@ -121,7 +134,18 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 ```
 
 Open the [market sample](../../apps/sheet/Market.tsv) with no arguments.
-Select D8 to inspect the total. Use the arrows, Home and End to move.
+Select B2 and enter `=20+20` in **New value or formula**. Press Tab
+and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+426.5 after fees. The input keeps the last replacement. Select its
+contents to type another. An empty input offers to clear the cell.
+
+Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
+and redo a cell change in the grid. Inside the input, they edit the
+draft. A new change after Undo drops the redo history. Closing the
+window discards the changes. To keep them, show formulas with F5,
+press Ctrl+A and Ctrl+C in the grid and paste into a new TSV file.
+
+Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
 F5 switches between values and formulas. Press Ctrl+C or choose
@@ -132,7 +156,9 @@ exceeds 64 KiB, select a smaller range.
 Drop a UTF-8 `.tsv` file onto
 the executable to open your own table. Each tab starts a cell and each
 line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. Omit null characters. It cannot edit or save a table.
+six columns. Omit null characters. A replacement can contain up to
+256 UTF-16 units and no tabs or line breaks. The original file stays
+unchanged. Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -201,8 +227,14 @@ string. The input action alone writes that string.
 ```
 
 Derive the matching rows in Contract. Track selection with a stable
-row key so a filter cannot move selection to a different item. The
-window keeps the editor mounted across frames. While the field has
+row key to keep the same item across filters. To start at the first
+match instead, follow `query = value` with `cursor = 0` in the same
+action. After assigning the input, you can set other local states to
+number, boolean or string literals. Keep those states transient.
+[Chat](../../apps/chat/app.contract) keys the results pane by query
+so its scroll position resets with the cursor.
+
+The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
 
