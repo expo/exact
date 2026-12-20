@@ -7,18 +7,19 @@ use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
 
-/// Whether the page reads a localized text.
+/// Whether the page reads a localized text or chooses its language.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     *plan.facts.texts.get_or_init(|| {
         plan.locale.is_some()
-            && exact_plan::bytecode::instructions(&plan.code_bytes())
-                .flatten()
-                .any(|i| i.op == Opcode::Call && i.args[0] == Stdlib::T as u64)
+            && (exact_plan_kernel_helpers::uses::chooses_locale(plan)
+                || exact_plan::bytecode::instructions(&plan.code_bytes())
+                    .flatten()
+                    .any(|i| i.op == Opcode::Call && i.args[0] == Stdlib::T as u64))
     })
 }
 
-/// A function returning the table the viewer's language reads: the longest
-/// subtag prefix a table is named for, compared without case, else the base
+/// A function returning the table a language tag reads: the longest subtag
+/// prefix a table is named for, compared without case, else the base
 /// (`Plan::resolve_locale`).
 pub(crate) fn resolver(plan: &Plan) -> String {
     let tags = plan
@@ -27,7 +28,7 @@ pub(crate) fn resolver(plan: &Plan) -> String {
         .map(|row| quote(plan.str(row.name)))
         .collect::<Vec<_>>()
         .join(",");
-    format!("(()=>{{const tags=[{tags}];let requested=navigator.language.toLowerCase(),resolved;while(requested){{resolved=tags.find(tag=>tag.toLowerCase()===requested);if(resolved)break;const end=requested.lastIndexOf('-');if(end<0)break;requested=requested.slice(0,end);}}return resolved??tags[0];}})")
+    format!("(tag=>{{const tags=[{tags}];let requested=tag.toLowerCase(),resolved;while(requested){{resolved=tags.find(tag=>tag.toLowerCase()===requested);if(resolved)break;const end=requested.lastIndexOf('-');if(end<0)break;requested=requested.slice(0,end);}}return resolved??tags[0];}})")
 }
 
 fn table(plan: &Plan, row: &LocalesRow) -> String {
@@ -65,18 +66,26 @@ pub(crate) fn runtime(plan: &Plan, slots: &[u32]) -> String {
             "const $textsBase={base},$texts={{[$textsBase]:{table}}};",
             // The plan validated every message: only escapes and names remain.
             r"function $t(l,k,a){{const m=new Map();for(let i=0;i<a.length;i+=2)m.set(a[i],a[i+1]);return ($texts[l]?.[k]??$texts[$textsBase][k]).replace(/\\([{{}}\\])|\{{\s*\$?([A-Za-z_][\w-]*)\s*\}}/g,(raw,c,n)=>c??(m.has(n)?m.get(n):raw));}}",
-            "const $textsLocale={resolver};let $textsWanted;",
-            "function $textsSelect(){{const l=$textsWanted=$textsLocale(),apply=()=>{{if($textsWanted===l&&!hidden&&s{slot}!==l)turn(()=>write({slot},l));}};",
+            // `setLocale` keeps its choice in the browser's storage for the
+            // next load, and `setLocale("")` follows the browser again.
+            "const $textsResolve={resolver},$textsKey={key};let $textsWanted;",
+            "function $textsChosen(){{try{{return localStorage.getItem($textsKey)||''}}catch{{return ''}}}}",
+            "function setLocale(tag){{if(typeof tag!=='string'||tag!==''&&!/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(tag)||tag.length>64)throw Error('setLocale expects a BCP 47 tag or the empty string');queueMicrotask(()=>{{try{{if(tag)localStorage.setItem($textsKey,tag);else localStorage.removeItem($textsKey);}}catch{{}}$textsSelect(tag||navigator.language);}});}}",
+            "function $textsSelect(tag){{const l=$textsWanted=$textsResolve(tag??($textsChosen()||navigator.language)),apply=()=>{{if($textsWanted===l&&!hidden&&s{slot}!==l)turn(()=>write({slot},l));}};",
             "if(Object.hasOwn($texts,l))apply();",
             "else fetch('/{dir}/'+encodeURIComponent(l)+'.json').then(r=>{{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}}).then(t=>{{$texts[l]=t;apply();}}).catch(e=>console.error('Exact texts for '+l+' did not load',e));}}",
             // After the boot turn, which declares the turn runtime this calls.
-            "queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
+            "queueMicrotask(()=>$textsSelect());addEventListener('languagechange',()=>$textsSelect());",
         ),
         base = quote(plan.str(base.name)),
         table = crate::sanitize::escape_inline_script(&table(plan, base)),
         resolver = resolver(plan),
         dir = DIR,
         slot = slot,
+        key = quote(&format!(
+            "exact:locale:{}",
+            plan.facts.app_id.as_deref().unwrap_or("")
+        )),
     )
 }
 

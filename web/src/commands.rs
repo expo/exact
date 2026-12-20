@@ -188,6 +188,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
+                "setLocale" => {}
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
@@ -357,6 +358,12 @@ pub(crate) fn lower(
             return Err("setScheme needs light, dark or system".into());
         };
         return Ok(format!("chooseScheme({value});"));
+    }
+    if name == "setLocale" {
+        let [tag] = args else {
+            return Err("setLocale needs one language tag".into());
+        };
+        return Ok(format!("setLocale({tag});"));
     }
     if name == "setMode" {
         let [axis, value] = args else {
