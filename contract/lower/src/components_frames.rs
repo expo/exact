@@ -327,11 +327,15 @@ pub(crate) fn drop_uncovered_nested_parents(
     file: &contract_syntax::File,
     next_keep: &mut BTreeSet<String>,
     body_sites: &BTreeMap<(&str, Span), BTreeSet<&str>>,
-    site_contexts: &BTreeMap<(String, Span), crate::components::ContextKey>,
+    site_contexts: &BTreeSet<(String, Span, crate::components::ContextKey)>,
 ) -> Vec<(String, &'static str)> {
     let mut bad_parents = BTreeSet::new();
     for (&(name, span), owners) in body_sites {
-        if !next_keep.contains(name) || site_contexts.contains_key(&(name.to_owned(), span)) {
+        if !next_keep.contains(name)
+            || site_contexts
+                .iter()
+                .any(|(n, s, _)| n == name && *s == span)
+        {
             continue;
         }
         bad_parents.extend(owners.iter().copied());

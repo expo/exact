@@ -305,13 +305,18 @@ pub fn expand_selective(
     expand_selective_sites(file, compiled, None, capture_callers)
 }
 
+/// A retained use site: its component, its span, and the context it is lowered in
+/// (whether its nearest element is a popover, and whether an ancestor merges its
+/// accessibility). One authored use inside an inlined helper can be met in several.
+pub type Site = (String, crate::Span, bool, bool);
+
 /// Like [`expand_selective`], optionally restricting retained `Node::Use` sites
 /// by `(component_name, use_span)`: a use whose `(name, span)` is not in `sites`
 /// is expanded inline while the remaining sites stay compiled once (`LLP 1243.002` D4).
 pub fn expand_selective_sites(
     file: &File,
     compiled: &BTreeSet<String>,
-    sites: Option<&BTreeSet<(String, crate::Span)>>,
+    sites: Option<&BTreeSet<Site>>,
     capture_callers: bool,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, called_errors) = calls::expand_file(file);
@@ -430,7 +435,7 @@ fn expand_prepared(
     capture_callers: bool,
     typed_props: bool,
     compiled: Option<&BTreeSet<String>>,
-    compiled_sites: Option<&BTreeSet<(String, crate::Span)>>,
+    compiled_sites: Option<&BTreeSet<Site>>,
 ) -> (Expanded, Vec<SyntaxError>) {
     let Some(source) = file.components.first() else {
         return (
@@ -547,6 +552,7 @@ fn expand_prepared(
         typed_props,
         compiled,
         compiled_sites,
+        site_context: (false, false),
         errors: Vec::new(),
         missing_injects: HashMap::new(),
         instances: vec![Instance {
@@ -698,7 +704,9 @@ struct Ctx<'a> {
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
     /// Optional per-use-site filter for compiled-once retention (`(name, span)`).
-    compiled_sites: Option<&'a BTreeSet<(String, crate::Span)>>,
+    compiled_sites: Option<&'a BTreeSet<Site>>,
+    /// The context a use met here lowers in: `(popover, a11y_merged)` ([`Site`]).
+    site_context: (bool, bool),
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
     /// A shared call site can lack different providers on different visits.
@@ -739,9 +747,10 @@ struct Fill {
 impl Ctx<'_> {
     fn retained(&self, name: &str, span: crate::Span) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
-            && self
-                .compiled_sites
-                .is_none_or(|sites| sites.contains(&(name.to_owned(), span)))
+            && self.compiled_sites.is_none_or(|sites| {
+                let (popover, merged) = self.site_context;
+                sites.contains(&(name.to_owned(), span, popover, merged))
+            })
     }
 
     // A framed child owns its state. An inlined child needs the arms around

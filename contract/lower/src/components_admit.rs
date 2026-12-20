@@ -519,7 +519,7 @@ pub(crate) struct Prepared {
     pub(crate) expanded: contract_syntax::Expanded,
     pub(crate) called: Vec<Component>,
     pub(crate) defs: BTreeMap<(String, ContextKey), ()>,
-    pub(crate) site_contexts: BTreeMap<(String, Span), ContextKey>,
+    pub(crate) site_contexts: BTreeSet<(String, Span, ContextKey)>,
     pub(crate) a11y_templates: BTreeMap<String, Option<Expr>>,
 }
 
@@ -733,7 +733,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
-    let mut allowed_sites: Option<BTreeSet<(String, Span)>> = None;
+    let mut allowed_sites: Option<BTreeSet<contract_syntax::inline::Site>> = None;
     loop {
         if keep.is_empty() {
             return None;
@@ -766,7 +766,7 @@ pub(crate) fn prepare_with_expanded_tier(
         let mut next_keep = BTreeSet::new();
         let mut next_sites = BTreeSet::new();
         let mut defs = BTreeMap::new();
-        let mut site_contexts = BTreeMap::new();
+        let mut site_contexts = BTreeSet::new();
         for name in &keep {
             let all = contexts.get(name.as_str()).map_or(&[][..], Vec::as_slice);
             if allowed_sites.is_none() {
@@ -808,22 +808,27 @@ pub(crate) fn prepare_with_expanded_tier(
                 }
                 continue;
             }
-            let mut span_ctx: BTreeMap<Span, Option<ContextKey>> = BTreeMap::new();
+            // One authored use met in several places (inside an inlined helper) keeps each
+            // occurrence whose context has a definition: expansion retains it by its context
+            // (`inline::Site`), and lowering picks the popover variant it is lowered under.
+            // A span also met tainted, or under different accessibility merges, inlines.
+            let mut span_ctx: BTreeMap<Span, Option<bool>> = BTreeMap::new();
             for &(span, ctx, _) in all {
+                let merged = ctx.map(|c| c.a11y_merged);
                 span_ctx
                     .entry(span)
                     .and_modify(|prev| {
-                        if *prev != ctx {
+                        if *prev != merged {
                             *prev = None;
                         }
                     })
-                    .or_insert(ctx);
+                    .or_insert(merged);
             }
             let mut kept_any = false;
             for (ctx, spans) in groups {
                 let clean: Vec<Span> = spans
                     .into_iter()
-                    .filter(|sp| span_ctx.get(sp).copied().flatten() == Some(ctx))
+                    .filter(|sp| span_ctx.get(sp).copied().flatten() == Some(ctx.a11y_merged))
                     .collect();
                 if clean.len() < min_uses {
                     continue;
@@ -831,8 +836,8 @@ pub(crate) fn prepare_with_expanded_tier(
                 kept_any = true;
                 defs.insert((name.clone(), ctx), ());
                 for sp in clean {
-                    next_sites.insert((name.clone(), sp));
-                    site_contexts.insert((name.clone(), sp), ctx);
+                    next_sites.insert((name.clone(), sp, ctx.popover_child, ctx.a11y_merged));
+                    site_contexts.insert((name.clone(), sp, ctx));
                 }
             }
             if kept_any {
@@ -856,8 +861,8 @@ pub(crate) fn prepare_with_expanded_tier(
                 );
             }
             defs.retain(|(name, _), _| next_keep.contains(name));
-            next_sites.retain(|(name, _)| next_keep.contains(name));
-            site_contexts.retain(|(name, _), _| next_keep.contains(name));
+            next_sites.retain(|(name, ..)| next_keep.contains(name));
+            site_contexts.retain(|(name, _, _)| next_keep.contains(name));
         }
         if next_keep == keep && !body_sites.is_empty() {
             let dropped = crate::components_frames::drop_uncovered_nested_parents(
@@ -887,8 +892,11 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
         let all_retained = contexts.iter().all(|(name, list)| {
-            list.iter()
-                .all(|(sp, _, _)| next_sites.contains(&((*name).to_owned(), *sp)))
+            list.iter().all(|(sp, ctx, _)| {
+                ctx.is_some_and(|c| {
+                    next_sites.contains(&((*name).to_owned(), *sp, c.popover_child, c.a11y_merged))
+                })
+            })
         });
         if next_keep == keep && all_retained {
             let full = &expanded.root;
