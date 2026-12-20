@@ -458,6 +458,7 @@ fn runtime_for(
         .collect();
     let hover = rows.iter().any(|row| row.attachment == Attachment::Hover);
     let pointers = rows.iter().any(|row| row.attachment == Attachment::Pointer);
+    let window = rows.iter().any(|row| row.attachment == Attachment::Window);
     let blur = retire && focus_loss(kinds);
     let focusout = retire && kinds.contains(&EventKind::Focusout);
     let mut removal = String::new();
@@ -521,7 +522,8 @@ fn runtime_for(
             _ => "",
         };
         let unobserve = if resize { "retireResize(node);" } else { "" };
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}{unobserve}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        let unlisten = if window { "node._offWindow?.();" } else { "" };
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if rows.is_empty() {
         return removal;
@@ -687,9 +689,9 @@ fn runtime_for(
     if pointers {
         out.push_str("if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}");
     }
-    if rows.iter().any(|r| r.attachment == Attachment::Window) {
-        // The window outlives the node, so its listener goes once the node is gone.
-        out.push_str("if(row.event[1]==='Window'){const h=e=>{if(!n.isConnected){removeEventListener(row.event[0],h);return;}run(e)};addEventListener(row.event[0],h);return;}");
+    if window {
+        // A detached document can miss the row retirement walk.
+        out.push_str("if(row.event[1]==='Window'){const type=row.event[0],h=e=>n.isConnected?run(e):n._offWindow();n._offWindow=()=>removeEventListener(type,h);addEventListener(type,h);return;}");
     }
     if kinds.contains(&EventKind::Intersect) {
         out.push_str("if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}");
