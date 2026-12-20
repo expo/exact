@@ -82,7 +82,7 @@ impl Lowerer<'_> {
                     return err(
                         "lower-font-format",
                         format!(
-                            "`{}` is WOFF2; declare the TTF or OTF file, which the web build encodes as WOFF2",
+                            "`{}` is WOFF2. Declare the TTF or OTF file and the web build will encode it as WOFF2",
                             face.source
                         ),
                         face.span,

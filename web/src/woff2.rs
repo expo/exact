@@ -1,13 +1,10 @@
-//! A declared TrueType or OpenType face, encoded as WOFF2 for the web
-//! (<https://www.w3.org/TR/WOFF2/>). Native hosts bundle the source file. The
-//! web serves this encoding: `glyf` and `loca` transformed (§5.1, §5.3) and
-//! every table compressed as one Brotli stream (§5). Untransformed outlines
-//! cost about 6% more bytes on the faces measured, so the transform is kept;
-//! `hmtx` is left as written: its transform (§5.4) saves about 1% more.
+//! Encode one declared face as [WOFF2](https://www.w3.org/TR/WOFF2/).
+//! Transforming `glyf` and `loca` (§5.1, §5.3) saved about 6% on two variable
+//! faces. We keep `hmtx` intact since its transform saved at most another 1.2%.
 
 use std::io::Write as _;
 
-/// The table tags a directory entry names by index (§4.1); 63 means the tag follows.
+/// The table tags a directory entry names by index (§4.1). Index 63 precedes an explicit tag.
 const KNOWN: [&[u8; 4]; 63] = [
     b"cmap", b"head", b"hhea", b"hmtx", b"maxp", b"name", b"OS/2", b"post", b"cvt ", b"fpgm",
     b"glyf", b"loca", b"prep", b"CFF ", b"VORG", b"EBDT", b"EBLC", b"gasp", b"hdmx", b"kern",
@@ -53,8 +50,13 @@ pub(crate) fn encode(sfnt: &[u8]) -> Result<Vec<u8>, String> {
     if flavor == u32::from_be_bytes(*b"ttcf") {
         return Err("it is a font collection, not one face".into());
     }
+    if !matches!(&flavor.to_be_bytes(), b"\0\x01\0\0" | b"true" | b"OTTO") {
+        return Err("its signature is unknown".into());
+    }
+    let count = usize::from(u16_at(sfnt, 4).ok_or_else(truncated)?);
     let mut tables = Vec::new();
-    for i in 0..usize::from(u16_at(sfnt, 4).ok_or_else(truncated)?) {
+    let mut ranges = Vec::new();
+    for i in 0..count {
         let record = 12 + i * 16;
         let tag: [u8; 4] = sfnt
             .get(record..record + 4)
@@ -72,28 +74,46 @@ pub(crate) fn encode(sfnt: &[u8]) -> Result<Vec<u8>, String> {
                     String::from_utf8_lossy(&tag)
                 )
             })?;
+        if length > 0 {
+            ranges.push((offset, offset + length));
+        }
         // A signature cannot survive re-encoding, so the encoder drops it (§5).
         if &tag != b"DSIG" {
             tables.push((tag, data));
         }
     }
+    ranges.sort_unstable();
+    let mut end = 12 + count * 16;
+    for (start, next) in ranges {
+        if start < end {
+            return Err("its tables overlap".into());
+        }
+        end = next;
+    }
     tables.sort_by_key(|(tag, _)| *tag);
+    if tables.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("its directory repeats a table tag".into());
+    }
     let table = |name: &[u8; 4]| {
         tables
             .iter()
             .find(|(tag, _)| tag == name)
             .map(|(_, data)| *data)
     };
+    let glyphs = table(b"maxp")
+        .and_then(|maxp| u16_at(maxp, 4))
+        .filter(|&n| n > 0)
+        .ok_or("its `maxp` table gives no glyph count")?;
+    let head = table(b"head")
+        .filter(|head| head.len() >= 54)
+        .ok_or("its `head` table is missing or truncated")?;
     let outlines = match (table(b"glyf"), table(b"loca")) {
         (Some(glyf), Some(loca)) => {
-            let missing = || "its `head` or `maxp` table is truncated".to_string();
-            let glyphs = table(b"maxp")
-                .and_then(|maxp| u16_at(maxp, 4))
-                .ok_or_else(missing)?;
-            let long = table(b"head")
-                .and_then(|head| u16_at(head, 50))
-                .ok_or_else(missing)?
-                != 0;
+            let long = match u16_at(head, 50) {
+                Some(0) => false,
+                Some(1) => true,
+                _ => return Err("its `loca` format is invalid".into()),
+            };
             let loca_len = (usize::from(glyphs) + 1) * if long { 4 } else { 2 };
             Some((transform_glyf(glyf, loca, glyphs, long)?, loca_len))
         }
@@ -115,11 +135,9 @@ pub(crate) fn encode(sfnt: &[u8]) -> Result<Vec<u8>, String> {
                 entry(&mut directory, tag, data.len(), None);
                 let at = stream.len();
                 stream.extend_from_slice(data);
-                // `head` flags bit 11: the font went through a lossless modifying transform (§5).
+                // Bit 11 marks a lossless modifying transform (§5).
                 if tag == b"head" {
-                    *stream
-                        .get_mut(at + 16)
-                        .ok_or("its `head` table is truncated")? |= 0x08;
+                    stream[at + 16] |= 0x08;
                 }
             }
         }
@@ -198,7 +216,7 @@ fn u255(out: &mut Vec<u8>, value: u16) {
     }
 }
 
-/// A point's flag and coordinate bytes: the triplet encoding of §5.2.
+/// Encode a point as a flag and coordinate bytes (§5.2).
 fn triplet(flags: &mut Vec<u8>, glyph: &mut Vec<u8>, on_curve: bool, dx: i32, dy: i32) {
     let (x, y) = (dx.unsigned_abs(), dy.unsigned_abs());
     let off_curve = if on_curve { 0 } else { 128 };
@@ -293,7 +311,7 @@ fn transform_glyf(glyf: &[u8], loca: &[u8], glyphs: u16, long: bool) -> Result<V
         let mut last = -1i32;
         for _ in 0..n {
             let end = i32::from(at.u16().ok_or_else(bad)?);
-            if end <= last {
+            if end <= last || end == i32::from(u16::MAX) {
                 return Err(bad());
             }
             u255(&mut points, (end - last) as u16);
@@ -312,7 +330,9 @@ fn transform_glyf(glyf: &[u8], loca: &[u8], glyphs: u16, long: bool) -> Result<V
             };
             point_flags.extend(std::iter::repeat_n(flag, usize::from(repeat) + 1));
         }
-        point_flags.truncate(total);
+        if point_flags.len() != total {
+            return Err(bad());
+        }
         // Coordinate deltas, x then y: short (bit 1 or 2) with a sign in bit 4
         // or 5, else the same as the previous (bit 4 or 5) or a full Int16.
         let mut deltas = |short: u8, same: u8| -> Option<Vec<i32>> {
