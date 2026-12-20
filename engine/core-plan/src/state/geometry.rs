@@ -14,6 +14,7 @@ pub(crate) type Project = fn(&Plan, &ResourcesRow, Option<&Reading>) -> Option<V
 pub(crate) struct Reading {
     chain: Option<alloc::rc::Rc<[NativeBand]>>,
     frame: Option<[f64; 4]>,
+    owner_size: Option<[i32; 2]>,
     safe: Option<[i32; 4]>,
     regions: Option<[[i32; 4]; 5]>,
     minimum: Option<[i32; 4]>,
@@ -299,6 +300,15 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
         "frame" => fields.optional(ty, available, |ty| numbers(plan, ty, AXES, frame)),
         "size" => fields.optional(ty, available, |ty| {
             numbers(plan, ty, ["width", "height"], [frame[2], frame[3]])
+        }),
+        "ownerSize" => fields.optional(ty, reading.owner_size.is_some(), |ty| {
+            let size = reading.owner_size.unwrap_or_default();
+            numbers(
+                plan,
+                ty,
+                ["width", "height"],
+                size.map(|v| f64::from(v) / 64.),
+            )
         }),
         "observations" => fields.optional(ty, available, |inner| {
             record(plan, inner, |family, edges| {
@@ -761,6 +771,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             sidebar_available: 0,
             bar: None,
             frame: Some(frame.rect.map(|v| v as f64 / 64.)),
+            owner_size: frame
+                .owner
+                .map(|owner| [owner.size.width, owner.size.height]),
             safe: frame.owner.map(|owner| clip(owner, owner.band)),
             minimum: frame.owner.and_then(|owner| {
                 let [left, right] = owner.minimum_margins?;
