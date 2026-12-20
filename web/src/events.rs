@@ -433,18 +433,8 @@ fn runtime_for(
     routed: bool,
     hooks: &crate::control_emission::RowHooks,
 ) -> String {
-    let crate::control_emission::RowHooks {
-        control_dispatch: controls,
-        retired_events: retire,
-        retain_events,
-        window_reach,
-        contained_reach,
-        window_measured_reach,
-        window_scroll,
-        window_margin,
-        route_blur,
-        ..
-    } = *hooks;
+    let controls = hooks.control_dispatch;
+    let retire = hooks.retired_events;
     let rows: Vec<_> = kinds
         .iter()
         .copied()
@@ -456,9 +446,10 @@ fn runtime_for(
         })
         .filter_map(|k| admit_for(k, true).ok())
         .collect();
-    let hover = rows.iter().any(|row| row.attachment == Attachment::Hover);
-    let pointers = rows.iter().any(|row| row.attachment == Attachment::Pointer);
-    let window = rows.iter().any(|row| row.attachment == Attachment::Window);
+    let attaches = |kind| rows.iter().any(|row| row.attachment == kind);
+    let hover = attaches(Attachment::Hover);
+    let pointers = attaches(Attachment::Pointer);
+    let window = attaches(Attachment::Window);
     let blur = retire && focus_loss(kinds);
     let focusout = retire && kinds.contains(&EventKind::Focusout);
     let mut removal = String::new();
@@ -538,7 +529,7 @@ fn runtime_for(
         "n._eventRun=row.press;"
     });
     let live = if retire { "!n._retired&&" } else { "" };
-    if rows.iter().any(|row| row.attachment == Attachment::Form) {
+    if attaches(Attachment::Form) {
         let form_live = if retire { "&&!n._retired" } else { "" };
         let submit = if routed && hooks.ordered {
             "const run=n._submitRun;if(run){e.preventDefault();run.call(n,e)}"
@@ -549,25 +540,22 @@ fn runtime_for(
         out=format!("r.addEventListener('submit',{owner}e=>{{const n=e.target.matches('[data-submit]')?e.target:e.target.querySelector('[data-submit]');if(n&&r.isConnected&&r.contains(n){form_live}){{{submit}}}}});")+&out;
         out.push_str("if(row.event[1]==='Form'){n._submitRun=row.press;n.setAttribute('data-submit','');return;}");
     }
-    if rows
-        .iter()
-        .any(|row| row.attachment == Attachment::Navigation)
-    {
-        out.push_str(if retain_events {
+    if attaches(Attachment::Navigation) {
+        out.push_str(if hooks.retain_events {
             "if(row.event[1]==='Navigation'){n._navigateRun=row.press;if(n.dataset.routeNavigate!=='')n.dataset.routeNavigate='';return;}"
         } else {
             "if(row.event[1]==='Navigation'){n._navigateRun=row.press;n.setAttribute('data-route-navigate','');return;}"
         });
     }
-    if rows.iter().any(|row| row.attachment == Attachment::Edge) {
+    if attaches(Attachment::Edge) {
         let edge = reach::runtime(
-            window_reach,
-            contained_reach,
+            hooks.window_reach,
+            hooks.contained_reach,
             retire,
-            window_measured_reach,
+            hooks.window_measured_reach,
             kinds.contains(&EventKind::Reachstart),
-            window_margin.0,
-            window_margin.1,
+            hooks.window_margin.0,
+            hooks.window_margin.1,
         );
         out = edge + &out;
         out.push_str(if multi {
@@ -603,7 +591,7 @@ fn runtime_for(
     } else {
         dispatch
     };
-    if kinds.contains(&EventKind::Blur) && (retire || route_blur && !multi) {
+    if kinds.contains(&EventKind::Blur) && (retire || hooks.route_blur && !multi) {
         out.push_str("if(row.event[0]==='blur')n._retireBlur=row.press;");
     }
     if focusout {
@@ -660,7 +648,7 @@ fn runtime_for(
         }
         out.push_str(INPUT_END);
     }
-    if route_blur && kinds.contains(&EventKind::Blur) {
+    if hooks.route_blur && kinds.contains(&EventKind::Blur) {
         out.push_str(
             "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}",
         );
@@ -679,9 +667,9 @@ fn runtime_for(
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
     }
-    if rows.iter().any(|r| r.attachment == Attachment::Frame) {
+    if attaches(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
-        if window_scroll {
+        if hooks.window_scroll {
             out.push_str("const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
         }
         out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
@@ -697,7 +685,7 @@ fn runtime_for(
         out.push_str("if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}");
     }
     if hover {
-        out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>{{if(e.pointerType!=='touch'||e.type==='pointerleave'&&hover.hot?.node===n)queueHover(n,deliver,e);}};n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
+        out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>queueHover(n,deliver,e);n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
     }
     if hooks.layout_pan || kinds.contains(&EventKind::Heightrelease) {
         removal.push_str(include_str!("drag-velocity.js"));
