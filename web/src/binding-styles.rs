@@ -261,8 +261,9 @@ impl Site<'_> {
         color_scope.string_choices = length || style == StyleId::BackgroundColor;
         color_scope.optional_style = true;
         color_scope.root_background = root_background && style == StyleId::BackgroundColor;
-        let icon_tint =
-            matches!(tag, "svg" | "img") && style == StyleId::TextColor && !demand.resets;
+        let icon_tint = (matches!(tag, "svg" | "img") || is_link_color)
+            && style == StyleId::TextColor
+            && !demand.resets;
         color_scope.swatch =
             (!document_root && (style == StyleId::BackgroundColor || icon_tint)).then_some(style);
         let stops = if length {
