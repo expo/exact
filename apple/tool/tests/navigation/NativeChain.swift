@@ -377,6 +377,13 @@ extension FoldHostProbeMain {
         readable.1 == zero && readable.2 == zero && readable.3 == all.3 && readable.4 == zero
           && probe_guide().left == 30,
         "readable region and guide lost their independent requests")
+      probe_view_fields(0b01_0111)
+      check(sampleViewGeometry(host), "missing combined regions")
+      let combined = probe_view_regions().edges
+      check(
+        combined.0 == zero && combined.1 == all.1 && combined.2 == zero
+          && combined.3 == all.3 && combined.4 == zero && probe_guide().left == 30,
+        "ordinary regions and guide changed when sampled together")
       probe_view_fields(3)
     }
     card.frame.size.height = 6

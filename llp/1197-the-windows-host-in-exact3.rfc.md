@@ -55,6 +55,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   bundled bytecode against the plan and its native source partition
   before opening the display. Run one interpreter off the engine and
   window threads. Deliver replies with the original request and window.
+  A package can bind the native partition on that same serial worker.
+  Decode the argument list there and return one value or failure per
+  call. Keep each binding and its captured state local to the window.
   [Check missing exports, invalid bytecode, the source partition and
   typed delivery](../host/windows/tests/window.rs).
   In Chat and Sheet wait for the input request to succeed before
@@ -195,7 +198,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Conversation history.** [Chat](../apps/chat/app.contract) and
   Sheet share a [verified document binding](../host/windows/script_file.rs).
   Load one explicitly selected local conversation of at most 1 MiB.
-  [Parse](../apps/chat/app.ts) up to 4,096 text messages in TypeScript.
+  [Parse](../apps/chat/app.ts) up to 4,096 messages in TypeScript.
+  Admit up to eight [embedded images](https://docs.ollama.com/capabilities/vision)
+  per message within the file limit. On explicit selection, decode
+  standard base64 on the document worker and publish one picture
+  through the same preview as Files. Never resolve a path or URL.
+  A failed decode leaves the text available. Retire the picture on
+  message navigation, filtering or dismissal. Check replacement,
+  failure and late replies against the displayed pixels.
   Reject unsupported content before displaying the thread. Keep
   selection, full-message search and reply filtering in Contract.
   Key the results pane by query so the first match stays visible

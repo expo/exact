@@ -1219,7 +1219,6 @@ component App
 
 #[test]
 fn mounted_view_distinguishes_readable_region_guide_and_controller_margins() {
-    use exact_engine_api::LayoutRegions;
     let plan = compile(
         r#"
 type Insets = { top: number, right: number, bottom: number, left: number }
@@ -1254,7 +1253,8 @@ component App
     sync_snapshot(&mut engine, &mut scene);
     let id = mounted(&mut engine, &scene, "mounted");
     let mut cursor = 0;
-    assert_eq!(engine.next_view_geometry(&mut cursor), Some((id, 3)));
+    let fields = 0b11_0111;
+    assert_eq!(engine.next_view_geometry(&mut cursor), Some((id, fields)));
     assert_eq!(engine.next_view_geometry(&mut cursor), None);
     let projected = node_text(&mut engine, &scene, "regions");
     assert_eq!(projected, "20 20 20");
