@@ -2,6 +2,9 @@
 use display::host::ExactApp;
 pub use display::paint::{Effect, Quad};
 pub use display::{Answer, Calls, Frame, Held, Host};
+/// An off-thread interpreter for packaged TypeScript functions.
+#[cfg(feature = "script")]
+pub type Script = display::worker::Worker<false>;
 use exact_core_plan::{vocab::NodeType, Links, StyleColumn};
 use exact_plan::Plan;
 use std::sync::{
@@ -173,7 +176,10 @@ impl Program {
             return Err("Windows preview cannot load native modules".into());
         }
         let mut command = None;
-        exact_core_plan::any_command(&plan, |name, _| {
+        exact_core_plan::any_command(&plan, |name, arity| {
+            if name == "preventDefault" && arity == 0 {
+                return false;
+            }
             command.get_or_insert_with(|| name.to_owned());
             true
         });

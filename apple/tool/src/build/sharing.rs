@@ -1,28 +1,22 @@
 use super::captured_inputs::CapturedInputs;
 use super::swift_if;
+use exact_core_plan::open_url_required as uses_open_url;
+use exact_plan::Plan;
 use std::path::PathBuf;
 
-pub(super) fn uses_share(plan: &exact_plan::Plan) -> bool {
+pub(super) fn uses_share(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == "share")
-}
-
-fn uses_open_url(plan: &exact_plan::Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 1)
 }
 
 type Refusal = (&'static str, &'static str);
 
 /// The build, iOS check and resident preflight share the limits of each session.
-pub(crate) fn command_refusal(
-    plan: &exact_plan::Plan,
-    canvas: bool,
-    origin: bool,
-) -> Option<Refusal> {
+pub(crate) fn command_refusal(plan: &Plan, canvas: bool, origin: bool) -> Option<Refusal> {
     select(plan, canvas, origin, false).err()
 }
 
 pub(super) fn select(
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     canvas: bool,
     origin: bool,
     reloadable: bool,
@@ -60,56 +54,42 @@ pub(super) fn select(
             "scrolldragstart requires the captured UIKit session",
         ));
     }
-    if select_text || replace_text || range {
-        let (command, message) = if select_text {
+    macro_rules! captured_only {
+        ($name:literal) => {
             (
-                "command.selectText",
-                "selectText requires the captured UIKit session",
-            )
-        } else if replace_text {
-            (
-                "command.setRangeText",
-                "setRangeText requires the captured UIKit session",
-            )
-        } else {
-            (
-                "command.setSelectionRange",
-                "setSelectionRange requires the captured UIKit session",
+                concat!("command.", $name),
+                concat!($name, " requires the captured UIKit session"),
             )
         };
-        if limited {
-            return Err((command, message));
+    }
+    for (used, refusal) in [
+        (select_text, captured_only!("selectText")),
+        (replace_text, captured_only!("setRangeText")),
+        (range, captured_only!("setSelectionRange")),
+    ] {
+        if used && limited {
+            return Err(refusal);
         }
-        if !field_drain {
+        if used && !field_drain {
             return Err((
-                command,
+                refusal.0,
                 "Add an input or textarea so UIKit can deliver editor commands to a field.",
             ));
         }
     }
     if limited && share {
-        return Err((
-            "command.share",
-            "Sharing requires the captured UIKit session",
-        ));
+        return Err(captured_only!("share"));
     }
     if limited && open_url {
-        return Err((
-            "command.openURL",
-            "openURL requires the captured UIKit session",
-        ));
+        return Err(captured_only!("openURL"));
     }
     let mut editor_sources = Vec::new();
     if replace_text {
         editor_sources.push("apple/selection/TextReplacement.swift");
         editor_sources.push("apple/swift/ReplaceText.swift");
     }
-    if select_text {
-        editor_sources.push("apple/swift/SelectEditorText.swift");
-    }
-    if range {
-        editor_sources.push("apple/swift/FieldRangeUIKit.swift");
-    }
+    editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
+    editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
     Ok(Commands {
         field,
         field_drain,
