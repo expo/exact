@@ -305,6 +305,7 @@ fn shared_component_inspection_reads_the_mounted_caller_and_repeat_keys() {
 routes nav:
   home "/" render=build
   other "/other" render=build
+  notfound render=build
 component App:
   view:
     column:
@@ -339,7 +340,7 @@ component Head:
     running.host.send(Record::Open("/".into())).result.unwrap();
     assert_eq!(
         running.probe("performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/regions/')).length"),
-        1
+        2
     );
     let mut current = source.clone();
     for id in ["one", "two"] {

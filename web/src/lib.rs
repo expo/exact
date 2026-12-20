@@ -1035,9 +1035,6 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
-    if let Some((path, script)) = census.inspector.take().and_then(|i| i.asset) {
-        out.files.insert(path, script);
-    }
     OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,

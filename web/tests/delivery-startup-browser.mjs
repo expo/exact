@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, stableScroll} from './support/browser.mjs';
 import {withoutStartupRefusal} from './support/reply-script.mjs';
-import {routeScripts} from './support/route-scripts.mjs';
+import {inlineDevelopment,routeScripts} from './support/route-scripts.mjs';
 import {once} from './support/differential.mjs';
 import {firstCaptureTests} from './delivery-first-capture.mjs';
 import './delivery-cold-scroll-browser.test.mjs';
@@ -241,7 +241,7 @@ function gapPublication(html) {
 }
 function startupSite(dir, path, seed, countAdoption, {trunk, countHold} = {}) {
   const scripts = routeScripts();
-  const read = file => readFileSync(join(dir, file), 'utf8');
+  const read = file => inlineDevelopment(dir, readFileSync(join(dir, file), 'utf8'));
   const observe = html => once(html, /<script>(?=[({])/, `<script>beforeActivation(${html.includes('<script defer src=')});`);
   let html = read(path.startsWith('/arrivals/') ? 'routes/1.html' : 'index.html');
   if (['refuseFirst', 'silentFirst'].includes(seed)) html = scripts.edit(dir, html, refuseFirst);
@@ -1248,7 +1248,7 @@ describe('cold shell', () => {
     }, 25000);
 
     test(`${mode} starts in the activation turn in a real prerender`, async () => {
-      let html = readFileSync(join(output, mode, 'index.html'), 'utf8');
+      let html = inlineDevelopment(join(output, mode), readFileSync(join(output, mode, 'index.html'), 'utf8'));
       html = once(html, '<script>(()=>{',
         `<script>(${observe})({hold:true})</script><script>(()=>{beforeActivation();`);
       html += '<script>fetch("/witness",{method:"POST",body:JSON.stringify(startup)})</script>';

@@ -1071,7 +1071,7 @@ fn development_surfaces<'a>(apps: impl IntoIterator<Item = &'a str>) -> usize {
             .map(|row| row["file"].as_str().unwrap())
             .filter(|n| n.ends_with(".html") && *n != "404.html")
         {
-            let html = std::fs::read_to_string(out.join(name)).unwrap();
+            let html = recorded::activation::document(&out, name);
             assert!(surface_count_holds(&html), "{app}/{name}");
             let missing = html.replace("r.sessionHost=", "r.missingSurface=");
             assert!(!surface_count_holds(&missing), "missing surface seed");

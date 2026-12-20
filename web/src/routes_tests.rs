@@ -249,6 +249,9 @@ fn visit_mount_emits_one_route_frame() {
     let (_temp, request) = crate::regressions_tests::fixture(source);
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let html = crate::recorded::activation::expand(html, |f| {
+        String::from_utf8(site.files[f].clone()).unwrap()
+    });
     assert_eq!(html.matches("'data-route-frame':k").count(), 1);
 }
 

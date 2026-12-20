@@ -2,6 +2,7 @@
 //! and the omitted-style and member-target hooks it places in that template.
 use super::*;
 use crate::control_emission::pick;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
@@ -384,7 +385,7 @@ const LARGE_TABLE: usize = 128 * 1024;
 
 pub(crate) struct Inspector {
     declarations: String,
-    pub(crate) asset: Option<(String, Vec<u8>)>,
+    asset: Option<String>,
 }
 
 pub(super) fn install_inspector(
@@ -414,6 +415,37 @@ pub(super) fn install_inspector(
 }
 
 impl Inspector {
+    pub(crate) fn publish(
+        self,
+        files: &mut BTreeMap<String, Vec<u8>>,
+        scripts: BTreeMap<String, Vec<&str>>,
+        reader: bool,
+    ) {
+        fn asset(files: &mut BTreeMap<String, Vec<u8>>, js: String) -> String {
+            let path = format!("regions/{}.js", crate::chunk_api::digest(js.as_bytes()));
+            let sri = crate::regions::sri_of(&path);
+            files.insert(path.clone(), js.into_bytes());
+            format!(r#"<script src="/{path}" integrity="{sri}"></script>"#)
+        }
+        let table = self.asset.map(|js| asset(files, js)).unwrap_or_default();
+        for (mut script, documents) in scripts {
+            // The standalone reader policy requires an inline script digest.
+            if let Some(body) = script
+                .strip_prefix("<script>")
+                .and_then(|s| s.strip_suffix("</script>"))
+                .filter(|s| !reader && s.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE)
+            {
+                script = asset(files, body.to_owned());
+            }
+            for file in documents {
+                let html = files.get_mut(file).expect("projected document");
+                html.reserve_exact(table.len() + script.len() + crate::output::DOCUMENT_END.len());
+                html.extend_from_slice(table.as_bytes());
+                html.extend_from_slice(script.as_bytes());
+            }
+        }
+    }
+
     fn new(
         sites: &[serde_json::Value],
         styles: &std::collections::BTreeMap<usize, String>,
@@ -433,7 +465,6 @@ impl Inspector {
         let sites = inspector_sites(sites);
         if repeated >= LARGE_TABLE {
             let script = format!("document.currentScript.parentElement.exactInspector={{sites:{sites},styles:{styles}}};document.currentScript.remove();");
-            let path = format!("regions/{}.js", crate::chunk_api::digest(script.as_bytes()));
             Self {
                 declarations: concat!(
                     "let hostSites=r.exactInspector?.sites;const hostStyles=r.exactInspector?.styles;",
@@ -441,7 +472,7 @@ impl Inspector {
                     "if(!hostStyles){delete r.sessionHost;",
                     "hostBindStyle=(node,site,suffix)=>{if(suffix)node.style.cssText=suffix;};}",
                 ).into(),
-                asset: Some((path, script.into_bytes())),
+                asset: Some(script),
             }
         } else {
             Self {

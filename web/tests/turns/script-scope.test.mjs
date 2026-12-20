@@ -428,6 +428,7 @@ test(`both helpers activate their published documents in ${engine}`, async () =>
     for (const mode of ['release', 'development']) {
       const site = join(root, 'app', 'fixture', mode);
       const routes = await Bun.file(join(site, 'routes.json')).json();
+      const files = await readPublication(site);
       const slider = `range-changing-bounds-${mode}.html`;
       const document = url => url === '/slider' ? slider : documentFor(routes, url).document;
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -436,21 +437,34 @@ test(`both helpers activate their published documents in ${engine}`, async () =>
         if (url.pathname !== '/' && await asset.exists()) return new Response(asset);
         const row = documentFor(routes, address);
         const file = url.pathname === '/slider' ? join(root, slider) : join(site, row.document);
+        const headers = {'content-type': 'text/html; charset=utf-8'};
+        if (mode === 'development' && ['/live', '/missing'].includes(url.pathname)) {
+          headers['content-security-policy'] = "script-src 'self'; object-src 'none'; base-uri 'none'";
+        }
         return new Response(Bun.file(file), {
           status: url.pathname === '/slider' ? 200 : row.status ?? 200,
-          headers: {'content-type': 'text/html; charset=utf-8'},
+          headers,
         });
       }});
       try {
-        for (const url of ['/slider', '/products?category=unlisted', '/products/unlisted', '/products/unlisted?category=storage', '/products/unlisted?category=%23purpose', '/form', '/live']) {
+        for (const url of ['/slider', '/products?category=unlisted', '/products/unlisted', '/products/unlisted?category=storage', '/products/unlisted?category=%23purpose', '/form', '/live', '/missing']) {
           const page = await browser.newPage();
           page.setDefaultTimeout(5000);
           const name = `${mode} ${url} (${document(url)})`;
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           try {
-            await page.goto(new URL(url, server.url).href);
-            if (url === '/slider') {
+            const response = await page.goto(new URL(url, server.url).href);
+            if (url === '/missing') {
+              expect(response.status()).toBe(404);
+              expect(await page.getByTestId('notfound-page').count()).toBe(1);
+              if (mode === 'development') {
+                const host = await page.evaluateHandle(() => document.body.sessionHost);
+                await page.getByTestId('nav-products').click();
+                await page.getByRole('heading', {name: 'Objects for an invented room'}).waitFor();
+                expect(await page.evaluate(original => !!original && document.body.sessionHost === original, host)).toBe(true);
+              }
+            } else if (url === '/slider') {
               const slider = page.getByRole('slider');
               expect(await slider.getAttribute('min')).toBe('0');
               await slider.press('ArrowRight');
@@ -483,7 +497,13 @@ test(`both helpers activate their published documents in ${engine}`, async () =>
 
             const file = url === '/slider' ? join(root, slider) : join(site, document(url));
             const html = await readFile(file, 'utf8');
-            expect(diagnostics(name, html)).toEqual([]);
+            const read = regionReader(files, document(url));
+            expect(inspect(html, read).errors).toEqual([]);
+            if (mode === 'development' && url === '/live') {
+              const seeded = inspect(html, path => read(path)?.replace('r.sessionHost=', 'missingRoot.sessionHost='));
+              expect(seeded.errors).toHaveLength(1);
+              expect(seeded.errors[0]).toMatch(/^\/regions\/[\w-]{43}\.js: missingRoot$/);
+            }
             if (url === '/slider' || mode === 'release' && url.startsWith('/products')) {
               const [helper, anchor] = url === '/slider'
                 ? ['$num', 'const $num='] : ['routeHref', 'function routeHref('];

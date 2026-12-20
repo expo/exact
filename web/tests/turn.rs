@@ -32,7 +32,7 @@ fn turn_fixture_publications() {
                 fragment: None,
             });
             assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-            let html = std::fs::read_to_string(dest.join("index.html")).unwrap();
+            let html = recorded::activation::document(&dest, "index.html");
             assert_eq!(html.contains("r.turnWork=$work;"), development);
         }
     }
