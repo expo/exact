@@ -1145,14 +1145,15 @@ fn screen_hud_forget_view_handles_clipped_views_without_panic_and_reuses_payload
 
 #[test]
 fn screen_hud_refuses_look_fields_it_cannot_draw() {
+    let hud_region = "`HudSprite` needs `Region::Cell` or `Region::Rect` from `ScreenHud::atlas`";
     for (case, needle) in [
         (0u8, "HudRect requires finite"),
         (1, "HudSprite requires finite"),
         (2, "must be positive and finite"),
         (3, "must be positive"),
         (4, "HUD clip rectangle requires finite"),
-        (5, "shows a `Region::Layer` or `Region::Picture`, which"),
-        (6, "shows a `Region::Layer` or `Region::Picture`, which"),
+        (5, hud_region),
+        (6, hud_region),
         (7, "(0, 0, 9x8) is empty or outside the 8x8 atlas"),
     ] {
         expect_refusal(needle, || {

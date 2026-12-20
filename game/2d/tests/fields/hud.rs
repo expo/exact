@@ -37,32 +37,36 @@ fn screen_hud_releases_the_pixel_allocation_at_registration() {
 }
 
 #[test]
+#[allow(unexpected_cfgs)]
 fn an_atlas_refuses_a_layer_or_picture_by_name() {
     let atlas = Atlas::flat(64, 1, &[[255; 4]]);
-    let layer = Region::Layer {
-        filter: exact_game_render_core::Filter::Nearest,
-        layer: 0,
-        rect: [0, 0, 64, 64],
-    };
-    let picture = Region::Picture {
-        picture: crate::Picture(1),
-        frame: 0,
-    };
-    for region in [layer, picture] {
-        let refused = std::panic::catch_unwind(|| atlas.region_rect(region)).unwrap_err();
-        // A delivery build raises the code; other builds panic with the sentence.
-        if let Some(data) = refused.downcast_ref::<crate::refusal::Refusal>() {
+    let layer = crate::Sprite::in_layer(Filter::Nearest, 0, [0, 0, 64, 64], Vec2::ONE);
+    let picture = crate::Sprite::of(crate::Picture(1));
+    for (sprite, fix) in [
+        (layer, "`Sprites::layers` for `Region::Layer`"),
+        (
+            picture,
+            "`Sprites::pictures` for `Region::Picture` and for particle pictures",
+        ),
+    ] {
+        let refused = std::panic::catch_unwind(|| atlas.region_rect(sprite.region)).unwrap_err();
+        if cfg!(any(
+            exact_delivery_refusals,
+            exact_2d_delivery_refusals,
+            all(target_arch = "wasm32", not(debug_assertions))
+        )) {
+            let data = refused
+                .downcast::<crate::refusal::Refusal>()
+                .expect("expected a coded refusal");
             assert_eq!(data.code, "E0852");
+            assert!(data.arguments.is_empty());
         } else {
             let message = refused
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| refused.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or_default();
-            assert!(
-                message.starts_with("a sprite shows a `Region::Layer` or `Region::Picture`,"),
-                "{message}"
-            );
+            assert!(message.contains(fix), "{message}");
         }
     }
 }
