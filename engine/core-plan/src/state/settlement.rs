@@ -927,6 +927,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         work_tests::count_install(commit);
         #[cfg(not(test))]
         commit();
+        super::sync_instance_timers::<DATA, SELECT>(&self.plan, state);
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             for &id in &written {

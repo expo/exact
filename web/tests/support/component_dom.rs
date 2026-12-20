@@ -80,6 +80,26 @@ globalThis.document = {
   querySelectorAll: () => [],
 };
 globalThis.addEventListener = () => {};
+// A virtual clock the page's timers read: `advance(ms)` runs each due callback in order.
+let clockNow = 0, clockSeq = 0;
+const clockQueue = new Map();
+globalThis.exactClock = {
+  now: () => clockNow,
+  set: (f, ms) => { const id = ++clockSeq; clockQueue.set(id, { at: clockNow + ms, f }); return id; },
+  clear: id => clockQueue.delete(id),
+};
+globalThis.requestAnimationFrame = f => exactClock.set(f, 1000 / 60);
+globalThis.advance = to => {
+  for (;;) {
+    let next = null;
+    for (const [id, t] of clockQueue) if (t.at <= to && (!next || t.at < next[1].at || (t.at === next[1].at && id < next[0]))) next = [id, t];
+    if (!next) break;
+    clockQueue.delete(next[0]);
+    clockNow = next[1].at;
+    next[1].f();
+  }
+  clockNow = to;
+};
 globalThis.window = globalThis;
 globalThis.structuredClone = globalThis.structuredClone || (v => new Map([...v].map(([k, val]) => [k, { ...val }])));
 // Run activation script with cold-adopt turned into a full initial patch onto `root`.

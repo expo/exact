@@ -1188,6 +1188,13 @@ impl Windows {
         self.owner(core, id)?.list.mounts.live.get(&id).copied()
     }
 
+    /// Every mounted window's instances.
+    pub(in crate::state) fn lives(&self) -> Vec<&Instances<Value>> {
+        (self.registry.mounted.iter())
+            .map(|(_, window)| &window.live)
+            .collect()
+    }
+
     pub(in crate::state) fn instances(
         &self,
         core: &CoreSession,

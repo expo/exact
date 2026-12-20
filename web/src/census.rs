@@ -129,6 +129,8 @@ pub(crate) struct Census {
     pub(crate) shared_buttons: BTreeSet<usize>,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
     pub(crate) emitted_component_defs: BTreeSet<u32>,
+    /// Whether `$cTimer` is declared (`component_factories::def_timers`).
+    pub(crate) def_timer_runtime: bool,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,

@@ -61,7 +61,6 @@ pub(crate) fn framed_candidate(
     // Disallow constructs that require root-lifted host infrastructure or ambient context.
     let own = c.resources.is_empty()
         && c.mutations.is_empty()
-        && c.tasks.is_empty()
         && c.sequences.is_empty()
         && c.tools.is_empty()
         && c.provides.is_empty()
@@ -99,8 +98,16 @@ pub(crate) fn framed_candidate(
         return Err("disallowed-view-root");
     };
     let in_svg = root_tag == "svg";
+    // A def's `after`, `every` and `every(frame)` tasks run per instance; a `change` task
+    // or a scheduling option keeps it inline.
+    if (c.tasks.iter())
+        .any(|t| t.kind == contract_syntax::TaskKind::Change || !t.options.is_empty())
+    {
+        return Ok(false);
+    }
     let mut saw_framed_feature = !c.states.is_empty()
         || !c.actions.is_empty()
+        || !c.tasks.is_empty()
         || ct.props.iter().any(|t| matches!(t, Ty::Action(_)));
 
     for n in Node::walk(&c.view) {
@@ -370,6 +377,15 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
     }
     for a in &c.actions {
         collect_stmt_idents(&a.body, names);
+    }
+    // A task's gate, key and delay run in the instance's frame (`component_def_timers`).
+    for t in &c.tasks {
+        for e in [t.gate.as_ref(), t.key.as_ref(), Some(&t.timer.0)]
+            .into_iter()
+            .flatten()
+        {
+            collect_expr_idents(e, names);
+        }
     }
     // Handler attributes on elements (e.g. `press=open(card.handle)`) and `Node::Use` args.
     // Use `attribute_values` so style-name references like `class=unused` are never misread

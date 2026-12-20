@@ -180,6 +180,7 @@ pub(crate) fn ensure_factory(
     // Emit def-local derives (if any) as local `const _d<k>=...;` bindings or lazy thunks
     // when read inside the body; expressions evaluate them via `expr::lower` in `def_scope`.
     let body = emit_body(plan, def.arm, census, &def_scope, split)?;
+    let timers = def_timers(plan, def_id, &def_scope, census)?;
     let mut params = vec!["k"];
     if has_props {
         params.push("$p");
@@ -193,9 +194,84 @@ pub(crate) fn ensure_factory(
     let params = params.join(",");
     census
         .view_functions
-        .declare_named(&name, &params, &format!("return {body}"));
+        .declare_named(&name, &params, &format!("{timers}return {body}"));
     Ok(name)
 }
+
+/// Each render of an instance re-reads its def's timers (`component_def_timers`): `$cTimer`
+/// arms one when its gate and key change, keeps it while they hold, and fires its action in
+/// a turn of its own. A timer belongs to the instance's first local slot, so one whose
+/// instance unmounted, or was remade, never fires.
+fn def_timers(
+    plan: &Plan,
+    def: exact_plan::ComponentDefsId,
+    scope: &Scope,
+    census: &mut Census,
+) -> Result<String, String> {
+    let Some(row) = plan.component_def_timers.iter().find(|r| r.def == def) else {
+        return Ok(String::new());
+    };
+    let owner = (plan.def_frame(def).and_then(|f| f.slots.iter().next()))
+        .ok_or("a def's timers need its local state")?;
+    if !census.def_timer_runtime {
+        census.def_timer_runtime = true;
+        census
+            .view_functions
+            .declare_named("$cTimer", "own,i,d,rep,kv,fn", DEF_TIMER);
+    }
+    let mut out = format!("const $o=routeLocal({},k);", owner.0);
+    for index in row.timers.start..row.timers.start + row.timers.len {
+        // The page clock's view (`plan.timers`) holds the root's timers only.
+        let t = &(**plan).timers[index as usize];
+        let site = format!("def_timer:{index}");
+        let mut action_scope = scope.clone();
+        action_scope.ordered = true;
+        let gate = if t.gated {
+            census.expression(plan, t.gate, scope, &format!("{site}:gate"))
+        } else {
+            "true".into()
+        };
+        let key = if t.keyed {
+            census.expression(plan, t.key, scope, &format!("{site}:key"))
+        } else {
+            "true".into()
+        };
+        let delay = match plan.delay_for_timer(exact_plan::TimersId(index)) {
+            Some(code) if t.interval_ms == 0 && !t.frame => {
+                census.expression(plan, code, scope, &format!("{site}:delay"))
+            }
+            _ if t.frame => "1000/60".into(),
+            _ => t.interval_ms.to_string(),
+        };
+        let action = census.action_expression(plan, t.action, &action_scope, &site);
+        out.push_str(&format!(
+            "$cTimer($o,k+':t{index}',()=>{delay},{},()=>({gate})?[{key}]:null,()=>{{{action}}});",
+            !t.once
+        ));
+    }
+    Ok(out)
+}
+
+/// `$cTimer(own,i,d,rep,kv,fn)`, from a render, registers instance timer `i` (its owner
+/// slot, delay, whether it repeats, gate-and-key thunk, action). `$cTimer()`, after each
+/// commit, re-reads them: one that changes re-arms `d()` from now
+/// and repeats on its own beat (`at + d`, as CoreEngine's `nominal + interval`); one whose
+/// instance's state is gone is dropped.
+const DEF_TIMER: &str = concat!(
+    "const c=$cTimer.c||=(globalThis.exactClock||{now:()=>performance.now(),set:setTimeout.bind(),clear:clearTimeout.bind()});",
+    "const T=$cTimer.all||=new Map();",
+    "const live=new Set(routeLocals.values());",
+    "if(own){const e=T.get(i);if(e&&(e.own===own||!live.has(e.own))){e.own=own;e.kv=kv;e.fn=fn;return;}if(e)c.clear(e.h);",
+    "T.set(i,{own,d,rep,kv,fn,k:undefined,at:0,h:0});return;}",
+    // The sweep reads gates outside the accepted scope, which would otherwise count them as
+    // read once more and release them at the next commit.
+    "const seen=routeSeen,none={add(){},has(){return true}};routeSeen={add(){},locals:none,entries:none,children:new Map()};try{",
+    "for(const [i,t] of T){if(!live.has(t.own)){c.clear(t.h);T.delete(i);continue;}",
+    "const k=t.kv();if(JSON.stringify(k)===JSON.stringify(t.k))continue;",
+    "c.clear(t.h);t.h=0;t.k=k;if(k===null)continue;t.at=c.now()+t.d();",
+    "const fire=()=>{if(T.get(i)!==t||t.k!==k)return;if(t.rep){t.at+=t.d();t.h=c.set(fire,Math.max(0,t.at-c.now()));}else t.h=0;turn(()=>t.fn());};",
+    "t.h=c.set(fire,Math.max(0,t.at-c.now()));}}finally{routeSeen=seen;}"
+);
 
 /// Emit one curried action-prop callback for a `component_use_actions` row.
 ///
@@ -507,6 +583,55 @@ component Badge
             }
         }
         s
+    }
+
+    /// A shared def's `every` and `after` tasks fire per instance on the web as CoreEngine fires them
+    /// (`shared_def_timers_keep_each_instance_on_its_own_clock`): each instance's timer
+    /// arms when its own state turns its gate on, on its own beat.
+    #[test]
+    fn shared_def_timers_fire_per_instance_on_the_web() {
+        let app_json = r#"{"name":"beats","id":"com.example.beats","app":{"id":"com.example.beats","name":"beats"}}"#;
+        let src = r##"component App
+  view
+    column
+      Blink(label="a")
+      Blink(label="b")
+
+component Blink
+  props
+    label: string
+  state n = 0
+  state running = false
+  state done = false
+  action start
+    running = true
+  action tick
+    n = n + 1
+  action land
+    done = true
+  task beat when running
+    every(100, tick)
+  task once when running
+    after(250, land)
+  view
+    button appearance="none" press=start
+      text `${label} ${n} ${done}`
+"##;
+        let js = extract_scripts(&component_page(app_json, src));
+        assert!(js.contains("function _c0("), "expected Blink compiled once");
+        super::component_dom::run(
+            &js,
+            r#"
+advance(30); buttons(root)[0].onclick(ev());
+advance(160); buttons(root)[1].onclick(ev());
+advance(450);
+const t = walk(root);
+if (JSON.stringify(t) !== JSON.stringify(['a 4 true', 'b 2 true'])) throw new Error('at 450 ms: ' + JSON.stringify(t));
+advance(300);
+const early = walk(root);
+if (JSON.stringify(early) !== JSON.stringify(['a 4 true', 'b 2 true'])) throw new Error('clock went back: ' + JSON.stringify(early));
+"#,
+        );
     }
 
     /// Slice B framed components on web (`LLP 1243.002` D3):

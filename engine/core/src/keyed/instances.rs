@@ -378,6 +378,14 @@ impl<V: Clone> Instances<V> {
             ..Frame::default()
         }))
     }
+    /// Each mounted component use with a frame of its own, by address: its use id and the
+    /// context its def's code runs in (`LLP 1243.002` D1).
+    pub fn component_uses(&self) -> impl Iterator<Item = (&str, u32, Context<V>)> + '_ {
+        self.frames.iter().filter_map(|(address, frame)| {
+            let (id, _, _) = frame.component_use.as_ref()?;
+            Some((&**address, *id, Context(Some(frame.clone()))))
+        })
+    }
     pub fn bind(&mut self, key: String, site: u32, context: &Context<V>) {
         self.sites.insert(Rc::from(key), (site, context.clone()));
     }

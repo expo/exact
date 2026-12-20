@@ -896,6 +896,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 rows: kept,
                 positions,
             });
+            super::sync_instance_timers::<DATA, SELECT>(p, &mut state);
         }
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);

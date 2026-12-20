@@ -130,6 +130,8 @@ struct State {
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
     timers: Vec<timers::TimerSlot>,
+    /// Each mounted framed instance's own timers (`component_def_timers`).
+    instance_timers: timers::Instances,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     split_saved_styles: splits::PaneStyleState,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
@@ -1053,6 +1055,29 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     if let Some(live_times) = live_times {
         state.live_times = Some(live_times);
+    }
+}
+
+/// Arm, keep or drop each framed instance's timers against the frames just committed.
+fn sync_instance_timers<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &mut State,
+) {
+    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
+        return;
+    }
+    let Some(region) = state.region.as_ref() else {
+        return;
+    };
+    let mut live = vec![&region.live];
+    if const { SELECT & crate::WINDOWS != 0 } {
+        if let Some(payload) = region.program.downcast_ref::<Payload>() {
+            live.extend(payload.windows.lives());
+        }
+    }
+    // A trap here is the gate's or key's own, which the turn already evaluated once.
+    if let Ok(next) = timers::reconcile::<DATA>(plan, state, &live, state.now_ms) {
+        state.instance_timers = next;
     }
 }
 

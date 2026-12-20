@@ -429,6 +429,7 @@ pub(crate) fn script(
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     census.emitted_component_defs.clear();
+    census.def_timer_runtime = false;
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
@@ -1268,6 +1269,12 @@ pub(crate) fn script(
         if routed {
             js.push_str("r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
         }
+    }
+    // A committed view re-reads each framed instance's timers (`component_factories::def_timers`).
+    if !plan.component_def_timers.is_empty() {
+        js.push_str(
+            "const timedCommit=commitView;commitView=(...args)=>{timedCommit(...args);$cTimer();};",
+        );
     }
     if drawing && delivery {
         js.push_str("const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");

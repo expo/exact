@@ -1432,6 +1432,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     });
     let view_body = children(plan, None, None, census)?;
     census.emitted_component_defs.clear();
+    census.def_timer_runtime = false;
     let view_fns = census.view_functions.take();
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });

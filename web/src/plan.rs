@@ -445,8 +445,10 @@ impl<'p> Plan<'p> {
             plan,
             idref_sources: None,
             router_cache: None,
+            // A framed def's timers follow the root's and run per instance in its factory
+            // (`component_factories::def_timers`), not on the page clock.
             timers: Timers {
-                rows: &plan.timers,
+                rows: &plan.timers[..plan.root_timers()],
                 selected: None,
             },
             locations: None,

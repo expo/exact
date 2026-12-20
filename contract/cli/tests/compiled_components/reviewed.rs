@@ -265,6 +265,118 @@ mod checks {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
+    /// Text of the views `ids` name, for clock tests.
+    fn texts<const N: usize>(r: &Runner<StubData>, ids: [&str; N]) -> [Option<String>; N] {
+        ids.map(|id| {
+            find_by_test_id(r, id)
+                .and_then(|v| (r.kernel().node(v).unwrap().props.str(PropId::Text)).map(str::to_owned))
+        })
+    }
+
+    /// A shared def's `every` and `after` tasks fire per instance at the times the inline
+    /// plan fires them: each instance's gate reads its own prop, so they arm at different
+    /// times. A def timer the engine never arms leaves the shared counts at 0.
+    #[test]
+    fn shared_def_timers_fire_per_instance_as_inline_does() {
+        let src = r#"component App:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column:
+      button "flip" press=flip testId="flip"
+      Blink(label="a", on=on)
+      Blink(label="b", on=!on)
+component Blink:
+  props:
+    label: string
+    on: bool
+  state n = 0
+  state done = false
+  action tick:
+    n = n + 1
+  action land:
+    done = true
+  task beat when on:
+    every(100, tick)
+  task once when on:
+    after(250, land)
+  view:
+    text `${label} ${n} ${done}` testId=label
+"#;
+        let shared = contract::compile_at_tier(src, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(shared.component_defs.len(), 1, "Blink is shared");
+        assert_eq!(shared.component_def_timers.len(), 1);
+        let inline = contract::compile_inline(src).unwrap();
+        let mut runs = [boot(shared.redecode().unwrap()).unwrap(), boot(inline).unwrap()];
+        let mut seen = Vec::new();
+        for (at, flip) in [(150., false), (260., true), (420., false), (700., true), (1000., false)] {
+            let mut pair = Vec::new();
+            for r in runs.iter_mut() {
+                r.advance(at).unwrap();
+                if flip {
+                    let button = find_by_test_id(r, "flip").unwrap();
+                    r.dispatch(button, Event::Press).unwrap();
+                }
+                pair.push(texts(r, ["a", "b"]));
+            }
+            assert_eq!(pair[0], pair[1], "shared and inline differ at {at} ms");
+            seen.push(pair.remove(0));
+        }
+        assert_eq!(seen[0], [Some("a 1 false".into()), Some("b 0 false".into())]);
+        assert_eq!(seen[1][0].as_deref(), Some("a 2 true"));
+    }
+
+    /// Two instances of one shared def keep their own clocks: one started by a press fires
+    /// on its own beat while the other's `after` has already landed, as inline.
+    #[test]
+    fn shared_def_timers_keep_each_instance_on_its_own_clock() {
+        let src = r#"component App:
+  view:
+    column:
+      Blink(label="a")
+      Blink(label="b")
+component Blink:
+  props:
+    label: string
+  state n = 0
+  state running = false
+  state done = false
+  action start:
+    running = true
+  action tick:
+    n = n + 1
+  action land:
+    done = true
+  task beat when running:
+    every(100, tick)
+  task once when running:
+    after(250, land)
+  view:
+    button appearance="none" press=start testId=`${label}-go`:
+      text `${label} ${n} ${done}` testId=label
+"#;
+        let shared = contract::compile_at_tier(src, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(shared.component_defs.len(), 1);
+        let inline = contract::compile_inline(src).unwrap();
+        let mut runs = [boot(shared.redecode().unwrap()).unwrap(), boot(inline).unwrap()];
+        let mut seen = Vec::new();
+        for (at, press) in [(30., Some("a-go")), (160., Some("b-go")), (450., None)] {
+            let mut pair = Vec::new();
+            for r in runs.iter_mut() {
+                r.advance(at).unwrap();
+                if let Some(id) = press {
+                    let button = find_by_test_id(r, id).unwrap();
+                    r.dispatch(button, Event::Press).unwrap();
+                }
+                pair.push(texts(r, ["a", "b"]));
+            }
+            assert_eq!(pair[0], pair[1], "shared and inline differ at {at} ms");
+            seen.push(pair.remove(0));
+        }
+        assert_eq!(seen[2], [Some("a 4 true".into()), Some("b 2 true".into())]);
+    }
+
     #[test]
     fn an_unread_prop_keeps_a_stateful_button_shared() {
         let mut source = String::from("component App:\n  state n = -1\n  view:\n    column:\n");

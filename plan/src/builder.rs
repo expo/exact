@@ -1440,6 +1440,13 @@ impl PlanBuilder {
         ComponentDefFramesId(self.plan.component_def_frames.len() as u32 - 1)
     }
 
+    /// The timers `def` owns, one set per mounted instance (`LLP 1243.002` D1).
+    pub fn component_def_timers(&mut self, def: ComponentDefsId, timers: TimersRange) {
+        self.plan
+            .component_def_timers
+            .push(ComponentDefTimersRow { def, timers });
+    }
+
     /// Per-use-site action-prop bindings and optional slot arm (`LLP 1243.002` D1).
     pub fn component_use_frame(
         &mut self,
