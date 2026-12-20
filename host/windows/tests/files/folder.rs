@@ -91,6 +91,14 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         assert_eq!(display.host.unanswered(), 0);
     };
     filter(&mut display, "tIcKeT 12");
+    let ctrl = exact_windows::Held {
+        control: true,
+        ..Default::default()
+    };
+    display
+        .dispatch(Input::Stroke("f", ctrl, false), show)
+        .unwrap();
+    assert_eq!(display.host.focus(), Some(field.node));
     display.dispatch(Input::FieldFocus(true), show).unwrap();
     assert_eq!(display.host.focus(), Some(field.node));
     display
