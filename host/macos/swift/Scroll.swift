@@ -1009,16 +1009,25 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     shift: Double, end: Bool
   ) {
     guard let state = placement, state.generation == nodeGeneration else { return (0, false) }
-    if resting && state.gesture {
-      state.gesture = false
-      answerPlacement(state.gestureAnswer)
-    }
+    let endingGesture = resting && state.gesture
     guard
       let placed = state.take(
         appListPlacementRow(host?.snapshot, nodeId),
         live: isLiveScrolling && !resting && leavingEnd == nil,
-        leavingEnd: leavingEnd)
-    else { return (0, false) }
+        leavingEnd: leavingEnd, offset: Double(mainAxis().offset),
+        reportedOffset: Double(lastReportedOffset),
+        viewport: Double(contentView.bounds.height))
+    else {
+      if endingGesture {
+        state.gesture = false
+        answerPlacement(state.gestureAnswer)
+      }
+      return (0, false)
+    }
+    if endingGesture {
+      state.gesture = false
+      answerPlacement(state.gestureAnswer)
+    }
     answerPlacement(placed.answer)
     return (placed.shift, placed.end)
   }
@@ -1030,7 +1039,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     guard listAnchor != nil, let state = placement, state.generation == nodeGeneration else {
       return false
     }
-    state.beginGesture(live: live)
+    state.beginGesture(live: live, offset: mainAxis().offset)
     answerPlacement(state.gestureAnswer)
     return true
   }
@@ -1043,7 +1052,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   private func shiftReadingRow(_ position: CGPoint, by shift: Double, from offset: CGFloat? = nil) {
     let y = offset ?? position.y
-    if y > 0 { moveReadingRow(x: position.x, y: y + shift) }
+    moveReadingRow(x: position.x, y: y + shift)
   }
 
   private func moveReadingRow(x: CGFloat, y: CGFloat) {

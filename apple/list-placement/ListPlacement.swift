@@ -144,7 +144,7 @@ extension SessionView {
     let host = ListPlacementHost.on(snapshot)
     host.resting.remove(id)
     let state = host.state(id, node.generation)
-    state.beginGesture()
+    state.beginGesture(offset: mainAxis(scroll).offset)
     answer(session, snapshot, scroll, state.gestureAnswer)
   }
 
