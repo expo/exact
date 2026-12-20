@@ -2,6 +2,8 @@
 use display::host::ExactApp;
 pub use display::paint::{Effect, Quad};
 pub use display::{Answer, Calls, Frame, Held, Host};
+#[cfg(feature = "player")]
+pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
@@ -13,10 +15,15 @@ use std::sync::{
 };
 use std::{collections::HashMap, time::Duration};
 
+#[cfg(all(windows, any(feature = "files", feature = "player")))]
+#[path = "win32/choose.rs"]
+mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
 #[cfg(windows)]
 mod win32;
+#[cfg(all(windows, any(feature = "files", feature = "player")))]
+pub use choose::choose;
 #[cfg(all(windows, feature = "quads"))]
 pub use win32::run_animated;
 #[cfg(windows)]
@@ -108,9 +115,56 @@ const LINKS: Links = Links {
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
+/// Read the selected regular file once, including a bound on concurrent growth.
+#[cfg(any(feature = "sheet", feature = "player"))]
+pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("Choose a regular file.".into());
+    }
+    if metadata.len() > limit {
+        return Err(too_large.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large.into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(feature = "player")]
+pub struct AudioFile {
+    pub mime: &'static str,
+    pub bytes: Box<[u8]>,
+}
+
+/// A window can play only these snapshots, addressed by opaque source IDs.
+#[cfg(feature = "player")]
+pub type AudioFiles = Arc<HashMap<String, AudioFile>>;
+
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     const NAMES: &'static [&'static str];
+    #[cfg(feature = "player")]
+    fn audio(&self) -> Option<&AudioFiles> {
+        None
+    }
+    /// The packaged application's app.json, supplied by the embedding.
+    #[cfg(feature = "copy-text")]
+    const MANIFEST: Option<&'static str> = None;
 }
 
 impl Sources for () {
@@ -121,6 +175,7 @@ impl Sources for () {
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    links: Links,
     next: AtomicU64,
     url: String,
     #[cfg(all(windows, feature = "directwrite"))]
@@ -146,19 +201,50 @@ impl Program {
     }
 
     pub fn admit(plan: Plan, url: &str) -> Result<Self, String> {
-        Self::checked::<()>(plan, url)
+        Self::checked(plan, url, &())
     }
 
-    fn checked<C: Sources>(plan: Plan, url: &str) -> Result<Self, String> {
-        let admission = if C::NAMES.is_empty() {
-            LINKS.admit_selected::<false>(&plan)?
+    fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
+        let links = if C::NAMES.is_empty() {
+            LINKS
         } else {
-            exact_core_link::dynamic(StyleColumn::Neutral).admit_selected::<true>(&plan)?
+            exact_core_link::dynamic(StyleColumn::Neutral)
+        };
+        #[cfg(feature = "copy-text")]
+        let writer = match C::MANIFEST {
+            Some(json) if exact_core_plan::clipboard_writer_required(&plan) => {
+                let manifest = serde_json::from_str(json).map_err(|e| format!("app.json: {e}"))?;
+                exact_core_link::clipboard_writer(&plan, &manifest)?
+            }
+            _ => false,
+        };
+        #[cfg(not(feature = "copy-text"))]
+        let writer = false;
+        let links = links.with_clipboard_writer(writer);
+        #[cfg(feature = "player")]
+        let mut audio = _calls.audio().is_some();
+        #[cfg(feature = "player")]
+        let links = if audio {
+            Links {
+                native: Some(&exact_core_plan::native_tables::NativeTables::DESKTOP_AUDIO),
+                ..links
+            }
+        } else {
+            links
+        };
+        let admission = if C::NAMES.is_empty() {
+            links.admit_selected::<false>(&plan)?
+        } else {
+            links.admit_selected::<true>(&plan)?
         };
         for node in plan.nodes.iter() {
             use NodeType::*;
             match NodeType::from_wire(node.node_type) {
                 Some(View | Text | ScrollView | List | Pressable | Control) => (),
+                #[cfg(feature = "player")]
+                Some(Video) if audio && exact_core_plan::native_tables::is_audio(&plan, &node) => {
+                    audio = false;
+                }
                 Some(TextInput) => return Err("Windows text services are unavailable".into()),
                 Some(kind) => return Err(format!("Windows preview cannot display {kind:?}")),
                 None => return Err("unknown node type".into()),
@@ -180,6 +266,7 @@ impl Program {
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            ("copyText", 1) if writer => false,
             _ => {
                 command = Some(name.to_owned());
                 true
@@ -199,6 +286,7 @@ impl Program {
         admission.require_supported()?;
         Ok(Self {
             app: ExactApp::new(plan),
+            links,
             next: AtomicU64::new(1),
             url: url.into(),
             #[cfg(all(windows, feature = "directwrite"))]
@@ -225,10 +313,15 @@ pub enum Input {
 
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
-pub struct Targets(Arc<AtomicU64>);
+pub struct Targets(
+    Arc<AtomicU64>,
+    #[cfg(all(windows, feature = "copy-text"))] Arc<std::sync::Mutex<win32::copies::Pending>>,
+);
 
 pub struct Message {
     input: Input,
+    #[cfg(all(windows, feature = "copy-text"))]
+    press: Option<u64>,
     window: Targets,
     version: u64,
 }
@@ -237,6 +330,8 @@ impl Targets {
     pub fn capture(&self, input: Input) -> Message {
         Message {
             input,
+            #[cfg(all(windows, feature = "copy-text"))]
+            press: None,
             window: self.clone(),
             version: self.0.load(Ordering::Acquire),
         }
@@ -342,7 +437,7 @@ impl<C: Sources> Display<C> {
         dpi: u32,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        let program = Program::checked::<C>(plan, "/")?;
+        let program = Program::checked(plan, "/", &calls)?;
         Self::start(&program, calls, pixels, dpi, Targets::default(), wake)
     }
 
@@ -375,7 +470,7 @@ impl<C: Sources> Display<C> {
                 (id, &program.url),
                 (calls, ()),
                 size,
-                LINKS,
+                program.links,
                 wake,
                 platform,
             )?
@@ -387,7 +482,7 @@ impl<C: Sources> Display<C> {
                 (id, &program.url),
                 (calls, ()),
                 size,
-                exact_core_link::dynamic(StyleColumn::Neutral),
+                program.links,
                 move || wake(),
                 platform,
             )?;
