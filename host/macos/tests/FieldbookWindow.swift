@@ -566,6 +566,9 @@ extension ExactMacAppDelegate {
     }
     until { NSFontManager.shared.traits(of: pastedFont(2)).contains(.boldFontMask) }
     precondition(pastedFont(15).isFixedPitch, "pipe table lost fixed pitch")
+    let runs = NSAttributedString(attributedString: scratch.textStorage!)
+    scratch.applyPlainStyle(.systemFont(ofSize: 14), .labelColor)
+    precondition(runs.isEqual(to: scratch.textStorage!), "unchanged style replaced editor runs")
     for literal in [
       "`" + picture + "`", "![bad](data:image/png;base64,AA==)",
       "![local](file:///example.png)", "![remote](https://example.org/picture.png)",

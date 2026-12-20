@@ -424,6 +424,8 @@ class SceneTextAreaView: NSTextView {
   weak var host: SessionView?
   let editorUndo = UndoManager()
   var formatting: (any SceneAreaFormatting)?
+  // NSTextView reads the first run's style, which can hide an editor marker.
+  var authoredStyle: (font: NSFont, color: NSColor)?
   var writingValue = false
   var pendingValue: String?
   var lastAuthoredValue: String = ""
@@ -431,6 +433,12 @@ class SceneTextAreaView: NSTextView {
   var placeholderField: NSTextField?
   private var placeholderCache: MacPlaceholderCache?
   private var contentEdges: NSEdgeInsets?
+
+  func applyPlainStyle(_ face: NSFont, _ ink: NSColor) {
+    if authoredStyle?.font != face { font = face }
+    if authoredStyle?.color != ink { textColor = ink }
+    authoredStyle = (face, ink)
+  }
 
   override var textContainerOrigin: NSPoint {
     guard let edges = contentEdges else { return super.textContainerOrigin }
