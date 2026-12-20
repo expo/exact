@@ -146,21 +146,27 @@ pub(crate) fn id_text(plan: &Plan, code: Code, scope: &Scope) -> Option<super::I
         .id_text()
 }
 
-/// Classify each enclosing match once. The cache lives only until the caller
-/// selects route arms, so a script emitter never skips effects of lowering.
+/// Add each constant guard's arm. The guards are read on the unselected plan
+/// once per publication, so every route shares one evaluation.
 pub(crate) fn constant_guards(plan: &Plan, arms: &mut BTreeMap<u32, usize>, preserve: bool) {
-    let mut failures = vec![None; plan.regions.len()];
-    for (id, region) in plan.regions.iter().enumerate() {
-        if region.kind != exact_plan::RegionKind::When
-            || (preserve && arms.contains_key(&(id as u32)))
-        {
-            continue;
-        }
-        let scope = crate::projection::enclosing_region_arm(plan, &region)
-            .map(|a| Scope::with_arm_cache(plan, a, &mut failures))
-            .unwrap_or_default();
-        if let Some(Value::Bool(yes)) = constant(plan, region.subject, &scope) {
-            arms.insert(id as u32, usize::from(!yes));
+    let guards = plan.facts.constant_guards.get_or_init(|| {
+        let mut failures = vec![None; plan.regions.len()];
+        let when = plan.regions.iter().enumerate();
+        let when = when.filter(|(_, region)| region.kind == exact_plan::RegionKind::When);
+        when.filter_map(|(id, region)| {
+            let scope = crate::projection::enclosing_region_arm(plan, &region)
+                .map(|a| Scope::with_arm_cache(plan, a, &mut failures))
+                .unwrap_or_default();
+            let Some(Value::Bool(yes)) = constant(plan, region.subject, &scope) else {
+                return None;
+            };
+            Some((id as u32, usize::from(!yes)))
+        })
+        .collect()
+    });
+    for (&id, &arm) in guards {
+        if !preserve || !arms.contains_key(&id) {
+            arms.insert(id, arm);
         }
     }
 }

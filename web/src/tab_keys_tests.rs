@@ -75,3 +75,37 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
         );
     }
 }
+
+// Each routed document selects tab keys on its own unselected copy; the
+// constant guards they read are evaluated once for the publication.
+#[test]
+fn route_copies_share_one_constant_guard_evaluation() {
+    let compiled = contract::compile(
+        r#"component App:
+  state key = ""
+  action remember(value: string):
+    key = value
+  view:
+    column:
+      if true:
+        row role="tablist":
+          button role="tab" keyup=remember:
+            text key
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let first = select_arms(&plan, BTreeMap::new());
+    let shared = plan
+        .facts
+        .constant_guards
+        .get()
+        .expect("the route copy shares its guards");
+    assert_eq!(shared.values().collect::<Vec<_>>(), [&0]);
+    let second = select_arms(&plan, BTreeMap::from([(0, 0)]));
+    assert_eq!(second.script, first.script);
+    assert!(std::ptr::eq(
+        shared,
+        plan.facts.constant_guards.get().unwrap()
+    ));
+}
