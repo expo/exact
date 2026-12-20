@@ -502,6 +502,7 @@ fn nested(
                         return Ok(());
                     }
                     if let Some(field) = head {
+                        let value = crate::head::expression(prop, value)?;
                         attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
@@ -1020,7 +1021,8 @@ fn nested(
             None => row,
         };
         let row = if crate::active::events::form(plan, &node) {
-            format!("{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:''}},children:[{row}]}}")
+            let style = crate::projection::SUBMIT_FORM_STYLE;
+            format!("{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:'',style:'{style}'}},children:[{row}]}}")
         } else {
             row
         };
