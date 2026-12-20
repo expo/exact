@@ -9,7 +9,7 @@
 
 use super::publication::{insert, side, Sites};
 use exact_core::{
-    scene_delta::{columns::Value, ReaderProjection, StringProperty, TextNode},
+    scene_delta::{columns::Value, ReaderProjection, StringProperty},
     scene_names::NodeNumbers,
     style_ir::Display,
 };
@@ -20,39 +20,13 @@ use std::collections::{BTreeMap, BTreeSet};
 impl<const SELECT: u32> Sites<SELECT> {
     pub(super) fn publish_tab_bars(
         &self,
-        core: &exact_core_plan::paint::Reader<'_>,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         tables: &mut Tables,
     ) {
-        publish(
-            &self.plan,
-            reader,
-            numbers,
-            tables,
-            !self.drawn_bars,
-            |row| self.icon_corner(core, row).unwrap_or(0),
-        );
-    }
-
-    // Children of a native button can have empty frames. Resolve the image's own
-    // paint against its declared size before UIKit fits it to the tab slot.
-    fn icon_corner(&self, core: &exact_core_plan::paint::Reader<'_>, row: &TextNode) -> Option<u8> {
-        let [_, _, mut width, mut height] = core.host_frame(row);
-        if width <= 0. || height <= 0. {
-            let style = core.computed_style(row.id)?;
-            width = style.width.length(0).ok()?? as f32 / 64.;
-            height = style.height.length(0).ok()?? as f32 / 64.;
-        }
-        let side = width.min(height);
-        if side <= 0. {
-            return None;
-        }
-        let site = self.site(core, row.id)?.1;
-        let paint = core.paint(site.declaration, row, [width, height])?;
-        let [x, y] = paint.corners[0];
-        let fraction = x.min(y) / (side / 2.);
-        Some((fraction * f32::from(u8::MAX) + 0.5) as u8)
+        let cover = !self.drawn_bars;
+        let remote = self.tab_images.filter(|_| cover);
+        publish(&self.plan, reader, numbers, tables, cover, remote);
     }
 }
 
@@ -140,7 +114,7 @@ fn publish(
     numbers: &NodeNumbers,
     tables: &mut Tables,
     emit_covered: bool,
-    icon_corner: impl Fn(&TextNode) -> u8,
+    remote: Option<fn(&str) -> bool>,
 ) {
     tables.sides.tab_bars.clear();
     tables.sides.tab_bar_items.clear();
@@ -235,7 +209,7 @@ fn publish(
                     numbers,
                     &item_index,
                     tables,
-                    &icon_corner,
+                    remote,
                 ) {
                     if tabs.len() >= 2
                         && tabs
@@ -299,12 +273,13 @@ fn publish(
         ),
     );
     for (ordinal, tab) in tabs.into_iter().enumerate() {
+        if let Some(id) = tab.image {
+            side(&mut tables.sides, Covered::new(id, 1));
+        }
         let flags = u32::from(tab.selected)
             | (u32::from(tab.disabled) << 1)
             | (u32::from(tab.is_search) << 2)
-            | (u32::from(tab.untitled) << 3)
-            | (u32::from(tab.corner.is_some()) << 4)
-            | (u32::from(tab.corner.unwrap_or(0)) << 8);
+            | (u32::from(tab.untitled) << 3);
         let spec = encode_tab_spec(&tab.title, &tab.symbol, &tab.badge);
         insert(
             &mut tables.sides,
@@ -335,7 +310,7 @@ struct TabSpec {
     disabled: bool,
     is_search: bool,
     untitled: bool,
-    corner: Option<u8>,
+    image: Option<u32>,
 }
 
 /// Collect visible `role="tab"` children. Returns `None` if any visible child is not a
@@ -346,7 +321,7 @@ fn collect_tabs(
     numbers: &NodeNumbers,
     item_index: &BTreeMap<u32, usize>,
     tables: &Tables,
-    icon_corner: &impl Fn(&TextNode) -> u8,
+    remote: Option<fn(&str) -> bool>,
 ) -> Option<Vec<TabSpec>> {
     let mut out = Vec::new();
     for &cid in children {
@@ -382,72 +357,45 @@ fn collect_tabs(
             is_search,
             ..Default::default()
         };
-        extract_tab_parts(&mut tab, reader, numbers, item_index, tables, icon_corner);
-        out.push(tab);
-    }
-    Some(out)
-}
-
-fn extract_tab_parts(
-    tab: &mut TabSpec,
-    reader: &ReaderProjection,
-    numbers: &NodeNumbers,
-    item_index: &BTreeMap<u32, usize>,
-    tables: &Tables,
-    icon_corner: &impl Fn(&TextNode) -> u8,
-) {
-    if let Some(&tab_idx) = item_index.get(&tab.node) {
-        for &cid in &tables.items[tab_idx].children {
-            let Some(&cidx) = item_index.get(&cid) else {
+        let index = *item_index.get(&tab.node)?;
+        for &cid in &tables.items[index].children {
+            let Some(&child) = item_index.get(&cid) else {
                 continue;
             };
-            let child_item = &tables.items[cidx];
-            if let Some(slot) = numbers.resolve(reader, cid) {
-                if let Some(crow) = reader.get(slot) {
-                    if crow.layout.is_some_and(|l| l.display == Display::None) {
-                        continue;
-                    }
-                    if let Some(src) = crow
-                        .properties
-                        .owned(StringProperty::ImageSource)
-                        .ok()
-                        .flatten()
-                    {
-                        if tab.symbol.is_empty() {
-                            if let Some(rest) = src.strip_prefix("symbol:") {
-                                tab.symbol = exact_schema::apple_symbol_name(rest).to_owned();
-                            } else if exact_core_plan::native_tables::bundled_tab_icon(&src) {
-                                tab.symbol = src;
-                            } else if exact_core_plan::native_tables::remote_tab_icon(&src) {
-                                tab.symbol = src;
-                                tab.corner = Some(icon_corner(&crow));
-                            }
+            if let Some(row) = numbers.resolve(reader, cid).and_then(|id| reader.get(id)) {
+                if row.layout.is_some_and(|l| l.display == Display::None) {
+                    continue;
+                }
+                if let Ok(Some(src)) = row.properties.owned(StringProperty::ImageSource) {
+                    if tab.symbol.is_empty() {
+                        if let Some((icon, photo)) =
+                            exact_core_plan::native_tables::tab_icon(&src, remote)
+                        {
+                            tab.symbol = icon.to_owned();
+                            tab.image = photo.then_some(cid);
                         }
-                        continue;
                     }
+                    continue;
                 }
             }
             if let Some((_, text)) = tables.sides.texts.get(&u64::from(cid)) {
-                let trimmed = text.trim();
-                if !trimmed.is_empty() && tab.title.is_empty() {
-                    tab.title = trimmed.to_owned();
+                if tab.title.is_empty() {
+                    tab.title = text.trim().to_owned();
                 }
-                continue;
-            }
-            if !child_item.children.is_empty() && tab.badge.is_empty() {
-                if let Some(b) = first_descendant_text(cid, reader, numbers, item_index, tables) {
-                    tab.badge = b;
-                }
+            } else if !tables.items[child].children.is_empty() && tab.badge.is_empty() {
+                tab.badge = first_descendant_text(cid, reader, numbers, item_index, tables)
+                    .unwrap_or_default();
             }
         }
-    }
-    // Record whether the tab has visible text before falling back to its accessible name.
-    tab.untitled = tab.title.is_empty();
-    if tab.untitled {
-        if let Some((_, label)) = tables.sides.labels.get(&u64::from(tab.node)) {
-            tab.title = label.trim().to_owned();
+        tab.untitled = tab.title.is_empty();
+        if tab.untitled {
+            if let Some((_, label)) = tables.sides.labels.get(&u64::from(tab.node)) {
+                tab.title = label.trim().to_owned();
+            }
         }
+        out.push(tab);
     }
+    Some(out)
 }
 
 fn first_descendant_text(

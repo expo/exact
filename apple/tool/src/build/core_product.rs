@@ -69,6 +69,7 @@ pub(super) struct Selected {
     pub(super) arrangement: bool,
     pub(super) key_routes: bool,
     pub(super) selection_events: bool,
+    pub(super) remote_tab_icons: bool,
     pub(super) file_picker: bool,
     pub(super) bound_path: bool,
     pub(super) date_picker: bool,
@@ -649,6 +650,7 @@ impl Selected {
             catalogue: catalogue.into(),
             piece: piece.into(),
             images: self.images,
+            remote_tab_icons: self.remote_tab_icons,
             worlds: self.worlds,
             tier2: self.is_tier2(),
             gestures: self.gestures,
@@ -694,9 +696,7 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => {
-                dynamic_archive(out, options, (catalogue, piece), self.module_host)
-            }
+            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece), self),
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -950,13 +950,20 @@ fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
-    module_host: bool,
+    selected: &Selected,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, &[]);
-    if module_host {
+    let cfgs = selected.remote_tab_icons.then_some("exact_tab_images");
+    let mut args = dynamic_recipe(
+        archive_path(&dir)?,
+        target,
+        catalogue,
+        piece,
+        cfgs.as_slice(),
+    );
+    if selected.module_host {
         args.extend(strings(&[
             "--features",
             if piece == "session" {
@@ -1014,6 +1021,7 @@ pub struct CoreArchivePlan {
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
+    pub remote_tab_icons: bool,
     pub worlds: bool,
     pub tier2: bool,
     pub gestures: bool,
@@ -1116,6 +1124,7 @@ fn host_cfgs(plan: &CoreArchivePlan, links_path: Option<&str>) -> Vec<&'static s
     let mac = plan.appkit_host;
     [
         (!mac && plan.development, IOS_DEVELOPMENT),
+        (plan.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),

@@ -159,6 +159,8 @@ fn product(
         let info = core_foundation::bundle::CFBundle::main_bundle().info_dictionary();
         engine.update_host_facts(|facts| set_bundle_version(&mut facts.delivery, &info));
     }
+    #[cfg(all(exact_tab_images, target_os = "ios"))]
+    engine.enable_tab_images();
     prepare_apple(&mut engine);
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
     if let Some(points) = card_floor {

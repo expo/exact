@@ -37,14 +37,60 @@ pub fn bundled_tab_icon(src: &str) -> bool {
         && !src.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
-/// A remote tab icon needs HTTPS and an authority. The session loader parses the URL.
+/// The native icon name and whether the tab takes over the image request.
+pub fn tab_icon(src: &str, remote: Option<fn(&str) -> bool>) -> Option<(&str, bool)> {
+    if let Some(name) = src.strip_prefix("symbol:") {
+        return Some((exact_schema::apple_symbol_name(name), false));
+    }
+    if bundled_tab_icon(src) {
+        return Some((src, false));
+    }
+    remote
+        .is_some_and(|accept| accept(src))
+        .then_some((src, true))
+}
+
+/// Reject malformed authorities before URL conversion can escape them into a different URL.
 pub fn remote_tab_icon(src: &str) -> bool {
-    let Some((scheme, rest)) = src.split_at_checked(8) else {
+    let Some(rest) = src.strip_prefix("https://") else {
         return false;
     };
-    scheme.eq_ignore_ascii_case("https://")
-        && !rest.is_empty()
-        && !rest.starts_with(['/', '?', '#'])
+    if rest
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+        || rest.split('%').skip(1).any(|s| {
+            !s.as_bytes()
+                .get(..2)
+                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+        })
+    {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let valid = |c: char| c.is_alphanumeric() || "-._~!$&'()*+,;=%".contains(c);
+    let host = match authority.split_once('@') {
+        Some((user, host)) if user.chars().all(|c| valid(c) || c == ':') => host,
+        _ => authority,
+    };
+    let suffix = if let Some(ip) = host.strip_prefix('[') {
+        let Some((ip, suffix)) = ip.split_once(']') else {
+            return false;
+        };
+        if ip.parse::<core::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        suffix
+    } else {
+        let (name, suffix) = host.split_at(host.find(':').unwrap_or(host.len()));
+        if name.is_empty() || !name.chars().all(valid) {
+            return false;
+        }
+        suffix
+    };
+    suffix.is_empty()
+        || suffix
+            .strip_prefix(':')
+            .is_some_and(|p| !p.starts_with('+') && p.parse::<u16>().is_ok())
 }
 
 /// Native fields accept a password or a keyboard from the scene table.

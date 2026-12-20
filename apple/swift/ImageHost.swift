@@ -126,7 +126,8 @@ extension SessionView {
 
   func imageFace(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id),
-      let view = views[id] as? SceneImageView
+      let view = views[id] as? SceneImageView,
+      !tabImagesLinked(self) || (snapshot.row(id, .covered) as ExactSceneCovered?)?.whole != 1
     else { return }
     let row: ExactSceneImageSource? = snapshot.row(id, .imagesource)
     #if DEVELOPMENT
@@ -152,13 +153,10 @@ extension SessionView {
       lazy ? mountPriority : (mountPriority == .visible ? .visible : .lookahead))
     syncImageLoadSourceHook(self, id, n.generation, row?.kind ?? 0, source)
     let paint = row?.kind == 2 ? symbolPaint(style, tint) : nil
-    if row?.kind == 2, let list = listSymbolConfiguration(snapshot, id) {
-      view.listSymbol = true
-      view.preferredSymbolConfiguration = paint.map { list.applying($0) } ?? list
-    } else {
-      view.listSymbol = false
-      view.preferredSymbolConfiguration = paint
-    }
+    let list = row?.kind == 2 ? listSymbolConfiguration(snapshot, id) : nil
+    view.listSymbol = list != nil
+    view.preferredSymbolConfiguration =
+      list.map { base in paint.map { base.applying($0) } ?? base } ?? paint
     view.imageEdges = style?.extend ?? 0
     #if VECTORS
       view.templateCatalogue = vectorCatalogue
@@ -252,3 +250,5 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
   .SymbolConfiguration?
 { nil }
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
+
+@MainActor private func tabImagesLinked(_: some UIView) -> Bool { false }

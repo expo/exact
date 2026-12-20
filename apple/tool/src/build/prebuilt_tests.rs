@@ -77,7 +77,13 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
         ResidentKind::Canvas,
         ResidentKind::CanvasCalls,
     ] {
-        let flags: Vec<_> = Recipe::new(kind).swift_defines().collect();
+        let recipe = Recipe::new(kind);
+        let flags: Vec<_> = recipe.swift_defines().collect();
+        assert_eq!(
+            recipe.rust_flags(true).contains("exact_tab_images"),
+            !kind.draws()
+        );
+        assert_eq!(flags.iter().any(|f| f == "REMOTE_TAB_ICONS"), !kind.draws());
         assert_eq!(
             flags
                 .windows(2)

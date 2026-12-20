@@ -23,8 +23,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     var isSearch: Bool { flags & (1 << 2) != 0 }
     var untitled: Bool { flags & (1 << 3) != 0 }
     #if REMOTE_TAB_ICONS
-      var remote: Bool { flags & (1 << 4) != 0 }
-      var corner: CGFloat { CGFloat((flags >> 8) & 255) / CGFloat(UInt8.max) / 2 }
+      var imageNode: UInt32?
+      var name: String?
+      var label: String { name ?? title }
+    #else
+      var label: String { title }
     #endif
     var identifier: String?
 
@@ -70,11 +73,20 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   #if REMOTE_TAB_ICONS
     private final class IconLoad {
       let url: URL
+      let generation: UInt32
+      let pixels: CGFloat
+      var index = 0
       var ticket: UUID?
-      init(_ url: URL) { self.url = url }
+      var finished = false
+      var decoded: UIImage?
+      var corners: Radii = []
+      init(_ url: URL, _ generation: UInt32, _ pixels: CGFloat) {
+        self.url = url
+        self.generation = generation
+        self.pixels = pixels
+      }
     }
-    private var iconLoads: [Int: IconLoad] = [:]
-    private var iconMetrics: (points: CGFloat, scale: CGFloat) = (0, 0)
+    private var iconLoads: [UInt32: IconLoad] = [:]
   #endif
 
   private static func assocKey() -> UnsafeRawPointer {
@@ -422,7 +434,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     slotControllers.removeAll()
     selectedTabIndex = 0
     #if REMOTE_TAB_ICONS
-      cancelIconLoads()
+      for id in iconLoads.keys { cancelIcon(id, restoring: session) }
     #endif
     currentItems.removeAll()
     #if COLOUR_SCOPES
@@ -584,15 +596,22 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         exact_snapshot_side_text(snapshot.raw, SceneTable.tabbaritem.rawValue, UInt64(cid), $0)
       }
       let (title, symbol, badge) = decodeTabBarItemSpec(raw)
-      specs.append(
-        ItemSpec(
-          node: cid,
-          ordinal: row.ordinal,
-          title: title,
-          symbol: symbol,
-          badge: badge,
-          flags: row.flags & ~1,
-          identifier: tabTestIdentifier(session, cid)))
+      var spec = ItemSpec(
+        node: cid,
+        ordinal: row.ordinal,
+        title: title,
+        symbol: symbol,
+        badge: badge,
+        flags: row.flags & ~1,
+        identifier: tabTestIdentifier(session, cid))
+      #if REMOTE_TAB_ICONS
+        let name = snapshot.name(cid)
+        if !name.isEmpty { spec.name = name }
+        spec.imageNode = snapshot.children(cid).first {
+          (snapshot.row($0, .covered) as ExactSceneCovered?)?.whole == 1
+        }
+      #endif
+      specs.append(spec)
     }
     specs.sort { $0.ordinal < $1.ordinal }
     return specs
@@ -699,7 +718,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     func tabImage(_ spec: ItemSpec) -> UIImage? {
       let source = spec.symbol
       #if REMOTE_TAB_ICONS
-        if spec.remote { return nil }
+        if spec.imageNode != nil { return session.symbolImage("photo", points: points) }
       #endif
       guard source.hasPrefix("assets/") else {
         return session.symbolImage(source, points: points)
@@ -758,7 +777,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           if #available(iOS 18.4, *) {
             tab.isEnabled = !spec.disabled
           }
-          tab.accessibilityLabel = spec.title
+          tab.accessibilityLabel = spec.label
           tab.accessibilityIdentifier = spec.identifier
           vc.tabBarItem.accessibilityIdentifier = spec.identifier
           return tab
@@ -767,7 +786,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         if let barItems = authoredItems(in: tbc) {
           for (idx, spec) in items.enumerated() where idx < barItems.count {
             barItems[idx].accessibilityIdentifier = spec.identifier
-            barItems[idx].accessibilityLabel = spec.title
+            barItems[idx].accessibilityLabel = spec.label
           }
         }
       } else {
@@ -775,15 +794,15 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           let prev = currentItems[idx]
           guard prev != spec else { continue }
           let tab = tbc.tabs[idx]
-          if prev.symbol != spec.symbol {
+          if !prev.symbol.utf8.elementsEqual(spec.symbol.utf8) {
             tab.image = tabImage(spec)
           }
           let title = spec.barTitle(for: tab.image)
           if tab.title != title { tab.title = title }
-          if prev.title != spec.title {
-            tab.accessibilityLabel = spec.title
+          if prev.label != spec.label {
+            tab.accessibilityLabel = spec.label
             if let barItems = authoredItems(in: tbc), idx < barItems.count {
-              barItems[idx].accessibilityLabel = spec.title
+              barItems[idx].accessibilityLabel = spec.label
             }
           }
           if prev.badge != spec.badge {
@@ -807,7 +826,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           let img = tabImage(spec)
           vc.tabBarItem = UITabBarItem(
             title: spec.barTitle(for: img), image: img, tag: Int(spec.node))
-          vc.tabBarItem.accessibilityLabel = spec.title
+          vc.tabBarItem.accessibilityLabel = spec.label
           vc.tabBarItem.badgeValue = spec.badge.isEmpty ? nil : spec.badge
           vc.tabBarItem.isEnabled = !spec.disabled
           vc.tabBarItem.accessibilityIdentifier = spec.identifier
@@ -818,12 +837,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           let prev = currentItems[idx]
           guard prev != spec else { continue }
           let item = slotControllers[idx].tabBarItem!
-          if prev.symbol != spec.symbol {
+          if !prev.symbol.utf8.elementsEqual(spec.symbol.utf8) {
             item.image = tabImage(spec)
           }
           let title = spec.barTitle(for: item.image)
           if item.title != title { item.title = title }
-          if prev.title != spec.title { item.accessibilityLabel = spec.title }
+          if prev.label != spec.label { item.accessibilityLabel = spec.label }
           if prev.badge != spec.badge {
             item.badgeValue = spec.badge.isEmpty ? nil : spec.badge
           }
@@ -835,29 +854,62 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       }
     }
 
+    currentItems = items
     #if REMOTE_TAB_ICONS
-      let previous = currentItems
-      currentItems = items
-      let scale = max(
-        1, traits.displayScale > 0 ? traits.displayScale : session.traitCollection.displayScale)
-      let rebuild = structureChanged || (points, scale) != iconMetrics
-      if rebuild { cancelIconLoads() }
-      iconMetrics = (points, scale)
+      let scale = max(1, traits.displayScale)
+      for id in iconLoads.keys where !items.contains(where: { $0.imageNode == id }) {
+        cancelIcon(id, restoring: session)
+      }
       for (index, spec) in items.enumerated() {
-        if !rebuild, previous[index].symbol == spec.symbol,
-          previous[index].corner == spec.corner, previous[index].remote == spec.remote
+        guard let id = spec.imageNode, let scene = session.snapshot, let node = scene.node(id),
+          let url = URL(string: spec.symbol)
+        else { continue }
+        let paint: ExactScenePaint? = scene.row(id, .paint)
+        let corners = (paint.map(paintRadii) ?? []).map {
+          (min($0.0, points / 2), min($0.1, points / 2))
+        }
+        let edge = ceil(points * scale)
+        if let load = iconLoads[id], load.generation == node.generation,
+          load.url == url, load.pixels == edge
         {
+          let moved = structureChanged || load.index != index
+          load.index = index
+          if moved || !load.corners.elementsEqual(corners, by: ==) {
+            load.corners = corners
+            applyIcon(load, tbc, points, scale)
+          }
           continue
         }
-        cancelIcon(at: index)
-        if spec.remote, let url = URL(string: spec.symbol), url.scheme?.lowercased() == "https",
-          let host = url.host, !host.isEmpty
-        {
-          loadIcon(url, at: index, points: points, scale: scale, in: tbc, on: session)
+        cancelIcon(id, restoring: nil)
+        (session.views[id] as? SceneImageView)?.cancelImage()
+        let load = IconLoad(url, node.generation, edge)
+        load.corners = corners
+        load.index = index
+        iconLoads[id] = load
+        applyIcon(load, tbc, points, scale)
+        let source = spec.symbol
+        syncImageLoadSourceHook(session, id, node.generation, 0, source)
+        // Register the owner first. A memory hit completes inside load.
+        let token = session.imageLoader.load(
+          url, pixels: CGSize(width: edge, height: edge), fit: 3, scale: scale
+        ) {
+          [weak self, weak session, weak load, weak tbc] result in
+          guard let self, let session, let load, let tbc, self.iconLoads[id] === load,
+            !load.finished
+          else { return }
+          load.finished = true
+          load.ticket = nil
+          switch result {
+          case .success(let loaded):
+            load.decoded = loaded.image
+            self.applyIcon(load, tbc, points, scale)
+            notifyImageLoadedHook(session, id, load.generation, 0, source, nil)
+          case .failure:
+            notifyImageFailedHook(session, id, load.generation, 0, source, nil)
+          }
         }
+        if !load.finished { load.ticket = token }
       }
-    #else
-      currentItems = items
     #endif
     if let visible = tbc.tabBar.items, visible.count < items.count {
       let more = tbc.moreNavigationController
@@ -866,53 +918,47 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   #if REMOTE_TAB_ICONS
-    private func cancelIcon(at index: Int) {
-      if let load = iconLoads.removeValue(forKey: index), let ticket = load.ticket {
-        sessionView?.imageLoader.cancel(load.url, ticket)
+    private func cancelIcon(_ id: UInt32, restoring session: SessionView?) {
+      guard let load = iconLoads.removeValue(forKey: id) else { return }
+      if let ticket = load.ticket { sessionView?.imageLoader.cancel(load.url, ticket) }
+      // Another tab can disqualify the whole bar without changing this image row.
+      if let scene = session?.snapshot, scene.node(id)?.generation == load.generation,
+        (scene.row(id, .covered) as ExactSceneCovered?) == nil
+      {
+        session?.imageFace(id)
       }
     }
 
-    private func cancelIconLoads() {
-      for index in iconLoads.keys { cancelIcon(at: index) }
-    }
-
-    // The loader coalesces downloads. Each tab owns its crop and can leave independently.
-    private func loadIcon(
-      _ url: URL, at index: Int, points: CGFloat, scale: CGFloat, in tbc: UITabBarController,
-      on session: SessionView
+    private func applyIcon(
+      _ load: IconLoad, _ tbc: UITabBarController, _ points: CGFloat, _ scale: CGFloat
     ) {
-      let load = IconLoad(url)
-      iconLoads[index] = load
-      let pixels = CGSize(width: ceil(points * scale), height: ceil(points * scale))
-      // A memory hit can call back before load returns, including on the first sync.
-      load.ticket = session.imageLoader.load(url, pixels: pixels, fit: 3, scale: scale) {
-        [weak self, weak load, weak tbc] result in
-        guard let self, let load, self.iconLoads[index] === load else { return }
-        self.iconLoads[index] = nil
-        guard case .success(let loaded) = result else { return }
-        let spec = self.currentItems[index]
-        let icon = Self.drawIcon(
-          loaded.image, points: points, scale: scale, corner: spec.corner * points)
-        if #available(iOS 18.0, *) {
-          guard let tab = tbc?.tabs[index] else { return }
-          tab.image = icon
-          tab.title = spec.barTitle(for: icon)
-        } else if let item = self.slotControllers[index].tabBarItem {
-          item.image = icon
-          item.title = spec.barTitle(for: icon)
-        }
+      let index = load.index
+      let spec = currentItems[index]
+      let icon =
+        load.decoded.map { Self.drawIcon($0, points: points, scale: scale, corners: load.corners) }
+        ?? sessionView?.symbolImage("photo", points: points)
+      if #available(iOS 18.0, *) {
+        let tab = tbc.tabs[index]
+        tab.image = icon
+        tab.title = spec.barTitle(for: icon)
+      } else if let item = slotControllers[index].tabBarItem {
+        item.image = icon
+        item.title = spec.barTitle(for: icon)
       }
     }
 
-    private static func drawIcon(_ image: UIImage, points: CGFloat, scale: CGFloat, corner: CGFloat)
+    private static func drawIcon(_ image: UIImage, points: CGFloat, scale: CGFloat, corners: Radii)
       -> UIImage
     {
       let format = UIGraphicsImageRendererFormat()
       format.scale = scale
       let size = CGSize(width: points, height: points)
-      let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: corner).addClip()
-        let fill = points / max(1, min(image.size.width, image.size.height))
+      let drawn = UIGraphicsImageRenderer(size: size, format: format).image { context in
+        if !corners.isEmpty {
+          context.cgContext.addPath(roundedBoxPath(0, 0, points, points, corners))
+          context.cgContext.clip()
+        }
+        let fill = points / min(image.size.width, image.size.height)
         let (w, h) = (image.size.width * fill, image.size.height * fill)
         image.draw(in: CGRect(x: (points - w) / 2, y: (points - h) / 2, width: w, height: h))
       }

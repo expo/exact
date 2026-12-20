@@ -10,6 +10,17 @@ feed or `never` to keep the bar expanded. Omit the attribute or use
 `automatic` to let UIKit decide. The route needs a vertical scroll view
 that reaches the bottom edge. Other hosts keep their usual behavior.
 
+On iOS and iPadOS, a native UIKit tab can show a photo from an HTTPS URL
+with a nonempty host. Use a literal or bind the image source to a URL.
+For a round avatar, use `image avatar width=28 height=28 border-radius=14`.
+The slot crops the photo to fill and keeps its colours. A bundled PNG still
+ignores the radius. Other hosts keep their existing behaviour.
+
+Use a different URL for each user and each new photo. The session image
+loader can reuse a download or a cached response for the same URL, even
+after sign-out. Bind a symbol such as `"symbol:person"` while signed out
+to keep the native bar.
+
 For an **app-drawn bar**, use `appearance="none"`: iOS lays routes full-height.
 Overlay the bar and pad **every route** by its height plus the bottom safe inset.
 Root `viewport-fit="cover"` exposes the insets. Label the badge for VoiceOver.

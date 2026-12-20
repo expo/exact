@@ -187,10 +187,13 @@ struct TabTitleMain {
         UIColor.red.setFill()
         context.fill(CGRect(x: 10, y: 0, width: 28, height: 24))
       })
-    func show(_ path: String, round: Bool = true) {
+    snap.kids[4] = [5]
+    snap.names[4] = "Your profile"
+    snap.itemRows[4]?.flags = 2
+    func show(_ path: String, radius: CGFloat = 14) {
       let source = "https://example.org/" + path
-      snap.sideTexts.texts[4] = "7:Account\(source.utf8.count):\(source)0:"
-      snap.itemRows[4]?.flags = (1 << 3) | (1 << 4) | (round ? 255 << 8 : 0)
+      snap.sideTexts.texts[4] = "2:Me\(source.utf8.count):\(source)0:"
+      snap.photos[5] = radius
       session.syncTabBarHost()
     }
     func icon(_ index: Int) -> UIImage? {
@@ -211,36 +214,41 @@ struct TabTitleMain {
     }
 
     show("old")
-    verify("pending", "Account", title: "Account", image: false)
-    guard let old = loader.loads.last else {
-      fputs("FAIL: missing photo request\n", stderr)
-      exit(2)
-    }
+    verify("pending", "Your profile", title: "Me")
+    let old = loader.loads.last!
     show("new")
-    let next = loader.loads.last!
     check(loader.cancelled == [old.ticket], "replace the old request")
-    old.done(.success(photo))
-    verify("late", "Account", title: "Account", image: false)
-    next.done(.success(photo))
-    verify("loaded", "Account")
+    loader.loads.last!.done(.success(photo))
+    old.done(.failure(URLError(.cancelled)))
+    verify("loaded", "Your profile", title: "Me")
     check(cornerAlpha(1) == 0, "round avatar needs a clear corner")
     loader.cached = photo
     snap.sideTexts.texts[3] = "4:Home23:https://example.org/new0:"
-    snap.itemRows[3]?.flags = 1 | (1 << 4)
+    snap.kids[3] = [6]
+    snap.photos[6] = 0
     session.syncTabBarHost()
     check(cornerAlpha(0) == 255 && cornerAlpha(1) == 0, "two crops of the same photo")
-    show("new", round: false)
-    check(cornerAlpha(1) == 255, "changing only the radius must replace the crop")
-    session.syncTabBarHost()
-    check(loader.loads.count == 4, "unchanged tabs must reuse their icons")
+    show("new", radius: 4)
+    check(cornerAlpha(1) == 0, "small radius")
+    show("new", radius: 0)
+    check(cornerAlpha(1) == 255 && loader.loads.count == 3, "recrop without reloading")
     loader.cached = nil
     show("failure")
     loader.loads.last!.done(.failure(URLError(.badServerResponse)))
-    verify("failed", "Account", title: "Account", image: false)
-    show("last")
+    verify("failed", "Your profile", title: "Me")
+    show("first")
+    let first = loader.loads.last!
+    snap.photos[5] = nil
+    snap.sideTexts.texts[4] = "2:Me6:person0:"
+    session.syncTabBarHost()
+    show("second")
     let last = loader.loads.last!
+    first.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "sign-out must retire the previous avatar")
     session.detachTabBarHost()
-    check(loader.cancelled == [old.ticket, last.ticket], "detach must cancel only active loads")
+    last.done(.success(photo))
+    check(loader.cancelled == [old.ticket, first.ticket, last.ticket], "detach must cancel only active loads")
+    check(session.results == [true, true, false], "one event per completed source")
     window.isHidden = true
     if failures.isEmpty {
       print("TAB_TITLE_PASSED")
@@ -257,13 +265,8 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
     let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
-        compile_tab_bar_host(
-            tmp.path(),
-            src,
-            TAB_TITLE_PROBE_SWIFT,
-            name,
-            &["REMOTE_TAB_ICONS"],
-        )
+        let flags = &["REMOTE_TAB_ICONS"];
+        compile_tab_bar_host(tmp.path(), src, TAB_TITLE_PROBE_SWIFT, name, flags)
     };
     let bin = compile(&tab_src, "tab_title");
     let seeds = [
@@ -275,8 +278,8 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
         ),
         (
             "drops-crop",
-            "corner: spec.corner * points",
-            "corner: 0",
+            "corners: load.corners",
+            "corners: []",
             "round avatar needs a clear corner",
         ),
         (
@@ -293,7 +296,7 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
         ),
         (
             "keeps-spoken-label",
-            "if prev.title != spec.title {",
+            "if prev.label != spec.label {",
             "if false {",
             "updated: accessibility label was 'Profile'",
         ),

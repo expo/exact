@@ -190,53 +190,126 @@ component App:
 
 #[test]
 fn a_tab_publishes_a_remote_image_as_its_icon() {
-    let plan = contract::compile(
-        r#"routes nav:
+    use exact_engine_api::{Event, Verdict};
+    use exact_scene::{Covered, NativeEvent, Paint, TabBarItem, Target};
+    let app = r#"routes nav
   tab chats "/"
   tab profile "/profile"
-component App:
-  state phase = 0
-  derive avatar = phase < 2 ? "https://example.org/a.png" : "https://example.org/b.png"
-  action update:
-    phase = phase + 1
-  action pick(name: string):
+component App
+  state avatar = "https://example.org/a"
+  state events = 0
+  action loaded
+    events = events + 1
+  action failed(message: string)
+    events = events - 1
+  action change(url: string)
+    avatar = url
+  action pick(name: string)
     nav = select(nav, name)
-  view:
-    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
-      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto":
-        button "Update" press=update testId="update"
-      row role="tablist" height=56:
-        button role="tab" aria-selected=(nav.tab == "chats") press=pick("chats") flex=1:
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
+      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto"
+        text "Source" input=change testId="url"
+        text `Count ${events}` testId="count"
+      row role="tablist" height=56 testId="bar" display=(events == 1 ? "none" : "flex")
+        button role="tab" press=pick("chats")
           image "symbol:home" width=22 height=22
           text "Chats"
-        button role="tab" aria-label="Profile" aria-selected=(nav.tab == "profile") press=pick("profile") flex=1 testId="profile":
-          image avatar width=22 height=22 border-radius=(phase == 0 ? 11 : 0)
-"#,
-    )
-    .unwrap();
-    let mut inputs = crate::failure_tests::test_host(crate::DEFAULT_VIEWPORT);
-    inputs.column = exact_core_plan::StyleColumn::Ios;
-    let mut h = crate::failure_tests::Host {
-        engine: crate::CoreEngine::new(&plan, 7, inputs).unwrap(),
-        scene: Default::default(),
-        last: None,
-    };
-    h.engine.open("/").unwrap();
-    h.apply(&Op::Present);
-    let tab = h.node("profile");
-    for (step, file, radius) in [(0, "a", 255), (1, "a", 0), (2, "b", 0)] {
-        if step != 0 {
-            h.apply(&Op::Press("update"));
-            assert!(h.apply(&Op::Take).starts_with("taken"));
-            h.apply(&Op::Present);
+        button role="tab" aria-label="Your profile" disabled=true press=pick("profile") testId="profile"
+          image avatar testId="avatar" width=22 height=22 border-radius=(events == 0 ? 11 : 0) load=loaded error=failed
+          text "Me"
+"#;
+    let open = |plan: &exact_plan::Plan, photos| {
+        let mut inputs = crate::failure_tests::test_host(crate::DEFAULT_VIEWPORT);
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut h = crate::failure_tests::Host {
+            engine: crate::CoreEngine::new(plan, 7, inputs).unwrap(),
+            scene: Default::default(),
+            last: None,
+        };
+        if photos {
+            h.engine.enable_tab_images();
         }
-        let (item, spec) = h.scene.row::<exact_scene::TabBarItem>(tab).unwrap();
-        assert_ne!(item.flags & (1 << 3), 0);
-        assert_eq!(
-            spec,
-            &format!("7:Profile25:https://example.org/{file}.png0:")
-        );
-        assert_ne!(item.flags & (1 << 4), 0);
-        assert_eq!((item.flags >> 8) & 255, radius);
+        h.engine.open("/").unwrap();
+        h.apply(&Op::Present);
+        h
+    };
+    let plan = contract::compile(app).unwrap();
+    let mut h = open(&plan, true);
+    let (tab, image, count) = (h.node("profile"), h.node("avatar"), h.node("count"));
+    assert!(exact_core_link::native_tabs(&plan, true).remote_icons);
+    assert_eq!(h.scene.name(tab).as_deref(), Some("Your profile"));
+    let row = h.scene.row::<TabBarItem>(tab).unwrap();
+    assert_eq!(row.1, "2:Me21:https://example.org/a0:");
+    for (kind, text) in [
+        (NativeEvent::Load, "Count 1"),
+        (NativeEvent::ImageError, "Count 0"),
+    ] {
+        let paint = h.scene.row::<Paint>(image);
+        let radius = if kind == NativeEvent::Load { 11. } else { 0. };
+        assert_eq!(paint.map_or(0., |(p, _)| p.top_left_x), radius);
+        let revision = h.scene.header.revision;
+        let generation = h.scene.item(image).unwrap().node.generation;
+        let target = Target::new(revision, image, generation);
+        assert!(h.engine.navigable(target, NativeEvent::Activate).is_none());
+        let input = Box::new(Event::Native {
+            target,
+            kind,
+            request: 0,
+            value: String::new(),
+        });
+        let shown = Event::Shown {
+            revision,
+            generation,
+            input,
+        };
+        let input = h.engine.admit_shown_input(shown, true).unwrap();
+        assert_eq!(h.engine.post(input), Verdict::Queued);
+        assert_eq!(h.engine.run(), Verdict::Accepted);
+        h.apply(&Op::Present);
+        assert_eq!(h.scene.row::<exact_scene::Text>(count).unwrap().1, text);
     }
+    for (src, native) in [
+        ("symbol:person", true),
+        ("assets/https.png", true),
+        ("https://user@host:443/a", true),
+        ("https://[::1]/a", true),
+        ("https://", false),
+        ("https:///x", false),
+        ("https://:443/a", false),
+        ("HTTPS://host", false),
+        ("http://host", false),
+        ("//host/x", false),
+        ("data:,x", false),
+        ("", false),
+        (" https://host", false),
+        ("https://host/x ", false),
+        ("https://bad host", false),
+        ("https://host:bad", false),
+        ("https://%zz", false),
+        ("https://{bad}/a.png", false),
+        ("https://[broken@host/a.png", false),
+        ("https://example.org/b", true),
+    ] {
+        let literal = app.replace("image avatar", &format!("image {src:?}"));
+        let plan = contract::compile(&literal).unwrap();
+        let tabs = exact_core_link::native_tabs(&plan, true);
+        assert_eq!(tabs.bar, native, "{src:?}");
+        let remote = native && src.starts_with("https:");
+        assert_eq!(tabs.remote_icons, remote);
+        let literal = open(&plan, true);
+        h.apply(&Op::Type("url", src.into()));
+        h.apply(&Op::Present);
+        for scene in [&literal.scene, &h.scene] {
+            assert_eq!(scene.row::<TabBarItem>(tab).is_some(), native, "{src:?}");
+            assert_eq!(scene.row::<Covered>(image).is_some(), remote, "{src:?}");
+        }
+        if remote {
+            let canvas = open(&plan, false);
+            assert!(canvas.scene.row::<TabBarItem>(tab).is_none());
+            assert!(canvas.scene.row::<Covered>(image).is_none());
+        }
+    }
+    let row = h.scene.row::<TabBarItem>(tab).unwrap();
+    assert_eq!(row.1, "2:Me21:https://example.org/b0:");
 }

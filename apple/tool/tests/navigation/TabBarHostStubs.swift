@@ -4,6 +4,8 @@ import UIKit
 // The snapshot and session surface `TabBarHost.swift` reads, for harnesses that compile it alone.
 
 enum SceneTable: UInt32 {
+  case covered = 4
+  case paint
   case tabbar = 1
   case tabbaritem = 2
   case colourscope = 3
@@ -93,6 +95,9 @@ final class Snapshot {
   var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(sideTexts).toOpaque() }
   var all: [UInt32] = []
   var parents: [UInt32: Int64] = [:]
+  var names: [UInt32: String] = [:]
+  var photos: [UInt32: CGFloat] = [:]
+  func name(_ id: UInt32) -> String { names[id] ?? "" }
   var kids: [UInt32: [UInt32]] = [:]
   var tabBarRow: ExactSceneTabBar?
   var itemRows: [UInt32: ExactSceneTabBarItem] = [:]
@@ -107,6 +112,8 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode(node: id, generation: 1) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .covered: return photos[id].map { _ in ExactSceneCovered() } as? T
+    case .paint: return photos[id].map { ExactScenePaint(radius: $0) } as? T
     case .tabbar:
       guard let row = tabBarRow, row.node == id else { return nil }
       return row as? T
@@ -118,7 +125,27 @@ final class Snapshot {
   }
 }
 
+struct ExactSceneCovered { let whole = 1 }
+struct ExactScenePaint { let radius: CGFloat }
 #if REMOTE_TAB_ICONS
+  typealias Radii = [(CGFloat, CGFloat)]
+  func paintRadii(_ p: ExactScenePaint) -> Radii {
+    Array(repeating: (p.radius, p.radius), count: 4)
+  }
+  func roundedBoxPath(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii) -> CGPath
+  {
+    UIBezierPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r[0].0).cgPath
+  }
+  final class SceneImageView: UIView { func cancelImage() {} }
+  @MainActor func syncImageLoadSourceHook(
+    _: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String
+  ) {}
+  @MainActor func notifyImageLoadedHook(
+    _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  ) { s.results.append(true) }
+  @MainActor func notifyImageFailedHook(
+    _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  ) { s.results.append(false) }
   final class TabImageLoader {
     struct Picture {
       let image: UIImage
@@ -155,6 +182,8 @@ final class Snapshot {
 final class SessionView: UIView {
   #if REMOTE_TAB_ICONS
     let imageLoader = TabImageLoader()
+    var results: [Bool] = []
+    func imageFace(_ id: UInt32) {}
   #endif
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]

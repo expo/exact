@@ -30,23 +30,6 @@ pub(super) fn links(lists: bool) -> (String, String) {
     apple_links!(emit)
 }
 
-/// The registry source and whether it links the router. A resident host opens plans it has
-/// not seen, so it calls every row; a product calls the rows its plan requires. A Canvas
-/// product whose alert can become inert keeps every row, because the dialog host retires an
-/// inert alert only where the navigation adapter is compiled; it links the list rows and the
-/// row-pair publisher only where its plan has a list (`lists`).
-pub(super) fn registry(
-    every_row: bool,
-    lists: bool,
-    bytes: &[u8],
-) -> Result<((String, String), bool)> {
-    if every_row {
-        Ok((links(lists), true))
-    } else {
-        crate::selection::swift_registry(bytes)
-    }
-}
-
 pub(super) use exact_apple_stamp::host_manifest::sha256_hex as digest;
 
 /// Content, toolchain and SDK identity; app plans and worktree locations are absent.
@@ -164,7 +147,7 @@ impl Recipe {
         let selected = if self.kind.draws() {
             ",'--cfg','exact_canvas_draw','--cfg','exact_apple_canvas'"
         } else {
-            ",'--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control','--cfg','exact_switch_control','--cfg','exact_grouped_rows','--cfg','exact_key_routes','--cfg','exact_wall_clock'"
+            ",'--cfg','exact_tab_images','--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control','--cfg','exact_switch_control','--cfg','exact_grouped_rows','--cfg','exact_key_routes','--cfg','exact_wall_clock'"
         };
         let calls = if self.kind.calls() {
             ",'--cfg','exact_app_calls'"

@@ -1026,6 +1026,9 @@ impl SwiftHooks {
             );
         }
         super::motion::emit_effect_hooks(out, self);
+        if self.remote_tab_icons {
+            out.push_str("@MainActor func tabImagesLinked(_: SessionView) -> Bool { true }\n");
+        }
         if self.native_tab_bar {
             out.push_str(
                 "@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\

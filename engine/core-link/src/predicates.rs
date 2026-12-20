@@ -25,7 +25,7 @@ pub fn plan_uses_image_events(p: &Plan) -> bool {
 }
 
 pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
-    native_tabs(p).bar
+    native_tabs(p, false).bar
 }
 
 #[derive(Default)]
@@ -36,11 +36,11 @@ pub struct NativeTabs {
 
 /// Select both the bar and its image support from the same candidate tabs (LLP 1172.007 E7).
 /// Live sources and repeated templates can supply icons that are absent at build time.
-pub fn native_tabs(p: &Plan) -> NativeTabs {
-    use exact_core_plan::native_tables::{bundled_tab_icon, literal_string, remote_tab_icon};
+pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
+    use exact_core_plan::native_tables::{literal_string, remote_tab_icon, tab_icon};
     use exact_kernel_style::generated::{NodeType, PropId};
-    use std::collections::BTreeMap;
     let mut tabs = NativeTabs::default();
+    let accept: Option<fn(&str) -> bool> = photos.then_some(remote_tab_icon);
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return tabs;
     }
@@ -50,8 +50,11 @@ pub fn native_tabs(p: &Plan) -> NativeTabs {
             b.kind == BindingKind::Prop
                 && b.id == PropId::AccessibilityRole as u16
                 && literal_string(p, b.expr).is_none_or(|role| {
-                    role.split_ascii_whitespace()
-                        .any(|token| token.eq_ignore_ascii_case(expected))
+                    role == expected
+                        || photos
+                            && role
+                                .split_ascii_whitespace()
+                                .any(|token| token.eq_ignore_ascii_case(expected))
                 })
         })
     };
@@ -74,14 +77,12 @@ pub fn native_tabs(p: &Plan) -> NativeTabs {
         }
         parent
     };
-    // A tab can alternate between a symbol and a photo. Count it once and
-    // keep the loader if any of its image bindings can name a remote source.
-    let mut icons = BTreeMap::new();
-    for image in p
-        .nodes
-        .iter()
-        .filter(|n| n.node_type == NodeType::Image as u8)
-    {
+    // A tab with alternate images counts once. Keep the loader if any could be remote.
+    let mut icons = std::collections::BTreeMap::new();
+    for image in p.nodes.iter() {
+        if image.node_type != NodeType::Image as u8 {
+            continue;
+        }
         let Some(tab) = parent(&image) else { continue };
         for id in image.bindings.iter() {
             let b = p.binding(id);
@@ -89,31 +90,31 @@ pub fn native_tabs(p: &Plan) -> NativeTabs {
                 continue;
             }
             let remote = match literal_string(p, b.expr) {
-                Some(src) if src.starts_with("symbol:") || bundled_tab_icon(src) => false,
-                Some(src) if !remote_tab_icon(src) => continue,
-                _ => true,
+                Some(src) => tab_icon(src, accept).map(|(_, remote)| remote),
+                None => Some(photos),
             };
-            *icons.entry(tab).or_insert(false) |= remote;
+            if let Some(remote) = remote {
+                *icons.entry(tab).or_insert(false) |= remote;
+            }
         }
     }
-    let mut bars = BTreeMap::new();
-    for (idx, remote) in icons {
-        let tab = p.node(idx);
-        let Some(bar) = parent(&tab) else { continue };
-        if !may_have_role(&tab, "tab") {
+    for (idx, bar) in p.nodes.iter().enumerate() {
+        if !may_have_role(&bar, "tablist") || is_literal_appearance_none(&bar) {
             continue;
         }
-        let (count, photos) = bars.entry(bar).or_insert((0, false));
-        *count += if tab.parent.is_none() && tab.arm.is_some() {
-            2
-        } else {
-            1
-        };
-        *photos |= remote;
-    }
-    for (idx, (count, remote)) in bars {
-        let bar = p.node(idx);
-        if count >= 2 && may_have_role(&bar, "tablist") && !is_literal_appearance_none(&bar) {
+        let mut count = 0;
+        let mut remote = false;
+        for (&i, &photo) in &icons {
+            let child = p.node(i);
+            if parent(&child) == Some(exact_plan::NodesId(idx as u32))
+                && may_have_role(&child, "tab")
+            {
+                let repeated = child.parent.is_none() && child.arm.is_some();
+                count += if repeated { 2 } else { 1 };
+                remote |= photo;
+            }
+        }
+        if count >= 2 {
             tabs.bar = true;
             tabs.remote_icons |= remote;
         }

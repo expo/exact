@@ -310,7 +310,6 @@ where
                         )?;
                         if self.view.sites.navigation {
                             self.view.sites.publish_tab_bars(
-                                core,
                                 &core.reader(),
                                 &numbers,
                                 &mut next.tables,

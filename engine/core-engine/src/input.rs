@@ -315,6 +315,17 @@ where
             if finish.is_some() {
                 return true;
             }
+            // A tab owns this completion even while hidden or disabled. The resident
+            // companion assigns the Image kind only in the outer scene.
+            if matches!(kind, E::Load | E::ImageError)
+                && scene.row::<exact_scene::Covered>(t.node).is_some()
+                && scene
+                    .parent(t.node)
+                    .and_then(|id| scene.row::<exact_scene::TabBarItem>(id))
+                    .is_some()
+            {
+                return true;
+            }
             let field_event = matches!(kind, E::Focus | E::Blur | E::Key | E::RequestClose)
                 || cfg!(exact_selection_events)
                     && matches!(kind, E::SelectionChange | E::RangeReplacement);

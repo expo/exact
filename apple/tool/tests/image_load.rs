@@ -53,7 +53,8 @@ const COMMON_STUBS_SWIFT: &str = r#"
 import Foundation
 import UIKit
 
-enum SceneTable: UInt32 { case imagesource = 1, imagestyle = 2, textstyle = 3 }
+enum SceneTable: UInt32 { case imagesource = 1, imagestyle = 2, textstyle = 3, covered = 4 }
+struct ExactSceneCovered { var whole = 1 }
 struct ExactSceneTextStyle { var weight: UInt32 }
 enum SceneFlag { static let imageLazy: UInt32 = 1 << 0 }
 
@@ -184,6 +185,7 @@ final class Snapshot {
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .covered: return id == 90 ? ExactSceneCovered() as? T : nil
     case .imagesource: return imageSources[id] as? T
     case .imagestyle: return styles[id] as? T
     case .textstyle: return onlyWeight ? ExactSceneTextStyle(weight: 900) as? T : nil
@@ -285,6 +287,8 @@ extension SessionView {
   }
 }
 
+@MainActor func tabImagesLinked(_: SessionView) -> Bool { true }
+
 // Mirror exact generated Links.swift hooks for `image_load = true`.
 @MainActor @inline(__always) func syncImageLoadSourceHook(
   _ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String
@@ -332,6 +336,13 @@ struct ImageLoadMain {
   static func main() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let snap = host.snapshot!
+
+    host.views[90] = SceneImageView()
+    snap.nodes[90] = ExactSceneNode(node: 90, generation: 1)
+    let url = URL(string: "https://example.org/profile")!
+    snap.setSource(90, kind: 0, source: url.absoluteString)
+    host.imageFace(90)
+    check(host.imageLoader.flights[url] == nil, "ordinary view requested a covered icon")
 
     // 1. Synchronous symbol load: must NOT fire synchronously inside imageFace (no re-entrancy),
     //    must fire once asynchronously AFTER reportImageSizes, and must NOT re-fire on repeat commit.
@@ -991,6 +1002,10 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         "image_load_seeded_wrong_result",
     );
 
+    let duplicate = image_host_src.replace("!tabImagesLinked(self)", "true");
+    assert_ne!(duplicate, image_host_src);
+    let extra = compile(tmp.path(), &duplicate, &image_load_src, "duplicate");
+
     let sim = Simulator::fresh_named("image-load").expect("owned simulator");
 
     let run = |path: &Path| {
@@ -1006,6 +1021,12 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
     assert!(
         res.status.success() && stdout.contains("IMAGE_LOAD_RUNTIME_PASSED"),
         "image_load test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    let result = run(&extra);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("ordinary view requested a covered icon")
     );
 
     let res_no_hook = run(&bin_no_hook);

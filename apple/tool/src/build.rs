@@ -511,6 +511,7 @@ fn build_at(
             &mut sources,
             &own,
         )?;
+        own.remote_tab_icons = hosts.remote_tab_icons && images;
         own.file_picker = hosts.file_picker;
         own.bound_path = plan
             .nodes
@@ -694,9 +695,12 @@ fn build_at(
         let every_row = resident.is_some() || (canvas && alerts && flags.authored_inert);
         let ((mut header, mut registry), router) = if let Some(origin) = &origin {
             crate::selection::swift_origin_registry(&origin.envelope)?
-        } else {
+        } else if every_row {
+            // A Canvas alert retires an inert dialog through the navigation adapter.
             let lists = resident.is_some() || crate::selection::reports(&plan);
-            prebuilt::registry(every_row, lists, &bytes)?
+            (prebuilt::links(lists), true)
+        } else {
+            crate::selection::app_registry(&plan, own.remote_tab_icons)?
         };
         let navigation = router || dynamic_core;
         sources.extend(swift_if(owner.samples_bands(), "SessionChain"));

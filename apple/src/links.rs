@@ -15,6 +15,8 @@ pub struct Registry {
     pub lists: bool,
     pub list_seek: bool,
     pub router: bool,
+    #[cfg(all(target_os = "ios", not(exact_core_product)))]
+    pub tab_images: Option<fn(&mut crate::CoreEngine)>,
     pub transport: bool,
     #[cfg(not(target_os = "android"))]
     pub border_grid: Option<exact_core::style_ir::BorderGrid>,
@@ -62,6 +64,10 @@ impl Registry {
     /// row pairing themselves and still need the display grid and settings.
     #[cfg(not(target_os = "android"))]
     pub fn configure<const PAIR: bool>(&self, engine: &mut crate::CoreEngine) {
+        #[cfg(all(target_os = "ios", not(exact_core_product)))]
+        if let Some(install) = self.tab_images {
+            install(engine);
+        }
         if let Some(grid) = self.border_grid {
             engine.set_border_grid(grid);
         }
@@ -146,6 +152,14 @@ impl Registry {
         }
         Ok(())
     }
+}
+
+/// # Safety
+/// The caller owns the ordinary registry exclusively until session creation.
+#[cfg(all(target_os = "ios", not(exact_core_product)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_links_tab_images(raw: *mut c_void) {
+    (*raw.cast::<FixedRegistry>()).tab_images = Some(crate::CoreEngine::enable_tab_images);
 }
 
 /// # Safety
