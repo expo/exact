@@ -12,7 +12,7 @@ fn admission_work(components: usize, calls: usize, repetitions: usize) -> Admiss
     }
     for i in 0..components {
         source += &format!(
-            "component Badge{i}\n  props\n    gap: number\n  view\n    text \"Badge\" margin-top=gap\n"
+            "component Badge{i}\n  props\n    gap: number\n  view\n    text \"Badge\" margin-top=gap margin-bottom=(gap + 1)\n"
         );
     }
     let file = contract_syntax::parse(&source).unwrap();
@@ -131,24 +131,52 @@ fn admission_folds_the_design_only_for_a_shared_component() {
     assert_eq!(work.foldings, 1);
 }
 
-// Admission once checked the expanded style value of every use, so a component
-// used thousands of times with the same arguments repeated the same check.
 #[test]
 fn admission_checks_each_distinct_expanded_style_value_once() {
     let checks = |values: &[&str]| {
-        let mut source = String::from("component App\n  view\n    column\n");
+        let mut source =
+            String::from("enum Size = Small | Large\ncomponent App\n  view\n    column\n");
         for value in values {
             source += &format!("      Badge(gap={value})\n");
         }
         source += "component Badge\n  props\n    gap: number\n  view\n    text \"Badge\" margin-top=gap\n";
-        let file = contract_syntax::parse(&source).unwrap();
-        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
-        let mut work = AdmissionWork::default();
-        assert!(prepare(&checked, false, &mut work).is_some());
+        let (names, work) = kept(&contract_syntax::parse(&source).unwrap());
+        assert_eq!(names, ["Badge"]);
         work.style_checks
     };
     assert_eq!(checks(&["4"; 64]), 1);
     assert_eq!(checks(&["4", "8", "4", "8", "12"]), 3);
+    // The same operands with different match patterns must not share a check.
+    let small = "(match Size.Small { case Small => 4, case Large => 8 })";
+    let large = "(match Size.Small { case Large => 4, case Small => 8 })";
+    assert_eq!(checks(&[small, small, large]), 2);
+}
+
+#[test]
+fn admission_indexes_distinct_style_values() {
+    let work = admission_work(1, 64, 1);
+    assert_eq!(work.style_checks, 128);
+    assert!(work.style_probes <= 64, "{work:?}");
+}
+
+#[test]
+fn admission_checks_a_later_invalid_value_for_each_attribute() {
+    let source = r#"component App
+  view
+    column
+      Badge(n=2)
+      Badge(n=2)
+      Badge(n=0)
+component Badge
+  props
+    n: number
+  view
+    text "Badge" margin-top=n widows=n
+"#;
+    // Zero is a valid margin. The minimum for widows is one.
+    let (names, work) = kept(&contract_syntax::parse(source).unwrap());
+    assert_eq!(work.style_checks, 4);
+    assert!(names.is_empty());
 }
 
 #[test]
