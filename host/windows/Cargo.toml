@@ -23,6 +23,12 @@ required-features = ["files"]
 bench = false
 
 [[bin]]
+name = "exact-chat"
+path = "chat/main.rs"
+required-features = ["chat"]
+bench = false
+
+[[bin]]
 name = "exact-player"
 path = "player/main.rs"
 required-features = ["player"]
@@ -54,7 +60,10 @@ clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Me
 clipboard-paste = ["clipboard-write"]
 copy-text = ["clipboard-write", "display/copy-output", "dep:serde_json"]
 script = ["display/script-worker"]
-sheet = [
+sheet = ["script-file"]
+list-seek = ["display/list-seek"]
+chat = ["script-file", "list-seek", "windows/Win32_UI_Shell", "windows/Win32_UI_Shell_Common"]
+script-file = [
     "copy-text",
     "script",
     "directwrite",

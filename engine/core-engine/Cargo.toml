@@ -7,6 +7,7 @@ publish = false
 
 [features]
 desktop-audio = ["exact-core-plan/desktop-audio"]
+display-list-seek = []
 default = []
 app-modules = ["exact-core-plan/app-modules"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]

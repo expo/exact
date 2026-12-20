@@ -64,6 +64,13 @@ where
         Ok(())
     }
 
+    /// Leave keyed reveals in the committed command stream. The display
+    /// applies them after replacing the rows and owns the scroll offset.
+    #[cfg(feature = "display-list-seek")]
+    pub fn deliver_list_seeks(&mut self) {
+        self.window.display_list_seek = true;
+    }
+
     /// Resolve a keyed row in the current scene, including an enclosing row
     /// when the same list occurs more than once.
     pub fn display_row(
