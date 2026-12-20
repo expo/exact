@@ -3875,6 +3875,7 @@ grow = [
   [9, "Share task commands between the Windows field menu and keyboard (LLP 1197 D2)."],
   [13, "Search immediate folder names before paging and report the applied term and available page (LLP 1197 D1)."],
   [28, "Deliver native Enter with the accepted display draft and the same field identity checks as edits (LLP 1197 D2)."],
+  [20, "Give the document worker a typed snapshot so Sheet can distinguish CSV from TSV by extension (LLP 1197 D1)."],
 ]
 
 [[piece]]
