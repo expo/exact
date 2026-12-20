@@ -1,7 +1,7 @@
 //! Apple build admission for a compiled collection envelope.
 
 use super::{Failure, Result};
-use crate::selection::OriginCollection;
+use crate::selection::OriginArchive;
 use contract::{CompileError, CompiledCollection, PortCompiled, SourceMap};
 use exact_diag::{Applicability, Diagnostic, Fix, Range};
 use exact_plan::{
@@ -20,9 +20,11 @@ pub(super) struct Origin {
     pub(super) envelope: Vec<u8>,
     range: Option<Range>,
     /// The collection entries the product's archive compiles.
-    pub(super) collection: OriginCollection,
+    pub(super) archive: OriginArchive,
     /// The sign-in record of an account product (`account_origin.rs`).
     pub(super) account: Option<String>,
+    pub(super) account_images: bool,
+    pub(super) account_sources: bool,
 }
 
 pub(super) fn compile(
@@ -68,6 +70,11 @@ pub(super) fn compile_for_build_in(
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
+    if let Some((manifest, _)) = map.admitted_manifest() {
+        manifest
+            .admit_data_actor(!matches!(target, Target::Resident), true)
+            .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
+    }
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
     match compiled {
         PortCompiled::Ordinary(plan, map) => {
@@ -116,26 +123,33 @@ pub fn admit_ios_collection(
     source: &Path,
     compiled: CompiledCollection,
 ) -> Result<(Plan, SourceMap)> {
-    let app = source.parent().unwrap_or(Path::new("."));
+    let app = compiled.directory.clone();
     let (mapped, origin) =
-        select_collection(source, Target::Standalone(app, false), compiled, false)?;
+        select_collection(source, Target::Standalone(&app, false), compiled, false)?;
     admit_engine(&mapped.0, Some(&origin)).map_err(|why| refusal(source, origin.range, why))?;
     Ok(mapped)
 }
 
-fn select_collection(
+pub(super) fn select_collection(
     source: &Path,
     target: Target<'_>,
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
-    let app = source.parent().unwrap_or(Path::new("."));
-    let account = super::account_origin::select(app, &compiled.plan)
+    let account = super::account_origin::select(&compiled.directory, &compiled.plan)
         .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account = account;
+    origin.account = account.map(|account| account.record);
     if qualify || origin.account.is_some() {
+        if origin.account.is_some() {
+            origin.account_images = crate::selection::native(&plan.0, "Image");
+            origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
+                && plan.1.compiled_app_root().join("app.ts").is_file();
+        }
+        if !origin.account_sources {
+            super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
+        }
         Ok((plan, origin))
     } else {
         Err(origin.account_required(source))
@@ -194,15 +208,17 @@ impl Origin {
             Target::Standalone(app_dir, compile_only) => {
                 let plan = compiled.plan.plan();
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
-                    let collection = OriginCollection::for_envelope(&compiled.envelope)
+                    let archive = OriginArchive::for_envelope(&compiled.envelope)
                         .map_err(|reason| refusal(source, range.clone(), reason.to_string()))?;
                     return Ok((
                         (plan.clone(), compiled.map),
                         Self {
                             envelope: compiled.envelope,
                             range,
-                            collection,
+                            archive,
                             account: None,
+                            account_images: false,
+                            account_sources: false,
                         },
                     ));
                 }

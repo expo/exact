@@ -133,7 +133,15 @@ final class AccessibilityChecks {
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
-    let elements = (host.accessibilityElements ?? []).compactMap { $0 as? UIView }
+    let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    let charts = objects.filter { $0.accessibilityLabel == "Chart" }
+    if charts.count != 1 || !charts[0].isAccessibilityElement
+      || !charts[0].accessibilityTraits.contains(.image)
+      || objects.contains(where: { $0.accessibilityLabel == "Example" })
+    {
+      failures.append("Chart must be a single image with no separate text stop")
+    }
+    let elements = objects.compactMap { $0 as? UIView }
     func element(_ id: String) -> UIView? {
       let matches = elements.filter {
         $0.accessibilityIdentifier == id && $0.isAccessibilityElement
@@ -168,7 +176,7 @@ final class AccessibilityChecks {
           "accessibility missed \(name): \((hit as? UIView)?.accessibilityIdentifier ?? "nil")")
       }
     }
-    for paragraph in [line, plain, wrapped] {
+    for paragraph in [line, plain, wrapped, actions] {
       let point = paragraph.convert(CGPoint(x: 4, y: 9), to: window)
       checkHit(point, paragraph, paragraph.accessibilityIdentifier!)
       if window.hitTest(point, with: nil) === paragraph {
@@ -229,6 +237,24 @@ final class AccessibilityChecks {
     if step == 0 {
       let prefix = wrapped.convert(CGPoint(x: 4, y: 9), to: window)
       if window.hitTest(prefix, with: nil) === link { failures.append("link stole the prefix") }
+      let path = link.accessibilityPath ?? UIBezierPath(rect: link.accessibilityFrame)
+      let screen = window.screen.coordinateSpace
+      let second = wrapped.convert(CGPoint(x: 4, y: 30), to: window)
+      checkHit(second, link, "directions")
+      if #available(iOS 18.0, *) {
+        for (point, target) in [(prefix, wrapped), (second, link)] {
+          let local = wrapped.convert(point, from: window)
+          if wrapped.accessibilityHitTest(local, event: nil) as? UIView !== target {
+            failures.append("paragraph missed \(target.accessibilityIdentifier!)")
+          }
+        }
+      }
+      if path.contains(window.convert(prefix, to: screen))
+        || !path.contains(link.accessibilityActivationPoint)
+        || !path.contains(window.convert(second, to: screen))
+      {
+        failures.append("wrapped link must include both words and exclude See")
+      }
     }
     if counter.text != "Count: \(step)" { failures.append("wrong count after activation") }
     var frames: [String: String] = [:]

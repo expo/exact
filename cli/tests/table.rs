@@ -35,6 +35,21 @@ fn run(line: &str, files: &[(&str, &[u8])]) -> (Envelope, Scratch) {
 }
 
 #[test]
+fn android_check_accepts_image_error_handlers() {
+    let source = br#"component App:
+  state status = "pending"
+  action failed(message: string):
+    status = message
+  view:
+    column:
+      image "https://example.com/photo.png" width=48 height=48 aria-label="Photo" error=failed
+      text status
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
 fn migration_checklist_inspects_the_named_project_without_writing() {
     let old = b"shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hello\"\n";
     let copy = b"type Entry = { id: string }\ncomponent App:\n  state entry = Entry(id=\"a\")\n  derive next = Entry(entry, id=\"b\")\n  view:\n    text next.id\n";
@@ -99,6 +114,7 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         std::fs::read(dir.0.join("port/app.json")).unwrap(),
         manifest
     );
+    assert!(steps.contains("auth.web.origin"), "{steps}");
     assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
     assert!(steps.contains("broken.contract:1:"), "{steps}");
     assert!(steps.contains("copy.contract: ready"), "{steps}");
@@ -106,7 +122,8 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         std::fs::read(dir.0.join("port/copy.contract")).unwrap(),
         copy
     );
-    for absent in ["current.contract", "outside.contract", "node_modules"] {
+    assert!(steps.contains("current.contract: unchanged"), "{steps}");
+    for absent in ["outside.contract", "node_modules"] {
         assert!(!steps.contains(absent), "{steps}");
     }
     assert_eq!(
@@ -180,7 +197,7 @@ export function probe() { return "ready"; }"#;
 }
 
 #[test]
-fn macos_check_locates_refresh_and_active_motion_alongside_engine_refusals() {
+fn macos_check_admits_refresh_and_locates_motion_alongside_engine_refusals() {
     let panel = br#"keyframes show:
   from opacity=0
   to opacity=1
@@ -224,17 +241,14 @@ keyframes shrink:
         &[("app.contract", entry), ("Panel.contract", panel)],
     );
     let uses = |key| finding_sites(&out, key);
-    assert_eq!(
-        uses("host.macos.pull-to-refresh"),
-        [("Panel.contract", 13), ("Panel.contract", 18)]
-    );
+    assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
     assert_eq!(uses("host.macos.press-feedback"), [("Panel.contract", 21)]);
     assert_eq!(
         uses("host.macos.keyframe-animations"),
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 4, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
@@ -242,7 +256,6 @@ keyframes shrink:
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
         for key in [
-            "host.macos.pull-to-refresh",
             "host.macos.press-feedback",
             "host.macos.keyframe-animations",
         ] {
@@ -397,6 +410,42 @@ fn the_reopen_schema_admits_scoped_text_verification() {
             &mut errors,
         );
         assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_test_operation_describes_a_mixed_suite() {
+    let app = b"component App:\n  view:\n    text \"Hello\" testId=\"greeting\"\n";
+    let suite = br#"test "present"
+  expect text "greeting" == "Hello"
+test "mismatch"
+  expect text "greeting" == "Goodbye"
+test "on device" on ios
+  expect text "greeting" == "Hello"
+"#;
+    let (out, _) = run(
+        "exact test --json",
+        &[("app.contract", app), ("app.test.contract", suite)],
+    );
+    assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+    let tests = out.result["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 3);
+    assert!(tests[0]["checkpoint"].is_string());
+    assert_eq!(tests[0]["failures"], serde_json::json!([]));
+    assert!(tests[1]["failures"][0].is_string());
+    assert_eq!(tests[2]["unknown"], "requires a host from ios");
+    assert_eq!(tests[2]["inputs"], serde_json::json!([]));
+    assert!(tests[2]["checkpoint"].is_null());
+
+    let (ops, _) = run("exact ops test --json", &[]);
+    let op = &ops.result["operations"][0];
+    let errors = validate(&op["output_schema"], &serde_json::to_value(&out).unwrap());
+    assert!(errors.is_empty(), "{errors:?}");
+    let refusals = op["refusals"].as_array().unwrap();
+    for id in ["verify.false", "verify.incomplete"] {
+        assert!(out.findings.iter().any(|f| f.id == id), "missing {id}");
+        assert!(refusals.iter().any(|r| r == id), "undeclared {id}");
     }
 }
 
@@ -666,10 +715,10 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     assert_eq!(web_dmg.verdict, Verdict::Usage);
     assert_eq!(web_dmg.findings[0].id, "cli.host-unsupported");
 
-    // `--sign-identity` on non-macos host is refused loudly.
+    // Distribution signing has its own admission rules.
     let (ios_sign, _) = run("exact build ios --release --sign-identity DevID", app);
     assert_eq!(ios_sign.verdict, Verdict::Usage);
-    assert_eq!(ios_sign.findings[0].id, "cli.host-unsupported");
+    assert_eq!(ios_sign.findings[0].id, "cli.unexpected-argument");
 
     // `--dmg` without `--release` on macOS is refused loudly.
     let (dev_dmg, _) = run("exact build macos --dmg", app);
@@ -798,69 +847,42 @@ fn mac_host_packs_require_one_pinned_operation() {
 }
 
 #[test]
-fn locale_admission_points_to_the_translation_calls_and_catalog_files() {
-    let source = r#"use Caption from "./ui/caption.contract"
-component App:
-  view:
-    column:
-      text t("note")
-      text "t is a translation function"
-      Caption()
-      Caption()
-"#;
-    let child = "component Caption:\n  view:\n    text t(\"save\")\n";
-    let scratch = Scratch::new(&[
-        ("app.contract", source.as_bytes()),
-        ("ui/caption.contract", child.as_bytes()),
-        ("strings/en.json", br#"{"note":"Note","save":"Save"}"#),
-        (
-            "strings/fr.json",
-            br#"{"note":"Note","save":"Enregistrer"}"#,
-        ),
-    ]);
-    let check = || exact_cli::run(&["check".into(), "--strict".into()], &scratch.0);
-    let result = check();
-    let sites = |key: &str| {
-        let finding = result
-            .findings
-            .iter()
-            .find(|d| d.actual.as_deref() == Some(key))
-            .unwrap();
-        finding
-            .range
-            .iter()
-            .chain(finding.related.iter().map(|r| &r.range))
-            .map(|r| (r.file.as_str(), r.line, r.column))
-            .collect::<Vec<_>>()
+fn translated_text_guide_distinguishes_launch_from_switching() {
+    let guide = include_str!("../../docs/site/pages/contract.md");
+    let (_, section) = guide.split_once("### Translated text\n").unwrap();
+    let block = |text: &'static str, tag: &str| {
+        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
+        code.split_once("\n```").unwrap().0.as_bytes()
     };
-    for key in ["stdlib.t", "table.texts"] {
-        assert_eq!(
-            sites(key),
-            [("app.contract", 5, 12), ("ui/caption.contract", 3, 10)],
-            "{key}"
+    let app = Scratch::new(&[
+        ("app.json", block(guide, "json app.json")),
+        ("app.contract", block(section, "contract")),
+        ("strings/en.json", block(section, "json strings/en.json")),
+        ("strings/de.json", block(section, "json strings/de.json")),
+    ]);
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
+    let hosts = ["ios", "android", "macos", "linux", "web", "--strict"];
+    for host in hosts {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+
+    let switch = r#"component App:
+  action change:
+    setLocale("de")
+  view:
+    button("Switch", press=change)
+"#;
+    std::fs::write(app.0.join("app.contract"), switch).unwrap();
+    for host in hosts {
+        let out = check(host);
+        assert_eq!(out.exit_code, 1, "{host}");
+        assert!(
+            out.findings.iter().any(|d| d.message.contains("setLocale")),
+            "{host}: {:?}",
+            out.findings
         );
     }
-    for key in ["header.locale", "table.locales"] {
-        assert_eq!(
-            sites(key),
-            [("strings/en.json", 1, 1), ("strings/fr.json", 1, 1)],
-            "{key}"
-        );
-    }
-    std::fs::write(
-        scratch.0.join("app.contract"),
-        "component App:\n  view:\n    text \"Hello\"\n",
-    )
-    .unwrap();
-    let data_only = check();
-    assert!(data_only
-        .findings
-        .iter()
-        .any(|d| d.actual.as_deref() == Some("table.locales") && d.related.len() == 1));
-    assert!(!data_only
-        .findings
-        .iter()
-        .any(|d| matches!(d.actual.as_deref(), Some("stdlib.t" | "table.texts"))));
 }
 
 #[test]
@@ -1030,14 +1052,9 @@ component App:
             .chain(d.related.iter().map(|r| &r.range))
             .map(|r| (r.file.as_str(), r.start, r.end))
             .collect();
-        // Preview checks every compiled action. Native grants follow callable entry points.
-        let wanted = if host == "--strict" {
-            &expected[..]
-        } else {
-            &expected[1..]
-        };
-        assert_eq!(ranges, wanted, "{host}");
-        if matches!(host, "macos" | "android") {
+        // Only calls reachable from action entry points require a writer.
+        assert_eq!(ranges, &expected[1..], "{host}");
+        if host != "ios" {
             assert!(d.message.contains("clipboard.write"), "{}", d.message);
         }
     }
@@ -1046,7 +1063,7 @@ component App:
         "app.json",
         br#"{"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}"#,
     ));
-    for host in ["macos", "ios", "android"] {
+    for host in ["--strict", "macos", "ios", "android"] {
         let (out, _) = run(&format!("exact check {host} app.contract"), &granted);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }

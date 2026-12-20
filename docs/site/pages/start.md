@@ -60,7 +60,7 @@ rustup target add aarch64-apple-ios-sim aarch64-linux-android
 Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
 
 - The web can build ordinary relative imports such as `./text` without these tools, but reports `web.ts-check-skipped`. You need the tools to import app-owned `local/*` modules or bundle [trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources) from `app.ts`.
-- `exact test` runs a single-file `app.ts` without the tools. Install them for tests that import other files.
+- Install the tools for `exact test` if `app.ts` imports other files or the app declares public settings.
 
 Run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
 
@@ -88,7 +88,7 @@ cp apps/hello/app.json apps/hello/app.contract ../my-app
 cd ../my-app
 ```
 
-In `app.json`, replace `Hello` with your app's name and `com.exact.hello` with an identifier you own, such as `com.example.myapp`. `app.id` is the app's identity on every platform. The table lists the files you can add as your app grows.
+In `app.json`, replace `Hello` with your app's name and `com.exact.hello` with an identifier you own, such as `com.example.myapp`. The [app manifest](../../@main/contract/reference/APP-JSON.md#identity-and-install) lets you keep one `app.id` even if the stores use different identifiers. The table lists the files you can add as your app grows.
 
 | File | Contents |
 | --- | --- |

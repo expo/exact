@@ -1,9 +1,7 @@
 use super::sites::selected_layout_kind;
 use super::support::{Field, Lower};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use crate::vocab::StyleId as S;
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::any::Any;
 use exact_core::keyed::{instances::Instances, schedule::Interval, tree::Node};
 use exact_core::{CoreFault, SlotId, Turn};
@@ -99,7 +97,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
     if const { ROWS & crate::HIDDEN_TEXT != 0 } && crate::visibility::declaration(b) {
         return Ok(None);
     }
-    let scalar = crate::code::Scan::scalar(p.code(b.expr)).is_some();
+    let scalar = crate::code::Scan::scalar(&p.code_at(b.expr)).is_some();
     if unread::<ROWS>(b) {
         return scalar
             .then_some(None)
@@ -167,7 +165,10 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             Ok(None)
         }
         None if LISTS && crate::lists::owned_option(b) => Ok(None),
-        None if const { ROWS & crate::CONTROLS != 0 } && !crate::visibility::declaration(b) => {
+        None if const { ROWS & crate::CONTROLS != 0 }
+            && !crate::visibility::declaration(b)
+            && !crate::style_selection::outline_binding(b) =>
+        {
             Ok(None)
         }
         None => Err("regions.arm-bindings"),

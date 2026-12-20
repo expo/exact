@@ -4,6 +4,27 @@ use exact_core::{
     style_ir::{StyleOperand, StylePropId, StyleValue},
 };
 
+impl CoreLeaf {
+    pub(crate) fn new(
+        kind: LayoutKind,
+        text: DriverText,
+        font: FontSize,
+        measurer: Rc<RefCell<TextSource>>,
+        asked: Rc<Cell<u64>>,
+    ) -> Self {
+        Self::with_natural(kind, text, None, font, None, None, measurer, asked)
+    }
+}
+
+/// The leaf a node with these measurement typography rows is given.
+pub(crate) fn styled(base: CoreLeaf, typography: TypographyRows) -> Rc<dyn MeasureLeaf> {
+    Rc::new(TypographicLeaf {
+        base,
+        typography: Some(typography),
+        runs: None,
+    })
+}
+
 #[test]
 fn plain_text_leaf_attaches_only_measurement_typography() {
     assert_eq!(std::mem::size_of::<FontSize>(), 24);
@@ -536,6 +557,82 @@ fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
 }
 
 #[test]
+fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, image, label, other, button, caption] = [0, 1, 2, 3, 4, 5].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    let run = |size| {
+        Some(
+            vec![OwnedTextRun {
+                text: "A".into(),
+                size,
+                ..Default::default()
+            }]
+            .into_boxed_slice(),
+        )
+    };
+    driver.begin();
+    driver
+        .mount(
+            root,
+            None,
+            LayoutKind::Container,
+            &style,
+            "",
+            Some(Constraints::new(6400, 6400)),
+        )
+        .unwrap();
+    for (id, parent, kind) in [
+        (image, root, LayoutKind::Image),
+        (label, root, LayoutKind::Text),
+        (other, root, LayoutKind::Text),
+        (button, root, LayoutKind::Button),
+        (caption, button, LayoutKind::Text),
+    ] {
+        driver
+            .mount(id, Some(parent), kind, &style, "A", None)
+            .unwrap();
+    }
+    driver.set_intrinsic_size(image, Some((10., 20.))).unwrap();
+    for id in [label, other] {
+        driver.set_text_reservation(id, Some("ABC")).unwrap();
+        driver.set_text_runs(id, run(12.)).unwrap();
+    }
+    driver.set_covered(label, true).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while !driver.commit() {}
+    let before = driver.state_text();
+    let references = |d: &crate::CoreLayoutDriver| {
+        (
+            Rc::strong_count(&d.reservations[&other]),
+            Rc::strong_count(&d.text_runs[&other]),
+        )
+    };
+    let kept = references(&driver);
+    driver.begin();
+    driver.set_covered(label, false).unwrap();
+    driver.set_text(caption, "B").unwrap();
+    driver.set_intrinsic_size(image, Some((30., 40.))).unwrap();
+    driver.set_text_reservation(label, Some("DEF")).unwrap();
+    driver.set_text_runs(label, run(16.)).unwrap();
+    assert_eq!(references(&driver), kept);
+    assert!(driver.dirty_buttons.contains(&button));
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert!(driver.dirty_buttons.is_empty());
+    for id in [image, label] {
+        while !driver.unmount(id).unwrap() {}
+    }
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while driver.rollback().is_none() {}
+    assert!(driver.dirty_buttons.is_empty());
+    assert!(driver.covered.contains(&label));
+    assert_eq!(driver.text_runs[&label][0].size, 12.);
+    assert_eq!(driver.state_text(), before);
+}
+
+#[test]
 fn text_replacements_save_only_the_old_label_until_another_property_changes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.register_measured_leaves();
@@ -781,4 +878,92 @@ fn text_offers_cannot_alias_saved_rows_across_flushes() {
         while driver.rollback().is_none() {}
         assert_eq!(driver.state_text(), before);
     }
+}
+
+#[test]
+fn a_fitting_flex_label_defers_its_minimum_until_shrink() {
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let seen = requests.clone();
+    let mut session = SessionInputs {
+        measure: Some(Rc::new(move |r: &TextRequest<'_>| {
+            seen.borrow_mut().push((r.min_content, r.width));
+            if r.text == "invalid" && r.min_content {
+                [f32::NAN, 40., 15.]
+            } else if r.min_content || r.width < 96. {
+                [48., 40., 15.]
+            } else {
+                [96., 20., 15.]
+            }
+        })),
+        ..SessionInputs::from(1)
+    }
+    .session();
+    session.set_layout_driver(Some(Box::new(crate::inspectable_driver())));
+    let mut row = SlotId::initial(0);
+    let mut text = row;
+    let width = |n: f32| Some(StyleOperand::Value(StyleValue::Points(n.to_bits())));
+    session
+        .turn(|t| {
+            row = t.layout_node(
+                "row",
+                None,
+                LayoutKind::ButtonBox,
+                Constraints::new(240 * 64, 80 * 64),
+                Default::default(),
+            )?;
+            t.set_style_value(
+                row,
+                StylePropId::DISPLAY,
+                Some(StyleOperand::Value(StyleValue::Display(
+                    exact_core::style_ir::Display::Flex,
+                ))),
+            )?;
+            t.set_style_value(row, StylePropId::WIDTH, width(200.))?;
+            text = t.layout_node(
+                "text",
+                Some(row),
+                LayoutKind::Text,
+                Constraints::default(),
+                Default::default(),
+            )?;
+            t.set_text(text, "word word")
+        })
+        .unwrap();
+    assert_eq!(session.layout_output(text).unwrap().rect.width, 96 * 64);
+    assert_eq!(*requests.borrow(), [(false, f32::INFINITY)]);
+    session
+        .turn(|t| t.set_style_value(row, StylePropId::WIDTH, width(30.)))
+        .unwrap();
+    assert_eq!(session.layout_output(text).unwrap().rect.width, 48 * 64);
+    assert_eq!(session.layout_output(text).unwrap().rect.height, 40 * 64);
+    assert!(requests.borrow().iter().any(|request| request.0));
+    assert_eq!(
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| request.1.is_infinite())
+            .count(),
+        1
+    );
+    session
+        .turn(|t| t.set_style_value(row, StylePropId::WIDTH, width(200.)))
+        .unwrap();
+    assert_eq!(session.layout_output(text).unwrap().rect.width, 96 * 64);
+    session
+        .turn(|t| t.set_style_value(text, StylePropId::MAX_WIDTH, width(70.)))
+        .unwrap();
+    assert_eq!(session.layout_output(text).unwrap().rect.width, 70 * 64);
+    session
+        .turn(|t| t.set_style_value(text, StylePropId::MIN_WIDTH, width(100.)))
+        .unwrap();
+    let prior = session.layout_output(text).unwrap();
+    assert_eq!(prior.rect.width, 100 * 64);
+    let result = session.turn(|t| {
+        t.set_style_value(text, StylePropId::MIN_WIDTH, None)?;
+        t.set_style_value(text, StylePropId::MAX_WIDTH, None)?;
+        t.set_style_value(row, StylePropId::WIDTH, width(30.))?;
+        t.set_text(text, "invalid")
+    });
+    assert!(result.is_err());
+    assert_eq!(session.layout_output(text).unwrap(), prior);
 }

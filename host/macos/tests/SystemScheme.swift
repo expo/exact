@@ -1,6 +1,7 @@
 // An inherited AppKit appearance lets this process change the source without
 // changing the user's settings. The session window keeps its own override.
 private let NSApp = NSView()
+private let macLaunchAppearance: NSAppearance? = nil
 private let readsWindowContent = false
 private let readsScreen = false
 private let readsNativeChain = false
@@ -11,6 +12,7 @@ struct ExactWindowRect {
 struct ExactWindowFrames {
   let session, content, display: ExactWindowRect
   let content_safe: ExactSafeAreaInsets
+  let page_zoom: Double
 }
 
 @MainActor func reportWindowInsets(

@@ -11,6 +11,9 @@ pub fn sides(
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
+    if values.iter().all(|v| v.is_zero_px()) {
+        return Ok(LayoutSides::default());
+    }
     resolve_signed_edges(&values, basis, calc).map(physical_sides)
 }
 #[inline]
@@ -19,6 +22,9 @@ pub(crate) fn block_margins(
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
+    if style.margin.iter().all(|v| v.is_zero_px()) {
+        return Ok(LayoutSides::default());
+    }
     resolve_margins(style, basis, calc).map(physical_sides)
 }
 #[inline]
@@ -27,6 +33,17 @@ pub(super) fn plain_align(a: GridAlignment) -> bool {
         a,
         GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
     )
+}
+
+/// Placement inputs shared by cold block layout and incremental row reuse.
+#[inline]
+pub(super) fn plain_placement(s: &BoxStyle) -> bool {
+    !s.rendered_legend
+        && s.float == FloatSide::None
+        && s.clear == ClearSide::None
+        && s.writing == Writing::default()
+        && !s.margin.contains(&LengthValue::Auto)
+        && plain_align(s.grid_item.justify_self)
 }
 
 pub(crate) fn join(a: MarginStrut, b: MarginStrut) -> MarginStrut {
@@ -54,22 +71,15 @@ pub fn positioned(s: &BoxStyle) -> bool {
 /// floats. The parent can also isolate it, for example as a flex item.
 pub fn separate(s: &BoxStyle) -> bool {
     positioned(s)
+        || s.rendered_legend
         || s.float != FloatSide::None
         // CSS Box Alignment 3 §5.1: a block container with content
         // alignment establishes an independent formatting context.
         || s.align_content != AlignContent::Normal
+        || s.display.is_flex_or_grid()
         || matches!(
             s.display,
-            Display::FlowRoot
-                | Display::Flex
-                | Display::InlineFlex
-                | Display::Grid
-                | Display::InlineGrid
-                | Display::GridLanes
-                | Display::InlineGridLanes
-                | Display::InlineBlock
-                | Display::Table
-                | Display::TableCell
+            Display::FlowRoot | Display::InlineBlock | Display::Table | Display::TableCell
         )
         || s.is_scroll_container()
         || s.establishes_columns()
@@ -142,11 +152,24 @@ pub struct Metrics {
     /// the content (css-sizing-4 §5.2): it grows to taller or wider content.
     pub grows: [bool; 2],
     content_limits: ContentBlockLimits,
+    contained_block: Option<U>,
 }
 impl Metrics {
     /// The border-box block bounds resolved in this layout offer.
     pub(crate) fn block_bounds(&self) -> [U; 2] {
         [self.min[1], self.max[1]]
+    }
+    /// HTML §15.3.12. The legend extends the block-start edge. Even a
+    /// stretched fieldset must fit that edge, and only the remaining room
+    /// supplies a percentage basis for the content.
+    pub(super) fn reserve_legend(&mut self, border: U, legend: U) -> (U, U) {
+        let inset = U::from_raw((border - legend).max(Z).raw() / 2);
+        let excess = (legend - border).max(Z);
+        self.start.y = self.start.y + excess;
+        self.edges[1] = self.edges[1] + excess;
+        self.min[1] = self.min[1].max(self.edges[1]);
+        self.size[1] = self.size[1].map(|size| size.max(self.edges[1]));
+        (inset, excess)
     }
     pub(crate) fn column_content(width: U) -> Self {
         Self {
@@ -226,10 +249,13 @@ impl Metrics {
             min: edges,
             max: [U::MAX; 2],
             content_limits: sp.content_block_limits(s),
+            contained_block: s.size_containment().map(|c| c.block.unwrap_or(Z)),
             ..Self::default()
         };
         for a in 0..2 {
-            if !sp.ignore_own_bounds[a] {
+            if !sp.ignore_own_bounds[a]
+                && (s.min_size[a] != LengthValue::Auto || s.max_size[a] != LengthValue::Auto)
+            {
                 [metrics.min[a], metrics.max[a]] = sp.border_limits(s, a, edges[a], calc)?;
             }
             if let Some((fixed, definite)) = sp.fixed[a] {
@@ -261,6 +287,13 @@ impl Metrics {
         border.min(self.max[axis]).max(self.min[axis])
     }
     pub fn used(&self, axis: usize, content: U) -> U {
+        // A contained automatic height changes the content contribution
+        // without giving descendants a definite percentage basis.
+        let content = if axis == 1 {
+            self.contained_block.unwrap_or(content)
+        } else {
+            content
+        };
         let natural = self.clamp(axis, content + self.edges[axis]);
         let used = match self.size[axis] {
             Some(size) if self.grows[axis] => size.max(natural),
@@ -324,24 +357,22 @@ impl Metrics {
         calc: &CalcTable,
         intrinsic: MinMaxSizes,
     ) -> Result<(U, bool), UnitDiagnostic> {
-        let has_kw = style.uses_intrinsic_keyword(0);
-        if !has_kw {
+        if !style.uses_intrinsic_keyword(0) {
             let w = if space.available[0] == Available::MinContent {
                 intrinsic.min_content
             } else {
                 intrinsic.max_content
             };
-            let used = if space.stretch_fit[0].is_some() || self.grows[0] {
-                self.clamp(0, w)
-            } else {
-                w
-            };
-            return Ok((used, self.definite[0]));
+            // Empty blocks supply their edges directly, without an intrinsic
+            // measurement that would have applied the inline limits.
+            return Ok((self.clamp(0, w), self.definite[0]));
         }
         self.fit_inline(style, space, calc, intrinsic)
     }
 
-    pub(crate) fn fit_inline(
+    /// Fit the intrinsic border-box range to the inline offer, preferred size
+    /// and bounds. The input range excludes the box's own size constraints.
+    pub fn fit_inline(
         &self,
         style: &BoxStyle,
         space: &ConstraintSpace,
@@ -500,11 +531,22 @@ impl crate::MeasuredBlockFrame {
             let _ = self.record_intrinsic_float(ctx, n, v)?;
             return Ok(());
         }
-        let outer = self.intrinsic_child_contribution(ctx, n, v)?;
+        let mut outer = self.intrinsic_child_contribution(ctx, n, v)?;
+        let parent = ctx.tree.style(ctx.node);
+        if style.rendered_legend && self.metrics.size[0].is_none() {
+            // The anonymous content box measures percentage padding against
+            // zero. Only the legend uses the fieldset's resolved padding.
+            let fixed_edges = box_edges(parent, Some(Z), ctx.tree.calc_table())?[0];
+            if self.space.padding_basis().is_some() {
+                let extra = self.metrics.edges[0] - fixed_edges;
+                outer.min_content = outer.min_content + extra;
+                outer.max_content = outer.max_content + extra;
+            }
+            self.metrics.edges[0] = fixed_edges;
+        }
         self.intrinsics.min_content = self.intrinsics.min_content.max(outer.min_content);
-        let dir = ctx.tree.style(ctx.node).writing.direction;
         if separate(style) {
-            self.clear_float_run(style.clear, dir);
+            self.clear_float_run(style.clear, parent.writing.direction);
             self.intrinsics.max_content = self
                 .intrinsics
                 .max_content
@@ -540,7 +582,7 @@ pub(crate) fn try_answer_empty_block(
     let s = ctx.tree.style(ctx.node);
     if s.display != Display::Block
         || s.aspect_ratio.is_some()
-        || s.columns.is_some()
+        || s.block.is_some()
         || s.is_scroll_container()
         || s.uses_intrinsic_keyword(0)
         || !ctx.tree.children(ctx.node).is_empty()

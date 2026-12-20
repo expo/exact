@@ -10,6 +10,8 @@ pub(super) struct Surface<'a> {
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub collection_modal: Option<u64>,
     pub nav: &'a Navigation,
+    // A local host can refill a window and dispatch its press in one turn.
+    pub joins_press: bool,
     pub engine: &'a CoreEngine,
     pub presented: Option<&'a Painted>,
 }
@@ -44,6 +46,10 @@ pub(super) trait Backend {
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         Err("Guarded windows require a desktop session".into())
+    }
+    #[cfg(feature = "account")]
+    fn recovery(&mut self) -> Option<origin::startup::Prompt> {
+        None
     }
     #[cfg(feature = "account")]
     fn screen(&self) -> account::Screen {
@@ -160,6 +166,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             media: self.media.as_deref(),
             nav: &self.navigation,
             engine: self.engine(),
+            joins_press: true,
             presented: self.presented(),
         }
     }
@@ -249,6 +256,22 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Jump(j) => {
+                let Some(key) = j.key else { return Ok(()) };
+                let target = self.press_after_scroll(
+                    j.owner.node,
+                    j.owner.generation,
+                    j.positions,
+                    j.index,
+                    &key,
+                )?;
+                let _ = j.completion.set(target.map(|(node, generation)| Target {
+                    visit: j.owner.visit,
+                    node,
+                    generation,
+                }));
+                Ok(())
+            }
             Action::Height(_, e) => {
                 let input = if e.deliveries == self.deliveries {
                     e.input
@@ -311,7 +334,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         let due = activity::next_deadline(self.activities.as_deref_mut(), due);
         #[cfg(feature = "wall-clock")]
         if let Some(clock) = &self.wall {
-            return Some(due.map_or(clock.next, |at| at.min(clock.next)));
+            return clock.poll.deadline(due);
         }
         due
     }

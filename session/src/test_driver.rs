@@ -1,13 +1,11 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Op, Range, Recorded};
+use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Until};
 use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, StateComparison, Step, TapForm, TestDecl};
-use exact_engine_api::{
-    Answered, Event, Question, Reply, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT,
-};
+use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
@@ -18,6 +16,7 @@ pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::startup::SuitePlan;
 pub use crate::test_faults::{Failure, Hit};
 
+mod request;
 mod unarranged;
 
 /// The source records kept by the hostless test session.
@@ -41,7 +40,12 @@ impl CompileMode {
         use exact_core_engine::Compiled;
         let entry = entry(app);
         match self {
-            Self::Development | Self::Authored => Compiled::with_refusal(&entry, refuse),
+            Self::Development => Compiled::with_refusal(&entry, refuse),
+            Self::Authored => {
+                let (plan, map) =
+                    contract::compile_path_for_authored_test(&entry).map_err(refuse)?;
+                Compiled::mapped(plan, &map, app.to_owned())
+            }
             Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
         }
     }
@@ -144,7 +148,7 @@ impl<'a> TestApp<'a> {
     /// Keep the input record across reloads, including replies served by fixtures.
     pub fn authored(self, test: &TestDecl) -> Result<(TestResult, Vec<String>), String> {
         self.run(test, CompileMode::Authored, |client, mut result| {
-            result.turns.extend(recorded(client)?);
+            result.turns.extend(recorded(client, Range::Since(None))?);
             result.checkpoint = Some(client.checkpoint());
             Ok(result)
         })
@@ -162,9 +166,16 @@ pub fn start_replay(
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
     let tests = contract::tests(source).map_err(|error| error.to_string())?;
-    let sources = std::cell::LazyCell::new(|| mode.engine(app).map(|e| e.own_app_sources()));
+    let sources = std::cell::LazyCell::new(|| {
+        let compiled = mode.compiled(app)?;
+        let plan = compiled.plan();
+        let mut names = exact_core_plan::app_sources(plan);
+        names.extend(crate::test_faults::module_calls(plan));
+        Ok::<_, String>(names)
+    });
     for step in tests.iter().flat_map(|test| &test.steps) {
-        let Step::FailCall { source, span, .. } = step else {
+        let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
+        else {
             continue;
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
@@ -174,7 +185,8 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
                 names => names.join(", "),
             };
             return Err(format!(
-                "{span}: fail call names undeclared app source {source:?}; declared app sources: {allowed}"
+                "{span}: {} names undeclared app source {source:?}; declared app sources: {allowed}",
+                if matches!(step, Step::FailCall { .. }) { "fail call" } else { "answer call" }
             ));
         }
     }
@@ -260,6 +272,11 @@ pub(super) struct Case {
 
 impl Case {
     pub(super) fn prepare(mut self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
+        if let AppPlan::Ordinary(plan, _) = app {
+            self.faults.lock().prepare_calls(plan)?;
+        }
+        self.faults.lock().before_data =
+            launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         for step in launch {
             let Step::Stored { name, value, span } = step else {
                 continue;
@@ -332,8 +349,8 @@ pub(super) fn reloads(test: &TestDecl) -> bool {
     test.steps.iter().any(|s| matches!(s, Step::Reload { .. }))
 }
 
-fn recorded(client: &Client) -> Result<Vec<Recorded>, String> {
-    match call(client, Op::Record(Range::Since(None)))? {
+fn recorded(client: &Client, range: Range) -> Result<Vec<Recorded>, String> {
+    match call(client, Op::Record(range))? {
         Answer::Record(record) => Ok(record),
         _ => Err("the session did not return the test record".into()),
     }
@@ -393,7 +410,15 @@ pub(crate) fn run_case<T>(
     let Some(handle) = handle else {
         return Err(steps.expect_err("only a failed reload leaves no live session"));
     };
-    let result = read(&mut client, report(faults, result, steps.err()));
+    {
+        let mut table = faults.lock();
+        result.failures = table.unmet();
+        result.failures.append(&mut table.errors);
+        result.failures.extend(steps.err());
+        result.hits = std::mem::take(&mut table.hits);
+        result.carrier_asks = table.carrier_asks;
+    }
+    let result = read(&mut client, result);
     let closed = close(handle);
     let value = result?;
     closed?;
@@ -438,39 +463,12 @@ fn did_you_mean(target: &str, known: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn report(faults: &Faults, result: TestResult, refused: Option<String>) -> TestResult {
-    let mut table = faults.lock();
-    let mut failures = table.unmet();
-    failures.append(&mut table.errors);
-    failures.extend(refused);
-    TestResult {
-        failures,
-        hits: std::mem::take(&mut table.hits),
-        carrier_asks: table.carrier_asks,
-        ..result
-    }
-}
-fn take_work_requests(
-    client: &mut Client,
-    faults: &Faults,
-    observed_hits: &mut usize,
-) -> Result<Vec<Request>, String> {
+fn take_requests(client: &Client) -> Result<Vec<Request>, String> {
     let Answer::Work(work) = call(client, Op::TakeWork)? else {
         return Err("the session did not return its released work".into());
     };
-    let mut issued: Vec<_> = work
-        .into_iter()
-        .map(|w| (w.method, w.url, w.body))
-        .collect();
-    // Injected HTTP requests have already left the session's pending-work queue.
-    let table = faults.lock();
-    for Hit { work, reply } in &table.hits[*observed_hits..] {
-        if matches!(reply, Reply::Response { .. } | Reply::Failed { .. }) {
-            issued.push((work.method.clone(), work.url.clone(), work.body.clone()));
-        }
-    }
-    *observed_hits = table.hits.len();
-    Ok(issued)
+    let issued = work.into_iter().map(|w| (w.method, w.url, w.body));
+    Ok(issued.collect())
 }
 
 fn format_requests(issued: &[Request]) -> String {
@@ -510,6 +508,7 @@ fn run_lines(
     let mut environment = std::collections::BTreeMap::new();
     let mut viewport = DEFAULT_VIEWPORT;
     let mut edges = None;
+    let mut fold = Fold::default();
     for step in launch {
         match step {
             Step::At { location: at, .. } => location = at,
@@ -519,10 +518,11 @@ fn run_lines(
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
             Step::Prefer { name, value, .. } if name == "safe-area" => edges = Some(insets(value)?),
+            Step::Prefer { name, value, .. } if name == "hinge" => fold.hinge = Some(hinge(value)?),
+            _ if faults.lock().arm(step) => {}
             Step::Prefer { name, .. } => {
                 environment.insert(name, step);
             }
-            _ if faults.lock().arm(step) => {}
             _ => {
                 return Err(format!(
                     "the hostless test cannot launch with {}",
@@ -534,71 +534,111 @@ fn run_lines(
     let launch = |client: &Client,
                   viewport,
                   edges: Option<[f32; 4]>,
+                  fold: Fold,
                   settings: &std::collections::BTreeMap<&String, &Step>| {
-        if viewport != DEFAULT_VIEWPORT || edges.is_some() {
-            resize(client, viewport, edges)?;
+        if viewport != DEFAULT_VIEWPORT || edges.is_some() || fold.active {
+            resize(client, viewport, edges, fold)?;
         }
         for step in settings.values() {
             configure(client, step)?;
         }
-        open(client, location)
+        let before_data = faults.lock().before_data;
+        open(client, location, before_data)
     };
-    launch(client, viewport, edges, &environment)?;
-    let mut rotation = usize::from(viewport.width > viewport.height);
+    if viewport.width <= viewport.height {
+        fold.orientation = TestOrientation::Portrait;
+    }
+    launch(client, viewport, edges, fold, &environment)?;
     let has_request_assertions = checks_requests(steps);
-    let mut observed_hits = 0;
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
     for step in steps {
         if faults.lock().arm(step) {
             continue;
         }
-        let mut take_requests =
-            |client: &mut Client| take_work_requests(client, faults, &mut observed_hits);
         match step {
+            Step::Request {
+                method,
+                path,
+                body,
+                persona,
+                status,
+                span,
+            } => {
+                request::send(method, path, body.as_deref(), persona.as_deref(), *status)
+                    .map_err(|why| format!("{span}: request {method}: {why}"))?;
+            }
             Step::Reload { .. } => {
                 if faults.lock().watch_failures {
                     watch.observe(client, faults)?;
                 }
-                result.turns.extend(recorded(client)?);
+                result.turns.extend(recorded(client, Range::Since(None))?);
                 *client = restart()?;
-                observed_hits = faults.lock().hits.len();
-                watch.reload(observed_hits);
-                launch(client, viewport, edges, &environment)?;
+                watch.reload(faults.lock().hits.len());
+                launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
                 let next = insets(value)?;
                 if next != edges.unwrap_or_default() {
                     edges = Some(next);
-                    resize(client, viewport, edges)?;
+                    resize(client, viewport, edges, fold)?;
+                    settle(client)?;
+                }
+            }
+            Step::Prefer { name, value, .. } if name == "hinge" => {
+                fold.hinge = Some(hinge(value)?);
+                if fold.active {
+                    resize(client, viewport, edges, fold)?;
+                    settle(client)?;
+                }
+            }
+            Step::Fold { degrees, .. } => {
+                let next = *degrees > 0. && *degrees < 180.;
+                if fold.active != next {
+                    fold.active = next;
+                    resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }
             }
             Step::Rotate { orientation, .. } => {
                 let next = match orientation.as_str() {
-                    "portrait" => 0,
-                    "landscapeLeft" => 1,
-                    "portraitUpsideDown" => 2,
-                    "landscapeRight" => 3,
+                    "portrait" => TestOrientation::Portrait,
+                    "landscapeLeft" => TestOrientation::LandscapeLeft,
+                    "portraitUpsideDown" => TestOrientation::PortraitUpsideDown,
+                    "landscapeRight" => TestOrientation::LandscapeRight,
                     _ => return Err(format!("unsupported orientation {orientation}")),
                 };
-                let before = (viewport, edges);
-                if let Some(edges) = &mut edges {
-                    edges.rotate_left((next + 4 - rotation) % 4);
+                let split =
+                    |f: Fold, size| f.active.then(|| (f.orientation.columns(size), f.hinge));
+                let before = (viewport, edges, split(fold, viewport));
+                let turns = (next as usize + 4 - fold.orientation as usize) % 4;
+                // From portrait the top edge becomes the left, bottom, then right.
+                let leading = if fold.orientation.columns(viewport) {
+                    3
+                } else {
+                    0
+                };
+                if matches!((leading + 4 - turns) % 4, 1 | 2) {
+                    if let Some([start, gap]) = &mut fold.hinge {
+                        *start = viewport.width.max(viewport.height) - *start - *gap;
+                    }
                 }
-                rotation = next;
+                if let Some(edges) = &mut edges {
+                    edges.rotate_left(turns);
+                }
+                fold.orientation = next;
                 // A window resize can change the aspect ratio without turning the edges.
-                if (viewport.width > viewport.height) != (next % 2 == 1) {
+                if (viewport.width > viewport.height) != next.landscape() {
                     std::mem::swap(&mut viewport.width, &mut viewport.height);
                 }
-                if before != (viewport, edges) {
-                    resize(client, viewport, edges)?;
+                if before != (viewport, edges, split(fold, viewport)) {
+                    resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }
             }
             Step::Resize { width, height, .. } => {
                 viewport = size(*width, *height);
-                resize(client, viewport, edges)?;
+                resize(client, viewport, edges, fold)?;
             }
             Step::Prefer { name, .. } => {
                 run_step(client, step)?;
@@ -898,8 +938,9 @@ fn named(client: &Client, target: &str) -> Result<u32, String> {
     }
 }
 
-fn open(client: &Client, location: &str) -> Result<(), String> {
+fn open(client: &Client, location: &str, before_data: bool) -> Result<(), String> {
     match call(client, Op::Open(location.into()))? {
+        Answer::Opened(Ok(_)) if before_data => Ok(()),
         Answer::Opened(Ok(_)) => settle(client),
         Answer::Opened(Err(why)) => Err(format!(
             "the Contract test could not open {location}: {}",
@@ -918,10 +959,26 @@ fn size(width: f64, height: f64) -> Viewport {
 }
 
 fn insets(value: &str) -> Result<[f32; 4], String> {
+    distances(
+        value,
+        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order",
+    )
+}
+
+#[derive(Default, Clone, Copy)]
+struct Fold {
+    active: bool,
+    hinge: Option<[f32; 2]>,
+    orientation: TestOrientation,
+}
+
+fn hinge(value: &str) -> Result<[f32; 2], String> {
+    distances(value, "prefer hinge needs a nonnegative start and gap")
+}
+
+fn distances<const N: usize>(value: &str, why: &str) -> Result<[f32; N], String> {
     let mut parts = value.split_whitespace();
-    let mut edges = [0.; 4];
-    let why =
-        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order";
+    let mut edges = [0.; N];
     for edge in &mut edges {
         *edge = parts
             .next()
@@ -935,8 +992,23 @@ fn insets(value: &str) -> Result<[f32; 4], String> {
     Ok(edges)
 }
 
-fn resize(client: &Client, viewport: Viewport, edges: Option<[f32; 4]>) -> Result<(), String> {
-    match call(client, Op::TestViewport(viewport, edges))? {
+fn resize(
+    client: &Client,
+    viewport: Viewport,
+    edges: Option<[f32; 4]>,
+    fold: Fold,
+) -> Result<(), String> {
+    if fold.active
+        && fold.hinge.is_some_and(|[start, gap]| {
+            start <= 0. || start + gap >= viewport.width.max(viewport.height)
+        })
+    {
+        return Err("prefer hinge must leave room for both panes".into());
+    }
+    match call(
+        client,
+        Op::TestViewport(viewport, edges, fold.active, fold.hinge, fold.orientation),
+    )? {
         Answer::Verdict(Verdict::Accepted) => Ok(()),
         _ => Err(format!(
             "the session refused the {} by {} viewport",
@@ -1016,11 +1088,13 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
             let wire = (!rows.is_empty()).then(|| rows.join("\0"));
             Event::Pick { node, wire }
         }
-        Step::At { location, .. } => return open(client, location),
+        Step::At { location, .. } => return open(client, location, false),
         Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
             points: points.map(|n| n as f32),
         },
-        Step::Resize { width, height, .. } => return resize(client, size(*width, *height), None),
+        Step::Resize { width, height, .. } => {
+            return resize(client, size(*width, *height), None, Fold::default())
+        }
         Step::Prefer { .. } => {
             configure(client, step)?;
             return settle(client);
@@ -1103,8 +1177,8 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
         Step::BeforeData { .. } => return Ok(()),
         _ => return Err(format!("the hostless test cannot run {}", step.kind())),
     };
-    let answer = call(client, Op::Input(event))?;
-    match (step, answer) {
+    let refused = || format!("the Contract test's {} was refused", step.kind());
+    match (step, call(client, Op::Input(event))?) {
         (Step::TapRefusal { .. } | Step::TypeRefusal { .. }, verdict) => {
             let kind = if matches!(step, Step::TapRefusal { .. }) { "Tap" } else { "Type" };
             match verdict {
@@ -1124,7 +1198,12 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
         )),
         (Step::Pick { target, paths, .. }, Answer::Verdict(Verdict::AppRefused)) if paths.len() > 1 =>
             Err(format!("picking several files on {target:?} requires multiple=true")),
-        _ => Err(format!("the Contract test's {} was refused", step.kind())),
+        // Only a refused commit ties a recorded cause to this input.
+        (_, Answer::Verdict(Verdict::CommitRefused)) => match recorded(client, Range::Last)?.as_slice() {
+            [Recorded { commit: Commit::Refused { cause }, .. }] => Err(format!("{} ({cause})", refused())),
+            _ => Err(refused()),
+        },
+        _ => Err(refused()),
     }
 }
 
@@ -1162,7 +1241,7 @@ fn clock_settle(client: &Client) -> Result<(), String> {
 
 /// The parser writes the scalar as JSON. It can itself contain ` == ` or ` within `.
 fn clock_until(client: &Client, arg: &str) -> Result<(), String> {
-    use crate::api::{TestValue, Until};
+    use crate::api::TestValue;
 
     let (path, rest) = arg
         .strip_prefix("until state ")
@@ -1192,16 +1271,7 @@ fn clock_until(client: &Client, arg: &str) -> Result<(), String> {
         path: path.into(),
         expected,
     };
-    let wait = Op::Wait {
-        until,
-        within_ms,
-        host: None,
-    };
-    match call(client, wait) {
-        Ok(Answer::Held(_)) => Ok(()),
-        Ok(_) => Err("the session did not answer the state wait".into()),
-        Err(why) => Err(format!("clock {arg}: {why}")),
-    }
+    wait(client, until, within_ms).map_err(|why| format!("clock {arg}: {why}"))
 }
 
 /// The interval of a `clock +N` or `clock +N real` argument, spelled as the parser writes
@@ -1247,20 +1317,18 @@ fn pass_real(client: &Client, ms: f64) -> Result<(), String> {
 }
 
 pub fn settle(client: &Client) -> Result<(), String> {
-    loop {
-        let Answer::Calls(calls) = call(client, Op::Calls)? else {
-            return Err("the session did not list its calls".into());
-        };
-        let Some(call) = calls.iter().find(|c| c.settled == "outstanding") else {
-            return Ok(());
-        };
-        client
-            .call(Op::Wait {
-                until: crate::api::Until::Settled(call.ticket),
-                within_ms: 30_000,
-                host: None,
-            })
-            .map_err(|refusal| refusal.message)?;
+    wait(client, Until::TestData, 30_000)
+}
+
+fn wait(client: &Client, until: Until, within_ms: u64) -> Result<(), String> {
+    let wait = Op::Wait {
+        until,
+        within_ms,
+        host: None,
+    };
+    match call(client, wait)? {
+        Answer::Held(_) => Ok(()),
+        _ => Err("the session did not answer the wait".into()),
     }
 }
 

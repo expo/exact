@@ -3,7 +3,65 @@ use std::{fs, path::Path};
 
 // Each pair differs in the one capability its added binding or declaration needs.
 // The first source includes the fragment, the second omits or replaces it.
+pub const UIKIT: &[(&str, &str, &str, &str)] = &[
+    (
+        "selection-group",
+        r#"component App:
+  state active = true
+  action toggle:
+    active = !active
+  view:
+    column:
+      button "Toggle" press=toggle testId="apply"
+      column user-select="text" testId="owner":
+        text "Body"
+        for name in ["Caption", "Credit"] key=name:
+          column disabled=active inert=active:
+            row user-select="none":
+              text name
+"#,
+        r#" user-select="text""#,
+        "",
+    ),
+    (
+        "selection-transition",
+        r#"component App:
+  view:
+    column user-select="none" transition="opacity 120ms linear":
+      text "Body"
+"#,
+        r#"user-select="none""#,
+        r#"user-select="text""#,
+    ),
+    (
+        "selection-paragraph",
+        r#"component App:
+  view:
+    text "Body" user-select="none"
+"#,
+        r#"user-select="none""#,
+        r#"user-select="text""#,
+    ),
+];
+
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "outline",
+        r#"component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle testId="apply"
+      if shown:
+        for i in range(2) key=i:
+          row outline="none":
+            text "Caption"
+"#,
+        r#" outline="none""#,
+        "",
+    ),
     (
         "row-length",
         r#"component App:
@@ -155,13 +213,13 @@ component App:
     (
         "mounted-leading",
         r#"component App:
-  state diameter = 36
+  state diameter = 0
   action change:
-    diameter = diameter + (diameter == 36 ? 4 : 0.5)
+    diameter = diameter == 0 ? 30.0192 : (diameter < 40 ? 40 : diameter + 0.5)
   view:
     column:
       button "Go" press=change testId="go"
-      if diameter > 36:
+      if diameter > 0:
         text "A" testId="letter" font-size=(diameter * 0.5) line-height=`${diameter}px`
 "#,
         " line-height=`${diameter}px`",
@@ -642,6 +700,17 @@ component App:
     ),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
+    (
+        "grid-rem",
+        r#"component App:
+  view:
+    column font-size=10:
+      view display="grid" width=200 grid-template-columns="min(5rem, 50%)":
+        view height=20 testId="card"
+"#,
+        "5rem",
+        "85px",
+    ),
     (
         "adaptive-grid",
         r#"component App

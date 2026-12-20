@@ -5,8 +5,7 @@ func rect(_ r: CGRect) -> [Double] {
   return [r.minX, r.minY, r.width, r.height].map { $0.isFinite ? Double($0) : 0.0 }
 }
 #if OBSERVATION
-  @MainActor @inline(__always)
-  private func probeOrientation<T: UIViewController>(
+  @MainActor private func probeOrientation<T: UIViewController>(
     _ controller: T, write: ([String: Any]) -> Void
   ) -> Bool { false }
 
@@ -19,6 +18,7 @@ func rect(_ r: CGRect) -> [Double] {
     var proxy: [String: Any] = [:]
     var ticks = 0
     var before: [[String: Any]] = []
+    var lastFrame: CFTimeInterval?, longestGap: CFTimeInterval = 0
     #if VIEWPORT && DEVELOPMENT
       private var viewportSample = ViewportSample.portrait
       private var viewportSampleStart = CACurrentMediaTime()
@@ -70,6 +70,19 @@ func rect(_ r: CGRect) -> [Double] {
         reportLaunchMark()
       }
       ticks += 1
+      if let target = argument("--main-stall-probe"), let session = controller?.sessions.first,
+        proxy["pendingFrames"] == nil
+      {
+        let now = CACurrentMediaTime()
+        if let lastFrame { longestGap = max(longestGap, now - lastFrame) }
+        lastFrame = now
+        guard
+          session.failure != nil
+            || session.views.values.contains(where: { ($0 as? UILabel)?.text == target })
+        else { return }
+        proxy["pendingFrames"] = ticks - 1
+        proxy["mainStallMs"] = longestGap * 1000
+      }
       if argument("--tree") == nil {
         link.invalidate()
         self.link = nil

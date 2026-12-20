@@ -34,12 +34,12 @@ use alloc::collections::{BTreeMap, VecDeque};
 use exact_layout::*;
 use geometry::*;
 pub use named_lines::{valid_name as is_grid_line_name, GridLineNames};
-pub use placement::MAX_GRID_TRACKS;
-use placement::{Item, Placement};
+use placement::Item;
+pub use placement::{project_subgrid_axis, GridPlacement, MAX_GRID_TRACKS};
 use position::Positioned;
 pub use repeat::auto_repeat_count;
 use repeat::RepeatPlan;
-use simple_inline::support::ChildFragments;
+use simple_inline::support::{retire_fragments, ChildFragments};
 use sizing::{AxisSizing, Progress};
 use style::{as_self, resolve_alignment, ContentAlign};
 use tracks::{unit, Contribution};
@@ -87,15 +87,14 @@ struct RowMeasured {
 impl RowMeasured {
     fn retire(rows: &mut Vec<Option<Self>>, arena: &FragmentArena) {
         if !rows.is_empty() {
-            let held = arena.clone();
-            let ids: Vec<FragmentId> = core::mem::take(rows)
-                .into_iter()
-                .flatten()
-                .map(|rm| rm.id)
-                .collect();
-            if !ids.is_empty() {
-                arena.retire_values(ids.into_iter().map(move |id| held.release(id)));
-            }
+            retire_fragments(
+                arena,
+                core::mem::take(rows)
+                    .into_iter()
+                    .flatten()
+                    .map(|r| r.id)
+                    .collect(),
+            );
         }
     }
 }
@@ -163,7 +162,7 @@ pub struct GridFrame {
     phase: Phase,
     pending: Option<Pending>,
     geometry: Option<BoxGeometry>,
-    placement: Option<Placement>,
+    placement: Option<GridPlacement>,
     repeats: [RepeatPlan; 2],
     axes: [Option<AxisSizing>; 2],
     intrinsic_min: Option<LayoutUnit>,
@@ -196,13 +195,13 @@ impl Drop for GridFrame {
             return;
         };
         if self.laid_out_held_from < self.laid_out.len() {
-            let held = arena.clone();
-            let ids: Vec<FragmentId> = self
-                .laid_out
-                .drain(self.laid_out_held_from..)
-                .map(|item| item.id)
-                .collect();
-            arena.retire_values(ids.into_iter().map(move |id| held.release(id)));
+            retire_fragments(
+                arena,
+                self.laid_out
+                    .drain(self.laid_out_held_from..)
+                    .map(|item| item.id)
+                    .collect(),
+            );
         }
         RowMeasured::retire(&mut self.row_measured, arena);
         if let Some(placement) = &mut self.placement {
@@ -304,12 +303,11 @@ impl GridFrame {
     fn start_placement(&mut self, ctx: &StepContext<'_>) -> Result<(), LayoutRefusal> {
         let style = ctx.tree.style(ctx.node);
         let explicit = [style.grid.columns.len(), style.grid.rows.len()];
-        let mut placement = Placement::new(
+        let mut placement = GridPlacement::new(
+            ctx.tree,
+            ctx.node,
             core::array::from_fn(|axis| self.repeats[axis].count(explicit[axis])),
-            style.grid_container.auto_flow,
-            (self.children_of)(ctx.node),
-            ctx.tree.children(ctx.node).len(),
-            style.grid_container.track_limit,
+            self.children_of,
         )?;
         // Reconstruct the rows used to fit the grid only when an orthogonal
         // item can resolve its sizing edges differently in the final column.
@@ -1122,58 +1120,34 @@ impl GridFrame {
         style.writing.reversed_physical_axes()
     }
 
-    #[inline(never)]
     fn place_fragment(
         &mut self,
         ctx: &StepContext<'_>,
-        id: FragmentId,
-        offset: LayoutPoint,
-        in_flow: bool,
-    ) {
-        let (overflow, f_size, has_oof) = ctx.arena.with(id, |f| {
-            (
-                f.overflow_for_parent(ctx.tree.style(f.node)),
-                f.size,
-                !f.out_of_flow.is_empty(),
-            )
-        });
-        self.place_fragment_with(ctx, id, offset, overflow, f_size, has_oof, in_flow, false);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn place_fragment_with(
-        &mut self,
-        ctx: &StepContext<'_>,
-        id: FragmentId,
-        offset: LayoutPoint,
+        placed: PlacedChild,
+        size: LayoutSize,
         overflow: LayoutRect,
-        f_size: LayoutSize,
         has_oof: bool,
         in_flow: bool,
-        owned: bool,
     ) {
+        let offset = placed.offset;
         // One accumulator a contribution: a scroll container publishes its
         // scroll bounds; any other grid its overflow rectangle, which a
         // child's contribution already unites with its border box.
         if self.scroll_content.is_some() {
             let style = ctx.tree.style(ctx.node);
-            let size = physical_size(style.writing, self.logical_size());
-            let port = style.scrollport(size);
+            let port = style.scrollport(physical_size(style.writing, self.logical_size()));
             let axes = Self::scroll_axes(style);
             let scroll = self.scroll_content.as_mut().unwrap();
             if in_flow {
                 scroll.include_in_flow(overflow, offset, port, axes);
             } else {
-                scroll.include_positioned(overflow, offset, f_size, port, axes);
+                scroll.include_positioned(overflow, offset, size, port, axes);
             }
         } else {
             self.overflow = union(self.overflow, overflow, offset);
         }
-        let placed = PlacedChild {
-            offset,
-            fragment: id,
-        };
-        if owned {
+        // In-flow fragments are held from layout through placement.
+        if in_flow {
             self.children.push_retained(ctx.arena, placed);
         } else {
             self.children.push(ctx.arena, placed);
@@ -1232,8 +1206,18 @@ impl GridFrame {
                         let Some(id) = position.fit.accept(answer, style) else {
                             return Ok(self.ask_positioned(ctx, position));
                         };
-                        let offset = position.offset(ctx.arena.with(id, |f| f.size));
-                        self.place_fragment(ctx, id, offset, false);
+                        let (size, overflow, has_oof) = ctx.arena.with(id, |f| {
+                            (
+                                f.size,
+                                f.overflow_for_parent(ctx.tree.style(f.node)),
+                                !f.out_of_flow.is_empty(),
+                            )
+                        });
+                        let placed = PlacedChild {
+                            offset: position.offset(size),
+                            fragment: id,
+                        };
+                        self.place_fragment(ctx, placed, size, overflow, has_oof, false);
                     }
                 }
                 continue;
@@ -1251,7 +1235,7 @@ impl GridFrame {
                 }
                 Phase::PrepareRepeat(axis) => self.prepare_repeat(ctx, axis)?,
                 Phase::Place => {
-                    if self.placement.as_mut().unwrap().step(ctx)? {
+                    if self.placement.as_mut().unwrap().step(ctx.tree)? {
                         self.start_axis(ctx, 0, None)?;
                     }
                 }
@@ -1428,6 +1412,15 @@ impl SolverFrame for GridFrame {
 
     fn allows_cold_inline_dispatch(&self) -> bool {
         true
+    }
+
+    fn try_answer_inline(
+        &self,
+        kind: &QuestionKind,
+        ctx: &StepContext<'_>,
+        budget: &mut Budget,
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        simple_inline::support::try_answer_empty_grid(kind, ctx, budget)
     }
 
     fn try_answer_cold_inline(

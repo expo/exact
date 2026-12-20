@@ -69,7 +69,7 @@ fn settle_composition() {
     while context.iteration(false) {}
 }
 
-fn wait_for_editor_frame(window: &Window) {
+pub(super) fn wait_for_editor_frame(window: &Window) {
     let clock = window.frame_clock().unwrap();
     let frame = clock.frame_counter();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -115,7 +115,7 @@ fn seeded_stationary_pointer_can_pick_the_replacement_at_unmap() {
             at_unmap.set(Some(target.as_ref() == Some(editor.upcast_ref())));
         });
         native::restack(
-            HashMap::from([(fixed.clone(), vec![field.clone().upcast()])]),
+            semantics::siblings(&fixed, vec![field.clone().upcast()]),
             [old.upcast_ref()],
             &overlay,
             &editors,
@@ -336,6 +336,79 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_composition_submit_follows_the_current_hint() {
+    let mut frames = replies(note(), [Action::End]);
+    let field = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.kind == Kind::Field && !c.multiline)
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (mut native, editor) = mounted_field(field, tx);
+    let entry = native.widget.downcast_ref::<gtk4::Entry>().unwrap().clone();
+    let next = Button::new();
+    let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    column.append(&entry);
+    column.append(&next);
+    let window = Window::new();
+    window.set_child(Some(&column));
+    window.present();
+    for advance in [false, true, false] {
+        field.meta.preferences = advance.then(|| {
+            Box::new(exact_core_engine::FieldPreferences {
+                enter_key: Some("next".into()),
+                ..Default::default()
+            })
+        });
+        field.title.push('a');
+        native.apply(field, 0, &mut Default::default());
+        gtk4::prelude::GtkWindowExt::set_focus(&window, Some(&editor));
+        entry.emit_by_name::<()>("activate", &[]);
+        assert!(matches!(rx.try_recv(), Ok(Action::Submit(t, _)) if t == field.target));
+        assert!(rx.try_recv().is_err());
+        let focus = gtk4::prelude::GtkWindowExt::focus(&window).unwrap();
+        assert_eq!(
+            focus,
+            if advance {
+                next.clone().upcast()
+            } else {
+                editor.clone()
+            }
+        );
+    }
+    window.close();
+}
+
+fn caret_window(
+    port: &gtk4::ScrolledWindow,
+    editor: &impl IsA<Widget>,
+    width: i32,
+    height: i32,
+) -> Window {
+    // A tiling compositor can size the window to show the whole document.
+    port.set_size_request(width, height);
+    let fixed = Fixed::new();
+    fixed.put(port, 0., 0.);
+    let window = Window::builder().child(&fixed).build();
+    window.present();
+    editor.grab_focus();
+    // Initial focus schedules its own reveal. Finish it before manual scrolling.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !editor.has_focus() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "editor did not receive focus"
+        );
+        wait_for_editor_frame(&window);
+    }
+    wait_for_editor_frame(&window);
+    settle_composition();
+    assert_eq!(port.vadjustment().page_size(), f64::from(height));
+    window
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
     let frames = replies(note(), [Action::End]);
     for c in frames[0].controls.iter().filter(|c| c.kind == Kind::Field) {
@@ -345,7 +418,9 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         scroll.apply(&Port {
             extent: (320, 600),
             hide_bars: true,
+            joins_press: true,
             quiet: None,
+            program: None,
             rows: None,
             snap: Default::default(),
         });
@@ -367,16 +442,11 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
                 travel: 220.,
             },
         );
-        let window = Window::builder().child(&scroll.window).build();
-        window.set_default_size(320, 160);
-        window.present();
-        editor.grab_focus();
-        settle_composition();
+        let window = caret_window(&scroll.window, &editor, 320, 160);
         let axis = scroll.window.vadjustment();
         let cover = |offset| {
             axis.set_value(offset);
-            scroll.window.allocate(320, 160, -1, None);
-            settle_composition();
+            wait_for_editor_frame(&window);
             assert_eq!(axis.value(), offset);
         };
         let move_cursor = |offset| {
@@ -451,7 +521,9 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     let port = |rows| Port {
         extent: (960, 1200),
         hide_bars: true,
+        joins_press: true,
         quiet: None,
+        program: None,
         rows,
         snap: Default::default(),
     };
@@ -462,16 +534,11 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     list.window.set_size_request(240, 140);
     list.content.put(&native.widget, 420., 550.);
     outer.content.put(&list.window, 320., 300.);
-    let window = Window::builder().child(&outer.window).build();
-    window.set_default_size(300, 180);
-    window.present();
-    editor.grab_focus();
+    let window = caret_window(&outer.window, &editor, 300, 180);
     let layout = || {
         settle_composition();
-        outer.window.allocate(300, 180, -1, None);
-        settle_composition();
+        wait_for_editor_frame(&window);
     };
-    layout();
     let axis = list.window.vadjustment();
     let page = outer.window.vadjustment();
     let cover = |requested| {
@@ -603,15 +670,20 @@ fn seeded_candidate_location_follows_composing_fields_through_scroll() {
         scroll.apply(&Port {
             extent: (640, 720),
             hide_bars: true,
+            joins_press: true,
             quiet: None,
+            program: None,
             rows: None,
             snap: Default::default(),
         });
         let other = Button::new();
         scroll.content.put(&native.widget, 84., 112.);
         scroll.content.put(&other, 0., 140.);
-        let window = Window::builder().child(&scroll.window).build();
-        window.set_default_size(360, 228);
+        // A tiling compositor can make the window wider than the document.
+        scroll.window.set_size_request(360, 228);
+        let fixed = Fixed::new();
+        fixed.put(&scroll.window, 0., 0.);
+        let window = Window::builder().child(&fixed).build();
         window.present();
         field.grab_focus();
         settle_composition();
@@ -626,12 +698,11 @@ fn seeded_candidate_location_follows_composing_fields_through_scroll() {
         let probe = glib::Object::new::<CandidateContext>();
         key.set_im_context(Some(&probe));
         let log = probe.imp();
-        let clock = window.frame_clock().unwrap();
+        wait_for_editor_frame(&window);
         let place = |x, y| {
             scroll.window.hadjustment().set_value(x);
             scroll.window.vadjustment().set_value(y);
-            scroll.window.allocate(360, 228, -1, None);
-            clock.emit_by_name::<()>("after-paint", &[]);
+            wait_for_editor_frame(&window);
         };
         let composing = |text: &str| {
             field.emit_by_name::<()>("preedit-changed", &[&text]);
@@ -681,7 +752,7 @@ fn seeded_candidate_location_follows_composing_fields_through_scroll() {
             settle_composition();
             place(0., 0.);
             composing("draft");
-            scroll.window.allocate(360, 228, -1, None);
+            wait_for_editor_frame(&window);
             let (end, _) = text.compute_cursor_extents(5);
             let point = text
                 .compute_point(&scroll.window, &graphene::Point::new(end.x(), 0.))
@@ -1112,4 +1183,232 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
         .collect();
     assert_eq!(edits, ["draft", ""]);
     window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
+    let host = note();
+    let (tx, _) = mpsc::channel();
+    let list = scroll::Scroll::new(target(&host, "title"), tx);
+    let window = Window::builder()
+        .child(&list.window)
+        .default_width(320)
+        .default_height(180)
+        .build();
+    list.apply(&Port {
+        extent: (320, 1600),
+        hide_bars: true,
+        joins_press: true,
+        quiet: None,
+        program: None,
+        rows: Some((0, 1200)),
+        snap: Default::default(),
+    });
+    let axis = list.window.vadjustment();
+    let first = Button::with_label("First mounted");
+    list.content.put(&first, 0., 320.);
+    window.present();
+    wait_for_editor_frame(&window);
+    for pressed in [false, true] {
+        for child_first in [true, false] {
+            let row = Fixed::new();
+            let held = Button::with_label("Leaving");
+            row.put(&held, 0., 0.);
+            list.content.put(&row, 0., 48.);
+            axis.set_value(0.);
+            wait_for_editor_frame(&window);
+            window.set_focus_visible(false);
+            assert!(held.grab_focus());
+            if pressed {
+                held.set_state_flags(gtk4::StateFlags::ACTIVE, false);
+            } else {
+                held.unset_state_flags(gtk4::StateFlags::ACTIVE | gtk4::StateFlags::PRELIGHT);
+            }
+            axis.set_value(640.);
+            let mut retiring: [&Widget; 2] = [held.upcast_ref(), row.upcast_ref()];
+            if !child_first {
+                retiring.reverse();
+            }
+            native::restack(
+                semantics::siblings(&list.content, vec![first.clone().upcast()]),
+                retiring,
+                &gtk4::Overlay::new(),
+                &Default::default(),
+            );
+            wait_for_editor_frame(&window);
+            wait_for_editor_frame(&window);
+            assert!(
+                list.window.is_focus(),
+                "focus moved to an overscan row, pressed {pressed}, child first {child_first}"
+            );
+            assert_eq!(axis.value(), 640.);
+            assert!(held.parent().is_none() && row.parent().is_none());
+        }
+    }
+    window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_stationary_pointer_survives_a_retiring_row_in_either_order() {
+    use gtk4::StateFlags as Flags;
+    let list = Fixed::new();
+    let window = Window::builder().child(&list).build();
+    let overlay = gtk4::Overlay::new();
+    let editors = native::Editors::default();
+    for child_first in [true, false] {
+        for pressed in [false, true] {
+            let row = Fixed::new();
+            let old = Button::with_label("Open");
+            old.set_size_request(180, 60);
+            row.put(&old, 0., 0.);
+            list.put(&row, 12., 16.);
+            window.present();
+            wait_for_editor_frame(&window);
+            row.unset_state_flags(Flags::PRELIGHT | Flags::ACTIVE);
+            old.unset_state_flags(Flags::PRELIGHT | Flags::ACTIVE);
+            old.set_state_flags(Flags::PRELIGHT, false);
+            if pressed {
+                row.set_state_flags(Flags::PRELIGHT, false);
+                old.set_state_flags(Flags::ACTIVE, false);
+            }
+
+            let new = Button::with_label("Details");
+            new.set_size_request(180, 60);
+            list.put(&new, 12., 16.);
+            let picked = Rc::new(Cell::new(None));
+            let result = picked.clone();
+            let parent = list.clone();
+            let expected = new.clone();
+            old.connect_unmap(move |_| {
+                let hit = parent.pick(30., 40., gtk4::PickFlags::DEFAULT);
+                result.set(Some(
+                    hit.is_some_and(|w| w == expected || w.is_ancestor(&expected)),
+                ));
+            });
+
+            let mut retiring: [&Widget; 2] = [old.upcast_ref(), row.upcast_ref()];
+            if !child_first {
+                retiring.reverse();
+            }
+            native::restack(
+                semantics::siblings(&list, vec![new.clone().upcast()]),
+                retiring,
+                &overlay,
+                &editors,
+            );
+            assert_eq!(
+                picked.get(),
+                Some(!pressed),
+                "child first {child_first}, pressed {pressed}"
+            );
+            assert!(row.parent().is_none() && old.parent().is_none());
+            list.remove(&new);
+        }
+    }
+    window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_list_query_preserves_only_the_held_button() {
+    let source = r##"component App:
+  state picked = -1
+  action choose(n: number):
+    picked = n
+  view:
+    list(virtualized=true, listStyle="none", estimated-item-height=48, width="100%", height="100%"):
+      for n in range(64) key=n:
+        button(display="flex", press=choose(n), width="100%", height=48, flex-shrink=0, appearance="none", background-color=(picked == n ? "#008356" : "#222332")):
+          text(`Entry ${n}`, color="#ffffff", font-size=16)
+"##;
+    let plan = contract::compile(source).unwrap();
+    for replace in [false, true] {
+        let host: Host = Host::boot(plan.clone(), "/", (), (), (320, 192)).unwrap();
+        let frame = replies(host, [Action::Presented(1), Action::End])
+            .pop()
+            .unwrap();
+        let mut controls = frame.controls.into_iter();
+        let port = controls.next().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let list = scroll::Scroll::new(port.target, tx.clone());
+        list.apply(port.port.as_ref().unwrap());
+        let window = Window::builder()
+            .child(&list.window)
+            .default_width(320)
+            .default_height(192)
+            .build();
+        let rows = controls.as_slice();
+        let target = rows[3].target;
+        let count = rows.len();
+        let (x, y) = (50., f64::from(rows[2].rect.y) + 12.);
+        let edge = f64::from(rows[4].rect.y);
+        // One hover listener anywhere in the batch requires native controls.
+        let last = count - 1;
+        controls.as_mut_slice()[last].meta.has_hover = true;
+        list.project_rows(
+            port.target,
+            &mut controls,
+            &tx,
+            true,
+            None,
+            &mut HashMap::new(),
+        );
+        assert_eq!(controls.len(), count);
+        controls.as_mut_slice()[last].meta.has_hover = false;
+        list.project_rows(
+            port.target,
+            &mut controls,
+            &tx,
+            true,
+            None,
+            &mut HashMap::new(),
+        );
+        assert_eq!(controls.len(), 0);
+        // The surrounding window already owns focus before a list appears.
+        list.window.set_focusable(true);
+        gtk4::prelude::GtkWindowExt::set_focus(&window, Some(&list.window));
+        window.present();
+        wait_for_editor_frame(&window);
+        let layer = &list.content;
+        assert!(layer.first_child().is_none());
+        let gesture = layer
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .flatten()
+            .find_map(|o| o.downcast::<gtk4::GestureClick>().ok())
+            .unwrap();
+        // The first pixel of the next row is outside the pressed button.
+        gesture.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+        gesture.emit_by_name::<()>("released", &[&1i32, &x, &edge]);
+        assert!(!rx.try_iter().any(|a| matches!(a, Action::Press(_))));
+        gesture.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+        let entry = layer.first_accessible_child().unwrap();
+        assert_eq!(entry.accessible_role(), gtk4::AccessibleRole::ListItem);
+        let objects = list.collect_rows();
+        assert_eq!(objects.len(), count);
+        let old = &objects[3].1.widget;
+        assert_eq!(objects[3].0, target);
+        let row = old.parent().unwrap().downcast::<Fixed>().unwrap();
+        if replace {
+            row.remove(old);
+            let next = Button::new();
+            next.set_size_request(320, 48);
+            row.put(&next, 0., 0.);
+            wait_for_editor_frame(&window);
+            assert_eq!(
+                layer.pick(x, y, gtk4::PickFlags::DEFAULT).as_ref(),
+                Some(next.upcast_ref())
+            );
+        }
+        gesture.emit_by_name::<()>("released", &[&1i32, &x, &y]);
+        let mut actions = rx.try_iter().filter_map(|action| match action {
+            Action::Press(t) => Some(t),
+            _ => None,
+        });
+        assert_eq!(actions.next(), (!replace).then_some(target));
+        assert_eq!(actions.next(), None);
+        window.close();
+    }
 }

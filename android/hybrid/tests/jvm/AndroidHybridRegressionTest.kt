@@ -56,6 +56,7 @@ object AndroidHybridRegressionTest {
         testFieldResults()
         testOwnerGateCommands()
         testOwnerResultsBeforeDraw()
+        testOwnerSettleWaiters()
         testVectorIconReuse()
         val raw = "demo://open/a?token=+&next=%2F#é"
         val template = "/inbox?received=%s"
@@ -68,14 +69,17 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
         testPickerButtons { emptyScene().bytes() }
+        testListReveals { emptyScene() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
         testReparentedGesture()
         testCanvasMotion()
+        testPhotoRelease()
         testTranslationHitTargets()
         testParagraphRuns()
         testSingleLineStyleChanges()
+        testLabelInsets()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
@@ -86,6 +90,7 @@ object AndroidHybridRegressionTest {
         testShortLineHeightBaselineMetrics()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
+        ImageEventsTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
@@ -94,11 +99,14 @@ object AndroidHybridRegressionTest {
         testBidiUtf16SelectionPreservation()
         testTextareaViewport()
         testFieldReveal()
+        testFieldPlacement()
         testFieldBackgroundAndAutofocus()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testDialogSheetDetentsAndGrabber()
+        testGrowingFieldSizing()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }
@@ -561,17 +569,21 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int, lines: Int = 0) {
+        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f) {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
             buf.putInt(1).putInt(1).putInt(0).putInt(0)
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
-            buf.put(0.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
+            val alignment = if (spacing != 0f) 0x81 else 1
+            buf.put(alignment.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
             if (lines > 1) buf.putInt(lines)
+            if (spacing != 0f) buf.putFloat(spacing)
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
+            requireHybridEquals(1, label.textAlign, "keep centre alignment")
+            requireHybridEquals(spacing, label.letterSpacing, "apply and clear spacing")
             requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
@@ -581,6 +593,9 @@ object AndroidHybridRegressionTest {
         style(0x4f)
         check(label.singleLine && !label.ellipsize)
         style(0x8f, 2)
+        style(0x8f, 3)
+        style(0x8f, 3, 6f)
+        style(0x8f, 3, -0.5f)
         style(0x8f, 3)
         check(!label.singleLine && label.ellipsize)
         requireHybridEquals(label.text, label.layoutText(label.text), "keep hard breaks")
@@ -683,8 +698,8 @@ object AndroidHybridRegressionTest {
         requireHybridTrue(scene.axTopologyChanged) { "angle-only changes refresh accessibility geometry" }
         val target = hit(23f, 17f)
         check(target == 2 && hit(7f) == 0)
-        check(ExactCanvasView.shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 23f, 17f, 2f))
-        check(!ExactCanvasView.shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 30f, 17f, 2f))
+        check(shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 23f, 17f, 2f))
+        check(!shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 30f, 17f, 2f))
         check(!child.canCull(scene, scene.transforms.visual(child.id, sample)))
         requireThrows("truncated translation") { translate(0f, 0f, count = 2) }
         requireThrows("truncated rotation") { translate(0f, 0f, -90f, count = 2) }
@@ -985,23 +1000,19 @@ object AndroidHybridRegressionTest {
             flags = FLAG_FIELD_MULTILINE
         }
         scene.nodes[1] = area
-        fun update(tag: Int) {
-            val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putLong(1L).putInt(1).put(0.toByte())
-            buf.putInt(1).putInt(1).putInt(0).putInt(0)
-            buf.putInt(1).putInt(1).put(MASK_META_STR.toByte())
-            repeat(4) { buf.putInt(0) }
-            buf.put(tag.toByte()).putInt(7).putInt(0)
-            if (tag == 3) buf.putFloat(3f).putFloat(7f).putFloat(5f).putFloat(19f)
-            repeat(4) { buf.putInt(0) }
-            scene.applyDelta(buf.bytes())
-        }
-        update(3)
+        val growing = 7 or (1 shl 19)
+        scene.applyTextMetadata(3, growing)
+        check(area.growsWithContent)
         val field = checkNotNull(area.fieldHints)
         check(field.top == 3f && field.right == 7f && field.bottom == 5f && field.left == 19f)
-        update(1)
+        scene.applyTextMetadata(1, 7)
+        check(!area.growsWithContent)
         val plain = checkNotNull(area.fieldHints)
         check(plain.traits == 7 && plain.top == 0f && plain.bottom == 0f && plain.left == 0f && plain.right == 0f)
+        scene.applyTextMetadata(1, growing)
+        check(area.growsWithContent)
+        area.flags = 0
+        check(!area.growsWithContent)
 
         // At 450 dpi the 47 px row leaves no room for TextView's 11 px scroll margin.
         for (top in listOf(94, 0, 47)) {
