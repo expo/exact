@@ -6,7 +6,6 @@ use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
 use std::ffi::{c_char, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
-use std::sync::mpsc;
 
 extern "C" {
     fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
@@ -33,12 +32,9 @@ public func capture(
 public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) }
 "#;
 
-fn sender() -> Sender {
-    let dir = std::env::temp_dir().join(format!(
-        "exact-http-sender-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+// Each loaded library registers HttpHop under its Swift module name.
+fn sender(module: &str) -> Sender {
+    let dir = std::env::temp_dir().join(format!("{module}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (header, harness) = (dir.join("Links.h"), dir.join("Harness.swift"));
     std::fs::write(&header, HEADER).unwrap();
@@ -51,7 +47,7 @@ fn sender() -> Sender {
             "-emit-library",
             "-parse-as-library",
             "-module-name",
-            "HttpSenderCheck",
+            module,
         ])
         .arg("-import-objc-header")
         .arg(&header)
@@ -106,9 +102,10 @@ fn request(url: &str, host: &str, port: u16) -> HttpRequest {
 }
 
 /// Answers each connection with the address it was accepted on and the Host it was sent.
-fn answer_with_address(listener: TcpListener) {
+fn answer_with_address(listener: TcpListener, requests: usize) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        for mut socket in listener.incoming().flatten() {
+        for _ in 0..requests {
+            let (mut socket, _) = listener.accept().unwrap();
             let mut head = Vec::new();
             let mut byte = [0];
             while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).unwrap_or(0) == 1 {
@@ -124,21 +121,20 @@ fn answer_with_address(listener: TcpListener) {
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             );
-            let _ = socket.write_all(reply.as_bytes());
+            socket.write_all(reply.as_bytes()).unwrap();
         }
-    });
+    })
 }
 
-// URLSession resolved the name itself, so both hops reached the first address it chose.
 #[test]
 fn each_hop_reaches_the_address_the_carrier_selected() {
     let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
     let port = v6.local_addr().unwrap().port();
     let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
-    answer_with_address(v6);
-    answer_with_address(v4);
-    let sender = sender();
-    for host in ["localhost", "a.localhost"] {
+    let hosts = ["localhost", "a.localhost"];
+    let sender = sender("HttpAddressCheck");
+    let servers = [v6, v4].map(|listener| answer_with_address(listener, hosts.len()));
+    for host in hosts {
         for ip in [
             IpAddr::V6(Ipv6Addr::LOCALHOST),
             IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -150,30 +146,25 @@ fn each_hop_reaches_the_address_the_carrier_selected() {
             assert_eq!(body, format!("{ip} {host}:{port}"), "{url}");
         }
     }
+    for server in servers {
+        server.join().unwrap();
+    }
 }
 
-// With the body delivered whole, the server wrote all of it before the carrier refused it.
 #[test]
 fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
     const MIB: usize = 1 << 20;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (wrote, written) = mpsc::channel();
-    std::thread::spawn(move || {
+    let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         let mut head = [0; 1024];
         let _ = socket.read(&mut head).unwrap();
         let length = 72 * MIB;
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
         let chunk = vec![b'x'; MIB];
-        let mut sent = socket.write_all(head.as_bytes());
-        for count in 0..length / MIB {
-            if count == 65 {
-                std::thread::sleep(Duration::from_millis(500));
-            }
-            sent = sent.and_then(|()| socket.write_all(&chunk));
-        }
-        wrote.send(sent.is_err()).unwrap();
+        socket.write_all(head.as_bytes()).unwrap();
+        (0..length / MIB).try_for_each(|_| socket.write_all(&chunk))
     });
     let grants = format!("net.fetch http://127.0.0.1:{port}\nnet.fetch local-network development");
     let policy = exact_grants::policy::AppGrantPolicy {
@@ -182,7 +173,7 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
     };
     let session =
         exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
-    let carrier = ExactHttpCarrier::new(session, Arc::new(sender()));
+    let carrier = ExactHttpCarrier::new(session, Arc::new(sender("HttpLimitCheck")));
     let url = format!("http://127.0.0.1:{port}/large");
     let refused = carrier.fetch_simple("app", &url, "GET", vec![], 16 * MIB);
     assert!(
@@ -190,7 +181,7 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
         "{refused:?}"
     );
     assert!(
-        written.recv().unwrap(),
+        server.join().unwrap().is_err(),
         "the server finished writing the response"
     );
 }
