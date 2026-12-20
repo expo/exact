@@ -60,7 +60,16 @@ pub(super) fn resolve(
             .ok_or("missing TypeScript declarations for app.ts")?;
         let expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        let actor = map.admitted_manifest().and_then(|(m, _)| m.data_actor());
+        let manifest = map.admitted_manifest().map(|(m, _)| m);
+        let actor = manifest.and_then(contract::Manifest::data_actor);
+        if let (Some(m), Some(name)) = (manifest, actor) {
+            if m.json["background_tasks"]
+                .as_array()
+                .is_some_and(|tasks| tasks.iter().any(|task| task["handler"] == name))
+            {
+                return Err(format!("app.json/dataActor: `{name}` needs a login. Use a separate background handler."));
+            }
+        }
         return calls::compile_app(dir, &declarations.text, &expected, !development, actor)
             .map(Some);
     }

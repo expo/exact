@@ -103,6 +103,14 @@ fn seeded_data_actor_admission() {
     assert!(resident.outcome().findings[0]
         .message
         .contains("standalone"));
+    write("app.json", &json!({
+        "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":actor, "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
+    }).to_string());
+    write("app.contract", &APP.replace("shape number", "shape string"));
+    write("app.ts", "export function count() { return 'ready' }");
+    refused(dir, "ios", "separate background handler");
+    write("app.ts", "export function count() { return 1 }");
     let account = include_str!("../../../contract/tests/fixtures/account/app.contract");
     let mut config: serde_json::Value = serde_json::from_str(include_str!(
         "../../../contract/tests/fixtures/account/app.json"
