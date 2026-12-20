@@ -37,11 +37,10 @@ pub const EXACT_RM_SHAPE: &str = "@ExactRM";
 pub(crate) const WIDTH_PREFIX: &str = "@width ";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
-/// Returns immediately with zero allocations when no vNext constructs appear.
 pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
-        .for_each(crate::state_order::order);
+        .for_each(crate::dependencies::order_states);
     let has_vnext = file.names.vnext.is_some()
         || file.styles.iter().any(style_needs_normalization)
         || file.components.iter().any(component_needs_normalization);

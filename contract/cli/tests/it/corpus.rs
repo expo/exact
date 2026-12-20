@@ -270,7 +270,7 @@ fn a_state_initializer_reads_a_state_declared_after_it() {
   state total = base + step
   state label = `${total} of ${base}`
   state base = 10
-  state step = match some(base) { case some(step) => step / 5, case none => 0 }
+  state step = match some(base) { case some(total) => total / 5, case none => 0 }
   view
     text label testId="values"
 "#;
@@ -286,7 +286,7 @@ fn a_state_initializer_reads_a_state_declared_after_it() {
 }
 
 #[test]
-fn state_initializers_refuse_later_names_and_leaked_locals() {
+fn state_initializers_refuse_cycles_duplicate_names_and_leaked_locals() {
     for (declarations, id, line) in [
         // LLP 1088 D4: states that read each other are refused at the first.
         (
