@@ -74,6 +74,8 @@ struct RouteOwners {
 }
 
 final class SheetWindow: NSWindow {
+  var presented: [NSWindow] = []
+  override var sheets: [NSWindow] { presented }
   weak var presenter: NSWindow?
   override var sheetParent: NSWindow? { presenter }
   var scale: CGFloat = 1
