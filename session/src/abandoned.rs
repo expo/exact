@@ -413,7 +413,7 @@ impl AbandonedStore {
         };
         let bucket = occupied.get_mut();
         let entry = if bucket.first.as_ref().is_some_and(|(g, _)| *g == generation) {
-            bucket.first.take().map(|(_, e)| e)
+            std::mem::replace(&mut bucket.first, bucket.rest.pop_first()).map(|(_, e)| e)
         } else {
             bucket.rest.remove(&generation)
         };
@@ -729,6 +729,19 @@ mod tests {
                 }),
             },
         }
+    }
+
+    #[test]
+    fn replacing_a_surviving_generation_after_eviction_keeps_the_new_record() {
+        let mut store = AbandonedStore::new(2, DISK_CAP_BYTES);
+        store.insert(make_entry(7, 1, "first"));
+        store.insert(make_entry(7, 2, "old"));
+        store.insert(make_entry(8, 1, "other"));
+        let fresh = make_entry(7, 2, "fresh");
+        store.insert(fresh.clone());
+        let expected = AbandonedLookup::Found(Box::new(fresh.why));
+        assert_eq!(store.lookup_why(7, Some(2)), expected);
+        assert_eq!(store.lookup_why(7, None), expected);
     }
 
     #[test]

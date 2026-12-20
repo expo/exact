@@ -6,6 +6,7 @@ use exact_session_host::selection::{
     Absence, Identity, Place, PresentedNode, Query, Selected, Selection, SourceIdentity,
     StaleSelection, Target,
 };
+use std::{collections::HashSet, hash::Hash};
 
 struct Edit {
     after: (usize, usize),
@@ -366,7 +367,7 @@ impl<E: Carries + Resolved + Provenance> State<E> {
                 .map(|edit| edit.outer.clone());
             (held.keys.clone(), held.place.clone(), use_id, outer)
         };
-        let (mut first_site, mut extra_sites) = (None, Vec::new());
+        let (mut first_site, mut extra_sites) = (None, HashSet::new());
         for (id, at) in table.node_locations() {
             #[cfg(test)]
             self.count_selection_work(0);
@@ -375,7 +376,7 @@ impl<E: Carries + Resolved + Provenance> State<E> {
             }
         }
         let mut picked = None;
-        let (mut first_anc, mut extra_anc) = (None, Vec::new());
+        let (mut first_anc, mut extra_anc) = (None, HashSet::new());
         // Preorder lets a generated descendant inherit the match of its authored ancestor.
         for (node, parent, outer) in scene {
             #[cfg(test)]
@@ -571,15 +572,13 @@ impl<E: Carries + Resolved + Provenance> State<E> {
     }
 }
 
-fn has_id<T: Copy + Eq>(first: Option<T>, extra: &[T], value: T) -> bool {
-    first == Some(value) || extra.contains(&value)
+fn has_id<T: Eq + Hash>(first: Option<T>, extra: &HashSet<T>, value: T) -> bool {
+    first.as_ref() == Some(&value) || extra.contains(&value)
 }
 
-fn push_unique<T: Copy + Eq>(first: &mut Option<T>, extra: &mut Vec<T>, value: T) {
-    if first.is_none() || *first == Some(value) {
-        *first = Some(value);
-    } else if !extra.contains(&value) {
-        extra.push(value);
+fn push_unique<T: Copy + Eq + Hash>(first: &mut Option<T>, extra: &mut HashSet<T>, value: T) {
+    if *first.get_or_insert(value) != value {
+        extra.insert(value);
     }
 }
 
