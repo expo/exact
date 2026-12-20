@@ -624,7 +624,10 @@ final class SessionView: UIView {
     return true
   }
   var posted: [(Bool) -> Void] = []
-  func runPosted(shown: Bool, completion: @escaping (Bool) -> Void) { posted.append(completion) }
+  var postedRuns = 1
+  func runPosted(shown: Bool, immediately: Bool = false, completion: @escaping (Bool) -> Void) {
+    if immediately { completion(true) } else { posted.append(completion) }
+  }
   let item = UIBarButtonItem()
   let nav = UINavigationController()
   let controllers: [UInt64: UIViewController] = [10: UIViewController(), 20: UIViewController()]
@@ -736,6 +739,8 @@ final class SessionView: UIView {
     let host = SessionView(frame: window.bounds)
     let scene = Snapshot()
     host.snapshot = scene
+    let root = UIViewController()
+    root.view = host
     window.addSubview(host)
     checkBarReturn(host, scene)
     // Bar groups are sibling popovers. A stale selection must not cross visits.
@@ -761,7 +766,7 @@ final class SessionView: UIView {
       host.addSubview(control)
       bindLinkMenu(host, control, scene.node(id))
       let link = control.interactions.compactMap { $0 as? LinkMenu }.first!
-      return link.provider(host)!
+      return link.opening(host)!.provider
     }
     func open(_ id: UInt32) -> UIButton {
       var result: [UIMenuElement]?
@@ -779,6 +784,24 @@ final class SessionView: UIView {
       provider { result = $0 }
       check(result?.isEmpty == true && host.aims.isEmpty, reason)
     }
+    host.postedRuns = 0
+    let immediate = LinkMenu.menu(host, prepare(8))
+    check(immediate?.children.first is UIMenu && host.posted.isEmpty && host.aims == [8],
+          "a ready menu waited for another turn")
+    host.aims = []
+    host.postedRuns = 1
+    let busy = LinkMenu.menu(host, prepare(8))
+    check(busy?.children.first is UIDeferredMenuElement && host.aims.isEmpty && host.posted.isEmpty,
+          "a menu overtook pending input")
+    let replaced = prepare(8)
+    scene.destination = "/city"
+    refused(replaced, "a replaced destination posted context input")
+    scene.destination = "/lake"
+    let old = prepare(8)
+    let fresh = prepare(9)
+    refused(old, "an earlier opening posted context input")
+    scene.header.session += 1
+    refused(fresh, "a previous session posted context input")
     let strip = UIScrollView(frame: CGRect(x: 8, y: 50, width: 280, height: 140))
     strip.contentSize = CGSize(width: 600, height: 140)
     host.addSubview(strip)
@@ -802,17 +825,43 @@ final class SessionView: UIView {
           && lift?.target.transform == strip.transform, "the menu lift lost the live card position")
     check(lift?.parameters.backgroundColor == .clear && card.superview === strip && strip.clipsToBounds,
           "the menu lift changed the card background or row")
+    // Move the live row into a child page after configuration. The card fits the
+    // row exactly. Its measured 3x lift adds 15 pixels above and below the row.
+    let page = UIViewController()
+    root.addChild(page)
+    page.view.frame = CGRect(x: 0, y: 60, width: 440, height: 830)
+    host.addSubview(page.view)
+    page.didMove(toParent: root)
+    page.view.addSubview(strip)
+    strip.transform = .identity
+    let height: CGFloat = 553 / 3
+    strip.frame = CGRect(x: 0, y: 430, width: 440, height: height)
+    strip.contentSize = CGSize(width: 900, height: height)
+    strip.contentOffset.x = 120
+    card.frame = CGRect(x: 148, y: 0, width: 258, height: height)
+    let target = highlight()?.target
+    check(target?.container === page.view && page.parent === root,
+          "the menu lift escaped the child controller")
+    let frame = card.convert(card.bounds, to: page.view)
+    check(target?.center == CGPoint(x: frame.midX, y: frame.midY) && target?.transform.isIdentity == true,
+          "the menu lift kept the previous row transform")
+    let lifted = frame.insetBy(dx: -7, dy: -5)
+    check(page.view.bounds.contains(lifted) && strip.clipsToBounds
+          && lifted.minY < strip.frame.minY && lifted.maxY > strip.frame.maxY,
+          "the lifted card must clear both edges inside its page")
+    scene.destination = "/city"
+    check(highlight() == nil, "a recycled link supplied the new destination for an old highlight")
+    scene.destination = "/lake"
     card.isEnabled = false
     check(highlight() == nil, "a disabled link still supplied a preview")
-    let replaced = prepare(8)
-    scene.destination = "/city"
-    refused(replaced, "a replaced destination posted context input")
-    scene.destination = "/lake"
-    let old = prepare(8)
-    let fresh = prepare(9)
-    refused(old, "an earlier opening posted context input")
-    scene.header.session += 1
-    refused(fresh, "a previous session posted context input")
+    card.isEnabled = true
+    scene.header.revision += 1
+    check(highlight()?.view === card, "an unrelated update suppressed the preview")
+    let next = host.contextMenuInteraction(link, configurationForMenuAtLocation: .zero)!
+    check(highlight() == nil, "an earlier opening still supplied a highlight")
+    check(delegate.contextMenuInteraction?(link, configuration: next,
+      highlightPreviewForItemWithIdentifier: next.identifier)?.view === card,
+      "a repeated opening lost the preview")
     let pending = prepare(8)
     var sizes: [Int] = []
     pending { sizes.append($0.count) }
@@ -863,7 +912,7 @@ final class SessionView: UIView {
             &swift.join("LinkMenu.swift"),
             &fixture,
         ],
-        &[],
+        &["FIELD"],
         "Link menu passed",
         &[
             Mutation {
@@ -886,14 +935,38 @@ final class SessionView: UIView {
             },
             Mutation {
                 file: "LinkMenu.swift",
+                anchor: "postedRuns == 0",
+                replacement: "($active || postedRuns == 0)",
+                failure: "a menu overtook pending input",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "immediately: host.canResolveMenuNow",
+                replacement: "immediately: !$active && host.canResolveMenuNow",
+                failure: "a ready menu waited for another turn",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
                 anchor: "let parameters = UIPreviewParameters()",
                 replacement: "if $active { return UITargetedPreview(view: view) }\n    let parameters = UIPreviewParameters()",
                 failure: "the menu lift was clipped to the scrolling row",
             },
             Mutation {
+                file: "LinkPreview.swift",
+                anchor: "while !(container.next is UIViewController)",
+                replacement: "while !(container.next is UIViewController) || ($active && (container.next as? UIViewController)?.parent != nil)",
+                failure: "the menu lift escaped the child controller",
+            },
+            Mutation {
                 file: "LinkMenu.swift",
-                anchor: "link.source(self) != nil",
-                replacement: "($active || link.source(self) != nil)",
+                anchor: "preview.matches(link, scene)",
+                replacement: "($active || preview.matches(link, scene))",
+                failure: "a recycled link supplied the new destination for an old highlight",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "control.isEnabled,",
+                replacement: "($active || control.isEnabled),",
                 failure: "a disabled link still supplied a preview",
             },
             Mutation {

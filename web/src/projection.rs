@@ -1,4 +1,5 @@
 use crate::{
+    css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     provenance,
 };
@@ -6,6 +7,7 @@ use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanc
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, NodesId};
+use exact_plan_analysis::viewport_reads::Reads;
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
 #[path = "length_writer_tests.rs"]
@@ -23,6 +25,9 @@ pub(crate) mod styles;
 #[path = "styles_tests.rs"]
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
+
+// The form owns submission. Its input keeps the authored position in the parent layout.
+pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -54,7 +59,8 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     pub(crate) press_haptic: bool,
     pub(crate) window_baked: bool,
-    pub viewport_reads: Option<exact_plan_analysis::viewport_reads::Reads>,
+    pub viewport_reads: Option<Reads>,
+    pub autofocus: bool,
     pub root_height: bool,
     pub drag_style: String,
     pub covered: bool,
@@ -347,7 +353,7 @@ pub(crate) fn project_plan<'p>(
     census.unreachable_destructive.clear();
     census.mounted_shadows.clear();
     if crate::resource::sources::platforms(plan) {
-        page.viewport_reads = Some(painted_viewport_reads(plan, runner).map_err(unsupported)?);
+        page.viewport_reads = Some(painted_viewport_reads(plan, runner));
     }
     let literal_mode = if !live && census.fragment.is_none() {
         crate::window_mode::bare(plan)
@@ -541,10 +547,7 @@ pub(crate) fn project_plan<'p>(
     Ok(page)
 }
 
-fn painted_viewport_reads(
-    plan: &crate::plan::Plan,
-    runner: &DevStyleSnapshot,
-) -> Result<exact_plan_analysis::viewport_reads::Reads, String> {
+fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -> Reads {
     use std::collections::BTreeSet;
 
     let mut sites = BTreeSet::new();
@@ -564,16 +567,10 @@ fn painted_viewport_reads(
         }
     }
     let mut codes = Vec::new();
-    let mut handlers = Vec::new();
+    // Handler bodies and arguments run at dispatch. The live subscription still uses the full plan.
     for site in &sites {
         let node = plan.node(*site);
         codes.extend(node.bindings.iter().map(|id| plan.binding(id).expr));
-        for id in node.handlers.iter() {
-            handlers.push(id);
-            let handler = plan.handler(id);
-            codes.push(plan.action(handler.action).body);
-            codes.extend(handler.args.iter().map(|id| plan.arg(id).expr));
-        }
     }
     // The subject still decides membership for an empty list at a mounted site.
     for region in &plan.regions {
@@ -587,9 +584,7 @@ fn painted_viewport_reads(
         }
     }
     viewport_inputs(plan, &mut codes);
-    Ok(exact_plan_analysis::viewport_reads::Reads::of_codes(
-        plan, &codes, &handlers,
-    ))
+    Reads::of_codes(plan, &codes, &[])
 }
 
 fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) {
@@ -769,14 +764,9 @@ fn emit_checked(
     let range = ranges.range(site.0 as usize, app).map_err(unsupported)?;
     let needs = |e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone());
     if node.node_type == NodeType::Head {
-        for (id, _) in node.props.iter() {
-            if crate::head::field(id).is_none() {
-                return Err(unsupported(format!(
-                    "head property {} needs its document projection",
-                    id.name()
-                ))
-                .into());
-            }
+        for (id, value) in node.props.iter() {
+            crate::head::validate(id, value.as_str())
+                .map_err(|why| unsupported(why).range(range.clone()))?;
         }
         if !*live {
             for id in plan.node(site).bindings.iter() {
@@ -886,18 +876,15 @@ fn emit_checked(
     let default_css = nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY));
     let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
     let prefix = format!("{reset}{default_css}{img_auto}");
-    let excluded = if census.development {
-        std::collections::BTreeSet::new()
+    let (excluded, hoist) = if census.development {
+        (std::collections::BTreeSet::new(), Hoist::None)
     } else {
-        crate::css_sheet::dynamic_style_ids(plan, site.0 as usize, tag, &census.pointer)
+        crate::css_sheet::class_split(plan, site.0 as usize, tag, &census.pointer)
     };
     // A static route has no activation that could remount a row in a different document.
     let share = (census.native && census.css_sheet.enabled)
         || crate::css_sheet::can_share_class(plan, site, census);
-    let split_prefix = !census.development
-        && share
-        && !excluded.is_empty()
-        && crate::css_sheet::can_hoist_prefix(plan, site.0 as usize, tag, &census.pointer);
+    let split_prefix = share && hoist == Hoist::Prefix;
     let label = live
         .then(|| crate::resource::range_rows::plain_label(plan, site, tag))
         .flatten();
@@ -925,6 +912,7 @@ fn emit_checked(
             None,
         )
     };
+    page.autofocus |= node.props.bool(PropId::Autofocus) == Some(true);
     page.paired_paint |= node
         .style
         .mask
@@ -939,14 +927,14 @@ fn emit_checked(
         page.cold.discrete |= kind == 1;
     }
     let mut row_id = String::new();
-    let mut attrs = if *live {
-        if census.split_regions {
-            page.region_site(site);
-        }
-        format!(" data-k=\"n{}\"", site.0)
-    } else {
-        String::new()
-    } + if pressable { " type=\"button\"" } else { "" };
+    if *live && census.split_regions {
+        page.region_site(site);
+    }
+    let live_key = |prefix: char| {
+        live.then(|| format!(" data-k=\"{prefix}{}\"", site.0))
+            .unwrap_or_default()
+    };
+    let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
     if tag == "pattern" {
         for id in node
             .style
@@ -1025,6 +1013,14 @@ fn emit_checked(
             }
         }
     }
+    let implicit_role = match (node.node_type, tag) {
+        (NodeType::TextInput, _) => Some("textbox"),
+        (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
+        (NodeType::Control, "progress") => Some("progressbar"),
+        (NodeType::Control, "select") => Some(nodes::SELECT_ROLE),
+        (NodeType::Control, _) => Some("button"),
+        _ => None,
+    };
     let mut region_link = None;
     let mut img_src_at = None;
     for (id, value) in node.props.iter() {
@@ -1033,6 +1029,9 @@ fn emit_checked(
         if census.drops(&key) {
             continue;
         }
+        let attribute = || {
+            props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
+        };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
                 PropId::Min if stepped_range => {}
@@ -1040,8 +1039,7 @@ fn emit_checked(
                 }
                 PropId::ListRows if cold_mount => {}
                 PropId::AccessibilityRole
-                    if node.node_type == NodeType::TextInput
-                        && value.as_str() == Some("textbox") => {}
+                    if implicit_role.is_some() && value.as_str() == implicit_role => {}
                 PropId::Text
                     if matches!(
                         node.node_type,
@@ -1153,17 +1151,7 @@ fn emit_checked(
                     if let Some(mode) = win_mode {
                         attrs.push_str(&format!(" target=\"_blank\" data-route-window=\"{mode}\""));
                     } else {
-                        let attr = props::attribute_at(
-                            plan,
-                            runner,
-                            node,
-                            id,
-                            value,
-                            (tag, namespace),
-                            ids,
-                        )
-                        .map_err(needs)?;
-                        attrs.push_str(&attr);
+                        attrs.push_str(&attribute()?);
                     }
                     if needs_noopener && node.props.str(PropId::Rel).is_none() {
                         attrs.push_str(" rel=\"noopener\"");
@@ -1177,43 +1165,20 @@ fn emit_checked(
                         let merged = props::merge_noopener(value.as_str());
                         attrs.push_str(&format!(" rel=\"{}\"", escape(&merged)));
                     } else {
-                        let attr = props::attribute_at(
-                            plan,
-                            runner,
-                            node,
-                            id,
-                            value,
-                            (tag, namespace),
-                            ids,
-                        )
-                        .map_err(needs)?;
-                        attrs.push_str(&attr);
+                        attrs.push_str(&attribute()?);
                     }
                 }
-                PropId::AccessibilityRole
-                    if node.node_type == NodeType::Pressable
-                        && value.as_str() == Some(if pressable { "button" } else { "link" }) => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
                         && matches!(tag, "progress" | "select") => {}
                 PropId::Type if node.node_type == NodeType::Control && tag == "button" => {
                     attrs.push_str(" type=\"button\"")
                 }
-                PropId::AccessibilityRole
-                    if node.node_type == NodeType::Control
-                        && value.as_str()
-                            == Some(if tag == "progress" {
-                                "progressbar"
-                            } else {
-                                "button"
-                            }) => {}
                 PropId::AccessibilityRole | PropId::AccessibilityHeadingLevel
                     if heading.is_some() => {}
                 PropId::FontShorthand if heading.is_some() => {}
                 _ => {
-                    let attr =
-                        props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids)
-                            .map_err(needs)?;
+                    let attr = attribute()?;
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
@@ -1296,12 +1261,8 @@ fn emit_checked(
             attrs.push_str(" data-submit");
         }
         page.html.push_str(&format!(
-            "<form novalidate{}>",
-            if *live {
-                format!(" data-k=\"f{}\"", site.0)
-            } else {
-                String::new()
-            }
+            "<form novalidate style=\"{SUBMIT_FORM_STYLE}\"{}>",
+            live_key('f')
         ));
     }
     if census.development {
@@ -1315,7 +1276,7 @@ fn emit_checked(
             .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
         page.html.push('"');
     } else if !css.is_empty() {
-        if share && crate::css_sheet::can_hoist_site(plan, site.0 as usize, tag, &census.pointer) {
+        if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));
         } else {
             let css = styles::html_css(&css, styles::HtmlCss::Attribute);
