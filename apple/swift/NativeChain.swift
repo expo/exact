@@ -38,7 +38,8 @@ func reportController(
   _ host: SessionView, _ controller: UIViewController, _ session: UnsafeMutableRawPointer,
   _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ left: Float,
   _ right: Float,
-  _ keyboard: UnsafePointer<Float>?, _ regions: UnsafePointer<ExactLayoutRegions>?
+  _ keyboard: UnsafePointer<Float>?, _ regions: UnsafePointer<ExactLayoutRegions>?,
+  _ raw: ExactSafeAreaInsets? = nil
 ) -> Int32 {
   let sidebar = sampleTabSidebar(host, controller)
   guard readsNativeHierarchy else {
@@ -48,9 +49,8 @@ func reportController(
       session, id, sample, left, right, keyboard, regions, &owner, 1)
   }
   var entries: [ExactNativeBand] = []
-  var current: UIViewController? = controller
   var tab: UITabBarController?
-  while let owner = current {
+  for owner in sequence(first: controller, next: \.parent) {
     refreshPresentation(host, owner)
     var kinds: UInt16 = 0
     if owner is UINavigationController { kinds |= 1 }
@@ -61,15 +61,19 @@ func reportController(
     if owner is UISplitViewController { kinds |= 4 }
     if owner.parent is UISplitViewController { kinds |= 8 }
     let view = owner.viewIfLoaded
-    let band = nativeBand(view, kinds: kinds)
+    let band = nativeBand(view, kinds: kinds, insets: owner === controller ? raw : nil)
     entries.append(owner === controller ? ownerBand(view, band, sidebar: sidebar) : band)
-    current = owner.parent
   }
   readAdjacentBar(controller, &entries[0])
+  let window = controller.viewIfLoaded?.window
+  let bands = SessionBands(host, window: window)
   if let presenter = controller.presentingViewController {
-    entries.append(nativeBand(presenter.viewIfLoaded, relation: 1))
+    let shared = presenter === window?.rootViewController ? bands.root : nil
+    var entry = shared ?? nativeBand(presenter.viewIfLoaded)
+    entry.relation = 1
+    entries.append(entry)
   }
-  SessionBands(host, window: controller.viewIfLoaded?.window).append(to: &entries)
+  bands.append(to: &entries)
   if #available(iOS 26.0, tvOS 26.0, *), let tab, let view = tab.viewIfLoaded {
     let bounds = view.bounds
     let rect = tab.contentLayoutGuide.layoutFrame

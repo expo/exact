@@ -45,6 +45,147 @@ fn pointer_and_keyboard_reach_the_visible_controls() {
 }
 
 #[test]
+fn seeded_keyboard_record_keeps_the_key_modifiers_and_repeat() {
+    let source = r#"component App:
+  state result = ""
+  action readKey(key: string, e: KeyboardEvent):
+    result = `${key} ${e.key} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey} ${e.repeat}`
+    preventDefault()
+  view:
+    column keydown=readKey:
+      text result testId="result"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (640, 480), 96).unwrap();
+    app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    for ([shift, control, alt, meta, repeat], flags) in [
+        (
+            [true, false, false, false, true],
+            "true false false false true",
+        ),
+        (
+            [false, true, true, false, false],
+            "false true true false false",
+        ),
+        (
+            [false, false, true, true, true],
+            "false false true true true",
+        ),
+        ([false; 5], "false false false false false"),
+    ] {
+        let held = Held {
+            shift,
+            control,
+            alt,
+            meta,
+        };
+        app.dispatch(Stroke("ArrowDown", held, repeat), |f, _| Ok(f))
+            .unwrap();
+        assert_eq!(
+            app.host.text("result"),
+            Some(format!("ArrowDown ArrowDown {flags}"))
+        );
+    }
+}
+
+#[test]
+fn seeded_context_request_uses_the_presented_control_without_pressing() {
+    let source = r#"component App:
+  state result = 0
+  action choose(n: number):
+    result = n
+  view:
+    column:
+      button "Open" height=48 press=choose(9) contextmenu=choose(1)
+      button "Copy" height=48 press=choose(8) contextmenu=choose(2)
+      button "Unavailable" height=48 disabled=true contextmenu=choose(3)
+      text `Selected: ${result}` testId="result"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (640, 480), 192).unwrap();
+    let show = |f, _| Ok(f);
+    app.dispatch(Expose, show).unwrap();
+    let at = |n: usize| {
+        let r = app.host.presented().unwrap().controls[n].rect;
+        Context(Some((2 * r.x + 12, 2 * r.y + 20)))
+    };
+    let (second, disabled) = (at(1), at(2));
+    app.dispatch(Stroke("Tab", Held::default(), false), show)
+        .unwrap();
+    app.dispatch(second, show).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Selected: 2"));
+    app.dispatch(disabled, show).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Selected: 2"));
+    app.dispatch(Context(None), show).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Selected: 1"));
+    let stale = app.targets().capture(second);
+    app.dispatch(Resize((680, 480), 192), show).unwrap();
+    app.deliver(stale, show).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Selected: 1"));
+    app.dispatch(second, show).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Selected: 2"));
+}
+
+#[test]
+#[cfg(feature = "shortcut-menu")]
+fn seeded_shortcut_uses_the_current_selection_exactly_once() {
+    let source = r#"component App:
+  state selected = "None"
+  state result = ""
+  action select:
+    selected = "Tea"
+  action save:
+    result = `${result}${selected}`
+  action refresh:
+    selected = "Water"
+  view:
+    column:
+      button "Open" height=40 press=refresh contextmenu=select contextPopover="actions"
+      text `Result: ${result}` testId="result"
+      column id="actions" role="menu" popover="auto":
+        button `Save ${selected}` press=save popovertarget="actions" popovertargetaction="hide"
+        button "Disabled" press=save disabled=true popovertarget="actions" popovertargetaction="hide"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (640, 480), 96).unwrap();
+    let show = |f, _| Ok(f);
+    app.dispatch(Expose, show).unwrap();
+    let request = Context(Some((12, 12)));
+    app.dispatch(request, show).unwrap();
+    let first = app.host.shortcut().unwrap();
+    assert_eq!(
+        first.actions,
+        [("Save Tea".into(), true), ("Disabled".into(), false)]
+    );
+    app.host.invoke_shortcut(&first, 1).unwrap();
+    app.dispatch(request, show).unwrap();
+    let replaced = app.host.shortcut().unwrap();
+    for event in [Down(12, 12), Up(12, 12)] {
+        app.dispatch(event, show).unwrap();
+    }
+    app.host.invoke_shortcut(&replaced, 0).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Result: "));
+    app.dispatch(request, show).unwrap();
+    let live = app.host.shortcut().unwrap();
+    app.host.invoke_shortcut(&live, 0).unwrap();
+    app.host.invoke_shortcut(&live, 0).unwrap();
+    assert_eq!(app.host.text("result").as_deref(), Some("Result: Tea"));
+
+    for unsupported in [
+        source.replace("role=\"menu\"", "role=\"group\""),
+        source.replace("action select:", "action select:\n    preventDefault()"),
+        source.replace("Disabled", &"x".repeat(257)),
+        source.replace(
+            "popovertargetaction=\"hide\"",
+            "popovertargetaction=\"show\"",
+        ),
+    ] {
+        let mut other =
+            Display::boot(contract::compile(&unsupported).unwrap(), (640, 480), 96).unwrap();
+        other.dispatch(Expose, show).unwrap();
+        other.dispatch(request, show).unwrap();
+        assert!(other.host.shortcut().is_none(), "opened {unsupported}");
+    }
+}
+
+#[test]
 fn seeded_lost_capture_and_failed_present() {
     let mut display = boot();
     display.dispatch(Expose, |f, _| Ok(f)).unwrap();
