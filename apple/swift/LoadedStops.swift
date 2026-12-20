@@ -10,11 +10,35 @@ private final class LoadedStops {
     let id: Detent.Identifier
   }
 
+  struct Preferences {
+    let edgeAttached: Bool
+    let scrollExpands: Bool?
+    let widthFollows: Bool?
+    let undimmed: Int
+  }
+
+  var styles: [UInt32: UIModalPresentationStyle] = [:]
+  var preferences: [UInt32: Preferences] = [:]
   var routes: [UInt32: [Stop]] = [:]
   var fitted: Set<UInt32> = []
 
   init(_ session: UnsafeMutableRawPointer) {
-    exact_session_route_stops(session, Unmanaged.passUnretained(self).toOpaque()) {
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    exact_session_sheet_preferences(
+      session, context,
+      { raw, route, form in
+        guard let raw else { return }
+        let table = Unmanaged<LoadedStops>.fromOpaque(raw).takeUnretainedValue()
+        table.styles[route] = form ? .formSheet : .pageSheet
+      },
+      { raw, route, edge, expands, follows, limit in
+        guard let raw else { return }
+        let table = Unmanaged<LoadedStops>.fromOpaque(raw).takeUnretainedValue()
+        table.preferences[route] = Preferences(
+          edgeAttached: edge, scrollExpands: expands?.pointee,
+          widthFollows: follows?.pointee, undimmed: limit)
+      })
+    exact_session_route_stops(session, context) {
       raw, route, index, unit, value in
       guard let raw, let unit else { return }
       let table = Unmanaged<LoadedStops>.fromOpaque(raw).takeUnretainedValue()
@@ -28,6 +52,26 @@ private final class LoadedStops {
       if name == "fit" { table.fitted.insert(route) }
       table.routes[route, default: []].append(
         Stop(declared: index, unit: name, value: value, id: id))
+    }
+  }
+
+  func identifier(_ route: UInt32, _ index: Int) -> Detent.Identifier? {
+    guard index > 0 else { return nil }
+    return routes[route]?.first { $0.declared == index - 1 }?.id
+  }
+
+  @MainActor
+  func apply(_ route: UInt32, to sheet: UISheetPresentationController) {
+    guard let options = preferences[route] else { return }
+    if options.edgeAttached { sheet.prefersEdgeAttachedInCompactHeight = true }
+    if let expands = options.scrollExpands {
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = expands
+    }
+    if let follows = options.widthFollows {
+      sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = follows
+    }
+    if let limit = identifier(route, options.undimmed) {
+      sheet.largestUndimmedDetentIdentifier = limit
     }
   }
 
@@ -58,6 +102,10 @@ private final class LoadedStops {
   return stops
 }
 
+@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {
+  loadedStops(view)?.styles[route] ?? .automatic
+}
+
 @MainActor func routeInitialDetent(_ view: SessionView, _ route: UInt32)
   -> UISheetPresentationController.Detent.Identifier?
 {
@@ -71,7 +119,5 @@ private final class LoadedStops {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome),
     row.selected_detent > 0
   else { return nil }
-  return loadedStops(view)?.routes[root.route]?.first {
-    $0.declared == Int(row.selected_detent) - 1
-  }?.id
+  return loadedStops(view)?.identifier(root.route, Int(row.selected_detent))
 }

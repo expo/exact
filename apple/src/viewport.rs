@@ -412,6 +412,46 @@ pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteSto
     }
 }
 
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub type SheetSize = extern "C" fn(*mut c_void, u32, bool);
+
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub type SheetOptions = extern "C" fn(*mut c_void, u32, bool, *const bool, *const bool, usize);
+
+/// The two sparse tables preserve absent preferences, including an omitted size.
+/// The undimmed limit uses a one-based declaration index, as in selected_detent.
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub fn sheet_preferences(
+    plan: &exact_plan::Plan,
+    context: *mut c_void,
+    size: SheetSize,
+    options: SheetOptions,
+) {
+    for row in &plan.route_sheet_sizes {
+        size(context, row.route.0 + 1, row.form);
+    }
+    for row in &plan.route_sheet_options {
+        let limit = plan.sheet_stop(&plan.routes[row.route.0 as usize], plan.str(row.undimmed));
+        let expands = row.scroll_expands();
+        let follows = row.width_follows();
+        options(
+            context,
+            row.route.0 + 1,
+            row.edge_attached,
+            expands
+                .as_ref()
+                .map_or(core::ptr::null(), core::ptr::from_ref),
+            follows
+                .as_ref()
+                .map_or(core::ptr::null(), core::ptr::from_ref),
+            limit.map_or(0, |index| index + 1),
+        );
+    }
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! viewport_entries {
@@ -461,6 +501,22 @@ macro_rules! viewport_entries {
         ) {
             if let Ok(e) = (*raw.cast::<$session>()).engine() {
                 $crate::route_stops(e.engine.plan(), context, emit);
+            }
+        }
+
+        /// # Safety
+        /// The session is exclusive. The callbacks borrow the context and preferences
+        /// for the duration of each call and cannot reenter the session.
+        #[cfg(not(any(exact_core_no_std, exact_apple_canvas)))]
+        #[cfg_attr($export, export_name = concat!($prefix, "sheet_preferences"))]
+        pub unsafe extern "C" fn exact_session_sheet_preferences(
+            raw: *mut c_void,
+            context: *mut c_void,
+            size: $crate::SheetSize,
+            options: $crate::SheetOptions,
+        ) {
+            if let Ok(e) = (*raw.cast::<$session>()).engine() {
+                $crate::sheet_preferences(e.engine.plan(), context, size, options);
             }
         }
 

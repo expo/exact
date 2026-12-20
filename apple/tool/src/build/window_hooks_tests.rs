@@ -260,6 +260,14 @@ fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order()
         for needle in [
             "exact_session_route_stops(",
             "loadedStops(self)?.detents(",
+            "exact_session_sheet_preferences(",
+            "func routeSheetStyle(",
+            "sheet.prefersEdgeAttachedInCompactHeight",
+            "sheet.prefersScrollingExpandsWhenScrolledToEdge",
+            "sheet.widthFollowsPreferredContentSizeWhenEdgeAttached",
+            "sheet.largestUndimmedDetentIdentifier =",
+            "func reportSheetInteraction(",
+            "exact_session_set_sheet_interaction(",
             "requestedSheetStop(_ view: SessionView",
             "routeInitialDetent(_ view: SessionView",
             "applyRouteGrabber(view, root, sheet, initial: true)",
@@ -296,9 +304,9 @@ fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
         r#"
 routes nav:
   home "/":
-    form "/form" modal detents="large,50%":
-      child "/form/child" modal detents="medium large"
-    panel "/panel" modal detents="300 180"
+    form "/form" modal sizing="form" detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
+      child "/form/child" modal sizing="page" detents="medium large" scrollExpands=true widthFollowsPreferredContentSize=false
+    panel "/panel" modal detents="300 180" undimmed="300"
     fit "/fit" modal detents="fit-content"
     plain "/plain" modal
 component App:
@@ -307,6 +315,50 @@ component App:
 "#,
     )
     .unwrap();
+    #[derive(Default)]
+    struct Preferences {
+        sizes: Vec<(u32, bool)>,
+        options: Vec<(u32, bool, Option<bool>, Option<bool>, usize)>,
+    }
+    extern "C" fn size(raw: *mut c_void, route: u32, form: bool) {
+        let rows = unsafe { &mut *raw.cast::<Preferences>() };
+        rows.sizes.push((route, form));
+    }
+    extern "C" fn options(
+        raw: *mut c_void,
+        route: u32,
+        edge: bool,
+        expands: *const bool,
+        follows: *const bool,
+        limit: usize,
+    ) {
+        // All pointers are borrowed only for this synchronous callback.
+        unsafe {
+            (*raw.cast::<Preferences>()).options.push((
+                route,
+                edge,
+                expands.as_ref().copied(),
+                follows.as_ref().copied(),
+                limit,
+            ));
+        }
+    }
+    let mut rows = Preferences::default();
+    exact_apple_session::sheet_preferences(
+        &plan,
+        std::ptr::from_mut(&mut rows).cast(),
+        size,
+        options,
+    );
+    assert_eq!(rows.sizes, [(2, true), (3, false)]);
+    assert_eq!(
+        rows.options,
+        [
+            (2, true, Some(false), Some(true), 2),
+            (3, false, Some(true), Some(false), 0),
+            (4, false, None, None, 1),
+        ]
+    );
     let mut stops = Stops::new();
     exact_apple_session::route_stops(&plan, std::ptr::from_mut(&mut stops).cast(), add);
     assert_eq!(
