@@ -316,16 +316,18 @@ pub struct Links {
     pub native: Option<&'static native_tables::NativeTables>,
 }
 
-fn word_property(b: &exact_plan::BindingsRow) -> bool {
-    use crate::vocab::PropId;
-    b.kind == BindingKind::Prop
-        && (b.id == PropId::AccessibilityRole as u16
-            || b.id == PropId::SemanticTag as u16
-            || b.id == PropId::Type as u16
-            || cfg!(exact_native) && b.id == PropId::NavigationBar as u16)
+fn word_binding(b: &exact_plan::BindingsRow) -> bool {
+    use crate::{sites::BindingKey, vocab::PropId::*};
+    button_size_binding(b)
+        || b.is_style(vocab::StyleId::PressHaptic)
+        || b.is_prop(Type)
+        || b.is_prop(SemanticTag)
+        || b.is_prop(AccessibilityRole)
+        || (!cfg!(exact_native) && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
+        || (cfg!(exact_native) && b.is_prop(NavigationBar))
 }
 pub fn needs_property_words(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| word_property(&b))
+    p.bindings.iter().any(|b| word_binding(&b))
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
