@@ -1,10 +1,11 @@
 //! Every generated kind has a web disposition. The element's namespace is
 //! data in both the static markup and the live row (LLP 1172.011 E3).
 use exact_kernel_style::{NodeType, PropId, PropList};
-use exact_plan::{EventKind, NodesRow};
+use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
+pub(crate) const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
     "file inputs need picker and file-record delivery; use an app web module with pickFiles";
 
@@ -109,6 +110,22 @@ pub(crate) const fn control_row(kind: exact_kernel_style::ControlKind) -> Dispos
         Checkbox | Switch | File | Range | Date | Time | DateTimeLocal => Element("input", HTML),
         Radio => Behaviour("radio needs controlled group selection; use a select"),
     }
+}
+
+// Returning to the implicit role must clear the previous attribute on a retained select.
+pub(crate) fn live_select_role(
+    plan: &crate::plan::Plan,
+    code: exact_plan::Code,
+    scope: &crate::expr::Scope,
+) -> Result<String, String> {
+    let mut scope = scope.clone();
+    scope.finite_items = true;
+    let (role, _) = crate::expr::finite(plan, code, &scope, &mut |v| match v.as_str() {
+        Some(SELECT_ROLE) => Ok("null".into()),
+        Some(role) => Ok(crate::resource::quote(role)),
+        None => Err("A select role needs text".into()),
+    })?;
+    Ok(role)
 }
 
 /// A run of its paragraph is inline, as the live host makes it: a link where
@@ -403,26 +420,17 @@ pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
 /// Specialise the live DOM projection from the plan's selected operations.
 pub(crate) fn runtime(plan: &crate::plan::Plan, html: &mut String) -> Result<usize, String> {
     let mut prefix = 0;
-    let image_values = plan.view_bindings().any(|b| {
+    let dynamic = |b: exact_plan::BindingsRow, props: &[PropId]| {
         b.kind == exact_plan::BindingKind::Prop
-            && [PropId::ImageSource, PropId::Poster, PropId::HeadImage]
-                .iter()
-                .any(|id| b.id == *id as u16)
+            && props.iter().any(|id| b.id == *id as u16)
             && !crate::expr::lower(plan, b.expr, &Default::default())
                 .is_ok_and(|v| serde_json::from_str::<String>(&v).is_ok())
-    });
-    let media_values = plan.view_bindings().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == PropId::Src as u16
-            && !crate::expr::lower(plan, b.expr, &Default::default())
-                .is_ok_and(|v| serde_json::from_str::<String>(&v).is_ok())
-    });
-    let href_values = plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && (b.id == PropId::Href as u16 || b.id == PropId::HeadCanonical as u16)
-            && !crate::expr::lower(plan, b.expr, &Default::default())
-                .is_ok_and(|v| serde_json::from_str::<String>(&v).is_ok())
-    });
+    };
+    let images = [PropId::ImageSource, PropId::Poster, PropId::HeadImage];
+    let links = [PropId::Href, PropId::HeadCanonical];
+    let image_values = plan.view_bindings().any(|b| dynamic(b, &images));
+    let media_values = plan.view_bindings().any(|b| dynamic(b, &[PropId::Src]));
+    let href_values = plan.bindings.iter().any(|b| dynamic(b, &links));
     let mut helpers = String::new();
     let dynamic_icons = html.contains("$symbolRow(");
     if dynamic_icons {
@@ -473,21 +481,32 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, html: &mut String) -> Result<usi
             "SVG live projection",
         )?;
     }
-    let presence = crate::routes::split::bound(plan)
-        || plan.view_bindings().any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && (PropId::from_wire(b.id).is_some_and(super::props::is_presence)
-                    && (!exact_plan::bytecode::instructions(plan.code(b.expr)).all(|i| {
-                        i.is_ok_and(|i| {
-                            matches!(i.op, exact_plan::Opcode::Bool | exact_plan::Opcode::Return)
-                        })
-                    }) || b.id == PropId::Inert as u16 && crate::routes::joined(plan))
-                    || b.id == PropId::NavigationPresentation as u16
-                        && crate::routes::split::has_route_modal(plan))
-        });
-    let muted = plan
-        .view_bindings()
-        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Muted as u16);
+    let removes_attribute = |site, b: exact_plan::BindingsRow| match PropId::from_wire(b.id) {
+        Some(PropId::AccessibilityRole) => {
+            crate::routes::split::literal_value(plan, b.expr).is_none()
+                && super::props::literal(plan, site, PropId::Type).as_deref() == Some("select")
+        }
+        Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
+        Some(id) if super::props::is_presence(id) => {
+            id == PropId::Inert && crate::routes::joined(plan)
+                || !exact_plan::bytecode::instructions(plan.code(b.expr))
+                    .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
+        }
+        _ => false,
+    };
+    let mut presence = crate::routes::split::bound(plan);
+    let mut muted = false;
+    for (site, node) in plan.view_nodes() {
+        for b in node.bindings.iter().map(|id| plan.binding(id)) {
+            if b.kind == exact_plan::BindingKind::Prop {
+                muted |= b.id == PropId::Muted as u16;
+                presence = presence || removes_attribute(site, b);
+            }
+        }
+        if presence && muted {
+            break;
+        }
+    }
     if presence || muted {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",

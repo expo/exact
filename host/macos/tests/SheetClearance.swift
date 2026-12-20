@@ -52,7 +52,10 @@ extension MacWheelState {
 
 @MainActor final class RecordingScrollGeometry {
   var pending: Set<UInt32> = []
-  func schedule(_ host: SessionView, node: UInt32) { pending.insert(node) }
+  var fields: UInt8 = 1
+  func schedule(_ host: SessionView, node: UInt32, fields: UInt8 = .max) {
+    if self.fields & fields != 0 { pending.insert(node) }
+  }
 }
 
 class RecordingScrollView: NSScrollView {
@@ -383,6 +386,27 @@ MainActor.assumeIsolated {
   let same = clip.contentInsets
   clip.contentInsets = same
   precondition(host.scrollGeometry.pending.isEmpty, "repeated an unchanged clip adjustment")
+  clip.contentInsets = list.contentInsets
+  root.layoutSubtreeIfNeeded()
+  host.scrollGeometry.pending.removeAll()
+  host.scrollGeometry.fields = 4
+  let document = list.flippedDoc
+  document.frame.size.height += 0.5
+  precondition(host.scrollGeometry.pending == [21], "missed document growth")
+  host.scrollGeometry.pending.removeAll()
+  document.setFrameSize(document.frame.size)
+  clip.scroll(to: CGPoint(x: 0, y: 62))
+  precondition(host.scrollGeometry.pending.isEmpty, "scrolling scheduled a document read")
+  document.frame.origin.y -= 4
+  precondition(host.scrollGeometry.pending == [21], "missed the document origin")
+  host.scrollGeometry.pending.removeAll()
+  list.documentView = NSView(frame: NSMakeRect(0, 0, 400, 900))
+  precondition(host.scrollGeometry.pending == [21], "missed document replacement")
+  host.scrollGeometry.pending.removeAll()
+  document.frame.size.height += 10
+  precondition(host.scrollGeometry.pending.isEmpty, "followed the old document")
+  list.documentView = nil
+  precondition(host.scrollGeometry.pending == [21], "missed document removal")
 }
 
 // A mounted page can move between the window and a sheet without a new plan.

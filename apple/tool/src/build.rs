@@ -25,6 +25,22 @@ pub struct Product {
     pub ledger: BTreeMap<String, u64>,
 }
 
+fn development_sites(
+    map: &contract::SourceMap,
+    bytes: &[u8],
+    origin: Option<&origin::Origin>,
+) -> Result<Vec<u8>> {
+    // Opening a collection adds the slot that holds the visible rows.
+    let running;
+    let plan = if let Some(origin) = origin {
+        running = exact_engine_origin::Collecting::running_plan(&origin.envelope)?.encode();
+        &running[..]
+    } else {
+        bytes
+    };
+    Ok(map.development_table(plan, map.compiled_app_root())?)
+}
+
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -517,6 +533,7 @@ fn build_at(
         sources.extend(swift_if(document_head, "Head"));
         hrefs |= crate::selection::hrefs(&plan);
         let mut owner = swift_hooks::owner_policy(&plan);
+        owner.scroll_geometry |= reloadable && !canvas;
         owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         let fold_env = owner.enabled || resident.is_some() || crate::selection::fold_env(&plan);
@@ -1226,7 +1243,7 @@ fn build_at(
         if development {
             fs::write(
                 bundle.join("hello.sites"),
-                map.development_table(&bytes, resident.map(|_| app_dir).unwrap_or(&root()))?,
+                development_sites(&map, &bytes, origin.as_ref())?,
             )
             .map_err(|e| e.to_string())?;
             if resident.is_some() {
