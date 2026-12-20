@@ -164,7 +164,7 @@ pub(crate) fn view(
     census: &mut Census,
     instances: bool,
 ) -> Checked<String> {
-    let mut scope = arm.map(|a| Scope::at_arm(plan, a)).unwrap_or_default();
+    let mut scope = Scope::at_arm(plan, arm);
     scope.turns = census.development || transactional(plan);
     scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
     scope.flat = plan.facts.flat_view.get();
@@ -198,7 +198,7 @@ fn nested(
     let outlet_literal =
         outlet_code.and_then(|code| crate::routes::split::literal_value(plan, code));
     let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
-    let document_root = crate::bindings::containing_node(plan, parent, arm).is_none();
+    let document_root = crate::mode::dom_parent(plan, parent, arm).is_none();
     for (id, node) in plan.nodes_at(parent, arm) {
         if crate::tx_opt::is_unconditional_static_keep(
             plan,
@@ -1000,7 +1000,7 @@ fn nested(
         let row = format!(
             "{{tag:'{tag}'{}{},{fields},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}}}",
             if namespace == crate::projection::nodes::SVG {
-                format!(",ns:{}", quote(namespace))
+                props::artwork::namespace(namespace, &node, census.defer_art)
             } else {
                 String::new()
             },
@@ -1411,7 +1411,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             .map(|a| expr(plan, plan.arg(a).expr))
             .collect::<Checked<Vec<_>>>()?;
         // An absent gate state is unevaluated; false is the engine's sleeping state.
-        let source = if extended {
+        let source = if extended || !plan.refusals.is_empty() {
             format!("source:{},", quote(plan.str(r.source)))
         } else {
             String::new()
@@ -1469,7 +1469,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if plan
         .nodes
         .iter()
-        .any(|n| !n.handlers.is_empty() && crate::admission::repeated(plan, n.parent, n.arm))
+        .any(|n| !n.handlers.is_empty() && plan.repeated(n.arm))
     {
         js.push_str(&runtime.replace(
             "node.onclick=row.press||null;",
