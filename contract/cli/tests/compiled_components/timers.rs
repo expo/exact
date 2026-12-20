@@ -269,3 +269,27 @@ component Child:
     rows.push(second);
     assert!(plan.validate().is_err());
 }
+
+#[test]
+fn tasks_without_local_state_reach_the_callers_action() {
+    let src = r#"component App:
+  state total = 0
+  action add:
+    total = total + 1
+  view:
+    column:
+      text total.toString()
+      Alarm(callback=add)
+      Alarm(callback=add)
+component Alarm(callback: action()):
+  action ring:
+    callback()
+  task retry mount:
+    after(100, ring)
+  view:
+    text "waiting"
+"#;
+    let mut runner = boot(contract::compile(src).unwrap()).unwrap();
+    runner.advance(100.).unwrap();
+    assert_eq!(runner.slot("total"), Some(&Value::Number(2.)));
+}
