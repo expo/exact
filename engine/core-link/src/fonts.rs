@@ -1,4 +1,5 @@
 //! Build-time font-stack inspection and shared `font-stacks.json` serialization (`LLP 1019`, `P9`, `P11`).
+use crate::predicates::binds_style;
 use exact_plan::Plan;
 use std::fmt::Write;
 
@@ -17,29 +18,17 @@ pub fn plan_uses_font_typography(p: &Plan) -> bool {
     plan_uses_custom_fonts(p) || binds_style(p, &[FontFamily, FontStyle])
 }
 
-fn binds_style(p: &Plan, styles: &[exact_kernel_style::StyleId]) -> bool {
-    p.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Style && styles.iter().any(|&id| b.id == id as u16)
-    })
-}
-
 /// Keep the styles the Android measurer and canvas need even with the default font.
 pub fn plan_uses_android_typography(p: &Plan) -> bool {
-    use exact_kernel_style::StyleId::{
-        FontVariantNumeric, LetterSpacing, LineClamp, LineHeight, WhiteSpace,
-    };
-    plan_uses_font_typography(p)
-        || crate::plan_uses_paragraphs(p)
-        || binds_style(
-            p,
-            &[
-                FontVariantNumeric,
-                LetterSpacing,
-                LineHeight,
-                LineClamp,
-                WhiteSpace,
-            ],
-        )
+    use exact_kernel_style::StyleId::*;
+    let styles = [
+        FontVariantNumeric,
+        LetterSpacing,
+        LineHeight,
+        LineClamp,
+        WhiteSpace,
+    ];
+    plan_uses_font_typography(p) || crate::plan_uses_paragraphs(p) || binds_style(p, &styles)
 }
 
 fn write_escaped(out: &mut String, s: &str) {
