@@ -65,7 +65,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Interrupt one request](../host/windows/tests/document/retry.rs)
   and check recovery in both packaged plans.
 - **Folder access.** [Files](../apps/files/app.contract) uses an
-  embedded plan. Give a worker the directory handle selected at
+  embedded plan. [Open the selected directory](../fs/src/documents.rs)
+  from a local drive, one component per held parent. Reject reparse
+  points throughout the path, including a junction above the selected
+  directory. Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current

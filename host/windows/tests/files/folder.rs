@@ -154,6 +154,27 @@ fn seeded_replaced_folder_cannot_redirect_a_grant() {
     assert!(!next.entries[0].folder);
 }
 
+#[cfg(windows)]
+#[test]
+fn seeded_open_a_local_folder_without_following_a_junction() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("Trip photos").join("日曜日");
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("Tea.md"), "Tea").unwrap();
+    let status = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J", "Shortcut", "Trip photos"])
+        .current_dir(temp.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut folder = Folder::open(&path).unwrap();
+    assert_eq!(folder.read("", 0).unwrap().entries[0].name, "Tea.md");
+    assert!(Folder::open(&path.join("Tea.md")).is_err());
+    let link = temp.path().join("Shortcut");
+    assert!(Folder::open(&link.join("日曜日")).is_err());
+    assert!(Folder::open(&link).is_err());
+}
+
 #[test]
 fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     use exact_windows::{Display, Input};
