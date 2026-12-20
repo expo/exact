@@ -32,7 +32,24 @@ pub const COMMAND: &str = "command";
 pub(crate) fn argv_with_exact(args: &[String]) -> Vec<String> {
     let mut argv = Vec::with_capacity(args.len() + 1);
     argv.push("exact".to_string());
-    argv.extend(args.iter().cloned());
+    let mut redact_next = false;
+    for arg in args {
+        let option = arg.strip_prefix("--").unwrap_or("");
+        let inline = option.split_once(|c: char| c == '=' || c.is_whitespace());
+        let declared_option = || {
+            let verb = args.iter().find(|s| !s.starts_with('-'));
+            let op = verb.and_then(|s| crate::operation(s));
+            declared(&crate::grammar(), op, arg)
+        };
+        argv.push(match inline {
+            Some((key, value)) if exact_op::private_argument(key) => {
+                format!("{}[redacted]", &arg[..arg.len() - value.len()])
+            }
+            _ if redact_next && !declared_option() => "[redacted]".into(),
+            _ => arg.clone(),
+        });
+        redact_next = exact_op::private_argument(option);
+    }
     argv
 }
 
@@ -214,10 +231,11 @@ type Args = BTreeMap<&'static str, Option<Arg>>;
 fn scan<'a>(
     grammar: &Grammar,
     args: &'a [String],
+    raw: &'a [String],
 ) -> (
     Option<&'static OpSpec>,
     Vec<usize>,
-    Vec<(usize, &'a str)>,
+    Vec<usize>,
     Vec<ValueToken<'a>>,
 ) {
     let dashed = |a: &str| a.starts_with('-') && a.len() > 1;
@@ -228,31 +246,38 @@ fn scan<'a>(
         let a = args[i].as_str();
         let named = match (op, a.strip_prefix("--")) {
             (Some(op), Some(body)) if Some(i) > verb_at => {
-                let (name, inline) = body
-                    .split_once('=')
-                    .map_or((body, None), |(n, v)| (n, Some(v)));
-                (op.args.iter().enumerate().find(|(_, s)| s.name == name))
-                    .map(|(idx, s)| (idx, s, inline))
+                let name = body.split_once('=').map_or(body, |(n, _)| n);
+                op.args.iter().enumerate().find(|(_, s)| s.name == name)
             }
             _ => None,
         };
         match named {
-            Some((idx, spec, Some(inline))) => values.push((i, i, idx, spec, Some(inline))),
-            Some((idx, spec, None))
-                if i + 1 < args.len() && !declared(grammar, op, &args[i + 1]) =>
-            {
-                i += 1;
-                values.push((i - 1, i, idx, spec, Some(args[i].as_str())));
+            Some((idx, spec)) => {
+                let first = i;
+                let value = if let Some((_, inline)) = raw[i].split_once('=') {
+                    Some(inline)
+                } else if i + 1 < args.len() && !declared(grammar, op, &args[i + 1]) {
+                    i += 1;
+                    Some(raw[i].as_str())
+                } else {
+                    None
+                };
+                values.push((first, i, idx, spec, value));
             }
-            Some((idx, spec, None)) => values.push((i, i, idx, spec, None)),
-            None if a == "-h" => flags.push((i, "help")),
-            None if a.starts_with("--") && a.len() > 2 => flags.push((i, &a[2..])),
-            None if dashed(a) => flags.push((i, a)),
+            None if dashed(a) => flags.push(i),
             None => words.push(i),
         }
         i += 1;
     }
     (op, words, flags, values)
+}
+
+fn flag_name(word: &str) -> &str {
+    match word {
+        "-h" => "help",
+        "--" => word,
+        _ => word.strip_prefix("--").unwrap_or(word),
+    }
 }
 
 /// Whether a word is an option the verb's row or the table declares: never a value.
@@ -281,10 +306,9 @@ fn read_arg(spec: &ArgSpec, value: &str, cwd: &Path) -> Result<Arg, String> {
 }
 
 /// Each named argument's value, checked against its type; every refusal is pushed.
-fn read_args(
+fn read_args<'a>(
     op: &OpSpec,
-    raw: &[String],
-    line_cell: &OnceCell<CommandLine>,
+    line: impl Fn() -> &'a CommandLine,
     values: &[ValueToken<'_>],
     asked_help: bool,
     cwd: &Path,
@@ -297,10 +321,10 @@ fn read_args(
         let (name, bit) = (spec.name, 1u128 << idx);
         let expected = || format!("`--{name} <{}>`", spec.kind.word());
         let refuse = |id, message: String, expected: String| {
-            let line = line_cell.get_or_init(|| CommandLine::new(raw));
+            let line = line();
             refusal(id, message, line.span(first + 1, last + 1))
                 .expected(expected)
-                .actual(format!("`{}`", raw[first..=last].join(" ")))
+                .actual(format!("`{}`", line.argv[first + 1..=last + 1].join(" ")))
                 .fix(help_fix(Some(op.verb)))
         };
         if seen & bit != 0 {
@@ -311,20 +335,28 @@ fn read_args(
             match read_arg(spec, value, cwd) {
                 Ok(arg) => drop(args.insert(name, Some(arg))),
                 Err(want) => {
+                    let value = if first == last {
+                        value
+                    } else {
+                        &line().argv[last + 1]
+                    };
                     let msg = format!("`--{name}` takes {want}, not `{value}`");
                     errors.push(refuse(ids::CLI_ARGUMENT_MALFORMED, msg, want));
                 }
             }
         } else {
             seen |= bit;
-            let next = raw.get(last + 1).map(|w| format!("; `{w}` is an option"));
+            let next = line()
+                .argv
+                .get(last + 2)
+                .map(|w| format!("; `{w}` is an option"));
             let msg = format!("`--{name}` needs a value{}", next.unwrap_or_default());
             errors.push(refuse(ids::CLI_MISSING_ARGUMENT, msg, expected()));
         }
     }
     for (idx, spec) in op.args.iter().enumerate() {
         if !asked_help && spec.required && seen & (1u128 << idx) == 0 {
-            let line = line_cell.get_or_init(|| CommandLine::new(raw));
+            let line = line();
             let msg = format!("`{}` needs `--{}`", op.verb, spec.name);
             let d = refusal(ids::CLI_MISSING_ARGUMENT, msg, line.end())
                 .expected(op.usage())
@@ -340,13 +372,17 @@ fn read_args(
 /// request is one its row declares.
 pub fn parse(
     grammar: &Grammar,
-    args: &[String],
+    raw: &[String],
     cwd: &Path,
 ) -> Result<(&'static OpSpec, Request), Vec<Diagnostic>> {
+    // Match the public words. Read named values from the original arguments.
+    let argv = argv_with_exact(raw);
+    let args = &argv[1..];
     let line_cell = OnceCell::new();
-    let line = || line_cell.get_or_init(|| CommandLine::new(args));
-    let (op, words, flags, mut values) = scan(grammar, args);
-    let asked_help = flags.iter().any(|&(_, f)| f == "help");
+    let line = || line_cell.get_or_init(|| CommandLine::new(raw));
+    let (op, words, mut flags, mut values) = scan(grammar, args, raw);
+    let flag = |i: usize| flag_name(&args[i]);
+    let asked_help = flags.iter().any(|&i| flag(i) == "help");
     let help_op = grammar
         .ops
         .iter()
@@ -354,32 +390,27 @@ pub fn parse(
         .expect("the build requires a help row");
 
     let Some(&verb_at) = words.first() else {
-        let flag_only = |op: &'static OpSpec, fs: &[(usize, &str)]| {
-            let errors: Vec<Diagnostic> = fs
+        let flag_only = if asked_help {
+            Some(help_op)
+        } else if flags.iter().any(|&i| flag(i) == "version") {
+            flags.retain(|&i| flag(i) != "version");
+            grammar.ops.iter().find(|o| o.verb == "version")
+        } else {
+            None
+        };
+        if let Some(op) = flag_only {
+            let errors: Vec<Diagnostic> = flags
                 .iter()
-                .filter(|&&(_, name)| !takes_flag(grammar, op, name))
-                .map(|&(at, _)| unknown_flag(grammar, op, line(), at + 1))
+                .filter(|&&at| !takes_flag(grammar, op, flag(at)))
+                .map(|&at| unknown_flag(grammar, op, line(), at + 1))
                 .collect();
             if !errors.is_empty() {
                 return Err(errors);
             }
-            Ok((
+            return Ok((
                 op,
-                request(grammar, op, args, (None, None), fs, Args::new(), cwd),
-            ))
-        };
-        if asked_help {
-            return flag_only(help_op, &flags);
-        }
-        if flags.iter().any(|&(_, f)| f == "version") {
-            if let Some(op) = grammar.ops.iter().find(|o| o.verb == "version") {
-                let rest: Vec<_> = flags
-                    .iter()
-                    .copied()
-                    .filter(|&(_, n)| n != "version")
-                    .collect();
-                return flag_only(op, &rest);
-            }
+                request(grammar, op, argv, (None, None), &flags, Args::new(), cwd),
+            ));
         }
         let l = line();
         let d = refusal(ids::CLI_MISSING_VERB, "no verb was given".into(), l.end())
@@ -469,19 +500,19 @@ pub fn parse(
             "Run it without the extra words",
         ));
     }
-    for &(at, name) in &flags {
-        if !takes_flag(grammar, op, name) {
+    for &at in &flags {
+        if !takes_flag(grammar, op, flag(at)) {
             errors.push(unknown_flag(grammar, op, line(), at + 1));
         }
     }
-    let parsed_args = read_args(op, args, &line_cell, &values, asked_help, cwd, &mut errors);
+    let parsed_args = read_args(op, line, &values, asked_help, cwd, &mut errors);
     if !errors.is_empty() {
         Err(errors)
     } else if asked_help {
         let req = request(
             grammar,
             help_op,
-            args,
+            argv,
             (None, Some(op.verb.into())),
             &flags,
             Args::new(),
@@ -491,7 +522,7 @@ pub fn parse(
     } else {
         Ok((
             op,
-            request(grammar, op, args, (host, target), &flags, parsed_args, cwd),
+            request(grammar, op, argv, (host, target), &flags, parsed_args, cwd),
         ))
     }
 }
@@ -584,17 +615,18 @@ fn unknown_flag(grammar: &Grammar, op: &OpSpec, line: &CommandLine, at: usize) -
 fn request(
     grammar: &Grammar,
     op: &'static OpSpec,
-    raw: &[String],
+    argv: Vec<String>,
     (host, target): (Option<&'static str>, Option<String>),
-    given: &[(usize, &str)],
+    given: &[usize],
     args: Args,
     cwd: &Path,
 ) -> Request {
-    let flags: BTreeMap<&'static str, bool> = grammar
+    let supplied = |name: &str| given.iter().any(|&i| flag_name(&argv[i + 1]) == name);
+    let flags = grammar
         .global_flags
         .iter()
         .chain(op.flags)
-        .map(|f| (f.name, given.iter().any(|&(_, g)| g == f.name)))
+        .map(|f| (f.name, supplied(f.name)))
         .collect();
     Request {
         verb: op.verb,
@@ -602,7 +634,7 @@ fn request(
         target,
         flags,
         args,
-        argv: argv_with_exact(raw),
+        argv,
         cwd: cwd.to_path_buf(),
     }
 }
