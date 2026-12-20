@@ -1,0 +1,16 @@
+prepare = "bun install --frozen-lockfile"
+check = "bun test web/tests/scroll-timeline-browser.test.mjs"
+measured_ms = 4500
+budget_ms = 9000
+
+builds = "The script can compile generated app or oracle products through Cargo."
+
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+
+package = "exact-static-web"
+
+paths = ["web", "tools/browser/launch.mjs", "kernel/style"]
+
+reason = "Chrome plays a published animation on a named scroll timeline through its range at five scroll offsets, in development and release."

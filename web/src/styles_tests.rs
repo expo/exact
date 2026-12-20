@@ -119,6 +119,10 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
                 "repeating-linear-gradient(90deg, black 0px, transparent 18px)",
             ),
         ]),
+        AnimationTimeline => return quoted(&["auto", "--feed", "scroll()", "scroll(root x)"]),
+        AnimationRange => return quoted(&["normal", "10% 50%", "10px 200px"]),
+        TimelineScope => return quoted(&["none", "all", "--feed", "--a, --b"]),
+        ScrollTimelineName => return quoted(&["none", "--feed"]),
         TextShadow => {
             return quoted(&[
                 "none",
