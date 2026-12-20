@@ -256,7 +256,11 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         height = 48f
     }
     scene.editableIds.add(2)
+    val presses = mutableListOf<Int>()
+    var held = 0
     val footer = SceneNode(3).apply {
+        flags = FLAG_PRESSABLE
+        kind = KIND_PRESSABLE
         width = 300f
         height = 96f
         y = port.height
@@ -284,9 +288,9 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         context, scene, TextMeasurer(density),
         ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
         ExactVectorRenderer(context.assets), ExactThemeState(),
-        onPress = { _, _, _ -> error("unexpected press") },
+        onPress = { _, id, _ -> presses.add(id) },
         onScrollReport = { _, _ -> },
-        onGestureCommit = { _, _, _, _, _ -> },
+        onGestureCommit = { _, id, _, _, _ -> held = id },
         onLocalScroll = { fields.sync(false) },
     )
     content.addView(canvas)
@@ -317,18 +321,12 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         "Remount collapsed the backward selection"
     }
     check(edit.requestFocus())
-    fun drag(
-        distance: Int,
-        delay: Long = 0,
-        across: Int = 0,
-        firstPx: Int = px(distance / 2),
-        holdBeforeRelease: Long? = null,
-    ): Int {
-        val start = SystemClock.uptimeMillis()
-        val y = (edit.top + edit.bottom) * 0.5f
-        fun send(action: Int, t: Long, dy: Int, dx: Int = 0) {
+    class Stroke(val y: Float) {
+        private val start = SystemClock.uptimeMillis()
+        fun send(action: Int, t: Long, dy: Int, dx: Int = 0, returnToStart: Boolean = false) {
             val event = MotionEvent.obtain(start, start + t, action, px(100 + dx).toFloat(), y + dy, 0)
             try {
+                if (returnToStart) event.addBatch(start + t + 1, px(100).toFloat(), y, 1f, 1f, 0)
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 check(root.dispatchTouchEvent(event))
             } finally {
@@ -336,6 +334,14 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
             }
             layout()
         }
+    }
+    fun drag(
+        distance: Int,
+        delay: Long = 0,
+        across: Int = 0,
+        firstPx: Int = px(distance / 2),
+        holdBeforeRelease: Long? = null,
+    ): Int = with(Stroke((edit.top + edit.bottom) * 0.5f)) {
         send(MotionEvent.ACTION_DOWN, 0, 0)
         send(MotionEvent.ACTION_MOVE, delay + 20, firstPx, across / 2)
         send(MotionEvent.ACTION_MOVE, delay + 40, px(distance), across)
@@ -343,7 +349,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         val end = if (holdBeforeRelease == null) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
         send(end, delay + 60 + (holdBeforeRelease ?: 0), px(distance), across)
         card?.cancelDetentAnimation()
-        return height
+        height
     }
     if (sheet) {
         // The sheet owns the top band even when a move lands exactly on the threshold.
@@ -383,6 +389,18 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     drag(32)
     check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
+    fun tap(travel: Int, hold: Boolean = false) = with(Stroke(px(248).toFloat())) {
+        send(MotionEvent.ACTION_DOWN, 0, 0)
+        send(MotionEvent.ACTION_MOVE, 10, px(travel), returnToStart = true)
+        if (hold) canvas.commitGesture(footer.id, 15, "")
+        send(MotionEvent.ACTION_UP, 20, 0)
+    }
+    tap(32)
+    check(presses.isEmpty()) { "A move out and back in one batch pressed the footer" }
+    tap(1, hold = true)
+    check(held == footer.id && presses.isEmpty()) { "A long press must reach the footer without a tap" }
+    tap(1)
+    check(presses == listOf(footer.id))
 
     // Half of the editor crosses a fixed header. Only the native view paints green.
     port.y = 56f
