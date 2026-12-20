@@ -51,8 +51,11 @@ fn check_files(plan: &Plan, dir: &Path) -> std::result::Result<(), String> {
     }
     let schema = std::fs::read_to_string(dir.join("modules/storage/module.contract"))
         .map_err(|e| e.to_string())?;
-    let standard =
-        include_str!("../../../../modules/schema/src/local/install/storage/module.contract");
+    let standard = exact_module_schema::local::install::files("storage")?
+        .into_iter()
+        .find(|(path, _)| path == "module.contract")
+        .expect("storage has a contract")
+        .1;
     if !schema.split_whitespace().eq(standard.split_whitespace()) {
         return Err("Account files require the standard local/storage interface.".into());
     }

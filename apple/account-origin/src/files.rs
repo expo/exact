@@ -160,11 +160,11 @@ mod tests {
     fn an_account_source_can_await_a_binary_round_trip() {
         let app = tempfile::tempdir().unwrap();
         let dir = app.path();
-        let source = include_str!("../../../contract/tests/fixtures/account/app.contract")
-            .replace("  resource account =", "  resource saved = cachePhoto() as shape Profile else empty(subject=\"\")\n  resource account =")
-            .replace("      button \"Sign in\"", "      text saved.subject\n      button \"Sign in\"");
+        let source = include_str!("../../../apps/notes/release/app.contract")
+            .replace("  resource account =", "  resource photoInfo = cachePhoto() as shape Profile else empty(subject=\"\")\n  resource account =")
+            .replace("      button \"Sign in\"", "      text photoInfo.subject\n      button \"Sign in\"");
         fs::write(dir.join("app.contract"), source).unwrap();
-        let manifest = include_str!("../../../contract/tests/fixtures/account/app.json").replacen(
+        let manifest = include_str!("../../../apps/notes/release/app.json").replacen(
             '{',
             r#"{"packages":["local/storage"],"grants":["storage.files"],"#,
             1,
