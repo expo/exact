@@ -813,6 +813,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    #[cfg(feature = "desktop-audio")]
+    let audio = host == AdmissionHost::Portable && links.native.is_some_and(|t| t.desktop_audio);
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
     #[cfg(not(exact_core_no_std))]
@@ -915,11 +917,18 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         node_counts[n.node_type as usize] += 1;
         arm_nodes += usize::from(n.arm.is_some());
         surface_nodes += usize::from(n.surface.is_some());
-        if name == Some("Video") {
+        #[cfg(feature = "desktop-audio")]
+        let listening = audio && name == Some("Video") && native_tables::desktop_audio(p, &n);
+        #[cfg(not(feature = "desktop-audio"))]
+        let listening = false;
+        if name == Some("Video") && !listening {
             use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
-            if native_tables::is_audio(p, &n)
-                && (host != UIKit || !native_tables::foreground_audio(p, &n))
-            {
+            let sound = native_tables::is_audio(p, &n);
+            #[cfg(feature = "desktop-audio")]
+            if audio && !sound {
+                a.count_str("node.UnsupportedVideo", 1, true);
+            }
+            if sound && (host != UIKit || !native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
             if !matches!(host, UIKit | AppKit | AndroidCanvas) {
@@ -990,7 +999,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 {
                     Some("handlers.submit-target")
                 }
-                E::Error if has_error && name != Some("Image") => Some("handlers.error-target"),
+                #[cfg(feature = "desktop-audio")]
+                E::Ended if audio && !listening => Some("handlers.ended-target"),
+                #[cfg(feature = "desktop-audio")]
+                E::Error if audio && !listening && links.property_mask & IMAGE_ERRORS == 0 => {
+                    Some("handlers.error-target")
+                }
+                E::Error if has_error && name != Some("Image") && !listening => {
+                    Some("handlers.error-target")
+                }
                 E::Scrolldragstart if has_drag_start && !is_refresh_owner(n.node_type) => {
                     Some("handlers.scrolldragstart-target")
                 }

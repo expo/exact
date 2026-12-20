@@ -518,6 +518,13 @@ impl Links {
             }
             let selected = SELECT & self.property_mask;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
+            #[cfg(feature = "desktop-audio")]
+            if host == AdmissionHost::Portable
+                && self.native.is_some_and(|tables| tables.desktop_audio)
+                && matches!(key, "handlers.event.ended" | "handlers.event.error")
+            {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
@@ -529,7 +536,8 @@ impl Links {
                         && (appkit || host == AdmissionHost::Gtk || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| {
-                    (host.supports_clipboard()
+                    ((host.supports_clipboard()
+                        || host == AdmissionHost::Portable && self.clipboard.is_some())
                         && key == "command.copyText"
                         && self.property_mask & CLIPBOARD_WRITER != 0)
                         .then_some(Lower::Metadata)
