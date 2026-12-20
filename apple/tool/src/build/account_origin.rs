@@ -89,6 +89,10 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
         (selection::native(plan, "Image"), "images"),
         (selection::native(plan, "Svg"), "vector drawings (`svg`)"),
         (dialogs, "alerts, dialogs or back guards"),
+        (
+            selection::geometry_scroll(plan),
+            "scroll geometry from `exactGeometry`",
+        ),
         (selection::field_submit(plan), "a field's `submit` handler"),
         (
             selection::separator_keys(plan),

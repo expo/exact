@@ -480,7 +480,15 @@ fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
     // A field with a value and one input handler is the session's own: the app is admitted.
     assert!(selected(&[]).unwrap().is_some());
     let input = "input value=draft input=typeTitle";
-    let cases: [(&[(&str, &str)], &str); 5] = [
+    let cases: [(&[(&str, &str)], &str); 6] = [
+        (
+            &[
+                ("type Note = {", "type Insets = { top: number }\ntype ScrollFact = { adjustedContentInset: Insets }\ntype Box = { scroll: ScrollFact? }\ntype Note = {"),
+                ("  resource account =", "  resource box = exactGeometry(\"port\") as shape Box\n  resource account ="),
+                ("list virtualized=true", "list id=\"port\" virtualized=true"),
+            ],
+            "scroll geometry",
+        ),
         (&[(input, "input value=draft input=typeTitle submit=signIn")], "`submit`"),
         (
             &[(

@@ -97,10 +97,17 @@ fn account_development_build_publishes_the_bundle_with_its_view_entry() {
         Some(&fixture.join("app.json")),
         true,
     );
-    let held = account_link(&link_map(&account)).unwrap();
+    let map = link_map(&account);
+    let held = account_link(&map).unwrap();
     assert!(held
         .iter()
         .any(|s| s == "_exact_account_view_development_sites"));
+    for entry in [
+        "exact_session_next_scroll_sample",
+        "exact_session_update_scroll_geometry",
+    ] {
+        assert!(link::live(&map, entry).is_empty(), "{entry}");
+    }
     assert!(account.bundle.join("Info.plist").is_file());
     assert!(account.bundle.join("hello.sites").is_file());
 }
