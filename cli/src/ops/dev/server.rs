@@ -672,37 +672,37 @@ fn resolve_request(dir: &Path, routes: &[RouteRow], raw_target: &str) -> Resolve
             body,
         })
     };
-    let path = exact_location::decode_url(raw_path.trim_start_matches('/'), false);
-    let rel = if path.is_empty() { "index.html" } else { &path };
-    // As published: a non-HTML file answers before a pattern such as `/:name`.
+    let serve = |row: &RouteRow| match &row.redirect {
+        Some(target) => Some(Resolved::Redirect {
+            status: row.status.unwrap_or(308),
+            location: row.location(raw_target, target)?,
+        }),
+        None => file(row.document.as_deref()?, row.status.unwrap_or(200)),
+    };
     let exact = routes.iter().find(|r| r.pattern == raw_path);
-    if let Some(response) = file(rel, 200).filter(|_| exact.is_none() && !rel.ends_with(".html")) {
+    if let Some(response) = exact.and_then(serve) {
         return response;
     }
-    if let Some(row) = exact.or_else(|| match_route(routes, raw_path)) {
-        if let Some(target) = &row.redirect {
-            if let Some(location) = row.location(raw_target, target) {
-                return Resolved::Redirect {
-                    status: row.status.unwrap_or(308),
-                    location,
-                };
-            }
-        } else if let Some(response) = row
-            .document
-            .as_ref()
-            .and_then(|doc| file(doc, row.status.unwrap_or(200)))
-        {
-            return response;
-        }
+
+    let path = exact_location::decode_url(raw_path.trim_start_matches('/'), false);
+    let rel = if path.is_empty() { "index.html" } else { &path };
+    let ext = Path::new(rel).extension().unwrap_or_default();
+    let html = ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm");
+    let direct = || file(rel, 200);
+    let pattern = || match_pattern(routes, raw_path).and_then(serve);
+    // As in static publication, an escaped slash belongs to the parameter.
+    if html || raw_path.contains("%2F") || raw_path.contains("%2f") {
+        pattern().or_else(direct)
+    } else {
+        direct().or_else(pattern)
     }
-    file(rel, 200)
-        .or_else(|| file(&format!("{}/index.html", rel.trim_end_matches('/')), 200))
-        .or_else(|| file("404.html", 404))
-        .unwrap_or_else(|| Resolved::File {
-            status: 404,
-            content_type: "text/html; charset=utf-8",
-            body: b"<!doctype html><html><body><h1>404 Not Found</h1></body></html>".to_vec(),
-        })
+    .or_else(|| file(&format!("{}/index.html", rel.trim_end_matches('/')), 200))
+    .or_else(|| file("404.html", 404))
+    .unwrap_or_else(|| Resolved::File {
+        status: 404,
+        content_type: "text/html; charset=utf-8",
+        body: b"<!doctype html><html><body><h1>404 Not Found</h1></body></html>".to_vec(),
+    })
 }
 
 impl RouteRow {
@@ -728,7 +728,7 @@ impl RouteRow {
     }
 }
 
-pub fn match_route<'a>(routes: &'a [RouteRow], path: &str) -> Option<&'a RouteRow> {
+fn match_pattern<'a>(routes: &'a [RouteRow], path: &str) -> Option<&'a RouteRow> {
     fn parts(path: &str) -> impl Iterator<Item = &str> {
         path.split('/').filter(|s| !s.is_empty())
     }
