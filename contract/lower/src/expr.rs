@@ -198,6 +198,40 @@ pub(crate) struct FnBudget {
 }
 
 const MAX_FN_DEPTH: u32 = 32;
+
+/// The calls one evaluation of `name`'s body makes, through every `fn` it
+/// calls, saturating at [`MAX_FN_EXPANSIONS`]; `stack` guards a cycle,
+/// which the type checker refuses before lowering.
+fn fn_calls(l: &mut Lowerer<'_>, name: &str, stack: &mut Vec<String>) -> u32 {
+    if let Some(&n) = l.fn_calls.get(name) {
+        return n;
+    }
+    let Some((_, body)) = l.fns.get(name).copied() else {
+        return 0;
+    };
+    if stack.iter().any(|s| s == name) || stack.len() as u32 > MAX_FN_DEPTH {
+        return MAX_FN_EXPANSIONS;
+    }
+    stack.push(name.to_owned());
+    let callees: Vec<String> = body
+        .walk()
+        .filter_map(|e| match e {
+            Expr::Call(f, _, _) if l.fns.contains_key(f.as_str()) => Some(f.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut n = 0u32;
+    for callee in callees {
+        n = n.saturating_add(1 + fn_calls(l, &callee, stack));
+        if n >= MAX_FN_EXPANSIONS {
+            n = MAX_FN_EXPANSIONS;
+            break;
+        }
+    }
+    stack.pop();
+    l.fn_calls.insert(name.to_owned(), n);
+    n
+}
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
 
@@ -676,6 +710,52 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
+        // A `fn` with parameters compiles once into `plan.functions` and each call runs
+        // it (`CallFn`); a motion value stays inline, where the host reads its timing.
+        let allow_call_fn = !motion && !f.params.is_empty();
+        // A shared body runs once per call, so the calls it makes are bounded
+        // as the inline expansion they replace is.
+        if allow_call_fn && fn_calls(l, name, &mut Vec::new()) >= MAX_FN_EXPANSIONS {
+            return err(
+                "lower-fn-size",
+                format!(
+                    "`{name}` makes more than {MAX_FN_EXPANSIONS} calls through the functions it calls; move shared work into a `derive`"
+                ),
+                span,
+            );
+        }
+        if allow_call_fn {
+            let fn_id = match l.compiled_fns.get(name) {
+                Some(&id) => id,
+                None => {
+                    // Callees are stored before their callers: the type checker refuses a cycle.
+                    let param_tys = &l.types.shapes.fns[name].0;
+                    let params = (f.params.iter().zip(param_tys).enumerate())
+                        .map(|(i, (p, ty))| (p.name.clone(), Ref::Local(i as u32), ty.clone()))
+                        .collect();
+                    let mut body_scope = Scope::default();
+                    body_scope.push(params);
+                    let mut body_locals = f.params.len() as u16;
+                    let mut body = Asm::new();
+                    l.fn_budget.depth += 1;
+                    let compiled =
+                        compile_value(l, &mut body, shared, &body_scope, &mut body_locals, false);
+                    l.fn_budget.depth -= 1;
+                    compiled?;
+                    let code = l.b.code(body);
+                    let id = l.b.function(f.params.len() as u16, code);
+                    l.compiled_fns.insert(name.to_owned(), id);
+                    id
+                }
+            };
+            let param_tys = l.types.shapes.fns[name].0.clone();
+            for (arg, want) in args.iter().zip(&param_tys) {
+                let have = compile(l, asm, arg, scope, locals)?;
+                crate::tagged_enums::coerce_id(asm, &have, want);
+            }
+            asm.call_fn(fn_id);
+            return Ok(l.types.shapes.fns[name].1.clone());
+        }
         // Expand in a scope containing only the parameters (LLP 1017 P5).
         if l.fn_budget.depth > MAX_FN_DEPTH {
             return err(

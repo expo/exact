@@ -18,7 +18,7 @@ fn before(op: Opcode) -> &'static [u8] {
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
         | FailedMutation | FailureMutation | CurrentResource | HasMoreResource | CappedResource
         | PendingMoreResource | FailedMoreResource | FailureMoreResource | MoreResource
-        | RetryResource => &[],
+        | RetryResource | CallFn => &[],
     }
 }
 
@@ -30,6 +30,7 @@ fn table(p: &Plan, operand: Operand) -> Option<usize> {
         Operand::Idx("types") => p.types.len(),
         Operand::Idx("resources") => p.resources.len(),
         Operand::Idx("mutations") => p.mutations.len(),
+        Operand::Idx("functions") => p.functions.len(),
         Operand::Idx(other) => panic!("declare the length of table {other}"),
         _ => return Option::None,
     })
@@ -123,7 +124,40 @@ fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // Three invalid values per indexed operand.
-    assert_eq!(trapped, 24 * 3);
+    assert_eq!(trapped, 25 * 3);
+}
+
+/// A function body is plan bytes too: one that calls itself, or takes more
+/// arguments than the stack holds, traps instead of overflowing the host stack.
+#[test]
+fn a_function_that_calls_itself_or_lacks_its_arguments_traps() {
+    let mut p = plan();
+    let call = |id: u32| {
+        [
+            &[Opcode::CallFn as u8][..],
+            &id.to_le_bytes(),
+            &[Opcode::Return as u8],
+        ]
+        .concat()
+    };
+    let mut b = exact_plan::builder::PlanBuilder::from_plan(p.clone());
+    let mut body = exact_plan::asm::Asm::new();
+    body.call_fn(exact_plan::FunctionsId(0))
+        .simple(Opcode::Return);
+    let code = b.code(body);
+    b.function(0, code);
+    p = b.finish().unwrap();
+    let steps = lower(&call(0)).unwrap();
+    assert!(matches!(
+        run(&steps, &p, &mut Snapshot),
+        Err(Trap::CallDepth { .. })
+    ));
+    p.functions[0].arity = 1;
+    let steps = lower(&call(0)).unwrap();
+    assert!(matches!(
+        run(&steps, &p, &mut Snapshot),
+        Err(Trap::Malformed { pc: 0 })
+    ));
 }
 
 /// The accessor this check replaced indexed the strings table directly.

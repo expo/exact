@@ -1,4 +1,5 @@
-//! LLP 1017 P5: `fn` in Contract, expanded inline, proven on the runner.
+//! LLP 1017 P5: `fn` in Contract, proven on the runner. A `fn` with parameters is
+//! compiled once into `plan.functions` and called with `CallFn`.
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
@@ -259,7 +260,10 @@ fn run_forwarded(source: &str, bindings: usize) -> Runner<NoData> {
     use exact_plan::Opcode;
     let plan = contract::compile(source).unwrap();
     let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
-    let ops: Vec<_> = crate::exact_runner::vm::instructions(plan.code(plan.actions[0].body))
+    // A called `fn` is compiled once, so its bindings are in its own body.
+    let bodies = std::iter::once(plan.actions[0].body).chain(plan.functions.iter().map(|f| f.body));
+    let ops: Vec<_> = bodies
+        .flat_map(|body| crate::exact_runner::vm::instructions(plan.code(body)))
         .map(|i| i.unwrap().op)
         .collect();
     let count = |op| ops.iter().filter(|&&o| o == op).count();
@@ -291,7 +295,8 @@ component App:
   view:
     text `${result}`
 "#;
-    let runner = run_forwarded(source, 3);
+    // Arguments are the callee's locals: no call binds one.
+    let runner = run_forwarded(source, 0);
     assert_eq!(runner.slot("result"), Some(&Value::Number(739.0)));
 }
 
@@ -323,6 +328,36 @@ component App:
   view:
     text label
 "#;
-    let runner = run_forwarded(source, 2);
+    let runner = run_forwarded(source, 0);
     assert_eq!(runner.slot("label"), Some(&Value::str("41")));
+}
+
+/// A `fn` called from many places is one body in the plan: copying it at each
+/// call grew the plan with every call site.
+#[test]
+fn a_fn_called_from_many_actions_is_compiled_once() {
+    let calls: String = (0..8)
+        .map(|i| format!("  action a{i}:\n    n = score(n, {i})\n"))
+        .collect();
+    let source = format!(
+        "fn score(x: number, y: number) -> number = x * 31 + y * 17 + (x > y ? x - y : y - x)\ncomponent App:\n  state n = 1\n{calls}  view:\n    text `${{n}}`\n"
+    );
+    let plan = contract::compile(&source).unwrap();
+    let [score] = plan.functions.as_slice() else {
+        panic!("one compiled body: {:?}", plan.functions)
+    };
+    assert_eq!(score.arity, 2);
+    let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let mut runner = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    runner.act("a3", vec![]).unwrap();
+    runner.act("a5", vec![]).unwrap();
+    // score(1, 3) = 31 + 51 + 2 = 84; score(84, 5) = 2604 + 85 + 79 = 2768.
+    assert_eq!(runner.slot("n"), Some(&Value::Number(2768.0)));
 }

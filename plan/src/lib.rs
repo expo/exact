@@ -484,6 +484,12 @@ impl Plan {
         self.validate_components()
     }
 
+    /// How many values `CallFn` of `functions[id]` takes from the stack; 0 for an
+    /// index the plan does not hold, which validation refuses.
+    pub fn call_arity(&self, id: u64) -> usize {
+        (self.functions.get(id as usize)).map_or(0, |f| usize::from(f.arity))
+    }
+
     /// The continuation and identity of a paginated resource (LLP 1262).
     pub fn pagination(&self, resource: ResourcesId) -> Option<&ResourcePagesRow> {
         self.resource_pages

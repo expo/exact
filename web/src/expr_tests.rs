@@ -1241,8 +1241,9 @@ component App:
     )
     .unwrap();
     let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
-    assert_eq!(js.matches("l0)=>").count(), 1, "{js}");
-    assert!(!js.contains("const l0"), "{js}");
+    // The computed argument is bound once, by the call, and read inside the body.
+    assert_eq!(js.matches("(s0>0)").count(), 1, "{js}");
+    assert!(!js.contains("const "), "{js}");
 }
 
 #[test]

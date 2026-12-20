@@ -412,6 +412,10 @@ struct BodyFlow {
 }
 
 fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
+    analyze_flow_with(plan, code, &[])
+}
+
+fn analyze_flow_with(plan: &Plan, code: Code, locals: &[AssetFlow]) -> Option<BodyFlow> {
     let insns = instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
@@ -421,7 +425,7 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
         .map(|(i, ins)| (ins.pc, i))
         .collect();
     let mut stored: BTreeMap<u32, AssetFlow> = BTreeMap::new();
-    let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), &[], &mut stored);
+    let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), locals, &mut stored);
     Some(BodyFlow { returned, stored })
 }
 
@@ -619,6 +623,14 @@ fn analyze_flow_range(
                 }
                 Opcode::Pop => {
                     stack.pop();
+                }
+                // A function's body flows as if written here, its arguments as its locals.
+                Opcode::CallFn => {
+                    let at = stack.len().saturating_sub(plan.call_arity(a0));
+                    let args = stack.split_off(at);
+                    let body = plan.functions[a0 as usize].body;
+                    let flow = analyze_flow_with(plan, body, &args);
+                    stack.push(flow.map(|f| f.returned).unwrap_or_default());
                 }
                 Opcode::StoreSlot => {
                     let v = stack.pop().unwrap_or_default();

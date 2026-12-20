@@ -133,7 +133,7 @@ pub(super) fn stores_live(
             O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, Some(Other)),
             O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Eq | O::Ne | O::Lt | O::Le | O::Gt
             | O::Ge | O::Concat => (2, Some(Other)),
-            O::List => (id, Some(Other)),
+            O::List | O::CallFn => (if inst.op == O::List { id } else { plan.call_arity(id) as u64 }, Some(Other)),
             O::NativeProps => (id * 2, Some(Other)),
             O::Record => (
                 u64::from(plan.type_(exact_plan::TypesId(id as u32)).fields.len),

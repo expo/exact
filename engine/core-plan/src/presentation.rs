@@ -1011,6 +1011,7 @@ fn dataset_expression<const PRESENCE: bool>(
             | Op::PendingMutation
             | Op::FailedMutation
             | Op::FailureMutation => 0,
+            Op::CallFn => usize::from(plan.functions.get(id)?.arity),
         };
         let start = stack.len().checked_sub(pop)?;
         stack.truncate(start);

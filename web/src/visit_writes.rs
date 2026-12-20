@@ -588,6 +588,7 @@ impl Graph {
                     locals.extend([list, self.clean]);
                     continue;
                 }
+                CallFn => plan.call_arity(id as u64),
             };
             let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
             let value = if carries {

@@ -85,6 +85,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Unwrap | O::Pop | O::BindLocal | O::DropLocal | O::Return => Lowered("the stack discipline it states"),
         O::LoadLocal => Lowered("the local, by its index from the first"),
         O::Call => Lowered("by the function's own disposition"),
+        O::CallFn => Lowered("the function's body, its arguments as its locals"),
         O::Map => Lowered("{0}.map((x,i)=>body)"),
         O::Filter => Lowered("{0}.filter((x,i)=>body)"),
         O::PendingResource => Lowered("resources[i].pending"),
@@ -206,6 +207,8 @@ pub(crate) struct Scope {
     pub(crate) component_def_has_actions: bool,
     pub(crate) component_def_has_slot: bool,
     pub(crate) enclosing_kept: Option<String>,
+    /// A compiled-once `fn` body's arguments, its first locals.
+    fn_args: Option<Vec<Entry>>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
@@ -475,7 +478,8 @@ fn lower_checked(
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
-    let (mut stack, mut locals, mut choices) = (Vec::<Entry>::new(), Vec::<Entry>::new(), vec![]);
+    let mut locals: Vec<Entry> = scope.fn_args.clone().unwrap_or_default();
+    let (mut stack, mut choices) = (Vec::<Entry>::new(), vec![]);
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
     let mut projected_record = false;
@@ -1150,6 +1154,46 @@ fn lower_checked(
                     } else {
                         printed
                     })
+                }
+                // A compiled-once body is lowered at its call. A computed argument
+                // is bound once, as an inline call's `BindLocal` binds it.
+                Opcode::CallFn => {
+                    let row = plan.functions.get(id as usize).ok_or("function index")?;
+                    let base = (stack.len().checked_sub(usize::from(row.arity)))
+                        .ok_or("call_fn arguments")?;
+                    let mut inner = scope.clone();
+                    let mut params = Vec::new();
+                    let mut values = Vec::new();
+                    let args = (stack.drain(base..).enumerate())
+                        .map(|(n, arg)| {
+                            if arg.value.is_some() || arg.simple_read() {
+                                return arg;
+                            }
+                            let name = format!("f{}_{n}", i.pc);
+                            params.push(name.clone());
+                            values.push(arg.js);
+                            entry(name, false)
+                        })
+                        .collect();
+                    inner.fn_args = Some(args);
+                    let mut body = lower_checked(
+                        plan,
+                        row.body,
+                        &inner,
+                        errors.as_deref_mut(),
+                        traps,
+                        navigation.as_deref_mut(),
+                    )?;
+                    if !params.is_empty() {
+                        body.js = format!(
+                            "(({})=>{})({})",
+                            params.join(","),
+                            body.js,
+                            values.join(",")
+                        );
+                        body.value = None;
+                    }
+                    Some(body)
                 }
                 Opcode::Call if id == Stdlib::RangeFrame as u32 => {
                     let end = pop(&mut stack)?.js;
