@@ -64,7 +64,7 @@ fn has_manifest_refusal(diagnostics: &[PreflightDiagnostic]) -> bool {
     diagnostics.iter().any(|issue| {
         !issue.pointer.is_empty()
             || issue.code.starts_with("manifest-")
-            || issue.code == crate::preflight::MODULE_REQUIREMENT
+            || issue.source_span().is_some()
     })
 }
 

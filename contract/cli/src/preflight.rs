@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub(crate) const MODULE_REQUIREMENT: &str = "contract-module-requirement-unsupported";
+const MODULE_REQUIREMENT: &str = "contract-module-requirement-unsupported";
 
 impl CompileError {
     /// A local requirement belongs to the module source, whose compiled declaration
@@ -68,6 +68,12 @@ pub struct PreflightDiagnostic {
 }
 
 impl PreflightDiagnostic {
+    /// A refusal in authored source has a span in place of a manifest pointer.
+    pub fn source_span(&self) -> Option<Span> {
+        let (_, span) = self.call.as_deref()?;
+        self.pointer.is_empty().then_some(*span)
+    }
+
     /// Render this refusal with the build CLI's diagnostic fields.
     pub fn to_json(&self) -> Value {
         let mut row = json!({"code": self.code, "id": self.code, "file": self.file,
@@ -75,7 +81,7 @@ impl PreflightDiagnostic {
         if let Some(name) = &self.name {
             row["name"] = json!(name);
         }
-        if let Some((_, span)) = self.call.as_deref().filter(|_| self.pointer.is_empty()) {
+        if let Some(span) = self.source_span() {
             row["line"] = span.line.into();
             row["col"] = span.col.into();
             row["end_col"] = span.end_col.into();
