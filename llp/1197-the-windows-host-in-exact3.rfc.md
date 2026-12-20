@@ -43,15 +43,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current
-  directory, parent and folders on the current page. Retire the
-  previous keys on a successful read. Sort the full name list before
+  directory, parent and folders on the current page for navigation.
+  Keep separate keys for regular files. Only **Preview** requests
+  their contents. Read through the same document grant and directory
+  handle. Limit the filesystem result to 12 KiB of UTF-8 before
+  decoding. Strip one leading byte order mark. Reject control characters
+  except tabs and line endings. Render plain text. Close the preview
+  when the filter or selection changes. Retire previous keys on a
+  successful directory read. Sort the full name list before
   requesting metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
   Match the row highlight by the same key. Filtering changes the row
   number. Hide the selection and its actions while the entry is filtered out.
-  Arrow keys move
-  one row and Home and End reveal the first and last row on the page.
+  Arrow keys move one row. Home and End reveal the first and last
+  row on the page.
   Focus the selection action so Enter opens a selected folder. With
   the packaged clipboard grant, copy only the selected display name.
   [Check navigation,

@@ -185,8 +185,14 @@ field to clear it. Press Tab to return to the folder controls.
 
 Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.
-Only folders allow **Open folder**. Files cannot change the directory
-or open file contents.
+Only folders allow **Open folder**. Files cannot change your files.
+
+Select a file and choose **Preview** to read UTF-8 text up to 12 KiB.
+From the keyboard, select the file with the arrows, press Tab to reach
+**Preview** and press Enter. Escape or **Hide** closes the preview.
+Changing the selection or filter closes it too. A preview shows the
+file as it was when you opened it. Close and reopen it to read changes.
+Only the preview command requests file contents.
 
 Use Up and Down to select a row. Home and End jump to the first and
 last rows on the page. Enter opens the selected folder or clears a
