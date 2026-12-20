@@ -18,6 +18,7 @@ use crate::{
 };
 use exact_apple_tool::{
     build::{
+        account_origin::Account,
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
         compile_macos_release, core_archive_recipe, delivery, link_swift_product,
@@ -61,7 +62,7 @@ pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Ve
 fn compile_mapped_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<exact_apple_tool::build::account_origin::Account>), String> {
+) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<Account>), String> {
     let entry = app_dir.join("app.contract");
     if !entry.is_file() {
         return Err(format!(
@@ -84,7 +85,12 @@ fn compile_mapped_app(
         contract::PortCompiled::Ordinary(plan, map) => Ok((plan, map, None, None)),
         contract::PortCompiled::Collection(coll) => {
             let account = crate::admit::collection_product(&coll)?;
-            Ok((coll.plan.into_plan(), coll.map, Some(coll.envelope), account))
+            Ok((
+                coll.plan.into_plan(),
+                coll.map,
+                Some(coll.envelope),
+                account,
+            ))
         }
     }
 }
@@ -201,7 +207,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         }
     }
     for (enabled, path) in [
-        (s.account.is_some(), "apple/account-origin/swift/AccountOriginHost.swift"),
+        (
+            s.account.is_some(),
+            "apple/account-origin/swift/AccountOriginHost.swift",
+        ),
         (s.account.is_some(), "apple/auth/swift/AuthHost.swift"),
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
@@ -363,12 +372,55 @@ struct PresentedApp {
     plan_bytes: Vec<u8>,
     plan_digest: String,
     origin_envelope: Option<Vec<u8>>,
-    account: Option<exact_apple_tool::build::account_origin::Account>,
+    account: Option<Account>,
     packages: local::Packages,
     resources: crate::resources::Resources,
 }
 
 impl PresentedApp {
+    fn select(&self, config: &mut MacosAppConfig, release: bool) -> SelectedPlan {
+        config.url_schemes = self.packages.url_schemes();
+        if let Some(account) = &self.account {
+            config.worker_engine = false;
+            let (scheme, _) = account
+                .callback
+                .split_once(':')
+                .expect("validated callback");
+            config.url_schemes.push(scheme.into());
+        }
+        let mut selected = select::select_with_modules(
+            &self.plan,
+            config,
+            release,
+            self.packages.local_views(),
+            self.packages.calls,
+        );
+        if self.origin_envelope.is_some() {
+            selected.origin = true;
+            selected.archive_plan.ibex_carrier = false;
+            selected.no_std = false;
+            selected.styled_measure = true;
+            selected.captured = None;
+            selected.archive_plan.piece = if let Some(account) = &self.account {
+                // The account door owns the carrier and supplies exactTime.
+                selected.account = Some(account.clone());
+                selected.transport = false;
+                selected.archive_plan.wall_clock = false;
+                "account-origin".into()
+            } else {
+                "origin".into()
+            };
+            // `exact-apple-origin` supports the full capability-selected scene catalogue
+            // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
+            // while keeping `tier2` and `custom_fonts` off until wired into Origin.
+            selected.archive_plan.tier2 = false;
+            selected.tier2 = false;
+            selected.custom_fonts = false;
+        }
+
+        selected
+    }
+
     fn framed(&self) -> bool {
         self.plan_bytes.starts_with(crate::bundle_plan::MAGIC)
     }
@@ -517,40 +569,11 @@ fn build_compiled(
     config.validate_workspace(plan)?;
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let ibc = crate::calls::compile(plan, app_dir, &config, origin.is_some(), options.release)?;
-    config.url_schemes = packages.url_schemes();
-    let mut selected = select::select_with_modules(
-        plan,
-        &config,
-        options.release,
-        packages.local_views(),
-        packages.calls,
-    );
-    if let Some(account) = &compiled.account {
-        selected.account = Some(account.clone());
-        selected.transport = false;
-        selected.worker_engine = false;
-        selected.archive_plan.wall_clock = false;
-        config.url_schemes.push(account.callback.split_once(':').unwrap().0.into());
-    }
+    let mut selected = compiled.select(&mut config, options.release);
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package = crate::calls::store_package(app_dir, use_pack)?;
     }
-    if origin.is_some() {
-        selected.origin = true;
-        selected.archive_plan.ibex_carrier = false;
-        selected.no_std = false;
-        selected.styled_measure = true;
-        selected.captured = None;
-        selected.archive_plan.piece = if selected.account.is_some() { "account-origin" } else { "origin" }.to_owned();
-        // `exact-apple-origin` supports the full capability-selected scene catalogue
-        // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
-        // while keeping `tier2` and `custom_fonts` off until wired into Origin.
-        selected.archive_plan.tier2 = false;
-        selected.tier2 = false;
-        selected.custom_fonts = false;
-    }
-
     let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
     crate::admit::check_list_placement(plan, linked).map_err(|r| r.message)?;
     let mut out_dir = options
@@ -828,7 +851,10 @@ fn build_compiled(
     swift_args.extend(strings(&["-Xlinker", "-dead_strip"]));
     for (enabled, symbol) in [
         (selected.worlds, "_exact_snapshot_admits_canvas"),
-        (selected.origin && selected.account.is_none(), "_exact_apple_origin_start"),
+        (
+            selected.origin && selected.account.is_none(),
+            "_exact_apple_origin_start",
+        ),
     ] {
         if enabled {
             swift_args.extend(strings(&["-Xlinker", "-u", "-Xlinker", symbol]));

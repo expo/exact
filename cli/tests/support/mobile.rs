@@ -427,9 +427,12 @@ fn apple_collection_preflight_selects_the_standalone_product() {
         "column gap=8:\n      link href=\"/\" target=\"_blank\":\n        text \"Open another window\"",
     );
     let second = [("app.contract", windows.as_bytes()), account[1]];
+    let field = notes.replace("input=typeDraft", "input=typeDraft submit=add");
+    let submit = [("app.contract", field.as_bytes()), account[1]];
     for (files, reason) in [
         (bundled.as_slice(), "bundled `app.ibc`"),
         (second.as_slice(), "one window"),
+        (submit.as_slice(), "a field's `submit` handler"),
     ] {
         let (refused, scratch) = super::run("exact check macos", files);
         assert_eq!(refused.verdict, Verdict::Findings, "{refused:?}");

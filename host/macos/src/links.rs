@@ -244,6 +244,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     if selected.origin {
         if let Some(account) = &selected.account {
             account.appkit_links(header, swift);
+            swift.push_str(include_str!("../swift/AccountSigning.swift"));
             swift.push_str("let exact_session_identifiers = exact_account_view_identifiers\n");
             swift.push_str("let queryAppScrollQuiet = exact_account_view_scroll_quiet\nlet setAppScrollInteractive = exact_account_view_scroll_interactive\n");
         } else {
@@ -515,7 +516,11 @@ fn emit_transport_and_clock_links(
     }
     let worker = |call| if selected.worker_engine { call } else { "" };
     let attach = worker("WorkerSessionHost.attach(to: host, session: session)");
-    let detach = if selected.account.is_some() { "closeAuthHost(host)" } else { worker("WorkerSessionHost.detach(from: host)") };
+    let detach = if selected.account.is_some() {
+        "closeAuthHost(host)"
+    } else {
+        worker("WorkerSessionHost.detach(from: host)")
+    };
     if selected.transport {
         swift.push_str(&format!(
             r#"func attachAppTransport(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{

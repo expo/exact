@@ -1,16 +1,12 @@
 import AppKit
-import Security
 
 @MainActor
 enum MacAccountStartup {
   static func begin(in view: SessionView) {
     guard let window = view.window as? ExactWindow else { return }
-    // An unentitled read can return item-not-found even when the subsequent add would fail.
-    guard let id = Bundle.main.bundleIdentifier, let task = SecTaskCreateFromSelf(nil),
-      let app = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil) as? String,
-      app.hasSuffix("." + id), groups(task, match: app)
-    else {
-      let why = "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group."
+    guard let id = Bundle.main.bundleIdentifier, MacAccountSigning.allows(id) else {
+      let why =
+        "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group."
       let label = NSTextField(wrappingLabelWithString: why)
       label.frame = view.bounds.insetBy(dx: 20, dy: 20)
       label.autoresizingMask = [.width, .height]
@@ -58,11 +54,5 @@ enum MacAccountStartup {
       accountOriginAuthorize(current, url, callback, done)
     }
     host.begin()
-  }
-
-  private static func groups(_ task: SecTask, match app: String) -> Bool {
-    guard let value = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil)
-    else { return true }
-    return value as? [String] == [app]
   }
 }

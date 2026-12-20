@@ -23,32 +23,16 @@ let exact_session_take_renewed = exact_account_view_take_renewed
 /// The manifest's sign-in record: issuer, endpoints, client, callback, secret, scopes, grants.
 func accountOriginRecord() -> String { "com.example.app:/record" }
 
-/// Opens the sign-in sheet for the door's step over `view` through the sign-in hooks' C entry.
 func accountOriginAuthorize(
   _ view: SessionView, _ url: String, _ callback: String,
   _ done: @escaping AccountOriginHost.SheetDone
 ) {
-  final class Heard {
-    let done: AccountOriginHost.SheetDone
-    init(_ done: @escaping AccountOriginHost.SheetDone) { self.done = done }
-  }
-  let heard = Unmanaged.passRetained(Heard(done)).toOpaque()
-  var (url, callback) = (url, callback)
-  let emptyByte: UInt8 = 0
-  withUnsafePointer(to: emptyByte) { emptyPtr in
-    url.withUTF8 { u in
-      callback.withUTF8 { c in
-        exactAppleAuthStart(
-          Unmanaged.passUnretained(view).toOpaque(), u.baseAddress ?? emptyPtr, u.count,
-          c.baseAddress ?? emptyPtr, c.count, heard
-        ) { context, end, bytes, count in
-          let heard = Unmanaged<Heard>.fromOpaque(context!).takeRetainedValue()
-          let text = bytes.map {
-            String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self)
-          }
-          heard.done(end, text)
-        }
-      }
+  guard let request = URL(string: url) else { return done(2, nil) }
+  startAuthSignIn(view, requestUrl: request, callbackUri: callback) {
+    switch $0 {
+    case .callback(let returned): done(0, returned)
+    case .cancelled: done(1, nil)
+    case .refused, .failed: done(2, nil)
     }
   }
 }

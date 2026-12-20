@@ -1,13 +1,6 @@
-//! The account-origin link unit (LLP 1172.026.006 §8, LLP 1172.009 E15). An app whose origin
-//! collection declares `partition account keep-sealed` and whose `app.json` signs in is an
-//! account product: it links `exact-apple-account-origin` in place of the origin archive and
-//! the sign-in archive, both of which it carries, so one archive holds the session's entries;
-//! it compiles the account origin's Swift host, and its `Links.swift` names the account scene
-//! and view entries, and no origin registry or origin view entry, with the manifest's sign-in
-//! record. An account partition without a sign-in is refused at its declaration, with the
-//! remedy, and so is an account app that uses what the account archive does not carry yet
-//! (gestures, drag to reorder, images, dialogs and the field readers beyond text): the build
-//! names each, so no account app fails at its link. Every other app gets none of it (P9).
+//! Both Apple hosts link one account archive in place of the installation origin and
+//! sign-in archives (LLP 1172.026.006 §8, LLP 1172.009 E15). The declaration selects
+//! the archive, the door's record and the view hooks together.
 use super::*;
 use exact_plan::collection::CollectionPlan;
 
@@ -60,10 +53,7 @@ pub(super) fn record(
     .chain(grants)
     .map(String::as_str)
     .collect();
-    if fields
-        .iter()
-        .any(|value| value.chars().any(|c| c.is_control()))
-    {
+    if fields.iter().any(|s| s.chars().any(char::is_control)) {
         return Err(
             "the sign-in record cannot contain control characters or newlines; fix app.json auth fields"
                 .into(),
@@ -110,10 +100,7 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
     .collect()
 }
 
-/// The record of an account product, from its admitted collection, its manifest and the
-/// secrets its grants keep: `None` for a collection without an account partition, and a
-/// refusal, naming the remedy, for an account partition whose app does not sign in, whose
-/// app.json does not read, or which uses what the account archive does not carry.
+/// UIKit emits the callback through its own sign-in link selection.
 pub(super) fn select(
     dir: &Path,
     plan: &CollectionPlan,
@@ -136,6 +123,7 @@ impl Account {
     }
 }
 
+/// Both hosts refuse unsupported features at the account declaration before selecting an archive.
 pub fn product(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<Account>, String> {
     let name = &plan.declaration().name;
     if plan.account_partition().is_none() {
