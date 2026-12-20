@@ -129,7 +129,12 @@ impl SwiftHooks {
             navigation && (self.resident || dynamic_core || crate::selection::route_sheets(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
-        self.sheet_options = window_hooks::sheet_options(plan, &self.route_detents);
+        self.sheet_options = window_hooks::sheet_options(plan);
+        self.selected_stop = navigation
+            && crate::selection::native_property(
+                plan,
+                &[exact_schema::PropId::NavigationSelectedDetent],
+            );
         self.route_sheet_sizes.clone_from(&plan.route_sheet_sizes);
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
@@ -321,6 +326,7 @@ pub(super) struct SwiftHooks {
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<exact_plan::RouteSheetSizesRow>,
     pub route_detents: Vec<(u32, Vec<String>)>,
+    pub selected_stop: bool,
     pub sheet_options: Vec<(u32, Option<String>, bool)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,

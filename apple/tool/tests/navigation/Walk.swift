@@ -259,6 +259,7 @@ extension FrameObserver {
             reading["edgeAttached"] = presentation.prefersEdgeAttachedInCompactHeight
           }
           reading["sheetBounds"] = rect(page.bounds)
+          reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
           reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
           reading["windowBounds"] = rect(window.bounds)
           reading["windowBottom"] = window.safeAreaInsets.bottom

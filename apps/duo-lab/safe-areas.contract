@@ -303,7 +303,7 @@ component DetentScreen:
           text `Presses behind ${taps}` testId="sheet-detents-taps"
           button "Open the 300 / large sheet" press=custom buttonStyle="filled" testId="sheet-detents-open"
           button "Open the medium / large sheet" press=medium buttonStyle="filled" testId="sheet-detents-open-medium"
-          text "At 300 points, try the button above. Drag the sheet up to block the page, then down to use it again."
+          text "At 300 points, try the button above. Choose Large to block the page. Drag back down to use it again."
           RootChecks(name="sheet-detents", box=box, chain=chain)
 
 type DockedKeyboard = { occupancy: Frame? }
@@ -327,6 +327,13 @@ component DetentSheet:
   state note = ""
   action write(value: string):
     note = value
+  state request = ""
+  state serial = 0
+  action choose(stop: string):
+    request = stop
+    serial = serial + 1
+  derive lower = custom ? "300" : "medium"
+  derive selected = request == "" ? lower : request
   derive name = custom ? "sheet-detents-sheet" : "sheet-detents-medium"
   resource customChain = exactNativeChain("sheet-detents-sheet") as shape Hierarchy
   resource customBox = exactGeometry("sheet-detents-sheet") as shape DetentBox
@@ -339,12 +346,15 @@ component DetentSheet:
   derive actual = distances(Reading(frame=box.frame, ownerSize=box.ownerSize))
   derive height = match box.frame { case some(f) => f.height, case none => 0 }
   view:
-    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationScroll=name class=Surface:
+    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationScroll=name class=Surface:
       scroll id=`sheet-detents-${custom ? "sheet" : "medium"}` testId=`${name}-scroll` flex=1 min-height=0:
         column padding=16 gap=10:
-          row gap=12 align-items="center":
-            text `Content height ${round(height * 10) / 10}` flex=1 font-weight=600 testId=`${name}-height`
-            button "Done" press=close buttonStyle="filled" testId=`${name}-done`
+          row gap=8 align-items="center":
+            button (custom ? "300" : "Medium") press=choose(lower) buttonStyle="bordered" testId=(custom ? "sheet-detents-300" : "sheet-detents-medium")
+            button "Large" press=choose("large") buttonStyle="bordered" testId=(custom ? "sheet-detents-large" : "sheet-detents-medium-large")
+            column flex=1
+            button "Done" press=close buttonStyle="filled" testId=(custom ? "sheet-detents-done" : "sheet-detents-medium-done")
+          text `Content height ${round(height * 10) / 10}` font-weight=600 testId=`${name}-height`
           input value=note input=write placeholder="Type to raise the keyboard" aria-label="Note" testId=`${name}-field`
           column gap=8 testId=`${name}-content-root`:
             text `Controller  ${reading(safe)}` testId=`${name}-band`

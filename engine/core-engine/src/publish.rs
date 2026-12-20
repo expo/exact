@@ -288,6 +288,7 @@ where
                                         &mut numbers_cell.borrow_mut(),
                                         last_mut,
                                         pushed,
+                                        &sites.plan,
                                     )?;
                                     sites.update_stacking_inputs(last_mut, &removed_slots, fresh);
                                     Ok(())
@@ -300,7 +301,13 @@ where
                         let mut next = last.clone();
                         core.table_work()
                             .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
-                        built.install(core, &mut numbers, &mut next, &self.view.entries.pushed)?;
+                        built.install(
+                            core,
+                            &mut numbers,
+                            &mut next,
+                            &self.view.entries.pushed,
+                            &self.view.sites.plan,
+                        )?;
                         if self.view.sites.navigation {
                             self.view.sites.publish_tab_bars(
                                 &core.reader(),

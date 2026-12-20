@@ -2962,6 +2962,18 @@
           "LLP 1263.001 D1. The route (bit 0) and its named scroll (bit 1) use default backgrounds that can yield to an attached sidebar or inspector."
         ],
         [
+          "selected_detent",
+          "u32",
+          null,
+          "LLP 1212 D3. Requested stop in declaration order, one based. Zero leaves UIKit in control."
+        ],
+        [
+          "detent_request",
+          "u32",
+          null,
+          "LLP 1212 D3. Optional request number for repeating the same stop."
+        ],
+        [
           "title",
           "str"
         ]
