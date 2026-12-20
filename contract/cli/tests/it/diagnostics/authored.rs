@@ -9,7 +9,7 @@ fn authored_refusals_name_the_fix() {
         assert_eq!(refused(src), (id.to_string(), message.to_string()), "{src}");
     };
     // D4: an initializer's scope is said, not guessed at.
-    let reads = "a state's initializer runs before any resource answers, and reads only props, injects and earlier states";
+    let reads = "a state's initializer runs before any resource answers, and reads only props, injects and states that do not read it back";
     says(
         "type Col = {\n  id: string,\n}\ntype Board = {\n  cols: Col[],\n}\ncomponent App:\n  resource board = loadBoard() as shape Board\n  resource boardX = loadBoard() as shape Board\n  state scrolls = board.cols.map(c => c.id)\n  view:\n    text \"a\"\n",
         "type-initializer-scope",
@@ -21,9 +21,9 @@ fn authored_refusals_name_the_fix() {
         &format!("`two` is a derive; {reads}. Make `n` a derive too, or start it from a value and write it in an action"),
     );
     says(
-        "component App\n  state a = b\n  state b = 1\n  view\n    text \"a\"\n",
+        "component App\n  state a = b\n  state b = a + 1\n  view\n    text \"a\"\n",
         "type-initializer-scope",
-        &format!("`b` is declared after `a`; {reads}: declare `b` above `a`"),
+        &format!("`b` reads `a` back, directly or through other states; {reads}: start one of them from a value and write it in an action"),
     );
     // A row's state is held to the same scope in its component.
     says(

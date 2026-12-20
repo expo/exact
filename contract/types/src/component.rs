@@ -1310,8 +1310,10 @@ fn without_inferred_maxima(ty: Ty) -> Ty {
 
 /// @ref LLP 1088 D4 — a state's initializer runs before any resource
 /// answers and before any derive, so it reads only props, injects and the
-/// states declared above it. A name it reads that the component declares
-/// otherwise is refused as what it is; an unknown name keeps its
+/// states ordered before it: parsing moves a state after the states its
+/// initializer reads (`contract_syntax::state_order`), so a later state it
+/// reads is one that reads it back. A name it reads that the component
+/// declares otherwise is refused as what it is; an unknown name keeps its
 /// near-name suggestion.
 pub(crate) fn initializer_scope(
     c: &Component,
@@ -1342,7 +1344,7 @@ pub(crate) fn initializer_scope(
         scope.lookup(name).is_none() && declared(name)
     })?;
     let shown = name.split('#').next().unwrap_or_default();
-    let reads = "a state's initializer runs before any resource answers, and reads only props, injects and earlier states";
+    let reads = "a state's initializer runs before any resource answers, and reads only props, injects and states that do not read it back";
     let message = if c.resources.iter().any(|r| r.name == name) {
         let path = member_path(&c.states[i].expr, &name).unwrap_or_else(|| shown.to_string());
         format!(
@@ -1359,7 +1361,7 @@ pub(crate) fn initializer_scope(
     } else if c.states[i].name == name {
         format!("`{shown}` is the state this initializer starts; {reads}")
     } else {
-        format!("`{shown}` is declared after `{state}`; {reads}: declare `{shown}` above `{state}`")
+        format!("`{shown}` reads `{state}` back, directly or through other states; {reads}: start one of them from a value and write it in an action")
     };
     Some(TypeError::new("type-initializer-scope", message, span))
 }

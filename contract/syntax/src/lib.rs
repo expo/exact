@@ -48,6 +48,7 @@ mod share;
 mod spans;
 mod stack;
 pub mod state;
+pub mod state_order;
 mod tap;
 mod test_steps;
 pub mod tool;
