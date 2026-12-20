@@ -74,7 +74,7 @@ The web check also reads the folder's `app.json` manifest (see [Files, indentati
 
 - The web build refuses some expressions that read state, including the [record update](#records) and the call to `floor` in the [price function](#functions) (`web.static-required`).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on iOS, Android, macOS and Linux. The web build refuses runtime lookups. All five hosts reject `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. All five hosts reject `setLocale`.
 
 ## Files, indentation and literals
 
@@ -878,7 +878,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 ### Translated text
 
-On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. None of the five `exact check` targets, including the web, accepts `setLocale` to switch languages while the app runs.
+On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. The web uses the browser's language and follows a change to it. None of the five `exact check` targets accepts `setLocale` to switch languages while the app runs.
 
 Put one flat JSON object per locale in `strings/<locale>.json` next to `app.contract`. The first argument to `t` is the key. Named arguments fill placeholders such as `{name}`.
 
@@ -904,4 +904,4 @@ When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app sho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-`exact check web` refuses this example with `web.static-required` because it needs a runtime lookup. If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
+A web page carries the base table and shows its text first. It then fetches the one table the browser's language resolves to, published as `exact-texts/<locale>.json`, and shows that. If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
