@@ -45,61 +45,58 @@ fn check_simple_ltr(
     fit_end: usize,
     b: BreakPoint,
     caps: ShaperCapabilities,
+    mut glyph_limit: usize,
     mut visit: impl FnMut(RunSlice),
 ) -> Option<SimpleLtrHeader> {
     let [style] = p.styles.as_slice() else {
         return None;
     };
-    if first >= fit_end {
+    if first >= fit_end || p.flow.has_place || p.flow.has_paint_positions {
         return None;
     }
-    let (base, forced_break) =
-        if p.plain_prefix_header && !p.flow.has_place && !p.flow.has_paint_positions {
-            (p.default_base, None)
-        } else {
-            let base = p.base_at(start);
-            let mut ink_end = end;
-            while ink_end > fit_end && p.trims_ink(ink_end - 1, end) {
-                ink_end -= 1;
-            }
-            let cells = &p.flow.cells;
-            if base > 1
-                || !p.plain_measure()
-                || p.flow.has_paint_positions
-                || p.shape_failure.is_some()
-                || style.vertical_align != VerticalAlign::Baseline
-                || style.white_space == WhiteSpace::BreakSpaces
-                || style.letter_spacing != LayoutUnit::ZERO
-                || style.word_spacing != LayoutUnit::ZERO
-                || (style.text_align == TextAlign::Justify
-                    && matches!(b.kind, BreakKind::Soft | BreakKind::Emergency))
-                || (b.byte() < p.flow.text.len() && end > start && cells[end - 1].ch() == '\u{ad}')
-                || ink_end != fit_end
-                || !cells[first..fit_end].iter().all(|cell| cell.is_text())
-                || (base == 1 && (first..fit_end).any(|i| p.bidi.level(i) != Some(1)))
-            {
-                return None;
-            }
-            let forced_break = (base == 0
-                && fit_end + 1 == end
-                && cells[end - 1].is_forced_break()
-                && p.bidi.level(end - 1) == Some(0)
-                && has_text_range(&p.flow, end - 1, p.settings))
-            .then_some(end - 1);
-            let tail_end = forced_break.unwrap_or(end);
-            if (start..first).chain(fit_end..tail_end).any(|i| {
-                let c = cells[i];
-                !(c.is_text() || c.is_forced_break()) || has_text_range(&p.flow, i, p.settings)
-            }) {
-                return None;
-            }
-            (base, forced_break)
-        };
+    let (base, forced_break) = if p.plain_prefix_header {
+        (p.default_base, None)
+    } else {
+        let base = p.base_at(start);
+        let mut ink_end = end;
+        while ink_end > fit_end && p.trims_ink(ink_end - 1, end) {
+            ink_end -= 1;
+        }
+        let cells = &p.flow.cells;
+        if base > 1
+            || !p.plain_measure()
+            || p.shape_failure.is_some()
+            || style.vertical_align != VerticalAlign::Baseline
+            || style.white_space == WhiteSpace::BreakSpaces
+            || style.letter_spacing != LayoutUnit::ZERO
+            || style.word_spacing != LayoutUnit::ZERO
+            || (style.text_align == TextAlign::Justify
+                && matches!(b.kind, BreakKind::Soft | BreakKind::Emergency))
+            || (b.byte() < p.flow.text.len() && end > start && cells[end - 1].ch() == '\u{ad}')
+            || ink_end != fit_end
+            || !cells[first..fit_end].iter().all(|cell| cell.is_text())
+            || (base == 1 && (first..fit_end).any(|i| p.bidi.level(i) != Some(1)))
+        {
+            return None;
+        }
+        let forced_break = (base == 0
+            && fit_end + 1 == end
+            && cells[end - 1].is_forced_break()
+            && p.bidi.level(end - 1) == Some(0)
+            && has_text_range(&p.flow, end - 1, p.settings))
+        .then_some(end - 1);
+        let tail_end = forced_break.unwrap_or(end);
+        if (start..first).chain(fit_end..tail_end).any(|i| {
+            let c = cells[i];
+            !(c.is_text() || c.is_forced_break()) || has_text_range(&p.flow, i, p.settings)
+        }) {
+            return None;
+        }
+        (base, forced_break)
+    };
     let first_byte = p.flow.byte(first);
     let last_byte = p.flow.byte(fit_end);
-    let start_run = (p.runs.len() > 1)
-        .then(|| p.runs.partition_point(|c| c.run.bytes.end <= first_byte))
-        .unwrap_or(0);
+    let start_run = p.runs.partition_point(|c| c.run.bytes.end <= first_byte);
     let mut r = start_run;
     let mut covered = first_byte;
     while covered < last_byte {
@@ -118,6 +115,8 @@ fn check_simple_ltr(
         else {
             return None;
         };
+        // One cell can supply more glyphs than a poll can visit.
+        glyph_limit = glyph_limit.checked_sub(indices.len())?;
         visit((r, indices));
         covered = end;
         r += 1;
@@ -130,23 +129,30 @@ fn check_simple_ltr(
 }
 
 fn add_run_used(p: PreparedRef<'_>, (r_idx, indices): &RunSlice, pen: &mut f64, rtl: bool) {
-    let glyphs = &p.runs[*r_idx].glyphs[indices.clone()];
-    if !rtl {
-        let mut i = 0;
-        while i < glyphs.len() {
-            let cluster = glyphs[i].cluster;
-            let mut adv = 0. + f64::from(glyphs[i].advance);
-            i += 1;
-            while i < glyphs.len() && glyphs[i].cluster == cluster {
-                adv += f64::from(glyphs[i].advance);
-                i += 1;
-            }
-            *pen += adv;
-        }
-        return;
-    }
-    for cluster in glyphs.chunk_by(|a, b| a.cluster == b.cluster).rev() {
+    // Add clusters in logical order, preserving glyph order within a cluster.
+    let clusters = p.runs[*r_idx].glyphs[indices.clone()].chunk_by(|a, b| a.cluster == b.cluster);
+    let add = |cluster: &[Glyph]| {
         *pen += cluster.iter().map(|g| f64::from(g.advance)).sum::<f64>();
+    };
+    if rtl {
+        clusters.rev().for_each(add);
+    } else {
+        clusters.for_each(add);
+    }
+}
+
+pub(in crate::lines) fn simple_budget(
+    cells: usize,
+    synchronous: bool,
+    budget: &Budget,
+) -> Option<(u32, usize)> {
+    let units = cells.max(1).div_ceil(STEPS_PER_CHARGE) as u32;
+    if synchronous {
+        Some((units, usize::MAX))
+    } else if units <= 4 && units <= budget.remaining {
+        Some((units, units as usize * STEPS_PER_CHARGE))
+    } else {
+        None
     }
 }
 
@@ -156,19 +162,15 @@ pub(in crate::lines) fn simple_ltr_line_used(
     b: BreakPoint,
     origin: f64,
     caps: ShaperCapabilities,
-    glyph_limit: Option<usize>,
+    glyph_limit: usize,
 ) -> Option<(Range<usize>, f64)> {
     let end = p.flow.index(b.byte());
     let first = p.trim_start_at(start).min(end);
     let fit_end = p.trim_end_at(end).max(first);
-    let (mut pen, mut glyphs, rtl) = (origin, 0usize, p.base_at(start) == 1);
-    let line = check_simple_ltr(p, start, end, first, fit_end, b, caps, |slice| {
-        glyphs += slice.1.len();
-        add_run_used(p, &slice, &mut pen, rtl);
-    })?;
-    glyph_limit
-        .is_none_or(|cap| glyphs <= cap)
-        .then_some((line.runs, pen - origin))
+    let (mut pen, rtl) = (origin, p.base_at(start) == 1);
+    let visit = |slice| add_run_used(p, &slice, &mut pen, rtl);
+    let line = check_simple_ltr(p, start, end, first, fit_end, b, caps, glyph_limit, visit)?;
+    Some((line.runs, pen - origin))
 }
 
 /// Zero-alloc exact glyphless line metrics for the proven plain cached LTR and
@@ -183,7 +185,7 @@ pub(in crate::lines) fn simple_ltr_line_range(
     available: f64,
     caps: ShaperCapabilities,
 ) -> Option<(LineRange, f64)> {
-    let (runs, used) = simple_ltr_line_used(p, start, b, origin, caps, None)?;
+    let (runs, used) = simple_ltr_line_used(p, start, b, origin, caps, usize::MAX)?;
     let (height, baseline) = p.plain_metrics(runs);
     let cells = start..p.flow.index(b.byte());
     let range = LineRange::measured(
@@ -317,10 +319,7 @@ impl PaintJob {
         shaper: &mut dyn Shaper,
         budget: &mut Budget,
     ) -> Option<Poll<(Line, f64)>> {
-        let needed = (self.end - self.start).max(1).div_ceil(STEPS_PER_CHARGE) as u32;
-        if !self.synchronous && (needed > 4 || budget.remaining < needed) {
-            return None;
-        }
+        let (needed, limit) = simple_budget(self.end - self.start, self.synchronous, budget)?;
         #[cfg(test)]
         if self.lookup_every_cell || self.whole_walk.is_some() {
             return None;
@@ -336,6 +335,7 @@ impl PaintJob {
             self.fit_end,
             self.b,
             shaper.capabilities(),
+            limit,
             |run| {
                 if let Some(slot) = inline.get_mut(inline_len) {
                     *slot = run;
@@ -347,10 +347,6 @@ impl PaintJob {
         )?;
         let slices = inline[..inline_len].iter().chain(&spill);
         let total_glyphs: usize = slices.clone().map(|(_, range)| range.len()).sum();
-        // The shaper may map even one cell to more than a charge of glyphs.
-        if !self.synchronous && total_glyphs > needed as usize * STEPS_PER_CHARGE {
-            return None;
-        }
         if !budget.charge(needed) {
             return Some(Poll::Pending);
         }

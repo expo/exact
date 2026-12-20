@@ -128,12 +128,10 @@ impl BalancedLines {
                     .unwrap_or(0);
                 let b = candidates[j - 1];
                 if paint.is_none() {
-                    let needed = (p.flow.index(b.byte()) - start)
-                        .max(1)
-                        .div_ceil(paint::STEPS_PER_CHARGE) as u32;
-                    if synchronous || (needed <= 4 && budget.remaining >= needed) {
-                        let limit =
-                            (!synchronous).then_some(needed as usize * paint::STEPS_PER_CHARGE);
+                    let cells = p.flow.index(b.byte()) - start;
+                    if let Some((needed, limit)) =
+                        paint::fast::simple_budget(cells, synchronous, budget)
+                    {
                         if let Some((_, used)) = paint::fast::simple_ltr_line_used(
                             p.as_ref(),
                             start,

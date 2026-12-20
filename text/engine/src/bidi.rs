@@ -486,6 +486,7 @@ pub(crate) async fn resolve_steps(
     let mut chars;
     let mut has_explicit = false;
     let mut first_strong = None;
+    let mut strong_count = 0;
     if ascii {
         let bytes = text.as_bytes();
         for chunk in bytes.chunks(256) {
@@ -495,14 +496,16 @@ pub(crate) async fn resolve_steps(
                 if c == BN {
                     pure_ltr = false;
                     has_explicit = true;
-                } else if first_strong.is_none() && c == L {
+                } else if c == L {
                     first_strong = Some(L);
+                    strong_count += 1;
                 }
                 original.push(c);
             }
         }
         if pure_ltr {
-            return resolve_pure_ltr_ascii_steps(bytes, original, emit_checkpoints, work).await;
+            let capacity = if emit_checkpoints { strong_count } else { 0 };
+            return resolve_pure_ltr_ascii_steps(bytes, original, capacity, work).await;
         }
         chars = crate::work::collect(work, bytes.iter().map(|&b| b as char)).await;
     } else {
@@ -513,8 +516,9 @@ pub(crate) async fn resolve_steps(
             pure_ltr &= is_pure_ltr_class(c);
             if matches!(c, RLE | RLO | RLI | LRE | LRO | LRI | FSI | PDF | PDI | BN) {
                 has_explicit = true;
-            } else if !has_explicit && first_strong.is_none() && matches!(c, L | R | AL) {
-                first_strong = Some(c);
+            } else if matches!(c, L | R | AL) {
+                first_strong.get_or_insert(c);
+                strong_count += 1;
             }
             chars.push(ch);
             original.push(c);
@@ -522,9 +526,7 @@ pub(crate) async fn resolve_steps(
     }
     let n = chars.len();
     if !has_explicit {
-        let base = (!pure_ltr)
-            .then(|| requested.unwrap_or(u8::from(matches!(first_strong, Some(R | AL)))))
-            .unwrap_or(0);
+        let base = requested.unwrap_or(u8::from(matches!(first_strong, Some(R | AL))));
         assert!(base <= 1);
         let (classes, levels) = if pure_ltr {
             (
@@ -551,18 +553,17 @@ pub(crate) async fn resolve_steps(
             .await;
             (types, levels)
         };
-        let checkpoints = if emit_checkpoints {
-            collect_flat_checkpoints(&chars, &original, &classes, &levels, base, work).await
-        } else {
-            Vec::new()
-        };
-        return Paragraph {
+        let mut paragraph = Paragraph {
             base,
             levels,
             classes,
             original,
-            checkpoints,
+            checkpoints: Vec::new(),
         };
+        if emit_checkpoints && strong_count > 0 {
+            collect_flat_checkpoints(&chars, &mut paragraph, strong_count, work).await;
+        }
+        return paragraph;
     }
     // A table as long as the paragraph takes its room once and is filled or copied a
     // bounded part a charge (`work::filled`, `work::copied`), so no poll grows with it.
@@ -801,12 +802,12 @@ fn step_char_bracket(stack: &mut [char; 63], len: &mut usize, overflow: &mut boo
 async fn resolve_pure_ltr_ascii_steps(
     bytes: &[u8],
     original: Vec<C>,
-    want_checkpoints: bool,
+    capacity: usize,
     work: &mut crate::work::Work,
 ) -> Paragraph {
     let n = bytes.len();
-    let mut checkpoints = Vec::new();
-    if want_checkpoints {
+    let mut checkpoints = Vec::with_capacity(capacity);
+    if capacity != 0 {
         let (mut brackets, mut blen, mut overflow, mut offset) = ([0u8; 63], 0usize, false, 0usize);
         for chunk in bytes.chunks(256) {
             charge_chunk!(work, chunk.len());
@@ -838,15 +839,13 @@ async fn resolve_pure_ltr_ascii_steps(
 
 async fn collect_flat_checkpoints(
     chars: &[char],
-    original: &[C],
-    types: &[C],
-    levels: &[Option<u8>],
-    base: u8,
+    p: &mut Paragraph,
+    capacity: usize,
     work: &mut crate::work::Work,
-) -> Vec<Checkpoint> {
-    let mut checkpoints = Vec::new();
+) {
+    p.checkpoints.reserve_exact(capacity);
     let (mut brackets, mut blen, mut overflow, mut byte) = (['\0'; 63], 0usize, false, 0usize);
-    for (i, &c) in original.iter().enumerate() {
+    for (i, &c) in p.original.iter().enumerate() {
         charge!(work);
         byte += chars[i].len_utf8();
         if !overflow {
@@ -854,13 +853,13 @@ async fn collect_flat_checkpoints(
                 step_char_bracket(&mut brackets, &mut blen, &mut overflow, chars[i]);
             }
             if !overflow && blen == 0 && matches!(c, L | R | AL) {
-                let lv = levels[i].unwrap_or(base);
-                checkpoints.push(Checkpoint::new(byte, base, c, lv, types[i]));
+                let lv = p.levels[i].unwrap_or(p.base);
+                p.checkpoints
+                    .push(Checkpoint::new(byte, p.base, c, lv, p.classes[i]));
             }
         }
     }
-    checkpoints.shrink_to_fit();
-    checkpoints
+    p.checkpoints.shrink_to_fit();
 }
 
 #[cfg(test)]
