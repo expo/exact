@@ -167,6 +167,11 @@ impl Compiled {
         &self.plan
     }
 
+    /// Whether portable admission failed before boot, without authored list simulation.
+    pub fn preview_refused(&self) -> bool {
+        self.portable[0].get().is_some_and(Result::is_err)
+    }
+
     /// An app compiled elsewhere: `plan` with the source `map` and its capture mode,
     /// named against the app's canonical `directory`.
     pub fn mapped<D: Into<PathBuf>>(
@@ -482,8 +487,7 @@ impl CoreEngine {
         };
         let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
         // A failed boot after successful admission must remain visible to the verifier.
-        let refused = matches!(mode, Mode::Verification)
-            && app.portable[index].get().is_some_and(Result::is_err);
+        let refused = matches!(mode, Mode::Verification) && app.preview_refused();
         let mut engine = match portable {
             Err(_) if test || refused => {
                 start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?

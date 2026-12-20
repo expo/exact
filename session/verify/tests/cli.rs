@@ -105,14 +105,19 @@ fn hello_passes_with_its_receipt() {
     assert_eq!(listed(&hello.0), before);
 }
 
-#[test]
-fn verification_reaches_the_diary_without_changing_preview_admission() {
-    let app = Copy::of("tests/apps/unnamed", "native-press");
+fn ios_app(name: &str) -> Copy {
+    let app = Copy::of("tests/apps/unnamed", name);
     std::fs::write(
         app.0.join("app.json"),
         r#"{"app":{"id":"org.example.press","name":"Press"},"host":{"ios":{}}}"#,
     )
     .unwrap();
+    app
+}
+
+#[test]
+fn verification_reaches_the_diary_without_changing_preview_admission() {
+    let app = ios_app("native-press");
     std::fs::write(
         app.0.join("app.contract"),
         r#"component Diary:
@@ -147,6 +152,21 @@ fn verification_reaches_the_diary_without_changing_preview_admission() {
         preview["findings"][0]["message"].as_str().unwrap().contains("value.style.press_haptic"),
         "{preview}"
     );
+}
+
+#[test]
+fn a_uikit_counterexample_replays_without_offering_portable_preview_commands() {
+    let app = ios_app("native-replay");
+    let source = include_str!("apps/unnamed/app.contract")
+        .replace("button press", r#"button -exact-press-haptic="selection" press"#);
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    let envelope = run(&app.0, &["verify"]);
+    let controls = fact(&envelope, "controls");
+    assert_eq!(controls["verdict"], "false", "{controls}");
+    assert_eq!(controls["counterexample"]["inputs"], serde_json::json!(["open /", "press clear"]));
+    let next = envelope["next"].as_array().unwrap();
+    assert_eq!(next.len(), 1, "{next:?}");
+    assert_eq!(next[0]["argv"], serde_json::json!(["exact", "explain", "verify.false"]));
 }
 
 #[test]
