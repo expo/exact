@@ -327,6 +327,7 @@ pub(crate) fn script(
         }
         js.push_str(&session);
     }
+    js.push_str(&crate::texts::runtime(plan));
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
     if !persisted_slots.is_empty() {
         js.push_str(&crate::web_persist::runtime(
@@ -831,7 +832,6 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan));
     js.push_str(crate::wall_time::elements(plan));
-    js.push_str(&crate::texts::runtime(plan, reached));
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()
