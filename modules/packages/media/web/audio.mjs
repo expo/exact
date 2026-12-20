@@ -99,7 +99,6 @@ export function createAudioMediaSession(context = {}) {
   // token no longer matches was cancelled while `getUserMedia` was outstanding.
   let startToken = 0;
   let starting = false;
-  let startedAtMs = 0;
   // The running recorder, its byte counter, the chunks it has delivered and its `stop` event.
   let active = null;
   // A new recording can start before earlier recorders deliver their stop events.
@@ -234,19 +233,20 @@ export function createAudioMediaSession(context = {}) {
         }
         starting = false;
         activeStreams.add(stream);
-        startedAtMs = nowFn();
-
         const recorder = new MediaRecorderCtor(stream);
         let finish;
         const promise = new Promise((resolve) => {
           finish = () => resolve();
         });
-        const capture = { recorder, bytes: 0, chunks: [], promise, finish };
+        const capture = { recorder, startedAtMs: nowFn(), bytes: 0, chunks: [], promise, finish };
         /*levels{*/finish = () => {
           if (active === capture) reset();
           capture.finish();
         };
-        /*}else{*//*}levels*/recorder.onstop = finish;
+        /*}else{*//*}levels*/recorder.onstop = () => {
+          if (active === capture) capture.endedAtMs = nowFn();
+          finish();
+        };
         recorder.onerror = () => {
           capture.failed = true;
           finish();
@@ -301,7 +301,7 @@ export function createAudioMediaSession(context = {}) {
         stopAllStreams();
       }
 
-      const elapsed = Math.max(0, nowFn() - startedAtMs);
+      const elapsed = Math.max(0, (stopped.endedAtMs ?? nowFn()) - stopped.startedAtMs);
       if (elapsed > maxDurationMs) {
         throw makeError(
           "DurationExceeded",
