@@ -46,7 +46,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   directory, parent and folders on the current page. Retire the
   previous keys on a successful read. Sort the full name list before
   requesting metadata for up to 128 entries. Keep a selection on the
-  current page. Clear it when the listing changes. Arrow keys move
+  current page by entry key. Clear it when the listing changes.
+  Filter that page in Contract without another directory read.
+  Hide the selection and its actions while the entry is filtered out.
+  Arrow keys move
   one row and Home and End reveal the first and last row on the page.
   Focus the selection action so Enter opens a selected folder. With
   the packaged clipboard grant, copy only the selected display name.
@@ -245,6 +248,30 @@ scrolling, document search and ordered event delivery through `FieldHost`.
 The mount supplies its initial text and line renderer once. A frame
 can resize a retained field without replacing that draft. Linking the
 control alone cannot admit a text input in a supplied display plan.
+
+A packaged display with its own field presenter can select
+`Sources::SINGLE_INPUT`. Admit one permanent, labeled text input
+outside scroll areas and conditional or repeated rows. Give it a
+constant initial string and a maximum of 1 to 4,096 UTF-16 units.
+Use the [form rules](../host/windows/src/field/admit.rs) for properties
+and the assignment. Only its input action may write the slot.
+
+Take the field and frame number from `Display::input_face` after
+presentation. Capture splices with that window's `Targets::edit`.
+An edit can cross a frame that changes the list. Require the same
+window, field generation and next draft revision. Reject a split
+surrogate, line break or overflow before changing the value. While the
+field has focus, send only Tab traversal through desktop key handling.
+[Filter a virtual list](../host/windows/tests/window.rs) with two edits
+from the same displayed frame and check the results after each.
+
+The [Windows presenter](../host/windows/src/win32/entry.rs) publishes
+the latest field bounds and focus after a successful frame. Drop the
+mailbox lock before any window call. Mount one child control, resize
+it in physical pixels and retain its draft. Offer keys to the text
+service first. Tab leaves the editor in display order. A pointer
+press in the parent returns focus to the display. The field can
+transfer selected text independently of a button's copy grant.
 
 The store uses a line-indexed rope. Locate UTF-16 positions by tree descent.
 Copy only the requested units on reads. A replacement publishes at most one
