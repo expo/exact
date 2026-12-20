@@ -265,6 +265,38 @@ component Badge(label: string = "New")
     assert_eq!(plan, lower(&explicit));
 }
 
+// An untyped `action` prop that every use in the body calls with no arguments kept its
+// component inline at every use, as if the prop needed arguments it never receives.
+#[test]
+fn an_untyped_action_prop_called_with_no_arguments_is_shared() {
+    let source = r#"component App
+  state taps = 0
+  action retry
+    taps = taps + 1
+  view
+    column
+      text `${taps}`
+      Retry(label="A", retry=retry)
+      Retry(label="B", retry=retry)
+
+component Retry(label: string, retry: action)
+  view
+    button press=retry appearance="none"
+      text label
+"#;
+    let reason = |src: &str| {
+        let census = lower_with_census(src, None, crate::ComponentTier::Frames, true).1;
+        census.unwrap().components[0].rejection_reason.clone()
+    };
+    assert_eq!(reason(source), None);
+    // A local action that calls the prop with no arguments is shared too.
+    let local = source.replace(
+        "  view\n    button press=retry",
+        "  action tap\n    retry()\n  view\n    button press=tap",
+    );
+    assert_eq!(reason(&local), None);
+}
+
 #[test]
 fn framing_census_is_off_by_default_and_reports_stages_reasons_and_counts() {
     let design = "forma app\n\ntheme\n  brand = #2563eb\n";

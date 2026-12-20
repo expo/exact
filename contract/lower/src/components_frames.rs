@@ -61,9 +61,9 @@ pub(crate) fn framed_candidate(
 ) -> Result<bool, &'static str> {
     // Check that all value props, action prop parameters, local states, derives, and local
     // action parameters have complete types.
-    let props_ok = ct.props.iter().all(|t| match t {
+    let props_ok = component_inputs(c).zip(&ct.props).all(|(p, t)| match t {
         Ty::Action(Some(params)) => params.iter().all(Ty::is_complete),
-        Ty::Action(None) => false,
+        Ty::Action(None) => called_without_arguments(c, &p.name),
         other => other.is_complete(),
     });
     let states_ok =
@@ -71,7 +71,7 @@ pub(crate) fn framed_candidate(
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
     let action_props: BTreeSet<&str> = component_inputs(c)
         .zip(&ct.props)
-        .filter(|(_, t)| matches!(t, Ty::Action(Some(_))))
+        .filter(|(_, t)| matches!(t, Ty::Action(_)))
         .map(|(p, _)| p.name.as_str())
         .collect();
     let actions_ok = ct
@@ -150,6 +150,65 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         Node::WithStyle { body, .. } => root_element_tag(body),
         _ => None,
     }
+}
+
+/// The parameters a shared body's action prop takes. An untyped `action` prop takes none: the
+/// body is shared only when it calls the prop with no arguments (`called_without_arguments`).
+pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
+    match ty {
+        Ty::Action(Some(params)) => Some(params),
+        Ty::Action(None) => Some(&[]),
+        _ => None,
+    }
+}
+
+/// Whether `c` only calls its untyped action prop `name` with no arguments: as a handler whose
+/// event passes no payload (`press=name`) or as a statement (`name()`), and nowhere else.
+fn called_without_arguments(c: &Component, name: &str) -> bool {
+    fn calls(stmts: &[Stmt], name: &str) -> bool {
+        stmts.iter().all(|s| match s {
+            Stmt::Command { name: n, args, .. } if n == name => args.is_empty(),
+            Stmt::If {
+                then, otherwise, ..
+            } => calls(then, name) && calls(otherwise, name),
+            Stmt::Match { some, none, .. } => calls(&some.1, name) && calls(none, name),
+            Stmt::MatchArms { arms, .. } => arms.iter().all(|a| calls(&a.body, name)),
+            _ => true,
+        })
+    }
+    let mentions = |e: &Expr| {
+        e.walk()
+            .any(|e| matches!(e, Expr::Ident(n, _) | Expr::Call(n, _, _) if n == name))
+    };
+    let mut reads = BTreeSet::new();
+    for s in &c.states {
+        collect_expr_idents(&s.expr, &mut reads);
+    }
+    for d in &c.derives {
+        collect_expr_idents(&d.expr, &mut reads);
+    }
+    for a in &c.actions {
+        collect_stmt_idents(&a.body, &mut reads);
+    }
+    !reads.contains(name)
+        && c.actions.iter().all(|a| calls(&a.body, name))
+        && Node::walk(&c.view).all(|n| match n {
+            Node::Element {
+                positional, attrs, ..
+            } => {
+                !positional.iter().any(mentions)
+                    && attrs.iter().all(|a| match split_action_arg(&a.value) {
+                        Some((target, args))
+                            if target == name
+                                && contract_analyze::is_handler(&a.name, &a.value) =>
+                        {
+                            args.is_empty() && contract_analyze::handler_accepts(&a.name, 0, &[])
+                        }
+                        _ => !mentions(&a.value),
+                    })
+            }
+            other => !other.exprs().any(mentions),
+        })
 }
 
 /// A shared action can write its own state and call a typed action supplied by the caller.
