@@ -3,64 +3,21 @@ use crate::MacosAppConfig;
 use exact_js_ts_build::calls;
 pub use exact_js_ts_build::calls::watch_inputs;
 use exact_plan::Plan;
-use std::{fs, path::Path};
-
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum Maybe<T> {
-    Match(T),
-    Other(serde::de::IgnoredAny),
-}
-#[derive(serde::Deserialize)]
-struct ModulePkg {
-    #[serde(default)]
-    package: Option<Maybe<String>>,
-}
-#[derive(serde::Deserialize)]
-struct RustSection {
-    #[serde(default)]
-    module: Option<Maybe<ModulePkg>>,
-}
-#[derive(serde::Deserialize)]
-struct AppManifest {
-    #[serde(default)]
-    rust: Option<Maybe<RustSection>>,
-}
-
-fn module_name(dir: &Path) -> Result<Option<String>, String> {
-    let path = dir.join("app.json");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.trim_ascii_start().first() != Some(&b'{') {
-        serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).map_err(|e| e.to_string())?;
-        return Ok(None);
-    }
-    let app: AppManifest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    Ok(match app.rust {
-        Some(Maybe::Match(RustSection {
-            module:
-                Some(Maybe::Match(ModulePkg {
-                    package: Some(Maybe::Match(pkg)),
-                })),
-        })) => Some(pkg),
-        _ => None,
-    })
-}
+use std::{fmt::Write, path::Path};
 
 pub(super) fn store_package(
     dir: &Path,
+    config: &MacosAppConfig,
     use_pack: bool,
 ) -> Result<Option<exact_apple_tool::build::mac_store::Package>, String> {
-    let Some(package) = module_name(dir)? else {
+    let Some(package) = &config.rust_package else {
         return Ok(None);
     };
     if use_pack {
         return Err("Build this app locally without a host pack. The pack does not track the store's Cargo dependencies.".into());
     }
     Ok(Some(exact_apple_tool::build::mac_store::Package::resolve(
-        dir, &package,
+        dir, package,
     )?))
 }
 
@@ -99,7 +56,7 @@ pub fn compile(
         if sources.is_empty() {
             return Ok(None);
         }
-        if let Some(package) = module_name(dir)? {
+        if let Some(package) = &config.rust_package {
             return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."));
         }
         return Err(format!(
@@ -137,11 +94,7 @@ pub(crate) fn emit(
         );
     }
     let store = selected.archive_plan.mac_store.is_some();
-    swift.push_str(if store {
-        "let macOpensStore = true\n"
-    } else {
-        "let macOpensStore = false\n"
-    });
+    writeln!(swift, "let macOpensStore = {store}").unwrap();
     let calls = selected.archive_plan.ibex_carrier || store;
     if calls {
         header.push_str("bool exact_mac_calls_idle(void *);\n");
@@ -214,12 +167,8 @@ pub(crate) fn emit(
     } else {
         "exact_mac_calls_pump"
     };
-    header.push_str("bool ");
-    header.push_str(pump);
-    header.push_str("(void *, void *);\n");
-    swift.push_str("let pumpMacSessionCalls = ");
-    swift.push_str(pump);
-    swift.push('\n');
+    writeln!(header, "bool {pump}(void *, void *);").unwrap();
+    writeln!(swift, "let pumpMacSessionCalls = {pump}").unwrap();
     swift.push_str(
         r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }

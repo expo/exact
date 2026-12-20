@@ -152,7 +152,7 @@ final class MacImageLoader {
   private final class Entry {
     let key: CacheKey
     let image: MacLoadedImage
-    unowned(unsafe) var older: Entry?, newer: Entry?
+    unowned var older: Entry?, newer: Entry?
     init(_ key: CacheKey, _ image: MacLoadedImage) { (self.key, self.image) = (key, image) }
   }
   private var decoded: [CacheKey: Entry] = [:], oldest: Entry?, newest: Entry?, decodedBytes = 0
@@ -253,74 +253,58 @@ final class MacImageLoader {
     compactMacDict(&flights, floor: 32)
     compactMacDict(&assetWaiters, floor: 32)
   }
+
   private static func parseDiskMeta(
     url: String, response: HTTPURLResponse?, nowWallMs: Int64
   ) -> DiskMeta? {
-    var (noStore, noCache, mustRevalidate, immutable) = (false, false, false, false)
-    var (maxAgeMs, ageMs): (Int64, Int64) = (0, 0)
-    func toMs(_ secs: UInt64) -> Int64 {
-      let (ms, ov) = secs.multipliedReportingOverflow(by: 1000)
-      return (ov || ms > UInt64(Int64.max)) ? Int64.max : Int64(ms)
+    guard let response else { return nil }
+    func trim(_ token: Substring, quotes: Bool = false) -> Substring {
+      var text = token
+      func skip(_ c: Character) -> Bool { c.isWhitespace || (quotes && c == "\"") }
+      while let c = text.first, skip(c) { text.removeFirst() }
+      while let c = text.last, skip(c) { text.removeLast() }
+      return text
     }
-    func trim(_ s: Substring, q: Bool = false) -> Substring {
-      var (a, b) = (s.startIndex, s.endIndex)
-      let skip: (UInt8) -> Bool = { $0 == 0x20 || $0 == 0x09 || (q && $0 == 0x22) }
-      while a < b, let u = s[a].asciiValue, skip(u) { s.formIndex(after: &a) }
-      while b > a, let p = Optional(s.index(before: b)), let u = s[p].asciiValue, skip(u) { b = p }
-      return s[a..<b]
+    func milliseconds(_ seconds: UInt64) -> Int64 {
+      let (ms, overflow) = seconds.multipliedReportingOverflow(by: 1000)
+      return overflow ? Int64.max : Int64(clamping: ms)
     }
-    @inline(__always) func eqCI(_ s: Substring, _ lit: StaticString) -> Bool {
-      let u = s.utf8
-      guard u.count == lit.utf8CodeUnitCount else { return false }
-      return lit.withUTF8Buffer { t in
-        var i = 0
-        for b in u {
-          if ((b >= 65 && b <= 90) ? b + 32 : b) != t[i] { return false }
-          i += 1
+    func field(_ name: String) -> String {
+      response.value(forHTTPHeaderField: name)?.lowercased() ?? ""
+    }
+    for token in field("Vary").split(separator: ",") {
+      let key = trim(token)
+      if key == "*" || key == "authorization" || key == "cookie" { return nil }
+    }
+    var noCache = false
+    var mustRevalidate = false
+    var immutable = false
+    var maxAgeMs: Int64 = 0
+    for part in field("Cache-Control").split(separator: ",") {
+      let directive = trim(part)
+      switch directive {
+      case "no-store": return nil
+      case "no-cache": noCache = true
+      case "must-revalidate": mustRevalidate = true
+      case "immutable": immutable = true
+      default:
+        guard let eq = directive.firstIndex(of: "=") else { continue }
+        let key = trim(directive[..<eq])
+        if key == "no-cache" { noCache = true }
+        if key == "max-age", let seconds = UInt64(trim(directive[eq...].dropFirst(), quotes: true))
+        {
+          maxAgeMs = milliseconds(seconds)
         }
-        return true
       }
     }
-    for (rawK, rawV) in response?.allHeaderFields ?? [:] {
-      let (k, v) = ((rawK as? String) ?? "\(rawK)", (rawV as? String) ?? "\(rawV)")
-      if eqCI(k[...], "vary") {
-        for tok in v.split(separator: ",") {
-          let t = trim(tok)
-          if eqCI(t, "*") || eqCI(t, "authorization") || eqCI(t, "cookie") { return nil }
-        }
-      } else if eqCI(k[...], "cache-control") {
-        for part in v.split(separator: ",") {
-          let d = trim(part)
-          if eqCI(d, "no-store") {
-            noStore = true
-          } else if eqCI(d, "no-cache") {
-            noCache = true
-          } else if eqCI(d, "must-revalidate") {
-            mustRevalidate = true
-          } else if eqCI(d, "immutable") {
-            immutable = true
-          } else if let eq = d.firstIndex(of: "=") {
-            let dk = trim(d[..<eq])
-            if eqCI(dk, "no-cache") {
-              noCache = true
-            } else if eqCI(dk, "max-age"),
-              let secs = UInt64(trim(d[d.index(after: eq)...], q: true))
-            {
-              maxAgeMs = toMs(secs)
-            }
-          }
-        }
-      } else if eqCI(k[...], "age"), let secs = UInt64(trim(v[...])) {
-        ageMs = toMs(secs)
-      }
-    }
-    if noStore { return nil }
+    let ageMs = milliseconds(UInt64(trim(field("Age")[...])) ?? 0)
     let effectiveMaxAge = maxAgeMs > ageMs ? (maxAgeMs - ageMs) : 0
     if !immutable && (noCache || effectiveMaxAge <= 0) { return nil }
     return DiskMeta(
       url: url, storedAtWallMs: nowWallMs, maxAgeMs: effectiveMaxAge,
       noCache: noCache, mustRevalidate: mustRevalidate, immutable: immutable)
   }
+
   private static func encodeExic(meta: DiskMeta, body: Data) -> Data {
     let flags =
       "\(meta.mustRevalidate ? "1" : "0")\(meta.noCache ? "1" : "0")\(meta.immutable ? "1" : "0")"
@@ -334,53 +318,28 @@ final class MacImageLoader {
     out.append(body)
     return out
   }
+
   private static func decodeFreshExic(_ raw: Data, expectedURL: String, nowWallMs: Int64) -> Data? {
-    let base = raw.startIndex
-    guard raw.count >= 10, raw[base] == 0x45, raw[base + 1] == 0x58, raw[base + 2] == 0x49,
-      raw[base + 3] == 0x43, (UInt16(raw[base + 4]) | (UInt16(raw[base + 5]) << 8)) == 1
-    else { return nil }
-    let metaLen =
-      Int(raw[base + 6]) | (Int(raw[base + 7]) << 8) | (Int(raw[base + 8]) << 16)
-      | (Int(raw[base + 9]) << 24)
-    let bodyStart = base + 10 + metaLen
-    guard metaLen > 0, bodyStart < raw.endIndex else { return nil }
-    let valid = raw[(base + 10)..<bodyStart].withUnsafeBytes { buf -> Bool in
-      guard let p = buf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
-      let n = buf.count
-      func nl(_ from: Int) -> Int? { (from..<n).first { p[$0] == 0x0A } }
-      func parseI64(_ lo: Int, _ hi: Int) -> Int64? {
-        guard lo < hi else { return nil }
-        let neg = p[lo] == 0x2D
-        var (i, val) = (neg ? lo + 1 : lo, Int64(0))
-        guard i < hi else { return nil }
-        while i < hi {
-          let d = p[i]
-          guard d >= 0x30 && d <= 0x39 else { return nil }
-          let (m, ov1) = val.multipliedReportingOverflow(by: 10)
-          let (nxt, ov2) =
-            neg
-            ? m.subtractingReportingOverflow(Int64(d - 0x30))
-            : m.addingReportingOverflow(Int64(d - 0x30))
-          if ov1 || ov2 { return nil }
-          val = nxt
-          i += 1
-        }
-        return val
-      }
-      guard let nl1 = nl(0), let nl2 = nl(nl1 + 1), let nl3 = nl(nl2 + 1),
-        (nl(nl3 + 1) ?? n) - (nl3 + 1) >= 3,
-        expectedURL.utf8.elementsEqual(UnsafeBufferPointer(start: p, count: nl1)),
-        let storedAt = parseI64(nl1 + 1, nl2), let maxAge = parseI64(nl2 + 1, nl3)
-      else { return false }
-      if p[nl3 + 3] != 0x31 {
-        if p[nl3 + 2] == 0x31 || maxAge <= 0 { return false }
-        let (delta, overflow) = nowWallMs.subtractingReportingOverflow(storedAt)
-        if overflow || delta < 0 || delta >= maxAge { return false }
-      }
-      return true
+    guard raw.count >= 10, raw.starts(with: [0x45, 0x58, 0x49, 0x43, 1, 0]) else { return nil }
+    let length = raw.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 6, as: UInt32.self) }
+    let start = raw.startIndex + 10
+    let end = start + Int(UInt32(littleEndian: length))
+    guard end < raw.endIndex, let meta = String(data: raw[start..<end], encoding: .utf8) else {
+      return nil
     }
-    return valid ? raw[bodyStart..<raw.endIndex] : nil
+    let lines = meta.split(separator: "\n", omittingEmptySubsequences: false)
+    guard lines.count >= 4, lines[0] == expectedURL, lines[3].count >= 3,
+      let storedAt = Int64(lines[1]), let maxAge = Int64(lines[2])
+    else { return nil }
+    let flags = lines[3].dropFirst()
+    if flags.dropFirst().first != "1" {
+      if flags.first == "1" || maxAge <= 0 { return nil }
+      let (delta, overflow) = nowWallMs.subtractingReportingOverflow(storedAt)
+      if overflow || delta < 0 || delta >= maxAge { return nil }
+    }
+    return raw[end...]
   }
+
   private func evictDiskCacheIfNeeded() {
     guard
       let urls = try? FileManager.default.contentsOfDirectory(
@@ -619,7 +578,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private struct RasterTarget: Equatable { let pixels: CGSize, fit: UInt32 }
   private var rasterTarget: RasterTarget?
   private var displayScale: CGFloat = 1, requestedPointSize: CGFloat = 0, layerScale: CGFloat = 1
-  private var layerGravityTag: UInt8 = 0
+  private var layerGravity: CALayerContentsGravity = .resize
   private var loadingRaster = false, needsMeasurement = false
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
@@ -951,8 +910,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       onNatural(size)
     }
   }
+
   private func applyImageLayer() {
-    let scale = displayScale
     if imageLayer.frame != bounds { imageLayer.frame = bounds }
     // The layer already holds the tinted pixels. Layout only changes how they fit.
     if let cg = currentImage, kind != 2, let tint = tintColor?.cgColor {
@@ -968,19 +927,25 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let usesCenter =
       fit == 4
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
-    let nextScale = usesCenter && kind != 2 ? 1.0 : scale
+    // At natural size each raster pixel occupies one point, including on Retina.
+    let nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
     if layerScale != nextScale {
+      imageLayer.contentsScale = nextScale
       layerScale = nextScale
-      imageLayer.contentsScale = usesCenter && kind != 2 ? 1.0 : scale
     }
-    let tag: UInt8 =
-      fit == 2 || fit == 5 ? (usesCenter ? 3 : 1) : (fit == 3 ? 2 : (fit == 4 ? 3 : 0))
-    if layerGravityTag != tag {
-      layerGravityTag = tag
-      imageLayer.contentsGravity =
-        tag == 1 ? .resizeAspect : (tag == 2 ? .resizeAspectFill : (tag == 3 ? .center : .resize))
+    let gravity: CALayerContentsGravity =
+      switch fit {
+      case 2, 5: usesCenter ? .center : .resizeAspect
+      case 3: .resizeAspectFill
+      case 4: .center
+      default: .resize
+      }
+    if layerGravity != gravity {
+      imageLayer.contentsGravity = gravity
+      layerGravity = gravity
     }
   }
+
   override func isAccessibilityElement() -> Bool { !axHidden && !axLabel.isEmpty }
   override func accessibilityRole() -> NSAccessibility.Role? { .image }
   override func accessibilityLabel() -> String? { axLabel.isEmpty ? nil : axLabel }

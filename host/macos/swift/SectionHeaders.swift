@@ -4,9 +4,11 @@ struct MacHeaderFace: Equatable {
   var pinned = false
   var light: UInt32 = 0
   var dark: UInt32 = 0
+
   static func pins(_ node: ExactSceneNode) -> Bool {
     node.flags & SceneFlag.stickyTopHeader != 0
   }
+
   func ground(_ isDark: Bool) -> CGColor? {
     guard pinned else { return nil }
     let rgba = isDark ? dark : light
@@ -21,6 +23,7 @@ struct MacHeaderFace: Equatable {
     let natural: CGFloat
     let local: CGFloat
     let travel: CGFloat
+
     @MainActor func move(_ edge: CGFloat) {
       guard let view else { return }
       let y = local + min(travel, max(0, edge - natural))
@@ -32,6 +35,7 @@ struct MacHeaderFace: Equatable {
       }
     }
   }
+
   private var headers: [Header] = []
   private var active: Int?
   fileprivate private(set) var mounted = Set<UInt32>()
@@ -40,6 +44,7 @@ struct MacHeaderFace: Equatable {
     active = nil
     mounted.removeAll(keepingCapacity: false)
   }
+
   fileprivate func bind(_ list: SceneScrollView, _ host: SessionView, _ snapshot: Snapshot) {
     let (_, _, point, grid) = host.placement(list.nodeId, in: snapshot)
     let origin = point.y
@@ -58,6 +63,7 @@ struct MacHeaderFace: Equatable {
         box.headerFace = face
         box.needsDisplay = true
       }
+      // A section without paint may be flattened into the document.
       mounted.insert(id)
       let natural = edge(group.minY + node.frame.minY)
       let local = parent === list.flippedDoc ? natural : natural - parent.frame.minY
@@ -73,6 +79,7 @@ struct MacHeaderFace: Equatable {
       header.move(header.natural)
     }
   }
+
   func position(_ list: SceneScrollView) {
     guard !headers.isEmpty else { return }
     let edge = list.visibleDocumentTop
@@ -105,7 +112,9 @@ struct MacHeaderFace: Equatable {
       continue
     }
     guard let parent = UInt32(exactly: snapshot.parent(id)) else { continue }
-    if !owners.contains(parent), let list = host.views[parent] as? SceneScrollView {
+    if owners.contains(parent) { continue }
+    if let list = host.views[parent] as? SceneScrollView {
+      // A moved section can give a list its first pinned heading.
       if !list.sectionHeaders.mounted.isEmpty
         || snapshot.firstChild(id).flatMap({ snapshot.node($0) }).map(MacHeaderFace.pins) == true
       {

@@ -12,6 +12,7 @@ private struct MacRowShape: Hashable {
   let kind: UInt32
   let tier: SceneTier
   let flags: UInt32
+
   init?(_ row: ExactSceneNode) {
     guard let type = SceneKind(rawValue: row.kind), type != .field else { return nil }
     (kind, tier) = (row.kind, type.tier(row.flags))
@@ -32,16 +33,8 @@ extension SessionView {
       revision.nodes, revision.children, pairs, removed, node: snapshot.node,
       withOldChildren: snapshot.withChildren)
   }
+
   func macRowRecyclePlan(
-    _ nodes: UnsafeBufferPointer<ExactSceneNode>, _ children: UnsafeBufferPointer<UInt32>,
-    _ pairs: UnsafeBufferPointer<ExactSceneReplace>, _ removed: [UInt32],
-    node: (UInt32) -> ExactSceneNode?, oldChildren: (UInt32) -> [UInt32]
-  ) -> MacRowRecyclePlan {
-    macRowRecyclePlan(nodes, children, pairs, removed, node: node) { id, body in
-      oldChildren(id).withUnsafeBufferPointer(body)
-    }
-  }
-  private func macRowRecyclePlan(
     _ nodes: UnsafeBufferPointer<ExactSceneNode>, _ children: UnsafeBufferPointer<UInt32>,
     _ pairs: UnsafeBufferPointer<ExactSceneReplace>, _ removed: [UInt32],
     node: (UInt32) -> ExactSceneNode?,
@@ -56,13 +49,15 @@ extension SessionView {
     let cap = min(gone.count, rows.count)
     var (seenOld, seenNew) = (Set<UInt32>(minimumCapacity: cap), Set<UInt32>(minimumCapacity: cap))
     var result: MacRowRecyclePlan = []
-    var scratch: [UInt32] = []
     result.reserveCapacity(cap)
+    var scratch: [UInt32] = []
     scratch.reserveCapacity(32)
+
     func departing(_ id: UInt32) -> MacRowShape? {
       guard gone.contains(id), !seenOld.contains(id), let n = node(id) else { return nil }
       return MacRowShape(n)
     }
+
     func entering(_ id: UInt32) -> (ExactSceneNode, MacRowShape)? {
       guard !seenNew.contains(id), let idx = rows[id] else { return nil }
       let n = nodes[idx]
@@ -70,13 +65,16 @@ extension SessionView {
       if let held = node(id), !(gone.contains(id) && held.generation != n.generation) { return nil }
       return (n, shape)
     }
+
     func adopt(_ old: UInt32, _ new: ExactSceneNode) {
-      let (start, end) = (Int(new.children_offset), Int(new.children_offset + new.children_count))
+      let start = Int(new.children_offset)
+      let end = start + Int(new.children_count)
       guard end <= children.count else { return }
       seenOld.insert(old)
       seenNew.insert(new.node)
       result.append((old, new.node))
       guard start < end else { return }
+      // Nested matches append their children after the current sibling range.
       let base = scratch.count
       withOldChildren(old) { scratch.append(contentsOf: $0) }
       let count = scratch.count - base
@@ -93,6 +91,7 @@ extension SessionView {
             cursor += 1
             continue
           }
+          // Index only mismatched siblings and pop them in order.
           for i in (cursor..<count).reversed() {
             if let key = departing(scratch[base + i]) { positions[key, default: []].append(i) }
           }
@@ -108,6 +107,7 @@ extension SessionView {
         }
       }
     }
+
     for pair in pairs {
       if let (row, shape) = entering(pair.node), departing(pair.from) == shape {
         adopt(pair.from, row)
@@ -115,6 +115,7 @@ extension SessionView {
     }
     return result
   }
+
   func detachMacRecycledViews(_ plan: MacRowRecyclePlan) -> MacRecycledViews {
     guard !plan.isEmpty else { return [] }
     var detached: MacRecycledViews = []
@@ -128,10 +129,12 @@ extension SessionView {
     }
     return detached
   }
+
   func adoptMacRecycledViews(_ detached: MacRecycledViews) {
     for (new, view) in detached { views[new] = view }
     recycledViewCount += detached.count
   }
+
   private func resetRecycledMacView(_ view: NSView, oldId: UInt32, newId: UInt32) {
     MacTransitions.reset(view)
     if view.alphaValue != 1 { view.alphaValue = 1 }
