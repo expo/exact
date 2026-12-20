@@ -134,8 +134,13 @@ pub enum Op {
     TakeRevision,
     Resize(Viewport),
     /// Set the authored size and optional top, right, bottom and left insets.
-    /// The last field selects a separating hinge. The host supplies the font size.
-    TestViewport(Viewport, Option<[f32; 4]>, #[serde(default)] bool),
+    /// A fold may supply the hinge start and gap along the long axis.
+    TestViewport(
+        Viewport,
+        Option<[f32; 4]>,
+        #[serde(default)] bool,
+        #[serde(default)] Option<[f32; 2]>,
+    ),
     Acknowledge(Acknowledgement),
     Refuse(Acknowledgement),
     Open(String),
