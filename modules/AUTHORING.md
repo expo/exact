@@ -226,6 +226,11 @@ When the input emits `entered`, the screen sends
 successful reply updates the query. The text field and service can be
 replaced separately.
 
+A Contract source in an installed package can import the same
+`local/<slug>` providers. Each app that uses the package resolves the
+import against its own `packages` list in `app.json` and its own
+`modules/<slug>/` directory.
+
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |

@@ -409,6 +409,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         matches!(trial, Trial::Save(_)),
     );
     mount(&window)?;
+    #[cfg(feature = "documents")]
+    assert_eq!(!GetMenu(hwnd).is_invalid(), window.document);
     match trial {
         Trial::Services(_) => {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
