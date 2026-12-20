@@ -710,7 +710,7 @@ pub(crate) fn style_refusals_for_product(
         }
     }
     let opt_outs = StyleOptOuts::<{ u32::MAX }>::new(plan, AdmissionHost::UIKit);
-    let menus = std::cell::OnceCell::new();
+    let anchored = exact_apple_stamp::popovers::anchored(plan, crate::admit::inactive_site);
     exact_apple_stamp::classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -718,10 +718,10 @@ pub(crate) fn style_refusals_for_product(
                 plan,
                 exact_plan::NodesId(i as u32),
                 &opt_outs,
+                &anchored,
             );
             let reorder_handle = has_reorder_handle(plan, &n);
             let (parents, promoted) = (&parents, &promoted);
-            let menus = &menus;
             let competing_pan = n
                 .handlers
                 .iter()
@@ -761,10 +761,6 @@ pub(crate) fn style_refusals_for_product(
                         return Some((i as u32, name));
                     }
                     let carried = carried
-                        // UIKit positions admitted menus and panels beside their invoker itself.
-                        || (id == StyleId::PositionArea as u32
-                            && n.node_type == NodeType::View as u8
-                            && menus.get_or_init(|| crate::admit::anchored_popover_nodes(plan)).contains(&exact_plan::NodesId(i as u32)))
                         || (tier2 && tier2_carried_style(id))
                         || (gesture && gesture_carried_style(id))
                         || (reorder_handle && id == StyleId::TouchAction as u32)

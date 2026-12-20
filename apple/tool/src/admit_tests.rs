@@ -676,15 +676,11 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
   view:
     main:
       button "Open" popovertarget="details" popovertargetaction="show"
-      column id="details" popover="manual" width=240 height=120:
+      column id="details" popover="manual" position-area="bottom span-right" width=240 height=120:
         text "Details"
         button "Done" popovertarget="details" popovertargetaction="hide"
 "#;
     let (dir, plan) = compile_ios_plan(anchored);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    // UIKit anchors an admitted panel on its invoker, so the authored side is carried.
-    let placed = anchored.replace("width=240", "position-area=\"bottom span-right\" width=240");
-    let (dir, plan) = compile_ios_plan(&placed);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
     for invalid in [
         anchored.replace(
@@ -699,6 +695,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     ] {
         let (dir, plan) = compile_ios_plan(&invalid);
         let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors.iter().any(|r| r.message.contains("position_area")));
         assert!(errors
             .iter()
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
