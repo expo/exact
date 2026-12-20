@@ -1,4 +1,4 @@
-//! Capability-free `btoa`, `DOMException`, `Event`, `EventTarget`, `AbortSignal`, and
+//! Capability-free `btoa`, `atob`, `DOMException`, `Event`, `EventTarget`, `AbortSignal`, and
 //! `AbortController` built-ins installed once per `ibex3` realm (`LLP 1198`, `LLP 1208`).
 //!
 //! Each instance's state lives in a host record in `VmRoots::host_slots` (a GC-traced,
@@ -41,6 +41,7 @@ const OP_ABORT_SIGNAL_GET_ABORTED: u16 = 12;
 const OP_ABORT_SIGNAL_GET_REASON: u16 = 13;
 const OP_ABORT_CONTROLLER_GET_SIGNAL: u16 = 14;
 const OP_BTOA: u16 = 15;
+const OP_ATOB: u16 = 16;
 
 /// A host record is `[kind, aborted, reason or signal, listener entries...]`.
 const KIND_SLOT: usize = 0;
@@ -206,6 +207,7 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
     let mod_id = register_dispatcher(vm);
     let global = vm.roots.intrinsics.global_obj;
     def_method(vm, global, "btoa", mod_id, OP_BTOA).map_err(|_| VmError::OutOfMemory)?;
+    def_method(vm, global, "atob", mod_id, OP_ATOB).map_err(|_| VmError::OutOfMemory)?;
     let mut scope = vm.root_scope();
     let protos =
         alloc_array(scope.vm(), 6, ElementsKind::PackedValues).map_err(|_| VmError::OutOfMemory)?;
@@ -734,6 +736,59 @@ fn btoa(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
         .map_err(|_| oom(vm))
 }
 
+// The HTML forgiving-base64 decode: ASCII whitespace is skipped, padding is optional
+// and the bits after the last full byte are dropped. Each byte becomes one code unit.
+fn atob(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    use base64::{
+        alphabet,
+        engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
+        Engine as _,
+    };
+    const FORGIVING: GeneralPurpose = GeneralPurpose::new(
+        &alphabet::STANDARD,
+        GeneralPurposeConfig::new()
+            .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+            .with_decode_allow_trailing_bits(true),
+    );
+    let Some(&arg) = args.first() else {
+        return Err(vm.make_type_error("atob requires a string"));
+    };
+    let text = to_string_val(vm, arg)?;
+    let mut clean = Vec::new();
+    clean.try_reserve_exact(text.len()).map_err(|_| oom(vm))?;
+    for (i, b) in text.bytes().enumerate() {
+        poll_deadline(vm, i)?;
+        if !matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ') {
+            clean.push(b);
+        }
+    }
+    // Padding counts only where it completes a group of four.
+    if clean.len() % 4 == 0 {
+        for _ in 0..2 {
+            if clean.last() == Some(&b'=') {
+                clean.pop();
+            }
+        }
+    }
+    let decoded = (clean.len() % 4 != 1 && !clean.contains(&b'='))
+        .then(|| FORGIVING.decode(&clean).ok())
+        .flatten();
+    let Some(bytes) = decoded else {
+        return Err(new_dom_exception(
+            vm,
+            "The string to be decoded is not correctly encoded",
+            "InvalidCharacterError",
+        )?);
+    };
+    let mut out = String::new();
+    out.try_reserve_exact(bytes.len() * 2)
+        .map_err(|_| oom(vm))?;
+    out.extend(bytes.iter().map(|&b| char::from(b)));
+    vm.alloc_str(&out)
+        .map(Value::from_string)
+        .map_err(|_| oom(vm))
+}
+
 fn dispatch_web_event(
     vm: &mut Vm,
     this_val: Value,
@@ -742,6 +797,9 @@ fn dispatch_web_event(
 ) -> Result<Value, Value> {
     if op_id == OP_BTOA {
         return btoa(vm, args);
+    }
+    if op_id == OP_ATOB {
+        return atob(vm, args);
     }
     let r_this = vm.push_root(this_val);
     let r_a0 = vm.push_root(args.first().copied().unwrap_or(Value::UNDEFINED));
@@ -936,7 +994,7 @@ mod tests {
     }
 
     #[test]
-    fn small_str_overflow_and_btoa_fast_path_match_spec() {
+    fn small_str_overflow_btoa_and_atob_match_spec() {
         let mut engine = crate::IbexEngine::new(exact_js_api::EngineConfig::default()).unwrap();
         let ibc = ibex_compile::compile_module_with_exports(
             r#"
@@ -955,7 +1013,13 @@ mod tests {
                 const b2 = btoa("\u00e9\u00ff");
                 let threw = false;
                 try { btoa("\u0100"); } catch (e) { threw = e.name === "InvalidCharacterError"; }
-                return seen === 1 && b1 === "YWJjMTIzNDU2N2FiYzEyMzQ1NjdhYmMxMjM0NTY3".repeat(10) && b2 === "6f8=" && threw ? 1 : 0;
+                const back = atob(b1) === ascii300 && atob(b2) === "\u00e9\u00ff"
+                    && atob(" 6f8 ") === "\u00e9\u00ff" && atob("YQ") === "a" && atob("YR==") === "a";
+                let refused = 0;
+                for (const bad of ["Y", "Y===", "Y=Q=", "*AAA"]) {
+                    try { atob(bad); } catch (e) { refused += e.name === "InvalidCharacterError" ? 1 : 0; }
+                }
+                return seen === 1 && b1 === "YWJjMTIzNDU2N2FiYzEyMzQ1NjdhYmMxMjM0NTY3".repeat(10) && b2 === "6f8=" && threw && back && refused === 4 ? 1 : 0;
             }
             "#,
             &ibex_compile::CompileOptions::default(),
