@@ -87,7 +87,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Display shortcuts.** Forward F5 and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
-  declares the chord in `aria-keyshortcuts`. Leave other unrecognized
+  declares the chord in `aria-keyshortcuts`. If no button takes it,
+  deliver the key name to `keydown`. For a handler that requests a
+  `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
+  Leave other unrecognized
   system keys to the default window procedure. Accept the zero-argument
   `preventDefault()` command handled by the shared display. A keydown
   handler can keep Enter from pressing the focused button or an arrow

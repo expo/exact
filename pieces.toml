@@ -2243,6 +2243,7 @@ grow = [
   [2, "Publish the padding clip for text even when it has no children (LLP 1197 D3)."],
   [3, "Dispatch a secondary request through the mounted desktop handler (LLP 1197 D1)."],
   [10, "Expose the context popover name and automatic menu role only to desktop menu builds (LLP 1197 D1)."],
+  [19, "Build a requested keyboard record from desktop modifier states and repeat without reparsing the key name (LLP 1197 D1, LLP 1231 D10)."],
 ]
 
 [[piece]]
@@ -4053,6 +4054,7 @@ grow = [
   [3, "Apply the same overflow clip to a label and its children in the desktop painter (LLP 1197 D3)."],
   [17, "Target a secondary press at a visible enabled desktop control without firing its primary action (LLP 1197 D1)."],
   [122, "Resolve one flat desktop shortcut menu per window and reject a changed or reused choice (LLP 1197 D1)."],
+  [2, "Keep the held modifiers and repeat bit through desktop key dispatch (LLP 1197 D1, LLP 1231 D10)."],
 ]
 
 [[piece]]

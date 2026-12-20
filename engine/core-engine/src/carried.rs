@@ -329,7 +329,6 @@ pub(super) fn keyboard_event<'a>(
     chord: &'a str,
     native: Option<(&str, bool, bool)>,
 ) -> (&'a str, exact_plan::Value) {
-    use exact_plan::Value;
     let (mut shift, mut ctrl, mut alt, mut meta) = (false, false, false, false);
     let mut rest = chord;
     while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
@@ -345,9 +344,19 @@ pub(super) fn keyboard_event<'a>(
     if native.is_none() && rest == "Space" {
         rest = " ";
     }
-    let (code, repeat, is_composing) = native.unwrap_or_default();
-    let record = Value::record(vec![
-        Value::str(rest),
+    let record = keyboard_record(rest, [shift, ctrl, alt, meta], native.unwrap_or_default());
+    (rest, record)
+}
+
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn keyboard_record(
+    key: &str,
+    [shift, ctrl, alt, meta]: [bool; 4],
+    (code, repeat, is_composing): (&str, bool, bool),
+) -> exact_plan::Value {
+    use exact_plan::Value;
+    Value::record(vec![
+        Value::str(key),
         Value::Bool(shift),
         Value::Bool(ctrl),
         Value::Bool(alt),
@@ -355,8 +364,7 @@ pub(super) fn keyboard_event<'a>(
         Value::str(code),
         Value::Bool(repeat),
         Value::Bool(is_composing),
-    ]);
-    (rest, record)
+    ])
 }
 
 /// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
