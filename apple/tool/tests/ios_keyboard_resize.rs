@@ -17,15 +17,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn sim_sdk() -> String {
-    let out = Command::new("xcrun")
-        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
-        .output()
-        .expect("xcrun --sdk iphonesimulator --show-sdk-path");
-    assert!(out.status.success());
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
 fn sim_target() -> String {
     let arch = std::env::consts::ARCH;
     let swift_arch = if arch == "aarch64" { "arm64" } else { "x86_64" };
@@ -250,6 +241,12 @@ final class SessionView: UIView {
   var mockFocus = false
   override var isFirstResponder: Bool { mockFocus }
   var rested: [Float] = []
+  var animatedHeights: [CGFloat] = []
+  #if VIEWPORT
+    func publishPendingViewport(forKeyboard: Bool) {
+      if forKeyboard && KeyboardHost.animatingResize(self) { animatedHeights.append(frame.height) }
+    }
+  #endif
   var resizeCount = 0
   var lastResize: CGRect = .zero
   init(
@@ -306,8 +303,13 @@ struct KeyboardResizeMain {
     check(finished, "keyboard completion queue did not drain")
   }
 
-  static func postKeyboard(_ name: Notification.Name, screenRect: CGRect?) {
-    var info: [AnyHashable: Any] = [:]
+  static func postKeyboard(
+    _ name: Notification.Name, screenRect: CGRect?, duration: TimeInterval = 0, curve: Int = 0
+  ) {
+    var info: [AnyHashable: Any] = [
+      UIResponder.keyboardAnimationDurationUserInfoKey: duration,
+      UIResponder.keyboardAnimationCurveUserInfoKey: curve,
+    ]
     if let screenRect {
       info[UIResponder.keyboardFrameEndUserInfoKey] = NSValue(cgRect: screenRect)
     }
@@ -795,14 +797,42 @@ struct KeyboardResizeMain {
       "offscreen keyboard frame must restore full-bleed 844; got \(session.lastResize)"
     )
 
-    // A reported docked rectangle can be shallower than the safe band.
-    postKeyboard(UIResponder.keyboardWillChangeFrameNotification,
-      screenRect: CGRect(x: 0, y: 824, width: 390, height: 20))
-    check(session.lastResize.height == 824 && FoldHost.sampleKeyboardHeight(of: session) == 20,
-      "a short docked overlap must invalidate layout at fixed window size")
+    // An immediate dismissal must cancel any remaining motion from the opening animation.
+    let clock = window.layer
+    CATransaction.flush()
+    clock.timeOffset = clock.convertTime(CACurrentMediaTime(), from: nil)
+    clock.speed = 0
+    // UIKit can send the notification from inside its own animation.
+    UIView.animate(withDuration: 1) {
+      postKeyboard(
+        UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect, duration: 1, curve: 7)
+    }
+    CATransaction.flush()
+    clock.timeOffset += 0.5
+    CATransaction.flush()
+    let halfway = session.layer.presentation()?.bounds.height ?? 0
+    check(halfway > 509 && halfway < 843, "the keyboard must still be opening")
     postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
-    check(session.lastResize.height == 844 && FoldHost.sampleKeyboardHeight(of: session) == 0,
-      "short overlap must clear on explicit dismissal")
+    CATransaction.flush()
+    check(session.layer.presentation()?.bounds.height == 844, "interrupted resize overshot the screen")
+    clock.speed = 1
+    clock.timeOffset = 0
+    session.animatedHeights.removeAll()
+
+    // Reverse before completion, with a docked overlap shallower than the safe band.
+    let shallow = CGRect(x: 0, y: 824, width: 390, height: 20)
+    for _ in 0..<2 {
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shallow, duration: 0.25)
+      postKeyboard(UIResponder.keyboardWillShowNotification, screenRect: shallow, duration: 0.25)
+      check(session.lastResize.height == 824 && FoldHost.sampleKeyboardHeight(of: session) == 20,
+        "a short docked overlap must invalidate layout at fixed window size")
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil, duration: 0.25)
+      check(session.lastResize.height == 844 && FoldHost.sampleKeyboardHeight(of: session) == 0,
+        "short overlap must clear on explicit dismissal")
+    }
+    postKeyboard(UIResponder.keyboardWillChangeFrameNotification,
+      screenRect: CGRect(x: 0, y: 844, width: 390, height: 0), duration: 0.25)
+    check(session.animatedHeights == [824, 844, 824, 844], "viewport missed the keyboard animation")
 
     // 7. Floating keyboard not touching the bottom edge must not clip the viewport.
     postKeyboard(
@@ -934,7 +964,11 @@ struct KeyboardResizeMain {
 #[test]
 #[ignore = "runs production and seeded hosts on a dedicated iOS simulator"]
 fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
-    let sdk = sim_sdk();
+    let sdk = exact_apple_tool::sdk_tool(
+        "xcrun",
+        &exact_apple_tool::strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )
+    .unwrap();
     let fold_sdk = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let triple = sim_target();
     let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swift");
@@ -957,7 +991,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let owners = &search[start..end];
     let (rotation, _) = include_str!("../../swift/Viewport.swift")
         .split_once("#if SCROLL && VIEWPORT")
-        .unwrap();
+        .expect("rotation helper before viewport scrolling");
     let kb_src = format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{owners}");
     let fold_src = fs::read_to_string(swift_dir.join("FoldHost.swift")).unwrap();
 
@@ -1077,6 +1111,15 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "P9: binary compiled without KeyboardHost.swift must contain zero KeyboardHost symbols"
     );
 
+    fault(
+        "keyboard_late",
+        kb_src.replacen(
+            "view.publishPendingViewport(forKeyboard: true)",
+            "_ = view",
+            1,
+        ),
+        "viewport missed the keyboard animation",
+    );
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
 
     // Each fault must trip its own assertion on the simulator.
@@ -1092,6 +1135,18 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     for (name, from, to, failure) in [
         (
+            "short_keyboard_spring",
+            "duration: duration, dampingRatio: 1",
+            "duration: 0.1, dampingRatio: 1",
+            "the keyboard must still be opening",
+        ),
+        (
+            "unfinished_resize",
+            "resize.stopAnimation(true)",
+            "_ = resize",
+            "interrupted resize overshot the screen",
+        ),
+        (
             "guide_stretched",
             "guard guide.width < root.bounds.width else { return }",
             "guard guide.width < root.bounds.width else { undockedFrame = nil; return }",
@@ -1105,8 +1160,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "guide_empty",
-            "reported != .zero,",
-            "!reported.isEmpty,",
+            "guard frame != (undockedFrame ?? reported)",
+            "guard !reported.isEmpty, frame != (undockedFrame ?? reported)",
             "the empty notification hid a moving keyboard guide",
         ),
         (
@@ -1266,6 +1321,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "expanding search lost the selection",
         ),
         (
+            "keyboard_selection",
+            "field.selectedTextRange = range",
+            "field.selectedTextRange = nil",
+            "replacement field lost the selection",
+        ),
+        (
             "keyboard_copy_mark",
             "field.markedTextRange == nil",
             "true",
@@ -1276,12 +1337,6 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "selection, field.markedTextRange == nil,",
             "selection,",
             "overwrote the new composition",
-        ),
-        (
-            "keyboard_selection",
-            "field.selectedTextRange = range",
-            "field.selectedTextRange = nil",
-            "replacement field lost the selection",
         ),
         (
             "keyboard_steal",
