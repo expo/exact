@@ -391,7 +391,7 @@ MainActor.assumeIsolated {
     case .slowWorker:
       let timeout = Date().addingTimeInterval(2)
       while host.settleChecks < 3 && Date() < timeout {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.025))
       }
       precondition(host.settleChecks >= 3, "settlement stopped while the worker was busy")
       precondition(list.isLiveScrolling && offset() == reader)
@@ -404,7 +404,7 @@ MainActor.assumeIsolated {
     host.workerBusy = false
     let deadline = Date().addingTimeInterval(2)
     repeat {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
     } while list.isLiveScrolling && outcome != .nextDrag && Date() < deadline
     host.onTake = nil
     if outcome == .nextDrag {
