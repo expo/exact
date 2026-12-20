@@ -78,14 +78,11 @@ component App:
         (mixed, &both[..], &["ios"]),
     ] {
         write("app.contract", source);
-        write(
-            "app.json",
-            &serde_json::json!({
-                "name":"Probe", "app":{"name":"Probe","id":"com.example.probe"},
-                "packages":packages, "grants":["notifications.push"]
-            })
-            .to_string(),
-        );
+        let manifest = serde_json::json!({
+            "name":"Probe", "app":{"name":"Probe","id":"com.example.probe"},
+            "packages":packages, "grants":["notifications.push"]
+        });
+        write("app.json", &manifest.to_string());
         for host in hosts {
             write(file, &declaration);
             let errors = contract::preflight(app, Some(host)).unwrap_err();
@@ -143,6 +140,26 @@ component App:
             .join("\n"),
     );
     assert_eq!(run(&["check", "ios"]).verdict, Verdict::Pass);
+
+    // An approved Android manifest entry for local reminders is independent of push.
+    write("app.contract", local);
+    write(file, &format!("module:\n{view}"));
+    write(
+        "modules/probe/android/AndroidManifest.xml",
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+        </manifest>"#,
+    );
+    write(
+        "app.json",
+        r#"{"app":{"name":"Probe","id":"com.example.probe"},"packages":["local/probe"],
+            "android":{"permissions":["android.permission.POST_NOTIFICATIONS"]}}"#,
+    );
+    for host in ["ios", "macos", "android"] {
+        contract::preflight(app, Some(host)).unwrap();
+        assert_eq!(run(&["check", host, "--strict"]).verdict, Verdict::Pass);
+        assert_eq!(run(&["module", "inspect", host]).verdict, Verdict::Pass);
+    }
 }
 
 #[test]
