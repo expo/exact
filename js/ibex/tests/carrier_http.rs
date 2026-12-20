@@ -96,10 +96,15 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     let maybe = b.option(text);
     let none = b.constant(&Value::Option(None));
     let url = b.str("https://api.example.test/items");
-    // Each operation an action sends: `label` and `sneak` are not among them.
-    for name in ["save", "upload", "spoof"] {
-        let slot = b.slot(name, maybe, none);
-        let target = b.mutation(name, slot, text);
+    // Each operation an action sends, with the mutation it sends to: `label` and `sneak`
+    // are not among them.
+    for (mutation, name) in [
+        ("saved", "save"),
+        ("uploaded", "upload"),
+        ("spoofed", "spoof"),
+    ] {
+        let slot = b.slot(mutation, maybe, none);
+        let target = b.mutation(mutation, slot, text);
         let source = b.str(name);
         let mut send = Asm::new();
         send.op(exact_plan::Opcode::Str, &[exact_plan::asm::Arg::Str(url)])
@@ -126,10 +131,21 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     (carrier, transport)
 }
 
-fn call(carrier: &mut IbexAppCarrier, source: &str, args: Vec<Value>) -> String {
-    let (reply, _) = carrier
-        .invoke_bytes(source, &Value::list(args).to_bytes())
-        .unwrap();
+/// A call the engine issued for `target`, the resource or mutation it answers.
+fn issued(target: &str, source: &str, args: Vec<Value>) -> exact_engine_api::Call<()> {
+    exact_engine_api::Call {
+        capability: (),
+        target: target.into(),
+        source: source.into(),
+        args: Value::list(args).to_bytes(),
+    }
+}
+
+fn call(carrier: &mut IbexAppCarrier, target: &str, source: &str, args: Vec<Value>) -> String {
+    let exact_engine_api::Reply::Called(Ok(reply)) = carrier.answer(&issued(target, source, args))
+    else {
+        panic!("{source} gave no value");
+    };
     Value::from_bytes(&reply)
         .unwrap()
         .as_str()
@@ -137,14 +153,18 @@ fn call(carrier: &mut IbexAppCarrier, source: &str, args: Vec<Value>) -> String 
         .to_owned()
 }
 
-/// Module evaluation and an export no action sends find the gate shut: zero requests.
+/// Module evaluation and an export no action sends find the gate shut: zero requests, even
+/// for a call issued for the sent mutation.
 #[test]
 fn loading_the_module_and_an_unrelated_export_send_nothing() {
     let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
-    assert_eq!(call(&mut carrier, "label", vec![]), "label:outside_grant");
+    assert_eq!(
+        call(&mut carrier, "label", "label", vec![]),
+        "label:outside_grant"
+    );
     let url = Value::str("https://api.example.test/items");
     assert_eq!(
-        call(&mut carrier, "sneak", vec![url]),
+        call(&mut carrier, "saved", "sneak", vec![url]),
         "refused:outside_grant"
     );
     assert!(transport.lines().is_empty());
@@ -155,10 +175,10 @@ fn loading_the_module_and_an_unrelated_export_send_nothing() {
 fn the_declared_operation_sends_exactly_one_request() {
     let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
     let granted = Value::str("https://api.example.test/items");
-    assert_eq!(call(&mut carrier, "save", vec![granted]), "hello");
+    assert_eq!(call(&mut carrier, "saved", "save", vec![granted]), "hello");
     let other = Value::str("https://other.example.test/items");
     assert_eq!(
-        call(&mut carrier, "save", vec![other]),
+        call(&mut carrier, "saved", "save", vec![other]),
         "refused:outside_grant"
     );
     assert_eq!(transport.lines(), ["POST https://api.example.test/items"]);
@@ -168,8 +188,8 @@ fn the_declared_operation_sends_exactly_one_request() {
 #[test]
 fn a_local_call_runs_the_declared_operation() {
     let (carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
-    let args = Value::list(vec![Value::str("https://api.example.test/items")]).to_bytes();
-    let mut call = carrier.start_local_call("save", &args);
+    let url = Value::str("https://api.example.test/items");
+    let mut call = carrier.start_local_answer(&issued("saved", "save", vec![url]));
     let reply = call
         .take_reply()
         .expect("a synchronous call settles as it starts");
@@ -198,7 +218,7 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
     let url = Value::str("https://api.example.test/blob");
     let every: Vec<String> = every_byte().iter().map(u8::to_string).collect();
     assert_eq!(
-        call(&mut carrier, "upload", vec![url]),
+        call(&mut carrier, "uploaded", "upload", vec![url]),
         format!("201|application/octet-stream|abc|{}", every.join(","))
     );
     let seen = transport.0.lock().unwrap();
@@ -223,14 +243,14 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
 fn a_transport_header_and_an_ungranted_origin_send_nothing() {
     let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
     let url = Value::str("https://api.example.test/items");
-    let refused = call(&mut carrier, "spoof", vec![url]);
+    let refused = call(&mut carrier, "spoofed", "spoof", vec![url]);
     assert!(
         refused.starts_with("refused:") && refused.contains("host"),
         "{refused}"
     );
     let other = Value::str("https://other.example.test/blob");
     assert_eq!(
-        call(&mut carrier, "upload", vec![other]),
+        call(&mut carrier, "uploaded", "upload", vec![other]),
         "refused:outside_grant"
     );
     assert!(transport.lines().is_empty());

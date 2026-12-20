@@ -72,14 +72,14 @@ impl Runtime {
     fn discard(&mut self) -> bool {
         use exact_plan::Value;
         let args = Value::list(vec![]).to_bytes();
-        let Reply::Called(Ok(bytes)) = self.call("discardDraft", &args) else {
+        let Reply::Called(Ok(bytes)) = self.call(None, "discardDraft", &args) else {
             return false;
         };
         Value::from_bytes(&bytes).ok() == Some(Value::Bool(true))
     }
 
     #[cfg(any(exact_mac_store, not(feature = "app-modules")))]
-    fn call(&mut self, name: &str, args: &[u8]) -> Reply {
+    fn call(&mut self, target: Option<&str>, name: &str, args: &[u8]) -> Reply {
         // The compiled archive fixes which calls may reach local storage. A JavaScript
         // exception must never cause a request to fall through to the other provider.
         #[cfg(exact_mac_store)]
@@ -94,7 +94,7 @@ impl Runtime {
         #[cfg(feature = "ibex-carrier")]
         {
             match &mut self.ibex {
-                Ok(ibex) => ibex.call(name, args),
+                Ok(ibex) => ibex.reply(target, name, args),
                 Err(error) => Self::unavailable(error),
             }
         }
@@ -204,7 +204,8 @@ impl Worker {
                         Request::Calls(batch) => batch
                             .into_iter()
                             .map(|call| {
-                                let result = runtime.call(&call.source, &call.args);
+                                let result =
+                                    runtime.call(Some(&call.target), &call.source, &call.args);
                                 (call.capability, result)
                             })
                             .collect::<Answers>(),
