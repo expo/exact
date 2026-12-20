@@ -303,7 +303,7 @@ fn mac_scale_pivot_uses_the_native_transform_and_only_links_when_needed() {
             admission.missing
         );
     }
-    // AppKit reads closed planar choices from the scene; the Android canvas keeps literals.
+    // Both presenters admit closed planar choices on a painted leaf.
     let chevron = contract::compile(
         "component App:\n  state on = false\n  view:\n    view rotate=(on ? \"90deg\" : \"none\")\n",
     )
@@ -315,7 +315,7 @@ fn mac_scale_pivot_uses_the_native_transform_and_only_links_when_needed() {
             |_, _| {},
         )
         .unwrap();
-    assert!(android.missing.contains_key("value.style.rotate"));
+    assert!(android.missing.is_empty(), "{:?}", android.missing);
     let product = exact_core_link::emit_appkit(&chevron, false, false, true, true).unwrap();
     assert!(product.contains(".with_rotation::<true, false>()"));
 }

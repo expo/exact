@@ -196,6 +196,7 @@ private func macNeedsTextFrame(_ text: String) -> Bool {
 func clampBaseline(_ value: CGFloat, height: Float) -> Float {
   Float(min(CGFloat(height), max(0, value)))
 }
+
 private func macCanPreview(_ length: Int, _ clamp: Int) -> Bool {
   clamp > 0 && length >= 128 * (clamp + 2)
 }
@@ -292,11 +293,13 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
   return advance - CTLineGetTrailingWhitespaceWidth(line) > 2 * width
     && macStableSingleLine(line, text: text)
 }
+
 private func macParagraphStyle(_ height: CGFloat) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
   (style.minimumLineHeight, style.maximumLineHeight) = (height, height)
   return style
 }
+
 private func macPreviewLineHeight(_ text: NSAttributedString, _ height: CGFloat?)
   -> NSAttributedString
 {
@@ -371,17 +374,19 @@ private func macEndsParagraph(_ line: CTLine, in text: NSString) -> Bool {
   let last = text.character(at: range.location + range.length - 1)
   return last == 10 || last == 0x2029
 }
+
 private func macPreviewHasContext(_ lines: [CTLine], clamp: Int, text: NSString) -> Bool {
   if macStableDirection(lines[...], text: text) { return true }
   guard let end = lines.lastIndex(where: { macEndsParagraph($0, in: text) }) else { return false }
   return end >= clamp - 1 || macStableDirection(lines[(end + 1)...], text: text)
 }
+
 private func macStablePrefix(_ text: NSString, start: Int, end: Int) -> Bool {
   var (hasLetter, i) = (false, start)
   while i < end {
     let u = text.character(at: i)
     if u >= 128 { break }
-    if u == 10 || u == 13 || u == 11 || u == 12 { return false }
+    if (10...13).contains(u) { return false }
     if (65...90).contains(u) || (97...122).contains(u) { hasLetter = true }
     i += 1
   }
@@ -391,6 +396,7 @@ private func macStablePrefix(_ text: NSString, start: Int, end: Int) -> Bool {
     && prefix.rangeOfCharacter(from: .newlines) == nil
     && !prefix.unicodeScalars.contains(where: { $0.properties.isBidiControl })
 }
+
 private func macLineHasNoRTL(_ line: CTLine) -> Bool {
   let runs = CTLineGetGlyphRuns(line)
   return (0..<CFArrayGetCount(runs)).allSatisfy {
@@ -398,6 +404,7 @@ private func macLineHasNoRTL(_ line: CTLine) -> Bool {
       .contains(.rightToLeft)
   }
 }
+
 private func macStableSingleLine(_ line: CTLine, text: NSString) -> Bool {
   let r = CTLineGetStringRange(line)
   return macStablePrefix(text, start: r.location, end: r.location + r.length)
@@ -524,15 +531,16 @@ private func measureMacLines(
     width: Float(min(maxW, maxLineW)), height: h, baseline: clampBaseline(firstBaseline, height: h))
 }
 
+// Canonically equivalent spellings can have different glyphs and edit offsets.
 func macSameUTF8(_ lhs: String, _ rhs: String) -> Bool {
-  let fast = lhs.utf8.withContiguousStorageIfAvailable { a in
-    rhs.utf8.withContiguousStorageIfAvailable { b in
+  var (left, right) = (lhs, rhs)
+  return left.withUTF8 { a in
+    right.withUTF8 { b in
       a.count == b.count
         && (a.baseAddress == b.baseAddress || a.count == 0
           || memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0)
     }
   }
-  return (fast ?? nil) ?? lhs.utf8.elementsEqual(rhs.utf8)
 }
 
 // Preserve the exact spelling that supplies both the pixels and the accessibility label.
@@ -546,22 +554,17 @@ private struct MacLabelText: Hashable {
 }
 
 struct MacLabel: Hashable {
-  fileprivate let source: MacLabelText
-  let runs: MacInlineRuns
-  var text: String { source.value }
-  let font: NSFont
+  // Synthesized equality compares inexpensive style fields before the text and runs.
   let alignment: NSTextAlignment
   let decoration: UInt32
   let spacing: Float
   let lineHeight: CGFloat?
   let clamp: Int
   let clips, ellipsis: Bool
-  static func == (lhs: Self, rhs: Self) -> Bool {
-    (lhs.clamp, lhs.alignment, lhs.decoration, lhs.spacing, lhs.clips, lhs.ellipsis)
-      == (rhs.clamp, rhs.alignment, rhs.decoration, rhs.spacing, rhs.clips, rhs.ellipsis)
-      && lhs.lineHeight == rhs.lineHeight && (lhs.font === rhs.font || lhs.font == rhs.font)
-      && lhs.source == rhs.source && lhs.runs == rhs.runs
-  }
+  let font: NSFont
+  fileprivate let source: MacLabelText
+  let runs: MacInlineRuns
+  var text: String { source.value }
 }
 
 @MainActor protocol MacTextRaster: NSView {
@@ -615,11 +618,10 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
     let displayed = runs.joined ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
     let next = MacLabel(
-      source: MacLabelText(value: displayed), runs: runs, font: font, alignment: alignment,
-      decoration: decoration, spacing: spacing,
-      lineHeight: lineHeight, clamp: effectiveClamp,
+      alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
+      clamp: effectiveClamp,
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
-      ellipsis: ellipsis)
+      ellipsis: ellipsis, font: font, source: MacLabelText(value: displayed), runs: runs)
     if label == next && lightInk == self.lightInk && darkInk == self.darkInk
       && hasInk == hasAuthoredInk && (boxPaint == nil) == (paint == nil)
     {
@@ -639,7 +641,9 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
     inlineHits = MacInlineHits()
     super.invalidateDisplay()
   }
+
   private var isDark: Bool { macViewIsDark(self) }
+
   func readerText(_ label: MacLabel, dark: Bool? = nil) -> NSAttributedString {
     let color =
       hasAuthoredInk ? packedNSColor((dark ?? isDark) ? darkInk : lightInk) : NSColor.labelColor
@@ -672,10 +676,12 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
   }
+
   override func layout() {
     super.layout()
     if MacParagraph.reader(self) != nil { edgeLayers?.layout(self) }
   }
+
   // Scrolling can move the cached image without drawing the glyphs again.
   override func updateLayer() { updateLayer(allowDefer: true) }
 
@@ -738,12 +744,12 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
   }
 
   // Avoid shaping a long clamped paragraph just to discover that it wraps.
-  private func singleLineFit(_ label: MacLabel, _ ink: CGColor, ascii: Bool? = nil) -> (
+  private func singleLineFit(_ label: MacLabel, _ ink: CGColor, ascii: Bool) -> (
     CTLine, CGPoint
   )? {
     guard macosHasScroll || macosHasTypography, label.runs.joined == nil,
       label.lineHeight == nil, label.decoration == 0,
-      label.text.utf8.count <= 256, ascii == true || !macNeedsTextFrame(label.text)
+      label.text.utf8.count <= 256, ascii || !macNeedsTextFrame(label.text)
     else { return nil }
     let attrs: CFDictionary =
       label.spacing == 0
@@ -757,7 +763,7 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
     let (width, height, ascent) = macLineMetrics(line, nil)
     let offer = max(1, bounds.width)
     guard width <= offer - 1e-4 else { return nil }
-    if label.alignment == .natural, ascii != true, label.text.utf8.contains(where: { $0 >= 128 }),
+    if label.alignment == .natural, !ascii, label.text.utf8.contains(where: { $0 >= 128 }),
       !macStableSingleLine(line, text: label.text as NSString)
     {
       return nil
@@ -877,14 +883,17 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
 // The control owns input, focus and accessibility for pressable text.
 final class SceneLinkTextView: SceneControlView {
   let textView = SceneTextView(frame: .zero)
+
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
     addSubview(textView)
   }
+
   override func layout() {
     super.layout()
     if textView.frame != bounds { textView.frame = bounds }
   }
+
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
     textView.resetForRecycle()
@@ -900,19 +909,23 @@ func macViewAppearance(_ view: NSView) -> NSAppearance {
   }
   return view.window?.appearance ?? view.effectiveAppearance
 }
+
 // Vibrant surfaces can use different label opacity within the same light or dark scheme.
 func macLabelInk(_ drawing: NSAppearance) -> CGColor {
   var ink: CGColor?
   drawing.performAsCurrentDrawingAppearance { ink = NSColor.labelColor.cgColor }
   return ink ?? NSColor.labelColor.cgColor
 }
+
 private let macAppearanceNames: [NSAppearance.Name] = [.darkAqua, .aqua]
+
 func macAppearanceIsDark(_ appearance: NSAppearance) -> Bool {
   let name = appearance.name
   if name == .darkAqua { return true }
   if name == .aqua { return false }
   return appearance.bestMatch(from: macAppearanceNames) == .darkAqua
 }
+
 func macViewIsDark(_ view: NSView) -> Bool { macAppearanceIsDark(macViewAppearance(view)) }
 
 class SceneDrawingView: SceneIdentifiedView {

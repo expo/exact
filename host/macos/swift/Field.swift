@@ -86,33 +86,30 @@ struct MacPlaceholderCache: Equatable {
   static func == (l: Self, r: Self) -> Bool {
     l.alignment == r.alignment && l.lineBreakMode == r.lineBreakMode
       && (l.font === r.font || l.font == r.font) && (l.color === r.color || l.color == r.color)
-      && sameMacFieldValue(l.text, r.text)
+      && macSameUTF8(l.text, r.text)
   }
 }
 
 extension NSTextField {
   func installLineCell(_ cell: NSTextFieldCell) {
     self.cell = cell
-    (isEditable, isSelectable, isBezeled, bezelStyle, drawsBackground, usesSingleLineMode) = (
-      true, true, true, .roundedBezel, true, true
-    )
+    isEditable = true
+    isSelectable = true
+    isBezeled = true
+    bezelStyle = .roundedBezel
+    drawsBackground = true
+    usesSingleLineMode = true
   }
 
   func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false) {
     let insetCell = cell as? MacInsetCell
     // AppKit draws plain placeholders at nearly full contrast in a bare field.
-    let resolved: NSColor?
-    if let colour {
-      resolved = colour
-    } else if !isBezeled && !isBordered {
-      resolved = dark ? macBareDark : macBareLight
-    } else {
-      resolved = nil
-    }
+    let bare = !isBezeled && !isBordered
+    let resolved = colour ?? (bare ? (dark ? macBareDark : macBareLight) : nil)
     guard !text.isEmpty, let resolved else {
       insetCell?.placeholderCache = nil
       if placeholderAttributedString != nil { placeholderAttributedString = nil }
-      if !sameMacFieldValue(placeholderString ?? "", text) { placeholderString = text }
+      if !macSameUTF8(placeholderString ?? "", text) { placeholderString = text }
       return
     }
     let resolvedFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -164,7 +161,7 @@ extension MacInsetCell {
   func setAccessibleText(_ value: Any?, using write: (Any?) -> Void) {
     guard isEnabled, isEditable, let text = value as? String,
       let field = controlView as? NSTextField & MacTextDraft,
-      !sameMacFieldValue(text, field.draftText)
+      !macSameUTF8(text, field.draftText)
     else { return }
     // AppKit notifies the delegate only when the shared field editor owns the edit.
     let editing = field.currentEditor() != nil
@@ -339,13 +336,13 @@ extension MacSingleLine {
 
   func applyControlledValue(_ value: String) {
     if isComposing {
-      pendingValue = sameMacFieldValue(value, lastAuthoredValue) ? nil : value
+      pendingValue = macSameUTF8(value, lastAuthoredValue) ? nil : value
       return
     }
     pendingValue = nil
-    guard !sameMacFieldValue(value, lastAuthoredValue) else { return }
+    guard !macSameUTF8(value, lastAuthoredValue) else { return }
     lastAuthoredValue = value
-    guard !sameMacFieldValue(draftText, value) else { return }
+    guard !macSameUTF8(draftText, value) else { return }
     selectionWatch.reset()
     writingValue = true
     if let editor = activeEditor {
@@ -377,7 +374,7 @@ extension MacSingleLine {
     if let pending = pendingValue {
       pendingValue = nil
       applyControlledValue(pending)
-    } else if !sameMacFieldValue(finalText, lastAuthoredValue) {
+    } else if !macSameUTF8(finalText, lastAuthoredValue) {
       lastAuthoredValue = finalText
       host?.deliverFieldText(nodeId: nodeId, value: finalText)
     }
@@ -465,11 +462,15 @@ class SceneTextAreaView: NSTextView {
     container.widthTracksTextView = true
     textLayoutManager.textContainer = container
     super.init(frame: frame, textContainer: container)
-    (isRichText, allowsUndo, isEditable, isSelectable, drawsBackground) = (
-      false, true, true, true, false
-    )
+    isRichText = false
+    allowsUndo = true
+    isEditable = true
+    isSelectable = true
+    drawsBackground = false
     textContainerInset = NSSize(width: 6, height: 6)
-    (isVerticallyResizable, isHorizontallyResizable, autoresizingMask) = (true, false, [.width])
+    isVerticallyResizable = true
+    isHorizontallyResizable = false
+    autoresizingMask = [.width]
   }
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
@@ -500,7 +501,7 @@ class SceneTextAreaView: NSTextView {
       text: text, color: resolved, font: targetFont, alignment: alignment,
       lineBreakMode: .byWordWrapping)
     if !attached || placeholderCache != key {
-      if !sameMacFieldValue(placeholderField.stringValue, text) {
+      if !macSameUTF8(placeholderField.stringValue, text) {
         placeholderField.stringValue = text
       }
       if placeholderField.textColor != resolved { placeholderField.textColor = resolved }
@@ -608,13 +609,13 @@ class SceneTextAreaView: NSTextView {
 
   func applyControlledValue(_ value: String) {
     if hasMarkedText() {
-      pendingValue = sameMacFieldValue(value, lastAuthoredValue) ? nil : value
+      pendingValue = macSameUTF8(value, lastAuthoredValue) ? nil : value
       return
     }
     pendingValue = nil
-    guard !sameMacFieldValue(value, lastAuthoredValue) else { return }
+    guard !macSameUTF8(value, lastAuthoredValue) else { return }
     lastAuthoredValue = value
-    if sameMacFieldValue(editSource, value) {
+    if macSameUTF8(editSource, value) {
       syncPlaceholderVisibility()
       return
     }
@@ -669,7 +670,7 @@ class SceneTextAreaView: NSTextView {
     if let pending = pendingValue {
       pendingValue = nil
       applyControlledValue(pending)
-    } else if (changeOnly || composing) && !sameMacFieldValue(editSource, lastAuthoredValue) {
+    } else if (changeOnly || composing) && !macSameUTF8(editSource, lastAuthoredValue) {
       lastAuthoredValue = editSource
       host?.deliverFieldText(nodeId: nodeId, value: lastAuthoredValue)
     }
@@ -705,19 +706,6 @@ extension NSTextView {
     inputContext?.discardMarkedText()
     if hasMarkedText() { unmarkText() }
   }
-}
-
-// The engine stores the exact UTF-8 spelling. Swift String equality also
-// accepts canonically equivalent text with different bytes and edit offsets.
-func sameMacFieldValue(_ lhs: String, _ rhs: String) -> Bool {
-  let fast = lhs.utf8.withContiguousStorageIfAvailable { a in
-    rhs.utf8.withContiguousStorageIfAvailable { b in
-      a.count == b.count
-        && (a.baseAddress == b.baseAddress || a.count == 0
-          || memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0)
-    }
-  }
-  return (fast ?? nil) ?? lhs.utf8.elementsEqual(rhs.utf8)
 }
 
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
@@ -757,10 +745,12 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
 
   override init(frame: NSRect) {
     super.init(frame: frame)
-    (wantsLayer, drawsBackground, backgroundColor, borderType) = (
-      true, true, .textBackgroundColor, .bezelBorder
-    )
-    (hasVerticalScroller, autohidesScrollers) = (true, true)
+    wantsLayer = true
+    drawsBackground = true
+    backgroundColor = .textBackgroundColor
+    borderType = .bezelBorder
+    hasVerticalScroller = true
+    autohidesScrollers = true
   }
 
   required init?(coder: NSCoder) {
@@ -917,7 +907,7 @@ extension MacTextDraft {
   func commitDraft(to host: SessionView, id: UInt32) -> Bool {
     let value = draftText
     let previous = lastAuthoredValue
-    guard !sameMacFieldValue(value, previous) else { return true }
+    guard !macSameUTF8(value, previous) else { return true }
     lastAuthoredValue = value
     if host.deliverFieldText(nodeId: id, value: value) { return true }
     lastAuthoredValue = previous

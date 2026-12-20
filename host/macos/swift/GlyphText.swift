@@ -18,6 +18,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacAccessibilityLe
 
   /// Static text never enters the Tab key-view loop (`LLP 1252` D3.1).
   override var acceptsFirstResponder: Bool { false }
+
   private var isInsidePressableControl: Bool {
     var cur = superview
     while let v = cur {
@@ -26,6 +27,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacAccessibilityLe
     }
     return false
   }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden, !sourceText.isEmpty, !isInsidePressableControl else { return nil }
     return super.hitTest(point)
@@ -87,6 +89,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacAccessibilityLe
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
   }
+
   override func selectAll(_ sender: Any?) {
     if !sourceText.isEmpty { selectedRange = 0..<sourceText.utf8.count }
   }

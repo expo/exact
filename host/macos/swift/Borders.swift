@@ -12,12 +12,14 @@ func packedCGColor(_ rgba: UInt32) -> CGColor {
 func macCGColorMatchesRGBA(_ existing: CGColor?, _ rgba: UInt32) -> Bool {
   guard rgba & 255 != 0 else { return existing == nil }
   guard let existing, existing.numberOfComponents == 4,
-    existing.colorSpace === macSRGBSpace || existing.colorSpace == macSRGBSpace,
+    let space = existing.colorSpace, space === macSRGBSpace || space == macSRGBSpace,
     let c = existing.__unsafeComponents
   else { return false }
-  return c[0] == CGFloat((rgba >> 24) & 255) / 255.0
-    && c[1] == CGFloat((rgba >> 16) & 255) / 255.0
-    && c[2] == CGFloat((rgba >> 8) & 255) / 255.0 && c[3] == CGFloat(rgba & 255) / 255.0
+  return withExtendedLifetime(existing) {
+    c[0] == CGFloat((rgba >> 24) & 255) / 255.0
+      && c[1] == CGFloat((rgba >> 16) & 255) / 255.0
+      && c[2] == CGFloat((rgba >> 8) & 255) / 255.0 && c[3] == CGFloat(rgba & 255) / 255.0
+  }
 }
 
 func packedNSColor(_ rgba: UInt32) -> NSColor { NSColor(cgColor: packedCGColor(rgba))! }
@@ -36,7 +38,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       == (p.bottom_left_x, p.bottom_left_y, p.bottom_right_x, p.bottom_right_y)
 }
 
-@MainActor struct MacBoxBorder {
+@MainActor struct MacBoxBorder: Equatable {
   private let widths, x, y: SIMD4<Float>
   let colors: SIMD4<UInt32>
   init(p: ExactScenePaint, dark: Bool) {
@@ -58,9 +60,6 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   var anyRadius: Bool { maxRadius > 0 }
   var uniform: Bool {
     widths.min() == widths.max() && sameRadius && (top == 0 || colors.min() == colors.max())
-  }
-  func matches(_ b: Self) -> Bool {
-    widths == b.widths && x == b.x && y == b.y && colors == b.colors
   }
 
   private static let suppressedActions: NSDictionary = [
@@ -86,6 +85,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     layer.setValue(suppressedActions, forKey: #keyPath(CALayer.actions))
     return layer
   }
+
   private func roundedBoxPath(
     _ rect: CGRect, _ c0: (CGFloat, CGFloat), _ c1: (CGFloat, CGFloat),
     _ c2: (CGFloat, CGFloat), _ c3: (CGFloat, CGFloat)
@@ -112,12 +112,14 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     p.closeSubpath()
     return p
   }
+
   func outerPath(_ size: CGSize) -> CGPath {
     roundedBoxPath(
       CGRect(origin: .zero, size: size),
       (CGFloat(x[0]), CGFloat(y[0])), (CGFloat(x[1]), CGFloat(y[1])),
       (CGFloat(x[2]), CGFloat(y[2])), (CGFloat(x[3]), CGFloat(y[3])))
   }
+
   func innerPath(_ rect: CGRect) -> CGPath {
     roundedBoxPath(
       rect,
@@ -126,6 +128,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       (max(0, CGFloat(x[2]) - right), max(0, CGFloat(y[2]) - bottom)),
       (max(0, CGFloat(x[3]) - left), max(0, CGFloat(y[3]) - bottom)))
   }
+
   static func clear(_ layers: inout [CALayer]) {
     guard !layers.isEmpty else { return }
     for sub in layers { sub.removeFromSuperlayer() }
@@ -268,7 +271,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   }
 
   func layout(_ view: NSView, applying next: MacBoxBorder? = nil) {
-    if let next, !border.matches(next) {
+    if let next, border != next {
       border = next
       bounds = .null
     }
