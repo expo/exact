@@ -9,6 +9,21 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
+## Name a display window
+
+Put one `head` directly inside the root column or row. Bind its
+`title` to the whole caption you want users to see in the task
+switcher. For example, [Player](../../apps/player/app.contract)
+uses the current track.
+
+```text
+      head title=(track.title == "" ? "Player" : `${track.title} — Player`)
+```
+
+Keep the head mounted. Only the title is supported. An absent or
+empty title, a null character or more than 4,096 UTF-8 bytes gives
+the window the default title, **Exact**.
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
