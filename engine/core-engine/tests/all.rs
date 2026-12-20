@@ -1,5 +1,4 @@
 mod audit_p2p3_regressions;
-mod column;
 mod contract;
 mod covered_and_live_time_parity;
 mod declarative_scene_1209;
@@ -20,6 +19,7 @@ mod row_pairs;
 mod scroll_edge;
 mod scroll_placement;
 mod scroll_speed_1250;
+mod shared_settings;
 mod surface_messages;
 mod targets;
 mod wave2_image_sizes;

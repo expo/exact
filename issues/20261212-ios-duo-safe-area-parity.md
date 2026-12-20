@@ -37,8 +37,8 @@ Reference snapshot `3ff4608c9e`, exact3 base `95002b6e25` plus the owner changes
 
 | Check | Result | Scope |
 |---|---|---|
-| `cargo test --locked -p contract --test behavior duo_lab` | 2 passed | The 23 files emit the same tests arrays as the reference. The comparison includes 74 cases, 774 steps, 82 layout assertions, six focus assertions, 25 folds and 12 turns. It validates the test inputs. |
-| `cargo test --locked -p exact-core-engine --test layout_env_1245` | 26 passed | Core samples, local inset expressions, rollback and keyboard policies. The Fold tab uses two supplied items. The pane test mounts the complete Pane component twice with the app's 40 rows, edits one draft and presses in the other. |
+| `cargo test --locked -p contract --test all behavior::duo_lab` | 2 passed | The 23 files emit the same tests arrays as the reference. The comparison includes 74 cases, 774 steps, 82 layout assertions, six focus assertions, 25 folds and 12 turns. It validates the test inputs. |
+| `cargo test --locked -p exact-core-engine --test all layout_env_1245::` | 26 passed | Core samples, local inset expressions, rollback and keyboard policies. The Fold tab uses two supplied items. The pane test mounts the complete Pane component twice with the app's 40 rows, edits one draft and presses in the other. |
 | `cargo test --locked -p exact-android --lib` | 16 passed | Hostless IME samples for three keyboard policies, cover and safe placement, duplicate updates, dismissal and refusal. Kotlin compiled against API 36. |
 | `cargo test --locked -p exact-static-web --test dimensions local_inset_owners` | 3 passed | Generated CSS for inherited edge overrides and typed fallbacks. Refuse invalid lengths and unknown nested variables. |
 | `cargo test --locked -p exact-apple-session --test window_abi_1212` | 2 passed | Includes a sheet override, stale generation, duplicate report return to group bounds and revision checks on scroll queries through the C ABI. |
