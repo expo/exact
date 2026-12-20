@@ -44,7 +44,8 @@ pub(crate) struct Page {
     pub(crate) region_draft: Option<crate::regions::Draft>,
     pub request_head: crate::routes::requests::Launch,
     pub initial_read: bool,
-    pub startup_boundary: bool,
+    pub boot: crate::tx_lazy::Boot,
+    pub row_helpers: String,
     pub shape_data: String,
     pub control_needs: crate::control::Needs,
     pub(crate) cold_control: Option<bool>,
@@ -90,6 +91,7 @@ impl Page {
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
+        self.boot.root += prefix;
         if let Some(view) = &mut self.activation_view {
             *view = view.start + prefix..view.end + prefix;
         }
@@ -143,7 +145,7 @@ impl ColdOutlet<'_> {
                         props::binding(plan, node.0 as usize, PropId::NavigationKey)
                     };
                     let (a, b) = (key(root)?, key(site)?);
-                    let same_scope = enclosing_arm(plan, root) == enclosing_arm(plan, site);
+                    let same_scope = plan.node(root).arm == plan.node(site).arm;
                     Some(same_scope && plan.code(a.expr) == plan.code(b.expr))
                 };
                 !outlet.and_then(same_key).unwrap_or(false)
@@ -152,34 +154,13 @@ impl ColdOutlet<'_> {
     }
 }
 
-pub(crate) fn enclosing_arm(plan: &crate::plan::Plan, mut node: NodesId) -> Option<ArmsId> {
-    loop {
-        let row = plan.node(node);
-        if row.arm.is_some() {
-            return row.arm;
-        }
-        node = row.parent?;
-    }
-}
-
-pub(crate) fn enclosing_region_arm(
-    plan: &crate::plan::Plan,
-    region: &exact_plan::RegionsRow,
-) -> Option<ArmsId> {
-    region
-        .arm
-        .or_else(|| region.parent.and_then(|node| enclosing_arm(plan, node)))
-}
-
 pub(crate) fn frame_region<'a>(
     plan: &'a crate::plan::Plan,
-    mut arm: Option<ArmsId>,
+    arm: Option<ArmsId>,
     depth: u64,
 ) -> Option<&'a exact_plan::RegionsRow> {
-    for _ in 0..depth {
-        arm = enclosing_region_arm(plan, plan.region(plan.arm(arm?).region));
-    }
-    Some(plan.region(plan.arm(arm?).region))
+    let (_, id) = plan.arm_path(arm).nth(depth as usize)?;
+    Some(plan.region(id))
 }
 
 #[derive(Clone, Copy)]
@@ -213,7 +194,7 @@ fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> 
         (true, _, Opcode::Field, 1) => Some(RouteRow::Tab),
         (_, Opcode::LoadItem, Opcode::Field, 1)
             if matches!(
-                cold_route_row(plan, enclosing_region_arm(plan, region), load.args[0]),
+                cold_route_row(plan, region.arm, load.args[0]),
                 Some(RouteRow::Tab)
             ) =>
         {
@@ -229,7 +210,7 @@ fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
         return true;
     };
     let code = crate::active::walk(plan, vec![key.expr]);
-    let arm = enclosing_arm(plan, site);
+    let arm = plan.node(site).arm;
     code.iter().enumerate().all(|(i, op)| {
         let next = code.get(i + 1);
         let field = next.filter(|op| op.op == O::Field).map(|op| op.args[0]);
@@ -472,22 +453,7 @@ pub(crate) fn project_plan<'p>(
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
         if context.census.refusals.is_empty() && !page.activation.is_empty() {
-            page.activation =
-                crate::viewport_list::finish(plan, std::mem::take(&mut page.activation))
-                    .map_err(unsupported)?;
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
-            let before = page.activation.len();
-            let prefix = nodes::runtime(plan, &mut page.activation).map_err(unsupported)?;
-            page.shift_activation_view(prefix);
-            if let Some(view) = &page.activation_view {
-                let suffix = page.activation.len() - before - prefix;
-                for edit in &mut page.region_edits {
-                    edit.shift(view.end, suffix);
-                }
-            }
-            if plan.facts.development && crate::resource::sources::platforms(plan) {
-                page.activation = crate::turn_work::rows(&page.activation).map_err(unsupported)?;
-            }
             crate::markup::row::finish(context.census, &mut page);
         }
     } else if literal_mode.is_none() {

@@ -17,7 +17,7 @@ mod ordinary;
 #[path = "control/text.rs"]
 mod text;
 
-use crate::control_emission::{owned, parts, RowHooks};
+use crate::control_emission::{owned, parts, pick, RowHooks};
 use crate::plan::Plan;
 use crate::projection::{
     nodes::{bound_value, managed_text, needs_control, reads_control, textarea},
@@ -53,7 +53,7 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
             .facts
             .route_arms
             .clone_from(&plan.facts.route_arms);
-        let scope = props::site_scope(&selection, node.parent, node.arm);
+        let scope = crate::expr::Scope::at_arm(&selection, node.arm);
         crate::focus::reachable(&selection, site)
             && crate::expr::constant(&selection, binding.expr, &scope)
                 != Some(exact_plan::Value::Bool(false))
@@ -141,7 +141,7 @@ impl ColdControls {
         } else {
             "'click'"
         };
-        let mut callback = if crate::active::events::multiple(plan) {
+        let mut callback = if plan.multiple_handlers() {
             format!("row.events?row.events.find(h=>h.event[0]==={event})?.press:!row.event||row.event[0]==={event}?row.press:null")
         } else if plan
             .handlers
@@ -479,6 +479,8 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
     } else if crate::projection::nodes::controlled(plan) {
         return Err("Controlled inputs need a row writer; restore the control hooks".into());
     }
+    page.shift_activation_view(page.row_helpers.len());
+    crate::projection::nodes::insert_helpers(&mut page.activation, &page.row_helpers)?;
     Ok(())
 }
 
@@ -1477,14 +1479,6 @@ fn compact_parts(template: &str, parts_: &[(&str, &str)]) -> Result<String, Stri
         .lines()
         .map(str::trim_start)
         .collect())
-}
-
-fn pick(needed: bool, script: &'static str) -> &'static str {
-    if needed {
-        script
-    } else {
-        ""
-    }
 }
 
 #[cfg(test)]

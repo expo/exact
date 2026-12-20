@@ -8,7 +8,7 @@ pub(crate) mod destructive;
 #[path = "idref.rs"]
 pub(crate) mod idref;
 use idref::{instance_id, repeated_site};
-pub(crate) use idref::{site_scope, site_scope_cached, target_site, MountedIds};
+pub(crate) use idref::{target_site, MountedIds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Printer {
@@ -134,6 +134,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
+        P::GlassGroup => Inert("a glass group draws nothing and changes no layout off Apple hosts"),
         P::SafeAreaExtend => Inert("the browser paints the image within its authored box"),
         P::Loading => Attribute("loading", Printer::String, Target::Image),
         P::Fetchpriority => Attribute("fetchpriority", Printer::String, Target::Image),
@@ -264,7 +265,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ContextPreview => Behaviour("contextPreview needs a context-menu preview controller; use authored dialog content"),
         P::ContextTarget => Behaviour("contextTarget needs a context-menu presenter; use a button and showModal"),
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
-        P::ToolbarPlacement => Behaviour("toolbarPlacement needs toolbar layout and overflow; use an authored header"),
+        P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
         P::SwipeContent => Behaviour("swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"),
         P::SwipeLeading => Behaviour("swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"),
@@ -301,7 +302,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::TargetX | P::TargetY | P::PreserveAlpha | P::SurfaceScale | P::DiffuseConstant |
         P::SpecularConstant | P::SpecularExponent | P::Azimuth | P::Elevation | P::LightX |
         P::LightY | P::LightZ | P::PointsAtX | P::PointsAtY | P::PointsAtZ |
-        P::LimitingConeAngle | P::GlassGroup | P::SymbolEffectValue | P::SharedElement |
+        P::LimitingConeAngle | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
@@ -332,6 +333,8 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
+                || binding.id == PropId::GlassGroup as u16
+                || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
@@ -341,15 +344,6 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
 
 pub(crate) fn hatch(binding: &exact_plan::BindingsRow) -> bool {
     binding.kind == exact_plan::BindingKind::Prop && binding.id == PropId::Hatch as u16
-}
-
-pub(crate) fn hatch_word(plan: &exact_plan::Plan, code: exact_plan::Code) -> Option<&str> {
-    use exact_plan::{Opcode, StrId};
-    let mut ops = exact_plan::bytecode::instructions(plan.code(code));
-    let word = ops.next()?.ok()?;
-    let end = ops.next()?.ok()?;
-    (word.op == Opcode::Str && end.op == Opcode::Return && ops.next().is_none())
-        .then(|| plan.str(StrId(word.args[0] as u32)))
 }
 
 pub(crate) use crate::events::dataset;
@@ -843,8 +837,8 @@ fn expression(
                 }
                 crate::resource::quote(&crate::assets::url_for(plan, &source))
             }
-            Err(_) if printer == Printer::Image => format!("$image({value})"),
-            Err(_) => format!("$media({value})"),
+            Err(_) if printer == Printer::Image => plan.facts.live_rows.borrow_mut().image(value),
+            Err(_) => plan.facts.live_rows.borrow_mut().media(value),
         }
     } else if printer == Printer::Href {
         let sink = if namespace == super::nodes::SVG {
@@ -857,7 +851,7 @@ fn expression(
                 href_url_for(&target, sink)?;
                 crate::resource::quote(&target)
             }
-            Err(_) => format!("$href({value})"),
+            Err(_) => plan.facts.live_rows.borrow_mut().href(value),
         }
     } else {
         value.into()
@@ -915,11 +909,8 @@ pub(crate) fn binding(
     site: usize,
     id: PropId,
 ) -> Option<exact_plan::BindingsRow> {
-    plan.node(exact_plan::NodesId(site as u32))
-        .bindings
-        .iter()
-        .map(|b| plan.binding(b))
-        .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == id as u16)
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    crate::plan::first_prop(plan, &node, id)
 }
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
     let code = binding(plan, site, id)?.expr;
@@ -1044,9 +1035,11 @@ pub(crate) fn expression_scoped(
         })?;
     }
     if id == PropId::ImageSource && artwork::dynamic(plan, code) {
+        plan.facts.live_rows.borrow_mut().symbols = true;
         return Ok(format!("src:$symbolSource({})", retained()?));
     }
     if id == PropId::ImageSource && tag == "svg" {
+        plan.facts.live_rows.borrow_mut().artwork = true;
         let attributes = |source: &str| artwork::live(plan, site, source);
         if let Ok(source) = serde_json::from_str::<String>(value) {
             return attributes(&source);
@@ -1425,9 +1418,6 @@ fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
         1,
     );
     format!("const {name}={table};{guard}")
-}
-pub(crate) fn href_runtime() -> String {
-    crate::sanitize::href_runtime_js(&[])
 }
 
 #[path = "symbol.rs"]

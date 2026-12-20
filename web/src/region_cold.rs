@@ -481,6 +481,7 @@ pub(super) fn dynamic(
     local.length_stops = census.length_stops.clone();
     local.title.clone_from(&census.title);
     local.literal_regions = census.literal_regions;
+    local.sdui_document = census.sdui_document;
     // Both openings share the continuation, so empty route guards have no cold work.
     local.shared_region_url = shared_route.is_some() && reads_url;
     local.row_markup.clone_from(&census.row_markup);
@@ -490,7 +491,6 @@ pub(super) fn dynamic(
     page.deferred_href = document.deferred_href;
     crate::routes::script(&cold_plan, &mut page, &mut local)?;
     crate::control::activate(&cold_plan, &mut page)?;
-    projection::nodes::runtime(&cold_plan, &mut page.activation)?;
     crate::markup::row::finish(&mut local, &mut page);
     if census.literal_regions && !local.refusals.is_empty() {
         return Err("A literal cold region did not emit".into());
