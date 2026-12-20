@@ -35,6 +35,18 @@ where
         }
     }
 
+    /// Field background and text in RGBA order for a native dark editor.
+    pub fn dark_field_colors(&self, node: u32) -> Option<(u32, u32)> {
+        use exact_scene::ColourRole::{Field, FieldText};
+        let colors = self
+            .palette()
+            .at(&self.snapshot, &self.companion, Some(node));
+        if !colors.dark {
+            return None;
+        }
+        Some((colors.role(Field)?, colors.role(FieldText)?))
+    }
+
     pub(super) fn refresh_navigation(&mut self) {
         let navigation = crate::navigation::Navigation::read(
             &self.snapshot,
@@ -186,6 +198,26 @@ where
     #[cfg(feature = "copy-output")]
     pub fn on_copy(&mut self, write: impl Fn(&str) + 'static) {
         self.copy = Some(Box::new(write));
+    }
+
+    /// Receive the first text save of a committed press. The embedding
+    /// checks the grant, foreground window and chosen destination.
+    #[cfg(feature = "text-export")]
+    pub fn on_text_export(&mut self, export: impl Fn(&str, &str) + 'static) {
+        self.export = Some(Box::new(export));
+    }
+
+    #[cfg(feature = "text-export")]
+    pub(super) fn export_text(&self, commands: &[(String, Vec<Value>)]) {
+        let Some(export) = &self.export else { return };
+        let Some((_, args)) = commands.iter().find(|(name, _)| name == "saveFile") else {
+            return;
+        };
+        if let [id, Value::Option(None), name, text] = args.as_slice() {
+            if let (Some(_), Some(name), Some(text)) = (id.as_str(), name.as_str(), text.as_str()) {
+                export(name, text);
+            }
+        }
     }
 
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {

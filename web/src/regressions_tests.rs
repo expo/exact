@@ -394,6 +394,33 @@ component App:
 }
 
 #[test]
+fn mutation_completion_can_use_state_the_view_never_reads() {
+    let (_temp, request) = fixture(
+        r#"source save() -> string:
+  url "https://publication.example/save"
+  method "POST"
+component App:
+  state seed = "Saved"
+  state prefix = seed + " "
+  state message = ""
+  mutation result as shape string then finish
+  action commit:
+    send result = save()
+  action finish:
+    match result:
+      some(value):
+        message = prefix + value
+      none:
+        message = "Failed"
+  view:
+    button "Save" press=commit
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
 fn sending_to_an_http_source_named_copy_text_keeps_the_declared_destination() {
     let (_temp, req) = fixture(
         r#"source copyText(value: string) -> bool:
@@ -485,6 +512,58 @@ component App:
             ]
         );
         assert!(!request.out.exists());
+    }
+}
+
+#[test]
+fn row_button_labels_are_scanned_once_per_publication() {
+    for count in [2, 32] {
+        let pages = (1..=count)
+            .map(|i| format!(r#""item-{i}""#))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  item "/items/:slug" render=build pages=[{pages}]
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text top(nav).url
+      text count.toString()
+      scroll height=120:
+        for i in range(48) key=i:
+          button press=add height=30 flex-shrink=0:
+            text `Item ${{i}}`
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let publish = |rebuild| {
+            let mut census = census::Census::default();
+            std::rc::Rc::get_mut(&mut census.publication_work)
+                .unwrap()
+                .rebuild_view_index = rebuild;
+            let site = prepare_recorded(&request, &mut census).unwrap();
+            (site.files, census.publication_work.row_label_scans.get())
+        };
+        let (files, scans) = publish(false);
+        assert_eq!(scans, 1, "{count} pages");
+        let (uncached, repeated) = publish(true);
+        assert!(repeated >= count, "{repeated} scans for {count} pages");
+        assert!(
+            files == uncached,
+            "sharing changed the {count}-page publication"
+        );
+        for i in 1..=count {
+            let path = format!("items/item-{i}/index.html");
+            let html = std::str::from_utf8(&files[&path]).unwrap();
+            assert!(html.contains(">Item 47</button>"), "{path}");
+        }
     }
 }
 
