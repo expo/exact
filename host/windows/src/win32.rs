@@ -27,6 +27,7 @@ pub(crate) mod shortcut;
 pub(crate) mod entry;
 
 const STOPPED: u32 = WM_APP + 1;
+const CAPTION: u32 = WM_APP + 4;
 #[cfg(feature = "copy-text")]
 const WRITE: u32 = WM_APP + 2;
 #[cfg(feature = "copy-text")]
@@ -177,6 +178,8 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 }
 
 struct Port {
+    #[cfg(feature = "player")]
+    media_keys: bool,
     #[cfg(feature = "fields")]
     child: std::cell::OnceCell<crate::field::Control>,
     hwnd: HWND,
@@ -231,9 +234,14 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let dpi = GetDpiForWindow(hwnd);
     let size = client_size(hwnd)?;
     let handle = hwnd as usize;
-    let targets = Targets::default();
+    let targets = Targets {
+        caption: app.program.caption.then(Default::default),
+        ..Default::default()
+    };
     let (tx, rx) = channel(256);
     let port = Box::new(Port {
+        #[cfg(feature = "player")]
+        media_keys: C::MEDIA_KEYS && app.calls.audio().is_some(),
         #[cfg(feature = "fields")]
         child: Default::default(),
         hwnd,
@@ -305,6 +313,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    if message == CAPTION {
+        if let Some(slot) = &(*sender).targets.caption {
+            let title = slot.lock().unwrap().take();
+            if let Some(title) = title {
+                if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
+                    PostQuitMessage(1);
+                }
+            }
+        }
+        return 0;
     }
     #[cfg(feature = "fields")]
     if let Some(result) = (*sender).field_message(hwnd, message, wparam, lparam) {
@@ -448,6 +467,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 ));
             }
         }
+        #[cfg(feature = "player")]
+        WM_APPCOMMAND if (*sender).media_keys => {
+            let Some(key) = playback::media_key(lparam) else {
+                return DefWindowProcW(hwnd, message, wparam, lparam);
+            };
+            let event = targets.capture(Input::Stroke(key, Held::default(), false));
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+            return 1;
+        }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let held = Held {
                 shift: GetKeyState(VK_SHIFT as i32) < 0,
@@ -463,6 +493,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
                 VK_F5 => "F5",
                 VK_A if held.control => "a",
+                VK_F if held.control => "f",
+                VK_Z if held.control => "z",
+                VK_Y if held.control => "y",
                 #[cfg(feature = "copy-text")]
                 VK_C if held.control => "c",
                 VK_LEFT => "ArrowLeft",
@@ -580,6 +613,7 @@ fn engine<C: crate::Sources>(
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
+        let mut caption = String::new();
         loop {
             match input.input {
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
@@ -604,6 +638,21 @@ fn engine<C: crate::Sources>(
             press.set(None);
             if !running {
                 break;
+            }
+            if let Some(slot) = &targets.caption {
+                let title = display
+                    .host
+                    .title()
+                    .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
+                    .unwrap_or("Exact");
+                if title != caption {
+                    title.clone_into(&mut caption);
+                    let wide = title.encode_utf16().chain([0]).collect();
+                    let notify = slot.lock().unwrap().replace(wide).is_none();
+                    if notify && unsafe { PostMessageW(handle as HWND, CAPTION, 0, 0) } == 0 {
+                        return Err(error("posting the window title"));
+                    }
+                }
             }
             #[cfg(feature = "fields")]
             if C::SINGLE_INPUT && !minimized {

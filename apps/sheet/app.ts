@@ -96,7 +96,9 @@ function byteLength(text: string): number {
   return bytes
 }
 
-export function calculate(input: string): Sheet {
+type Edit = { row: number, column: number, text: string }
+
+export function calculate(input: string, edits: readonly Edit[]): Sheet {
   const empty = (error: string): Sheet => ({ columns: [], rows: [], formulas: 0, error })
   if (input.length > 65536) return empty("Open a smaller table (64 KiB maximum).")
   if (input.includes("\u0000")) return empty("Remove null characters before opening this table.")
@@ -111,6 +113,22 @@ export function calculate(input: string): Sheet {
     width = Math.max(width, row.length)
     for (const cell of row) {
       if (cell.length > 256) return empty("Keep each cell within 256 characters.")
+    }
+  }
+  for (const edit of edits) {
+    const block = edit.text.split("\n").map(line => line.split("\t"))
+    const columns = block[0].length
+    if (edit.row < 0 || edit.column < 0 ||
+        edit.column + columns > width || edit.text.length > 256 || /[\r\0]/.test(edit.text) ||
+        block.some(row => row.length !== columns)) {
+      return empty("Choose a rectangle that fits in the table.")
+    }
+    let index = edit.row
+    for (const cells of block) {
+      const row = data.at(index++)
+      if (!row) return empty("The pasted cells extend past the table.")
+      while (row.length < edit.column) row.push("")
+      row.splice(edit.column, columns, ...cells)
     }
   }
   const columns = letters.slice(0, width).split("")

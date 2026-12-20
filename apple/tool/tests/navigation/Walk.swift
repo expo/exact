@@ -232,6 +232,7 @@ extension FrameObserver {
           at = a.superview
         }
         return [
+          "testId": h.testIdentifier(id) ?? "",
           "node": id, "text": text, "frame": rect(frame.isNull ? .zero : frame),
           "shown": shown, "selected": v.accessibilityTraits.contains(.selected),
         ]
@@ -253,7 +254,15 @@ extension FrameObserver {
         if let stack = sheet as? UINavigationController,
           let page = stack.topViewController?.viewIfLoaded
         {
+          if let presentation = stack.sheetPresentationController {
+            reading["undimmed"] = presentation.largestUndimmedDetentIdentifier?.rawValue
+            reading["firstStop"] = presentation.detents.first?.identifier.rawValue
+            reading["edgeAttached"] = presentation.prefersEdgeAttachedInCompactHeight
+            reading["scrollExpands"] = presentation.prefersScrollingExpandsWhenScrolledToEdge
+            reading["widthFollows"] = presentation.widthFollowsPreferredContentSizeWhenEdgeAttached
+          }
           reading["sheetBounds"] = rect(page.bounds)
+          reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
           reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
           reading["windowBounds"] = rect(window.bounds)
           reading["windowBottom"] = window.safeAreaInsets.bottom
@@ -264,6 +273,7 @@ extension FrameObserver {
             page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
           if let port = stack.topViewController?.contentScrollView(for: .top) {
             reading["sheetScrollFrame"] = rect(port.convert(port.bounds, to: window))
+            reading["sheetScrollHeight"] = port.bounds.height
           }
         }
       }
