@@ -510,7 +510,8 @@ pub fn appearance(plan: &exact_plan::Plan) -> bool {
         || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
         || selects_style(plan, |style| {
             let field = style.name();
-            (!StyleMask::LAYOUT.has(style) && style != StyleId::OutlineStyle)
+            (!StyleMask::LAYOUT.has(style)
+                && !matches!(style, StyleId::OutlineStyle | StyleId::PositionArea))
                 || field.starts_with("border_")
                 || ["overflow_x", "overflow_y"].contains(&field)
         })
