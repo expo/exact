@@ -83,30 +83,16 @@ pub struct ImageEvents {
 
 impl ImageEvents {
     pub fn select(plan: &exact_plan::Plan, images: bool, all: bool) -> Self {
-        let mut hooks = Self::default();
-        if !images {
-            return hooks;
+        let selected = |event| {
+            images
+                && (all
+                    || exact_core_plan::native_tables::listeners(plan, event)
+                        .any(|(_, node)| node.node_type == exact_schema::NodeType::Image as u8))
+        };
+        Self {
+            load: selected(exact_plan::EventKind::Load),
+            error: selected(exact_plan::EventKind::Error),
         }
-        if all {
-            return Self {
-                load: true,
-                error: true,
-            };
-        }
-        for node in plan
-            .nodes
-            .iter()
-            .filter(|node| node.node_type == exact_schema::NodeType::Image as u8)
-        {
-            for handler in node.handlers.iter() {
-                match plan.handler(handler).event {
-                    exact_plan::EventKind::Load => hooks.load = true,
-                    exact_plan::EventKind::Error => hooks.error = true,
-                    _ => {}
-                }
-            }
-        }
-        hooks
     }
 
     pub fn any(self) -> bool {

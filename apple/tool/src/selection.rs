@@ -201,15 +201,8 @@ pub fn swift(bytes: &[u8]) -> Result<(String, String)> {
 
 pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
-    app_registry(&plan, false)
-}
-
-pub(crate) fn app_registry(
-    plan: &exact_plan::Plan,
-    tab_images: bool,
-) -> Result<((String, String), bool)> {
-    let links = required_plan_links(plan);
-    registry(plan, &links, Registry::Ordinary(tab_images))
+    let required = required_plan_links(&plan);
+    registry(&plan, &required, Registry::Ordinary)
 }
 
 pub(crate) fn swift_origin_registry(envelope: &[u8]) -> Result<((String, String), bool)> {
@@ -334,7 +327,7 @@ impl OriginCollection {
 
 #[derive(Clone, Copy)]
 enum Registry {
-    Ordinary(bool),
+    Ordinary,
     /// An origin's collection entries, the clock entries its product binds, and account scope.
     Origin {
         collection: OriginCollection,
@@ -358,7 +351,7 @@ fn registry(
     registry: Registry,
 ) -> Result<((String, String), bool)> {
     let borders =
-        matches!(registry, Registry::Ordinary(_)) && plan.bindings.iter().any(|b| border_width(&b));
+        matches!(registry, Registry::Ordinary) && plan.bindings.iter().any(|b| border_width(&b));
     let selected = required_rows(required);
     Ok((
         emit_registry(&selected, accessibility(plan), registry, borders)?,
@@ -375,7 +368,7 @@ fn required_rows(required: &RequiredLinks) -> Vec<&'static str> {
 }
 #[cfg(test)]
 fn emit(selected: &[&str], accessible: bool) -> Result<(String, String)> {
-    emit_registry(selected, accessible, Registry::Ordinary(false), false)
+    emit_registry(selected, accessible, Registry::Ordinary, false)
 }
 pub(crate) fn link_border_grid(header: &mut String, swift: &mut String) {
     header.push_str("void exact_links_border_grid(void *, float);\n");
@@ -390,7 +383,7 @@ fn emit_registry(
     borders: bool,
 ) -> Result<(String, String)> {
     let (mut header, mut swift) = match registry {
-        Registry::Ordinary(_) => (
+        Registry::Ordinary => (
             "void *exact_links_create(void);\nvoid *exact_links_create_deferred(void);\n".to_owned(),
             "import UIKit\nfunc appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer {\n    let links = (openAtCreation ? exact_links_create() : exact_links_create_deferred())!\n".to_owned(),
         ),
@@ -404,10 +397,6 @@ fn emit_registry(
             )
         }
     };
-    if matches!(registry, Registry::Ordinary(true)) {
-        header.push_str("void exact_links_tab_images(void *);\n");
-        swift.push_str("    exact_links_tab_images(links)\n");
-    }
     if borders {
         link_border_grid(&mut header, &mut swift);
     }

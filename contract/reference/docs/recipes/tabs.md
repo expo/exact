@@ -10,11 +10,19 @@ feed or `never` to keep the bar expanded. Omit the attribute or use
 `automatic` to let UIKit decide. The route needs a vertical scroll view
 that reaches the bottom edge. Other hosts keep their usual behavior.
 
-On iOS and iPadOS, a native UIKit tab can show a photo from an HTTPS URL
-with a nonempty host. Use a literal or bind the image source to a URL.
+On iOS and iPadOS, standalone UIKit apps built with a per-app Core or
+Tier 2 archive and the native resident host can show a photo in a tab.
+Use a literal or bind the image source to a URL. Use lowercase `https://`,
+an ASCII host with nonempty dot-separated labels of letters, digits and
+interior hyphens, an optional numeric port, and only unreserved characters
+or percent escapes in path segments and query, with no user info or fragment.
 For a round avatar, use `image avatar width=28 height=28 border-radius=14`.
-The slot crops the photo to fill and keeps its colours. A bundled PNG still
-ignores the radius. Other hosts keep their existing behaviour.
+The slot crops the photo to fill and keeps its colours. Bundled PNGs still
+ignore the radius.
+
+Account and collection builds, Canvas, worlds, shared development hosts
+and other platforms keep their existing icon rules. If any tab lacks an
+eligible icon, the app draws the bar.
 
 Use a different URL for each user and each new photo. The session image
 loader can reuse a download or a cached response for the same URL, even

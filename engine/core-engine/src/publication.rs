@@ -31,7 +31,6 @@ pub(super) struct Sites<const SELECT: u32> {
     unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     pub drawn_bars: bool,
-    pub tab_images: Option<fn(&str) -> bool>,
     uikit: bool,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
@@ -171,7 +170,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
             drawn_bars: false,
-            tab_images: None,
             uikit: links.uikit_scene(),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,

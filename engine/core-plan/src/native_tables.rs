@@ -37,62 +37,6 @@ pub fn bundled_tab_icon(src: &str) -> bool {
         && !src.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
-/// The native icon name and whether the tab takes over the image request.
-pub fn tab_icon(src: &str, remote: Option<fn(&str) -> bool>) -> Option<(&str, bool)> {
-    if let Some(name) = src.strip_prefix("symbol:") {
-        return Some((exact_schema::apple_symbol_name(name), false));
-    }
-    if bundled_tab_icon(src) {
-        return Some((src, false));
-    }
-    remote
-        .is_some_and(|accept| accept(src))
-        .then_some((src, true))
-}
-
-/// Reject malformed authorities before URL conversion can escape them into a different URL.
-pub fn remote_tab_icon(src: &str) -> bool {
-    let Some(rest) = src.strip_prefix("https://") else {
-        return false;
-    };
-    if rest
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-        || rest.split('%').skip(1).any(|s| {
-            !s.as_bytes()
-                .get(..2)
-                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-        })
-    {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let valid = |c: char| c.is_alphanumeric() || "-._~!$&'()*+,;=%".contains(c);
-    let host = match authority.split_once('@') {
-        Some((user, host)) if user.chars().all(|c| valid(c) || c == ':') => host,
-        _ => authority,
-    };
-    let suffix = if let Some(ip) = host.strip_prefix('[') {
-        let Some((ip, suffix)) = ip.split_once(']') else {
-            return false;
-        };
-        if ip.parse::<core::net::Ipv6Addr>().is_err() {
-            return false;
-        }
-        suffix
-    } else {
-        let (name, suffix) = host.split_at(host.find(':').unwrap_or(host.len()));
-        if name.is_empty() || !name.chars().all(valid) {
-            return false;
-        }
-        suffix
-    };
-    suffix.is_empty()
-        || suffix
-            .strip_prefix(':')
-            .is_some_and(|p| !p.starts_with('+') && p.parse::<u16>().is_ok())
-}
-
 /// Native fields accept a password or a keyboard from the scene table.
 /// Live type changes use the field hint reader's fallback (LLP 1246.000).
 pub fn unsupported_field_type<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
@@ -1323,4 +1267,59 @@ pub fn foreground_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
                     _ => false,
                 }
         })
+}
+
+#[derive(Default)]
+pub struct NativeTabs {
+    pub bar: bool,
+    pub remote_icons: bool,
+}
+
+/// Count each candidate once, even when a tab has alternate images.
+pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
+    use crate::sites::enclosing_row;
+    let mut tabs = NativeTabs::default();
+    if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
+        return tabs;
+    }
+    let role = |n: &NodesRow, name: &str| {
+        node_bindings(p, n).any(|b| {
+            b.is_prop(PropId::AccessibilityRole)
+                && literal_string(p, b.expr).is_none_or(|r| r == name)
+        })
+    };
+    let mut bars = alloc::collections::BTreeMap::new();
+    let image = |n: &NodesRow| n.node_type == NodeType::Image as u8;
+    for image in p.nodes.iter().filter(image) {
+        let Some(id) = enclosing_row(p, &image) else {
+            continue;
+        };
+        let tab = p.node(id);
+        let Some(bar) = enclosing_row(p, &tab) else {
+            continue;
+        };
+        let row = p.node(bar);
+        if !role(&tab, "tab")
+            || !role(&row, "tablist")
+            || node_bindings(p, &row).any(|b| {
+                b.is_style(exact_schema::StyleId::Appearance)
+                    && literal_string(p, b.expr) == Some("none")
+            })
+        {
+            continue;
+        }
+        for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
+            let remote = match literal_string(p, b.expr) {
+                Some(s) if s.starts_with("symbol:") || bundled_tab_icon(s) => false,
+                Some(s) if !photos || !exact_schema::bars::remote_tab_icon(s) => continue,
+                _ => photos,
+            };
+            let (first, many, photo) = bars.entry(bar).or_insert((id, false, false));
+            *many |= id != *first || tab.parent.is_none() && tab.arm.is_some();
+            *photo |= remote;
+            tabs.bar |= *many;
+            tabs.remote_icons |= *many && *photo;
+        }
+    }
+    tabs
 }

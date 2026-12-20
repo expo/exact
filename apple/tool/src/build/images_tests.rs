@@ -118,21 +118,25 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
     let local = include_str!("../../tests/test_identifiers/app.contract");
     let remote = local.replace("symbol:layers", "https://example.org/profile.png");
     let root = root().join("apps/hello");
-    let own = core_product::Selected::of(&BuildAction::Link);
-    let select = |source, canvas, resident, reload| {
+    let select = |source, canvas, resident, origin| {
         let plan = contract::compile(source).unwrap();
+        let mut own = core_product::Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (canvas, resident, origin))
+            .unwrap();
         let mut files = Vec::new();
         let hosts =
-            select_opt_in_hosts(&plan, &root, canvas, resident, reload, &mut files, &own).unwrap();
-        let remote = hosts.remote_tab_icons;
-        let ((_, swift), _) = crate::selection::app_registry(&plan, remote).unwrap();
-        assert_eq!(swift.contains("exact_links_tab_images(links)"), remote);
-        hosts
+            select_opt_in_hosts(&plan, &root, canvas, resident, false, &mut files, &own).unwrap();
+        if !resident {
+            assert_eq!(own.remote_tab_icons, hosts.remote_tab_icons);
+        }
+        (hosts.native_tab_bar, hosts.remote_tab_icons)
     };
-    assert!(!select(local, false, false, false).remote_tab_icons);
-    assert!(select(&remote, false, false, false).remote_tab_icons);
-    assert!(select(local, false, true, false).remote_tab_icons);
-    assert!(select(local, false, false, true).remote_tab_icons);
-    let canvas = select(&remote, true, false, false);
-    assert!(!canvas.native_tab_bar && !canvas.remote_tab_icons);
+    assert_eq!(select(local, false, false, false), (true, false));
+    let mixed = local.replace("tablist", "Tablist");
+    assert_eq!(select(&mixed, false, false, false), (false, false));
+    assert_eq!(select(&remote, false, false, false), (true, true));
+    assert_eq!(select(local, false, true, false), (true, true));
+    assert_eq!(select(&remote, true, false, false), (false, false));
+    assert_eq!(select(&remote, false, false, true), (false, false));
+    assert_eq!(select(local, false, false, true), (true, false));
 }

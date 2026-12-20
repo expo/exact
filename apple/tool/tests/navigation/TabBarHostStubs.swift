@@ -96,6 +96,7 @@ final class Snapshot {
   var all: [UInt32] = []
   var parents: [UInt32: Int64] = [:]
   var names: [UInt32: String] = [:]
+  var generation: UInt32 = 1
   var photos: [UInt32: CGFloat] = [:]
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   var kids: [UInt32: [UInt32]] = [:]
@@ -109,7 +110,9 @@ final class Snapshot {
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) || barCovered.contains(id) }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { !inertNodes.contains(id) }
-  func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode(node: id, generation: 1) }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    ExactSceneNode(node: id, generation: id == 5 ? generation : 1)
+  }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     case .covered: return photos[id].map { _ in ExactSceneCovered() } as? T
@@ -158,6 +161,7 @@ struct ExactScenePaint { let radius: CGFloat }
     var loads: [Load] = []
     var cancelled: [UUID] = []
     var cached: Picture?
+    var points: CGFloat = 23
 
     func load(
       _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat,
@@ -165,7 +169,7 @@ struct ExactScenePaint { let radius: CGFloat }
     ) -> UUID {
       precondition(
         fit == 3 && pixels.width == pixels.height
-          && [17.0, 23.0].contains { pixels.width == ceil($0 * scale) })
+          && pixels.width == ceil(points * scale), "wrong tab image dimensions")
       let request = Load(url: url, done: done)
       loads.append(request)
       if let cached { done(.success(cached)) }

@@ -317,6 +317,7 @@ where
             }
             // A tab owns this completion even while hidden or disabled. The resident
             // companion assigns the Image kind only in the outer scene.
+            #[cfg(exact_tab_images)]
             if matches!(kind, E::Load | E::ImageError)
                 && scene.row::<exact_scene::Covered>(t.node).is_some()
                 && scene

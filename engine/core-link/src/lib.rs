@@ -39,6 +39,7 @@ pub use style::app_accent;
 pub mod tier2;
 
 pub use development::development;
+pub use exact_core_plan::native_tables::{native_tabs, NativeTabs};
 pub use fonts::{
     plan_uses_android_typography, plan_uses_custom_fonts, plan_uses_font_typography,
     plan_uses_select, serialize_custom_font_stacks,
@@ -53,7 +54,6 @@ pub use predicates::{
     plan_uses_standalone_translate, plan_uses_vectors, plan_uses_video, plan_uses_video_controls,
     plan_uses_window_commands, refresh_sites, video_control_sites,
 };
-pub use predicates::{native_tabs, NativeTabs};
 pub use style::paint_values::{
     animation_bindings, plan_uses_animations, plan_uses_box_shadow, plan_uses_foreground_blur,
     plan_uses_gradient, plan_uses_press_feedback, plan_uses_translate, press_feedback_bindings,

@@ -24,9 +24,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         numbers: &NodeNumbers,
         tables: &mut Tables,
     ) {
-        let cover = !self.drawn_bars;
-        let remote = self.tab_images.filter(|_| cover);
-        publish(&self.plan, reader, numbers, tables, cover, remote);
+        publish(&self.plan, reader, numbers, tables, !self.drawn_bars);
     }
 }
 
@@ -114,7 +112,6 @@ fn publish(
     numbers: &NodeNumbers,
     tables: &mut Tables,
     emit_covered: bool,
-    remote: Option<fn(&str) -> bool>,
 ) {
     tables.sides.tab_bars.clear();
     tables.sides.tab_bar_items.clear();
@@ -209,7 +206,8 @@ fn publish(
                     numbers,
                     &item_index,
                     tables,
-                    remote,
+                    #[cfg(exact_tab_images)]
+                    emit_covered,
                 ) {
                     if tabs.len() >= 2
                         && tabs
@@ -273,6 +271,7 @@ fn publish(
         ),
     );
     for (ordinal, tab) in tabs.into_iter().enumerate() {
+        #[cfg(exact_tab_images)]
         if let Some(id) = tab.image {
             side(&mut tables.sides, Covered::new(id, 1));
         }
@@ -300,7 +299,6 @@ fn encode_tab_spec(title: &str, symbol: &str, badge: &str) -> String {
     )
 }
 
-#[derive(Default)]
 struct TabSpec {
     node: u32,
     title: String,
@@ -310,6 +308,7 @@ struct TabSpec {
     disabled: bool,
     is_search: bool,
     untitled: bool,
+    #[cfg(exact_tab_images)]
     image: Option<u32>,
 }
 
@@ -321,7 +320,7 @@ fn collect_tabs(
     numbers: &NodeNumbers,
     item_index: &BTreeMap<u32, usize>,
     tables: &Tables,
-    remote: Option<fn(&str) -> bool>,
+    #[cfg(exact_tab_images)] photos: bool,
 ) -> Option<Vec<TabSpec>> {
     let mut out = Vec::new();
     for &cid in children {
@@ -350,52 +349,102 @@ fn collect_tabs(
             }))
         });
 
-        let mut tab = TabSpec {
+        #[cfg(exact_tab_images)]
+        let mut image = None;
+        let (title, symbol, badge, untitled) = extract_tab_parts(
+            cid,
+            reader,
+            numbers,
+            item_index,
+            tables,
+            #[cfg(exact_tab_images)]
+            photos.then_some(&mut image),
+        );
+        out.push(TabSpec {
             node: cid,
+            title,
+            symbol,
+            badge,
             selected,
             disabled,
             is_search,
-            ..Default::default()
-        };
-        let index = *item_index.get(&tab.node)?;
-        for &cid in &tables.items[index].children {
-            let Some(&child) = item_index.get(&cid) else {
+            untitled,
+            #[cfg(exact_tab_images)]
+            image,
+        });
+    }
+    Some(out)
+}
+
+fn extract_tab_parts(
+    tab_node: u32,
+    reader: &ReaderProjection,
+    numbers: &NodeNumbers,
+    item_index: &BTreeMap<u32, usize>,
+    tables: &Tables,
+    #[cfg(exact_tab_images)] mut image: Option<&mut Option<u32>>,
+) -> (String, String, String, bool) {
+    let mut title = String::new();
+    let mut symbol = String::new();
+    let mut badge = String::new();
+
+    if let Some(&tab_idx) = item_index.get(&tab_node) {
+        for &cid in &tables.items[tab_idx].children {
+            let Some(&cidx) = item_index.get(&cid) else {
                 continue;
             };
-            if let Some(row) = numbers.resolve(reader, cid).and_then(|id| reader.get(id)) {
-                if row.layout.is_some_and(|l| l.display == Display::None) {
-                    continue;
-                }
-                if let Ok(Some(src)) = row.properties.owned(StringProperty::ImageSource) {
-                    if tab.symbol.is_empty() {
-                        if let Some((icon, photo)) =
-                            exact_core_plan::native_tables::tab_icon(&src, remote)
-                        {
-                            tab.symbol = icon.to_owned();
-                            tab.image = photo.then_some(cid);
-                        }
+            let child_item = &tables.items[cidx];
+            if let Some(slot) = numbers.resolve(reader, cid) {
+                if let Some(crow) = reader.get(slot) {
+                    if crow.layout.is_some_and(|l| l.display == Display::None) {
+                        continue;
                     }
-                    continue;
+                    if let Some(src) = crow
+                        .properties
+                        .owned(StringProperty::ImageSource)
+                        .ok()
+                        .flatten()
+                    {
+                        if symbol.is_empty() {
+                            if let Some(rest) = src.strip_prefix("symbol:") {
+                                symbol = exact_schema::apple_symbol_name(rest).to_owned();
+                            } else if exact_core_plan::native_tables::bundled_tab_icon(&src) {
+                                symbol = src.to_owned();
+                            }
+                            #[cfg(exact_tab_images)]
+                            if let Some(id) = image.as_deref_mut() {
+                                if exact_schema::bars::remote_tab_icon(&src) {
+                                    *id = Some(cid);
+                                    symbol = src.to_owned();
+                                }
+                            }
+                        }
+                        continue;
+                    }
                 }
             }
             if let Some((_, text)) = tables.sides.texts.get(&u64::from(cid)) {
-                if tab.title.is_empty() {
-                    tab.title = text.trim().to_owned();
+                let trimmed = text.trim();
+                if !trimmed.is_empty() && title.is_empty() {
+                    title = trimmed.to_owned();
                 }
-            } else if !tables.items[child].children.is_empty() && tab.badge.is_empty() {
-                tab.badge = first_descendant_text(cid, reader, numbers, item_index, tables)
-                    .unwrap_or_default();
+                continue;
+            }
+            if !child_item.children.is_empty() && badge.is_empty() {
+                if let Some(b) = first_descendant_text(cid, reader, numbers, item_index, tables) {
+                    badge = b;
+                }
             }
         }
-        tab.untitled = tab.title.is_empty();
-        if tab.untitled {
-            if let Some((_, label)) = tables.sides.labels.get(&u64::from(tab.node)) {
-                tab.title = label.trim().to_owned();
-            }
-        }
-        out.push(tab);
     }
-    Some(out)
+    // Record whether the tab has visible text before falling back to its accessible name.
+    let untitled = title.is_empty();
+    if untitled {
+        if let Some((_, label)) = tables.sides.labels.get(&u64::from(tab_node)) {
+            title = label.trim().to_owned();
+        }
+    }
+    (title, symbol, badge, untitled)
 }
 
 fn first_descendant_text(

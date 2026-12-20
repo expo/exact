@@ -219,7 +219,7 @@ component App
           image avatar testId="avatar" width=22 height=22 border-radius=(events == 0 ? 11 : 0) load=loaded error=failed
           text "Me"
 "#;
-    let open = |plan: &exact_plan::Plan, photos| {
+    let open = |plan: &exact_plan::Plan, drawn| {
         let mut inputs = crate::failure_tests::test_host(crate::DEFAULT_VIEWPORT);
         inputs.column = exact_core_plan::StyleColumn::Ios;
         let mut h = crate::failure_tests::Host {
@@ -227,53 +227,82 @@ component App
             scene: Default::default(),
             last: None,
         };
-        if photos {
-            h.engine.enable_tab_images();
-        }
+        h.engine.set_drawn_bars(drawn);
         h.engine.open("/").unwrap();
         h.apply(&Op::Present);
         h
     };
     let plan = contract::compile(app).unwrap();
-    let mut h = open(&plan, true);
+    let mut h = open(&plan, false);
     let (tab, image, count) = (h.node("profile"), h.node("avatar"), h.node("count"));
     assert!(exact_core_link::native_tabs(&plan, true).remote_icons);
     assert_eq!(h.scene.name(tab).as_deref(), Some("Your profile"));
-    let row = h.scene.row::<TabBarItem>(tab).unwrap();
-    assert_eq!(row.1, "2:Me21:https://example.org/a0:");
-    for (kind, text) in [
-        (NativeEvent::Load, "Count 1"),
-        (NativeEvent::ImageError, "Count 0"),
-    ] {
-        let paint = h.scene.row::<Paint>(image);
-        let radius = if kind == NativeEvent::Load { 11. } else { 0. };
-        assert_eq!(paint.map_or(0., |(p, _)| p.top_left_x), radius);
-        let revision = h.scene.header.revision;
-        let generation = h.scene.item(image).unwrap().node.generation;
-        let target = Target::new(revision, image, generation);
-        assert!(h.engine.navigable(target, NativeEvent::Activate).is_none());
-        let input = Box::new(Event::Native {
-            target,
-            kind,
-            request: 0,
-            value: String::new(),
-        });
-        let shown = Event::Shown {
-            revision,
-            generation,
-            input,
-        };
-        let input = h.engine.admit_shown_input(shown, true).unwrap();
-        assert_eq!(h.engine.post(input), Verdict::Queued);
-        assert_eq!(h.engine.run(), Verdict::Accepted);
-        h.apply(&Op::Present);
-        assert_eq!(h.scene.row::<exact_scene::Text>(count).unwrap().1, text);
+    if cfg!(exact_tab_images) {
+        let row = h.scene.row::<TabBarItem>(tab).unwrap();
+        assert_eq!(row.1, "2:Me21:https://example.org/a0:");
+        for (kind, text) in [
+            (NativeEvent::Load, "Count 1"),
+            (NativeEvent::ImageError, "Count 0"),
+        ] {
+            let paint = h.scene.row::<Paint>(image);
+            let radius = if kind == NativeEvent::Load { 11. } else { 0. };
+            assert_eq!(paint.map_or(0., |(p, _)| p.top_left_x), radius);
+            let revision = h.scene.header.revision;
+            let generation = h.scene.item(image).unwrap().node.generation;
+            let target = Target::new(revision, image, generation);
+            assert!(h.engine.navigable(target, NativeEvent::Activate).is_none());
+            let input = Box::new(Event::Native {
+                target,
+                kind,
+                request: 0,
+                value: String::new(),
+            });
+            let shown = Event::Shown {
+                revision,
+                generation,
+                input,
+            };
+            let input = h.engine.admit_shown_input(shown, true).unwrap();
+            assert_eq!(h.engine.post(input), Verdict::Queued);
+            assert_eq!(h.engine.run(), Verdict::Accepted);
+            h.apply(&Op::Present);
+            assert_eq!(h.scene.row::<exact_scene::Text>(count).unwrap().1, text);
+        }
+        #[cfg(exact_engine_development)]
+        {
+            h.engine.replace_design_plan(&plan.encode()).unwrap();
+            h.apply(&Op::Present);
+            assert!(h.scene.row::<Covered>(image).is_some());
+            assert!(h.scene.row::<TabBarItem>(tab).is_some());
+        }
+    } else {
+        assert!(h.scene.row::<TabBarItem>(tab).is_none());
+        assert!(h.scene.row::<Covered>(image).is_none());
     }
     for (src, native) in [
         ("symbol:person", true),
+        ("symbol:sf/https://example.org/a", true),
         ("assets/https.png", true),
-        ("https://user@host:443/a", true),
-        ("https://[::1]/a", true),
+        ("https://-é.example/avatar.png", false),
+        ("https://a..é/avatar.png", false),
+        ("https://é.example/a.png", false),
+        ("https://xn--9ca.example/a.png", true),
+        ("https://example.org/é", false),
+        ("https://example.org/%C3%A9", true),
+        ("https://example.org/a%2Eb?%41", true),
+        ("https://a-b.example:443/~a_b-9?q", true),
+        ("https://example.org/a#b", false),
+        ("https://example.org/%", false),
+        ("https://example.org/%0x", false),
+        ("https://example.org/a[b]", false),
+        ("https://example.org:65536/", false),
+        ("https://example.org:/", false),
+        ("https://user@host:443/a", false),
+        ("https://[::1]/a", false),
+        ("https://host./a", false),
+        ("https://a..b/a", false),
+        ("https://-a/a", false),
+        ("https://a-/a", false),
         ("https://", false),
         ("https:///x", false),
         ("https://:443/a", false),
@@ -297,19 +326,26 @@ component App
         assert_eq!(tabs.bar, native, "{src:?}");
         let remote = native && src.starts_with("https:");
         assert_eq!(tabs.remote_icons, remote);
-        let literal = open(&plan, true);
+        let native = native && (!remote || cfg!(exact_tab_images));
+        let literal = open(&plan, false);
         h.apply(&Op::Type("url", src.into()));
         h.apply(&Op::Present);
         for scene in [&literal.scene, &h.scene] {
             assert_eq!(scene.row::<TabBarItem>(tab).is_some(), native, "{src:?}");
-            assert_eq!(scene.row::<Covered>(image).is_some(), remote, "{src:?}");
+            assert_eq!(
+                scene.row::<Covered>(image).is_some(),
+                remote && native,
+                "{src:?}"
+            );
         }
         if remote {
-            let canvas = open(&plan, false);
+            let canvas = open(&plan, true);
             assert!(canvas.scene.row::<TabBarItem>(tab).is_none());
             assert!(canvas.scene.row::<Covered>(image).is_none());
         }
     }
-    let row = h.scene.row::<TabBarItem>(tab).unwrap();
-    assert_eq!(row.1, "2:Me21:https://example.org/b0:");
+    if cfg!(exact_tab_images) {
+        let row = h.scene.row::<TabBarItem>(tab).unwrap();
+        assert_eq!(row.1, "2:Me21:https://example.org/b0:");
+    }
 }

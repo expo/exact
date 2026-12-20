@@ -249,6 +249,7 @@ impl Selected {
         }
         self.button_metrics = super::button_metrics::sized(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
+        self.remote_tab_icons = per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.audio = crate::admit::audio(plan, manifest, per_app)?;
         if self.button_metrics && !per_app {
             return Err(super::button_metrics::UNSUPPORTED.into());
@@ -286,7 +287,8 @@ impl Selected {
             return Err("UIKit element hatches require a per-app standalone UIKit archive".into());
         }
         let screen = self.wakelock || self.orientationlock;
-        if !self.audio
+        if !self.remote_tab_icons
+            && !self.audio
             && !local
             && !hatches
             && !self.clipboard_writer
@@ -699,7 +701,9 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece), self),
+            Some(Own::DynamicCore) => {
+                dynamic_archive(out, options, (catalogue, piece), self.module_host)
+            }
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -942,15 +946,13 @@ fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
-    selected: &Selected,
+    module_host: bool,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let cfgs = selected.remote_tab_icons.then_some("exact_tab_images");
-    let directory = archive_path(&dir)?;
-    let mut args = dynamic_recipe(directory, target, catalogue, piece, cfgs.as_slice());
-    if selected.module_host {
+    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, &[]);
+    if module_host {
         args.extend(strings(&[
             "--features",
             if piece == "session" {

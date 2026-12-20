@@ -182,6 +182,24 @@ struct TabTitleMain {
     }
 
     let loader = session.imageLoader
+    let pad = tbc.traitCollection.userInterfaceIdiom == .pad
+    if #available(iOS 17.0, *) { tbc.traitOverrides.horizontalSizeClass = .regular }
+    loader.points = pad && tbc.traitCollection.horizontalSizeClass == .regular ? 17 : 23
+    for source in [
+      "https://xn--9ca.example/a.png", "https://a-b.example:443/~a_b-9?q",
+      "https://example.org/%C3%A9", "https://example.org/a%2Eb?%41",
+      "https://example.org/a", "https://example.org/%61",
+    ] {
+      let spelling = URL(string: source)?.absoluteString
+      check(spelling?.utf8.elementsEqual(source.utf8) == true, "URL changed: \(source)")
+    }
+    for source in [
+      "https://-é.example/avatar.png", "https://a..é/avatar.png",
+      "https://é.example/a.png", "https://example.org/é",
+    ] {
+      let spelling = URL(string: source)?.absoluteString
+      check(spelling?.utf8.elementsEqual(source.utf8) != true, "unexpected round trip: \(source)")
+    }
     let photo = TabImageLoader.Picture(
       image: UIGraphicsImageRenderer(size: CGSize(width: 48, height: 24)).image { context in
         UIColor.red.setFill()
@@ -200,7 +218,7 @@ struct TabTitleMain {
       if #available(iOS 18.0, *) { return tbc.tabs[index].image }
       return tbc.tabBar.items?[index].image
     }
-    func cornerAlpha(_ index: Int) -> UInt8? {
+    func cornerAlpha(_ index: Int, inset: CGFloat = 0) -> UInt8? {
       guard let image = icon(index), let cg = image.cgImage else { return nil }
       check(image.renderingMode == .alwaysOriginal, "the photo must keep its colours")
       let ctx = CGContext(
@@ -210,7 +228,7 @@ struct TabTitleMain {
       ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
       let alpha = ctx.data!.assumingMemoryBound(to: UInt8.self)
       check(alpha[cg.width * (cg.height / 2) + cg.width / 8] == 255, "centre crop must fill the slot")
-      return alpha[0]
+      return alpha[Int(inset * image.scale)]
     }
 
     show("old")
@@ -229,7 +247,7 @@ struct TabTitleMain {
     session.syncTabBarHost()
     check(cornerAlpha(0) == 255 && cornerAlpha(1) == 0, "two crops of the same photo")
     show("new", radius: 4)
-    check(cornerAlpha(1) == 0, "small radius")
+    check(cornerAlpha(1) == 0 && (cornerAlpha(1, inset: 5) ?? 0) > 200, "small radius")
     show("new", radius: 0)
     check(cornerAlpha(1) == 255 && loader.loads.count == 3, "recrop without reloading")
     loader.cached = nil
@@ -245,10 +263,81 @@ struct TabTitleMain {
     let last = loader.loads.last!
     first.done(.success(photo))
     check(icon(1)?.isSymbolImage == true, "sign-out must retire the previous avatar")
-    session.detachTabBarHost()
-    last.done(.success(photo))
-    check(loader.cancelled == [old.ticket, first.ticket, last.ticket], "detach must cancel only active loads")
     check(session.results == [true, true, false], "one event per completed source")
+    show("first")
+    last.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "replaced request painted")
+    let stale = loader.loads.last!
+    show("second")
+    show("first")
+    stale.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "A to B to A must retire the first A")
+    let pending = loader.loads.last!
+    snap.generation += 1
+    session.syncTabBarHost()
+    pending.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "remount must retire the old generation")
+    loader.loads.last!.done(.success(photo))
+    check(cornerAlpha(1) == 0, "remounted photo")
+    snap.photos[5] = nil
+    session.syncTabBarHost()
+    check(icon(1)?.cgImage == nil, "symbol named like the URL retained the photo")
+
+    func replaceWithInvalid(_ source: String, removingMiddle: Bool) {
+      if removingMiddle {
+        snap.itemRows[7] = ExactSceneTabBarItem(node: 7, bar: 2, ordinal: 1, flags: 0)
+        snap.itemRows[4]?.ordinal = 2
+        snap.kids[2] = [3, 7, 4]
+        snap.sideTexts.texts[7] = "3:Map3:map0:"
+      }
+      show(removingMiddle ? "last.png" : "alice.png")
+      let alice = loader.loads.last!
+      snap.kids[2] = [3, 4]
+      snap.itemRows[4]?.ordinal = 1
+      snap.sideTexts.texts[4] = "2:Me\(source.utf8.count):\(source)0:"
+      session.syncTabBarHost()
+      check(loader.cancelled.contains(alice.ticket), "retire before URL conversion")
+      let events = session.results.count
+      alice.done(.success(photo))
+      check(icon(1)?.isSymbolImage == true && session.results.count == events, "late photo painted")
+    }
+    replaceWithInvalid("https://-é.example/avatar.png", removingMiddle: false)
+    replaceWithInvalid("https://a..é/avatar.png", removingMiddle: true)
+    show("alice.png")
+    let removed = loader.loads.last!
+    snap.kids[2] = [3, 7]
+    session.syncTabBarHost()
+    snap.kids[2] = [3, 4]
+    session.syncTabBarHost()
+    removed.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "remove and re-add must retire the old request")
+    loader.loads.last!.done(.success(photo))
+    if #available(iOS 17.0, *), pad {
+      check(icon(1)?.size.width == 17, "regular pad slot")
+      loader.cached = photo
+      loader.points = 23
+      tbc.traitOverrides.horizontalSizeClass = .compact
+      session.layoutTabBarHost()
+      check(icon(1)?.size.width == 23, "compact pad slot")
+      loader.points = 17
+      tbc.traitOverrides.horizontalSizeClass = .regular
+      session.layoutTabBarHost()
+      check(icon(1)?.size.width == 17, "restored regular pad slot")
+      loader.cached = nil
+    }
+    show("moving")
+    let moving = loader.loads.last!
+    snap.itemRows[4]?.ordinal = 2
+    snap.kids[2] = [3, 7, 4]
+    session.syncTabBarHost()
+    moving.done(.success(photo))
+    check(cornerAlpha(2) == 0 && icon(1)?.isSymbolImage == true, "photo must follow its item")
+    show("detach")
+    let detached = loader.loads.last!
+    let before = loader.cancelled
+    session.detachTabBarHost()
+    detached.done(.success(photo))
+    check(loader.cancelled == before + [detached.ticket], "detach must cancel only active loads")
     window.isHidden = true
     if failures.isEmpty {
       print("TAB_TITLE_PASSED")
@@ -270,6 +359,16 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
     };
     let bin = compile(&tab_src, "tab_title");
     let seeds = [
+        (
+            "skips-retirement-on-invalid-url",
+            "        cancelIcon(id, restoring: session)",
+            r#"        if items.contains(where: {
+          guard case .remote(let next) = $0.symbol else { return false }
+          return next.id == id && URL(string: next.source) == nil
+        }) { continue }
+        cancelIcon(id, restoring: session)"#,
+            "retire before URL conversion",
+        ),
         (
             "keeps-detached-load",
             "sessionView?.imageLoader.cancel(load.url, ticket)",
@@ -296,7 +395,7 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
         ),
         (
             "keeps-spoken-label",
-            "if prev.label != spec.label {",
+            "if prev.title != spec.title {",
             "if false {",
             "updated: accessibility label was 'Profile'",
         ),

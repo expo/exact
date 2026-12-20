@@ -594,3 +594,39 @@ mod tests {
         assert_eq!(shape.items, vec![add]);
     }
 }
+
+/// HTTPS tab icons must keep their spelling across Foundation URL conversion (LLP 1172.007 E7).
+#[inline]
+pub fn remote_tab_icon(src: &str) -> bool {
+    let Some(rest) = src.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let host = match authority.split_once(':') {
+        Some((host, port)) if !port.starts_with('+') && port.parse::<u16>().is_ok() => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    if !host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return false;
+    }
+    let mut bytes = tail.bytes();
+    let mut query = false;
+    while let Some(b) = bytes.next() {
+        match b {
+            b'?' if !query => query = true,
+            b'/' if !query => {}
+            b'%' if (0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())) => {}
+            _ if b.is_ascii_alphanumeric() || b"-._~".contains(&b) => {}
+            _ => return false,
+        }
+    }
+    true
+}

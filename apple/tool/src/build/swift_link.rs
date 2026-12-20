@@ -284,9 +284,11 @@ pub(super) fn select_opt_in_hosts(
     }
     hooks.refresh = host(exact_core_link::plan_uses_refresh(plan), "pull-to-refresh")?
         || (!canvas && dynamic_core);
-    let tabs = exact_core_link::native_tabs(plan, !canvas);
-    hooks.native_tab_bar = host(tabs.bar, "native UITabBarController")?;
-    hooks.remote_tab_icons = hooks.native_tab_bar && (reloadable || tabs.remote_icons);
+    hooks.remote_tab_icons = !canvas && (resident || own.remote_tab_icons);
+    hooks.native_tab_bar = host(
+        hooks.remote_tab_icons || exact_core_link::plan_uses_native_tab_bar(plan),
+        "native UITabBarController",
+    )?;
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
     let uses_custom_fonts = !hooks.app_fonts.is_empty()
         || exact_core_link::plan_uses_custom_fonts(plan)

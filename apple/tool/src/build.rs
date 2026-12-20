@@ -511,7 +511,6 @@ fn build_at(
             &mut sources,
             &own,
         )?;
-        own.remote_tab_icons = hosts.remote_tab_icons && images;
         own.file_picker = hosts.file_picker;
         own.bound_path = plan
             .nodes
@@ -700,7 +699,7 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             (prebuilt::links(lists), true)
         } else {
-            crate::selection::app_registry(&plan, own.remote_tab_icons)?
+            crate::selection::swift_registry(&bytes)?
         };
         let navigation = router || dynamic_core;
         sources.extend(swift_if(owner.samples_bands(), "SessionChain"));

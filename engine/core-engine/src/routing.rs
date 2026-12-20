@@ -871,11 +871,6 @@ where
         self.view.sites.drawn_bars = enabled;
     }
 
-    /// Install only when the session links the UIKit tab image presenter.
-    pub fn enable_tab_images(&mut self) {
-        self.view.sites.tab_images = Some(exact_core_plan::native_tables::remote_tab_icon);
-    }
-
     fn tab_return(&self) -> Option<(u64, &str)> {
         if !ROUTES || !self.window.back_to_first_tab || self.window.rooted {
             return None;

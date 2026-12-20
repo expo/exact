@@ -15,6 +15,8 @@ component App
         image "symbol:star" alt=""
         text "Saved"
 "#;
+    let mixed = contract::compile(&source.replace("tablist", "Tablist")).unwrap();
+    assert!(!exact_core_link::native_tabs(&mixed, true).bar);
     for (icon, native) in [
         ("symbol:house", true),
         ("assets/icons/home.png", true),
