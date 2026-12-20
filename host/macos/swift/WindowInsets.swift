@@ -25,14 +25,11 @@ struct WindowSample: Equatable {
     _ session: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
     _ insets: ExactSafeAreaInsets
   ) -> Int32 {
-    func submit(_ frames: UnsafePointer<ExactWindowFrames>?) -> Int32 {
-      send(session, width, height, font, insets, frames)
-    }
-    guard let frames else { return submit(nil) }
+    guard let frames else { return send(session, width, height, font, insets, nil) }
     var sample = ExactWindowFrames(
       session: rect(frames.session), content: rect(frames.content),
       display: rect(frames.display), content_safe: edges(frames.safe), page_zoom: pageZoom)
-    return submit(&sample)
+    return send(session, width, height, font, insets, &sample)
   }
 }
 
