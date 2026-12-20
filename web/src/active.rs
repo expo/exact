@@ -339,6 +339,7 @@ impl Active {
             | PropId::ImageSource
             | PropId::Src
             | PropId::AccessibilityInvalid
+            | PropId::Refreshing
             | PropId::AccessibilityPressed),
         ) = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
@@ -346,7 +347,7 @@ impl Active {
         else {
             return Err(
                 "active binding beyond text, input value, image or preview source, \
-                 aria-invalid, or aria-pressed"
+                 refreshing, aria-invalid, or aria-pressed"
                     .into(),
             );
         };
@@ -904,12 +905,20 @@ impl Active {
 }
 
 pub(crate) fn reads_request_state(op: Opcode) -> bool {
+    reads_resource(op) || reads_mutation(op)
+}
+
+pub(crate) fn reads_mutation(op: Opcode) -> bool {
     matches!(
         op,
-        Opcode::PendingMutation
-            | Opcode::FailedMutation
-            | Opcode::FailureMutation
-            | Opcode::LoadResource
+        Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
+    )
+}
+
+pub(crate) fn reads_resource(op: Opcode) -> bool {
+    matches!(
+        op,
+        Opcode::LoadResource
             | Opcode::PendingResource
             | Opcode::FailedResource
             | Opcode::FailureResource

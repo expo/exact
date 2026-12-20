@@ -228,6 +228,8 @@ pub struct Host<
     #[cfg(feature = "text-export")]
     export: Option<Box<dyn Fn(&str, &str)>>,
     http: H,
+    #[cfg(feature = "loopback")]
+    loopback: Option<Box<crate::Loopback>>,
     /// What reaches the session from other threads, until a pass delivers it.
     mailbox: Arc<Mailbox>,
     /// The calls asked and not yet answered, by the number each answer carries.
@@ -288,6 +290,14 @@ pub struct Host<
     pressed: Option<u32>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
+}
+
+#[cfg(feature = "loopback")]
+impl<C: Calls> Host<C> {
+    pub fn loopback_with(&mut self, plan: &Arc<Plan>) -> Result<(), String> {
+        self.loopback = Some(Box::new(crate::Loopback::open(plan)?));
+        Ok(())
+    }
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
@@ -471,9 +481,13 @@ where
         self.settle_from(false)
     }
 
+    fn drain_input(&mut self) {
+        while self.engine.run() != Verdict::Idle {}
+    }
+
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
         for turn in 0..64 {
-            while self.engine.run() != Verdict::Idle {}
+            self.drain_input();
             // This display never replays old turns. Each can hold a whole field.
             self.engine.forget_turns(self.engine.next_turn_index());
             let calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
@@ -518,6 +532,10 @@ where
                         }
                     }
                     Mail::Fetched(capability, reply) => {
+                        #[cfg(feature = "loopback")]
+                        if let Some(local) = &mut self.loopback {
+                            local.finished(&capability);
+                        }
                         self.http.finished(&capability);
                         self.engine.deliver(&capability, reply);
                     }
@@ -531,8 +549,18 @@ where
             }
             #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
             self.http.window_epoch(self.engine.seen_auth_epoch());
+            #[cfg(feature = "loopback")]
+            let single = press && turn == 0 && work.len() == 1;
             for item in work {
                 let answer = HttpAnswer::to(item.capability.clone(), &self.mailbox);
+                #[cfg(feature = "loopback")]
+                if let Some(local) = &mut self.loopback {
+                    let owner = single
+                        .then(|| self.engine.http_owner(&item.capability))
+                        .flatten();
+                    local.submit(&item, answer, owner);
+                    continue;
+                }
                 self.http.submit(&item, answer);
             }
             self.http.dispatch(&|cap| self.engine.http_owner(cap));
@@ -1315,28 +1343,33 @@ where
     }
 
     pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
-        if !self
-            .presented
-            .iter()
-            .flat_map(|p| &p.scrollers)
-            .any(|p| p.node == node)
-        {
-            return Ok(());
+        if self.has_scroller(node) && self.post_scroll(node, position) {
+            self.settle()?;
         }
+        Ok(())
+    }
+
+    fn has_scroller(&self, node: u32) -> bool {
+        self.presented
+            .as_ref()
+            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
+    }
+
+    fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
         // A queued offset can already be covered by the latest refill.
         // A second, shorter step could otherwise retire visible rows.
         if self
             .scroll_quiet_interval(node)
             .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
         {
-            return Ok(());
+            return false;
         }
         self.engine.post(Event::Scroll {
             node,
             motion: ScrollMotion::Offset(position.offset),
             position: Some(position),
         });
-        self.settle()
+        true
     }
 
     /// Move the single root scroller to an absolute display position.

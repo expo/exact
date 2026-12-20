@@ -9,6 +9,18 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
+impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
+    fn from(mut changes: MutationChanges<F>) -> Self {
+        Self {
+            flags: changes.flags().collect(),
+            value: changes.value.take(),
+            // Preparation needs every occurrence after demand combines equal targets.
+            refresh: changes.refresh.clone(),
+            prepared: Box::new(changes),
+        }
+    }
+}
+
 type Project =
     fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
@@ -717,13 +729,8 @@ impl<
         {
             return Ok(None);
         }
-        let mut changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(MutationEffects {
-            flags: changes.flags().collect(),
-            value: changes.value.take(),
-            refresh: core::mem::take(&mut changes.refresh),
-            prepared: Box::new(changes),
-        }))
+        let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
+        Ok(Some(changes.into()))
     }
 
     fn prepare<'a>(

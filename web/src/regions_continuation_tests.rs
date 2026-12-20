@@ -106,7 +106,7 @@ fn seeded_region_loader_refuses_missing_and_duplicate_hooks() {
             )
             .unwrap()
             .contains(author_text));
-            for marker in ["/*region.kernel*/", "/*region.data*/"]
+            for marker in ["/*region.kernel*/", "/*region.data*/", "/*region.native*/"]
                 .into_iter()
                 .chain(source_row.map(|_| "/*region.source*/"))
                 .chain(

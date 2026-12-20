@@ -14,7 +14,7 @@ With the TypeScript tools installed, `exact check web` and static publication ch
 
 ### Calling an API after web sign-in
 
-For a page at `https://app.example.org` whose API requires a bearer token, expose the API through a backend on `https://app.example.org`. Configure `auth.web.kind` as `cookie-session` and set its `session`, `signIn` and `signOut` paths. The backend holds the token and sets an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie. The browser sends that cookie to the page’s own origin. The backend checks the session and adds the bearer header when it calls the upstream API.
+For a page at `https://app.example.org` whose API requires a bearer token, expose the API through a backend on `https://app.example.org`. Configure `auth.web.kind` as `cookie-session` and set its `session`, `signIn` and `signOut` paths. The backend holds the token and sets an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie. For a static site, set `auth.web.origin` to a separate HTTPS backend such as `https://api.example.org`, configure credentialed CORS there and change the source URL to that origin. The backend checks the session and adds the bearer header when it calls the upstream API.
 
 ```contract
 type Profile = { name: string }
@@ -25,7 +25,7 @@ source me() -> Profile:
 
 Read `exactAccount()` in a resource named `account` and gate the `me()` resource on `account.state == "signed-in"`. The manifest alone leaves requests anonymous. Send writes to the same backend using a declared source and mutation. The web publisher refuses a `{secret:…}` source header.
 
-All routes in a live, whole document share the session. A routed account page keeps drafts in memory and refuses `persist`. Use the [login middleware](tests/auth-cookie/login.mjs) on every same-origin source and both account POSTs. It checks the reserved `Exact-Login` header against the cookie before calling the API and confirms the same login on every accepted answer. Follow the [backend contract](../contract/reference/APP-JSON.md#web-cookie-sessions) even on pages without routes. See the [account manifest](tests/auth-cookie/app.json), [Contract reads and writes](tests/auth-cookie/app.contract) and [two-route example](tests/auth-cookie/routed.contract).
+All routes in a live, whole document share the session. A routed account page keeps drafts in memory and refuses `persist`. Use the [login middleware](tests/auth-cookie/login.mjs) on every source on the account origin and both account POSTs. It checks the reserved `Exact-Login` header against the cookie before calling the API and confirms the same login on every accepted answer. Follow the [backend contract](../contract/reference/APP-JSON.md#web-cookie-sessions) even on pages without routes. See the [account manifest](tests/auth-cookie/app.json), [Contract reads and writes](tests/auth-cookie/app.contract) and [two-route example](tests/auth-cookie/routed.contract).
 
 ### Porting an Exact 2 data module
 
@@ -50,6 +50,22 @@ Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the 
 If a source needs browser APIs, opt in with `"modules": ["app-sources"]` in `app.json`. This gives the module the page's full origin privileges. Publish only trusted code and keep secrets out of the module and its assets.
 
 Without a `modules/web` directory, export a function for each source from `app.ts`. The publisher checks the signatures with the TypeScript tools and bundles the selected exports with esbuild. Functions can share module state and load a helper on demand with `await import('./helper')`. Declare public settings in `app.json` with `"env": ["API_BASE_URL"]` and read them directly as `import.meta.env.API_BASE_URL`. The build takes the first value from the environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`.
+
+In this mode, named TypeScript sources can read `import.meta.storage.fs` in the entry or an imported helper. The publisher includes this adapter only when selected. The browser stores bytes in IndexedDB under the site's origin and `app.id`. Changing the app ID selects an independent set of files. All scripts on that origin still have the browser's normal access to its databases.
+
+```ts
+export async function queueNote(text: string) {
+  const { fs } = import.meta.storage
+  const queue = fs.directories.data + "/pending"
+  const row = JSON.stringify({ text }) + "\n"
+  await fs.appendFile(queue, new TextEncoder().encode(row))
+  return true
+}
+```
+
+Use one filename directly under `fs.directories.data` or `fs.directories.cache`. Both directories persist across reloads. To read an attachment, call `await fs.readFile(path)` for an `ArrayBuffer`. A missing file rejects with `NotFoundError`. Use `readdir(directory)` for sorted names and `rm(path)` to remove a file.
+
+`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. These files are local to the app, shared by its logins. Keep credentials out of them.
 
 To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. This entry takes precedence over `app.ts`.
 

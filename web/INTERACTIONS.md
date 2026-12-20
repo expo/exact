@@ -2,6 +2,15 @@
 
 # Browser interactions
 
+## Pull to refresh
+
+Set `refresh=reload` on the scroll container and bind `refreshing` to
+the state that tracks the request. At the top, pull down at least 64 CSS
+pixels with one finger and release. A line marks the threshold. Set
+`refreshing` to true when the request starts and clear it on success
+or failure to allow another pull. Keep a refresh button for keyboard
+and mouse users.
+
 ## Early input
 
 A person can type, tick or press before a page's script has run. On an admitted page Exact records those acts as early input and delivers them in order once the script runs: each action receives the values its controls showed when it was pressed, and each change reaches its reader once.
@@ -26,7 +35,7 @@ To allow a chord while editing text or on repeated keydown, list its exact autho
 
 To keep a mounted action available while its toolbar is collapsed, list the button’s Contract `id` in `web_shortcuts.when_hidden`, for example `["next-frame","previous-frame"]`. Visible matches take priority. The same modal, disabled, repeat and editing rules apply.
 
-With `web_routes.client_shell`, an unfocused page sends body key events to the single visible, active element with a `navigate` handler. An open modal blocks this fallback. The capture handler can stop the key before it reaches the bubble handler. On a same-origin link with a `press` handler, that action owns plain clicks. Modified clicks, downloads and explicit link targets keep the browser default unless the action cancels it.
+With `web_routes.client_shell`, an unfocused page sends body key events to the single visible, active element with a `navigate` handler. An open modal blocks this fallback. The capture handler can stop the key before it reaches the bubble handler. On a same-origin link with a `press` handler, that action owns plain clicks. A `target` that is empty or `_self` (in any letter case) counts as no target. Modified clicks, downloads and other link targets keep the browser default unless the action cancels it.
 
 ## Reference a dynamic target
 

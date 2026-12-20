@@ -114,6 +114,7 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         std::fs::read(dir.0.join("port/app.json")).unwrap(),
         manifest
     );
+    assert!(steps.contains("auth.web.origin"), "{steps}");
     assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
     assert!(steps.contains("broken.contract:1:"), "{steps}");
     assert!(steps.contains("copy.contract: ready"), "{steps}");
@@ -121,7 +122,8 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         std::fs::read(dir.0.join("port/copy.contract")).unwrap(),
         copy
     );
-    for absent in ["current.contract", "outside.contract", "node_modules"] {
+    assert!(steps.contains("current.contract: unchanged"), "{steps}");
+    for absent in ["outside.contract", "node_modules"] {
         assert!(!steps.contains(absent), "{steps}");
     }
     assert_eq!(
@@ -195,7 +197,7 @@ export function probe() { return "ready"; }"#;
 }
 
 #[test]
-fn macos_check_locates_refresh_and_active_motion_alongside_engine_refusals() {
+fn macos_check_admits_refresh_and_locates_motion_alongside_engine_refusals() {
     let panel = br#"keyframes show:
   from opacity=0
   to opacity=1
@@ -239,17 +241,14 @@ keyframes shrink:
         &[("app.contract", entry), ("Panel.contract", panel)],
     );
     let uses = |key| finding_sites(&out, key);
-    assert_eq!(
-        uses("host.macos.pull-to-refresh"),
-        [("Panel.contract", 13), ("Panel.contract", 18)]
-    );
+    assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
     assert_eq!(uses("host.macos.press-feedback"), [("Panel.contract", 21)]);
     assert_eq!(
         uses("host.macos.keyframe-animations"),
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 4, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
@@ -257,7 +256,6 @@ keyframes shrink:
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
         for key in [
-            "host.macos.pull-to-refresh",
             "host.macos.press-feedback",
             "host.macos.keyframe-animations",
         ] {

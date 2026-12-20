@@ -273,7 +273,9 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let notify = cfg!(feature = "system-theme") || !C::NAMES.is_empty();
+    let notify = cfg!(feature = "system-theme")
+        || !C::NAMES.is_empty()
+        || !app.program.app.plan().fetches.is_empty();
     #[cfg(feature = "player")]
     let notify = notify || app.calls.audio().is_some();
     let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
@@ -640,7 +642,11 @@ fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let slot = targets.playback.clone();
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
-            playback::Playback::start(scope, files, wake, publish)
+            let playback = playback::Playback::start(scope, files, wake, publish);
+            if C::VIDEO {
+                display.host.pictures_with(playback.pictures());
+            }
+            playback
         });
         scope.spawn(move || {
             let aware =
@@ -735,12 +741,21 @@ fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "player")]
             if let Some(player) = &playback {
-                let mut tracks = display.host.companion().audio.values();
+                let companion = display.host.companion();
+                let mut tracks = companion.audio.values();
                 let track = tracks.next();
                 if tracks.next().is_some() {
-                    return Err("Windows supports one active audio element.".into());
+                    return Err("Windows supports one active media element.".into());
                 }
-                if let (Some(track), Some(event)) = (track, player.update(track)) {
+                let video = C::VIDEO
+                    && track.is_some_and(|t| {
+                        companion
+                            .nodes
+                            .get(&t.node)
+                            .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
+                    });
+                if let (Some(track), Some(event)) = (track, player.update(track, video, minimized))
+                {
                     display.host.audio_event(&track.clone(), event)?;
                     pending.get_or_insert_with(|| targets.capture(Input::Tick));
                 }

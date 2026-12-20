@@ -209,6 +209,12 @@ use enums too; a source answer outside the declared vocabulary fails its shape c
 Generated TypeScript uses the corresponding string literal union. An enum's placeholder
 is its first member. Enums use ordinary string values at the data seam.
 
+A named string enum lists distinct quoted members after `=`, as in
+`enum Sort = "price-asc" | *"featured"`. The name `Sort` then stands for
+`enum<"price-asc", "featured">`. A `*` marks at most one member as the default; the
+placeholder is still the first member. Separate the members with `|` on one line, or
+indent one member per line. The first member on a line may take a leading `|`.
+
 `Router`, `Tab`, `Entry`, `Params`, and `SharedFiles` are introduced by routes. The compiler
 also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
@@ -233,9 +239,9 @@ Exact 3 runtimes do not yet execute all of them:
   the compiler refuses `sin`, `cos`, `depth`, `params`,
   `formatDecimal`, `calendarDiff`, `t`, `elementFromPoint`,
   `elementsFromPoint`, and `sharedFiles`.
-  Live `formatNumber` calls support only `formatNumber(n, "decimal")` without
-  a digit count. This form requires the default `en-US` format locale, as do
-  `formatTime`, `formatDate`, and `formatDay`.
+  Live `formatNumber` calls support all four styles, including an optional
+  fraction digit count for `"decimal"`. Like `formatTime`, `formatDate` and
+  `formatDay`, they require the default `en-US` format locale.
 
 ### Formatting by locale
 

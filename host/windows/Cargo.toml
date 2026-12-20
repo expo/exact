@@ -23,6 +23,12 @@ required-features = ["files"]
 bench = false
 
 [[bin]]
+name = "exact-local-chat"
+path = "chat/local.rs"
+required-features = ["local-chat"]
+bench = false
+
+[[bin]]
 name = "exact-chat"
 path = "chat/main.rs"
 required-features = ["chat"]
@@ -41,6 +47,9 @@ required-features = ["sheet"]
 bench = false
 
 [features]
+local-chat = ["system-theme", "directwrite", "dep:contract", "local-form"]
+local-form = ["fields", "loopback", "display/loopback-post"]
+loopback = ["display/loopback", "dep:serde_json"]
 system-theme = ["windows/UI_ViewManagement", "windows-sys/Win32_Graphics_Dwm"]
 fields = [
     "clipboard-paste",
@@ -75,6 +84,8 @@ player = [
     "windows/Win32_System_WinRT",
     "windows/Media_Core",
     "windows/Media_Playback",
+    "windows/Graphics_DirectX_Direct3D11",
+    "windows/Win32_System_WinRT_Direct3D11",
     "windows/Storage_Streams",
     "windows/Foundation",
 ]
@@ -94,7 +105,8 @@ text-export = [
 sheet = ["fields", "script-file", "list-seek", "text-export"]
 list-seek = ["display/list-seek"]
 shortcut-menu = ["display/shortcut-menu"]
-chat = ["fields", "script-file", "list-seek", "text-export"]
+chat = ["fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
+embedded-pictures = ["picture-preview", "dep:base64"]
 picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image"]
 script-file = [
     "system-theme",
@@ -134,6 +146,7 @@ warp = ["dep:windows"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+base64 = { version = "0.23", optional = true }
 exact-linux-api = { path = "../linux/api", optional = true }
 image = { version = "0.25.10", default-features = false, optional = true }
 exact-windows-editor = { path = "editor", optional = true }

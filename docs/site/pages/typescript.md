@@ -157,7 +157,7 @@ No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any pr
 
 Each call to a named source starts with fresh module state in ibex. To share a store, pending writes or a token refresh across calls, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
 
-The [iOS account host](sign-in.md#keep-records-per-account) cannot run app bytecode. If your app uses `exactAccount()`, it cannot call the TypeScript function below.
+A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
 
 Try it with a counter. Put these five files in a new app directory.
 
@@ -255,6 +255,8 @@ component App:
 Each subscriber gets the current count, then the latest value. When a subscription ends, `onTermination` removes it. If the client runs a shared producer, stop it when the last subscriber leaves and in `destroy()`.
 
 A session can end while the process keeps running. If a pending write must survive a restart, save it to durable storage before reporting success.
+
+For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `app.json` and use [the browser file API](../../@main/web/DATA.md#trusted-browser-sources) through `import.meta.storage.fs`. This opts the module into the full privileges of the page. Native named sources and the pure web compiler do not supply this object.
 
 ## Split code into files
 

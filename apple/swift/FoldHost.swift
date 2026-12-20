@@ -145,7 +145,7 @@ final class FoldHost {
       read(s ?? view, s == nil ? d : .zero, r(.vertical), r(.horizontal))
     }
     out.present = true
-    // A controller or an explicit geometry reader needs the entire report.
+    // Only the controller projection supplies safe-area corners.
     if families == 0 { out.edges.0 = adapt(UIView.LayoutRegion.safeArea, on: target ?? view) }
     if families == 0 || families & 1 != 0 { out.edges.1 = read(view, d, .margins()) }
     if families == 0 || families & 2 != 0 { out.edges.2 = adapt(UIView.LayoutRegion.margins) }
@@ -283,8 +283,11 @@ final class FoldHost {
     insets: ExactSafeAreaInsets,
     changed: Bool
   ) -> Int32? {
-    let up = sequence(first: view as UIView, next: \.superview)
-    let regions = Self.sampleRegions(of: up.first { $0.next is UIViewController } ?? view, in: view)
+    var regions = ExactLayoutRegions()
+    if usesDocumentRegions(view) {
+      let up = sequence(first: view as UIView, next: \.superview)
+      regions = Self.sampleRegions(of: up.first { $0.next is UIViewController } ?? view, in: view)
+    }
     let fold = sampleFold(of: view)
     let kb = Self.sampleKeyboardHeight(of: view)
     let gap = Self.keyboardGap(of: view, height: kb)
@@ -827,6 +830,7 @@ private func animateFoldLayout(
   paint()
 }
 
+@inline(__always) private func usesDocumentRegions<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func usesOwnerRegions<T: UIView>(_: T) -> Bool { false }
 
 @MainActor func ownerRegions(_ host: SessionView, _ content: UIView) -> ExactLayoutRegions? {

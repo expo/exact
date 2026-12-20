@@ -376,7 +376,7 @@ fn apple_collection_preflight_selects_the_standalone_product() {
             local_app.as_slice(),
             "Ordinary Apple builds do not yet carry origin collections",
         ),
-        (bundled.as_slice(), "bundled `app.ibc`"),
+        (bundled.as_slice(), "loose `app.ibc`"),
     ] {
         let (out, _) = super::run("exact check ios", files);
         let finding = out
@@ -555,7 +555,6 @@ fn seeded_account_typescript_call_selects_the_host_product() {
         ),
         ("app.ts", b"export function heading() { return 'Notes' }"),
     ];
-    assert_eq!(super::run("exact check", files).0.verdict, Verdict::Pass);
     let (mac, _) = super::run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
     let why = &mac.findings[0].message;
@@ -575,12 +574,51 @@ fn seeded_account_typescript_call_selects_the_host_product() {
         assert_eq!(linux.verdict, Verdict::Pass, "{:?}", linux.findings);
     }
     let (ios, _) = super::run("exact check ios", files);
+    assert_eq!(ios.verdict, Verdict::Pass, "{:?}", ios.findings);
+    for command in ["exact check", "exact verify"] {
+        let (all, _) = super::run(command, files);
+        assert_eq!(
+            all.verdict,
+            Verdict::Findings,
+            "{command}: {:?}",
+            all.findings
+        );
+        assert!(all
+            .findings
+            .iter()
+            .any(|d| d.message == format!("[macos] {why}")));
+        assert!(!all.findings.iter().any(|d| d.message.starts_with("[ios]")));
+    }
+
+    let missing = &files[..2];
+    let (ios, _) = super::run("exact check ios", missing);
     assert_eq!(ios.verdict, Verdict::Findings, "{:?}", ios.findings);
+    let (mac, _) = super::run("exact check macos", missing);
+    assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
     let finding = &ios.findings[0];
     let range = finding.range.as_ref().unwrap();
     assert_eq!(range.file, "app.contract");
     assert_eq!(&source[range.start..range.end], "heading");
     assert!(finding.message.contains("app.ibc"));
+    assert!(finding.message.contains("export `heading` from `app.ts`"));
+    for command in ["exact check", "exact verify"] {
+        let (all, _) = super::run(command, missing);
+        assert_eq!(
+            all.verdict,
+            Verdict::Findings,
+            "{command}: {:?}",
+            all.findings
+        );
+        for (host, expected) in [("ios", finding), ("macos", &mac.findings[0])] {
+            assert!(
+                all.findings.iter().any(|d| d.message.contains(host)
+                    && d.message.ends_with(&expected.message)
+                    && d.range == expected.range),
+                "{command}: {:?}",
+                all.findings
+            );
+        }
+    }
 }
 
 #[cfg(unix)]

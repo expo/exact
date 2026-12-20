@@ -66,9 +66,10 @@ impl crate::paint::PaintUnit {
                         rotation_choices::<CHOICES>(p, b, host == AdmissionHost::AppKit).is_some()
                     },
                     node: |p, node, host, parse| match host {
-                        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas => {
-                            paired_rotations(p, node, |_, _| true)
-                        }
+                        AdmissionHost::AppKit => paired_rotations::<false>(p, node, |_| true),
+                        AdmissionHost::AndroidCanvas => paired_rotations::<CHOICES>(p, node, |b| {
+                            rotation_choices::<CHOICES>(p, b, true).is_some()
+                        }),
                         _ => rotation_on_node_with::<CHOICES>(p, node, parse),
                     },
                     photo: if PHOTO {
@@ -88,23 +89,26 @@ impl crate::paint::PaintUnit {
     }
 }
 
-/// Repeated literals pair in declaration order, including on planar hosts.
-fn paired_rotations(
+/// Literals pair in declaration order. A computed rotation needs the
+/// mount's sole choice index and a valid guard in that mount's scope.
+fn paired_rotations<const CHOICES: bool>(
     p: &Plan,
     node: &NodesRow,
-    mut accepts: impl FnMut(usize, &BindingsRow) -> bool,
+    accepts: impl Fn(&BindingsRow) -> bool,
 ) -> bool {
     let fields = |style| node_bindings(p, node).filter(move |b| b.is_style(style));
     let mut axes = fields(StyleId::RotateAxis);
+    let mut computed = false;
     fields(StyleId::Rotate).enumerate().all(|(index, angle)| {
+        computed |= CHOICES && crate::literal_value(p, &angle).is_none();
         axes.next()
             .is_some_and(|axis| p.code_at(axis.expr) == p.code_at(angle.expr))
-            && accepts(index, &angle)
+            && (!computed || (index == 0 && crate::code::scalar_choice(p, node.arm, &angle)))
+            && accepts(&angle)
     }) && axes.next().is_none()
 }
 
-/// Each UIKit mount has one choice index for rotation, so a computed
-/// declaration must stand alone. The gesture presenter needs a planar pose.
+/// UIKit gestures and rotation transitions need a planar pose.
 pub fn rotation_on_node<const CHOICES: bool>(p: &Plan, node: &NodesRow) -> bool {
     rotation_on_node_with::<CHOICES>(p, node, css_declaration)
 }
@@ -121,11 +125,8 @@ fn rotation_on_node_with<const CHOICES: bool>(p: &Plan, node: &NodesRow, parse: 
             let mut policy = Presentation::default();
             policy.css(p, &b, parse, true).is_some() && policy.transitions & 128 != 0
         });
-    let mut computed = false;
-    paired_rotations(p, node, |index, angle| {
-        computed |= CHOICES && crate::literal_value(p, angle).is_none();
-        (!computed || (index == 0 && crate::code::scalar_choice(p, node.arm, angle)))
-            && (!planar || rotation_choices::<CHOICES>(p, angle, true).is_some())
+    paired_rotations::<CHOICES>(p, node, |angle| {
+        !planar || rotation_choices::<CHOICES>(p, angle, true).is_some()
     })
 }
 
@@ -398,8 +399,12 @@ fn rotation_choices<const CHOICES: bool>(
             return None;
         }
         let rotation = rotation_value(plan, &value)?;
-        moves |= rotation.1 != 0.;
-        (!planar || planar_degrees(rotation).is_some()).then_some(())
+        moves |= if planar {
+            planar_degrees(rotation)? % 360. != 0.
+        } else {
+            rotation.1 != 0.
+        };
+        Some(())
     };
     if let Some(value) = crate::literal_value(plan, b) {
         check(value)?;
@@ -460,6 +465,13 @@ pub fn uses_layout_motion(plan: &Plan) -> bool {
         .any(|b| layout_policy(plan, &b).is_some_and(|p| p.transitions & 16 != 0))
 }
 
+/// A full turn leaves the canvas at identity, even in a computed arm.
+pub fn uses_planar_rotation(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_style(StyleId::Rotate) && rotation_choices::<true>(plan, &b, true) == Some(true)
+    })
+}
+
 pub(crate) fn android_motion_refusal(
     plan: &Plan,
     b: &BindingsRow,
@@ -473,8 +485,9 @@ pub(crate) fn android_motion_refusal(
         StyleId::LayoutTransition => layout_policy(plan, b)
             .is_none_or(|p| !painted_leaf && p.transitions & 16 != 0)
             .then_some("value.style.layout_transition"),
-        StyleId::Rotate | StyleId::RotateAxis => {
-            if planar_rotation(plan, b).is_some_and(|angle| angle % 360. == 0. || painted_leaf) {
+        // The paint unit checks the choices on a leaf. Other nodes need a fixed identity.
+        StyleId::Rotate | StyleId::RotateAxis if !painted_leaf => {
+            if planar_rotation(plan, b).is_some_and(|angle| angle % 360. == 0.) {
                 return None;
             }
             Some(if style == StyleId::Rotate {
@@ -834,13 +847,11 @@ fn dataset_key<const PRESENCE: bool>(
     dataset_expression::<PRESENCE>(plan, node.arm, dataset.expr, key, expected)
 }
 
-pub fn pane_layout(dataset: &str) -> Option<String> {
-    exact_core_eval::native_props::string_property(dataset, "pane-layout").filter(|mode| {
-        matches!(
-            mode.as_str(),
-            "split" | "horizontal" | "vertical" | "overlay"
-        )
-    })
+pub fn uses_native_panes(dataset: &str) -> bool {
+    matches!(
+        exact_core_eval::native_props::string_property(dataset, "pane-layout").as_deref(),
+        None | Some("automatic" | "split" | "horizontal" | "vertical" | "overlay")
+    )
 }
 
 pub fn gesture_spec(dataset: &str) -> Option<String> {
@@ -1026,4 +1037,19 @@ fn dataset_expression<const PRESENCE: bool>(
         });
     }
     None
+}
+
+/// Keep native captions and precomputed rows on the same whitespace policy.
+pub fn append_caption(text: &mut String, raw: &str, space: u8) {
+    if matches!(space, 2 | 3) {
+        text.push_str(raw);
+        return;
+    }
+    for ch in raw.chars() {
+        if !ch.is_ascii_whitespace() || (ch == '\n' && space == 4) {
+            text.push(ch);
+        } else if !text.is_empty() && !text.ends_with([' ', '\n']) {
+            text.push(' ');
+        }
+    }
 }

@@ -22,7 +22,7 @@ const REGISTRY: &str = "@_cdecl(\"exact_apple_origin_product_links\")";
 /// disposed at a change of login, so its health mark is never cancelled; it closes with the
 /// scene.
 pub(super) const DELIVERY_HOOKS: &str = "\
-func originDeliveryPlan(_ startup: AccountOriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup) }
+func originDeliveryPlan(_ startup: AccountOriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup, withScript: Bundle.main.url(forResource: \"app\", withExtension: \"ibc\") != nil) }
 func lendOriginDelivery(_ startup: AccountOriginStartup, to view: SessionView) { DeliveryHost.attach(DeliveryHost.attached(to: startup), to: view) }
 func keepOriginDelivery(_ startup: AccountOriginStartup, from view: SessionView) { DeliveryHost.attach(nil, to: view) }
 func closeOriginDelivery(_ startup: AccountOriginStartup) { DeliveryHost.detach(from: startup) }
@@ -30,7 +30,7 @@ func closeOriginDelivery(_ startup: AccountOriginStartup) { DeliveryHost.detach(
 
 /// The sign-in record an account product carries: the manifest's validated `auth` block, one
 /// field per line in the order the unit reads (`exact_apple_account_origin::RECORD`), the
-/// scopes separated by spaces, then each secret the app keeps, once: the `auth` block's, then
+/// scopes separated by spaces, an optional UserInfo URL, then each secret the app keeps, once: the `auth` block's, then
 /// every `secret.keep` grant's.
 pub(super) fn record(
     auth: &contract::AuthManifest,
@@ -49,6 +49,11 @@ pub(super) fn record(
         &auth.secret,
         &scopes,
     ];
+    let profile = auth
+        .user_info_endpoint
+        .as_ref()
+        .map(|url| format!("userinfo {url}"));
+    fields.extend(profile.as_deref());
     fields.extend(grants.into_iter().map(String::as_str));
     if fields.iter().any(|s| s.chars().any(char::is_control)) {
         return Err(
@@ -60,8 +65,7 @@ pub(super) fn record(
 }
 
 /// What of `plan` the account archive does not carry yet: each entry the session view would
-/// call from another archive, by what the author wrote. An image or a vector drawing selects
-/// the image companion, whose scroll reports call the image archive.
+/// call from another archive, by what the author wrote.
 pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
     use crate::selection;
     use exact_plan::EventKind;
@@ -73,7 +77,6 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
         (gestures, "gestures, drag handles or reorder lists"),
-        (selection::native(plan, "Image"), "images"),
         (selection::native(plan, "Svg"), "vector drawings (`svg`)"),
         (dialogs, "alerts, dialogs or back guards"),
         (

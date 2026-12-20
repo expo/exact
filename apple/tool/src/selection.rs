@@ -1195,17 +1195,13 @@ pub(crate) fn reads_window_safe_area(text: &str) -> bool {
 }
 
 // A local region adds one leading dash to the document name.
-fn reads_layout_region(text: &str) -> bool {
+pub(crate) fn reads_layout_region(text: &str) -> bool {
     exact_kernel_style::style::env::Region::ALL
         .iter()
         .any(|region| text.contains(region.prefix()))
 }
 
-pub fn native_chain(plan: &exact_plan::Plan) -> bool {
-    plan.resources
-        .iter()
-        .any(|row| plan.str(row.source) == "exactNativeChain")
-}
+pub use exact_core_plan::geometry_hierarchy as native_chain;
 
 /// Select the two optional document measurements independently.
 pub fn appkit_window_insets(plan: &exact_plan::Plan) -> (bool, bool) {

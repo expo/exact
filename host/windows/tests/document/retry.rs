@@ -1,9 +1,7 @@
-use crate::{file::Document, plan, EXPORT};
+use crate::{file::Document as App, plan, EXPORT};
 use exact_plan::Value;
 use exact_windows::{Answer, Calls, Display, Held, Input, Sources};
 use std::{sync::mpsc, time::Duration};
-
-type App = Document<true, true>;
 
 pub struct Interrupted {
     app: App,
@@ -15,6 +13,10 @@ impl Sources for Interrupted {
     const MANIFEST: Option<&'static str> = App::MANIFEST;
     const SINGLE_INPUT: bool = App::SINGLE_INPUT;
     const TEXT_EXPORT: bool = App::TEXT_EXPORT;
+    #[cfg(feature = "embedded-pictures")]
+    fn preview(&self) -> Option<&exact_windows::PicturePreview> {
+        self.app.preview()
+    }
 }
 
 impl Calls for Interrupted {
@@ -35,13 +37,13 @@ impl Calls for Interrupted {
 }
 
 pub fn run(
-    text: &str,
+    input: impl crate::file::Snapshot,
     fail_at: usize,
     prepare: impl FnOnce(&mut Display<Interrupted>),
 ) -> Display<Interrupted> {
     let plan = plan().unwrap();
     let calls = Interrupted {
-        app: App::new(&plan, text.into()).unwrap(),
+        app: App::new(&plan, input).unwrap(),
         fail_at,
     };
     let (tx, rx) = mpsc::channel();
