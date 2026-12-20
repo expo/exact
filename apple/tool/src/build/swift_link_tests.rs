@@ -1134,7 +1134,7 @@ fn forma_accent_reaches_the_window_only_for_themed_or_stampable_hosts() {
             "ExactAccentColor",
             "window.tintColor =",
             "selectedSegmentTintColor =",
-            "progressTintColor =",
+            "contrastingForeground(",
         ] {
             assert_eq!(
                 links.contains(read),

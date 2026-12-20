@@ -52,7 +52,8 @@ impl SwiftHooks {
                 self.window_tint, "applySegmentAccent(_ control: UISegmentedControl)" => r#"
     guard appAccent != nil else { return }
     control.selectedSegmentTintColor = .tintColor
-    control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
+    let ink = UIColor { UIColor.tintColor.contrastingForeground(with: $0) }
+    control.setTitleTextAttributes([.foregroundColor: ink], for: .selected)
   "#;
             }
             out.when(
@@ -98,15 +99,6 @@ impl SwiftHooks {
         ];
         let mut types = String::new();
         let mut factories = String::new();
-        factories.when(
-            self.progress_tint,
-            "  if type == UIProgressView.self, appAccent != nil {
-    let bar = UIProgressView(progressViewStyle: .default)
-    bar.progressTintColor = .tintColor
-    return bar
-  }
-",
-        );
         let mut faces = String::new();
         let mut pickers = Vec::new();
         for (enabled, kind, class, args, face) in controls {

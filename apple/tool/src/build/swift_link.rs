@@ -217,12 +217,10 @@ pub(super) fn select_opt_in_hosts(
     }
     let reloadable = resident || dynamic_core;
     let app_accent = exact_core_link::app_accent(plan);
-    let window_tint = reloadable || app_accent.is_some();
     let mut hooks = swift_hooks::SwiftHooks {
         video,
         app_accent,
-        window_tint,
-        progress_tint: reloadable || (window_tint && crate::selection::native(plan, "Progress")),
+        window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: crate::selection::select_control(plan, canvas, reloadable),
@@ -257,7 +255,10 @@ pub(super) fn select_opt_in_hosts(
         (hooks.date_picker.any(), "apple/scene/PickerValue.swift"),
         (hooks.date_picker.day, "apple/swift/DatePicker.swift"),
         (hooks.date_picker.time, "apple/swift/TimePicker.swift"),
-        (hooks.material, "apple/glass/ButtonConfiguration.swift"),
+        (
+            hooks.material || (hooks.radio_segments && hooks.window_tint),
+            "apple/glass/ButtonConfiguration.swift",
+        ),
         (hooks.material, "apple/glass/GlassHost.swift"),
     ] {
         if selected {

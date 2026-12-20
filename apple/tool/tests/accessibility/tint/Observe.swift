@@ -12,12 +12,12 @@ final class Observe: XCTestCase {
     let plain = app.buttons["Plain"]
     let progress = app.descendants(matching: .any)["Progress"]
     let local = app.buttons["Local"]
-    func check(_ selected: XCUIElement, _ accent: Int, _ localTint: Int) throws {
+    func check(_ selected: XCUIElement, _ accent: Int, _ title: Int, _ localTint: Int) throws {
       XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 5))
       let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
       let scale = CGFloat(image.width) / app.frame.width
-      func matches(_ element: XCUIElement, _ rgb: Int) throws -> Int {
-        let rect = element.frame.applying(CGAffineTransform(scaleX: scale, y: scale))
+      func matches(_ frame: CGRect, _ rgb: Int) throws -> Int {
+        let rect = frame.applying(CGAffineTransform(scaleX: scale, y: scale))
         let crop = try XCTUnwrap(image.cropping(to: rect))
         let width = crop.width
         let height = crop.height
@@ -38,12 +38,16 @@ final class Observe: XCTestCase {
         }
       }
       for control in [selected, filled, plain, progress] {
-        XCTAssertGreaterThan(try matches(control, accent), 8, control.label)
+        XCTAssertGreaterThan(try matches(control.frame, accent), 8, control.label)
       }
-      XCTAssertGreaterThan(try matches(local, localTint), 8, local.label)
+      // The button frame extends beyond the pill into the page background.
+      let frame = selected.frame
+      let text = CGRect(x: frame.midX - 16, y: frame.midY - 8, width: 32, height: 16)
+      XCTAssertGreaterThan(try matches(text, title), 8, selected.label)
+      XCTAssertGreaterThan(try matches(local.frame, localTint), 8, local.label)
     }
-    try check(first, 0xc8102e, 0x147640)
+    try check(first, 0xc8102e, 0xffffff, 0x147640)
     second.tap()
-    try check(second, 0xff453a, 0x33cc77)
+    try check(second, 0xff453a, 0x000000, 0x33cc77)
   }
 }
