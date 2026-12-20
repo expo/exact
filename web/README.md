@@ -388,37 +388,48 @@ Plans without a repeated handler retain their existing script bytes.
 
 Configure `auth.web` in `app.json` with `kind: "cookie-session"`, `session`,
 `signIn` and `signOut` paths on one account origin and a valid `auth.issuer`.
-The account origin is the page's origin unless `auth.web.origin` names a
-separate HTTPS server (HTTP only on loopback) without a path or query. Declare
-`exactAccount()`, `exactSignIn()` or `exactSignOut()` in Contract to enable
-the account runtime. The manifest alone leaves requests anonymous.
+Declare `exactAccount()`, `exactSignIn()` or `exactSignOut()` in Contract to
+enable the account runtime. The manifest alone leaves requests anonymous.
+
+The three paths resolve against the page's origin by default. To use a
+separate account server, set `auth.web.origin` to an HTTPS origin without a
+path or query. HTTP works only on loopback. On that server, enable
+[credentialed CORS](../docs/site/pages/sign-in.md#sign-in-on-the-web) for
+the exact page origin and expose `Exact-Login`. Use absolute URLs on the
+account origin for sources that need the session.
 
 One live document shares its account across all visits. The router cancels
 requests when their visit ends. On direct entry, even a read whose arguments
 come entirely from the URL waits for session confirmation. A backend on the
 account origin holds the tokens and sets an `HttpOnly` session cookie. The
 page asks `session` for the public account record and posts to `signIn` and
-`signOut` with an `X-Exact-Account` header. Requests to the account origin use
-`credentials: 'same-origin'`, or `credentials: 'include'` when it is a
-separate origin. Requests to any other origin omit credentials. GETs use
-`cache: 'no-store'`. A successful sign-in may name a `location` on the account
-origin or the issuer's origin. When the login changes in this tab or another,
-readers show signed out, account-scoped answers and sends reset, requests in
-flight stop and the partition closes. Those sources wait for the session to
-confirm the login. Each signed-in account opens its own origin private file
-system directory, `account-` and a SHA-256 prefix of the app, the configured
-issuer and the subject, reached through the root's `exactAccount` handle
-(`partition`, `list`, `read`, `write`). A listing or read checks the login
-again after its I/O, a write is staged, moved into place only while the login
-holds and checked again once in place, and a directory that cannot open
-reports storage unavailable. A tab whose sign-out is in flight hears no other
-tab, asks no session and sends no account-scoped request until it settles.
-Tabs tell each other on a channel named for the app and the configured issuer.
-A sign-in continues only at an HTTPS or loopback HTTP URL on the account
-origin or the issuer's origin. The publisher refuses account endpoints off the
-account origin, `{secret:…}` headers, snapshots, split regions, fragments,
-embedding, `keep`, `event_streams` and a source that declares `Exact-Login`.
-Pages without account operations carry none of this runtime.
+`signOut` with an `X-Exact-Account` header. A successful sign-in may return a
+`location` on the account origin or the issuer's origin. The page follows it
+only over HTTPS or loopback HTTP.
+
+Requests to the account origin use `credentials: 'same-origin'` when the page
+shares that origin and `credentials: 'include'` otherwise. Declared requests
+to other origins omit credentials. GETs use `cache: 'no-store'`.
+
+When the login changes in this tab or another, readers show signed out,
+account-scoped answers and sends reset, requests in flight stop and the
+partition closes. Those sources wait for the session to confirm the login.
+Tabs announce login changes on a channel named for the app and the configured
+issuer. While signing out, a tab ignores messages from other tabs and sends
+no session or account-scoped requests.
+
+Each signed-in account opens its own directory in the origin private file
+system. Its name combines `account-` with a prefix of the SHA-256 hash of
+the app, configured issuer and subject. The root's `exactAccount` handle
+provides `partition`, `list`, `read` and `write`. A listing or read checks
+the login again after its I/O. A write moves the staged file into place
+only while the login holds and checks again afterward. If the directory
+cannot open, the handle reports storage unavailable.
+
+The publisher refuses account endpoints off the account origin, `{secret:…}`
+headers, snapshots, split regions, fragments, embedding, `keep`,
+`event_streams` and a source that declares `Exact-Login`. Pages without
+account operations carry none of this runtime.
 
 All cookie sessions use Web Locks and BroadcastChannel to coordinate the
 account POSTs. The session GET establishes an in-memory `Exact-Login` value.

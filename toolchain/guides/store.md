@@ -190,12 +190,15 @@ distribution credentials off the worker that builds unsigned archives.
 
 Install one matching App Store profile and its distribution identity
 with the private key. Both `Apple Distribution` and `iPhone Distribution`
-are supported. For input prepared with `ios` (not `ios-archive`) from an
-app whose `grants` include `notifications.push`, the profile needs the
-production `aps-environment` entitlement. If the identity is missing from
+are supported. If the identity is missing from
 `security find-identity -v -p codesigning`, check that the keychain is
 unlocked and the [Apple WWDR G3 intermediate](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates/)
 is available.
+
+If you prepare the input with `ios` and the app's `grants` include
+`notifications.push`, the profile must set `aps-environment` to
+`production`. With `ios-archive`, the imported app already carries
+its signed entitlements.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,
