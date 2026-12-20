@@ -322,7 +322,7 @@ where
         }
     }
 
-    fn window_sample(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {
+    fn resize_inputs(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {
         let (next, body) = sample(viewport)
             .inspect_err(|&key| self.log.resize_refused = Some(key))
             .ok()??;
@@ -381,7 +381,7 @@ where
             }
             self.log.resize_refused = None;
         }
-        let Some((next, body)) = self.window_sample(viewport) else {
+        let Some((next, body)) = self.resize_inputs(viewport) else {
             return (Verdict::AppRefused, None);
         };
         let points = [viewport.width, viewport.height];
@@ -537,7 +537,7 @@ where
             return Verdict::AppRefused;
         }
         let viewport = sample_in.viewport();
-        let Some((next, body)) = self.window_sample(viewport) else {
+        let Some((next, body)) = self.resize_inputs(viewport) else {
             return Verdict::AppRefused;
         };
         let mut core_env = to_core_env(&sample_in);

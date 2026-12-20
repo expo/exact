@@ -342,9 +342,11 @@ cargo run -p contract --bin contract -- build apps/notes/document/app.contract -
 .\target\release\Notes.exe
 ```
 
-Keep the executable and plan together. Choose a local `.md` file or
-type a new name. You can also drop a file onto the executable. Use
-test copies. The editor saves automatically, including on close.
+Keep the executable and plan together. Choose up to eight local
+`.md` files or type a new name. You can also drop the files onto
+the executable. Each opens in its own window. For example, to edit
+two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+Use test copies. The editor saves automatically, including on close.
 A dot before the file name means a save is pending. Press Ctrl+S
 in the note to save immediately. Close the first
 window before reopening the same file. The empty `.exact-lock` file
