@@ -104,8 +104,15 @@ to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
 Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
-in a `keydown` action to set the state directly. Player does not register
-with the system transport panel. Video and seeking remain unsupported.
+in a `keydown` action to set the state directly.
+
+Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
+the window. Where Windows offers media controls, try Pause and Play in
+Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
+Opt in only if other apps on the account may observe playback status.
+The panel uses the title “Player” for every track. Next and Previous
+remain window commands. Playback still works without the panel.
+Video and seeking remain unsupported.
 
 ## Read a conversation offline
 
