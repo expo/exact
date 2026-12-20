@@ -187,6 +187,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Route Windows play, pause, toggle, previous and next commands to this audio window.
     #[cfg(feature = "player")]
     const MEDIA_KEYS: bool = false;
+    /// A packaged playlist may present video from the same window-local map.
+    #[cfg(feature = "player")]
+    const VIDEO: bool = false;
     /// Publish play and pause for this window in the system media panel.
     /// Requires MEDIA_KEYS. Other apps can observe playback status.
     #[cfg(feature = "player")]
@@ -375,9 +378,16 @@ impl Program {
         #[cfg(feature = "player")]
         let mut audio = _calls.audio().is_some();
         #[cfg(feature = "player")]
+        let mut video = C::VIDEO && audio && !pictures;
+        #[cfg(feature = "player")]
         let links = if audio {
+            use exact_core_plan::native_tables::NativeTables;
             Links {
-                native: Some(&exact_core_plan::native_tables::NativeTables::DESKTOP_AUDIO),
+                native: Some(if video {
+                    &NativeTables::DESKTOP_VIDEO
+                } else {
+                    &NativeTables::DESKTOP_AUDIO
+                }),
                 ..links
             }
         } else {
@@ -452,6 +462,10 @@ impl Program {
                 #[cfg(feature = "player")]
                 Some(Video) if audio && exact_core_plan::native_tables::is_audio(&plan, &node) => {
                     audio = false;
+                }
+                #[cfg(feature = "player")]
+                Some(Video) if video && !exact_core_plan::native_tables::is_audio(&plan, &node) => {
+                    video = false;
                 }
                 #[cfg(feature = "fields")]
                 Some(TextInput) if C::SINGLE_INPUT => (),

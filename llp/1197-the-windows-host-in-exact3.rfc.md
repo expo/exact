@@ -303,8 +303,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   The presenter also checks the load identity so a late event cannot
   finish a second play of the same track. Keep video, native controls
   and loose plans outside this selection.
-  - [Player](../apps/player/app.contract) opens up to 32 local WAV
-    or MP3 files totaling at most 64 MiB. Read bounded snapshots from
+  - [Player](../apps/player/app.contract) opens up to 32 local WAV,
+    MP3 or MP4 files totaling at most 64 MiB. Read bounded snapshots from
     the selected files. Only the window's map resolves a track ID.
     Pass the bytes to [MediaSource.CreateFromStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream).
     Never interpret a Contract source as a path or URL.
@@ -337,6 +337,26 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     request for the current state leaves it unchanged. The panel
     cannot skip tracks or toggle playback. Its failure leaves local
     playback and focused controls available.
+- **Video.** Select `NativeTables::DESKTOP_VIDEO` for a presenter
+  that also paints frames. Keep `DESKTOP_AUDIO` closed to video.
+  Require `Sources::VIDEO`, the window's file map and the same
+  playback bindings as audio. Permit an audio site and a video site
+  in separate branches. Mount only one media element at a time.
+  Use an MP4 snapshot for video. Reject a mismatched file type.
+  Keep the window's picture provider exclusive to the player.
+  - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
+    Check for video dimensions before enabling sound. Accept positive
+    dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
+    [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
+    Direct3D 11 texture and a staging texture at up to 960 by 540
+    pixels. Respect row pitch and convert BGRA to the painter's RGBA.
+    Avoid readback during minimization or while a frame awaits pickup.
+  - Check load identity before copying and again at publication.
+    Use the existing wake and picture cache. Fit and clip the picture
+    in the committed video box. Keep the last picture through pause.
+    Drop pending frames on replacement and reject callbacks from a
+    previous load, including replay. [Check](../host/windows/tests/player/app.rs)
+    audio to video to audio, pause, painted pixels and late errors.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check

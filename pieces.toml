@@ -3864,6 +3864,7 @@ grow = [
   [99, "Check a packaged loopback GET against its manifest and launch the local model list in a separate window (LLP 1197 D1)."],
   [49, "Bind a local form to a separate JSON submission path and a permanent native editor (LLP 1197 D1)."],
   [97, "Publish four thumbnails per window and retire their reads independently of the full preview (LLP 1197 D1)."],
+  [270, "Present bounded video frames on the existing playback and picture paths (LLP 1197 D1)."],
 ]
 
 [[piece]]

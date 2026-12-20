@@ -76,7 +76,7 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
-## Play local audio
+## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
 
@@ -85,7 +85,7 @@ cargo build --release -p exact-windows --features player --bin exact-player
 .\target\release\exact-player.exe
 ```
 
-Select one or more WAV or MP3 files in the dialog, or pass the paths
+Select WAV, MP3 or MP4 files in the dialog, or pass the paths
 on the command line. Player reads up to 32 files totaling at most
 64 MiB at launch. Later edits take effect the next time you open them.
 
@@ -99,7 +99,7 @@ keyboard. Player responds when Windows sends the command to its window.
 Changing tracks brings the selected row into view.
 
 To add playback to a packaged app, implement [Sources::audio](src/lib.rs)
-with a map of private IDs to audio bytes. Bind one audio element's source
+with a map of private IDs to media bytes. Bind one audio element's source
 to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
 Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
@@ -112,7 +112,22 @@ Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
 Opt in only if other apps on the account may observe playback status.
 The panel uses the title “Player” for every track. Next and Previous
 remain window commands. Playback still works without the panel.
-Video and seeking remain unsupported.
+Seeking remains unsupported.
+
+For local video, set `Sources::VIDEO` and supply an MP4 snapshot with
+MIME type `video/mp4`. Mount only one media element at a time. Use the
+same pause and event bindings for audio and video. Give video a box and
+use `object-fit="contain"` to show the whole frame.
+
+```text
+video track.id paused=paused ended=finish error=reject width="100%" height=190 object-fit="contain"
+```
+
+Try a short H.264 clip on a PC with hardware Direct3D 11. The Windows
+decoder determines codec support. The preview accepts up to 8,192
+pixels on either axis and 8,388,608 pixels in total. It presents frames
+at up to 960 by 540 pixels. The video presenter uses the window's
+picture provider. Use a separate window for `PicturePreview`.
 
 ## Retry a document request
 
