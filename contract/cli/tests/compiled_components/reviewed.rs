@@ -298,16 +298,70 @@ mod checks {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
-    /// One authored use inside an inlined helper, met both in the root and under a
-    /// popover, keeps both variants shared: each occurrence is retained in its own
-    /// context, where one ambiguous span used to inline every occurrence.
     #[test]
     fn one_use_met_under_two_contexts_keeps_both_variants() {
+        fn targets(plan: &Plan) -> Vec<&str> {
+            plan.component_uses
+                .iter()
+                .map(|u| plan.str(plan.component_def(u.def).name))
+                .collect()
+        }
+
         let src = program("one-use-in-a-helper-under-two-contexts");
         let plan = contract::compile_at_tier(src, contract::ComponentTier::Frames).unwrap();
-        let defs: Vec<&str> = plan.component_defs.iter().map(|d| plan.str(d.name)).collect();
-        assert_eq!(defs, ["Badge", "Badge$pop"]);
+        assert_eq!(plan.component_defs.len(), 2);
+        assert_eq!(targets(&plan), ["Badge", "Badge", "Badge$pop", "Badge$pop"]);
+
+        let singleton = src.replace("        Pair(on=!on, id=\"d\")\n", "");
+        let plan = contract::compile_at_tier(&singleton, contract::ComponentTier::Defs).unwrap();
+        assert_eq!(plan.component_defs.len(), 1);
+        assert_eq!(targets(&plan), ["Badge", "Badge"]);
+
+        for parent in ["column a11y-merge=true", "button"] {
+            let mixed = src.replace("column popover=\"manual\"", parent);
+            let plan = contract::compile_at_tier(&mixed, contract::ComponentTier::Frames).unwrap();
+            assert!(plan.component_uses.is_empty(), "{parent}");
+        }
+    }
+
+    #[test]
+    fn a_stateful_slot_fill_uses_its_nearest_element_for_retention() {
+        let src = r#"component App:
+  view:
+    column:
+      column popover="manual":
+        Shell():
+          column:
+            Counter()
+        Shell():
+          column:
+            Counter()
+      button:
+        Counter()
+component Shell:
+  slot
+  view:
+    column:
+      children
+component Counter:
+  state n = 0
+  view:
+    text `${n}`
+"#;
+        let (plan, inline) = accepted(src);
+        let defs: Vec<_> = plan
+            .component_defs
+            .iter()
+            .map(|d| plan.str(d.name))
+            .collect();
+        assert_eq!(defs, ["Counter", "Shell$pop"]);
         assert_eq!(plan.component_uses.len(), 4);
+        compare(
+            "stateful slot fill",
+            (Outcome::Accepted(plan), Outcome::Accepted(inline)),
+            &[],
+        )
+        .unwrap();
     }
 
     #[test]

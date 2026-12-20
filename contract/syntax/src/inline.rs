@@ -36,6 +36,7 @@ mod vnext;
 pub use derives::resolved_derives;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
+pub use vnext::is_popover;
 
 fn err<T>(
     id: &'static str,
@@ -305,18 +306,16 @@ pub fn expand_selective(
     expand_selective_sites(file, compiled, None, capture_callers)
 }
 
-/// A retained use site: its component, its span, and the context it is lowered in
-/// (whether its nearest element is a popover, and whether an ancestor merges its
-/// accessibility). One authored use inside an inlined helper can be met in several.
-pub type Site = (String, crate::Span, bool, bool);
+/// Filter calls by name, span and whether the nearest element is a popover.
+/// An inlined helper can put one call in both contexts.
+pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool) -> bool + 'a;
 
-/// Like [`expand_selective`], optionally restricting retained `Node::Use` sites
-/// by `(component_name, use_span)`: a use whose `(name, span)` is not in `sites`
-/// is expanded inline while the remaining sites stay compiled once (`LLP 1243.002` D4).
+/// Like [`expand_selective`], expanding calls rejected by the site filter
+/// inline (LLP 1243.002 D4).
 pub fn expand_selective_sites(
     file: &File,
     compiled: &BTreeSet<String>,
-    sites: Option<&BTreeSet<Site>>,
+    sites: Option<&KeepSite<'_>>,
     capture_callers: bool,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, called_errors) = calls::expand_file(file);
@@ -435,7 +434,7 @@ fn expand_prepared(
     capture_callers: bool,
     typed_props: bool,
     compiled: Option<&BTreeSet<String>>,
-    compiled_sites: Option<&BTreeSet<Site>>,
+    compiled_sites: Option<&KeepSite<'_>>,
 ) -> (Expanded, Vec<SyntaxError>) {
     let Some(source) = file.components.first() else {
         return (
@@ -552,7 +551,7 @@ fn expand_prepared(
         typed_props,
         compiled,
         compiled_sites,
-        site_context: (false, false),
+        popover_child: false,
         errors: Vec::new(),
         missing_injects: HashMap::new(),
         instances: vec![Instance {
@@ -703,10 +702,8 @@ struct Ctx<'a> {
     typed_props: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
-    /// Optional per-use-site filter for compiled-once retention (`(name, span)`).
-    compiled_sites: Option<&'a BTreeSet<Site>>,
-    /// The context a use met here lowers in: `(popover, a11y_merged)` ([`Site`]).
-    site_context: (bool, bool),
+    compiled_sites: Option<&'a KeepSite<'a>>,
+    popover_child: bool,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
     /// A shared call site can lack different providers on different visits.
@@ -745,12 +742,11 @@ struct Fill {
 }
 
 impl Ctx<'_> {
-    fn retained(&self, name: &str, span: crate::Span) -> bool {
+    fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
-            && self.compiled_sites.is_none_or(|sites| {
-                let (popover, merged) = self.site_context;
-                sites.contains(&(name.to_owned(), span, popover, merged))
-            })
+            && self
+                .compiled_sites
+                .is_none_or(|keep| keep(name, span, popover))
     }
 
     // A framed child owns its state. An inlined child needs the arms around
@@ -759,21 +755,28 @@ impl Ctx<'_> {
         if children.is_empty() {
             return false;
         }
-        let mut pending = vec![children];
+        let mut pending = vec![(children, self.popover_child)];
         let mut seen = BTreeSet::new();
-        while let Some(nodes) = pending.pop() {
-            for node in Node::walk(nodes) {
+        while let Some((nodes, popover)) = pending.pop() {
+            for node in nodes {
+                let child_popover = match node {
+                    Node::Element { attrs, .. } => is_popover(attrs),
+                    _ => popover,
+                };
+                for list in node.child_lists().filter(|list| !list.is_empty()) {
+                    pending.push((list, child_popover));
+                }
                 match node {
-                    Node::Use { name, span, .. } if !self.retained(name, *span) => {
+                    Node::Use { name, span, .. } if !self.retained(name, *span, popover) => {
                         let Some(&index) = self.component_index.get(name.as_str()) else {
                             continue;
                         };
-                        if seen.insert(index) {
+                        if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
                             if !c.states.is_empty() {
                                 return true;
                             }
-                            pending.push(&c.view);
+                            pending.push((&c.view, popover));
                         }
                     }
                     Node::Children { .. } | Node::Slot { .. } if self.fill.is_some() => {
@@ -993,7 +996,7 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if ctx.retained(name, *span) && !ctx.lifts_state(children) => {
+            } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_state(children) => {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {

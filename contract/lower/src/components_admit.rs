@@ -1,7 +1,7 @@
 //! Admission and selective site-retention fixpoint for compiled-once components
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
-use crate::components::{component_reads, ContextKey};
+use crate::components::{component_reads, ContextKey, SiteContexts};
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
 use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
 #[cfg(test)]
@@ -496,7 +496,7 @@ fn use_contexts<'a>(
                     .any(|a| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(..)));
                 (
                     PLAIN.contains(&tag.as_str()) && !bad_button,
-                    attrs.iter().any(|a| a.name == "popover"),
+                    contract_syntax::inline::is_popover(attrs),
                     merged || a11y_merge,
                     bad || BAD_TAGS.contains(&tag.as_str())
                         || bad_button
@@ -519,7 +519,7 @@ pub(crate) struct Prepared {
     pub(crate) expanded: contract_syntax::Expanded,
     pub(crate) called: Vec<Component>,
     pub(crate) defs: BTreeMap<(String, ContextKey), ()>,
-    pub(crate) site_contexts: BTreeSet<(String, Span, ContextKey)>,
+    pub(crate) site_contexts: SiteContexts,
     pub(crate) a11y_templates: BTreeMap<String, Option<Expr>>,
 }
 
@@ -733,29 +733,34 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
-    let mut allowed_sites: Option<BTreeSet<contract_syntax::inline::Site>> = None;
+    let mut allowed_sites: Option<SiteContexts> = None;
     loop {
         if keep.is_empty() {
             return None;
         }
+        let retain = |name: &str, span, popover| {
+            allowed_sites
+                .as_ref()
+                .is_none_or(|sites| sites.contains_key(&(name.to_owned(), span, popover)))
+        };
         let (ex, called, errors) = contract_syntax::inline::expand_selective_sites(
             file,
             &keep,
-            allowed_sites.as_ref(),
+            Some(&retain),
             capture_callers,
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(&ex.root.view, &style_map, allow_frames, &svg_tint_props);
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
-        let mut body_sites: BTreeMap<(&str, Span), BTreeSet<&str>> = BTreeMap::new();
+        let mut body_sites = Vec::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(&c.view, &style_map, true, &svg_tint_props);
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
-                        for &(sp, _, _) in &list {
-                            body_sites.entry((name, sp)).or_default().insert(&c.name);
+                        for &(sp, ctx, _) in &list {
+                            body_sites.push((name, sp, ctx, c.name.as_str()));
                         }
                         let own = contexts.entry(name).or_default();
                         own.extend(list);
@@ -764,9 +769,8 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
         let mut next_keep = BTreeSet::new();
-        let mut next_sites = BTreeSet::new();
         let mut defs = BTreeMap::new();
-        let mut site_contexts = BTreeSet::new();
+        let mut site_contexts = SiteContexts::new();
         for name in &keep {
             let all = contexts.get(name.as_str()).map_or(&[][..], Vec::as_slice);
             if allowed_sites.is_none() {
@@ -808,10 +812,8 @@ pub(crate) fn prepare_with_expanded_tier(
                 }
                 continue;
             }
-            // One authored use met in several places (inside an inlined helper) keeps each
-            // occurrence whose context has a definition: expansion retains it by its context
-            // (`inline::Site`), and lowering picks the popover variant it is lowered under.
-            // A span also met tainted, or under different accessibility merges, inlines.
+            // A tainted occurrence or inconsistent accessibility merge forces
+            // the entire span inline. Popover variants can be retained separately.
             let mut span_ctx: BTreeMap<Span, Option<bool>> = BTreeMap::new();
             for &(span, ctx, _) in all {
                 let merged = ctx.map(|c| c.a11y_merged);
@@ -836,8 +838,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 kept_any = true;
                 defs.insert((name.clone(), ctx), ());
                 for sp in clean {
-                    next_sites.insert((name.clone(), sp, ctx.popover_child, ctx.a11y_merged));
-                    site_contexts.insert((name.clone(), sp, ctx));
+                    site_contexts.insert((name.clone(), sp, ctx.popover_child), ctx);
                 }
             }
             if kept_any {
@@ -861,15 +862,24 @@ pub(crate) fn prepare_with_expanded_tier(
                 );
             }
             defs.retain(|(name, _), _| next_keep.contains(name));
-            next_sites.retain(|(name, ..)| next_keep.contains(name));
-            site_contexts.retain(|(name, _, _)| next_keep.contains(name));
+            site_contexts.retain(|(name, ..), _| next_keep.contains(name));
         }
+        let covered = |name: &str, span, ctx: Option<ContextKey>| {
+            ctx.is_some_and(|c| {
+                site_contexts.get(&(name.to_owned(), span, c.popover_child)) == Some(&c)
+            })
+        };
         if next_keep == keep && !body_sites.is_empty() {
+            let mut uncovered = BTreeSet::new();
+            for (name, span, ctx, owner) in body_sites {
+                if next_keep.contains(name) && !covered(name, span, ctx) {
+                    uncovered.insert(owner);
+                }
+            }
             let dropped = crate::components_frames::drop_uncovered_nested_parents(
                 file,
                 &mut next_keep,
-                &body_sites,
-                &site_contexts,
+                uncovered,
             );
             if dropped
                 .iter()
@@ -891,13 +901,9 @@ pub(crate) fn prepare_with_expanded_tier(
                 continue;
             }
         }
-        let all_retained = contexts.iter().all(|(name, list)| {
-            list.iter().all(|(sp, ctx, _)| {
-                ctx.is_some_and(|c| {
-                    next_sites.contains(&((*name).to_owned(), *sp, c.popover_child, c.a11y_merged))
-                })
-            })
-        });
+        let all_retained = contexts
+            .iter()
+            .all(|(name, list)| list.iter().all(|&(sp, ctx, _)| covered(name, sp, ctx)));
         if next_keep == keep && all_retained {
             let full = &expanded.root;
             let same = errors.is_empty()
@@ -928,13 +934,13 @@ pub(crate) fn prepare_with_expanded_tier(
         if next_keep != keep {
             keep = next_keep;
             allowed_sites = None;
-        } else if allowed_sites.as_ref() == Some(&next_sites) {
+        } else if allowed_sites.as_ref() == Some(&site_contexts) {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("site-fixpoint-fallback");
             }
             return None;
         } else {
-            allowed_sites = Some(next_sites);
+            allowed_sites = Some(site_contexts);
         }
     }
 }

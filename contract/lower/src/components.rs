@@ -25,6 +25,10 @@ pub(crate) struct ContextKey {
     pub(crate) a11y_merged: bool,
 }
 
+/// A helper can put the same call under a popover and an ordinary parent.
+/// Admission requires both occurrences to agree on accessibility merging.
+pub(crate) type SiteContexts = BTreeMap<(String, Span, bool), ContextKey>;
+
 impl ContextKey {
     pub(crate) fn suffix(self) -> &'static str {
         match (self.popover_child, self.a11y_merged) {
@@ -91,7 +95,7 @@ impl<'a> Mappings<'a> {
 #[derive(Default)]
 pub(crate) struct Compiled<'a> {
     pub(crate) defs: BTreeMap<(String, ContextKey), CompiledDef<'a>>,
-    pub(crate) site_contexts: BTreeSet<(String, Span, ContextKey)>,
+    pub(crate) site_contexts: SiteContexts,
     pub(crate) active_component: usize,
     pub(crate) active_props: Vec<Option<DerivesId>>,
     pub(crate) active_action_prop_types: BTreeMap<usize, usize>,
@@ -207,7 +211,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         called_comps: &'a [Component],
         defs: &BTreeMap<(String, ContextKey), ()>,
-        site_contexts: &BTreeSet<(String, Span, ContextKey)>,
+        site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
@@ -543,18 +547,13 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        // The variant for the context this use is lowered in: one authored use inside an
-        // inlined helper can be retained under several (`inline::Site`).
         let popover = matches!(self.menu_parent, Some(crate::menu_rows::Parent::Popover));
-        let at = |c: &&(String, Span, ContextKey)| c.0 == name && c.1 == span;
-        let sites: Vec<ContextKey> = (self.components.site_contexts.iter().filter(at))
-            .map(|c| c.2)
-            .collect();
-        let context = (sites.iter().copied())
-            .find(|c| c.popover_child == popover)
-            .or(sites.first().copied())
-            .unwrap_or_default();
-        let Some(def) = self.components.defs.get(&(name.to_owned(), context)) else {
+        let Some(def) = self
+            .components
+            .site_contexts
+            .get(&(name.to_owned(), span, popover))
+            .and_then(|&context| self.components.defs.get(&(name.to_owned(), context)))
+        else {
             return err(
                 "lower-uninlined-use",
                 format!("component `{name}` was not inlined"),
