@@ -362,6 +362,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "system-theme"))]
+    dark: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(windows)]
     caption: Option<Arc<std::sync::Mutex<Option<Vec<u16>>>>>,
     #[cfg(all(windows, feature = "fields"))]
