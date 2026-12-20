@@ -228,7 +228,14 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
-This host also excludes gestures, drag handles, reorder lists, vector drawings (`svg`), alerts, dialogs, back guards, `copyText`, `orientationlock`, wake lock, list placement, share commands and `-exact-control-size`. Run `exact check ios app.contract` to find unsupported features.
+The standalone iOS account host supports SVG, alerts, dialogs, gestures,
+drag handles, reorder lists and `share`. For `copyText`, declare
+`@exact/clipboard` in `packages` and `clipboard.write` in `grants`.
+For a sign-out confirmation, call `showModal("confirm")` from the first
+button. Call `exactSignOut()` only in the dialog's confirmation action.
+
+Back guards, `orientationlock`, wake lock, list placement and
+`-exact-control-size` remain unavailable. Run `exact check ios app.contract` to find unsupported features.
 
 ## Try sign-in on macOS
 
