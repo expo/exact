@@ -153,15 +153,30 @@ internal class ExactFieldHost(
         }
 
         fun postWithWindowFocus(task: Runnable) {
-            if (hasWindowFocus()) post(task) else pendingWindowFocus = task
+            pendingWindowFocus = task
+            if (!hasWindowFocus()) return
+            if (FIELD_COMMANDS) post {
+                if (pendingWindowFocus !== task || !hasWindowFocus()) return@post
+                pendingWindowFocus = null
+                task.run()
+            } else {
+                pendingWindowFocus = null
+                post(task)
+            }
+        }
+
+        // Wait for Android to attach the input connection. A later command may dismiss it.
+        inline fun showKeyboardIf(crossinline current: () -> Boolean) {
+            if (showSoftInputOnFocus) postWithWindowFocus {
+                if (current() && isFocused && hasWindowFocus() && showSoftInputOnFocus) {
+                    context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
+                }
+            }
         }
 
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
             super.onWindowFocusChanged(hasWindowFocus)
-            if (hasWindowFocus) {
-                pendingWindowFocus?.let { post(it) }
-                pendingWindowFocus = null
-            }
+            if (hasWindowFocus) pendingWindowFocus?.let(::postWithWindowFocus)
         }
 
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -400,14 +415,7 @@ internal class ExactFieldHost(
             if (!current()) return@Runnable
             val focused = rootLayout.findFocus()
             if (focused !== edit && focused?.onCheckIsTextEditor() == true) return@Runnable
-            if (edit.requestFocus() && edit.showSoftInputOnFocus) {
-                // Android establishes the input connection after the focus change.
-                edit.post {
-                    if (current() && edit.isFocused && edit.showSoftInputOnFocus) {
-                        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(edit, 0)
-                    }
-                }
-            }
+            if (edit.requestFocus()) edit.showKeyboardIf { current() }
         }
         edit.postWithWindowFocus(focus)
     }
