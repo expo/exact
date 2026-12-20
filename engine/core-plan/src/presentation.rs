@@ -847,13 +847,11 @@ fn dataset_key<const PRESENCE: bool>(
     dataset_expression::<PRESENCE>(plan, node.arm, dataset.expr, key, expected)
 }
 
-pub fn pane_layout(dataset: &str) -> Option<String> {
-    exact_core_eval::native_props::string_property(dataset, "pane-layout").filter(|mode| {
-        matches!(
-            mode.as_str(),
-            "split" | "horizontal" | "vertical" | "overlay"
-        )
-    })
+pub fn uses_native_panes(dataset: &str) -> bool {
+    matches!(
+        exact_core_eval::native_props::string_property(dataset, "pane-layout").as_deref(),
+        None | Some("automatic" | "split" | "horizontal" | "vertical" | "overlay")
+    )
 }
 
 pub fn gesture_spec(dataset: &str) -> Option<String> {
@@ -1039,4 +1037,19 @@ fn dataset_expression<const PRESENCE: bool>(
         });
     }
     None
+}
+
+/// Keep native captions and precomputed rows on the same whitespace policy.
+pub fn append_caption(text: &mut String, raw: &str, space: u8) {
+    if matches!(space, 2 | 3) {
+        text.push_str(raw);
+        return;
+    }
+    for ch in raw.chars() {
+        if !ch.is_ascii_whitespace() || (ch == '\n' && space == 4) {
+            text.push(ch);
+        } else if !text.is_empty() && !text.ends_with([' ', '\n']) {
+            text.push(' ');
+        }
+    }
 }

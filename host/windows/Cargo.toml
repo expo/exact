@@ -84,6 +84,8 @@ player = [
     "windows/Win32_System_WinRT",
     "windows/Media_Core",
     "windows/Media_Playback",
+    "windows/Graphics_DirectX_Direct3D11",
+    "windows/Win32_System_WinRT_Direct3D11",
     "windows/Storage_Streams",
     "windows/Foundation",
 ]
