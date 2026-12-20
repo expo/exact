@@ -15,8 +15,7 @@ struct OwnSlot<'p> {
     key: SlotKey<'p>,
 }
 
-type Parent = (Option<exact_plan::NodesId>, Option<ArmsId>);
-type Callers = BTreeMap<RegionsId, Vec<Parent>>;
+type Callers = BTreeMap<RegionsId, Vec<Option<ArmsId>>>;
 
 fn callers(plan: &Plan) -> Callers {
     let mut callers = Callers::new();
@@ -28,14 +27,14 @@ fn callers(plan: &Plan) -> Callers {
         callers
             .entry(plan.arm(arm).region)
             .or_default()
-            .push((site.parent, site.arm));
+            .push(plan.caller_arm(site));
     }
     for frame in &plan.component_use_frames {
         if let Some(arm) = frame.slot_arm {
             let site = plan.component_use(frame.use_id);
             callers
                 .entry(plan.arm(arm).region)
-                .or_insert_with(|| vec![(site.parent, site.arm)]);
+                .or_insert_with(|| vec![plan.caller_arm(site)]);
         }
     }
     callers
@@ -49,36 +48,22 @@ fn arm_frame<'p>(
 ) -> Option<(usize, Vec<&'p str>)> {
     let mut depth = None;
     let mut routes = BTreeSet::new();
-    let mut stack: Vec<(Option<exact_plan::NodesId>, Option<ArmsId>, Vec<ArmsId>)> =
-        vec![(None, Some(start_arm), Vec::new())];
-    while let Some((mut node, mut arm, mut path)) = stack.pop() {
-        loop {
-            if let Some(n) = node {
-                let row = plan.node(n);
-                (node, arm) = (row.parent, row.arm);
-                continue;
+    let mut stack = vec![(Some(start_arm), Vec::new())];
+    'paths: while let Some((start, mut path)) = stack.pop() {
+        for (arm, region) in plan.arm_path(start) {
+            path.push(arm);
+            if let Some(parents) = callers.get(&region) {
+                stack.extend(parents.iter().map(|&parent| (parent, path.clone())));
+                continue 'paths;
             }
-            let Some(a) = arm else {
-                #[cfg(test)]
-                crate::census::record_visit(&plan.facts.publication_work.owner_paths);
-                let (path_depth, path_routes) = path_frame(plan, &path)?;
-                if *depth.get_or_insert(path_depth) != path_depth
-                    || path_routes.into_iter().any(|route| !routes.insert(route))
-                {
-                    return None;
-                }
-                break;
-            };
-            path.push(a);
-            let region_id = plan.arm(a).region;
-            if let Some(parents) = callers.get(&region_id) {
-                for &(parent, owner) in parents {
-                    stack.push((parent, owner, path.clone()));
-                }
-                break;
-            }
-            let region = plan.region(region_id);
-            (node, arm) = (region.parent, region.arm);
+        }
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.owner_paths);
+        let (path_depth, path_routes) = path_frame(plan, &path)?;
+        if *depth.get_or_insert(path_depth) != path_depth
+            || path_routes.into_iter().any(|route| !routes.insert(route))
+        {
+            return None;
         }
     }
     Some((depth?, routes.into_iter().collect()))
