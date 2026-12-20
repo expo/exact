@@ -274,38 +274,22 @@ component App
     let (_temp, mut request) = super::regressions_tests::fixture(&source);
     request.development = false;
 
-    let mut par_census = census::Census::default();
-    let par = prepare_for(
-        &request,
-        &mut par_census,
-        None,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        None,
-        &mut std::path::Path::canonicalize,
-    )
-    .expect("parallel build");
-
-    let mut seq_census = census::Census::default();
-    std::rc::Rc::get_mut(&mut seq_census.publication_work)
-        .unwrap()
-        .disable_parallel_routes = true;
-    let seq = prepare_for(
-        &request,
-        &mut seq_census,
-        None,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        None,
-        &mut std::path::Path::canonicalize,
-    )
-    .expect("sequential build");
-
-    assert!(
-        par.files.len() >= 25,
-        "expected >=25 routes, got {}",
-        par.files.len()
-    );
+    let build = |threads| {
+        let mut census = census::Census::default();
+        std::rc::Rc::get_mut(&mut census.publication_work)
+            .unwrap()
+            .available_threads = Some(threads);
+        let publication = prepare_recorded(&request, &mut census).unwrap();
+        assert!(census.route_cases.len() >= 25);
+        assert_eq!(census.publication_work.native_route_invariants.get(), 1);
+        assert_eq!(
+            census.publication_work.projection_threads.borrow().len(),
+            if threads == 1 { 0 } else { threads }
+        );
+        publication
+    };
+    let par = build(4);
+    let seq = build(1);
     assert_eq!(
         par.files, seq.files,
         "parallel and sequential files must be byte-identical"
@@ -316,8 +300,6 @@ component App
     assert_eq!(par.long_list_hints, seq.long_list_hints);
 }
 
-// Each projection thread once built its own plan index, routing metadata and
-// checked route table, and the publication's counters saw none of them.
 #[test]
 #[cfg(debug_assertions)]
 fn route_projection_threads_share_one_index_and_routing_table() {
@@ -339,32 +321,15 @@ fn route_projection_threads_share_one_index_and_routing_table() {
     request.development = false;
     let mut census = census::Census::default();
     let work = std::sync::Arc::new(census::RouterWork::default());
-    std::rc::Rc::get_mut(&mut census.publication_work)
-        .unwrap()
-        .routing = Some(work.clone());
-    let prepared = prepare_for(
-        &request,
-        &mut census,
-        None,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        None,
-        &mut std::path::Path::canonicalize,
-    )
-    .expect("build");
+    let counters = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+    counters.available_threads = Some(4);
+    counters.routing = Some(work.clone());
+    let prepared = prepare_recorded(&request, &mut census).unwrap();
     assert!(prepared.files.len() >= 16, "{:?}", prepared.files.keys());
-    use std::sync::atomic::Ordering::Relaxed;
-    let threads = work.projection_threads.load(Relaxed);
-    assert!(
-        threads > 1,
-        "the routes were projected on {threads} threads"
-    );
+    let threads = census.publication_work.projection_threads.borrow().len();
+    assert_eq!(threads, 4);
     let (metadata, table_checks, launches) = work.counts();
-    assert!(launches >= 16, "{launches} route launches");
-    let indexes = work.indexes.load(Relaxed);
-    assert_eq!(
-        (indexes, metadata, table_checks),
-        (1, 1, 1),
-        "{threads} threads built (plan index, routing metadata, table check)"
-    );
+    assert_eq!(launches, 16);
+    let indexes = work.indexes.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!((indexes, metadata, table_checks), (1, 1, 1));
 }

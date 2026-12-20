@@ -588,8 +588,8 @@ fn prepare_inner(
     {
         census.asset_work = (collected.reads, collected.hashed);
     }
-    plan.facts.asset_dims = std::rc::Rc::new(collected.dims());
-    plan.facts.asset_urls = std::rc::Rc::new(collected.urls());
+    plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
+    plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     let fonts = projection::styles::font_faces(&plan)
         .map_err(|why| refusal(INPUT, why, "Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
@@ -978,16 +978,7 @@ fn prepare_inner(
             without_drawing: without_drawing.as_ref(),
             readers: &mut readers,
         };
-        let mut caches = route_documents::Caches::default();
-        route_documents::project(
-            &shared,
-            &plan,
-            census,
-            &routes,
-            alone,
-            &mut caches,
-            &mut out,
-        )?;
+        route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
     let route_documents::Out {
         mut files,

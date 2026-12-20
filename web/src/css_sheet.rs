@@ -394,13 +394,14 @@ impl Sheet {
         self.current_doc += 1;
     }
 
-    /// Gives the tokens a sheet projected on another thread their own ids.
+    /// Reserve four high bits for up to eight workers and the publication.
+    /// A vector of entries spans fewer than the remaining bits can address.
     pub(crate) fn for_thread(&self, index: usize) -> Self {
         Self {
             enabled: self.enabled,
             mark: self.mark,
             slot: self.slot.clone(),
-            base: (index + 1) << 32,
+            base: (index + 1) << (usize::BITS - 4),
             ..Self::default()
         }
     }
