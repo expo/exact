@@ -174,7 +174,26 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
         })
     };
     choose("Ctrl+Shift+Enter")?;
-    assert_eq!(store.value()?, "- [ ] City 🌳\n\n- [x] Tea 🍵 now");
+    let checked = "- [ ] City 🌳\n\n- [x] Tea 🍵 now";
+    assert_eq!(store.value()?, checked);
+    store.select_span(31..31)?;
+    let enter = |shift, flags| reflow::press_key(window, note, VK_RETURN, false, shift, flags);
+    enter(false, 1)?;
+    assert_eq!(store.value()?, format!("{checked}\n- [ ] "));
+    assert_eq!(store.selection(), 38..38);
+    enter(false, 1)?;
+    assert_eq!(store.value()?, format!("{checked}\n"));
+    assert_eq!(store.selection(), 32..32);
+    press(VK_Z)?;
+    assert_eq!(store.value()?, format!("{checked}\n- [ ] "));
+    press(VK_Z)?;
+    assert_eq!(store.value()?, checked);
+    assert_eq!(store.selection(), 31..31);
+    for (shift, flags) in [(true, 1), (false, 0x40000001)] {
+        enter(shift, flags)?;
+        assert_eq!(store.value()?, format!("{checked}\n"));
+        press(VK_Z)?;
+    }
     store.select_span(0..31)?;
     choose("Ctrl+Shift+T")?;
     assert_eq!(store.value()?, original);

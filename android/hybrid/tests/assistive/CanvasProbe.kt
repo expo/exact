@@ -37,7 +37,7 @@ class ProbeActivity : Activity() {
             height = 100f
             scene.nodes[id] = this
         }
-        scene.roots = intArrayOf(1)
+        scene.roots = intArrayOf(1, 8)
         node(1, 0, 2, 5, 6, 7).apply {
             testId = "products"
             flags = FLAG_SCROLLS
@@ -70,6 +70,7 @@ class ProbeActivity : Activity() {
             height = 48f
         }
         scene.editableIds.add(7)
+        label(8, 0, "Total").y = 160f
         lateinit var fields: ExactFieldHost
         val images = ImageStore(this, assets, HttpTransport({ error("no requests") }, false), { it }, {})
         lateinit var canvas: ExactCanvasView
@@ -127,7 +128,9 @@ class CanvasProbe : Instrumentation() {
             val button = checkNotNull(label("Add", focusedParent = true).parent) { "Missing virtual button parent" }
             check(button.isClickable && button.text.toString() == "Add")
             val products = checkNotNull(button.parent)
-            check(products.isScrollable && products.parent != null)
+            val canvas = checkNotNull(label("Total").parent)
+            check(products.isScrollable && products.parent == canvas)
+            check(!canvas.isFocusable) { "A focusable canvas groups standalone labels into the host" }
             check(quantity()?.isVisibleToUser != true) { "Field below the viewport is visible" }
             check(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             val start = checkNotNull(label("Added").parent?.parent)

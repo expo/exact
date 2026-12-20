@@ -90,10 +90,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   decoding. Strip one leading byte order mark. Reject control characters
   except tabs and line endings. Render plain text. Close the preview
   when the filter or selection changes. Retire previous keys on a
-  successful directory read. Sort the full name list before
-  requesting metadata for up to 128 entries. Keep a selection on the
+  successful directory read. **Search folder** submits a term of up
+  to 128 UTF-16 units. Match immediate names by lowercase substring
+  before sorting and paging. Return the applied term, count and page
+  with the rows. Clamp the page if the directory shrinks. Request
+  metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
+  Edits during a read filter the incoming page. Paging and refresh
+  keep the submitted term. Navigation and **End search** clear the
+  term and leave the live filter in place.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -373,6 +379,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   3,072 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Use the extension to declare comma or tab separation alongside
+    the snapshot text. In TypeScript strip one initial byte order mark
+    and split records at CRLF, LF or CR. For CSV accept quoted commas,
+    doubled quotes, empty fields and a final record separator. Reject
+    broken quoting, tabs and embedded line breaks before showing a
+    grid. Count the 256 UTF-16 units per cell after decoding. Interpret
+    formulas the same way in both formats. Mark CSV imports and offer
+    only TSV export. [Compare copied sources with the reopened
+    table](../host/windows/tests/sheet/app.rs).
   - Show at most six adjacent columns in the header and each mounted
     row. Use the full address for identity. Arrow keys reveal the
     active cell with the smallest shift. Browsing by five columns
@@ -527,6 +542,15 @@ the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
+An optional single-line `submit` action takes no arguments and cannot
+write the draft. On plain Enter outside composition, flush the edits
+then post `Targets::submit` in order. Skip key repeats. Require the
+same window and permanently mounted field, a displayed frame, current
+focus and the exact accepted draft revision. A newer list frame may
+have arrived while typing. Keep the [host](../host/linux/src/host.rs)
+checks for enabled and inert state. Grant no button privileges.
+In Files both Enter and **Search folder** ignore a pending read or
+an unchanged term.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
 Outside the editor, send Ctrl+F through desktop key handling. Files
@@ -3744,6 +3768,16 @@ dismissal against the picker window itself.
     delimiters. Preserve the selection on undo and redo. Ignore
     formatting during composition and refuse the whole edit when
     the markers would exceed the field limit.
+  - On the first plain Enter at the end of a Markdown list item,
+    apply the shared newline command to the current line alone.
+    Continue bullets, unchecked tasks and numbering. Leave subsequent
+    source untouched. An empty item loses its prefix. Keep the change
+    and caret movement in one undo step. Skip fenced code and tables.
+    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    4,096 UTF-8 bytes before copying, excluding the line ending.
+    Keep literal breaks for Shift+Enter, key repeats, selections,
+    longer lines and a continuation that exceeds the field limit.
+    Leave composition commits to the text service.
   - In a document build, Ctrl+F opens the Windows Find dialog for a
     multiline field. A single-line selection shorter than 512 UTF-16
     units supplies the initial query. Use the same bounded ordinal

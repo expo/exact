@@ -3802,6 +3802,7 @@ grow = [
   [33, "Search live Windows text ranges in overlapping UTF-16 blocks (LLP 1197 D2)."],
   [71, "Apply shared Markdown commands as one reversible Windows edit with the intended selection (LLP 1197 D2)."],
   [4, "Expose task list and completion edits in the Windows Markdown field (LLP 1197 D2)."],
+  [40, "Continue one short Markdown list item with a bounded parse and an atomic text store edit (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3873,6 +3874,10 @@ grow = [
   [97, "Publish four thumbnails per window and retire their reads independently of the full preview (LLP 1197 D1)."],
   [270, "Present bounded video frames on the existing playback and picture paths (LLP 1197 D1)."],
   [9, "Share task commands between the Windows field menu and keyboard (LLP 1197 D2)."],
+  [13, "Search immediate folder names before paging and report the applied term and available page (LLP 1197 D1)."],
+  [28, "Deliver native Enter with the accepted display draft and the same field identity checks as edits (LLP 1197 D2)."],
+  [20, "Give the document worker a typed snapshot so Sheet can distinguish CSV from TSV by extension (LLP 1197 D1)."],
+  [7, "Distinguish the first plain Enter from a repeat or composition commit in a multiline field (LLP 1197 D2)."],
 ]
 
 [[piece]]
