@@ -16,8 +16,8 @@ async function loadRegion(path){
   }catch(error){(retries??=new Map()).set(path,attempt+1);throw error;}
 }
 /*}integrity*/const held=new Set,read=(path,warmed,s)=>warmed?warmed.catch(()=>(s.throwIfAborted(),loadRegion(path))):loadRegion(path);
-const nativeLink='/*region.native*/';
-const door=e=>{
+const nativeLink='/*region.native*/',
+      door=e=>{
   const resume=e.navigationType==='traverse'&&e.destination.key===regionState.depart?.pending?.key;
   if(regionState.native||!r.isConnected||!e.canIntercept||e.downloadRequest!==null||!resume&&!['push','replace'].includes(e.navigationType)||regionFragment(e))return;
   const a=e.sourceElement?.closest('a'),url=new URL(e.destination.url);
