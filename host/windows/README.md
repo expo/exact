@@ -134,7 +134,18 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 ```
 
 Open the [market sample](../../apps/sheet/Market.tsv) with no arguments.
-Select D8 to inspect the total. Use the arrows, Home and End to move.
+Select B2 and enter `=20+20` in **New value or formula**. Press Tab
+and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+426.5 after fees. The input keeps the last replacement. Select its
+contents to type another. An empty input offers to clear the cell.
+
+Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
+and redo a cell change in the grid. Inside the input, they edit the
+draft. A new change after Undo drops the redo history. Closing the
+window discards the changes. To keep them, show formulas with F5,
+press Ctrl+A and Ctrl+C in the grid and paste into a new TSV file.
+
+Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
 F5 switches between values and formulas. Press Ctrl+C or choose
@@ -145,7 +156,9 @@ exceeds 64 KiB, select a smaller range.
 Drop a UTF-8 `.tsv` file onto
 the executable to open your own table. Each tab starts a cell and each
 line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. Omit null characters. It cannot edit or save a table.
+six columns. Omit null characters. A replacement can contain up to
+256 UTF-16 units and no tabs or line breaks. The original file stays
+unchanged. Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
