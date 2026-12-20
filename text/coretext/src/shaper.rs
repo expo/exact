@@ -59,15 +59,14 @@ impl ShapeScratch {
         }
     }
 
-    fn extract_run(
+    /// The word cache can reject a displaced or oversized run before collecting its glyphs.
+    fn run_glyphs(
         &mut self,
         run: &CtRun,
         add: usize,
         sub: usize,
         next_pen: &mut Option<f64>,
-        exact: bool,
-        out: &mut Vec<Glyph>,
-    ) -> bool {
+    ) -> (bool, impl ExactSizeIterator<Item = Glyph> + '_) {
         let width = run.width();
         run.copy_into(
             &mut self.glyphs,
@@ -76,25 +75,37 @@ impl ShapeScratch {
             &mut self.indices,
         );
         let (mut pen, lead) = run_pen(width, &self.advances, &self.positions, next_pen);
-        let n = self.glyphs.len();
-        if exact {
-            out.reserve_exact(n);
-        } else {
-            out.reserve(n);
-        }
-        for i in 0..n {
+        let glyphs = (0..self.glyphs.len()).map(move |i| {
             let advance = self.advances[i].width + if i == 0 { lead } else { 0.0 };
             let byte = self.utf16.byte(self.indices[i]);
-            out.push(Glyph {
+            let glyph = Glyph {
                 id: self.glyphs[i].into(),
                 advance: advance as f32,
                 x_offset: snap_x_offset(self.positions[i].x - pen),
                 y_offset: self.positions[i].y as f32,
                 cluster: (byte + add).saturating_sub(sub) as u32,
-            });
+            };
             pen += advance;
+            glyph
+        });
+        (lead == 0., glyphs)
+    }
+
+    fn append_run(
+        &mut self,
+        run: &CtRun,
+        add: usize,
+        sub: usize,
+        next_pen: &mut Option<f64>,
+        last: bool,
+        out: &mut Vec<Glyph>,
+    ) -> bool {
+        let (clean, glyphs) = self.run_glyphs(run, add, sub, next_pen);
+        if last {
+            out.reserve_exact(glyphs.len());
         }
-        lead == 0.
+        out.extend(glyphs);
+        clean
     }
 }
 
@@ -591,7 +602,7 @@ impl Shaper for CoreTextShaper {
             // The engine retries in the first reported face if fallback disagrees.
             let first = font.is_none();
             font.get_or_insert_with(|| self.fonts.intern(&ct_font));
-            let clean = self.scratch.extract_run(
+            let clean = self.scratch.append_run(
                 run,
                 req.context.start,
                 0,
@@ -787,7 +798,7 @@ impl Shaper for CoreTextShaper {
                 }
                 let (mut gs, mut group_start_pen, mut single_clean) = (Vec::new(), None, false);
                 for r_idx in min_r..=max_r {
-                    let clean = scratch.extract_run(
+                    let clean = scratch.append_run(
                         &glyph_runs[r_idx],
                         0,
                         os,
