@@ -1,4 +1,4 @@
-//! Android hybrid translucent material fallback helper (`LLP 1053.000`, `LLP 1069.011`).
+//! Android control and surface paint (LLP 1172.001, LLP 1053.000, LLP 1069.011).
 
 #[cfg(exact_native)]
 use exact_scene::Material;
@@ -249,36 +249,75 @@ pub(crate) fn material_background_rgba(mat: &Material, dark: bool) -> Option<u32
 /// Populate translucent background fill and subtle hairline border fallback on Android when
 /// a node declares `backgroundMaterial` or glass `buttonStyle` without an explicit fill/border.
 #[cfg(exact_native)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_material_fallback(
     mat: &Material,
     dark: bool,
     bg: &mut u32,
-    top: &mut f32,
-    right: &mut f32,
-    bottom: &mut f32,
-    left: &mut f32,
-    bt: &mut u32,
-    br: &mut u32,
-    bb: &mut u32,
-    bl: &mut u32,
+    widths: &mut [f32; 4],
+    borders: &mut [u32; 4],
 ) {
-    let Some(fallback_rgba) = material_background_rgba(mat, dark) else {
+    let Some(fill) = material_background_rgba(mat, dark) else {
         return;
     };
-    let applied_fallback_bg = (*bg & 0xFF) == 0 && fallback_rgba != 0;
-    if applied_fallback_bg {
-        *bg = fallback_rgba;
+    if *bg & 0xff != 0 || fill == 0 {
+        return;
     }
-    if applied_fallback_bg && *top == 0.0 && *right == 0.0 && *bottom == 0.0 && *left == 0.0 {
-        let hairline = if dark { 0xFFFF_FF2E } else { 0x0000_001F };
-        *top = 0.5;
-        *right = 0.5;
-        *bottom = 0.5;
-        *left = 0.5;
-        *bt = hairline;
-        *br = hairline;
-        *bb = hairline;
-        *bl = hairline;
+    *bg = fill;
+    if *widths == [0.; 4] {
+        *widths = [0.5; 4];
+        *borders = [if dark { 0xFFFF_FF2E } else { 0x0000_001F }; 4];
+    }
+}
+
+impl crate::Session {
+    pub(crate) fn apply_choice_paint(
+        &self,
+        node: &exact_scene::Node,
+        dark: bool,
+        bg: &mut u32,
+        corners: &mut [f32; 4],
+        bottom: &mut f32,
+        bottom_color: &mut u32,
+    ) {
+        #[cfg(exact_dynamic_colours)]
+        use crate::dynamic_colours::{argb_to_rgba, MaterialRole};
+        use exact_scene::{state, Authored, Kind, Role, TabBarItem};
+
+        let button = node.kind == Kind::Button as u32;
+        if !button && !(crate::core_engine::TABS && node.kind == Kind::Pressable as u32) {
+            return;
+        }
+        let Some((row, _)) = self.snapshot.row::<Authored>(node.node) else {
+            return;
+        };
+        #[cfg(exact_dynamic_colours)]
+        let color = |role| {
+            self.dynamic_colours
+                .palette
+                .map(|p| argb_to_rgba(p.role(role, dark)))
+        };
+
+        // Material 3 uses secondary container for a selected segment and primary for the tab indicator.
+        match Role::of(row.role) {
+            Some(Role::Radio) if button && row.state & state::CHECKED != 0 && *bg & 0xff == 0 => {
+                let fill = if dark { 0x4A44_58FF } else { 0xE8DE_F8FF };
+                #[cfg(exact_dynamic_colours)]
+                let fill = color(MaterialRole::SecondaryContainer).unwrap_or(fill);
+                *bg = fill;
+                *corners = [node.height.min(node.width) * 0.5; 4];
+            }
+            Some(Role::Tab) if row.state & state::SELECTED != 0 && *bottom == 0. => {
+                // A projected tab can lay out its symbol and title as a pressable.
+                if !button && self.snapshot.row::<TabBarItem>(node.node).is_none() {
+                    return;
+                }
+                let ink = if dark { 0xD0BC_FFFF } else { 0x6750_A4FF };
+                #[cfg(exact_dynamic_colours)]
+                let ink = color(MaterialRole::Primary).unwrap_or(ink);
+                *bottom = 3.;
+                *bottom_color = ink;
+            }
+            _ => {}
+        }
     }
 }

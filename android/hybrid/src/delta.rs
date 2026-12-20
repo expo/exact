@@ -257,6 +257,14 @@ impl Session {
                 0
             });
             *entry |= bit;
+            // Geometry carries the button role and state. The radio radius also follows its size.
+            #[cfg(exact_native)]
+            if crate::core_engine::CHOICES
+                && bit & MASK_GEOM != 0
+                && _item.node.kind == Kind::Button as u32
+            {
+                *entry |= MASK_PAINT;
+            }
             // Each calendar button caption combines the ISO value and current bounds.
             #[cfg(all(exact_native, exact_date_input))]
             if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
@@ -382,6 +390,12 @@ impl Session {
             }
             for row in &rev.roles {
                 add_mask(row.node, MASK_GEOM);
+            }
+            #[cfg(exact_native)]
+            if crate::core_engine::TABS {
+                for row in &rev.tab_bar_items {
+                    add_mask(row.node, MASK_PAINT);
+                }
             }
             for row in &rev.paints {
                 add_mask(row.node, MASK_PAINT);
@@ -548,6 +562,8 @@ impl Session {
                 let id = r.key as u32;
                 let bit = match Table::of(r.table) {
                     Some(Table::Authored) => MASK_GEOM,
+                    #[cfg(exact_native)]
+                    Some(Table::TabBarItem) if crate::core_engine::TABS => MASK_PAINT,
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
                     Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => MASK_SCROLL,
@@ -869,50 +885,31 @@ impl Session {
             }
 
             if mask & MASK_PAINT != 0 {
+                let p = self
+                    .snapshot
+                    .row::<Paint>(id)
+                    .map_or_else(Paint::default, |(p, _)| *p);
+                let shade = |light, night| if dark { night } else { light };
+                let mut bg = shade(p.background_light, p.background_dark);
                 #[allow(unused_mut)]
-                let (
-                    mut bg,
-                    mut top,
-                    mut right,
-                    mut bottom,
-                    mut left,
-                    mut bt,
-                    mut br,
-                    mut bb,
-                    mut bl,
-                    tl_x,
-                    tr_x,
-                    br_x,
-                    bl_x,
-                ) = if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
-                    (
-                        if dark {
-                            p.background_dark
-                        } else {
-                            p.background_light
-                        },
-                        p.top,
-                        p.right,
-                        p.bottom,
-                        p.left,
-                        if dark { p.top_dark } else { p.top_light },
-                        if dark { p.right_dark } else { p.right_light },
-                        if dark { p.bottom_dark } else { p.bottom_light },
-                        if dark { p.left_dark } else { p.left_light },
-                        p.top_left_x,
-                        p.top_right_x,
-                        p.bottom_right_x,
-                        p.bottom_left_x,
-                    )
-                } else {
-                    (0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
-                };
+                let mut widths = [p.top, p.right, p.bottom, p.left];
+                #[allow(unused_mut)]
+                let mut borders = [
+                    shade(p.top_light, p.top_dark),
+                    shade(p.right_light, p.right_dark),
+                    shade(p.bottom_light, p.bottom_dark),
+                    shade(p.left_light, p.left_dark),
+                ];
+                #[allow(unused_mut)]
+                let mut corners = [
+                    p.top_left_x,
+                    p.top_right_x,
+                    p.bottom_right_x,
+                    p.bottom_left_x,
+                ];
                 #[cfg(exact_dynamic_colours)]
                 {
-                    let mut channels = dynamic_colours::PaintChannels {
-                        bg,
-                        borders: [bt, br, bb, bl],
-                    };
+                    let mut channels = dynamic_colours::PaintChannels { bg, borders };
                     dynamic_colours::apply_paint_roles(
                         &self.snapshot,
                         id,
@@ -922,7 +919,7 @@ impl Session {
                         &mut channels,
                     );
                     bg = channels.bg;
-                    [bt, br, bb, bl] = channels.borders;
+                    borders = channels.borders;
                 }
                 #[cfg(exact_native)]
                 if let Some((mat, _)) = self.snapshot.row::<Material>(id) {
@@ -930,14 +927,8 @@ impl Session {
                         mat,
                         dark,
                         &mut bg,
-                        &mut top,
-                        &mut right,
-                        &mut bottom,
-                        &mut left,
-                        &mut bt,
-                        &mut br,
-                        &mut bb,
-                        &mut bl,
+                        &mut widths,
+                        &mut borders,
                     );
                 }
                 if (bg & 0xFF) == 0 && !bare && crate::fields::field_surface(n.kind) {
@@ -951,12 +942,23 @@ impl Session {
                     let fallback: Option<u32> = None;
                     bg = fallback.unwrap_or(if dark { 0x1E29_3BFF } else { 0xF1F5_F9FF });
                 }
+                #[cfg(exact_native)]
+                if crate::core_engine::CHOICES {
+                    self.apply_choice_paint(
+                        n,
+                        dark,
+                        &mut bg,
+                        &mut corners,
+                        &mut widths[2],
+                        &mut borders[2],
+                    );
+                }
                 push_u32(&mut buf, rgba_to_argb(bg));
-                push_floats(&mut buf, [top, right, bottom, left]);
-                for color in [bt, br, bb, bl] {
+                push_floats(&mut buf, widths);
+                for color in borders {
                     push_u32(&mut buf, rgba_to_argb(color));
                 }
-                push_floats(&mut buf, [tl_x, tr_x, br_x, bl_x]);
+                push_floats(&mut buf, corners);
             }
 
             if mask & MASK_TEXT_STYLE != 0 {
