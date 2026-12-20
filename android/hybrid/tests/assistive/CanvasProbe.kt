@@ -30,7 +30,7 @@ class ProbeActivity : Activity() {
             height = 100f
             scene.nodes[id] = this
         }
-        scene.roots = intArrayOf(1)
+        scene.roots = intArrayOf(1, 7)
         node(1, 0, 2, 5, 6).apply {
             testId = "products"
             flags = FLAG_SCROLLS
@@ -53,6 +53,7 @@ class ProbeActivity : Activity() {
         val add = label(4, 3, "Add")
         label(5, 1, "Details").x = 240f
         label(6, 1, "Shipping").y = 120f
+        label(7, 0, "Total").y = 160f
         val images = ImageStore(this, assets, HttpTransport({ error("no requests") }, false), { it }, {})
         lateinit var canvas: ExactCanvasView
         canvas = ExactCanvasView(
@@ -102,7 +103,9 @@ class CanvasProbe : Instrumentation() {
             val button = checkNotNull(label("Add", focusedParent = true).parent) { "Missing virtual button parent" }
             check(button.isClickable && button.text.toString() == "Add")
             val products = checkNotNull(button.parent)
-            check(products.isScrollable && products.parent != null)
+            val canvas = checkNotNull(label("Total").parent)
+            check(products.isScrollable && products.parent == canvas)
+            check(!canvas.isFocusable) { "A focusable canvas groups standalone labels into the host" }
             check(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             val start = checkNotNull(label("Added").parent?.parent)
             check(AccessibilityAction.ACTION_SCROLL_RIGHT in start.actionList)
