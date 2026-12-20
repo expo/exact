@@ -43,8 +43,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
-  window. The loose-plan runner links no provider. Neither path admits
-  HTTP or native modules. Use the asynchronous answer and mailbox in
+  window. The loose-plan runner links no provider. Only a packaged
+  window with the local service grant below can use HTTP. Both paths
+  refuse native modules. Use the asynchronous answer and mailbox in
   LLP 1231 D8. The mailbox wakes only its own window. Settle after
   installing the wake to cover an early answer, then on each input
   turn so a full queue cannot strand a reply. A late answer holds
@@ -221,6 +222,40 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
   and export a match that extends beyond its preview.
+- **Local model list.** Build [Local Chat](../apps/local-chat/app.contract)
+  separately. Give it no document reader or imported conversation.
+  Show the local address before asking for the
+  [model list](https://docs.ollama.com/api/tags). A packaged app
+  can name one literal HTTP GET on 127.0.0.1 with an explicit port,
+  an exact origin grant and a fixed path. Connect issues one bodyless
+  GET in the first turn of a press. Recheck the method, URL,
+  body and headers at dispatch. Use the desktop read worker and
+  session reply ticket from LLP 1231.000 D7. Disable redirects and
+  proxies. Limit the body to 8 MiB, connection to five seconds and
+  request to fifteen. On window close, shut down that window’s
+  connections, including a blocked read. Check closure at the server.
+  Treat model names as untrusted text. No retry
+  without another press. [Check](../host/windows/tests/loopback.rs)
+  the offline start, grant, path, key handler, redirect, size limit
+  and retry.
+- **Local question.** [LocalForm](../host/windows/chat/local.rs)
+  adds one fixed JSON POST path at that same origin. Use the live
+  mutation owner from LLP 1172.000 E12. Require its named source,
+  exact method and URL, one press, the standard JSON headers and
+  a nonempty encoded body of at most 64 KiB. Allow one pending
+  operation per window. Keep the GET limits on time and reply size.
+  Let an on-wire POST finish within the process. Never deliver to
+  a retired window. This transient exchange has no durable effect
+  guarantee. Keep operations that need a warning across restarts
+  on their own path under LLP 1231.000 D16.
+  Show the selected model and the draft before asking for confirmation.
+  Editing cancels review. Send only that message as the user with
+  [streaming disabled](https://docs.ollama.com/api/chat). Accept
+  a complete assistant reply as plain text. A failure leaves the
+  outcome uncertain. Preserve edits made while waiting. Keep no
+  journal and never replay or retry automatically. [Check the body,
+  duplicate press, draft and malformed replies](../host/windows/tests/loopback.rs).
+  Streaming needs separate admission under LLP 1172.000 E14.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
