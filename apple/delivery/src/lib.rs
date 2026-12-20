@@ -13,6 +13,7 @@ pub use exact_delivery::host::{
 };
 use exact_delivery::{decode_hex, host::prior_from_boot_id, PriorTermination, ReleaseId};
 use std::ffi::c_void;
+use std::fmt::{Display, Write};
 use std::fs::File;
 use std::path::PathBuf;
 use std::slice;
@@ -105,25 +106,28 @@ impl AppleDeliveryHost {
         self.session.as_mut()
     }
 
-    fn change<T>(
+    fn perform<T, E: Display>(
         &mut self,
-        apply: impl FnOnce(&mut HostSession) -> exact_delivery::Result<T>,
-    ) -> bool {
-        let Some(session) = self.session.as_mut() else {
-            return false;
-        };
-        match apply(session) {
-            Ok(_) => {
+        apply: impl FnOnce(&mut HostSession) -> Result<T, E>,
+    ) -> Option<T> {
+        match apply(self.session.as_mut()?) {
+            Ok(value) => {
                 self.error.clear();
-                true
+                Some(value)
             }
-            Err(err) => self.fail(err.to_string()),
+            Err(err) => {
+                self.fail(err);
+                None
+            }
         }
     }
 
-    fn fail(&mut self, msg: impl AsRef<str>) -> bool {
-        self.error.clear();
-        self.error.push_str(msg.as_ref());
+    fn fail(&mut self, msg: impl Display) -> bool {
+        // Input errors must preserve a failed open's diagnostic and its borrowed pointer.
+        if self.session.is_some() {
+            self.error.clear();
+            write!(self.error, "{msg}").expect("write delivery error to string");
+        }
         false
     }
 }
@@ -148,23 +152,14 @@ unsafe fn write_reply<T>(
             return holder.fail(msg);
         }
     };
-    // Preserve the original diagnostic and its borrowed pointer on a failed open.
-    let Some(session) = holder.session.as_mut() else {
+    let Some(bytes) = holder.perform(|session| read(session, input)) else {
         clear_out(out_ptr, out_len);
         return false;
-    };
-    let bytes = match read(session, input) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            clear_out(out_ptr, out_len);
-            return holder.fail(err.to_string());
-        }
     };
     if out_ptr.is_null() || out_len.is_null() {
         return holder.fail("output pointers must be non-null");
     }
     holder.reply = bytes;
-    holder.error.clear();
     *out_ptr = holder.reply.as_ptr();
     *out_len = holder.reply.len();
     true
@@ -279,10 +274,10 @@ enum Reply {
 
 /// # Safety
 /// `raw` is live and exclusive or null.
-unsafe fn change_launch(
+unsafe fn change_session<T, E: Display>(
     raw: *mut c_void,
     reply: Reply,
-    change: impl FnOnce(&mut HostSession) -> exact_delivery::Result<()>,
+    change: impl FnOnce(&mut HostSession) -> Result<T, E>,
 ) -> bool {
     let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
         return false;
@@ -291,14 +286,14 @@ unsafe fn change_launch(
     if let Reply::Release = reply {
         holder.reply = Vec::new();
     }
-    holder.change(change)
+    holder.perform(change).is_some()
 }
 
 /// # Safety
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_mark_first_pixel(raw: *mut c_void, now_ms: u64) -> bool {
-    change_launch(raw, Reply::Release, |session| {
+    change_session(raw, Reply::Release, |session| {
         session.mark_first_pixel(now_ms)
     })
 }
@@ -307,14 +302,14 @@ pub unsafe extern "C" fn exact_delivery_mark_first_pixel(raw: *mut c_void, now_m
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_mark_healthy(raw: *mut c_void, now_ms: u64) -> bool {
-    change_launch(raw, Reply::Keep, |session| session.mark_healthy(now_ms))
+    change_session(raw, Reply::Keep, |session| session.mark_healthy(now_ms))
 }
 
 /// # Safety
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_mark_abnormal_exit(raw: *mut c_void, now_ms: u64) -> bool {
-    change_launch(raw, Reply::Keep, |session| {
+    change_session(raw, Reply::Keep, |session| {
         session.mark_abnormal_exit(now_ms)
     })
 }
@@ -323,7 +318,7 @@ pub unsafe extern "C" fn exact_delivery_mark_abnormal_exit(raw: *mut c_void, now
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_mark_clean_exit(raw: *mut c_void) -> bool {
-    change_launch(raw, Reply::Keep, HostSession::mark_clean_exit)
+    change_session(raw, Reply::Keep, HostSession::mark_clean_exit)
 }
 
 /// # Safety
@@ -375,32 +370,30 @@ pub unsafe extern "C" fn exact_delivery_crash_marker_release(marker: *mut c_void
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_suspend(raw: *mut c_void) -> bool {
-    change_launch(raw, Reply::Release, HostSession::suspend)
+    change_session(raw, Reply::Release, HostSession::suspend)
 }
 
 /// # Safety
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_resume(raw: *mut c_void) -> bool {
-    change_launch(raw, Reply::Keep, HostSession::resume)
+    change_session(raw, Reply::Keep, HostSession::resume)
 }
 
 /// # Safety
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_reject_launch(raw: *mut c_void) -> bool {
-    change_launch(raw, Reply::Keep, |session| {
-        session.reject_launch().map(drop)
-    })
+    change_session(raw, Reply::Keep, HostSession::reject_launch)
 }
 
 /// # Safety
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_abandon(raw: *mut c_void) -> bool {
-    change_launch(raw, Reply::Release, |session| {
+    change_session(raw, Reply::Release, |session| {
         session.abandon();
-        Ok(())
+        Ok::<_, std::convert::Infallible>(())
     })
 }
 
@@ -500,10 +493,7 @@ pub unsafe extern "C" fn exact_delivery_stage_blob_file(
     path: *const u8,
     path_len: usize,
 ) -> bool {
-    let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
-        return false;
-    };
-    let staged = (|| -> Result<(), String> {
+    change_session(raw, Reply::Keep, |session| -> Result<(), String> {
         let id = release_id(sequence, borrowed_str(manifest_hex, manifest_len)?)?;
         let digest =
             decode_hex(borrowed_str(digest_hex, digest_len)?).ok_or("invalid blob digest hex")?;
@@ -512,21 +502,10 @@ pub unsafe extern "C" fn exact_delivery_stage_blob_file(
             return Err("blob file path must be non-empty".into());
         }
         let file = File::open(path).map_err(|e| format!("open staged blob {path}: {e}"))?;
-        let session = holder
-            .session
-            .as_mut()
-            .ok_or("delivery host failed to open")?;
         session
             .stage_blob_reader(id, digest, file)
             .map_err(|e| e.to_string())
-    })();
-    match staged {
-        Ok(()) => {
-            holder.error.clear();
-            true
-        }
-        Err(err) => holder.fail(err),
-    }
+    })
 }
 
 /// The device's wall clock. Activation reads it after verifying the candidate and its
@@ -574,7 +553,9 @@ pub unsafe fn activate_with_clock(
         Ok(id) => id,
         Err(msg) => return holder.fail(msg),
     };
-    holder.change(|session| session.activate(id, now))
+    holder
+        .perform(|session| session.activate(id, now))
+        .is_some()
 }
 
 /// Verifies and stages `bundle` at `now_unix_secs`, then activates it against the host clock.
@@ -611,7 +592,9 @@ pub unsafe fn apply_update_with_clock(
         Ok(_) => return holder.fail("update bundle JSON must be non-empty"),
         Err(msg) => return holder.fail(msg),
     };
-    holder.change(|session| session.stage_and_activate_json(bytes, now_unix_secs, now))
+    holder
+        .perform(|session| session.stage_and_activate_json(bytes, now_unix_secs, now))
+        .is_some()
 }
 
 /// # Safety

@@ -71,6 +71,22 @@ fn failed_handle_preserves_existing_error_without_mutation() {
     let manifest_hex = [b'0'; 64];
     // SAFETY: `raw` is live and exclusive, `manifest_hex` is valid 64-byte hex for the call.
     assert!(!unsafe { exact_delivery_activate(raw, 0, manifest_hex.as_ptr(), manifest_hex.len()) });
+    // SAFETY: The handle is exclusive and an empty bundle needs no readable bytes.
+    assert!(!unsafe { exact_delivery_apply_update(raw, std::ptr::null(), 0, 0) });
+    assert_eq!(host.error, "existing open failure");
+    // SAFETY: Both digests borrow the same readable bytes. The path is empty.
+    assert!(!unsafe {
+        exact_delivery_stage_blob_file(
+            raw,
+            0,
+            manifest_hex.as_ptr(),
+            manifest_hex.len(),
+            manifest_hex.as_ptr(),
+            manifest_hex.len(),
+            std::ptr::null(),
+            0,
+        )
+    });
     let mut err_len = 0usize;
     // SAFETY: `raw` is live and exclusive, `err_len` is writable.
     let err_ptr = unsafe { exact_delivery_error(raw, &mut err_len) };
