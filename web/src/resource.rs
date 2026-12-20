@@ -736,10 +736,10 @@ fn nested(
                 }
             };
             let link = tag == "a" && h.event == EventKind::Press;
-            if tag == "a" && plan.router.is_some() {
-                if plan.facts.route_options.client_shell && link {
+            if link && plan.router.is_some() {
+                if plan.facts.route_options.client_shell {
                     body.insert_str(0, &format!("if({})e.preventDefault();", plain_link(plan)));
-                } else if census.development && !plan.facts.route_options.client_shell {
+                } else if census.development {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }

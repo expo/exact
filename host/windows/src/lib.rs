@@ -190,6 +190,12 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// A packaged playlist may present video from the same window-local map.
     #[cfg(feature = "player")]
     const VIDEO: bool = false;
+    /// Deliver elapsed time and duration in seconds for the active media element.
+    #[cfg(feature = "player")]
+    const MEDIA_TIME: bool = false;
+    /// Accept fastSeek(id, seconds) on a loaded, timed media element.
+    #[cfg(feature = "player")]
+    const MEDIA_SEEK: bool = false;
     /// Publish play and pause for this window in the system media panel.
     /// Requires MEDIA_KEYS. Other apps can observe playback status.
     #[cfg(feature = "player")]
@@ -384,9 +390,17 @@ impl Program {
             use exact_core_plan::native_tables::NativeTables;
             Links {
                 native: Some(if video {
-                    &NativeTables::DESKTOP_VIDEO
+                    &const {
+                        NativeTables::DESKTOP_VIDEO
+                            .with_media_time(C::MEDIA_TIME)
+                            .with_media_seek(C::MEDIA_SEEK)
+                    }
                 } else {
-                    &NativeTables::DESKTOP_AUDIO
+                    &const {
+                        NativeTables::DESKTOP_AUDIO
+                            .with_media_time(C::MEDIA_TIME)
+                            .with_media_seek(C::MEDIA_SEEK)
+                    }
                 }),
                 ..links
             }
@@ -411,7 +425,12 @@ impl Program {
             let tables = &const { NativeTables::DYNAMIC.with_text_export() };
             #[cfg(feature = "player")]
             let tables = if audio {
-                &const { NativeTables::DESKTOP_AUDIO.with_text_export() }
+                &const {
+                    NativeTables::DESKTOP_AUDIO
+                        .with_media_time(C::MEDIA_TIME)
+                        .with_media_seek(C::MEDIA_SEEK)
+                        .with_text_export()
+                }
             } else {
                 tables
             };
@@ -489,6 +508,8 @@ impl Program {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             ("copyText", 1) if writer => false,
+            #[cfg(feature = "player")]
+            ("fastSeek", 2) if C::MEDIA_SEEK && C::MEDIA_TIME => false,
             #[cfg(feature = "text-export")]
             ("saveFile", 4) if C::TEXT_EXPORT => false,
             _ => {

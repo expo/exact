@@ -734,6 +734,13 @@ fn seeded_numeric_indices() {
         "function f(a, flag) { return a[flag ? a.length - 1 : 0]; }",
         "function f(a, flag) { if (flag) for (var i = 1; i > 0; i--) a[i]; }",
         "function f(a) { let i = 0; { let i = 'word'; i = 'other'; } return a[i]; }",
+        "function f(a, i) { a[i++] = a[--i]; }",
+        "function f(a, i, n) { return a[i * 2] + a[i % n] + a[i / 2] + a[i ** 2]; }",
+        "function f(a, i, n) { return a[i << n] + a[i >> n] + a[i >>> n]; }",
+        "function f(a, b, i) { return a[b[0] & 255] + a[i | b[0]] + a[~b[0]]; }",
+        "function f(a, b, i) { return a[i - b.length] + a[-b.at(0)] + a[+b[0]]; }",
+        "function f(a, b) { return a[++b.next + 1] + a[b.next--]; }",
+        "function f(a, b, i) { for (var c = b.next++; c < 3; c++) a[c] = b[i ^ c]; }",
     ];
     let unknown = [
         "function f(a, i) { return a[i]; }",
@@ -753,11 +760,17 @@ fn seeded_numeric_indices() {
         "function f(a, flag) { if (flag) for (var i = 0; i < 3; i++) {} return a[i]; }",
         "function f(a, i) { var i = 0; return a[i]; }",
         "function f(a, i) { return a[i + 1]; }",
-        "function f(a, i) { return a[i++]; }",
         "function f(a) { let i = 0; ({ i } = a); return a[i]; }",
         "function f(a) { let i = 0; for (i in a) a[i]; }",
         "function f(a) { const i = 0; return a[i + '0']; }",
         "function f(a, i) { return a[i ? 0 : 'word']; }",
+        "function f(a, i) { return a[1 + i]; }",
+        "function f(a, i) { return a[!i]; }",
+        "function f(a, i) { return a[typeof i]; }",
+        "function f(a, i) { return a[i && 1]; }",
+        "function f(a, i) { return a[i == 1]; }",
+        "function f(a, i) { return a[(i, 'word')]; }",
+        "function f(a, i) { return a[i in a]; }",
         "function f(a, i) { return a[a[i] - 1]; }",
         "let i = 0; function f(a) { return a[i]; }",
         "function f(a) { let i = 0; return a[i];",
@@ -778,4 +791,12 @@ fn seeded_numeric_indices() {
             assert_eq!(out, src);
         }
     }
+}
+
+#[test]
+fn standalone_refuses_unreplaced_settings_with_the_manifest_fix() {
+    let source = "export function base() { return import.meta.env.API_BASE; }";
+    let finding = check_standalone(source, GrantedCapabilities::default()).unwrap_err();
+    assert_eq!(finding.symbol, "import.meta");
+    assert!(finding.reason.contains("app.json env"), "{finding:?}");
 }

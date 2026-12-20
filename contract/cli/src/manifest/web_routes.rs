@@ -3,15 +3,19 @@ use serde_json::Value;
 
 /// Keep the route restrictions identical for checking and publication.
 pub fn reserved_literals_refusal(plan: &exact_plan::Plan) -> Option<&'static str> {
-    let refused = !plan.route_params.is_empty()
-        || !plan.redirects.is_empty()
-        || plan
-            .routes
-            .iter()
-            .any(|r| plan.str(r.pages) == exact_plan::STATIC_PAGES);
-    refused.then_some(
-        "web_routes.reserved_literals requires routes without typed parameters, redirects or static pages",
-    )
+    if !plan.route_params.is_empty() || !plan.redirects.is_empty() {
+        return Some(
+            "web_routes.reserved_literals requires routes without typed parameters or redirects",
+        );
+    }
+    let rows = plan.routes.iter().filter(|r| !r.notfound);
+    let static_pages = rows
+        .clone()
+        .any(|r| plan.str(r.pages) == exact_plan::STATIC_PAGES);
+    (static_pages && exact_route::loc::overlapping_captures(rows.map(|r| plan.str(r.pattern))))
+        .then_some(
+            "With static pages, web_routes.reserved_literals requires disjoint capture patterns",
+        )
 }
 
 /// Read the prefixes shared by Contract checking and publication.
