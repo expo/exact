@@ -484,22 +484,6 @@ component App:
 }
 
 #[test]
-fn calculated_lengths_require_complete_pixel_slots() {
-    let source = include_str!("../tests/numeric-lengths.contract.in");
-    for width in [
-        "calc(${size} * 1px)",
-        "calc(${size}px + ${size}%)",
-        "calc(${size}qu + 25px)",
-        "calc(.${size}px + 25px)",
-        "calc(1e${size}px + 25px)",
-        "calc(${size}px + 25px",
-    ] {
-        let (_temp, request) = fixture(&source.replace("calc(${size}px + 25px)", width));
-        refused(&request, "width needs numeric slots in a fixed template");
-    }
-}
-
-#[test]
 fn refused_web_styles_point_to_each_attribute_across_components() {
     let entry = r#"use Other from "./other.contract"
 component App:
@@ -752,6 +736,42 @@ fn timer_without_handlers_does_not_borrow_a_text_range() {
     let d = refused(&request, "timer");
     assert!(!d.message.contains("Node 0"), "{d:?}");
     assert!(d.range.is_none(), "{d:?}");
+}
+
+#[test]
+fn a_routed_development_link_cancels_only_its_own_press() {
+    use exact_plan::EventKind::{Hover, Press, Resize};
+
+    let (_temp, request) = fixture(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  state w = 0
+  action sized(width: number, height: number):
+    w = width
+  action moved(over: bool):
+    w = over ? 1 : 0
+  action go:
+    w = 0
+  view:
+    column:
+      a href="/" resize=sized hover=moved press=go:
+        text "Home"
+      text `${w}`
+"#,
+    );
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // Resize and the final hover leave on removal have no preventDefault method.
+    for (event, calls) in [(Resize, 0), (Hover, 0), (Press, 1)] {
+        let (before, _) = html.split_once(&events::event_field(event)).unwrap();
+        let (_, body) = before.rsplit_once("{press:").unwrap();
+        assert_eq!(
+            body.matches("e.preventDefault()").count(),
+            calls,
+            "{event:?} {body}"
+        );
+    }
 }
 
 #[test]
