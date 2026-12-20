@@ -95,7 +95,6 @@ impl TransformFn {
             TransformFn::Matrix(m) => m,
             TransformFn::Translate(x, y) => translate(x, y),
             TransformFn::Scale(x, y) => scale(x, y),
-            TransformFn::Rotate(a, 0.0, 0.0) => rotate(a),
             TransformFn::Rotate(a, cx, cy) => {
                 mul(translate(cx, cy), mul(rotate(a), translate(-cx, -cy)))
             }
@@ -127,7 +126,7 @@ impl TransformList {
             return Some(TransformList::default());
         }
         let count = t.bytes().filter(|&b| b == b'(').count();
-        if count == 0 || count > Self::MAX {
+        if count > Self::MAX {
             return None;
         }
         let mut out = Vec::new();
@@ -138,7 +137,7 @@ impl TransformList {
                 break;
             }
             let open = rest.find('(')?;
-            let name = rest[..open].trim_ascii();
+            let name = rest[..open].trim();
             let close = rest[open..].find(')')? + open;
             let mut iter = rest[open + 1..close]
                 .split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -244,7 +243,7 @@ fn function(name: &str, args: [Option<&str>; 6]) -> Option<TransformFn> {
 }
 
 fn number(text: &str) -> Option<f32> {
-    let v = crate::path::parse_f64_fast(text.trim_ascii())? as f32;
+    let v = crate::path::parse_f64_fast(text.trim())? as f32;
     v.is_finite().then_some(v)
 }
 

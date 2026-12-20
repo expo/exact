@@ -230,7 +230,7 @@ pub(crate) struct Inner {
     fonts: Vec<(Box<str>, Arc<Font>)>,
     /// Recently emitted `Op::Font` operand buffers, reused when alternating across a font palette.
     font_records: Vec<Arc<[f64]>>,
-    /// Most recent non-empty dash pattern, reused when toggling dashes on and off.
+    /// Keep one small pattern while dashes are off.
     last_dash: Option<Arc<[f64]>>,
     /// Whether `writer` holds pre-allocated capacity beyond an empty header.
     writer_warm: bool,
@@ -499,10 +499,15 @@ impl CanvasGradient {
 
 fn dash_matches(dash: &[f64], segments: &[f64]) -> bool {
     let n = segments.len();
+    let same = |a: &[f64]| {
+        a.iter()
+            .zip(segments)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+    };
     if n % 2 == 1 {
-        dash.len() == n * 2 && &dash[..n] == segments && &dash[n..] == segments
+        dash.len() == n * 2 && same(&dash[..n]) && same(&dash[n..])
     } else {
-        dash == segments
+        dash.len() == n && same(dash)
     }
 }
 
@@ -1114,7 +1119,7 @@ impl Context2d {
         if segments.is_empty() {
             g.op(Op::LineDash, &[]);
             if let Some(prev) = g.state.dash.take() {
-                g.last_dash = Some(prev);
+                g.last_dash = (prev.len() <= 64).then_some(prev);
             }
             return Ok(());
         }
@@ -1135,7 +1140,7 @@ impl Context2d {
             Arc::from(segments)
         };
         g.op(Op::LineDash, &list);
-        g.last_dash = Some(Arc::clone(&list));
+        g.last_dash = None;
         g.state.dash = Some(list);
         Ok(())
     }

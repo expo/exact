@@ -182,6 +182,10 @@ const B64_TABLE: [u8; 256] = {
     t
 };
 
+fn decode_quad([a, b, c, d]: [u8; 4]) -> [u8; 3] {
+    [(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d]
+}
+
 /// Decode standard base64 (with or without padding).
 pub fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
     let raw = text.as_bytes();
@@ -189,81 +193,24 @@ pub fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
         .strip_suffix(b"==")
         .or_else(|| raw.strip_suffix(b"="))
         .unwrap_or(raw);
-    let mut out = Vec::with_capacity(trimmed.len() * 3 / 4 + usize::from(trimmed.len() % 4 == 1));
-    let mut chunks = trimmed.chunks_exact(16);
-    let mut buf = [0u8; 12];
-    'fast: {
-        for block in &mut chunks {
-            let mut bad = 0u8;
-            for q in 0..4 {
-                let s = q * 4;
-                let a = B64_TABLE[block[s] as usize];
-                let b = B64_TABLE[block[s + 1] as usize];
-                let c = B64_TABLE[block[s + 2] as usize];
-                let d = B64_TABLE[block[s + 3] as usize];
-                bad |= a | b | c | d;
-                let n = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
-                let o = q * 3;
-                buf[o] = (n >> 16) as u8;
-                buf[o + 1] = (n >> 8) as u8;
-                buf[o + 2] = n as u8;
-            }
-            if bad == B64_INVALID {
-                for &byte in block {
-                    if byte == b'=' {
-                        break 'fast;
-                    }
-                    if B64_TABLE[byte as usize] == B64_INVALID {
-                        return Err(format!("base64: `{}`", byte as char));
-                    }
-                }
-            }
-            out.extend_from_slice(&buf);
+    let len = trimmed.len();
+    let mut out = Vec::with_capacity(len / 4 * 3 + (len % 4).div_ceil(2));
+    let mut rest = trimmed;
+    while let Some(([a, b, c, d], tail)) = rest.split_first_chunk::<4>() {
+        let a = B64_TABLE[*a as usize];
+        let b = B64_TABLE[*b as usize];
+        let c = B64_TABLE[*c as usize];
+        let d = B64_TABLE[*d as usize];
+        if (a | b | c | d) == B64_INVALID {
+            break;
         }
-        let mut tail = chunks.remainder().chunks_exact(4);
-        for chunk in &mut tail {
-            let a = B64_TABLE[chunk[0] as usize];
-            let b = B64_TABLE[chunk[1] as usize];
-            let c = B64_TABLE[chunk[2] as usize];
-            let d = B64_TABLE[chunk[3] as usize];
-            if (a | b | c | d) == B64_INVALID {
-                for &byte in chunk {
-                    if byte == b'=' {
-                        break 'fast;
-                    }
-                    if B64_TABLE[byte as usize] == B64_INVALID {
-                        return Err(format!("base64: `{}`", byte as char));
-                    }
-                }
-            }
-            let n = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
-            out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
-        }
-        let rem = tail.remainder();
-        if !rem.is_empty() {
-            let mut n = 0u32;
-            for (i, &byte) in rem.iter().enumerate() {
-                if byte == b'=' {
-                    break 'fast;
-                }
-                let v = B64_TABLE[byte as usize];
-                if v == B64_INVALID {
-                    return Err(format!("base64: `{}`", byte as char));
-                }
-                n |= (v as u32) << (18 - 6 * i);
-            }
-            out.push((n >> 16) as u8);
-            if rem.len() > 2 {
-                out.push((n >> 8) as u8);
-            }
-        }
-        return Ok(out);
+        out.extend_from_slice(&decode_quad([a, b, c, d]));
+        rest = tail;
     }
-    // Fallback when `=` appears before the end.
-    out.clear();
-    let mut quad = [0u32; 4];
+    // A short tail or an embedded padding byte needs the scalar decoder.
+    let mut quad = [0; 4];
     let mut len = 0usize;
-    for &byte in raw {
+    for &byte in rest {
         if byte == b'=' {
             continue;
         }
@@ -271,24 +218,15 @@ pub fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
         if v == B64_INVALID {
             return Err(format!("base64: `{}`", byte as char));
         }
-        quad[len] = v as u32;
+        quad[len] = v;
         len += 1;
         if len == 4 {
-            let n = (quad[0] << 18) | (quad[1] << 12) | (quad[2] << 6) | quad[3];
-            out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+            out.extend_from_slice(&decode_quad(quad));
+            quad = [0; 4];
             len = 0;
         }
     }
-    if len > 0 {
-        let mut n = 0u32;
-        for (i, &v) in quad[..len].iter().enumerate() {
-            n |= v << (18 - 6 * i);
-        }
-        out.push((n >> 16) as u8);
-        if len > 2 {
-            out.push((n >> 8) as u8);
-        }
-    }
+    out.extend_from_slice(&decode_quad(quad)[..len.div_ceil(2)]);
     Ok(out)
 }
 
@@ -331,6 +269,20 @@ pub fn reply(json: &str) -> Result<SeamReply, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_blocks_keep_the_tail_and_report_the_first_bad_byte() {
+        for input in [
+            "YWJjZGVmZ2hpamtsbW5vcA==",
+            "YWJjZGVmZ2hpamtsbW5vcA",
+            "YWJj=ZGVmZ2hpamtsbW5vcA==",
+        ] {
+            assert_eq!(base64_decode(input).unwrap(), b"abcdefghijklmnop");
+        }
+        for input in ["YWJjZGVmZ2hpamt!bW5vcA==", "YWJjZGVmZ2hpamts!W5vcA=="] {
+            assert_eq!(base64_decode(input).unwrap_err(), "base64: `!`");
+        }
+    }
 
     #[test]
     fn a_reply_reads_back() {

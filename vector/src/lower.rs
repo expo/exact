@@ -211,7 +211,7 @@ struct Lowering<'a, const META: bool> {
     svg_loops: &'a HashMap<ArmsId, Vec<NodesRow>>,
     seed: Option<&'a dyn Fn(&str) -> String>,
     catalogue: Catalogue,
-    w: Scratch<'a>,
+    scratch: Scratch<'a>,
 }
 
 /// Lower every `svg` in the plan for UIKit. A refused `svg` yields no record.
@@ -267,7 +267,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
             svg_loops.remove(&arm);
         }
     }
-    regions.sort_unstable_by_key(|&(p, _)| p);
+    regions.sort_by_key(|&(p, _)| p);
     let (mut out, mut refusals) = (Vec::with_capacity(svg_roots.len()), Vec::new());
     let mut l = Lowering::<META> {
         plan,
@@ -276,20 +276,20 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         svg_loops: &svg_loops,
         seed,
         catalogue,
-        w: Scratch::default(),
+        scratch: Scratch::default(),
     };
     for i in svg_roots {
-        l.w.refusals.clear();
-        l.w.record = Record::default();
-        l.w.node_ids.clear();
-        l.w.rows.clear();
-        (l.w.node_limit_refused, l.w.row_limit_refused) = (false, false);
+        l.scratch.refusals.clear();
+        l.scratch.record = Record::default();
+        l.scratch.node_ids.clear();
+        l.scratch.rows.clear();
+        (l.scratch.node_limit_refused, l.scratch.row_limit_refused) = (false, false);
         let (test_id, size) = l.root(i);
-        if l.w.refusals.is_empty() {
-            let (node_ids, record) = (std::mem::take(&mut l.w.node_ids), std::mem::take(&mut l.w.record));
+        if l.scratch.refusals.is_empty() {
+            let (node_ids, record) = (std::mem::take(&mut l.scratch.node_ids), std::mem::take(&mut l.scratch.record));
             out.push(Lowered { site: i, test_id, size, node_ids, record });
         } else {
-            refusals.append(&mut l.w.refusals);
+            refusals.append(&mut l.scratch.refusals);
         }
     }
     (out, refusals)
@@ -329,7 +329,7 @@ fn slice_by_site<T>(items: &[T], site: u32, key: impl Fn(&T) -> u32) -> &[T] {
 
 impl<const META: bool> Lowering<'_, META> {
     fn refuse(&mut self, site: u32, what: impl Into<String>, fix: impl Into<String>) {
-        self.w.refusals.push(Refusal { site, binding: None, what: what.into(), fix: fix.into() });
+        self.scratch.refusals.push(Refusal { site, binding: None, what: what.into(), fix: fix.into() });
     }
 
     fn refuse_regions(&mut self, site: u32) {
@@ -358,7 +358,7 @@ impl<const META: bool> Lowering<'_, META> {
             row.kind == kind && row.id == id
         });
         let binding = matching.last();
-        self.w.refusals.push(Refusal { site, binding, what: format!("a dynamic {name}"), fix: fix.into() });
+        self.scratch.refusals.push(Refusal { site, binding, what: format!("a dynamic {name}"), fix: fix.into() });
     }
 
     fn dynamic_style(&mut self, site: u32, style: StyleId, fix: &str) {
@@ -366,7 +366,7 @@ impl<const META: bool> Lowering<'_, META> {
     }
 
     fn root(&mut self, site: u32) -> (Option<String>, Option<(f32, f32)>) {
-        let mut b = std::mem::take(&mut self.w.bindings_buf);
+        let mut b = std::mem::take(&mut self.scratch.bindings_buf);
         b.fill(self.plan, site);
         let (mut test_id, mut hidden) = (None, false);
         for &(id, v) in &b.props {
@@ -375,7 +375,7 @@ impl<const META: bool> Lowering<'_, META> {
                     Value::Str(s) => {
                         let vb = view_box(s);
                         match svg::view_box_transform(vb, None, 1.0, 1.0).and(vb) {
-                            Some(vb) => self.w.record.view_box = Some([vb.x, vb.y, vb.width, vb.height]),
+                            Some(vb) => self.scratch.record.view_box = Some([vb.x, vb.y, vb.width, vb.height]),
                             None => self.refuse(
                                 site,
                                 format!("viewBox {s:?} has no area or does not parse"),
@@ -387,7 +387,7 @@ impl<const META: bool> Lowering<'_, META> {
                 },
                 Some(PropId::PreserveAspectRatio) => match v {
                     Value::Str(s) => match aspect(s) {
-                        Some((align, slice)) => (self.w.record.align, self.w.record.slice) = (align, slice),
+                        Some((align, slice)) => (self.scratch.record.align, self.scratch.record.slice) = (align, slice),
                         None => self.refuse(
                             site,
                             format!("preserveAspectRatio {s:?}"),
@@ -402,7 +402,7 @@ impl<const META: bool> Lowering<'_, META> {
                         format!("accessible label is {} bytes (limit {})", s.len(), u16::MAX),
                         "Shorten the svg aria-label to at most 65,535 UTF-8 bytes",
                     ),
-                    Value::Str(s) => self.w.record.label = (!s.trim().is_empty()).then(|| s.to_owned()),
+                    Value::Str(s) => self.scratch.record.label = (!s.trim().is_empty()).then(|| s.to_owned()),
                     // Both hosts read the current name from the scene's Label row.
                     Value::Bound if matches!(self.catalogue, Catalogue::Android | Catalogue::Uikit) => {}
                     _ => {
@@ -426,7 +426,7 @@ impl<const META: bool> Lowering<'_, META> {
             }
         }
         if hidden {
-            self.w.record.label = None;
+            self.scratch.record.label = None;
         }
         let mut size = (None, None);
         for &(id, v) in &b.styles {
@@ -446,11 +446,11 @@ impl<const META: bool> Lowering<'_, META> {
         }
         self.refuse_regions(site);
         let inherited = self.paint(site, &b, &Inherited::default());
-        self.w.bindings_buf = b;
+        self.scratch.bindings_buf = b;
         let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
-        self.w.record.nodes.reserve(kids.len());
+        self.scratch.record.nodes.reserve(kids.len().min(u16::MAX as usize));
         if META {
-            self.w.node_ids.reserve(kids.len());
+            self.scratch.node_ids.reserve(kids.len().min(u16::MAX as usize));
         }
         for &(_, _, child) in kids {
             self.node(child, None, &inherited);
@@ -468,10 +468,8 @@ impl<const META: bool> Lowering<'_, META> {
                 "Only g, path, circle, ellipse, rect, line, polyline and polygon draw inside an svg",
             );
         };
-        if !{
-            use NodeType::*;
-            matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse)
-        } {
+        use NodeType::{SvgCircle, SvgEllipse, SvgGroup, SvgLine, SvgPath, SvgPolygon, SvgPolyline, SvgRect};
+        if !matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse) {
             let tag = ty.svg_tag().unwrap_or("?");
             return self.refuse(
                 site,
@@ -480,7 +478,7 @@ impl<const META: bool> Lowering<'_, META> {
             );
         }
         self.refuse_regions(site);
-        let mut b = std::mem::take(&mut self.w.bindings_buf);
+        let mut b = std::mem::take(&mut self.scratch.bindings_buf);
         b.fill(plan, site);
         // Scalar updates target a retained shape. Inherited group metrics still
         // require literals because one group can feed many descendants.
@@ -569,10 +567,10 @@ impl<const META: bool> Lowering<'_, META> {
         }
         if radius {
             // A unit circle preserves its centre even if the first radius is zero.
-            lengths[2] = Some(1.0);
+            lengths[GEOMETRY.iter().position(|&k| k == StyleId::R).unwrap()] = Some(1.0);
         }
         let mut paint = self.paint(site, &b, inherited);
-        self.w.bindings_buf = b;
+        self.scratch.bindings_buf = b;
         if width {
             paint.shape.width = 1.;
         }
@@ -602,9 +600,9 @@ impl<const META: bool> Lowering<'_, META> {
                 return;
             }
         }
-        let Some(index) = u16::try_from(self.w.record.nodes.len()).ok().filter(|&i| i < u16::MAX) else {
-            if !self.w.node_limit_refused {
-                self.w.node_limit_refused = true;
+        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < u16::MAX) else {
+            if !self.scratch.node_limit_refused {
+                self.scratch.node_limit_refused = true;
                 self.refuse(
                     site,
                     format!("svg has more than {} nodes", u16::MAX),
@@ -624,12 +622,12 @@ impl<const META: bool> Lowering<'_, META> {
             }
         }
         if META {
-            self.w.node_ids.push(test_id);
+            self.scratch.node_ids.push(test_id);
         }
         if let Some(g) = geometry {
-            self.w.record.nodes.push(Node { parent, transform, opacity, shape: Some(paint.into_shape(g)) });
+            self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: Some(paint.into_shape(g)) });
         } else {
-            self.w.record.nodes.push(Node { parent, transform, opacity, shape: None });
+            self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
             for &(_, _, child) in slice_by_site(self.children, site, |&(p, _, _)| p) {
                 self.node(child, Some(index), &paint);
             }
@@ -637,12 +635,12 @@ impl<const META: bool> Lowering<'_, META> {
     }
 
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {
-        if let Some(&i) = self.w.rows.get(&(site, what.tag())) {
+        if let Some(&i) = self.scratch.rows.get(&(site, what.tag())) {
             return Paint::Row(i);
         }
-        let Some(next) = u16::try_from(self.w.record.rows.len()).ok().filter(|&i| i < u16::MAX) else {
-            if !self.w.row_limit_refused {
-                self.w.row_limit_refused = true;
+        let Some(next) = u16::try_from(self.scratch.record.rows.len()).ok().filter(|&i| i < u16::MAX) else {
+            if !self.scratch.row_limit_refused {
+                self.scratch.row_limit_refused = true;
                 self.refuse(
                     site,
                     format!("svg has more than {} dynamic paint rows", u16::MAX),
@@ -651,8 +649,8 @@ impl<const META: bool> Lowering<'_, META> {
             }
             return Paint::None;
         };
-        self.w.rows.insert((site, what.tag()), next);
-        self.w.record.rows.push(Row { site, what });
+        self.scratch.rows.insert((site, what.tag()), next);
+        self.scratch.record.rows.push(Row { site, what });
         Paint::Row(next)
     }
 
@@ -786,11 +784,17 @@ impl<const META: bool> Lowering<'_, META> {
         lengths: &[Option<f32>; 9],
     ) -> Option<Geometry> {
         let len = |s: StyleId| lengths[GEOMETRY.iter().position(|&k| k == s).unwrap()];
-        let at = |p: PropId| text[PROPS.iter().position(|&k| k == p).unwrap()].and_then(length).unwrap_or(0.0);
-        let text_str = |p: PropId| match text[PROPS.iter().position(|&k| k == p).unwrap()]? {
+        let prop = |p: PropId| text[PROPS.iter().position(|&k| k == p).unwrap()];
+        let text_str = |p: PropId| match prop(p)? {
             Value::Str(s) => Some(Cow::Borrowed(s)),
             Value::Num(n) => Some(Cow::Owned(n.to_string())),
             _ => None,
+        };
+        // A line property rounds through its decimal spelling. A direct cast
+        // can pick the other neighbour at an f32 midpoint.
+        let at = |p| match prop(p) {
+            Some(Value::Num(n)) if n.is_finite() && f64::from(n as f32) == n => n as f32,
+            _ => text_str(p).and_then(|t| length(Value::Str(&t))).unwrap_or(0.0),
         };
         match ty {
             NodeType::SvgPath => {
@@ -917,7 +921,8 @@ pub const REFUSED: &[&str] = &[
 /// overlapping shapes with an even-odd fill rule. No device parses path text.
 pub fn template(bounds: &str, paths: &str, even_odd: bool) -> Result<Record, String> {
     let b = view_box(bounds).ok_or("invalid template viewBox")?;
-    let mut nodes = Vec::with_capacity(paths.bytes().filter(|&b| b == b';').count() + 1);
+    let hint = paths.split(';').take(64).count();
+    let mut nodes = Vec::with_capacity(hint);
     let mut style = Inherited::default();
     (style.shape.fill, style.shape.even_odd) = (Paint::Current, even_odd);
     for d in paths.split(';') {

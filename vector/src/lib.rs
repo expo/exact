@@ -28,6 +28,7 @@ pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
 /// A zero byte count names an earlier site instead. Paint row sites are relative to the root.
 /// Refusals are collected before any bytes are published.
 fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u8>, String> {
+    use std::hash::BuildHasher;
     let (records, refused) = lower::lower_catalogue_inner::<false>(plan, None, catalogue);
     if !refused.is_empty() {
         return Err(refused
@@ -50,9 +51,7 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
         record::try_encode_into(&r.record, &mut scratch)
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
-        let hash = scratch
-            .iter()
-            .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
+        let hash = buckets.hasher().hash_one(&scratch);
         let mut idx = buckets.get(&hash).copied().unwrap_or(usize::MAX);
         let found = std::iter::from_fn(|| {
             let &(off, len, site, next) = chain.get(idx)?;

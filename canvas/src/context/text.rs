@@ -54,8 +54,14 @@ pub(crate) struct TextState {
 
 impl Default for TextState {
     fn default() -> Self {
+        Self::with_font(Arc::new(Font::default()))
+    }
+}
+
+impl TextState {
+    fn with_font(font: Arc<Font>) -> Self {
         TextState {
-            font: Arc::new(Font::default()),
+            font,
             letter_spacing: Spacing::default(),
             word_spacing: Spacing::default(),
             kerning: 0,
@@ -65,49 +71,6 @@ impl Default for TextState {
             direction: 2,
         }
     }
-}
-
-/// `letterSpacing`/`wordSpacing`: a CSS length with a unit (Chrome refuses a
-/// bare `0` and percentages). `em`, `rem`, `ex` and `ch` follow the font in force.
-/// `ex` and `ch` are half an em, CSS's value where the font's own x-height
-/// and `0` advance are not measured (CSS Values 4 §6.1.1).
-fn parse_spacing_parts(v: &str) -> Option<(&str, &str, f64, f64, f64)> {
-    let t = v.trim();
-    // The first 'e' can start an exponent, as in `1e-1em`.
-    let bytes = t.as_bytes();
-    let mut end = bytes.len();
-    while end > 0 && bytes[end - 1].is_ascii_alphabetic() {
-        end -= 1;
-    }
-    let unit = &t[end..];
-    let value = font::num(&t[..end])?;
-    let (px, em) = match unit.len() {
-        1 if unit.eq_ignore_ascii_case("q") => (value * (96.0 / 101.6), 0.0),
-        2 => {
-            if unit.eq_ignore_ascii_case("px") {
-                (value, 0.0)
-            } else if unit.eq_ignore_ascii_case("em") {
-                (0.0, value)
-            } else if unit.eq_ignore_ascii_case("ex") || unit.eq_ignore_ascii_case("ch") {
-                (0.0, value / 2.0)
-            } else if unit.eq_ignore_ascii_case("pt") {
-                (value * (4.0 / 3.0), 0.0)
-            } else if unit.eq_ignore_ascii_case("pc") {
-                (value * 16.0, 0.0)
-            } else if unit.eq_ignore_ascii_case("in") {
-                (value * 96.0, 0.0)
-            } else if unit.eq_ignore_ascii_case("cm") {
-                (value * (96.0 / 2.54), 0.0)
-            } else if unit.eq_ignore_ascii_case("mm") {
-                (value * (96.0 / 25.4), 0.0)
-            } else {
-                return None;
-            }
-        }
-        3 if unit.eq_ignore_ascii_case("rem") => (0.0, value),
-        _ => return None,
-    };
-    Some((t, unit, value, px, em))
 }
 
 fn build_spacing(unit: &str, value: f64, px: f64, em: f64) -> Spacing {
@@ -128,16 +91,11 @@ fn build_spacing(unit: &str, value: f64, px: f64, em: f64) -> Spacing {
 
 impl TextState {
     pub(crate) fn reset(&mut self) {
-        if !self.font.is_default() {
-            self.font = Arc::new(Font::default());
-        }
-        self.letter_spacing = Spacing::default();
-        self.word_spacing = Spacing::default();
-        self.kerning = 0;
-        self.rendering = 0;
-        self.align = 0;
-        self.baseline = 3;
-        self.direction = 2;
+        *self = if self.font.is_default() {
+            Self::with_font(Arc::clone(&self.font))
+        } else {
+            Self::default()
+        };
     }
 }
 
@@ -423,8 +381,13 @@ impl Context2d {
     }
 
     fn set_spacing(&self, letter: bool, v: &str) {
-        let Some((t, unit, value, px, em)) = parse_spacing_parts(v) else {
+        let t = v.trim();
+        let Some((unit, value, scale)) = font::length_parts(t) else {
             return;
+        };
+        let (px, em) = match scale {
+            font::Unit::Px(per) => (value * per, 0.),
+            font::Unit::Em(per) => (0., value * per),
         };
         let mut g = self.g();
         let cur = if letter {
@@ -543,5 +506,36 @@ mod tests {
         assert_eq!([fonts[0].at(4), fonts[1].at(4)], [0., 1.]);
         assert_eq!(text_at(&fonts[0], 9), format!("{family},serif"));
         assert_eq!(ctx.font_variant_caps(), "normal");
+    }
+
+    #[test]
+    fn a_hot_font_and_dash_survive_palette_churn() {
+        let c = Context2d::new();
+        c.set_font("11px serif");
+        c.set_line_dash(&[3., 4.]).unwrap();
+        c.fill_text("a", 0., 0.).unwrap();
+        let first = c.g().state.clone();
+        c.set_line_dash(&[]).unwrap();
+        for size in 12..28 {
+            if size == 27 {
+                c.set_font("11px serif");
+                c.fill_text("a", 0., 0.).unwrap();
+            }
+            c.set_font(&format!("{size}px serif"));
+            c.fill_text("b", 0., 0.).unwrap();
+        }
+        c.set_font("11px serif");
+        c.fill_text("a", 0., 0.).unwrap();
+        c.set_line_dash(&[3., 4.]).unwrap();
+        let last = &c.g().state;
+        assert!(Arc::ptr_eq(&first.text.font, &last.text.font));
+        assert!(Arc::ptr_eq(
+            first.font_sent.as_ref().unwrap(),
+            last.font_sent.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            first.dash.as_ref().unwrap(),
+            last.dash.as_ref().unwrap()
+        ));
     }
 }

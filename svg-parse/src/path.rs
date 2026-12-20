@@ -38,60 +38,9 @@ pub enum Seg {
     Close,
 }
 
-const POW10: [f64; 16] = [
-    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
-];
-
-/// Scan a decimal number from `s[*pos..]`, matching `exact_num::parse_f64` bit-for-bit.
-pub(crate) fn scan_f64(s: &[u8], pos: &mut usize) -> Option<f64> {
-    let (start, mut i) = (*pos, *pos);
-    let neg = s.get(i) == Some(&b'-');
-    i += usize::from(matches!(s.get(i), Some(b'+' | b'-')));
-    let mut mantissa = 0u64;
-    let mut digits = |i: &mut usize, acc: bool| {
-        let from = *i;
-        while *i < s.len() && s[*i].is_ascii_digit() {
-            if acc {
-                mantissa = mantissa
-                    .wrapping_mul(10)
-                    .wrapping_add((s[*i] - b'0') as u64);
-            }
-            *i += 1;
-        }
-        *i - from
-    };
-    let int = digits(&mut i, true);
-    let frac = if s.get(i) == Some(&b'.') {
-        i += 1;
-        digits(&mut i, true)
-    } else {
-        0
-    };
-    if int + frac == 0 {
-        return None;
-    }
-    let mut exp = false;
-    if matches!(s.get(i), Some(b'e' | b'E')) {
-        let mut j = i + 1;
-        j += usize::from(matches!(s.get(j), Some(b'+' | b'-')));
-        if digits(&mut j, false) > 0 {
-            (i, exp) = (j, true);
-        }
-    }
-    *pos = i;
-    if !exp && int + frac <= 15 {
-        let f = mantissa as f64 / POW10[frac];
-        return Some(if neg { -f } else { f });
-    }
-    exact_num::parse_f64(std::str::from_utf8(&s[start..i]).ok()?).ok()
-}
-
-/// Parse an entire ASCII float slice using [`scan_f64`], falling back for edge forms.
 pub(crate) fn parse_f64_fast(text: &str) -> Option<f64> {
-    let mut i = 0;
-    scan_f64(text.as_bytes(), &mut i)
-        .filter(|_| i == text.len())
-        .or_else(|| exact_num::parse_f64(text).ok())
+    let (v, len) = exact_num::scan_decimal(text.as_bytes())?;
+    (len == text.len()).then_some(v)
 }
 
 impl Seg {
@@ -132,9 +81,9 @@ impl Lexer<'_> {
         }
     }
     fn number(&mut self) -> Option<f32> {
-        let mut i = self.i;
-        let v = scan_f64(self.s, &mut i)? as f32;
-        self.i = i;
+        let (value, len) = exact_num::scan_decimal(&self.s[self.i..])?;
+        let v = value as f32;
+        self.i += len;
         self.skip_sep();
         v.is_finite().then_some(v)
     }
@@ -192,7 +141,7 @@ fn parse<const WANT_ENDS: bool, const WANT_COMMANDS: bool>(
     d: &str,
 ) -> (Path, Vec<usize>, bool, Vec<AuthoredCommand>) {
     // Whitespace and invalid tails can dwarf the commands.
-    let hint = (d.trim_ascii().len() / 8).min(64);
+    let hint = (d.trim().len() / 8).min(64);
     let mut ends = Vec::with_capacity(usize::from(WANT_ENDS) * hint);
     let mut commands = Vec::with_capacity(usize::from(WANT_COMMANDS) * hint);
     let mut lx = Lexer {
@@ -393,9 +342,11 @@ fn arc(
         out.push(Seg::Line(x2, y2));
         return;
     }
-    let (sin, cos) = (rotation != 0.0)
-        .then(|| (rotation as f64).to_radians().sin_cos())
-        .unwrap_or((0.0, 1.0));
+    let (sin, cos) = if rotation == 0.0 {
+        (f64::from(rotation), 1.0)
+    } else {
+        (rotation as f64).to_radians().sin_cos()
+    };
     let (x1d, y1d, x2d, y2d) = (x1 as f64, y1 as f64, x2 as f64, y2 as f64);
     let dx = (x1d - x2d) / 2.0;
     let dy = (y1d - y2d) / 2.0;
@@ -487,9 +438,12 @@ pub fn parse_points(text: &str) -> Vec<(f32, f32)> {
         i: 0,
     };
     lx.skip_sep();
-    let mut out = Vec::with_capacity((text.trim_ascii().len() / 8).min(64));
+    let mut out = Vec::new();
     while let Some(x) = lx.number() {
         let Some(y) = lx.number() else { break };
+        if out.is_empty() {
+            out.reserve((text.trim_ascii().len() / 8).min(64));
+        }
         out.push((x, y));
     }
     out
@@ -555,15 +509,8 @@ impl Path {
         let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
         let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         let (mut cx, mut cy) = (0.0f64, 0.0f64);
-        let extend = |lo: &mut f64, hi: &mut f64, p: [f64; 4]| {
-            for t in cubic_extrema(p[0], p[1], p[2], p[3]).into_iter().flatten() {
-                let u = 1.0 - t;
-                let v = u * u * u * p[0]
-                    + 3.0 * u * u * t * p[1]
-                    + 3.0 * u * t * t * p[2]
-                    + t * t * t * p[3];
-                (*lo, *hi) = (lo.min(v), hi.max(v));
-            }
+        let mut add = |x: f64, y: f64| {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
         };
         for seg in &self.0 {
             if !seg.within(f32::MAX) {
@@ -572,13 +519,25 @@ impl Path {
             match *seg {
                 Seg::Move(x, y) | Seg::Line(x, y) => {
                     (cx, cy) = (x as f64, y as f64);
-                    (x0, y0, x1, y1) = (x0.min(cx), y0.min(cy), x1.max(cx), y1.max(cy));
+                    add(cx, cy);
                 }
                 Seg::Cubic(ax, ay, bx, by, x, y) => {
-                    let (x, y) = (x as f64, y as f64);
-                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-                    extend(&mut x0, &mut x1, [cx, ax as f64, bx as f64, x]);
-                    extend(&mut y0, &mut y1, [cy, ay as f64, by as f64, y]);
+                    let [ax, ay, bx, by, x, y] = [ax, ay, bx, by, x, y].map(f64::from);
+                    add(x, y);
+                    for t in cubic_extrema(cx, ax, bx, x)
+                        .into_iter()
+                        .chain(cubic_extrema(cy, ay, by, y))
+                        .flatten()
+                    {
+                        let u = 1.0 - t;
+                        let at = |a, b, c, d| {
+                            u * u * u * a
+                                + 3.0 * u * u * t * b
+                                + 3.0 * u * t * t * c
+                                + t * t * t * d
+                        };
+                        add(at(cx, ax, bx, x), at(cy, ay, by, y));
+                    }
                     (cx, cy) = (x, y);
                 }
                 Seg::Close => {}

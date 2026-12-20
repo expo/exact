@@ -79,31 +79,19 @@ impl Matrix {
     /// non-zero.
     #[inline]
     pub fn invertible(self) -> bool {
+        self.valid_det().is_some()
+    }
+
+    #[inline]
+    fn valid_det(self) -> Option<f64> {
         let det = self.det();
-        det != 0.0
-            && det.is_finite()
-            && self.a.is_finite()
-            && self.b.is_finite()
-            && self.c.is_finite()
-            && self.d.is_finite()
-            && self.e.is_finite()
-            && self.f.is_finite()
+        (det != 0.0 && det.is_finite() && self.operands().iter().all(|v| v.is_finite()))
+            .then_some(det)
     }
 
     /// The inverse, when it has one.
     pub fn invert(self) -> Option<Matrix> {
-        let det = self.det();
-        if det == 0.0
-            || !det.is_finite()
-            || !self.a.is_finite()
-            || !self.b.is_finite()
-            || !self.c.is_finite()
-            || !self.d.is_finite()
-            || !self.e.is_finite()
-            || !self.f.is_finite()
-        {
-            return None;
-        }
+        let det = self.valid_det()?;
         let k = 1.0 / det;
         Some(Matrix {
             a: self.d * k,
@@ -171,7 +159,7 @@ pub(crate) fn ellipse_stack(
 ) -> ((f64, f64), [Seg; MAX_ARC_SEGMENTS], usize) {
     let (s, e) = angles(start, end, anticlockwise);
     let (sin_r, cos_r) = if rotation == 0.0 {
-        (0.0, 1.0)
+        (rotation, 1.0)
     } else {
         rotation.sin_cos()
     };
