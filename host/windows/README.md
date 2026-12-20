@@ -147,11 +147,15 @@ cargo build --release -p exact-windows --features files --bin exact-files
 ```
 
 Choose a local folder at launch or pass its path as the only argument.
-Select a folder to enter it or a file to see its byte count. Up returns
-to the parent. Home returns to the folder you chose. Refresh reads the
-directory again. Files cannot change the directory or open file contents.
+Click a folder to enter it or a file to see its byte count.
+Right-click a row for **Open folder**, **Copy name** and **Refresh**.
+Only folders allow **Open folder**. Files cannot change the directory
+or open file contents.
 
-Press Tab to move between buttons and rows, then Enter to activate one.
+Use Up and Down to select a row. Home and End jump to the first and
+last rows on the page. Enter opens the selected folder or clears a
+file selection. Ctrl+C copies the display name. Press Shift+F10 or
+the Menu key for the shortcut menu. Escape dismisses it.
 Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
 
@@ -159,6 +163,15 @@ The [host](files/main.rs) embeds the Contract and holds the chosen
 directory open. A worker reads and sorts the names for each request,
 then requests metadata for at most 128 entries. The Contract renders
 the visible rows and handles selection and paging.
+
+To offer a shortcut menu, enable `shortcut-menu` and set
+`contextPopover` on the trigger to the id of a `popover="auto"`
+column with `role="menu"`. Put one to 32 text buttons directly
+inside it. Give each a press action, the same id as its
+`popovertarget` and `popovertargetaction="hide"`. Use plain labels
+of at most 256 UTF-8 bytes. The trigger's optional `contextmenu`
+action can update selection before Windows reads the labels and
+disabled states. See [Files](../../apps/files/app.contract).
 
 ## Open a Markdown note
 

@@ -18,6 +18,11 @@ use windows_sys::{
     },
 };
 
+#[cfg(feature = "shortcut-menu")]
+mod menu;
+#[cfg(feature = "shortcut-menu")]
+pub(crate) mod shortcut;
+
 const STOPPED: u32 = WM_APP + 1;
 #[cfg(feature = "copy-text")]
 const WRITE: u32 = WM_APP + 2;
@@ -283,13 +288,26 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(feature = "copy-text")]
     let foreground =
         || GetForegroundWindow() == hwnd && GetFocus() == hwnd && IsWindowVisible(hwnd) != 0;
+    #[cfg(feature = "shortcut-menu")]
+    if message == shortcut::SHOW {
+        if let Some(mut event) = shortcut::show(hwnd, &targets) {
+            #[cfg(feature = "copy-text")]
+            if foreground() {
+                event.press = Some(targets.copies.lock().unwrap().interval());
+            }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+        return 0;
+    }
     #[cfg(feature = "copy-text")]
     match message {
         WM_KILLFOCUS | WM_CANCELMODE | WM_CLOSE | WM_ENDSESSION => {
-            targets.1.lock().unwrap().cancel();
+            targets.copies.lock().unwrap().cancel();
         }
         WRITE => {
-            let text = targets.1.lock().unwrap().take();
+            let text = targets.copies.lock().unwrap().take();
             if let Some(text) = text.filter(|_| foreground()) {
                 let owner = windows::Win32::Foundation::HWND(hwnd);
                 if let Err(error) = crate::clipboard::write(owner, std::iter::once(text.as_str())) {
@@ -306,7 +324,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         let event = {
             let mut event = event;
             if matches!(input, Input::Up(..) | Input::Stroke(_, _, false)) && foreground() {
-                event.press = Some(targets.1.lock().unwrap().interval());
+                event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
         };
@@ -471,7 +489,7 @@ fn engine<C: crate::Sources>(
     let press = {
         let current = std::rc::Rc::new(std::cell::Cell::new(None));
         let turn = current.clone();
-        let copies = targets.1.clone();
+        let copies = targets.copies.clone();
         display.host.on_copy(move |text| {
             let queued = copies.lock().unwrap().queue(turn.get(), text, || unsafe {
                 PostMessageW(handle as HWND, WRITE, 0, 0) != 0
@@ -540,6 +558,8 @@ fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "copy-text")]
             press.set(input.press);
+            #[cfg(feature = "shortcut-menu")]
+            let request = shortcut::receive(&mut display, &mut input)?;
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -552,6 +572,10 @@ fn engine<C: crate::Sources>(
             press.set(None);
             if !running {
                 break;
+            }
+            #[cfg(feature = "shortcut-menu")]
+            if let Some(at) = request {
+                shortcut::queue(handle, &display, at)?;
             }
             #[cfg(feature = "player")]
             if let Some(player) = &playback {

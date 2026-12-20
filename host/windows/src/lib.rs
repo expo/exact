@@ -316,15 +316,20 @@ pub enum Input {
 
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
-pub struct Targets(
-    Arc<AtomicU64>,
-    #[cfg(all(windows, feature = "copy-text"))] Arc<std::sync::Mutex<win32::copies::Pending>>,
-);
+pub struct Targets {
+    version: Arc<AtomicU64>,
+    #[cfg(all(windows, feature = "copy-text"))]
+    copies: Arc<std::sync::Mutex<win32::copies::Pending>>,
+    #[cfg(all(windows, feature = "shortcut-menu"))]
+    popup: Arc<std::sync::Mutex<win32::shortcut::Pending>>,
+}
 
 pub struct Message {
     input: Input,
     #[cfg(all(windows, feature = "copy-text"))]
     press: Option<u64>,
+    #[cfg(all(windows, feature = "shortcut-menu"))]
+    choice: Option<(Arc<display::host::shortcut::Shortcut>, usize)>,
     window: Targets,
     version: u64,
 }
@@ -335,8 +340,10 @@ impl Targets {
             input,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
+            #[cfg(all(windows, feature = "shortcut-menu"))]
+            choice: None,
             window: self.clone(),
-            version: self.0.load(Ordering::Acquire),
+            version: self.version.load(Ordering::Acquire),
         }
     }
 }
@@ -356,10 +363,10 @@ struct Viewport {
 
 impl Viewport {
     fn accept(&self, message: &Message) -> Option<Input> {
-        if !Arc::ptr_eq(&message.window.0, &self.targets.0) {
+        if !Arc::ptr_eq(&message.window.version, &self.targets.version) {
             return None;
         }
-        let current = self.targets.0.load(Ordering::Acquire);
+        let current = self.targets.version.load(Ordering::Acquire);
         Some(match message.input {
             Input::Wheel(..) if message.version >= self.wheel_since => message.input,
             Input::Down(..)
@@ -377,7 +384,7 @@ impl Viewport {
 
     fn publish(&mut self, changed: bool, same_port: bool) {
         if changed || self.shown != self.pixels {
-            let version = self.targets.0.fetch_add(1, Ordering::Release) + 1;
+            let version = self.targets.version.fetch_add(1, Ordering::Release) + 1;
             if !same_port || self.shown != self.pixels {
                 self.wheel_since = version;
             }
