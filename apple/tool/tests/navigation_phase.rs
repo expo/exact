@@ -65,9 +65,33 @@ fn fixture_attributes_refuse_absent_and_repeated_anchors() {
     assert!(fixture_attributes("column\ncolumn", "column", "width=100").is_none());
 }
 
+fn write_fixture(dir: &Path, source: &str) -> PathBuf {
+    use std::io::Write;
+    fs::create_dir_all(dir).unwrap();
+    let manifest = include_bytes!("../../../apps/hello/app.json");
+    for (name, bytes) in [
+        ("app.json", manifest.as_slice()),
+        ("app.contract", source.as_bytes()),
+    ] {
+        let mut temp = tempfile::NamedTempFile::new_in(dir).unwrap();
+        temp.write_all(bytes).unwrap();
+        temp.persist(dir.join(name)).unwrap();
+    }
+    dir.join("app.contract")
+}
+
+#[test]
+fn updating_a_fixture_keeps_an_open_reader_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = write_fixture(dir.path(), "first");
+    let reader = fs::File::open(&source).unwrap();
+    write_fixture(dir.path(), "second");
+    assert_eq!(std::io::read_to_string(reader).unwrap(), "first");
+    assert_eq!(fs::read_to_string(source).unwrap(), "second");
+}
+
 fn source_with(template: &str, name: &str, paint: &str, cover: bool, inner: bool) -> PathBuf {
     let dir = root().join("target/navigation-phase").join(name);
-    fs::create_dir_all(&dir).unwrap();
     let anchor = if inner {
         "column flex=1 min-height=0 position=\"relative\""
     } else {
@@ -79,9 +103,7 @@ fn source_with(template: &str, name: &str, paint: &str, cover: bool, inner: bool
         text = fixture_attributes(&text, "main display=\"flex\"", "viewport-fit=\"cover\"")
             .expect("the viewport fixture needs one root");
     }
-    fs::write(dir.join("app.contract"), text).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
-    dir.join("app.contract")
+    write_fixture(&dir, &text)
 }
 fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
     // A nonpainting probe reads the router value through the engine, including its selected tab.
@@ -1002,23 +1024,24 @@ fn route_free_viewport_products_compile() -> Result<()> {
     Ok(())
 }
 
+fn law_url(tab: usize, screen: usize) -> String {
+    match (tab, screen) {
+        (0, 0) => "/".into(),
+        (_, 0) => format!("/t{tab}"),
+        _ => format!("/t{tab}/d{screen}"),
+    }
+}
+
 fn law_source(tabs: usize, screens: usize) -> PathBuf {
     let dir = root().join(format!("target/navigation-phase/law-{tabs}-{screens}"));
-    fs::create_dir_all(&dir).unwrap();
     let mut text = String::from("routes nav\n");
     for tab in 0..tabs {
-        text += &format!(
-            "  tab t{tab} \"{}\"\n",
-            if tab == 0 {
-                "/".to_string()
-            } else {
-                format!("/t{tab}")
-            }
-        );
+        text += &format!("  tab t{tab} \"{}\"\n", law_url(tab, 0));
         for screen in 1..screens {
             text += &format!(
-                "{}d{tab}_{screen} \"/t{tab}/d{screen}\"\n",
-                "  ".repeat(screen + 1)
+                "{}d{tab}_{screen} \"{}\"\n",
+                "  ".repeat(screen + 1),
+                law_url(tab, screen)
             );
         }
     }
@@ -1036,9 +1059,7 @@ fn law_source(tabs: usize, screens: usize) -> PathBuf {
         assert_eq!(text.matches(from).count(), 1, "tab fixture anchor {from}");
         text = text.replacen(from, to, 1);
     }
-    fs::write(dir.join("app.contract"), text).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
-    dir.join("app.contract")
+    write_fixture(&dir, &text)
 }
 fn counts(row: &Value) -> [u64; 4] {
     let work = |name| row["work"][name].as_u64().unwrap_or(0);
@@ -1079,28 +1100,13 @@ fn tab_selection_touches_only_the_departed_and_entered_tabs() -> Result<()> {
     let mut accepted = 0;
     for (tabs, depth) in [(2, 1), (8, 1), (2, 8), (8, 8)] {
         let source = law_source(tabs, depth);
-        let url = |tab| {
-            if tab == 0 {
-                "/".into()
-            } else {
-                format!("/t{tab}")
-            }
-        };
-        let top = |tab| {
-            if depth == 1 {
-                url(tab)
-            } else {
-                format!("/t{tab}/d{}", depth - 1)
-            }
-        };
+        let top = |tab| law_url(tab, depth - 1);
         let mut steps = Vec::new();
         let mut ready = Vec::new();
         for tab in 0..tabs {
-            if tab != 0 {
-                steps.push(json!({"open":url(tab)}));
-            }
-            for screen in 1..depth {
-                steps.push(json!({"open":format!("/t{tab}/d{screen}")}));
+            // The first tab starts at its root.
+            for screen in usize::from(tab == 0)..depth {
+                steps.push(json!({"open": law_url(tab, screen)}));
             }
             ready.push(steps.len());
         }
@@ -1238,19 +1244,11 @@ fn cost_fixtures_accept_every_generated_route() {
     for (tabs, screens) in [(2, 1), (8, 1), (2, 8), (8, 8)] {
         let source = law_source(tabs, screens);
         for tab in 0..tabs {
-            let url = if screens == 1 {
-                if tab == 0 {
-                    "/".to_string()
-                } else {
-                    format!("/t{tab}")
-                }
-            } else {
-                format!("/t{tab}/d{}", screens - 1)
-            };
-            let expected = if screens == 1 {
-                format!("t{tab}")
-            } else {
-                format!("d{tab}_{}", screens - 1)
+            let last = screens - 1;
+            let (url, expected) = match (tab, last) {
+                (0, 0) => ("/".to_owned(), "t0".to_owned()),
+                (_, 0) => (format!("/t{tab}"), format!("t{tab}")),
+                _ => (format!("/t{tab}/d{last}"), format!("d{tab}_{last}")),
             };
             let rows = oracle(&source, &url, &[]);
             assert_eq!(rows.len(), 1);
