@@ -50,11 +50,12 @@ pub(super) fn init<const DATA: bool>(
     state: &mut State,
     questions: &BTreeMap<usize, exact_core_data::Question>,
 ) -> Result<(), String> {
-    if p.timers.is_empty() {
+    let root = &p.timers[..p.root_timers()];
+    if root.is_empty() {
         return Ok(());
     }
     let now = state.now_ms;
-    let mut slots = Vec::with_capacity(p.timers.len());
+    let mut slots = Vec::with_capacity(root.len());
     let expression = |enabled, code| {
         if enabled {
             lower(&p.code_at(code))
@@ -62,13 +63,11 @@ pub(super) fn init<const DATA: bool>(
             Ok(Vec::new())
         }
     };
-    for (i, row) in p.timers.iter().enumerate() {
-        // A framed def's timer runs per mounted instance (`Instance`), never at the root.
-        let own = p.component_timer(i).is_none();
-        let immediate = own && !(row.gated || row.keyed || row.change);
+    for row in root {
+        let immediate = !(row.gated || row.keyed || row.change);
         slots.push(TimerSlot {
-            gate: expression(row.gated && own, row.gate)?,
-            key: expression(row.keyed && own, row.key)?,
+            gate: expression(row.gated, row.gate)?,
+            key: expression(row.keyed, row.key)?,
             armed: immediate,
             current_key: None,
             next_ms: if immediate {
@@ -105,11 +104,10 @@ pub(super) fn gate_step<const DATA: bool>(
     if state.timers.is_empty() {
         return Ok(Vec::new());
     }
-    state.run.ok_or(ActionError::MissingRouter)?;
     let mut updates = Vec::new();
     let mut scope = None;
     for (i, (row, slot)) in p.timers.iter().zip(&state.timers).enumerate() {
-        if !(row.gated || row.keyed) || p.component_timer(i).is_some() {
+        if !(row.gated || row.keyed) {
             continue;
         }
         let scope = scope.get_or_insert_with(|| {
@@ -205,14 +203,17 @@ pub(super) fn transition<const DATA: bool>(
 
 pub(super) fn apply(timers: &mut [TimerSlot], updates: Vec<TimerUpdate>) {
     for u in updates {
-        let slot = &mut timers[u.index];
-        slot.armed = u.armed;
-        slot.current_key = u.key;
-        slot.next_ms = u.next_ms;
-        slot.frame_base = u.frame_base;
-        slot.frame_k = 1;
-        slot.rearmed_live = false;
+        apply_update(&mut timers[u.index], u);
     }
+}
+
+fn apply_update(slot: &mut TimerSlot, u: TimerUpdate) {
+    slot.armed = u.armed;
+    slot.current_key = u.key;
+    slot.next_ms = u.next_ms;
+    slot.frame_base = u.frame_base;
+    slot.frame_k = 1;
+    slot.rearmed_live = false;
 }
 
 pub(super) fn due(timers: &[TimerSlot], plan: &Plan, pending: bool) -> Option<(f64, usize)> {
@@ -263,7 +264,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     cutoff: f64,
 ) -> Result<Vec<SlotsId>, ActionError> {
     let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
-    let (key, context) = if session.plan.component_timer(index).is_some() {
+    let (key, context) = if index >= state.timers.len() {
         let Some((address, t)) = (state.instance_timers.iter())
             .filter(|((i, _), t)| *i == index && t.slot.armed && t.slot.next_ms.is_finite())
             .min_by(|(ka, a), (kb, b)| a.slot.next_ms.total_cmp(&b.slot.next_ms).then(ka.cmp(kb)))
@@ -421,10 +422,7 @@ pub(super) fn reconcile<const DATA: bool>(
                     if let Some(u) =
                         transition::<DATA>(p, state, index, &timer.slot, &mut scope, now_ms)?
                     {
-                        apply(
-                            core::slice::from_mut(&mut timer.slot),
-                            vec![TimerUpdate { index: 0, ..u }],
-                        );
+                        apply_update(&mut timer.slot, u);
                     }
                 }
                 next.insert(key, timer);

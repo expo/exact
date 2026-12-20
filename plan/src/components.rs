@@ -145,20 +145,11 @@ impl Plan {
         })
     }
 
-    /// How many timers are the root's: every def's timers follow them.
+    /// Timer rows before the first component range belong to the root.
     pub fn root_timers(&self) -> usize {
-        (self.component_def_timers.iter())
-            .map(|row| row.timers.start as usize)
-            .min()
-            .unwrap_or(self.timers.len())
-    }
-
-    /// The def whose instances own timer `index`, if a def owns it.
-    pub fn component_timer(&self, index: usize) -> Option<ComponentDefsId> {
-        let index = index as u32;
-        (self.component_def_timers.iter())
-            .find(|row| (row.timers.start..row.timers.start + row.timers.len).contains(&index))
-            .map(|row| row.def)
+        self.component_def_timers
+            .first()
+            .map_or(self.timers.len(), |row| row.timers.start as usize)
     }
 
     /// Whether a press handler accepts the optional mouse record.
@@ -303,6 +294,7 @@ impl Plan {
         if self.component_defs.is_empty()
             && self.component_uses.is_empty()
             && self.component_def_frames.is_empty()
+            && self.component_def_timers.is_empty()
             && self.component_use_frames.is_empty()
             && self.component_slots.is_empty()
         {
@@ -450,7 +442,11 @@ impl Plan {
             // Def timers are one run after the root's, in def order, so the root's are a prefix.
             let mut next = self.root_timers() as u32;
             for (i, row) in self.component_def_timers.iter().enumerate() {
-                if self.def_frame(row.def).is_none() {
+                if (i > 0 && self.component_def_timers[i - 1].def.0 >= row.def.0)
+                    || self
+                        .def_frame(row.def)
+                        .is_none_or(|frame| frame.slots.len == 0)
+                {
                     return Err(bad("component_def_timers", i, "def"));
                 }
                 if row.timers.len == 0 || row.timers.start != next {

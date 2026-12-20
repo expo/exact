@@ -239,3 +239,33 @@ component Bell:
         "a rang at 280 ms"
     );
 }
+
+#[test]
+fn a_definition_cannot_split_its_timers_between_two_ranges() {
+    let mut plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Child()
+      Child()
+component Child:
+  state n = 0
+  action tick:
+    n = n + 1
+  task first mount:
+    after(100, tick)
+  task second mount:
+    after(200, tick)
+  view:
+    text n.toString()
+"#,
+    )
+    .unwrap();
+    let rows = &mut plan.component_def_timers;
+    assert_eq!(rows[0].timers.len, 2);
+    rows[0].timers.len = 1;
+    let mut second = rows[0].clone();
+    second.timers.start += 1;
+    rows.push(second);
+    assert!(plan.validate().is_err());
+}

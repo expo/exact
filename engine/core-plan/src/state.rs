@@ -630,9 +630,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             crate::Due::Timer(index) => {
                 let row = &self.plan.timers[index];
-                if self.plan.component_timer(index).is_some() {
+                if index >= state.timers.len() {
                     // Every instance of the row that fired live at `nominal` takes this sample.
-                    for ((_, _), t) in (state.instance_timers.iter_mut())
+                    for (_, t) in (state.instance_timers.iter_mut())
                         .filter(|((i, _), t)| *i == index && t.fired == Some(nominal))
                     {
                         t.fired = None;
