@@ -216,8 +216,13 @@ pub(super) fn select_opt_in_hosts(
         }
     }
     let reloadable = resident || dynamic_core;
+    let app_accent = exact_core_link::app_accent(plan);
+    let window_tint = reloadable || app_accent.is_some();
     let mut hooks = swift_hooks::SwiftHooks {
         video,
+        app_accent,
+        window_tint,
+        progress_tint: reloadable || (window_tint && crate::selection::native(plan, "Progress")),
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: crate::selection::select_control(plan, canvas, reloadable),
@@ -1110,6 +1115,7 @@ fn link_and_finalize(
         ctx.manifest,
     )?;
     names.apply(&mut opts);
+    opts.app_accent = ctx.hooks.app_accent;
     if let Some((version, build)) = &ctx.versions {
         opts.short_version.clone_from(version);
         opts.build_version.clone_from(build);

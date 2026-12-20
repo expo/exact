@@ -1100,6 +1100,52 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
 }
 
 #[test]
+fn forma_accent_reaches_the_window_only_for_themed_or_stampable_hosts() {
+    let app = super::root().join("apple/tool/tests/accessibility/tint");
+    let source = app.join("app.contract");
+    let (themed, _) = super::origin::compile(&source, super::origin::Target::Core, |errors| {
+        panic!("{errors:?}")
+    })
+    .unwrap();
+    let plain = contract::compile(&fs::read_to_string(source).unwrap()).unwrap();
+    for (plan, resident, dynamic, accent) in [
+        (&themed, false, false, Some([0xc8102eff, 0xff453aff])),
+        (&plain, false, false, None),
+        (&plain, true, false, None),
+        (&plain, false, true, None),
+    ] {
+        exact_core_link::admit_ios(plan, false).unwrap();
+        let hosts = select_opt_in_hosts(
+            plan,
+            &app,
+            false,
+            resident,
+            dynamic,
+            &mut Vec::new(),
+            &super::core_product::Selected::of(&super::BuildAction::Link),
+        )
+        .unwrap();
+        assert!(hosts.radio_segments);
+        assert_eq!(hosts.app_accent, accent);
+        let expected = resident || dynamic || accent.is_some();
+        let mut links = String::new();
+        hosts.emit(&mut links);
+        for read in [
+            "ExactAccentColor",
+            "window.tintColor =",
+            "selectedSegmentTintColor =",
+            "progressTintColor =",
+        ] {
+            assert_eq!(
+                links.contains(read),
+                expected,
+                "{read} resident={resident} dynamic={dynamic}"
+            );
+        }
+    }
+}
+
+#[test]
 fn radio_segments_follow_the_plan_and_reloadable_host() {
     let source = r#"component App:
   state current = "A"
