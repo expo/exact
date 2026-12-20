@@ -624,6 +624,70 @@ fn reading_list_bookmark_follows_the_article_until_the_session_ends() {
 }
 
 #[test]
+fn seeded_colour_change_repaints_only_its_window_and_rechecks_opaque_panels() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column width=32 height=24:
+      column position="relative" width=32 height=12:
+        box width=16 height=12 background-color="#ff0000" tabindex=0
+        box position="absolute" inset=0 z-index=2 background-color="light-dark(#0000ff,#0000ff80)"
+      box width=32 height=12 color-scheme="light" background-color="light-dark(#00ff00,#ff0000)"
+"##,
+    )
+    .unwrap();
+    let start = || Display::boot(plan.clone(), (32, 24), 96).unwrap();
+    let show = |frame, _| Ok(frame);
+    let mut a = start();
+    let mut b = start();
+    a.dispatch(Expose, show).unwrap();
+    b.dispatch(Expose, show).unwrap();
+    let light = b.host.presented().unwrap();
+    assert!(light.controls.is_empty());
+    assert_eq!(light.frame.pixel(4, 4), Some(0xff00_00ff));
+    a.host.set_dark(true);
+    a.dispatch(Tick, show).unwrap();
+    let dark = a.host.presented().unwrap();
+    assert_eq!(dark.controls.len(), 1);
+    assert_eq!(dark.frame.pixel(4, 4), Some(0xff7f_0080));
+    assert_eq!(dark.frame.pixel(4, 16), Some(0xff00_ff00));
+    assert_eq!(b.host.stage().frame, light.frame);
+    a.host.set_dark(true);
+    a.dispatch(Tick, |_, _| panic!("unchanged scheme")).unwrap();
+    a.host.set_dark(false);
+    a.dispatch(Tick, show).unwrap();
+    assert_eq!(a.host.presented().unwrap().frame, light.frame);
+    assert!(a.host.presented().unwrap().controls.is_empty());
+}
+
+#[test]
+fn seeded_dark_quads_remain_dark_on_resize_and_expose() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column width="100%" height="100%" background-color="light-dark(#ffffff,#123456)":
+      box width=8 height=8 background-color="light-dark(#eeeeee,#456789)"
+"##,
+    )
+    .unwrap();
+    let mut app = Display::boot(plan, (32, 24), 96).unwrap();
+    app.host.set_dark(true);
+    let mut paints = 0;
+    for event in [Tick, Resize((64, 48), 96), Expose] {
+        let captured = app.targets().capture(event);
+        app.composed(captured, None, |frame, quads, _| {
+            paints += 1;
+            assert!(frame.pixels.is_empty());
+            assert!(quads.iter().any(|q| q.rgba == 0x123456ff));
+            assert!(quads.iter().any(|q| q.rgba == 0x456789ff));
+            Ok((frame, quads))
+        })
+        .unwrap();
+    }
+    assert_eq!(paints, 3);
+}
+
+#[test]
 fn seeded_dirty_spare_and_failed_resize_preserve_the_displayed_frame() {
     use exact_windows::dispatch_reusing;
     let mut host = boot().host;

@@ -25,6 +25,8 @@ pub(crate) mod shortcut;
 
 #[cfg(feature = "fields")]
 pub(crate) mod entry;
+#[cfg(feature = "system-theme")]
+mod theme;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
@@ -253,13 +255,15 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
     }
-    ShowWindow(hwnd, SW_SHOWNORMAL);
     // A late answer must not keep the input channel connected after close.
-    let notify = !C::NAMES.is_empty();
+    let notify = cfg!(feature = "system-theme") || !C::NAMES.is_empty();
     #[cfg(feature = "player")]
     let notify = notify || app.calls.audio().is_some();
     let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
+    #[cfg(feature = "system-theme")]
+    let _theme = theme::watch(hwnd, targets.clone(), sender.clone().unwrap());
+    ShowWindow(hwnd, SW_SHOWNORMAL);
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
@@ -615,6 +619,10 @@ fn engine<C: crate::Sources>(
         let mut minimized = false;
         let mut caption = String::new();
         loop {
+            #[cfg(feature = "system-theme")]
+            display
+                .host
+                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
             match input.input {
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),

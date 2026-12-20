@@ -18,6 +18,54 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    fn palette(&self) -> crate::paint::Palette {
+        crate::paint::Palette {
+            dark: self.dark,
+            ..Default::default()
+        }
+    }
+
+    /// Recheck covering panels before the next paint. Their opacity
+    /// can change even when layout and the engine revision stay put.
+    pub fn set_dark(&mut self, dark: bool) {
+        if self.dark != dark {
+            self.dark = dark;
+            self.refresh_navigation();
+            self.stale = true;
+        }
+    }
+
+    pub(super) fn refresh_navigation(&mut self) {
+        let navigation = crate::navigation::Navigation::read(
+            &self.snapshot,
+            &self.companion,
+            self.engine.selected_tab_orders(),
+            self.palette(),
+        );
+        if (navigation.visit, &navigation.panels)
+            != (self.navigation.visit, &self.navigation.panels)
+        {
+            self.menus.dismiss(0);
+            self.editor = None;
+        } else {
+            self.menus.refresh(&self.snapshot, &self.companion, |n| {
+                navigation.covered(&self.snapshot, n)
+            });
+        }
+        self.navigation = navigation;
+        self.navigation.back = self.engine.back_top_visit().is_some();
+        if self.editor.as_ref().is_some_and(|e| {
+            let field = e.field;
+            self.inert(field.node)
+                || self
+                    .snapshot
+                    .item(field.node)
+                    .is_none_or(|i| i.node.generation != field.generation)
+        }) {
+            self.editor = None;
+        }
+    }
+
     pub(super) fn apply_aims(&mut self) {
         for aim in std::mem::take(&mut self.aimed) {
             let (name, target) = match aim {
@@ -194,7 +242,7 @@ where
         paint_with::<HARDWARE>(
             &self.view(),
             &self.navigation,
-            Default::default(),
+            self.palette(),
             None,
             pixels,
             native,
@@ -240,6 +288,7 @@ where
         crate::paint::paint_static::<HARDWARE>(
             &self.view(),
             &self.navigation,
+            self.palette(),
             pixels,
             quads,
             previous,
