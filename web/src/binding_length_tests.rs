@@ -197,3 +197,66 @@ fn a_changing_string_cannot_supply_a_numeric_style() {
         refused(&request, "needs finite constant alternatives");
     }
 }
+
+#[test]
+fn string_choices_fold_for_every_style() {
+    for (view, css) in [
+        (
+            "view color=`#${tone == \"a\" ? \"ff0000\" : \"0000ff\"}`",
+            r#"((s0==="a")?"color:#ff0000ff;":"color:#0000ffff;")"#,
+        ),
+        (
+            "view border-color=(tone == \"a\" ? \"#111111\" : tone == \"b\" ? \"#222222\" : \"#333333\")",
+            r#"((s0==="a")?"border-top-color:#111111ff;":((s0==="b")?"border-top-color:#222222ff;":"border-top-color:#333333ff;"))"#,
+        ),
+        (
+            "svg:\n        path d=\"M0 0\" fill=`#${tone == \"a\" ? \"ff0000\" : \"0000ff\"}`",
+            r#"((s0==="a")?"fill:#ff0000ff;":"fill:#0000ffff;")"#,
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state tone = "a"
+  action next:
+    tone = "b"
+  view:
+    column:
+      button "Next" press=next
+      {view}
+"#
+        );
+        let (_temp, request) = fixture(&source);
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(css), "{view}");
+    }
+}
+
+// Each flag doubles the joined template's alternatives. Without a charge
+// the join prints every copy and publication does not finish.
+#[test]
+fn a_string_template_with_many_flags_exceeds_the_work_budget() {
+    let flags = 0..26;
+    let states: String = flags
+        .clone()
+        .map(|i| format!("  state b{i} = false\n"))
+        .collect();
+    let writes: String = flags
+        .clone()
+        .map(|i| format!("    b{i} = !b{i}\n"))
+        .collect();
+    let holes: String = flags
+        .map(|i| format!("${{b{i} ? \"1\" : \"2\"}}"))
+        .collect();
+    let source = format!(
+        r#"component App:
+{states}  action next:
+{writes}  view:
+    column:
+      button "Next" press=next
+      view background-color=`#{holes}`
+"#
+    );
+    let (_temp, request) = fixture(&source);
+    refused(&request, "expression probe exceeded its work budget");
+}
