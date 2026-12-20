@@ -566,28 +566,44 @@ pub(crate) fn script(
     } else {
         ""
     });
-    let adopt_rows = crate::viewport_list::adopt_rows(plan, development, startup);
-    // Metadata lives in the document head. It has no cold child in the keyed pane.
-    let adopt_rows = if crate::head::enabled(plan) {
-        format!("if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);{adopt_rows}")
+    let viewport_lists = crate::viewport_list::enabled(plan);
+    let mode_sheet = census.fragment.is_some() && !census.mode_css.is_empty() && !viewport_lists;
+    let ordered = root_only
+        && plan.facts.fixed_buttons.get().is_none()
+        && !mode_sheet
+        && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
+    let cold_rows = !development
+        && !ordered
+        && !mode_sheet
+        && !plan.facts.range_selection.get()
+        && !(routed && crate::routes::split::active(plan, census))
+        && crate::tx_opt::cold_rows(plan, census);
+    let cold_patch = cold_rows
+        && !platform
+        && !focus
+        && !retire
+        && (!restore_controls || controls.ordinary)
+        && crate::tx_opt::cold_patch_eligible(plan, census);
+    let fast_adopt = cold_rows && viewport_lists;
+    let adoption = if cold_patch {
+        String::new()
+    } else if fast_adopt {
+        crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
-        adopt_rows.into()
+        crate::viewport_list::adoption(plan, development, startup, page.window_baked, &adopt_site)?
     };
-    let runtime = crate::control_emission::parts(
-        &runtime,
-        &[
-            ("adopt-rows", &adopt_rows),
-            (
-                "window-adopt",
-                if page.window_baked {
-                    "&&row.windowPitch===undefined"
-                } else {
-                    ""
-                },
-            ),
-            ("adopt-site", &adopt_site),
-        ],
-    )?;
+    let runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
+    let cooperative = fast_adopt && data_module;
+    census.cooperative_boot |= cooperative;
+    let runtime = if cooperative {
+        events::replace_once(
+            &runtime,
+            "/*clock.entry*/",
+            "if(turn.boot){turn.boot.push(arguments);return 'Deferred';}/*clock.entry*/",
+        )?
+    } else {
+        runtime
+    };
     let runtime = if routed {
         route_turn(plan, runtime, local, data_module)?
     } else {
@@ -723,6 +739,15 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    let runtime = if cooperative {
+        events::replace_once(
+            &runtime,
+            "function platformSample(first=false){platformFrame=null;",
+            "function platformSample(first=false){platformFrame=null;if(turn.boot)return;",
+        )?
+    } else {
+        runtime
+    };
     let runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
     let runtime = crate::world::wire(plan, runtime)?;
     let runtime = crate::media::wire(plan, runtime)?;
@@ -811,8 +836,6 @@ pub(crate) fn script(
         js.push_str(&crate::resource::each_runtime(plan, each, named)?);
         js.push('\n');
     }
-    let viewport_lists = crate::viewport_list::enabled(plan);
-    let mode_sheet = census.fragment.is_some() && !census.mode_css.is_empty() && !viewport_lists;
     if mode_sheet {
         js.push_str("const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));");
     }
@@ -1040,10 +1063,6 @@ pub(crate) fn script(
         dom
     };
     let dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
-    let ordered = root_only
-        && plan.facts.fixed_buttons.get().is_none()
-        && !mode_sheet
-        && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
     let mut dom = if ordered {
         dom
     } else {
@@ -1053,19 +1072,6 @@ pub(crate) fn script(
         const ROWS: &str = "for(const row of rows){";
         dom = events::replace_once(&dom, ROWS, &format!("{ROWS}$work.patchRows++;"))?;
     }
-    let cold_patch = !ordered
-        && !plan.facts.range_selection.get()
-        && crate::tx_opt::cold_patch_eligible(
-            plan,
-            development,
-            restore_controls && !controls.ordinary,
-            census,
-            focus,
-            retire,
-            split,
-            mode_sheet,
-            viewport_lists,
-        );
     if cold_patch {
         dom = crate::tx_patch::wire_cold_patch(
             dom,
@@ -1290,11 +1296,39 @@ pub(crate) fn script(
         if cold_patch {
             crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), has_kept);
         } else {
-            js.push_str(crate::routes::requests::adopt(plan));
+            if fast_adopt {
+                js.push_str("const coldMatch=!location.search&&!location.hash");
+                if routed {
+                    js.push_str("&&!(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router");
+                }
+                if !persisted_slots.is_empty() {
+                    js.push_str(
+                        "&&PERSIST_SLOTS.every(row=>row.saved===persistSnapshot(row.initial))",
+                    );
+                }
+                js.push(';');
+            }
+            if cooperative {
+                js.push_str("function activate(rows){const queued=turn.boot;turn.boot=null;if(hidden||!r.isConnected)return false;adopt(r,rows);");
+            } else {
+                js.push_str(crate::routes::requests::adopt(plan));
+            }
+            if fast_adopt && plan.facts.mounted_refs && focus {
+                js.push_str("mountedReferences([]);");
+            }
             if plan.facts.worlds.enabled() {
                 js.push_str("worldStart();");
             }
             controls.boot_turn(&mut js, development, platform, page.cold.actions());
+            if cooperative {
+                // The route loader owns both pauses and keeps capturing presses
+                // until it calls the continuation with the prepared descriptors.
+                js.push_str(concat!(
+                    "for(const args of queued)turn(...args);}turn.boot=[];",
+                    "const resume=activate.bind(null,view());",
+                    "if(document.currentScript)resume();else return [coldMatch,resume];"
+                ));
+            }
         }
         js.push_str("})();</script>");
     }

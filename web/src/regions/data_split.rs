@@ -30,7 +30,18 @@ const SCRIPT_END: &str = "})();</script>";
 /// press gets back the values its fields held when it was pressed, a later one only the edits made
 /// since the press before it, and after the last a field edited since gets what it holds now, each
 /// change delivered as the input it was. Any other field keeps what the presses left in it.
-fn runtime(library: Option<&str>, mouse: bool) -> String {
+fn runtime(library: Option<&str>, mouse: bool, cooperative: bool) -> String {
+    // Keep the capture listener installed between tasks. Read the last draft
+    // after the last yield, before activation can publish a new field value.
+    let argument = library.map_or("", |_| ",regionLibrary");
+    let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();";
+    let open = format!("m.default(regionScript{argument})");
+    let (before, after) = if cooperative {
+        let start = format!(";{YIELD_BOOT}{remove}const [match,resume]={open}??[];if(background&&match)await pause();const ");
+        (start, "if(resume?.()===false)return;".to_owned())
+    } else {
+        (",".to_owned(), format!("{remove}{open};"))
+    };
     format!(
         concat!(
             "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=new Map();",
@@ -46,15 +57,14 @@ fn runtime(library: Option<&str>, mouse: bool) -> String {
             "if(Array.isArray(rs?.tabs))for(const t of rs.tabs)",
             "if(t?.[0]===rs.tab&&Array.isArray(t?.[1]))for(const e of t[1])",
             "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1]);",
-            "return regionOpening??=Promise.all(routes.map(regionModule)).then(([m])=>{{",
-            "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling,",
+            "return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
+            "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if(n.isConnected&&(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "n.value=value;n.checked=checked;",
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
-            "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();",
-            "m.default(regionScript{argument});",
+            "{after}",
             "let last;for(const[n,values{event}]of held){{put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
@@ -62,9 +72,19 @@ fn runtime(library: Option<&str>, mouse: bool) -> String {
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
         click = crate::active::events::replay_click(mouse),
         library = library.unwrap_or_default(),
-        argument = if library.is_some() { ",regionLibrary" } else { "" },
+        before = before,
+        after = after,
+        wait = if cooperative { "async" } else { "" },
     )
 }
+
+const YIELD_BOOT: &str = concat!(
+    "const pause=()=>globalThis.scheduler?.postTask?scheduler.postTask(()=>{},{priority:'background'}):",
+    "new Promise(done=>{const {port1,port2}=new MessageChannel();",
+    "port1.onmessage=()=>{port1.close();port2.close();done()};port2.postMessage(0)});",
+    "const background=!rs&&!location.search&&!location.hash&&!document.querySelector('style[data-exact-viewport-pending]');",
+    "if(background){await pause();if(!r.isConnected)return;}"
+);
 
 /// The runtime module's own bindings, which shared code may not read as globals.
 const RUNTIME_NAMES: [&str; 5] = [
@@ -327,7 +347,7 @@ pub(crate) fn split(
         &mut region_files,
         &format!(
             "const regionPaths={manifest};{}",
-            runtime(library.as_deref(), mouse)
+            runtime(library.as_deref(), mouse, census.cooperative_boot)
         ),
     );
     let integrity: BTreeMap<_, _> = region_files

@@ -54,7 +54,7 @@ beforeAll(async () => {
   publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/data-split-')));
   for (const [name, app] of [['notes', 'apps/notes'], ['routes', 'apps/web-fixture/routes'],
-    ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes']]) {
+    ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes']]) {
     sites[name] = publish(name, app);
     sites[name + 'Whole'] = publish(name + '-whole', app, false);
     assert.equal(sites[name].regions.data, true, name);
@@ -371,6 +371,110 @@ const stayedBack = reading => assert.deepEqual(reading, {url: '', heading: 'Home
 const landedOnce = reading => assert.deepEqual(reading, {refused: '0', landed: '1', fetches: 2, errors: []});
 
 for (const engine of Object.keys(engines)) {
+  test(`${engine} unchanged viewport results skip a second walk at activation`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(sites.searchWhole.out, async origin => {
+      const {page, errors} = await openPage(browser);
+      await page.addInitScript(() => {
+        const children = Object.getOwnPropertyDescriptor(Element.prototype, 'children').get;
+        window.walks = 0;
+        Object.defineProperty(Element.prototype, 'children', {get() {
+          if (this.dataset.testid === 'result') walks++;
+          return children.call(this);
+        }});
+      });
+      await page.goto(origin);
+      await texted(page, 'width', String(page.viewportSize().width));
+      assert.equal(await page.title(), 'Search rows');
+      assert.equal(await page.locator('template[data-head]').count(), 1);
+      const target = await page.getByTestId('pick').getAttribute('aria-controls');
+      assert.ok(target);
+      assert.equal(await page.getByTestId('log').getAttribute('id'), target);
+      assert.equal(await page.getByTestId('result').count(), 64);
+      assert.equal(await page.evaluate(() => walks), 0);
+      await page.getByTestId('search').fill('row');
+      await page.getByTestId('pick').click();
+      await texted(page, 'log', 'row/');
+      await page.goto(origin);
+      await texted(page, 'log', 'row/');
+      assert.ok(await page.evaluate(() => walks > 0));
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  });
+  test(`${engine} split viewport boot keeps edits and clicks in order across tasks`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(sites.search.out, async origin => {
+      const context = await browser.newContext();
+      const {page, errors} = await openPage(context);
+      await page.setViewportSize({width: 390, height: 844});
+      await page.addInitScript(() => {
+        window.priorities = [];
+        window.saved = new Promise(resolve => addEventListener('storage', () => resolve(), {once: true}));
+        Object.defineProperty(window, 'scheduler', {value:{postTask(run, {priority}) {
+          priorities.push(priority);
+          return new Promise(resolve => { window.resume = () => { delete window.resume; resolve(run()); }; });
+        }}});
+      });
+      await page.goto(origin, {waitUntil:'domcontentloaded'});
+      for (const draft of ['a', 'ab']) {
+        await page.waitForFunction(() => window.resume || document.querySelector('input')?._control);
+        assert.equal(await page.evaluate(() => typeof window.resume), 'function');
+        await page.getByTestId('search').fill(draft);
+        await page.getByTestId('pick').click();
+        if (draft === 'ab') {
+          await page.getByTestId('search').fill('abc');
+          const peer = await context.newPage();
+          await peer.goto(origin);
+          await peer.waitForFunction(() => document.querySelector('input')?._control);
+          await peer.getByTestId('search').fill('peer');
+          await peer.getByTestId('pick').click();
+          await peer.close();
+          await page.evaluate(() => window.saved);
+          assert.equal(await page.getByTestId('log').textContent(), '');
+          await page.setViewportSize({width: 640, height: 844});
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await page.getByTestId('width').textContent(), '390');
+        }
+        await page.evaluate(() => window.resume());
+      }
+      await texted(page, 'log', 'peer/a/ab/');
+      assert.equal(await page.getByTestId('accepted').textContent(), 'abc');
+      assert.equal(await page.getByTestId('search').inputValue(), 'abc');
+      assert.equal(await page.getByTestId('width').textContent(), '640');
+      assert.equal(await page.title(), 'Search rows');
+      assert.deepEqual(await page.evaluate(() => priorities), ['background', 'background']);
+      assert.deepEqual(errors, []);
+      await noViolations(page, 'viewport boot');
+      await context.close();
+    });
+  });
+  test(`${engine} split viewport boot uses message tasks without a scheduler`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(sites.search.out, async origin => {
+      const {page, errors} = await openPage(browser);
+      await page.setViewportSize({width: 390, height: 844});
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'scheduler', {value: undefined});
+        window.channels = 0;
+        window.MessageChannel = class extends MessageChannel {
+          constructor() { super(); channels++; }
+        };
+      });
+      await page.goto(origin);
+      await page.waitForFunction(() => document.querySelector('input')?._control);
+      assert.equal(await page.evaluate(() => channels), 2);
+      await page.getByTestId('search').fill('find');
+      await page.getByTestId('pick').click();
+      await texted(page, 'log', 'find/');
+      await page.setViewportSize({width: 640, height: 844});
+      await page.goto(origin);
+      await texted(page, 'width', '640');
+      assert.equal(await page.evaluate(() => channels), 0);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  });
   test(`${engine} split notes fetches a route's module when it first shows the route`, async () => {
     const {out, regions} = sites.notes;
     const {continuation: runtime, templates} = regions;
