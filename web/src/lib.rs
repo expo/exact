@@ -1018,6 +1018,7 @@ fn prepare_inner(
         &mut files,
         &mut region_scripts,
         &mut activations,
+        &mut census.boots,
     );
     if cache_session {
         output::cache_session(&mut files, &activations);
