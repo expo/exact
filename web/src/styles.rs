@@ -997,7 +997,15 @@ pub(crate) fn value(
         (Printer::Text, RowValue::Placement(v)) => v.css(),
         (Printer::Text, RowValue::Transform(v)) => v.css(),
         (Printer::Text, RowValue::TransformOrigin(v)) => v.css(),
-        (Printer::Text, RowValue::AnimationTimeline(v)) if v.clock().is_none() => v.css(),
+        (Printer::Text, RowValue::AnimationTimeline(v)) => {
+            if v.clock().is_some() {
+                return Err(format!(
+                    "{} has no CSS equivalent. Use auto for the document timeline or name a scroll timeline.",
+                    v.css()
+                ));
+            }
+            v.css()
+        }
         (Printer::Text, RowValue::AnimationRange(v)) => v.css(),
         (Printer::Text, RowValue::TimelineScope(v)) => v.css(),
         (Printer::Text, RowValue::TimelineName(v)) => v.css(),

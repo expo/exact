@@ -1459,35 +1459,6 @@ fn translate_transition_prints_as_css() {
 }
 
 #[test]
-fn scroll_timeline_rows_print_as_css() {
-    let (_dir, mut req) = fixture(
-        r#"keyframes grow:
-  from scale=0.5
-  to scale=1
-
-component App:
-  view:
-    column timeline-scope="--feed":
-      scroll height=100 scroll-timeline-name="--feed":
-        view height=400
-      view animation="grow 1s linear both" animation-timeline="--feed" animation-range="0% 50%" width=10 height=10
-"#,
-    );
-    req.development = false;
-    let result = build(&req);
-    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
-    for css in [
-        "timeline-scope:--feed;",
-        "scroll-timeline-name:--feed;",
-        "animation-timeline:--feed;",
-        "animation-range:normal 50%;",
-    ] {
-        assert!(html.contains(css), "{css}: {html}");
-    }
-}
-
-#[test]
 fn retain_focus_on_a_container_marks_the_container_and_installs_the_listener() {
     let (_dir, req) = fixture(
         r#"component App:

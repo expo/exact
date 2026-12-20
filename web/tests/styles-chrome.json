@@ -6876,6 +6876,12 @@
    "absent": false,
    "inherited": false
   },
+  "animation_timeline=\"view()\"": {
+   "generated": "position:relative;display:flex;animation-timeline:view();",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
   "animation_timeline=<absent>": {
    "generated": "position:relative;display:flex;",
    "same": true,
@@ -6896,6 +6902,12 @@
   },
   "animation_range=\"10px 200px\"": {
    "generated": "position:relative;display:flex;animation-range:10px 200px;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "animation_range=\"entry 10% exit 80%\"": {
+   "generated": "position:relative;display:flex;animation-range:entry 10% exit 80%;",
    "same": true,
    "absent": false,
    "inherited": false
