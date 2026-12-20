@@ -22,6 +22,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     #[cfg(exact_native)]
     let native_tables = links.native.map_or(0, |unit| unit.mask());
     let host = target.presenter();
+    let preview = links.preview(host);
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let (styles, clips) = (links.styles, links.clips);
     let uikit = native_tables::uikit_scene(host, links.style_column);
@@ -75,7 +76,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let writer = links.property_mask & CLIPBOARD_WRITER != 0;
     let mut required = None;
     let mut admits_clipboard = |site| {
-        host.supports_clipboard()
+        (preview || host.supports_clipboard())
             && links
                 .clipboard
                 .is_some_and(|check| check(p, site, writer, &mut required))
@@ -138,12 +139,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 let dormant_copy = copy && !writer;
                 let name = if copy && writer { "copyText" } else { name };
                 if !dormant_copy && (!controls() || name == support::ROOT_FONT_COMMAND) {
-                    // The native openers cannot yet send `opened`
-                    // or `failed` back to a named element.
+                    // A recorded or delegated URL has no result to send to a named element.
                     if SELECT & HOST_COMMANDS != 0
                         && name == "openURL"
                         && i.args[1] == 2
-                        && (host == AdmissionHost::AppKit || uikit || android_opener(host))
+                        && url_opener(host, uikit, preview)
                     {
                         record("command.openURL.reply", count);
                     } else {
@@ -922,7 +922,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             {
                 a.count_str("node.Audio", 1, true);
             }
-            if !matches!(host, UIKit | AppKit | AndroidCanvas) {
+            if !preview && !matches!(host, UIKit | AppKit | AndroidCanvas) {
                 for id in n.bindings.iter() {
                     if native_tables::requests_playback_controls(p, &p.binding(id)) {
                         a.count_str("value.prop.controls", 1, true);

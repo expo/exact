@@ -347,8 +347,11 @@ pub fn sets_root_font(used: &Counts) -> bool {
 }
 
 #[inline]
-fn android_opener(host: AdmissionHost) -> bool {
-    support::URL_ROWS && host == AdmissionHost::AndroidCanvas
+fn url_opener(host: AdmissionHost, uikit: bool, preview: bool) -> bool {
+    preview
+        || uikit
+        || host == AdmissionHost::AppKit
+        || (support::URL_ROWS && host == AdmissionHost::AndroidCanvas)
 }
 
 impl Links {
@@ -481,11 +484,18 @@ impl Links {
         self.target_lookup::<SELECT>(self.admission_host())
     }
 
+    fn preview(&self, host: AdmissionHost) -> bool {
+        cfg!(not(exact_core_product))
+            && host == AdmissionHost::Portable
+            && self.native.is_some_and(|tables| tables.preview)
+    }
+
     fn target_lookup<const SELECT: u32>(
         self,
         host: AdmissionHost,
     ) -> impl Fn(&str) -> Option<Lower> {
         let host = host.presenter();
+        let preview = self.preview(host);
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
@@ -529,7 +539,7 @@ impl Links {
                         && (appkit || host == AdmissionHost::Gtk || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| {
-                    (host.supports_clipboard()
+                    ((preview || host.supports_clipboard())
                         && key == "command.copyText"
                         && self.property_mask & CLIPBOARD_WRITER != 0)
                         .then_some(Lower::Metadata)
@@ -550,8 +560,8 @@ impl Links {
                 .or_else(|| {
                     (selected & HOST_COMMANDS != 0
                         && ((matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && key == "command.share")
-                            || ((appkit || uikit) && matches!(key, "command.scrollIntoView" | "command.scrollBy" | "command.openURL" | "command.selectText" | "command.setRangeText"))
-                            || (android_opener(host) && key == "command.openURL")
+                            || ((appkit || uikit) && matches!(key, "command.scrollIntoView" | "command.scrollBy" | "command.selectText" | "command.setRangeText"))
+                            || (url_opener(host, uikit, preview) && key == "command.openURL")
                             || (appkit && key.strip_prefix("command.").is_some_and(appkit_command))))
                     .then_some(Lower::Metadata)
                 })
