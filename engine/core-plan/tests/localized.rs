@@ -1,50 +1,87 @@
-//! `t` reads the plan's localized texts in the table the place's locale resolves to (LLP 1060).
+//! The locale is available to initializers even without a host resource (LLP 1060 §2).
 use exact_core_data::host_facts::HostFacts;
-use exact_plan::{DerivesId, Plan, SlotsId, Value};
+use exact_core_plan::{Admitted, Session, StyleColumn};
+use exact_plan::Plan;
 
-fn plan() -> Plan {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../semantics/corpus/localized/texts.contract");
-    Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
+fn catalog() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract")
+}
+
+fn place(locale: &str) -> HostFacts {
+    HostFacts {
+        locale: locale.into(),
+        resolved_locale: locale.into(),
+        ..HostFacts::default()
+    }
+}
+
+fn text(session: &Session<false>, name: &str) -> exact_core::scene_delta::Text {
+    let id = session.target(name).unwrap();
+    session.reader().get(id).unwrap().text
 }
 
 #[test]
-fn t_reads_the_base_table_then_the_place_locale_table() {
-    let p = plan();
-    let mut session =
-        exact_core_link::boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web)
-            .unwrap();
-    let first = p
-        .slots
-        .iter()
-        .position(|s| p.str(s.name) == "first")
+fn t_uses_the_launch_place_and_tracks_changes_to_the_resolved_table() {
+    let p = Plan::decode(&contract::compile_path(&catalog()).unwrap().encode()).unwrap();
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    let admitted = Admitted::<false, { u32::MAX }>::new(p, links).unwrap();
+    let base = admitted.boot(1, Default::default(), "/", 0.).unwrap();
+    assert_eq!(text(&base, "first"), "No placeholders");
+    assert_eq!(text(&base, "greeting"), "Hello, Ada!");
+
+    let mut session = admitted
+        .boot_with_facts(2, Default::default(), "/", 0., Some(place("fr-CA")))
         .unwrap();
-    let greeting = p
-        .derives
-        .iter()
-        .position(|d| p.str(d.name) == "greeting")
-        .unwrap();
-    let read = |s: &exact_core_plan::Session| {
-        (
-            s.slot(SlotsId(first as u32)).cloned(),
-            s.derive(DerivesId(greeting as u32)).cloned(),
-        )
-    };
+    assert_eq!(text(&session, "first"), "Sans paramètres");
+    assert_eq!(text(&session, "greeting"), "Bonjour, Ada !");
+    assert_eq!(text(&session, "count"), "3 items, 3 again; done=false");
+    let epoch = session.reader().epoch();
+    assert!(!session.update_host_facts(place("fr-FR")).unwrap());
+    assert_eq!(session.reader().epoch(), epoch);
+    assert!(session.update_host_facts(place("de")).unwrap());
+    assert_eq!(text(&session, "greeting"), "Hello, Ada!");
+    assert_eq!(text(&session, "first"), "Sans paramètres");
+}
+
+#[test]
+fn the_clock_reports_the_same_table_as_t() {
+    let plan = contract::compile_path_source(
+        &catalog(),
+        r#"component App:
+  resource wall = exactTime()
+  view:
+    text `${wall.locale} (${wall.resolvedLocale}) ${t("plain")}`
+"#,
+    )
+    .unwrap();
+    let mut session = exact_core_link::boot_at_with_facts(
+        plan,
+        1,
+        Default::default(),
+        "/",
+        0.,
+        StyleColumn::Web,
+        Some(place("fr-CA")),
+    )
+    .unwrap();
     assert_eq!(
-        read(&session),
-        (
-            Some(Value::str("No placeholders")),
-            Some(Value::str("Hello, Ada!"))
-        )
+        session.reader().node_at(0).unwrap().text,
+        "fr-CA (fr) Sans paramètres"
     );
-    let fr = HostFacts {
-        locale: "fr-CA".into(),
-        ..HostFacts::default()
-    };
-    assert!(session.update_host_facts(fr).unwrap());
+    let limit = session.limits().outcome_records;
+    session.limits().outcome_records = session.core().outcomes().len();
+    assert!(session.update_host_facts(place("de")).is_err());
+    session.limits().outcome_records = limit;
+    assert_eq!(session.host_facts().unwrap().locale, "fr-CA");
     assert_eq!(
-        read(&session).1,
-        Some(Value::str("Bonjour, Ada !")),
-        "a place in fr reads fr.json"
+        session.reader().node_at(0).unwrap().text,
+        "fr-CA (fr) Sans paramètres"
+    );
+
+    assert!(session.update_host_facts(place("de")).unwrap());
+    assert_eq!(
+        session.reader().node_at(0).unwrap().text,
+        "de (en) No placeholders"
     );
 }

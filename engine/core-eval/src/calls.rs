@@ -607,8 +607,8 @@ impl Args<'_> {
             lists::sum(self.items(0)?).ok_or_else(|| self.mismatch())?,
         ))
     }
-    /// `t(locale, key, [name, value, ...])`: the key's text in the locale's table, or the
-    /// base's, with each placeholder filled from its pair (LLP 1060 D2).
+
+    /// The compiler converts placeholder values to strings before calling `t` (LLP 1060 §3).
     fn t(&mut self) -> Result<Value, Trap> {
         let (locale, key, pairs) = (self.text(0)?, self.text(1)?, self.items(2)?);
         let text = self
@@ -616,8 +616,10 @@ impl Args<'_> {
             .localized(locale, key)
             .ok_or_else(|| self.mismatch())?;
         let value = |name: &str| {
-            let at = pairs.chunks(2).position(|p| p[0].as_str() == Some(name))?;
-            pairs.get(2 * at + 1)?.as_str()
+            pairs
+                .chunks_exact(2)
+                .find(|p| p[0].as_str() == Some(name))?[1]
+                .as_str()
         };
         let filled = exact_plan::strings::fill(text, value, MAX_STRING)
             .ok_or(Trap::StringTooLong { pc: self.pc })?;

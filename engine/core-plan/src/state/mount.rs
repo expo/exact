@@ -261,8 +261,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         },
         ..State::default()
     };
-    if let (true, Some(facts), Some(data)) = (DATA, host_facts, state.data.as_mut()) {
-        data.replace_host_facts(facts);
+    // A slot initializer can read the locale before its row exists. The launch
+    // sample is available here even when the plan has no host resources.
+    let mut changes = BTreeMap::new();
+    let (locale, _) = state.stage_host_facts::<DATA>(p, host_facts);
+    if let Some((slot, table)) = locale {
+        changes.insert(slot.0 as usize, Value::str(table));
     }
     if CARRY {
         if let Some(seed) = carry.as_deref_mut() {
@@ -284,8 +288,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             let _ = data.enable_accounts();
         }
     }
-    // An initializer may read the locale slot `t` reads before the slot's own row.
-    let changes: BTreeMap<_, _> = launch_locale(p, &state).into_iter().collect();
     let guard_res = match state.router {
         Some(link) => (link.operations.lower)(p, &mut state, lower)?,
         None => BTreeSet::new(),
@@ -972,14 +974,6 @@ pub(super) fn windowed_parent<const SELECT: u32>(plan: &Plan, parent: exact_plan
         return false;
     }
     crate::lists::enabled(plan, parent)
-}
-
-/// The locale slot `t` reads, with the table the launch place's locale resolves to; a boot
-/// without a place reads the base table (LLP 1060 D4).
-fn launch_locale(plan: &Plan, state: &State) -> Option<(usize, Value)> {
-    let facts = state.data.as_ref().and_then(|d| d.host_facts());
-    let table = plan.resolve_locale(facts.map_or("", |f| f.locale.as_str()))?;
-    Some((plan.locale?.0 as usize, Value::str(table)))
 }
 
 // Apply a valid setting in declaration order, before any dependent initializer,

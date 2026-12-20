@@ -72,7 +72,7 @@ impl<V, B, D> Bindings<V, B, D> {
         // A boot stages a host-supplied slot before its row exists.
         let value = changes
             .get(&id)
-            .or_else(|| Some(&self.slots.get(id)?.value))?;
+            .or_else(|| self.slots.get(id).map(|slot| &slot.value))?;
         reads.insert(id);
         Some(value)
     }
