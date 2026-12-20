@@ -50,7 +50,7 @@ impl RevalidationResult {
 
 type Displaced = (NodeKey, Option<NodeCache>, Option<LeafMemo>);
 
-pub(crate) const NO_NODE: NodeKey = NodeKey {
+const NO_NODE: NodeKey = NodeKey {
     index: u32::MAX,
     generation: u32::MAX,
 };

@@ -5,10 +5,6 @@ use crate::fragment::CompactIntrinsicKey;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
-const NO_NODE: NodeKey = NodeKey {
-    index: u32::MAX,
-    generation: u32::MAX,
-};
 const NO_FRAGMENT: FragmentId = FragmentId(u32::MAX);
 
 /// One question a parent solver asked a child during the parent's most recent run,
@@ -551,7 +547,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                         *s == solver && *ak == ck && *asp == sp
                     }
                     (CacheInput::Intrinsic(inp), ObservedEntry::Intrinsic(s, ia)) => {
-                        *s == solver && ia.input == CompactIntrinsicKey::pack(solver, inp)
+                        *s == solver && ia.input.matches(solver, inp)
                     }
                     _ => false,
                 });
@@ -561,18 +557,26 @@ impl<T: LayoutTree> LayoutJob<T> {
                     return;
                 }
                 let at = already.unwrap_or(obs.questions.len());
-                let entry = match (kind, answer) {
-                    (CacheInput::Box(ck, sp, _), FrameAnswer::Layout(frag)) => {
-                        (!already.is_some_and(|i| matches!(obs.questions.as_slice()[i], ObservedEntry::Box(_, _, _, f) if f == frag)))
-                            .then_some(ObservedEntry::Box(ck, solver, sp, frag))
+                let unchanged = match (obs.questions.as_slice().get(at), answer) {
+                    (Some(ObservedEntry::Box(_, _, _, old)), FrameAnswer::Layout(f)) => *old == f,
+                    (Some(ObservedEntry::Intrinsic(_, old)), FrameAnswer::Intrinsic(s)) => {
+                        old.sizes == s
                     }
-                    (CacheInput::Intrinsic(inp), FrameAnswer::Intrinsic(sizes)) => {
-                        (!already.is_some_and(|i| matches!(&obs.questions.as_slice()[i], ObservedEntry::Intrinsic(_, ia) if ia.sizes == sizes)))
-                            .then(|| ObservedEntry::Intrinsic(solver, alloc::rc::Rc::new(IntrinsicAnswer { input: CompactIntrinsicKey::pack(solver, inp), sizes })))
-                    }
-                    _ => return,
+                    _ => false,
                 };
-                if let Some(entry) = entry {
+                if !unchanged {
+                    let entry = match (kind, answer) {
+                        (CacheInput::Box(ck, sp, _), FrameAnswer::Layout(f)) => {
+                            ObservedEntry::Box(ck, solver, sp, f)
+                        }
+                        (CacheInput::Intrinsic(input), FrameAnswer::Intrinsic(sizes)) => {
+                            ObservedEntry::Intrinsic(
+                                solver,
+                                alloc::rc::Rc::new(IntrinsicAnswer::new(solver, input, sizes)),
+                            )
+                        }
+                        _ => return,
+                    };
                     entry.retain(arena);
                     if let Some(idx) = already {
                         obs.questions.replace_at(idx, entry).release(arena);

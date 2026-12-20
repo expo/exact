@@ -364,12 +364,17 @@ pub struct ExclusionSpace {
     pub rects: Box<[ExclusionRect]>,
 }
 
-fn shrink_index(
+fn remove_interned(
     index: &mut HashTable<u32>,
     next: &mut u32,
     id: u32,
+    hash: u64,
     hash_of: impl Fn(&u32) -> u64,
 ) {
+    index
+        .find_entry(hash, |&candidate| candidate == id)
+        .expect("missing interned id")
+        .remove();
     let live = index.len();
     if live == 0 {
         *next = 0;
@@ -384,9 +389,8 @@ fn shrink_index(
     }
 }
 
-/// Values by id and ids by value. Each value is stored once in `values` with its
-/// cached hash; `by_value` stores only 4-byte ids so growing or probing never
-/// duplicates or rehashes the payload.
+/// The index holds only ids. Growing it reads the cached hashes from the pages
+/// that own the values.
 pub(crate) struct Interner<T> {
     next: u32,
     by_value: HashTable<u32>,
@@ -450,12 +454,8 @@ impl<T: Eq + Hash> Interner<T> {
             return false;
         }
         let (hash, _, _) = self.values.remove(&id).unwrap();
-        if let Ok(entry) = self.by_value.find_entry(hash, |&entry_id| entry_id == id) {
-            entry.remove();
-        }
-        let values = &self.values;
-        shrink_index(&mut self.by_value, &mut self.next, id, |&entry_id| {
-            values.get(&entry_id).expect("unknown interned value").0
+        remove_interned(&mut self.by_value, &mut self.next, id, hash, |other| {
+            self.values.get(other).expect("unknown interned value").0
         });
         true
     }
@@ -586,12 +586,8 @@ impl SpaceInterner {
         if self.recent[slot].1 == id {
             self.recent[slot] = (0, EMPTY_SPACE_SLOT);
         }
-        if let Ok(entry) = self.by_value.find_entry(hash, |&entry_id| entry_id == id.0) {
-            entry.remove();
-        }
-        let values = &self.values;
-        shrink_index(&mut self.by_value, &mut self.next, id.0, |&entry_id| {
-            values.get(&entry_id).expect("unknown space").0.hash
+        remove_interned(&mut self.by_value, &mut self.next, id.0, hash, |other| {
+            self.values.get(other).expect("unknown space").0.hash
         });
     }
     #[inline]
