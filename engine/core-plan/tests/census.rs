@@ -275,11 +275,26 @@ fn census() {
             writeln!(ledger, "refused\t{key}\t{}\t{uses}", refused_plans[key]).unwrap();
         }
     }
-    let catalogue = format!("census{}.tsv", exact_core_plan::CATALOGUE);
+    // Field and image builds have the same census as their host.
+    let catalogue = match exact_core_plan::CATALOGUE {
+        "-fields" | "-images" if cfg!(exact_native) => "-native",
+        "-images" => "",
+        name => name,
+    };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
-        .join(catalogue);
+        .join(format!("census{catalogue}.tsv"));
     let stored = fs::read_to_string(&path).unwrap();
+    // Only the rows that differ with AppKit admission carry a host prefix.
+    let appkit = cfg!(exact_host_appkit);
+    let stored: String = stored
+        .split_inclusive('\n')
+        .filter_map(|line| match line.split_once('\t') {
+            Some(("appkit", row)) => appkit.then_some(row),
+            Some(("default", row)) => (!appkit).then_some(row),
+            _ => Some(line),
+        })
+        .collect();
     let stored = if cfg!(all(exact_native, exact_scene_admission)) {
         with_scene_metadata(&stored)
     } else {
