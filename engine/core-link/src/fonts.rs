@@ -23,12 +23,23 @@ fn binds_style(p: &Plan, styles: &[exact_kernel_style::StyleId]) -> bool {
     })
 }
 
-/// The canvas needs the paragraph's line limit and white space even with the default font.
+/// Keep the styles the Android measurer and canvas need even with the default font.
 pub fn plan_uses_android_typography(p: &Plan) -> bool {
-    use exact_kernel_style::StyleId::{FontVariantNumeric, LineClamp, LineHeight, WhiteSpace};
+    use exact_kernel_style::StyleId::{
+        FontVariantNumeric, LetterSpacing, LineClamp, LineHeight, WhiteSpace,
+    };
     plan_uses_font_typography(p)
         || crate::plan_uses_paragraphs(p)
-        || binds_style(p, &[FontVariantNumeric, LineHeight, LineClamp, WhiteSpace])
+        || binds_style(
+            p,
+            &[
+                FontVariantNumeric,
+                LetterSpacing,
+                LineHeight,
+                LineClamp,
+                WhiteSpace,
+            ],
+        )
 }
 
 fn write_escaped(out: &mut String, s: &str) {
