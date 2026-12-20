@@ -747,6 +747,9 @@ fn nested(
             }
             let routed_input =
                 scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
+            if routed_input {
+                body = crate::control_emission::routed_payload(h.args.len, &body);
+            }
             let extra = crate::active::events::extended(h.event);
             if plan.view_event_name(&h).is_none()
                 && (extra || matches!(h.event, EventKind::Press | EventKind::Input))
@@ -764,13 +767,10 @@ fn nested(
                 let prefix = values
                     .iter()
                     .enumerate()
-                    .skip(usize::from(routed_input))
+                    .skip(usize::from(scope.flat && routed_input))
                     .map(|(i, v)| format!("const p{}={v};", authored + i))
                     .collect::<String>();
                 body = prefix + &body;
-            }
-            if routed_input {
-                body = crate::control_emission::routed_payload(h.args.len, &body);
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {

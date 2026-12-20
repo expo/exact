@@ -253,7 +253,11 @@ impl Scope {
         if (self.instances || self.component_def.is_some())
             && plan.slots[id as usize].owner.is_some()
         {
-            format!("(routeLocal({index},k).value)")
+            if self.flat || self.component_def.is_some() {
+                format!("(routeLocal({index},k).value)")
+            } else {
+                format!("routeLocal({index},k).value")
+            }
         } else {
             format!("s{index}")
         }
