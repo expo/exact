@@ -57,6 +57,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   window threads. Deliver replies with the original request and window.
   [Check missing exports, invalid bytecode, the source partition and
   typed delivery](../host/windows/tests/window.rs).
+  In Chat and Sheet wait for the input request to succeed before
+  calling the script. On failure offer a manual retry against the
+  open snapshot. Preserve the draft and applied edits. Withhold
+  copy and export after failed recalculation so a previous result
+  cannot stand in for the current edits.
+  [Interrupt one request](../host/windows/tests/document/retry.rs)
+  and check recovery in both packaged plans.
 - **Folder access.** [Files](../apps/files/app.contract) uses an
   embedded plan. Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
