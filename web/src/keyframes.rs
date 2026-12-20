@@ -2,7 +2,7 @@
 use crate::{lowering, plan::Plan};
 use exact_kernel_style::StyleId;
 use exact_motion::animation::Animations;
-use exact_plan::BindingKind;
+use exact_plan::{BindingKind, BindingsRow};
 use std::collections::BTreeSet;
 
 const ANIMATIONS: [u16; 2] = [StyleId::Animation as u16, StyleId::ExitAnimation as u16];
@@ -21,26 +21,28 @@ fn names(value: &lowering::Expr, used: &mut BTreeSet<String>) -> Option<()> {
     }
 }
 
-pub(crate) fn stylesheet(plan: &Plan) -> String {
-    if plan.keyframes.is_empty() {
-        return String::new();
-    }
+fn animations<'a>(plan: &'a Plan) -> impl Iterator<Item = BindingsRow> + 'a {
     let looks = plan
         .looks
         .iter()
         .filter(|look| plan.baked_site(&plan.node(look.node)))
         .flat_map(|look| look.bindings.iter().map(|id| plan.binding(id)));
-    let mut used = BTreeSet::new();
-    let dynamic = plan
-        .view_bindings()
+    plan.view_bindings()
         .chain(looks)
         .filter(|b| b.kind == BindingKind::Style && ANIMATIONS.contains(&b.id))
-        .any(|b| {
-            lowering::lower(plan, b.expr)
-                .ok()
-                .and_then(|body| names(&body.value, &mut used))
-                .is_none()
-        });
+}
+
+pub(crate) fn stylesheet(plan: &Plan) -> String {
+    if plan.keyframes.is_empty() {
+        return String::new();
+    }
+    let mut used = BTreeSet::new();
+    let dynamic = animations(plan).any(|b| {
+        lowering::lower(plan, b.expr)
+            .ok()
+            .and_then(|body| names(&body.value, &mut used))
+            .is_none()
+    });
     // A child must not inherit the exit its removed ancestor plays.
     let mut css = if exits(plan) {
         "@property --exact-exit-animation{syntax:'*';inherits:false}".to_owned()
@@ -60,14 +62,25 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
     css
 }
 
-/// Whether a node can name an exit animation, which the patch then plays
-/// before it removes the node (LLP 1063).
 pub(crate) fn exits(plan: &Plan) -> bool {
-    plan.view_bindings()
-        .chain(
-            plan.looks
-                .iter()
-                .flat_map(|look| look.bindings.iter().map(|id| plan.binding(id))),
-        )
-        .any(|b| b.kind == BindingKind::Style && b.id == ANIMATIONS[1])
+    animations(plan).any(|b| b.id == StyleId::ExitAnimation as u16)
+}
+
+/// Measure siblings before placement, inside the recursive writer even when
+/// a focus guard wraps the outer patch (LLP 1172.011 E10).
+pub(crate) fn wire(dom: &mut String) -> Result<(), String> {
+    const PATCH: &str = "function patch(parent,rows";
+    let (prefix, signature) = dom
+        .split_once(PATCH)
+        .ok_or("Restore the keyed patch for exit animations")?;
+    let body = signature.find('{').ok_or("Restore the keyed patch body")?;
+    let offset = prefix.len() + PATCH.len() + body + 1;
+    dom.insert_str(offset, "const leaving=exitBoxes(parent,rows);");
+    let runtime: String = include_str!("exit-animation.js")
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .collect();
+    dom.insert_str(0, &runtime);
+    Ok(())
 }

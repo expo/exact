@@ -6965,6 +6965,24 @@
    "same": true,
    "absent": true,
    "inherited": false
+  },
+  "exit_animation=\"none\"": {
+   "generated": "position:relative;display:flex;--exact-exit-animation:none;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "exit_animation=\"1s linear 0s 1 normal both running probe\"": {
+   "generated": "position:relative;display:flex;--exact-exit-animation:1s linear 0s 1 normal both running probe;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "exit_animation=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": false
   }
  }
 }

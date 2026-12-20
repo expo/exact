@@ -555,8 +555,9 @@ pub(crate) fn replace_many(src: &str, pairs: &[(&str, &str)], once: bool) -> Opt
 
 pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
     use exact_kernel_style::StyleId::{self as S, *};
-    const GATED: [S; 10] = [
+    const GATED: [S; 11] = [
         Animation,
+        ExitAnimation,
         ClipPath,
         Filter,
         Rotate,

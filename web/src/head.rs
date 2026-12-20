@@ -130,7 +130,16 @@ pub(crate) fn simple_patch(
     template: &str,
     census: &crate::census::Census,
 ) -> Result<String, String> {
-    crate::active::events::replace_once(template, "/*head.patch-end*/", patch_end(plan, census))
+    use crate::{active::events::replace_once, control_emission::RowHooks, keyframes};
+    let mut dom = replace_once(template, "/*head.patch-end*/", patch_end(plan, census))?;
+    if keyframes::exits(plan) {
+        let mut hooks = RowHooks::default();
+        let plain = hooks.remove();
+        hooks.exits = true;
+        dom = replace_once(&dom, &plain, &hooks.remove())?;
+        keyframes::wire(&mut dom)?;
+    }
+    Ok(dom)
 }
 fn query_independent(plan: &Plan) -> bool {
     if !plan.resources.is_empty() || !plan.mutations.is_empty() {

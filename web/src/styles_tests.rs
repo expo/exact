@@ -90,6 +90,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         PositionArea => return quoted(&["bottom span-right", "top span-all"]),
         PositionTryFallbacks => return quoted(&["flip-block", "flip-inline, flip-block"]),
         Animation => return quoted(&["none", "probe 1s linear paused"]),
+        ExitAnimation => return quoted(&["none", "1s linear 0s 1 normal both running probe"]),
         ClipPath => {
             return quoted(&[
                 "none",
@@ -288,6 +289,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                 StyleId::LineClamp => "line-clamp",
                 StyleId::TintColor => "-exact-tint-color",
                 StyleId::PressHaptic => "-exact-press-haptic",
+                StyleId::ExitAnimation => "-exact-exit-animation",
                 _ => case.css,
             };
             let attr = if case.authored.is_empty() {

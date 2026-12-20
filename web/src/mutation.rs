@@ -1100,7 +1100,7 @@ pub(crate) fn script(
         dom = crate::viewport_list::preserve(
             plan,
             dom,
-            &row_hooks.retire,
+            &row_hooks.remove_node(),
             census.list_windows.enabled(),
         )?;
     }
@@ -1157,17 +1157,14 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
+    if row_hooks.exits {
+        crate::keyframes::wire(&mut dom)?;
+    }
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
     js.push_str(&dom);
-    // A removed row that names an exit animation stays, out of the layout and
-    // inert at the box it had before the patch moved its siblings, until the
-    // animation ends. Each patch call checks its own parent first.
-    if row_hooks.exits {
-        js.push_str(include_str!("exit-animation.js"));
-    }
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
         js.push_str(&crate::list_window::runtime(

@@ -148,19 +148,22 @@ impl RowHooks {
         }
     }
 
-    pub(crate) fn remove(&self) -> String {
-        let ghost = if self.exits {
-            "if(node._exit)continue;"
-        } else {
-            ""
-        };
-        if self.retire.is_empty() && ghost.is_empty() {
-            "for(const node of old.values())node.remove();".into()
-        } else {
+    pub(crate) fn remove_node(&self) -> String {
+        if self.exits {
             format!(
-                "for(const node of old.values()){{{ghost}{}node.remove();}}",
+                "if(node._exit)continue;{}exitLeave(node,leaving);",
                 self.retire
             )
+        } else {
+            format!("{}node.remove();", self.retire)
+        }
+    }
+
+    pub(crate) fn remove(&self) -> String {
+        if self.retire.is_empty() && !self.exits {
+            "for(const node of old.values())node.remove();".into()
+        } else {
+            format!("for(const node of old.values()){{{}}}", self.remove_node())
         }
     }
 

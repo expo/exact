@@ -211,7 +211,7 @@ pub(crate) fn rollback(bindings: &str) -> Checked<String> {
     )
 }
 
-pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
+pub(crate) fn preserve(plan: &Plan, source: String, remove: &str, window: bool) -> Checked<String> {
     let platforms = crate::resource::sources::platforms(plan);
     if !platforms && !window {
         return Ok(source);
@@ -254,7 +254,7 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) 
         &source,
         anchor,
         &format!(
-            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}{close}{anchor}"
+            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{remove}old.delete(key);}}{close}{anchor}"
         ),
     )?;
     if reuse {
@@ -675,7 +675,13 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     fn viewport_retains_keys_without_staging_row_arrays() {
         let compiled = contained_plan();
         let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
-        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "", false).unwrap();
+        let prune = preserve(
+            &Plan::new(&compiled),
+            cursor.to_owned(),
+            "node.remove();",
+            false,
+        )
+        .unwrap();
         let fixture = r#"
 const parent={firstChild:null},removed=[];
 const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));
