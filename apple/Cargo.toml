@@ -78,6 +78,7 @@ exact-core-engine = { path = "../engine/core-engine", features = ["development"]
 contract = { path = "../contract/cli" }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-plan = { path = "../plan" }
+exact-grants = { path = "../grants" }
 toml = "1"
 
 [lints.rust]
