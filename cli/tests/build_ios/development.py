@@ -1,0 +1,245 @@
+"""Exercise the installed macOS tools without changing trust settings."""
+import datetime
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+source = Path(__file__).resolve().parents[3] / "apple/tool/src/development.py"
+spec = importlib.util.spec_from_file_location("development", source)
+dev = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dev)
+
+TEAM = "ABC1234567"
+PREFIX = "OLD1234567"
+NAME = "Apple Development: Test Identity"
+PHONE = "TEST-PHONE"
+ID = "org.example.test"
+DOMAIN = "com.apple.developer.associated-domains"
+GROUPS = "keychain-access-groups"
+TASK = "get-task-allow"
+REQUIRED = {dev.APP: dev.PREFIX + ID, dev.TEAM: "$(TeamIdentifier)", TASK: True,
+            GROUPS: [dev.PREFIX + ID], DOMAIN: ["applinks:example.org"]}
+
+
+def tool(name, *args, data=b""):
+    return subprocess.run(["/usr/bin/" + name, *args], input=data, capture_output=True,
+                          check=True).stdout
+
+
+class Signing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        root = cls.root = Path(tmp.name)
+        chain = cls.chain = root / "test.keychain-db"
+        key, cert = root / "key", root / "cert"
+        config = root / "test.cnf"
+        config.write_text(f"""[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = ext
+[dn]
+CN = {NAME}
+OU = {TEAM}
+[ext]
+keyUsage = digitalSignature
+extendedKeyUsage = codeSigning
+""")
+        tool("openssl", "req", "-new", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+             "-x509", "-keyout", key, "-out", cert, "-config", config)
+        leaf = tool("openssl", "x509", "-in", cert, "-outform", "der")
+        cls.pin = hashlib.sha256(leaf).hexdigest()
+        cls.sha1 = hashlib.sha1(leaf).hexdigest()
+        p12 = root / "key.p12"
+        tool("openssl", "pkcs12", "-export", "-keypbe", "PBE-SHA1-3DES", "-certpbe",
+             "PBE-SHA1-3DES", "-macalg", "sha1", "-inkey", key, "-in", cert,
+             "-out", p12, "-passout", "pass:test")
+        tool("security", "create-keychain", "-p", "test", chain)
+        cls.addClassCleanup(tool, "security", "delete-keychain", chain)
+        tool("security", "unlock-keychain", "-p", "test", chain)
+        tool("security", "import", p12, "-k", chain, "-P", "test", "-T", "/usr/bin/codesign")
+        tool("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "test", chain)
+        cls.now = datetime.datetime.utcnow()
+        cls.profile = dict(TeamIdentifier=[TEAM], ApplicationIdentifierPrefix=[PREFIX],
+                           Platform=["iOS"], DeveloperCertificates=[leaf],
+                           CreationDate=cls.now - datetime.timedelta(hours=1),
+                           ExpirationDate=cls.now + datetime.timedelta(days=2),
+                           ProvisionedDevices=[PHONE], Entitlements={
+                               dev.APP: PREFIX + ".org.example.*", dev.TEAM: TEAM, TASK: True,
+                               DOMAIN: "*", GROUPS: [PREFIX + ".*"], "extra": True})
+        cls.path = root / "private.mobileprovision"
+        cls.path.write_bytes(cls.cms(plistlib.dumps(cls.profile, fmt=plistlib.FMT_BINARY)))
+
+    @classmethod
+    def cms(cls, data):
+        return tool("openssl", "cms", "-sign", "-binary", "-nodetach", "-outform", "der",
+                    "-inkey", cls.root / "key", "-signer", cls.root / "cert", data=data)
+
+    def test_cli(self):
+        unsigned = self.root / "external"
+        signed = app_dir / ".exact/build/ios/device-signed"
+        signed.mkdir(parents=True)
+        (signed / "product.json").write_text('{"signed":true}')
+        (signed / "old").write_bytes(b"old output")
+
+        def build(*args):
+            result = subprocess.run([exact, "build", "ios", "--sdk", "device", "--host-pack", pack,
+                                     "--json", *args], cwd=app_dir, capture_output=True)
+            for secret in (NAME, PHONE, self.pin, str(self.path)):
+                self.assertFalse(secret.encode() in result.stdout + result.stderr)
+            return json.loads(result.stdout)
+
+        def files(path):
+            return {p: p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        self.assertEqual(build("--unsigned", "--out", unsigned)["verdict"], "pass")
+        prior = files(unsigned), files(signed)
+        pair = ["--device", PHONE, "--sign-identity", self.pin, "--provisioning-profile", self.path]
+        for args, field in [([], dev.APP), (["--bundle-id", ID], "Keychain identity"),
+                            (["--out", unsigned], "--out"), (["--out", signed.parent / "device"], "--out")]:
+            result = build(*pair, *args)
+            self.assertEqual(result["exit_code"], 3)
+            self.assertIn(field, result["findings"][0]["message"])
+            self.assertEqual(prior, (files(unsigned), files(signed)))
+            self.assertFalse(list(signed.parent.glob(".exact-ios-stage-*")))
+
+    def test_snapshot(self):
+        self.assertEqual(dev.read_profile(self.path)[0], self.path.read_bytes())
+        link = self.root / "link"
+        link.symlink_to(self.path)
+        for path in [link, self.root, self.root / "missing"]:
+            with self.assertRaisesRegex(dev.Refusal, "profile file"):
+                dev.read_profile(path)
+        bad = self.root / "invalid"
+        for data, field in [(b"x" * (dev.LIMIT + 1), "size"), (b"broken", "CMS"),
+                            (self.cms(b"invalid"), "plist"),
+                            (self.cms(plistlib.dumps(self.profile)), "DTD"),
+                            (self.cms(b'<!DOCTYPE plist [<!ENTITY x SYSTEM "file:///missing">]>'
+                                      b'<plist><string>&x;</string></plist>'), "DTD")]:
+            bad.write_bytes(data)
+            with self.assertRaisesRegex(dev.Refusal, field):
+                dev.read_profile(bad)
+
+    def test_admission(self):
+        for key, value in [
+            ("Platform", ["macOS"]), ("Platform", "iOS"), ("CreationDate", self.now + datetime.timedelta(1)),
+            ("ExpirationDate", self.now), ("ProvisionedDevices", None), ("ProvisionedDevices", []),
+            ("ProvisionedDevices", ["OTHER"]), ("ProvisionsAllDevices", True),
+            ("ApplicationIdentifierPrefix", []), ("TeamIdentifier", [TEAM, PREFIX]),
+        ]:
+            with self.assertRaisesRegex(dev.Refusal, key):
+                dev.grants({**self.profile, key: value}, REQUIRED, PHONE, self.now)
+        for key, value in [(TASK, False), (TASK, 1), (dev.TEAM, PREFIX), (dev.APP, TEAM + ".*"),
+                           (dev.APP, PREFIX + ".org.other.*"), (dev.APP, "*"),
+                           (GROUPS, [TEAM + ".*"]), (GROUPS, "*"), (DOMAIN, ["example.org"]),
+                           (DOMAIN, {"unknown": True}), (DOMAIN, ["*", 1])]:
+            for replacement in [{key: value}, {}]:
+                allowed = self.profile["Entitlements"].copy()
+                del allowed[key]
+                with self.assertRaisesRegex(dev.Refusal, key):
+                    dev.grants(dict(self.profile, Entitlements={**allowed, **replacement}),
+                               REQUIRED, None, self.now)
+        with self.assertRaisesRegex(dev.Refusal, "extra"):
+            dev.grants(self.profile, dict(REQUIRED, extra=True), None, self.now)
+
+    def test_leaf(self):
+        # Only the test admits a self-signed leaf from this private keychain.
+        listing = tool("security", "find-identity", "-p", "codesigning", self.chain)
+        original = dev.run
+        with patch.object(dev, "run", lambda field, *a, **kw:
+                          listing if field == "Keychain" else original(field, *a, **kw)):
+            for identity in [self.sha1, self.pin.upper(), NAME]:
+                self.assertEqual(dev.select(self.profile, identity, TEAM, self.now),
+                                 self.profile["DeveloperCertificates"][0])
+            for identity, team, offset, field in [
+                ("0" * 40, TEAM, 0, "DeveloperCertificates"), (NAME[:-1], TEAM, 0, "name"),
+                (self.pin, PREFIX, 0, "OU"), (self.pin, TEAM, -1, "notBefore"),
+                (self.pin, TEAM, 2, "notAfter")
+            ]:
+                with self.assertRaisesRegex(dev.Refusal, field):
+                    dev.select(self.profile, identity, team, self.now + datetime.timedelta(days=offset))
+            with self.assertRaisesRegex(dev.Refusal, "DeveloperCertificates"):
+                dev.select(dict(self.profile, DeveloperCertificates=self.profile["DeveloperCertificates"] * 2),
+                           self.pin, TEAM, self.now)
+
+        def distribution(field, *args, **kw):
+            if field == "Keychain":
+                return listing
+            return original(field, *args, **kw).replace(b"Apple Development:", b"Apple Distribution:")
+
+        with patch.object(dev, "run", distribution), self.assertRaisesRegex(dev.Refusal, "certificate.CN"):
+            dev.select(self.profile, self.pin, TEAM, self.now)
+        for identities, name, field in [(listing * 2, NAME, "name"), (b"", self.pin, "Keychain identity")]:
+            with patch.object(dev, "run", lambda key, *a, **kw:
+                              identities if key == "Keychain" else original(key, *a, **kw)):
+                with self.assertRaisesRegex(dev.Refusal, field):
+                    dev.select(self.profile, name, TEAM, self.now)
+
+    def test_inside_out(self):
+        original = dev.run
+        order = []
+        mutation = None
+
+        def local(field, program, *args, **kw):
+            self.assertNotIn("--deep", args)
+            if field == "Keychain":
+                args = ("find-identity", "-p", "codesigning", self.chain)
+            if field == "codesign":
+                if mutation == field and args[-1] == app:
+                    raise dev.Refusal(field)
+                order.append(args[-1].name)
+                args = ("--keychain", self.chain, *args)
+            data = original(field, program, *args, **kw)
+            if field == mutation == "framework entitlements":
+                return plistlib.dumps({TASK: True})
+            if field == mutation == "certificate readback":
+                Path(args[1].split("=")[1] + "0").write_bytes(b"wrong")
+            if field == "entitlements readback":
+                if mutation == field:
+                    return plistlib.dumps({})
+                if mutation == "embedded.mobileprovision":
+                    (app / mutation).write_bytes(b"wrong")
+            return data
+
+        with patch.object(dev, "run", local):
+            snapshot = dev.prepare(self.root / "new", self.root / "unsigned", self.path,
+                                   self.pin, REQUIRED, PHONE.lower())
+            self.assertEqual(snapshot["entitlements"], {**REQUIRED, dev.APP: PREFIX + "." + ID,
+                             dev.TEAM: TEAM, GROUPS: [PREFIX + "." + ID]})
+            template = self.root / "Test.app"
+            framework = template / "Frameworks/Kit.framework"
+            framework.mkdir(parents=True)
+            for bundle, kind, options in [(template, "APPL", []), (framework, "FMWK", ["-dynamiclib"])]:
+                info = dict(CFBundleIdentifier=ID, CFBundleExecutable=bundle.stem,
+                            CFBundlePackageType=kind, CFBundleVersion="1")
+                (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
+                tool("xcrun", "--sdk", "iphoneos", "clang", "-x", "c", "-arch", "arm64",
+                     "-miphoneos-version-min=17", "-Wl,-no_adhoc_codesign", *options, "-",
+                     "-o", bundle / bundle.stem, data=b"int main(void) {return 0;}")
+            paths = [framework.relative_to(template)]
+            for mutation in [None, "codesign", "framework entitlements", "certificate readback",
+                             "entitlements readback", "embedded.mobileprovision"]:
+                with tempfile.TemporaryDirectory(dir=self.root) as stage:
+                    app = shutil.copytree(template, Path(stage) / "Test.app")
+                    order.clear()
+                    if mutation:
+                        with self.assertRaisesRegex(dev.Refusal, mutation):
+                            dev.sign(app, paths, snapshot)
+                    else:
+                        dev.sign(app, paths, snapshot)
+                        self.assertEqual(order, ["Kit.framework", "Test.app"])
+                        self.assertEqual((app / "embedded.mobileprovision").read_bytes(), self.path.read_bytes())
+
+
+if __name__ == "__main__":
+    exact, app_dir, pack = map(Path, sys.argv[1:])
+    unittest.main(argv=sys.argv[:1], verbosity=2)
