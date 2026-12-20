@@ -1,6 +1,6 @@
 //! Lower the current engine's canonical grid syntax to the core solver's track recipes.
 use exact_core::layout_seam::{LayoutDriver, GRID_TRACK_LIMIT};
-use exact_core_layout::templates::{install, Breadth, Track};
+use exact_core_layout::templates::{install, Breadth, Length, Track};
 use exact_plan::Plan;
 
 pub fn tracks(text: &str) -> Option<Vec<Track>> {
@@ -115,6 +115,16 @@ fn track(word: &str) -> Option<Track> {
 }
 
 fn breadth(word: &str) -> Option<Breadth> {
+    if let Some(args) = function(word, "min(") {
+        let (a, b) = split_top_comma(args)?;
+        let length = |w: &str| match breadth(w.trim())? {
+            Breadth::Px(n) => Some(Length::LengthPx(n)),
+            Breadth::Rem(n) => Some(Length::LengthRem(n)),
+            Breadth::Percent(n) => Some(Length::LengthPercent(n)),
+            _ => None,
+        };
+        return Some(Breadth::Min(length(a)?, length(b)?));
+    }
     let word = function(word, "calc(").map_or(word, str::trim);
     let number = |word: &str| {
         word.parse::<f32>()

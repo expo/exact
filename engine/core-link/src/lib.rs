@@ -1387,7 +1387,7 @@ fn style_entries(
         } else {
             "exact_core_layout::templates::install"
         };
-        out.push_str("Some({ const TRACKS: fn(&str) -> Option<&'static [exact_core_layout::templates::Track]> = |word| { use exact_core_layout::templates::{Breadth::*, Track::*}; match word {");
+        out.push_str("Some({ const TRACKS: fn(&str) -> Option<&'static [exact_core_layout::templates::Track]> = |word| { use exact_core_layout::templates::{Breadth::*, Length::*, Track::*}; match word {");
         for template in templates {
             out.push_str(&template);
         }
