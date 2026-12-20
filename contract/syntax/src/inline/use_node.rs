@@ -3,8 +3,20 @@
 use super::*;
 use std::borrow::Cow;
 
-/// What `cond` always is, when it is a literal or compares two literals.
-pub(super) fn constant(cond: &Expr) -> Option<bool> {
+/// Only substitution can trigger another expansion. A constant written in
+/// the view keeps both arms, and an empty excluded arm saves no work.
+pub(super) fn decided_arm(
+    written: &Expr,
+    cond: &Expr,
+    then: &[Node],
+    otherwise: &[Node],
+) -> Option<bool> {
+    let selected = constant(cond)?;
+    let excluded = if selected { otherwise } else { then };
+    (!excluded.is_empty() && constant(written).is_none()).then_some(selected)
+}
+
+fn constant(cond: &Expr) -> Option<bool> {
     use crate::ast::BinOp::{Eq, Ne};
     match cond {
         Expr::Bool(b, _) => Some(*b),

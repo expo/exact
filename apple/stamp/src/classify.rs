@@ -192,7 +192,13 @@ pub(crate) fn classify_and_compile(
         }
         scan_dir(req.app_dir, req.app_dir, template, unused, &mut reasons)?;
         if !is_collection {
-            classify_plan(&plan, &map, req.app_dir, template, &mut reasons)?;
+            let prior = reasons.len();
+            if let Some((full, sites)) = map.unpruned() {
+                classify_plan(full, sites, req.app_dir, template, &mut reasons)?;
+            }
+            if reasons.len() == prior {
+                classify_plan(&plan, &map, req.app_dir, template, &mut reasons)?;
+            }
         }
         let host = ClassifiedHost {
             part: req.sdk.part_name().into(),

@@ -1188,3 +1188,19 @@ component Spinner
         "both arms kept for a live state: {live:?}"
     );
 }
+
+#[test]
+fn selecting_the_only_arm_needs_no_second_expansion() {
+    let file = crate::parse(
+        r#"component App
+  view
+    Label(shown=true)
+component Label(shown: bool)
+  view
+    if shown:
+      text "Ready"
+"#,
+    )
+    .unwrap();
+    assert!(!super::expand(&file).unwrap().decided_arms);
+}

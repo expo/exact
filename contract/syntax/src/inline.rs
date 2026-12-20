@@ -134,7 +134,7 @@ pub struct Expanded {
     /// Non-empty only when closed-interface components bypass full expansion to prevent
     /// $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ frontend work.
     pub unexpanded: BTreeSet<String>,
-    /// Whether the tree keeps an `if` arm a use's arguments decide never shows ([`expand_pruned`]).
+    /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
 }
 
@@ -300,8 +300,7 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
     expand_hygienic(file, (true, Expansion::Typed))
 }
 
-/// [`expand_all`] without each `if` arm a use's arguments decide never shows
-/// (`Button(loading=false)` around `if loading:`), for lowering after the checks.
+/// Expand for publication, omitting arms excluded by literal arguments.
 pub fn expand_pruned(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxError>) {
     expand_hygienic(file, (capture_callers, Expansion::Pruned))
 }
@@ -884,11 +883,10 @@ fn inline_when(
             depth: ctx.gates.len() + 1,
         })
     });
-    let written = use_node::constant(cond);
+    let written = cond;
     let cond = subst_expr(cond, subst);
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
-    // An authored constant arm stays in the plan, where the web checks read it.
-    let decided = use_node::constant(&cond).filter(|_| written.is_none());
+    let decided = use_node::decided_arm(written, &cond, then, otherwise);
     let prune = matches!(ctx.mode, Expansion::Pruned);
     ctx.decided_arms |= !prune && decided.is_some();
     let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prune) {

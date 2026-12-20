@@ -346,7 +346,10 @@ fn lower_for_port_tier(
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     // A collection's origin state belongs to one lowering, so it keeps both arms.
-    let Some(pruned) = pruned(checked_ref, capture).filter(|_| origin.is_none()) else {
+    if origin.is_some()
+        || !checked_ref.expanded.decided_arms
+        || !checked_ref.expanded.unexpanded.is_empty()
+    {
         return lower_expanded(
             checked_ref,
             assets,
@@ -356,9 +359,8 @@ fn lower_for_port_tier(
             options,
             capture_out,
         );
-    };
-    // Lowering's checks read both arms, and so do the checks after it
-    // through `Sites::unpruned`; only the emitted plan leaves them out.
+    }
+    // Only the full expansion can supply all diagnostics and their sites.
     let full = lower_expanded(
         checked_ref,
         assets,
@@ -368,6 +370,9 @@ fn lower_for_port_tier(
         options.clone(),
         capture_out,
     )?;
+    let Some(pruned) = pruned(checked_ref, capture) else {
+        return Ok(full);
+    };
     match lower_expanded(&pruned, assets, args, None, None, options, None) {
         Ok((plan, Some(mut sites))) => {
             let (full_plan, full_sites) = full;
@@ -562,14 +567,9 @@ fn lower_expanded(
     Ok((plan, sites))
 }
 
-/// The checked expansion without the arms its uses' arguments decide never
-/// show. Every check read both arms; only the plan leaves them out. Each
-/// remaining slot keeps the type the checker gave it, or nothing is pruned.
+/// Preserve the checked type of each remaining slot or keep the full plan.
 fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
     let full = &checked.expanded;
-    if !full.decided_arms || !full.unexpanded.is_empty() {
-        return None;
-    }
     let (expanded, errors) =
         contract_syntax::inline::expand_pruned(checked.file, capture != CaptureSites::Verification);
     if !errors.is_empty() {

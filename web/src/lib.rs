@@ -357,18 +357,16 @@ fn prepare_inner(
         &compiled_here
     };
     if let Some(unpruned) = map.unpruned() {
-        // The plan leaves out arms a use decides never show; what the
-        // publisher refuses in them is refused before it emits the rest.
+        // The emitter checks references across arms, including those the
+        // caller's arguments exclude from the published document.
         let mut checking = census::Census::default();
-        let checked = Some(&unpruned);
-        let transport = drawing_transport;
         if let Err(mut refusals) = prepare_for(
             options,
             &mut checking,
             None,
             cold_entries,
-            transport,
-            checked,
+            drawing_transport,
+            Some(unpruned),
             resolve,
         ) {
             let last = refusals.pop().expect("a refused preparation has a refusal");

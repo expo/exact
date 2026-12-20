@@ -65,9 +65,8 @@ pub struct Sites {
     pub selections: Vec<crate::Selection>,
     /// The development evaluator's plan, absent when no choice needs it.
     pub selection_program: Option<exact_plan::Plan>,
-    /// The plan and sites of the expansion that keeps every arm a use's
-    /// arguments decide never shows. Target checks and the web publisher
-    /// check it before the plan beside it, which leaves those arms out, ships.
+    /// Target checks need the original plan and locations when a literal
+    /// argument excludes an arm from the published plan.
     pub unpruned: Option<Box<(exact_plan::Plan, Sites)>>,
     pub(crate) pending: Vec<crate::selection::Pending>,
     #[cfg(test)]
