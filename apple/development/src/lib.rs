@@ -85,12 +85,11 @@ pub fn plan_flags(plan: &exact_plan::Plan) -> u32 {
     if saw_nav_back && exact_core_engine::back_guards_required(plan) {
         flags |= PLAN_FLAG_BACK_GUARDS;
     }
-    if plan.handlers.iter().any(|h| h.event == EventKind::Submit)
+    let submits = |h: &exact_plan::HandlersRow| h.event == EventKind::Submit;
+    if plan.handlers.iter().any(submits)
         && plan.nodes.iter().any(|n| {
             n.node_type == NodeType::TextInput as u8
-                && n.handlers
-                    .iter()
-                    .any(|h| plan.handler(h).event == EventKind::Submit)
+                && n.handlers.iter().any(|id| submits(plan.handler(id)))
         })
     {
         flags |= PLAN_FLAG_FIELD_SUBMIT;
@@ -430,36 +429,30 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
     count: *mut usize,
 ) -> *const u8 {
     let l = &mut *raw.cast::<Listener>();
+    let s = session.cast::<Session>();
     let result = (|| -> Result<Value, String> {
         let raw_bytes = slice::from_raw_parts(bytes, len);
         let record: Record = serde_json::from_slice(raw_bytes).map_err(|e| e.to_string())?;
         l.kept = false;
         if matches!(record, Record::SetToken { .. }) {
             let mut wire: Value = serde_json::from_slice(raw_bytes).map_err(|e| e.to_string())?;
-            if let Some(pub_val) = wire
-                .pointer_mut("/set_token/publication")
-                .filter(|v| !v.is_null())
-            {
+            let publication = wire.pointer_mut("/set_token/publication");
+            if let Some(value) = publication.filter(|v| !v.is_null()) {
                 let bytes: Vec<u8> =
-                    serde_json::from_value(pub_val.take()).map_err(|e| e.to_string())?;
-                let old = (&mut *session.cast::<Session>())
-                    .engine()?
-                    .engine
-                    .read_development(|plan, _| Ok(plan.encode()))?;
+                    serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
+                let engine = &(*s).engine()?.engine;
+                let old = engine.read_development(|plan, _| Ok(plan.encode()))?;
                 let (table, _) = l.bound_selections(&old, &bytes, false)?;
                 #[cfg(not(exact_apple_canvas))]
                 if !cfg!(test) || !SKIP_DRAIN {
                     exact_apple_images::drain_input(session)?;
                 }
-                (&mut *session.cast::<Session>())
-                    .engine()?
-                    .engine
-                    .replace_design_plan(&bytes)?;
+                (*s).engine()?.engine.replace_design_plan(&bytes)?;
                 l.selections = Some(table);
                 l.kept = true;
             }
         }
-        let s = &mut *session.cast::<Session>();
+        let s = &mut *s;
         let action = match &record {
             Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
             Record::Type { test_id, text } => {
