@@ -797,8 +797,15 @@ pub(crate) fn script(
             census.split_regions || plan.facts.tx_split,
             instances && !cold,
         )?;
-        js.push_str(&crate::leaf_updates::runtime(plan, bindings)?);
+        let bindings = crate::leaf_updates::runtime(plan, bindings)?;
+        if viewport_lists {
+            js.push_str(&crate::viewport_list::rollback(&bindings)?);
+        } else {
+            js.push_str(&bindings);
+        }
         runtime = crate::bindings::rollback(&runtime, plan.facts.cold_region.is_some())?;
+    } else if viewport_lists {
+        return Err("Retained viewport rows need a binding cache for rollback".into());
     }
     runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
     runtime = crate::web_keep::wire_runtime(plan, &kept_indices, routed, runtime, &mut head);
