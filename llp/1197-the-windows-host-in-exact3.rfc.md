@@ -59,10 +59,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Active cell.** Allow the four-argument element form of
   `scrollIntoView` on the shared display. Reveal the mounted element
   vertically at the nearest edge. The preview ignores alignment
-  and animation options and refuses the keyed list command. Keep
-  other host commands closed. [Sheet](../apps/sheet/app.contract)
-  uses the mounted neighbor for an arrow and native scrolling for
-  Home and End. Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
+  and animation options and refuses the keyed list command. Accept
+  `focus(id)` for a mounted target in the same display. Leave the
+  other commands closed. [Sheet](../apps/sheet/app.contract) keeps
+  one grid tab stop on the current address so pressing Enter after
+  a move cannot select a previously clicked cell. Use the mounted
+  neighbor for an arrow and native scrolling for Home and End.
+  Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that

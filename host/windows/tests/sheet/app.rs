@@ -125,3 +125,47 @@ fn seeded_arrow_keys_keep_the_active_row_visible() {
         );
     }
 }
+
+#[test]
+fn seeded_enter_after_moving_keeps_the_new_cell() {
+    let mut display = open("Tea\t2\nBread\t3\nTotal\t5");
+    let cell = display.host.find("B2").unwrap();
+    let clicked = display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|control| control.node == cell)
+        .unwrap()
+        .rect;
+    let (x, y) = (clicked.x + 8, clicked.y + 8);
+    for event in [Input::Down(x, y), Input::Up(x, y)] {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+    }
+    assert_eq!(display.host.text("address").as_deref(), Some("B2"));
+    for (key, expected) in [
+        ("ArrowUp", "B1"),
+        ("Enter", "B1"),
+        ("End", "B3"),
+        (" ", "B3"),
+        ("Home", "A1"),
+    ] {
+        display
+            .dispatch(Input::Stroke(key, Held::default(), false), |frame, _| {
+                Ok(frame)
+            })
+            .unwrap();
+        assert_eq!(
+            display.host.text("address").as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    for stop in ["selection", "toggle", "selection"] {
+        assert_eq!(display.host.focus(), Some(display.host.find(stop).unwrap()));
+        display
+            .dispatch(Input::Stroke("Tab", Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+    }
+}
