@@ -1,7 +1,7 @@
 //! Cold-dormant single-session wake-up for content and form routes on `tx_split`
 //! publications.
 //!
-//! Routes whose cold view has no state-reactive collections and no inline tab-key handler
+//! Routes whose cold view has no state-reactive collections, tab keys or root key capture
 //! ship zero eager activation JS: the full cold activation session is extracted to an
 //! SRI-verified ES module `regions/<boot-hash>.js` with Merkle-chained child chunk hashes,
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
@@ -130,6 +130,8 @@ fn eligible(plan: &Plan, defer_nav: bool, doc: &TxDoc, patched: &str) -> bool {
             "data-exact-height-target",
             "r._focus",
             "data-exact-viewport",
+            // A key handler must be able to prevent the default before dispatch returns.
+            crate::events::ROOT_CAPTURE,
         ]
         .iter()
         .any(|s| patched.contains(s))
@@ -216,13 +218,15 @@ on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.p
 const nv=globalThis.navigation;\
 if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
-const a=e.sourceElement?.closest('a');if(a?.matches('[target],[download]'))return;\
+const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;\
 e.intercept({focusReset:'manual',scroll:'manual',async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
 on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
 }else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
 })();";
-            let script = script.replace("/*click*/", crate::active::events::replay_click(mouse));
+            let script = script
+                .replace("/*native-link*/", crate::routes::NATIVE_LINK)
+                .replace("/*click*/", crate::active::events::replay_click(mouse));
             let body = crate::sanitize::escape_inline_script(&script);
             format!("<script>{body}</script>")
         })

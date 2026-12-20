@@ -418,6 +418,13 @@ pub fn compile_seeds(
     let mut seeds = Vec::new();
     for (name, old, new, expected, ios_27_1_only) in [
         (
+            "s1_fold_host_all_readable",
+            "families == 0 || families & 4 != 0",
+            "true",
+            "margin-only reader sampled unrelated regions",
+            false,
+        ),
+        (
             "s1_fold_host_seed_regions",
             "out.present = true",
             "out.present = false",
@@ -684,6 +691,24 @@ pub fn compile_applier_probe(
 
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
+        (
+            "leaf_rows_only",
+            "sameChildren, let view = views[n.node]",
+            "oldKids.isEmpty, sameChildren, let view = views[n.node]",
+            "translation reconfigured 514 container rows",
+        ),
+        (
+            "ignore_child_order",
+            "sameChildren, let view = views[n.node]",
+            "oldKids.count == children.count, let view = views[n.node]",
+            "child order, row and caption edits need updates",
+        ),
+        (
+            "skip_group_name",
+            "&& (oldKids.isEmpty || !accessCustom.contains(n.node))",
+            "",
+            "translated group kept a stale name",
+        ),
         (
             "vertical_rows_only",
             "old.x != n.x || old.y != n.y",
