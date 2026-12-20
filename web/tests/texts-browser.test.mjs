@@ -22,12 +22,12 @@ async function publication(source, check) {
     const requests = [];
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(req) {
       const path = new URL(req.url).pathname;
-      if (path === '/') return new Response(Bun.file(resolve(site, 'index.html')));
+      if (path === '/' || path === '/settings') return new Response(Bun.file(site + path + '/index.html'));
       requests.push(path);
       return new Response(Bun.file(site + path));
     }});
     browser = await cdpBrowser();
-    async function open(locale) {
+    async function open(locale, path = '/') {
       requests.length = 0;
       const {sessionId} = await browser.page('about:blank');
       const send = (method, params = {}) => browser.cdp.send(method, params, sessionId);
@@ -40,9 +40,9 @@ async function publication(source, check) {
       await send('Emulation.setLocaleOverride', {locale});
       await send('Network.setUserAgentOverride', {userAgent:'Exact test', acceptLanguage:locale});
       await send('Page.enable');
-      async function load() {
+      async function load(route = path) {
         await evaluate('window.departing = true');
-        await send('Page.navigate', {url:server.url.href});
+        await send('Page.navigate', {url:new URL(route, server.url).href});
         await fixtureReady({evaluate}, locale,
           `!window.departing && document.readyState==='complete' && navigator.language===${JSON.stringify(locale)}`);
       }
@@ -140,5 +140,29 @@ test('a language picker without translated labels saves the app preference witho
     await press('switch');
     expect(await evaluate(stored)).toBe('de');
     expect(requests).toEqual([]);
+  });
+}, 120000);
+
+test('a picker on the settings route changes the language on the home route', async () => {
+  await publication(`routes nav:
+  home "/" render=build
+  settings "/settings" render=build
+component App:
+  action change:
+    setLocale("de")
+  view:
+    column:
+      text t("add") testId="label"
+      if top(nav).name == "settings":
+        button "Switch" press=change testId="switch"
+`, async open => {
+    const page = await open('en-US', '/settings');
+    await page.press('switch');
+    expect(await page.evaluate(stored)).toBe('de');
+    const german = "document.querySelector('[data-testid=label]')?.textContent==='Mehr'";
+    await fixtureReady(page, 'settings', german);
+    await page.load('/');
+    await fixtureReady(page, 'home', german);
+    expect(await page.evaluate("document.querySelector('[data-testid=switch]')===null")).toBe(true);
   });
 }, 120000);

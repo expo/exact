@@ -335,7 +335,11 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
             .map(|e| e.action.0)
             .chain(plan.tools.iter().map(|t| t.action.0))
             .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0));
-        let boot = extend_written(plan, &persisted, Written::default(), boot_actions);
+        let mut written = Written::default();
+        if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
+            written.slots.insert(locale.0);
+        }
+        let boot = extend_written(plan, &persisted, written, boot_actions);
         let resources = plan
             .resources
             .iter()

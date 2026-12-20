@@ -362,10 +362,15 @@ pub(crate) fn admit(
     }
 }
 
-/// Whether the document changes without navigation input, so every route keeps the live
-/// session: a clock ticks, or the account's login can change.
+/// A clock, account change or language choice can refresh a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
-    clock::enabled(plan) || auth::declared(plan)
+    clock::enabled(plan)
+        || auth::declared(plan)
+        || plan.locale.is_some()
+            && (crate::texts::enabled(plan) || crate::commands::selected(plan).locale)
+            && plan
+                .router
+                .is_some_and(|router| !crate::mutation::unread_router(plan, router))
 }
 
 pub(crate) fn account_sources(
