@@ -6,7 +6,6 @@ use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
 use std::ffi::{c_char, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
-use std::sync::LazyLock;
 
 extern "C" {
     fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
@@ -32,10 +31,6 @@ public func capture(
 @_cdecl("exact_test_install_http")
 public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) }
 "#;
-
-// Loading the Swift class twice registers duplicate names with the Objective-C runtime.
-// Only the two immutable function pointers are shared. Every hop creates its own session.
-static SENDER: LazyLock<Arc<Sender>> = LazyLock::new(|| Arc::new(load_sender()));
 
 fn load_sender() -> Sender {
     let dir = std::env::temp_dir().join(format!(
@@ -141,9 +136,15 @@ fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
     })
 }
 
-// URLSession resolved the name itself, so both hops reached the first address it chose.
 #[test]
-fn each_hop_reaches_the_address_the_carrier_selected() {
+fn swift_sender_honors_the_selected_address_and_heap_limit() {
+    // Loading the Swift class twice registers duplicate names with the Objective-C runtime.
+    let sender = load_sender();
+    each_hop_reaches_the_address_the_carrier_selected(&sender);
+    the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender);
+}
+
+fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender) {
     let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
     let port = v6.local_addr().unwrap().port();
     let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
@@ -154,7 +155,7 @@ fn each_hop_reaches_the_address_the_carrier_selected() {
             IpAddr::V4(Ipv4Addr::LOCALHOST),
         ] {
             let url = format!("http://{host}:{port}/");
-            let mut response = SENDER.send_hop(&request(&url, host, port), ip).unwrap();
+            let mut response = sender.send_hop(&request(&url, host, port), ip).unwrap();
             let mut body = String::new();
             response.body.read_to_string(&mut body).unwrap();
             assert_eq!(body, format!("{ip} {host}:{port}"), "{url}");
@@ -165,9 +166,7 @@ fn each_hop_reaches_the_address_the_carrier_selected() {
     }
 }
 
-// With the body delivered whole, the server wrote all of it before the carrier refused it.
-#[test]
-fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
+fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender: Sender) {
     const MIB: usize = 1 << 20;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -208,7 +207,7 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
     };
     let session =
         exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
-    let carrier = ExactHttpCarrier::new(session, SENDER.clone());
+    let carrier = ExactHttpCarrier::new(session, Arc::new(sender));
     let url = format!("http://127.0.0.1:{port}/large");
     let refused = carrier.fetch_simple("app", &url, "GET", vec![], 16 * MIB);
     assert!(
