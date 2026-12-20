@@ -692,7 +692,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
-        S::ExitAnimation | S::LayoutTransition | S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
+        S::ExitAnimation => Print(Text),
+        S::LayoutTransition | S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
@@ -762,6 +763,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::ExitAnimation => return "--exact-exit-animation",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
         StyleId::Rotate => return "rotate",

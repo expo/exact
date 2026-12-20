@@ -96,9 +96,10 @@ component Banner:
 
 | Style | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `-exact-exit-animation` | Refused | Yes | Yes | Not yet | Refused |
+| `-exact-exit-animation` | Yes | Yes | Yes | Not yet | Refused |
 | `-exact-layout-transition` | Refused | Yes | Yes | Yes | Refused |
 
+- The web skips an exit animation under `prefers-reduced-motion: reduce`. A removed node's children do not play their own exits.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - Android plays a layout transition only on an element with no children, such as the `box` above, and refuses it elsewhere with `value.style.layout_transition`. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
 

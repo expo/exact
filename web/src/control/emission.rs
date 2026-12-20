@@ -81,6 +81,8 @@ pub(crate) struct RowHooks {
     /// Page contains admitted native views that forward events by name into handlers.
     pub(crate) native_views: bool,
     pub after_patch: &'static str,
+    /// A removed row can stay while its exit animation plays.
+    pub exits: bool,
     pub mount: &'static str,
     pub(crate) stable_focus: bool,
     pub press: &'static str,
@@ -119,6 +121,7 @@ impl Default for RowHooks {
             control_drop: false,
             native_views: false,
             after_patch: "",
+            exits: false,
             mount: "",
             stable_focus: false,
             press: "node._press(e)",
@@ -146,11 +149,16 @@ impl RowHooks {
     }
 
     pub(crate) fn remove(&self) -> String {
-        if self.retire.is_empty() {
+        let ghost = if self.exits {
+            "if(node._exit)continue;"
+        } else {
+            ""
+        };
+        if self.retire.is_empty() && ghost.is_empty() {
             "for(const node of old.values())node.remove();".into()
         } else {
             format!(
-                "for(const node of old.values()){{{}node.remove();}}",
+                "for(const node of old.values()){{{ghost}{}node.remove();}}",
                 self.retire
             )
         }

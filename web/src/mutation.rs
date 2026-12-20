@@ -881,6 +881,7 @@ pub(crate) fn script(
     // placement of a focused row does not know.
     let stable = conditional && !viewport_lists;
     let mut row_hooks = controls.rows(&remove_tree, stable);
+    row_hooks.exits = crate::keyframes::exits(plan);
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {
@@ -1139,6 +1140,12 @@ pub(crate) fn script(
         dom = events::guard_patch(&dom)?;
     }
     js.push_str(&dom);
+    // A removed row that names an exit animation stays, out of the layout and
+    // inert at the box it had before the patch moved its siblings, until the
+    // animation ends. Each patch call checks its own parent first.
+    if row_hooks.exits {
+        js.push_str(include_str!("exit-animation.js"));
+    }
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
         js.push_str(&crate::list_window::runtime(
