@@ -1,4 +1,4 @@
-# test: exact-core layout_seam a_named_size_is_the_kernels_at_every_body_on_the_grid
+# test: exact-core all layout_seam::a_named_size_is_the_kernels_at_every_body_on_the_grid
 # expect: left: Some(("large-title", 0.015625))
 --- a/engine/core/src/style_ir/named.rs
 +++ b/engine/core/src/style_ir/named.rs

@@ -79,7 +79,7 @@ of this probe cannot qualify the 40 screens or their transitions.
 
 ### Route clearance in Core
 
-Run `cargo test --locked -p exact-core-engine --test layout_env_1245 duo_visual`.
+Run `cargo test --locked -p exact-core-engine --test all layout_env_1245::duo_visual`.
 The original `keyboard-visual.contract` boots in a 402 × 874 document.
 Without a route report the list ends at 874. With 62 above and 34 below,
 the route starts at 62, occupies 778 points and ends the list at 840.
@@ -117,7 +117,7 @@ snapshot. Use the 402 × 874 phone with 62 above and 34 below. The strip
 variant adds 84 on the right.
 
 Run the named Core checks with
-`cargo test --locked -p exact-core-engine --test layout_env_1245`.
+`cargo test --locked -p exact-core-engine --test all layout_env_1245::`.
 They use sampled geometry. The [driver tests](../contract/cli/tests/behavior/duo_lab.rs)
 preserve inputs and reject malformed actions. Neither run establishes
 native screen parity.

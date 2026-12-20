@@ -1,4 +1,4 @@
-# test: exact-core layout_seam a_body_change_visits_the_roots_and_the_named_boxes_alone
+# test: exact-core all layout_seam::a_body_change_visits_the_roots_and_the_named_boxes_alone
 # expect: 10 boxes, the first body: 13 restyle visits
 --- a/engine/core/src/layout_seam.rs
 +++ b/engine/core/src/layout_seam.rs

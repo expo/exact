@@ -1,4 +1,4 @@
-# test: exact-core scene_delta reads_follow_the_pending_update_on_reedit_and_removal
+# test: exact-core all scene_delta::reads_follow_the_pending_update_on_reedit_and_removal
 # expect: right: (3, 1)
 --- a/engine/core/src/scene_delta.rs
 +++ b/engine/core/src/scene_delta.rs
