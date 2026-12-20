@@ -421,21 +421,42 @@ impl Inspector {
         scripts: BTreeMap<String, Vec<&str>>,
         reader: bool,
     ) {
-        fn asset(files: &mut BTreeMap<String, Vec<u8>>, js: String) -> String {
+        fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
             let path = format!("regions/{}.js", crate::chunk_api::digest(js.as_bytes()));
             let sri = crate::regions::sri_of(&path);
             files.insert(path.clone(), js.into_bytes());
-            format!(r#"<script src="/{path}" integrity="{sri}"></script>"#)
+            format!(r#"{tag} src="/{path}" integrity="{sri}"></script>"#)
         }
-        let table = self.asset.map(|js| asset(files, js)).unwrap_or_default();
+        let table = self
+            .asset
+            .map(|js| asset(files, "<script data-exact-inspector", js))
+            .unwrap_or_default();
+        const RETRY: &str = include_str!("development-retry.js");
+        let mut recovery = None;
         for (mut script, documents) in scripts {
-            // The standalone reader policy requires an inline script digest.
-            if let Some(body) = script
-                .strip_prefix("<script>")
-                .and_then(|s| s.strip_suffix("</script>"))
-                .filter(|s| !reader && s.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE)
+            if let Some((tag, body)) = script
+                .strip_suffix("</script>")
+                .and_then(|s| s.split_once('>'))
+                .filter(|(tag, _)| matches!(*tag, "<script" | "<script data-exact-route-requests"))
             {
-                script = asset(files, body.to_owned());
+                // The standalone reader policy requires an inline script digest.
+                let share =
+                    !reader && body.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE;
+                if share || !table.is_empty() {
+                    let body = if table.is_empty() {
+                        body.to_owned()
+                    } else {
+                        format!("if(!document.currentScript.previousElementSibling?.hasAttribute('data-exact-inspector')){{{body}}}")
+                    };
+                    script = if share {
+                        asset(files, tag, body)
+                    } else {
+                        format!("{tag}>{body}</script>")
+                    };
+                    script.push_str(recovery.get_or_insert_with(|| {
+                        asset(files, "<script data-exact-retry", RETRY.into())
+                    }));
+                }
             }
             for file in documents {
                 let html = files.get_mut(file).expect("projected document");

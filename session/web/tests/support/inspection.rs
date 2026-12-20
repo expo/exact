@@ -339,8 +339,12 @@ component Head:
     let mut running = Running::app("", app.path());
     running.host.send(Record::Open("/".into())).result.unwrap();
     assert_eq!(
-        running.probe("performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/regions/')).length"),
-        2
+        running.probe(r#"(async()=>{
+            if(document.readyState==='loading')
+                await new Promise(done=>document.addEventListener('DOMContentLoaded',done,{once:true}));
+            return performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/regions/')).length;
+        })()"#),
+        3
     );
     let mut current = source.clone();
     for id in ["one", "two"] {

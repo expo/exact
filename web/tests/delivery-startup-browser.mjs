@@ -228,11 +228,11 @@ function refuseFirst(html) {
   return once(html, /function turn\(body(?:,retry)?\)\{/,
     '$&const change=body;body=()=>{change();if(startup.refuse)throw Error("first turn refused");};');
 }
+const activationTag = /<script>(?=[({]|if\(!document\.currentScript)/;
 function gapPublication(html) {
   // Let the browser parse and operate on the trunk document before its inline script runs.
-  const start = '<script>(()=>{';
-  expect(html.split(start).length - 1).toBe(1);
-  const at = html.indexOf(start);
+  expect(html.split(activationTag)).toHaveLength(2);
+  const at = html.search(activationTag);
   const end = html.indexOf('</script>', at);
   const script = JSON.stringify(html.slice(at + '<script>'.length, end)).replaceAll('<', '\\u003c');
   return html.slice(0, at) + '<script>beforeActivation();startup.resume=()=>{' +
@@ -242,7 +242,7 @@ function gapPublication(html) {
 function startupSite(dir, path, seed, countAdoption, {trunk, countHold} = {}) {
   const scripts = routeScripts();
   const read = file => inlineDevelopment(dir, readFileSync(join(dir, file), 'utf8'));
-  const observe = html => once(html, /<script>(?=[({])/, `<script>beforeActivation(${html.includes('<script defer src=')});`);
+  const observe = html => once(html, activationTag, `<script>beforeActivation(${html.includes('<script defer src=')});`);
   let html = read(path.startsWith('/arrivals/') ? 'routes/1.html' : 'index.html');
   if (['refuseFirst', 'silentFirst'].includes(seed)) html = scripts.edit(dir, html, refuseFirst);
   if (countHold) {
@@ -1249,8 +1249,8 @@ describe('cold shell', () => {
 
     test(`${mode} starts in the activation turn in a real prerender`, async () => {
       let html = inlineDevelopment(join(output, mode), readFileSync(join(output, mode, 'index.html'), 'utf8'));
-      html = once(html, '<script>(()=>{',
-        `<script>(${observe})({hold:true})</script><script>(()=>{beforeActivation();`);
+      html = once(html, activationTag,
+        `<script>(${observe})({hold:true})</script><script>beforeActivation();`);
       html += '<script>fetch("/witness",{method:"POST",body:JSON.stringify(startup)})</script>';
       const attempts = [];
       let witness;

@@ -1,7 +1,3 @@
-#[allow(dead_code)]
-#[path = "activation.rs"]
-pub mod activation;
-
 use std::{
     fs,
     path::{Path, PathBuf},

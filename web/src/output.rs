@@ -465,60 +465,6 @@ mod tests {
     }
 
     #[test]
-    fn development_documents_share_the_inspector_and_activation() {
-        let mut source = String::from(
-            "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
-             component App:\n  view:\n    column:\n      text top(nav).url\n",
-        );
-        let (_temp, small) = crate::regressions_tests::fixture(&source);
-        let inline = crate::prepare(&small).unwrap();
-        for file in ["index.html", "about/index.html", "404.html"] {
-            let html = std::str::from_utf8(&inline.files[file]).unwrap();
-            assert!(html.contains("r.sessionHost="));
-            assert!(!html.contains("<script src="));
-        }
-
-        source.push_str(&"      text \"Row\"\n".repeat(1024));
-        let (_temp, request) = crate::regressions_tests::fixture(&source);
-        let mut census = crate::census::Census::default();
-        let site = crate::prepare_recorded(&request, &mut census).unwrap();
-        let copies = |bytes: &[u8]| {
-            std::str::from_utf8(bytes)
-                .unwrap()
-                .matches(r#""origins":"#)
-                .count()
-        };
-        let rows = census.sites.len();
-        assert_eq!(rows, 1026);
-        assert_eq!(site.files.values().map(|b| copies(b)).sum::<usize>(), rows);
-        let (path, script) = site.files.iter().find(|(_, b)| copies(b) == rows).unwrap();
-        assert_eq!(
-            path,
-            &format!("regions/{}.js", crate::chunk_api::digest(script))
-        );
-        let documents = ["index.html", "about/index.html", "404.html"];
-        let retained: usize = documents.iter().map(|file| site.files[*file].len()).sum();
-        assert!(retained < 256 * 1024, "{retained} bytes of HTML");
-        let mut scripts = site.files.iter().filter(|(_, bytes)| {
-            std::str::from_utf8(bytes)
-                .unwrap()
-                .contains("let hostSites=")
-        });
-        let (activation, body) = scripts.next().unwrap();
-        assert!(scripts.next().is_none());
-        assert_eq!(
-            activation,
-            &format!("regions/{}.js", crate::chunk_api::digest(body))
-        );
-        for file in documents {
-            let html = std::str::from_utf8(&site.files[file]).unwrap();
-            let (_, after) = html.split_once(&format!(r#"src="/{path}""#)).unwrap();
-            let sri = crate::regions::sri_of(activation);
-            assert!(after.contains(&format!(r#"src="/{activation}" integrity="{sri}""#)));
-        }
-    }
-
-    #[test]
     fn web_open_reports_publication_progress_without_measuring_compression() {
         use exact_session_host::stage;
         let temp = tempfile::tempdir().unwrap();

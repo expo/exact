@@ -2,18 +2,18 @@ import {createHash} from 'node:crypto';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-const classic = /<script src="(\/regions\/[\w-]{43}\.js)" integrity="(sha256-[^"]+)"><\/script>/g;
+const classic = /<script( data-exact-(?:inspector|route-requests|retry))? src="(\/regions\/[\w-]{43}\.js)" integrity="(sha256-[^"]+)"><\/script>/g;
 
 // Probes that instrument a single string need the verified development code at its script tag.
 export function inlineDevelopment(dir, html) {
-  return html.replace(classic, (_, path, integrity) =>
-    '<script>' + checkedSource(dir, {path, integrity, encoding: 'base64'}) + '</script>');
+  return html.replace(classic, (_, marker = '', path, integrity) =>
+    '<script' + marker + '>' + checkedSource(dir, {path, integrity, encoding: 'base64'}) + '</script>');
 }
 
 function reference(html) {
-  // A shared development activation follows the optional inspector table.
-  const activation = !html.includes('r.sessionHost=') && [...html.matchAll(classic)].at(-1);
-  if (activation) return {path: activation[1], integrity: activation[2], encoding: 'base64'};
+  const activation = [...html.matchAll(classic)].find(([, marker]) =>
+    !marker || marker === ' data-exact-route-requests');
+  if (activation) return {path: activation[2], integrity: activation[3], encoding: 'base64'};
   const script = html.match(/<script defer src="(\/regions\/[\w-]{43}\.js)" integrity="(sha256-[^"]+)">/);
   if (script) return {path: script[1], integrity: script[2], encoding: 'base64'};
   // A split publication imports the runtime first, followed by the route data.

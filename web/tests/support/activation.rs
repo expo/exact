@@ -6,8 +6,14 @@ use std::{fs, path::Path};
 // The inspector table has its own byte budget.
 pub fn expand(html: &str, read: impl Fn(&str) -> String) -> String {
     let mut result = html.to_owned();
-    for part in html.split(r#"<script src="/regions/"#).skip(1) {
-        let (tag, _) = part.split_once("></script>").unwrap();
+    for part in html.split("<script").skip(1) {
+        let attrs = part.split_once('>').unwrap().0;
+        let Some((marker, tag)) = attrs.split_once(r#" src="/regions/"#) else {
+            continue;
+        };
+        if !matches!(marker, "" | " data-exact-route-requests") {
+            continue;
+        }
         let (hash, _) = tag.split_once(".js\"").unwrap();
         assert!(
             hash.len() == 43
@@ -23,10 +29,10 @@ pub fn expand(html: &str, read: impl Fn(&str) -> String) -> String {
         );
         let sri = base64::engine::general_purpose::STANDARD.encode(digest);
         assert_eq!(tag, format!(r#"{hash}.js" integrity="sha256-{sri}""#));
-        if !body.starts_with("document.currentScript.parentElement.exactInspector=") {
-            let tag = format!(r#"<script src="/regions/{tag}></script>"#);
-            result = result.replace(&tag, &format!("<script>{body}</script>"));
-        }
+        result = result.replace(
+            &format!("<script{attrs}></script>"),
+            &format!("<script{marker}>{body}</script>"),
+        );
     }
     result
 }

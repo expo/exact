@@ -304,7 +304,7 @@ export function site(out, prepareScript, variant = '') {
       if (!row) throw Error('no published document at ' + path);
       if (!scripts.has(row.document)) {
         const html = inlineDevelopment(out, readFileSync(join(out, row.document), 'utf8'));
-        const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+        const blocks = [...html.matchAll(/<script(?: data-exact-(?:inspector|route-requests))?>([\s\S]*?)<\/script>/g)].map(match => match[1]);
         const activation = blocks.pop();
         if (!activation) throw Error('no activation in ' + row.document);
         if (html.includes('<script type="importmap">')) {

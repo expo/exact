@@ -196,16 +196,16 @@ fn dev_server_finishes_development_scripts_across_a_rebuild() {
         let (status, _, html) = http_get(port, "/about");
         assert_eq!(status, 200);
         let paths: Vec<_> = html
-            .split(r#"<script src=""#)
+            .split(r#" src="/regions/"#)
             .skip(1)
-            .map(|s| s.split_once('"').unwrap().0.to_owned())
+            .map(|s| format!("/regions/{}", s.split_once('"').unwrap().0))
             .collect();
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths.len(), 3);
         paths
     };
     let first = publish(&mut server, "");
     let second = publish(&mut server, "s");
-    // The first document reaches both script tags after the new routes take effect.
+    // The first document reaches its script tags after the new routes take effect.
     let read = |path: &str| {
         let (status, headers, script) = http_get(port, path);
         assert_eq!(status, 200);
@@ -216,6 +216,7 @@ fn dev_server_finishes_development_scripts_across_a_rebuild() {
     };
     assert!(read(&first[0]).contains("exactInspector="));
     assert!(read(&first[1]).contains("r.sessionHost="));
+    assert!(read(&first[2]).contains("location.reload()"));
 
     fs::write(&entry, "component").unwrap();
     assert!(!server.rebuild().passed);
@@ -225,8 +226,11 @@ fn dev_server_finishes_development_scripts_across_a_rebuild() {
     }
 
     publish(&mut server, " 3");
-    for (old, current) in first.iter().zip(second) {
+    assert_eq!(first[2], second[2]);
+    for old in &first[..2] {
         assert_eq!(http_get(port, old).0, 404);
+    }
+    for current in second {
         read(&current);
     }
 }

@@ -413,7 +413,64 @@ test('covered request direct entries agree with live navigation', async () => {
   }
 }, 180000);
 
-test(`both helpers activate their published documents in ${engine}`, async () => {
+const strictPolicy = "script-src 'self'; object-src 'none'; base-uri 'none'";
+
+async function checkRecovery(browser, html, read) {
+  const scripts = [...html.matchAll(/<script(?: data-exact-inspector)? src="([^"]+)"/g)].map(match => match[1]);
+  expect(scripts).toHaveLength(2);
+  for (const index of [1, 0]) for (const outage of ['once', 'until reload', 'permanent']) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    let documents = 0, requests = 0, failedLoads = 0;
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    // A browser can fetch the activation speculatively before parsing its tag.
+    page.on('console', message => { if (message.text() === 'script error') failedLoads++; });
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', e => { throw Error(e.violatedDirective); });
+      document.addEventListener('error', e => {
+        if (e.target.tagName === 'SCRIPT') console.log('script error');
+      }, true);
+    });
+    const permanent = outage === 'permanent';
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+      const {pathname} = new URL(request.url);
+      const headers = {'cache-control': 'no-store'};
+      if (pathname === '/live') {
+        documents++;
+        return new Response(html, {headers: {...headers, 'content-type': 'text/html', 'content-security-policy': strictPolicy}});
+      }
+      if (pathname === scripts[index]) {
+        requests++;
+        if (permanent || (outage === 'once' ? requests === 1 : documents === 1))
+          return new Response(null, {status: 503, headers});
+      }
+      if (!pathname.startsWith('/regions/')) return new Response(null, {status: 404});
+      return new Response(read(pathname), {headers: {...headers, 'content-type': 'text/javascript'}});
+    }});
+    try {
+      const settled = permanent && page.waitForEvent('console', message =>
+        message.text().includes('Could not load development script'));
+      await page.goto(new URL('/live', server.url).href, {waitUntil: 'commit'});
+      if (permanent) await settled;
+      if (!permanent || index === 0) {
+        await page.waitForFunction(() => !!document.querySelector('[data-testid=live-mark]')?.onclick);
+        await page.getByTestId('live-mark').click();
+        expect(await page.getByTestId('live-mark-state').textContent()).toBe('Marked');
+        expect(await page.evaluate(() => !!document.body.sessionHost?.inspect('live-mark'))).toBe(!permanent);
+      }
+      expect(documents).toBe(outage === 'once' ? 1 : 2);
+      if (outage === 'once') expect(requests).toBe(2);
+      else expect(failedLoads).toBe(permanent ? 6 : 3);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  }
+}
+
+test(`both helpers activate their published documents and shared scripts recover in ${engine}`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'exact-helper-witnesses-'));
   let browser;
   const failures = [];
@@ -439,7 +496,7 @@ test(`both helpers activate their published documents in ${engine}`, async () =>
         const file = url.pathname === '/slider' ? join(root, slider) : join(site, row.document);
         const headers = {'content-type': 'text/html; charset=utf-8'};
         if (mode === 'development' && ['/live', '/missing'].includes(url.pathname)) {
-          headers['content-security-policy'] = "script-src 'self'; object-src 'none'; base-uri 'none'";
+          headers['content-security-policy'] = strictPolicy;
         }
         return new Response(Bun.file(file), {
           status: url.pathname === '/slider' ? 200 : row.status ?? 200,
@@ -503,6 +560,7 @@ test(`both helpers activate their published documents in ${engine}`, async () =>
               const seeded = inspect(html, path => read(path)?.replace('r.sessionHost=', 'missingRoot.sessionHost='));
               expect(seeded.errors).toHaveLength(1);
               expect(seeded.errors[0]).toMatch(/^\/regions\/[\w-]{43}\.js: missingRoot$/);
+              await checkRecovery(browser, html, read);
             }
             if (url === '/slider' || mode === 'release' && url.startsWith('/products')) {
               const [helper, anchor] = url === '/slider'
