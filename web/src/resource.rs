@@ -168,10 +168,11 @@ pub(crate) fn view(
     scope.turns = census.development || transactional(plan);
     scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
     scope.flat = plan.facts.flat_view.get();
-    scope.instances = scope.flat && instances;
+    scope.instances = instances;
     scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
     let split = crate::routes::split::active(plan, census);
-    scope.root_text = scope.instances && !split && arm.is_none() && range_rows::root_text(plan);
+    scope.root_text =
+        scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
     nested(plan, parent, arm, census, &scope, split)
 }
 
@@ -1272,42 +1273,18 @@ fn nested(
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
     let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
-    let mut initializers = Vec::new();
-    if let Some(owner) = arm.filter(|_| parent.is_none()) {
-        let dynamic = plan
-            .slots
-            .iter()
-            .any(|s| s.owner == Some(owner) && sources::delayed(plan, s));
-        let framed_owner = plan
-            .component_def_frames
-            .iter()
-            .any(|df| df.slots.len > 0 && plan.component_def(df.def).arm == owner);
-        if dynamic || scope.instances || framed_owner {
-            for (i, id) in slots(plan).iter().enumerate() {
-                let slot = &plan.slots[*id as usize];
-                if slot.owner == Some(owner) {
-                    initializers.push(if sources::delayed(plan, slot) {
-                        let value = crate::list_maximum::admit(
-                            plan,
-                            slot.ty,
-                            census.expression(plan, slot.init, scope, &format!("slot:{id}")),
-                            plan.str(slot.name),
-                        );
-                        format!("routeLocal({i},k,()=>{value})")
-                    } else {
-                        format!("routeLocal({i},k)")
-                    });
-                }
-            }
-        }
+    let initializers = if let Some(owner) = arm.filter(|_| parent.is_none()) {
+        view_arms::initializers(plan, owner, census, scope)
     } else if root
         && plan
             .slots
             .iter()
             .any(|s| s.owner.is_none() && sources::delayed(plan, s))
     {
-        initializers.push("initialize()".into());
-    }
+        vec!["initialize()".into()]
+    } else {
+        Vec::new()
+    };
     if !initializers.is_empty() {
         return Ok(format!("({},[{rows}])", initializers.join(",")));
     }

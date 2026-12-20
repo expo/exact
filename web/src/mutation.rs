@@ -1217,13 +1217,11 @@ pub(crate) fn script(
         }
     }
     if census.refusals.is_empty() && instances {
-        let authored = authored.unwrap_or(plan);
         view = crate::routes::instances(
             plan,
-            authored,
             (&mut head, &mut js),
             view,
-            census,
+            development,
             startup,
             routed,
             &instance_slots,

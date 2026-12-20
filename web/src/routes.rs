@@ -1220,13 +1220,6 @@ fn checked_route_hooks(script: String, hooks: &[(&str, &str)]) -> Result<String,
         .iter()
         .try_fold(script, |body, &(from, to)| replace_once(&body, from, to))
 }
-// A declared visit frame distinguishes route keys from equal-valued global row keys.
-fn route_frame(view: String, id: usize) -> Result<String, String> {
-    let anchor = format!("key:'n{id}'+k,attrs:{{");
-    let replacement = format!("{anchor}'data-route-frame':k,");
-    checked_route_hooks(view, &[(&anchor, &replacement)])
-}
-
 #[cfg(test)]
 #[path = "routes_tests.rs"]
 mod tests;

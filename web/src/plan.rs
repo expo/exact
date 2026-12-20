@@ -196,6 +196,7 @@ pub(crate) struct Facts {
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
     /// Slots the page reads or writes, in id order (`resource::slots`).
     pub(crate) slots: OnceCell<Vec<u32>>,
+    local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
@@ -884,6 +885,19 @@ impl<'p> Plan<'p> {
             .2
             .iter()
             .map(|i| (*i, &self.component_uses[*i]))
+    }
+    /// Reached slots in declaration order, with their runtime index and plan id.
+    pub(crate) fn local_slots(&self, owner: exact_plan::ArmsId) -> &[(usize, u32)] {
+        let by_arm = self.facts.local_slots.get_or_init(|| {
+            let mut by_arm = HashMap::new();
+            for (i, &id) in crate::resource::slots(self).iter().enumerate() {
+                if let Some(arm) = self.slots[id as usize].owner {
+                    by_arm.entry(arm).or_insert_with(Vec::new).push((i, id));
+                }
+            }
+            by_arm
+        });
+        by_arm.get(&owner).map_or(&[], Vec::as_slice)
     }
     pub(crate) fn slots_at(
         &self,
