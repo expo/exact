@@ -608,8 +608,15 @@ the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
 The publisher keeps up to 16 distinct numeric stops for a bound length.
 Offsets, box dimensions, flex basis, flex factors and scale can also read
-continuous numbers. Offsets and scale allow negative values. Sizes and flex
-factors must be nonnegative. Each number must be finite.
+continuous numbers. Each number must be finite. Offsets and scale allow
+negative values. Sizes and flex factors must be nonnegative.
+
+A line height must be nonnegative. Use `line-height=n` to multiply the font
+size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
+for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
+terms. A transform origin takes one or two signed pixel lengths, as in
+`` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
+be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative.
 
 A length may interpolate one number followed by `px`, `%`, `em`, `rem`, `vw`,
 `vh`, `vmin`, `vmax`, `svw`, `svh`, `lvw`, `lvh`, `dvw` or `dvh`. The property

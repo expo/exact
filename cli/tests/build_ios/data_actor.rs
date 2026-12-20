@@ -133,7 +133,7 @@ fn seeded_data_actor_admission() {
     );
     refused(dir, "ios", "standalone");
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
-    manifest(actor);
+    manifest(actor.clone());
     write("app.contract", APP);
     for host in ["ios", "macos"] {
         assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
@@ -188,6 +188,17 @@ fn seeded_data_actor_admission() {
         assert_eq!(out.result["sdk"], mode[1]);
         assert_eq!(out.result["stampable"], false);
     }
+    let mut configured: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();
+    configured["env"] = json!(["EXACT_TEST_ACTOR_START"]);
+    write("app.json", &configured.to_string());
+    write(".env", "EXACT_TEST_ACTOR_START=0");
+    write("app.ts", "let n = Number(import.meta.env.EXACT_TEST_ACTOR_START); export function count() { return ++n }");
+    for host in ["ios", "macos"] {
+        assert!(findings(dir, &["check", host]).is_empty());
+        assert!(findings(dir, &["build", host, "--plan"]).is_empty());
+    }
+    manifest(actor);
     write("app.ts", "export function other() { return 1 }");
     refused(dir, "ios", "count");
     assert!(findings(dir, &["check"])

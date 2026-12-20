@@ -190,6 +190,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// A packaged playlist may present video from the same window-local map.
     #[cfg(feature = "player")]
     const VIDEO: bool = false;
+    /// Deliver elapsed time and duration in seconds for the active media element.
+    #[cfg(feature = "player")]
+    const MEDIA_TIME: bool = false;
     /// Publish play and pause for this window in the system media panel.
     /// Requires MEDIA_KEYS. Other apps can observe playback status.
     #[cfg(feature = "player")]
@@ -384,9 +387,9 @@ impl Program {
             use exact_core_plan::native_tables::NativeTables;
             Links {
                 native: Some(if video {
-                    &NativeTables::DESKTOP_VIDEO
+                    &const { NativeTables::DESKTOP_VIDEO.with_media_time(C::MEDIA_TIME) }
                 } else {
-                    &NativeTables::DESKTOP_AUDIO
+                    &const { NativeTables::DESKTOP_AUDIO.with_media_time(C::MEDIA_TIME) }
                 }),
                 ..links
             }
@@ -411,7 +414,11 @@ impl Program {
             let tables = &const { NativeTables::DYNAMIC.with_text_export() };
             #[cfg(feature = "player")]
             let tables = if audio {
-                &const { NativeTables::DESKTOP_AUDIO.with_text_export() }
+                &const {
+                    NativeTables::DESKTOP_AUDIO
+                        .with_media_time(C::MEDIA_TIME)
+                        .with_text_export()
+                }
             } else {
                 tables
             };

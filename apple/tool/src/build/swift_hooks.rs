@@ -248,9 +248,17 @@ impl SwiftHooks {
                 plan,
                 &[exact_schema::PropId::NavigationSelectedDetent],
             );
+        if self.live_stops() {
+            self.selected_stop = true;
+            self.route_grabber = true;
+        }
         self.route_sheet_sizes.clone_from(&plan.route_sheet_sizes);
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
+    }
+
+    fn live_stops(&self) -> bool {
+        self.window_host && self.owner.reloadable
     }
 
     pub(super) fn uses_menu_interactions(&self) -> bool {
@@ -969,7 +977,7 @@ impl SwiftHooks {
         }
         out.when(self.field && !self.textarea_selection, "struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n");
         out.when(self.field && self.textarea, "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n");
-        if self.window_host && !self.route_sheet_sizes.is_empty() {
+        if self.window_host && !self.live_stops() && !self.route_sheet_sizes.is_empty() {
             out.push_str("@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {\n  switch route {\n");
             for size in &self.route_sheet_sizes {
                 let style = if size.form { "formSheet" } else { "pageSheet" };
@@ -977,7 +985,11 @@ impl SwiftHooks {
             }
             out.push_str("  default: return .automatic\n  }\n}\n");
         }
-        window_hooks::emit_initial_detent_hook(out, self.window_host, &self.route_detents);
+        if self.live_stops() {
+            out.push_str(include_str!("../../../swift/LoadedStops.swift"));
+        } else {
+            window_hooks::emit_initial_detent_hook(out, self.window_host, &self.route_detents);
+        }
         window_hooks::emit_sheet_options(out, self);
         self.emit_control_hooks(out);
         if self.switch_control {

@@ -375,6 +375,7 @@ impl std::fmt::Display for BuildError {
 
 struct PresentedApp {
     plan: Plan,
+    map: contract::SourceMap,
     plan_bytes: Vec<u8>,
     plan_digest: String,
     origin_envelope: Option<Vec<u8>>,
@@ -484,6 +485,7 @@ fn compile_presented_app(
     }
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
+        map,
         resources: crate::resources::plan(app_dir).map_err(BuildError::Admission)?,
         packages: local::macos(&plan, app_dir).map_err(BuildError::Admission)?,
         plan_bytes,
@@ -576,7 +578,14 @@ fn build_compiled(
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(!use_pack && origin.is_none(), !options.release)?;
-    let ibc = crate::calls::compile(plan, app_dir, &config, origin.is_some(), options.release)?;
+    let ibc = crate::calls::compile_mapped(
+        plan,
+        app_dir,
+        Some(&compiled.map),
+        &config,
+        origin.is_some(),
+        options.release,
+    )?;
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.data_actor = manifest.data_actor().map(str::to_owned);
     if config.store {

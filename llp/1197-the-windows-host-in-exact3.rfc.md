@@ -97,9 +97,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
-  Edits during a read filter the incoming page. Paging and refresh
-  keep the submitted term. Navigation and **End search** clear the
-  term and leave the live filter in place.
+  Paging and refresh keep the submitted term and page filter.
+  Opening a folder, Home, Up and **End search** start a read without
+  either filter. Keep the text in the editor and label the list as
+  unfiltered. The next edit filters the page, even if the read is
+  still pending. Enter can submit the retained text for the new folder.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -287,6 +289,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   encoded limit. Never truncate. Capture the reviewed array before
   replacing the question. Returning to the model list or receiving
   an incomplete reply makes the previous pair ineligible.
+  On submission, keep the displaced pair in window state only if
+  complete and at most 10,000 UTF-16 units. Keep at most eight such
+  pairs. Show one at a time. Browsing preserves the draft and any
+  warning about the latest request. Leave history on review. Never
+  take outgoing context from history. Forget it on return to the
+  model list or close.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -329,6 +337,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
+    and `durationchange` on the selected media elements. Register for
+    position and duration changes on the playback session before setting
+    the source. Keep the latest whole second and positive duration per
+    load. Deliver at most one event per turn, in seconds. Give completion
+    priority and discard pending clock values when a load ends.
+    Wait for queued input and an active press before repainting the clock.
+    While minimized, retain the latest samples without waking the window
+    for them. [Player](../apps/player/app.contract) shows the known
+    duration at completion and resets the clock on failure, replacement
+    or replay.
   - With audio sources and `Sources::MEDIA_KEYS`, convert
     [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
     play, pause, play/pause, previous and next into unmodified desktop
@@ -5401,6 +5420,14 @@ each document. The plan has no file operations. Admit a regular UTF-8
 Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
+
+Attach the native File menu only to a window with a document. Measure
+the client area after attaching it. Give the field and its text service
+first refusal on keys. For Open or Ctrl+O, start the same executable
+without paths. Its picker runs independently so the current window can
+keep saving and handling errors. Save queues the same operation as Ctrl+S.
+Close and Ctrl+W follow the window close path. [Check the menu, queued
+edit and held close key](../host/windows/form/tests/desktop/actions.rs).
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.

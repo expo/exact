@@ -6,17 +6,20 @@ mod audio;
 mod video;
 
 use crate::{AudioEvent, AudioFiles, AudioTrack};
-use audio::State;
 pub(crate) use audio::Status;
 pub(super) use audio::{button, media_key};
+use audio::{Sample, State};
 use std::{
     sync::{mpsc, Arc, Mutex},
     thread,
 };
 use windows::{
-    core::{Error, Result, HSTRING},
+    core::{Error, IInspectable, Result, HSTRING},
     Foundation::TypedEventHandler,
-    Media::{Core::MediaSource, Playback::MediaPlayer},
+    Media::{
+        Core::MediaSource,
+        Playback::{MediaPlaybackSession, MediaPlayer},
+    },
     Storage::Streams::IRandomAccessStream,
     Win32::{System::WinRT::*, UI::Shell::SHCreateMemStream},
 };
@@ -30,6 +33,7 @@ impl Playback {
     pub(super) fn start<'scope>(
         scope: &'scope thread::Scope<'scope, '_>,
         files: AudioFiles,
+        timed: bool,
         wake: impl Fn() + Send + Sync + 'static,
         publish: impl Fn(Option<bool>) + Send + 'scope,
     ) -> Self {
@@ -71,6 +75,9 @@ impl Playback {
                             return Err(Error::empty());
                         }
                         let active = Player::open(load, file, finish.clone(), |player| {
+                            if timed {
+                                listen(player, load, &shared, &wake)?;
+                            }
                             if video {
                                 video::attach(
                                     player,
@@ -118,6 +125,7 @@ impl Playback {
         next: Option<&AudioTrack>,
         video: bool,
         minimized: bool,
+        idle: bool,
     ) -> Option<AudioEvent> {
         let mut state = self.state.lock().unwrap();
         state.video = video;
@@ -125,7 +133,7 @@ impl Playback {
         if state.update(next) {
             let _ = self.signal.try_send(());
         }
-        state.event.take()
+        state.take_event(idle)
     }
 }
 
@@ -133,6 +141,41 @@ impl Drop for Playback {
     fn drop(&mut self) {
         self.state.lock().unwrap().update(None);
     }
+}
+
+fn listen(
+    player: &MediaPlayer,
+    load: u64,
+    shared: &Arc<Mutex<State>>,
+    wake: &Arc<impl Fn() + Send + Sync + 'static>,
+) -> Result<()> {
+    let session = player.PlaybackSession()?;
+    for duration in [true, false] {
+        let mailbox = shared.clone();
+        let notify = wake.clone();
+        let handler =
+            TypedEventHandler::<MediaPlaybackSession, IInspectable>::new(move |sender, _| {
+                if let Some(session) = sender.as_ref() {
+                    let sample = if duration {
+                        session
+                            .NaturalDuration()
+                            .map(|t| Sample::Duration(t.Duration))
+                    } else {
+                        session.Position().map(|t| Sample::Position(t.Duration))
+                    };
+                    if sample.is_ok_and(|s| mailbox.lock().unwrap().sample(load, s)) {
+                        notify();
+                    }
+                }
+                Ok(())
+            });
+        if duration {
+            session.NaturalDurationChanged(&handler)?;
+        } else {
+            session.PositionChanged(&handler)?;
+        }
+    }
+    Ok(())
 }
 
 struct Player {

@@ -31,8 +31,9 @@ pub fn compile(
     declarations: &str,
     sources: &[String],
     release: bool,
+    env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
-    compile_app(dir, declarations, sources, release, None)
+    compile_app(dir, declarations, sources, release, env, None)
 }
 
 pub fn compile_app(
@@ -40,6 +41,7 @@ pub fn compile_app(
     declarations: &str,
     sources: &[String],
     release: bool,
+    env: &PublicEnv,
     actor: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     if let Some(name) = actor {
@@ -54,5 +56,5 @@ pub fn compile_app(
             skip_typecheck: false,
         }
     };
-    compile_module_bytes(dir, declarations, sources, mode, actor.is_some())
+    app_bytecode_with_env(dir, declarations, sources, mode, env, actor.is_some())
 }
