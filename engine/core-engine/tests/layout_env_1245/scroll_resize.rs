@@ -1379,3 +1379,57 @@ component App
         );
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn mounted_scroll_margins_leave_safe_corners_with_the_owner() {
+    let plan = compile(
+        r#"
+type Insets = { top: number }
+type Regions = { layoutMargins: Insets?, safeAreaCorners: Insets? }
+type Box = { observations: Regions? }
+fn top(i: Insets?) -> number = match i { case some(e) => e.top, case none => -1 }
+fn describe(b: Box) -> string = match b.observations { case some(o) => `${top(o.layoutMargins)} ${top(o.safeAreaCorners)}`, case none => "missing" }
+component App
+  resource port = exactGeometry("port") as shape Box
+  view
+    column
+      scroll id="port" height=120 testId="port"
+        column height=300
+      text describe(port) testId="regions"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "port");
+    assert_eq!(node_text(&mut engine, &scene, "regions"), "-1 -1");
+    let mut local = LayoutRegions::some([[0.; 4]; 5]);
+    local.edges[1][0] = 8.5;
+    assert_eq!(
+        engine.update_view_geometry(scene.header.revision, id, local, None),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "regions"), "8.5 -1");
+    assert_eq!(engine.next_view_geometry(&mut 0), Some((id, 0b101)));
+    local.edges[0][0] = 37.;
+    assert_eq!(
+        engine.update_view_geometry(scene.header.revision, id, local, None),
+        Verdict::Idle
+    );
+    local.edges[3][0] = 15.;
+    assert_eq!(
+        engine.update_view_geometry(scene.header.revision, id, local, None),
+        Verdict::Idle
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+    for (corner, expected) in [(0., "8.5 0"), (12.25, "8.5 12.25")] {
+        sample.regions = LayoutRegions::some([[corner; 4]; 5]);
+        engine.resize_with_sample(sample);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_text(&mut engine, &scene, "regions"), expected);
+    }
+}
