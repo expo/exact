@@ -516,10 +516,8 @@ pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
     }
 }
 pub(crate) fn prelude(plan: &Plan, covered_in_head: bool, split: bool) -> String {
-    crate::output::covering_script_if(
-        joined(plan) && !covered_in_head && !split,
-        crate::output::plan_has_tabpanel(plan),
-    ) + &url_prelude(plan)
+    crate::output::covering_script_if(plan, joined(plan) && !covered_in_head && !split)
+        + &url_prelude(plan)
 }
 
 #[cfg(test)]
