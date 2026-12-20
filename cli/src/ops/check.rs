@@ -1,6 +1,7 @@
 //! `exact check`: multi-file Contract compiler diagnostics with `exact fix`-compatible
 //! structured edits and P15 editor grammar generation (`LLP 1209.009` D3, `LLP 1223.003` D2).
 
+use contract::PortCompiled::{Collection, Ordinary};
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
@@ -174,24 +175,19 @@ pub(super) fn check_source(
 
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");
-    // Target compilation checks the grant again after deciding whether this
-    // product can fill a secret header at all. Keep the grant error until then.
-    let check_host = report.ok
-        || (request.host.is_some()
-            && report
-                .diagnostics
-                .iter()
-                .all(|d| d.error.is_warning() || d.error.id == "app-auth-source-secret"));
-    let host = request
-        .host
-        .or(preview.then_some("preview"))
-        .filter(|_| check_host);
-    if host.is_some() {
+    let host = request.host.or(preview.then_some("preview"));
+    let admission_plan = host.and_then(|host| {
+        // A named target checks grants again after selecting the account product.
+        // Keep the original error unless admission supplies a more specific refusal.
+        let blocks_admission = |d: &contract::CheckDiagnostic| {
+            !d.error.is_warning() && d.error.id != "app-auth-source-secret"
+        };
+        if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            return None;
+        }
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
-    }
-    let admission_plan = match host {
-        Some("web") => {
+        if host == "web" {
             target_findings = exact_static_web::check_session(&path, &mut session);
             if !report.ok
                 && target_findings
@@ -200,82 +196,67 @@ pub(super) fn check_source(
             {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
-            None
+            return None;
         }
-        Some(host @ ("ios" | "macos" | "android" | "linux" | "preview")) => {
-            let platform = (host != "preview").then_some(host);
-            let compiled = session.check_target(&path, platform, &mut report.files);
-            match compiled {
-                Ok(ported) => match ported {
-                    contract::PortCompiled::Ordinary(plan, map) if host == "ios" => {
-                        match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan)
-                        {
-                            Ok(plan) => Some((host, plan, map, false)),
-                            Err(why) => {
-                                target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
-                                None
-                            }
-                        }
+        match session.check_target(&path, request.host, &mut report.files) {
+            Ok(Ordinary(plan, map)) if host == "ios" => {
+                match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
+                    Ok(plan) => Some((host, plan, map, false)),
+                    Err(why) => {
+                        target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+                        None
                     }
-                    contract::PortCompiled::Ordinary(plan, map) => Some((host, plan, map, false)),
-                    contract::PortCompiled::Collection(coll) if host == "ios" => {
-                        match exact_apple_tool::build::admit_ios_collection(&path, coll) {
-                            Ok((plan, map)) => Some((host, plan, map, true)),
-                            Err(failure) => {
-                                target_findings = failure.outcome().findings;
-                                None
-                            }
-                        }
-                    }
-                    contract::PortCompiled::Collection(coll)
-                        if matches!(host, "macos" | "linux") =>
-                    {
-                        let admission = if host == "linux" {
-                            super::linux::collection(
-                                coll.map.compiled_app_root(),
-                                coll.envelope,
-                                &coll.plan,
-                                false,
-                                false,
-                            )
-                            .map(|_| ())
-                        } else {
-                            exact_macos::admit::admit_collection(&coll)
-                        };
-                        match admission {
-                            Ok(()) => Some((host, coll.plan.into_plan(), coll.map, true)),
-                            Err(message) => {
-                                let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                                if let Some(range) =
-                                    exact_apple_tool::build::collection_declaration_range(&coll.map)
-                                {
-                                    finding = finding.range(range);
-                                }
-                                target_findings.push(finding);
-                                None
-                            }
-                        }
-                    }
-                    contract::PortCompiled::Collection(coll) => {
-                        Some((host, coll.plan.into_plan(), coll.map, true))
-                    }
-                },
-                Err(errors) => {
-                    report.diagnostics.retain(|d| d.error.is_warning());
-                    report.ok = false;
-                    report.diagnostics.extend(errors.into_iter().map(|error| {
-                        contract::CheckDiagnostic {
-                            error,
-                            hole: None,
-                            fixes: Vec::new(),
-                        }
-                    }));
-                    None
                 }
             }
+            Ok(Ordinary(plan, map)) => Some((host, plan, map, false)),
+            Ok(Collection(coll)) if host == "ios" => {
+                match exact_apple_tool::build::admit_ios_collection(&path, coll) {
+                    Ok((plan, map)) => Some((host, plan, map, true)),
+                    Err(failure) => {
+                        target_findings = failure.outcome().findings;
+                        None
+                    }
+                }
+            }
+            Ok(Collection(coll)) => {
+                let admission = match host {
+                    "linux" => super::linux::collection(
+                        coll.map.compiled_app_root(),
+                        coll.envelope,
+                        &coll.plan,
+                        false,
+                        false,
+                    )
+                    .map(|_| ()),
+                    "macos" => exact_macos::admit::admit_collection(&coll),
+                    _ => Ok(()),
+                };
+                if let Err(message) = admission {
+                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                    if let Some(range) =
+                        exact_apple_tool::build::collection_declaration_range(&coll.map)
+                    {
+                        finding = finding.range(range);
+                    }
+                    target_findings.push(finding);
+                    return None;
+                }
+                Some((host, coll.plan.into_plan(), coll.map, true))
+            }
+            Err(errors) => {
+                report.diagnostics.retain(|d| d.error.is_warning());
+                report.ok = false;
+                report.diagnostics.extend(errors.into_iter().map(|error| {
+                    contract::CheckDiagnostic {
+                        error,
+                        hole: None,
+                        fixes: Vec::new(),
+                    }
+                }));
+                None
+            }
         }
-        _ => None,
-    };
+    });
     let mut error_count = report.error_count();
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();
