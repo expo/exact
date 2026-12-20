@@ -279,3 +279,56 @@ component App
     assert_eq!(par.static_route_reasons, seq.static_route_reasons);
     assert_eq!(par.long_list_hints, seq.long_list_hints);
 }
+
+// Each projection thread once built its own plan index, routing metadata and
+// checked route table, and the publication's counters saw none of them.
+#[test]
+#[cfg(debug_assertions)]
+fn route_projection_threads_share_one_index_and_routing_table() {
+    use std::fmt::Write as _;
+    let mut source = String::from("routes nav\n  home \"/\" render=build\n");
+    for n in 1..16 {
+        writeln!(source, "  r{n} \"/r{n}\" render=build").unwrap();
+    }
+    source.push_str(
+        r#"component App
+  view
+    column
+      text top(nav).name
+      link href=path("home")
+        text "Home"
+"#,
+    );
+    let (_temp, mut request) = super::regressions_tests::fixture(&source);
+    request.development = false;
+    let mut census = census::Census::default();
+    let work = std::sync::Arc::new(census::RouterWork::default());
+    std::rc::Rc::get_mut(&mut census.publication_work)
+        .unwrap()
+        .routing = Some(work.clone());
+    let prepared = prepare_for(
+        &request,
+        &mut census,
+        None,
+        ColdEntries::Automatic,
+        drawing::Transport::Worker,
+        None,
+        &mut std::path::Path::canonicalize,
+    )
+    .expect("build");
+    assert!(prepared.files.len() >= 16, "{:?}", prepared.files.keys());
+    use std::sync::atomic::Ordering::Relaxed;
+    let threads = work.projection_threads.load(Relaxed);
+    assert!(
+        threads > 1,
+        "the routes were projected on {threads} threads"
+    );
+    let (metadata, table_checks, launches) = work.counts();
+    assert!(launches >= 16, "{launches} route launches");
+    let indexes = work.indexes.load(Relaxed);
+    assert_eq!(
+        (indexes, metadata, table_checks),
+        (1, 1, 1),
+        "{threads} threads built (plan index, routing metadata, table check)"
+    );
+}

@@ -557,8 +557,13 @@ pub(crate) fn threads(
     readers: bool,
     snapshot: bool,
 ) -> usize {
+    // The seeds that rebuild routing state count it in the publication's own cells.
     #[cfg(test)]
     if census.publication_work.disable_parallel_routes
+        || census.publication_work.rebuild_router
+        || census.publication_work.rebuild_evaluation_router
+        || census.publication_work.rebuild_location_table
+        || census.publication_work.rebuild_view_index
         || census.scan_route_patterns
         || census.omit.is_some()
     {
@@ -592,13 +597,18 @@ pub(crate) fn project_parallel(
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
     threads: usize,
-    router_key: [u8; 32],
-    location_rows: &[exact_location::Route<'_>],
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     let plan_config = plan.worker_config();
     let census_config = census.worker_config();
     let raw: &exact_plan::Plan = plan;
+    let routing = plan.shared_routing();
+    let checked_locations = plan
+        .locations
+        .expect("a publication plan checks its locations")
+        .checked(plan);
+    #[cfg(all(test, debug_assertions))]
+    let work = &census.publication_work.routing;
     let chunk = shared.routes.len().div_ceil(threads);
     let results = std::thread::scope(|scope| {
         let handles = shared
@@ -607,11 +617,23 @@ pub(crate) fn project_parallel(
             .enumerate()
             .map(|(thread, docs)| {
                 let (plan_config, census_config) = (&plan_config, &census_config);
+                let (routing, checked_locations) = (&routing, &checked_locations);
                 scope.spawn(move || {
                     let mut plan = plan_config.build(raw);
-                    let mut router_cache = plan::RouterCache::default();
-                    plan.router_cache = Some(router_cache.for_publication(router_key));
-                    let locations = routes::CheckedLocations::new(location_rows);
+                    #[cfg(all(test, debug_assertions))]
+                    if let Some(work) = work {
+                        work.projection_threads
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        plan.facts.publication_work = std::rc::Rc::new(census::PublicationWork {
+                            routing: Some(work.clone()),
+                            ..Default::default()
+                        });
+                    }
+                    let router_cache = routing.router_cache();
+                    plan.router_cache = Some(&router_cache);
+                    plan.facts.snapshot_index = routing.index();
+                    plan.facts.view = routing.view();
+                    let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
                     let mut census = census_config.build(thread);
                     let alone = Alone {

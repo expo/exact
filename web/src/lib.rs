@@ -976,15 +976,7 @@ fn prepare_inner(
         snapshot.is_some(),
     );
     if threads > 1 {
-        route_documents::project_parallel(
-            &shared,
-            &plan,
-            census,
-            threads,
-            router_key,
-            &location_rows,
-            &mut out,
-        )?;
+        route_documents::project_parallel(&shared, &plan, census, threads, &mut out)?;
     } else {
         let alone = route_documents::Alone {
             snapshot: snapshot.as_ref(),

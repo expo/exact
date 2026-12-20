@@ -11,6 +11,8 @@ pub(crate) struct RouterWork {
     pub(crate) metadata: std::sync::atomic::AtomicUsize,
     pub(crate) table_checks: std::sync::atomic::AtomicUsize,
     pub(crate) launch_visits: std::sync::atomic::AtomicUsize,
+    pub(crate) indexes: std::sync::atomic::AtomicUsize,
+    pub(crate) projection_threads: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(all(test, debug_assertions))]

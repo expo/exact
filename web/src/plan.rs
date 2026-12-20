@@ -1,8 +1,10 @@
 //! A plan with the facts projection reads from all of it. Each expression
 //! lowered reads them, so each is computed once per plan, not once per read.
 
-use exact_core_engine::{project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex};
-use exact_core_route::Routes;
+use exact_core_engine::{
+    project_static_snapshot_indexed, DevStyleSnapshot, IndexTables, PlanIndex,
+};
+use exact_core_route::{RouteTables, Routes};
 use exact_plan::{ActionsId, HandlersId, HandlersRow, TimersRow};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -66,6 +68,42 @@ impl RouterCache {
             self.routes.take();
         }
         self
+    }
+}
+
+/// The routing tables, plan index and row labels one publication builds once,
+/// which every route projection thread reads through caches of its own.
+pub(crate) struct SharedRouting {
+    routes: Result<Option<Arc<RouteTables>>, String>,
+    index: Arc<IndexTables>,
+    row_labels: Option<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
+}
+
+impl SharedRouting {
+    /// A router cache over the shared tables, with reading caches of its own.
+    pub(crate) fn router_cache(&self) -> RouterCache {
+        let routes = (self.routes.clone())
+            .map(|tables| tables.map(|tables| Rc::new(Routes::sharing(tables))));
+        RouterCache {
+            key: None,
+            routes: routes.into(),
+        }
+    }
+
+    /// A view index holding the row labels the publication scanned.
+    pub(crate) fn view(&self) -> Rc<ViewIndex> {
+        Rc::new(ViewIndex {
+            row_labels: self
+                .row_labels
+                .clone()
+                .map_or_else(OnceCell::new, OnceCell::from),
+            ..Default::default()
+        })
+    }
+
+    /// A plan index over the shared tables, with evaluation caches of its own.
+    pub(crate) fn index(&self) -> OnceCell<Rc<PlanIndex>> {
+        Rc::new(PlanIndex::sharing(self.index.clone())).into()
     }
 }
 
@@ -551,15 +589,40 @@ impl<'p> Plan<'p> {
             work.launch_visits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        let index = index.get_or_init(|| {
-            #[cfg(test)]
-            {
-                let rows = &self.facts.publication_work.copied_route_rows;
-                rows.set(rows.get() + self.routes.len());
-            }
-            Rc::new(PlanIndex::new(Arc::new(self.plan.clone())))
-        });
+        let index = index.get_or_init(|| self.new_index());
         project_static_snapshot_indexed(index, url, routes, &[]).map_err(unsupported)
+    }
+
+    fn new_index(&self) -> Rc<PlanIndex> {
+        #[cfg(test)]
+        {
+            let rows = &self.facts.publication_work.copied_route_rows;
+            rows.set(rows.get() + self.routes.len());
+        }
+        #[cfg(all(test, debug_assertions))]
+        if let Some(work) = &self.facts.publication_work.routing {
+            work.indexes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Rc::new(PlanIndex::new(Arc::new(self.plan.clone())))
+    }
+
+    /// Builds this publication's routing tables and plan index, or reads the ones built.
+    pub(crate) fn shared_routing(&self) -> SharedRouting {
+        let cache = self
+            .router_cache
+            .expect("a publication plan caches its router");
+        let routes = self.cached_routes(cache);
+        SharedRouting {
+            routes: routes.map(|routes| routes.map(|routes| routes.tables().clone())),
+            index: self
+                .facts
+                .snapshot_index
+                .get_or_init(|| self.new_index())
+                .tables()
+                .clone(),
+            row_labels: crate::resource::range_rows::row_labels(self).cloned(),
+        }
     }
 
     pub(crate) fn route_table(&self) -> &exact_route::Table {

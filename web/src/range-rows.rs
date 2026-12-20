@@ -289,14 +289,22 @@ fn fixed_label(plan: &Plan, node: &exact_plan::NodesRow, text: BindingsId) -> Op
 // The first document and the live view must agree before the first patch.
 // A viewport supplies a binding graph, even before script emission sets its flag.
 pub(crate) fn plain_label(plan: &Plan, site: NodesId, tag: &str) -> Option<ButtonLabel> {
-    if tag != "button"
-        || plan.node(site).arm.is_none()
-        || plan.router.is_none() && !super::sources::platforms(plan)
+    if tag != "button" || plan.node(site).arm.is_none() {
+        return None;
+    }
+    row_labels(plan)?.get(&site).copied()
+}
+
+/// The label of each row button, found in one scan of the compiled view.
+pub(crate) fn row_labels<'a>(
+    plan: &'a Plan<'_>,
+) -> Option<&'a std::collections::BTreeMap<NodesId, ButtonLabel>> {
+    if plan.router.is_none() && !super::sources::platforms(plan)
         || super::sources::subscription_only(plan)
     {
         return None;
     }
-    let labels = plan.facts.view.row_labels.get_or_init(|| {
+    Some(plan.facts.view.row_labels.get_or_init(|| {
         #[cfg(test)]
         plan.facts
             .publication_work
@@ -328,8 +336,7 @@ pub(crate) fn plain_label(plan: &Plan, site: NodesId, tag: &str) -> Option<Butto
             }
         }
         labels
-    });
-    labels.get(&site).copied()
+    }))
 }
 
 fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<BindingsId> {
