@@ -1057,6 +1057,9 @@ fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     stage_android_native_views(&plan, &root, &out).unwrap();
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls.contains("exactSignIn") && calls.contains("exactAccount"));
+    assert!(calls.contains("resource=https%3A%2F%2Fexample.org%2Fbooks"));
+    let provider = std::fs::read_to_string(out.join("Account.kt")).unwrap();
+    assert!(provider.contains("invalid_userinfo") && provider.contains("userinfo_unavailable"));
     let mut missing: serde_json::Value = serde_json::from_str(app).unwrap();
     missing["auth"]
         .as_object_mut()

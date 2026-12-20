@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import exact.android.ExactModuleContext
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -29,13 +30,17 @@ internal class Account(
         val state = if (subject.isEmpty()) "signed-out" else "signed-in"
         val error = ""
         val ok = code == "signed_in" || code == "signed_out"
-        val retryable = !ok
+        val retryable = !ok && code != "invalid_userinfo"
         val message = when (code) {
             "cancelled" -> "Sign-in was cancelled or the browser does not support Auth Tab."
-            "sign_in_failed" -> "Sign-in failed. Check the issuer, callback and UserInfo endpoint."
+            "invalid_userinfo" -> "Check that UserInfo accepts the API token and returns a matching subject."
+            "userinfo_unavailable" -> "Check the UserInfo connection and try again."
+            "sign_in_failed" -> "Sign-in failed. Check the issuer, callback and token endpoint."
             else -> ""
         }
     }
+
+    private class UserInfoFailure(val code: String) : Exception()
 
     private var subject = ""
     private var generation = 0L
@@ -51,6 +56,8 @@ internal class Account(
             val identity = signIn(context)
             if (identity == null) finish(operation, ticket, null, "cancelled")
             else finish(operation, ticket, identity, "signed_in")
+        } catch (e: UserInfoFailure) {
+            finish(operation, ticket, null, e.code)
         } catch (_: Exception) {
             finish(operation, ticket, null, "sign_in_failed")
         }
@@ -112,7 +119,16 @@ internal class Account(
         require(bearer.matches(Regex("[A-Za-z0-9._~+/-]+=*")))
         require(response.getString("token_type").equals("Bearer", true))
         if (response.has("expires_in")) require(response.getLong("expires_in") > 0)
-        val profile = read(userInfo, null, bearer)
+        return try {
+            identity(response, read(userInfo, null, bearer))
+        } catch (_: IOException) {
+            throw UserInfoFailure("userinfo_unavailable")
+        } catch (_: Exception) {
+            throw UserInfoFailure("invalid_userinfo")
+        }
+    }
+
+    private fun identity(response: JSONObject, profile: JSONObject): String {
         val sub = profile.get("sub") as String
         require(sub.isNotBlank())
         for (key in listOf("access_token", "refresh_token", "id_token")) {
@@ -140,7 +156,9 @@ internal class Account(
                 http.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 http.outputStream.use { it.write(body.toByteArray()) }
             }
-            require(http.responseCode == 200)
+            val status = http.responseCode
+            if (status == 429 || status in 500..599) throw IOException()
+            require(status == 200)
             val bytes = ByteArrayOutputStream()
             http.inputStream.use { input ->
                 val chunk = ByteArray(4096)
