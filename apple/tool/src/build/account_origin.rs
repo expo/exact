@@ -89,6 +89,10 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
         (selection::native(plan, "Image"), "images"),
         (selection::native(plan, "Svg"), "vector drawings (`svg`)"),
         (dialogs, "alerts, dialogs or back guards"),
+        (
+            selection::geometry_scroll(plan),
+            "scroll geometry from `exactGeometry`",
+        ),
         (selection::field_submit(plan), "a field's `submit` handler"),
         (
             selection::separator_keys(plan),
@@ -199,12 +203,6 @@ pub(super) fn startup(
     *swift += &hooks(record);
     let unit = root().join("apple/account-origin/swift");
     sources.extend(SOURCES.map(|name| unit.join(format!("{name}.swift"))));
-}
-
-/// The account-origin archive, which carries the session's entries, the account door, the
-/// Keychain store and the sign-in unit, built with the device recipe like every opt-in unit.
-pub(super) fn archive(target: &str, paged_code: bool, development: bool) -> Result<PathBuf> {
-    delivery::build_archive(target, "account-origin", Some(paged_code), development)
 }
 
 /// Appends the sign-in archive of an app that signs in, unless the app is an account

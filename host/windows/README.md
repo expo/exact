@@ -104,8 +104,15 @@ to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
 Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
-in a `keydown` action to set the state directly. Player does not register
-with the system transport panel. Video and seeking remain unsupported.
+in a `keydown` action to set the state directly.
+
+Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
+the window. Where Windows offers media controls, try Pause and Play in
+Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
+Opt in only if other apps on the account may observe playback status.
+The panel uses the title “Player” for every track. Next and Previous
+remain window commands. Playback still works without the panel.
+Video and seeking remain unsupported.
 
 ## Read a conversation offline
 
@@ -335,9 +342,11 @@ cargo run -p contract --bin contract -- build apps/notes/document/app.contract -
 .\target\release\Notes.exe
 ```
 
-Keep the executable and plan together. Choose a local `.md` file or
-type a new name. You can also drop a file onto the executable. Use
-test copies. The editor saves automatically, including on close.
+Keep the executable and plan together. Choose up to eight local
+`.md` files or type a new name. You can also drop the files onto
+the executable. Each opens in its own window. For example, to edit
+two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+Use test copies. The editor saves automatically, including on close.
 A dot before the file name means a save is pending. Press Ctrl+S
 in the note to save immediately. Close the first
 window before reopening the same file. The empty `.exact-lock` file
