@@ -183,7 +183,7 @@ Run `exact check ios` or `exact check macos` first. Build with `exact-apple-tool
 
 For a release app or a client that publishes a stream to Contract, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
 
-The [iOS account host](sign-in.md#keep-records-per-account) cannot run app bytecode. If your app uses `exactAccount()`, it cannot call the TypeScript function below.
+A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
 
 Try it with a counter. Put these five files in a new app directory.
 

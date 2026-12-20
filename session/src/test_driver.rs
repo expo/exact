@@ -1,5 +1,5 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Commit, Op, Range, Recorded, Until};
+use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Until};
 use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
@@ -545,8 +545,10 @@ fn run_lines(
         let before_data = faults.lock().before_data;
         open(client, location, before_data)
     };
+    if viewport.width <= viewport.height {
+        fold.orientation = TestOrientation::Portrait;
+    }
     launch(client, viewport, edges, fold, &environment)?;
-    let mut rotation = usize::from(viewport.width > viewport.height);
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
@@ -600,16 +602,18 @@ fn run_lines(
             }
             Step::Rotate { orientation, .. } => {
                 let next = match orientation.as_str() {
-                    "portrait" => 0,
-                    "landscapeLeft" => 1,
-                    "portraitUpsideDown" => 2,
-                    "landscapeRight" => 3,
+                    "portrait" => TestOrientation::Portrait,
+                    "landscapeLeft" => TestOrientation::LandscapeLeft,
+                    "portraitUpsideDown" => TestOrientation::PortraitUpsideDown,
+                    "landscapeRight" => TestOrientation::LandscapeRight,
                     _ => return Err(format!("unsupported orientation {orientation}")),
                 };
-                let before = (viewport, edges, fold.hinge);
-                let turns = (next + 4 - rotation) % 4;
+                let split =
+                    |f: Fold, size| f.active.then(|| (f.orientation.columns(size), f.hinge));
+                let before = (viewport, edges, split(fold, viewport));
+                let turns = (next as usize + 4 - fold.orientation as usize) % 4;
                 // From portrait the top edge becomes the left, bottom, then right.
-                let leading = if viewport.width >= viewport.height {
+                let leading = if fold.orientation.columns(viewport) {
                     3
                 } else {
                     0
@@ -622,12 +626,12 @@ fn run_lines(
                 if let Some(edges) = &mut edges {
                     edges.rotate_left(turns);
                 }
-                rotation = next;
+                fold.orientation = next;
                 // A window resize can change the aspect ratio without turning the edges.
-                if (viewport.width > viewport.height) != (next % 2 == 1) {
+                if (viewport.width > viewport.height) != next.landscape() {
                     std::mem::swap(&mut viewport.width, &mut viewport.height);
                 }
-                if before != (viewport, edges, fold.hinge) {
+                if before != (viewport, edges, split(fold, viewport)) {
                     resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }
@@ -965,6 +969,7 @@ fn insets(value: &str) -> Result<[f32; 4], String> {
 struct Fold {
     active: bool,
     hinge: Option<[f32; 2]>,
+    orientation: TestOrientation,
 }
 
 fn hinge(value: &str) -> Result<[f32; 2], String> {
@@ -1002,7 +1007,7 @@ fn resize(
     }
     match call(
         client,
-        Op::TestViewport(viewport, edges, fold.active, fold.hinge),
+        Op::TestViewport(viewport, edges, fold.active, fold.hinge, fold.orientation),
     )? {
         Answer::Verdict(Verdict::Accepted) => Ok(()),
         _ => Err(format!(

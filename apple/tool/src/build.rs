@@ -298,7 +298,7 @@ fn build_at(
             .map_err(|why| Failure::finding(why, &fix))?;
         own.data_actor = manifest.data_actor().map(str::to_owned);
         let bytes = compiled.0.encode();
-        if origin.is_none() {
+        if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
                 app_dir,
                 &compiled.0,
@@ -381,7 +381,8 @@ fn build_at(
         .transpose()?;
         Some((compiled, bytes, vector_data))
     };
-    let ibex_carrier = app_bytecode.is_some();
+    // Account apps dispatch through the door. Their view is never a Session pointer.
+    let ibex_carrier = origin.is_none() && app_bytecode.is_some();
     let (dedicated, session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -566,10 +567,9 @@ fn build_at(
         sources.extend(swift_if(document_head, "Head"));
         hrefs |= crate::selection::hrefs(&plan);
         let mut owner = swift_hooks::owner_policy(&plan);
-        owner.scroll_geometry |= reloadable && !canvas;
+        let fold_env = owner.select_geometry(&plan, resident.is_some(), dynamic_core, canvas);
         owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
-        let fold_env = owner.enabled || resident.is_some() || crate::selection::fold_env(&plan);
         viewport |= crate::selection::viewport(&plan) || fold_env || owner.scroll_geometry;
         let search = reloadable || crate::selection::header_search(&plan);
         own.bar_menus |= reloadable;
@@ -597,7 +597,8 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/navigation/Checks.swift"));
             sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
         }
-        let companion = !canvas && !own.is_core() && (images || vectors);
+        let account_images = origin.as_ref().is_some_and(|o| o.account_images);
+        let companion = !canvas && !own.is_core() && !account_images && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, resident.is_some(), companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -713,7 +714,8 @@ fn build_at(
         typography |= paragraphs
             || crate::selection::typography(&plan)
             || native_hints
-            || (own.is_core() && images);
+            || (own.is_core() && images)
+            || account_images;
         let every_row = resident.is_some() || (canvas && alerts && flags.authored_inert);
         let ((mut header, mut registry), router) = if let Some(origin) = &origin {
             crate::selection::swift_origin_registry(&origin.envelope)?
@@ -723,7 +725,7 @@ fn build_at(
         };
         let navigation = router || dynamic_core;
         sources.extend(swift_if(owner.samples_bands(), "SessionChain"));
-        if owner.enabled && navigation {
+        if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.extend(swift_if(owner.bar_width, "AdjacentBar"));
             if owner.sidebar && paths::sdk_version(&sdk)? >= (27, 0) {
@@ -883,7 +885,7 @@ fn build_at(
             && !worker_engine
             && (reloadable || crate::selection::dialog_sheet(&plan));
         sources.extend(swift_if(dialog_sheet, "DialogOwner"));
-        if dialog_sheet || (owner.enabled && navigation) {
+        if dialog_sheet || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
             sources.extend(swift_if(owner.samples_bands(), "NativeChain"));
         }
@@ -969,8 +971,15 @@ fn build_at(
             fs::write(bundle.join("fixtures.json"), list_fixtures(app_dir)?)
                 .map_err(|e| e.to_string())?;
         }
-        if images && development && app == "apple-images" {
+        let image_acceptance =
+            images && development && matches!(app, "apple-images" | "apple-image-mount");
+        if image_acceptance {
             sources.push(root().join("apple/tool/tests/images/ProductChecks.swift"));
+        }
+        if account_images {
+            header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            registry += core_product::CORE_IMAGE_SHIMS;
+            registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if companion {
             let (image_header, image_swift) = images::image_api(flags.scene_admission)?;
@@ -1199,7 +1208,7 @@ fn build_at(
             appearance_acceptance,
             alerts_acceptance,
             fields_acceptance: check_fields,
-            image_acceptance: images && development && app == "apple-images",
+            image_acceptance,
             list_acceptance: list_checks,
             image_accessibility_acceptance,
             accessibility_acceptance,
@@ -1234,6 +1243,15 @@ fn build_at(
             images,
         );
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
+        if own.packages.push_notifications() {
+            let environment = if simulator || development {
+                "sandbox"
+            } else {
+                "production"
+            };
+            registry += &format!("let exactPushEnvironment = {environment:?}\n");
+            sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
+        }
         hooks.emit(&mut registry);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
