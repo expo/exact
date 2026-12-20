@@ -35,11 +35,9 @@ impl Resolve<'_> {
                 return known.and_then(|i| self.defs[i].ty.clone());
             }
         }
-        // Fast path: direct typed definition (no alias walk, zero HashSet/Vec/String allocs).
         if let Some(&i) = self.w.get(path) {
             let d = &self.defs[i];
             if d.ty.is_some() {
-                self.types.borrow_mut().insert(path.to_string(), Some(i));
                 return d.ty.clone();
             }
         }

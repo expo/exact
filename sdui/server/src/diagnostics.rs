@@ -31,7 +31,7 @@ pub(crate) enum BorrowedVal<'de> {
     Obj(BorrowedObj<'de>),
 }
 
-pub(crate) struct BorrowedObj<'de>(pub(crate) Vec<(Cow<'de, str>, BorrowedVal<'de>)>);
+pub(crate) struct BorrowedObj<'de>(Vec<(Cow<'de, str>, BorrowedVal<'de>)>);
 
 impl<'de> BorrowedObj<'de> {
     pub(crate) fn get(&self, key: &str) -> Option<&BorrowedVal<'de>> {
@@ -177,13 +177,18 @@ impl<'de> Deserialize<'de> for BorrowedVal<'de> {
                 let mut out: Vec<(Cow<'de, str>, BorrowedVal<'de>)> =
                     Vec::with_capacity(map.size_hint().unwrap_or(0).min(16));
                 while let Some(k) = map.next_key_seed(BorrowedStrSeed)? {
-                    let v = map.next_value()?;
-                    if let Some((_, slot)) = out.iter_mut().find(|(ek, _)| *ek == k) {
-                        *slot = v;
-                    } else {
-                        out.push((k, v));
-                    }
+                    out.push((k, map.next_value()?));
                 }
+                // Style indices and diagnostics follow key order. Stable sorting
+                // keeps the last value for each decoded key, including escapes.
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                out.dedup_by(|later, earlier| {
+                    if later.0 != earlier.0 {
+                        return false;
+                    }
+                    std::mem::swap(&mut later.1, &mut earlier.1);
+                    true
+                });
                 Ok(BorrowedVal::Obj(BorrowedObj(out)))
             }
         }

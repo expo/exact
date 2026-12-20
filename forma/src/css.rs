@@ -49,8 +49,6 @@ pub(crate) fn over_bytes(what: &str, text: &str) -> Option<(&'static str, String
     })
 }
 
-const DEPTH_WORDS: &str = "a value nests at most 32 functions deep";
-
 /// A value past [`MAX_VALUE_BYTES`] or [`MAX_VALUE_DEPTH`]: its id and
 /// words, which never echo the value (it may be a megabyte).
 pub(crate) fn over_limit(text: &str) -> Option<(&'static str, String)> {
@@ -83,9 +81,16 @@ pub(crate) fn over_limit(text: &str) -> Option<(&'static str, String)> {
     (deepest > MAX_VALUE_DEPTH).then(|| {
         (
             "forma-value-depth",
-            format!("{DEPTH_WORDS}; this one nests {deepest}"),
+            format!("{}; this one nests {deepest}", depth_words()),
         )
     })
+}
+
+/// What a value nested past [`MAX_VALUE_DEPTH`] is refused with: the scan
+/// above says it with its depth; the reader, which also counts the levels it
+/// recurses (a platform colour's fallback is read again), says it alone.
+fn depth_words() -> String {
+    format!("a value nests at most {MAX_VALUE_DEPTH} functions deep")
 }
 
 /// The id of a value [`parse`] refused: the checker's bound's, else
@@ -93,34 +98,32 @@ pub(crate) fn over_limit(text: &str) -> Option<(&'static str, String)> {
 pub(crate) fn refusal_id(text: &str, why: &str) -> &'static str {
     match over_limit(text) {
         Some((id, _)) => id,
-        None if why.starts_with(DEPTH_WORDS) => "forma-value-depth",
+        None if why.starts_with(&depth_words()) => "forma-value-depth",
         None => "forma-syntax",
     }
 }
 
-/// Whether `text` parses as a single `[Item::Ident(text)]` with no heap allocations.
+/// Whether a value is one unadorned identifier, including a dotted token name.
 pub(crate) fn is_single_ident(text: &str) -> bool {
-    let s = text.as_bytes();
-    if s.is_empty() || s.len() > MAX_VALUE_BYTES {
-        return false;
-    }
-    let b0 = s[0];
-    if !(ident_start(b0) || (b0 == b'-' && s.get(1).is_some_and(|&c| ident_start(c) || c == b'-')))
+    text.len() <= MAX_VALUE_BYTES && ident_len(text.as_bytes()) == Some(text.len())
+}
+
+/// The length of the leading identifier, before a possible function call.
+fn ident_len(s: &[u8]) -> Option<usize> {
+    let &first = s.first()?;
+    if !ident_start(first)
+        && !(first == b'-' && s.get(1).is_some_and(|&c| ident_start(c) || c == b'-'))
     {
-        return false;
+        return None;
     }
     let mut i = 1;
-    while i < s.len() {
-        let b = s[i];
-        if ident_char(b) {
-            i += 1;
-        } else if b == b'.' && s.get(i + 1).is_some_and(|&c| ident_start(c)) {
-            i += 1;
-        } else {
-            return false;
+    while let Some(&b) = s.get(i) {
+        if !ident_char(b) && !(b == b'.' && s.get(i + 1).is_some_and(|&c| ident_start(c))) {
+            break;
         }
+        i += 1;
     }
-    true
+    Some(i)
 }
 
 /// Read `text` as space-separated items, or say why it is not a value. A
@@ -243,10 +246,13 @@ impl Reader<'_> {
             self.i += 1;
             return Ok(Item::Op(b as char));
         }
-        if ident_start(b)
-            || (b == b'-' && self.peek(1).is_some_and(|c| ident_start(c) || c == b'-'))
-        {
-            return self.ident();
+        if let Some(len) = ident_len(&self.s[start..]) {
+            self.i += len;
+            let name = &self.text[start..self.i];
+            if self.peek(0) == Some(b'(') {
+                return self.call(start, name);
+            }
+            return Ok(Item::Ident(name.to_string()));
         }
         Err(format!("`{}` is not CSS value text", &self.text[start..]))
     }
@@ -292,29 +298,11 @@ impl Reader<'_> {
         Ok(Item::Number(n))
     }
 
-    fn ident(&mut self) -> Result<Item, String> {
-        let start = self.i;
-        self.i += 1;
-        loop {
-            match self.peek(0) {
-                Some(b) if ident_char(b) => self.i += 1,
-                // A dotted token name: `surface.page`.
-                Some(b'.') if self.peek(1).is_some_and(ident_start) => self.i += 1,
-                _ => break,
-            }
-        }
-        let name = &self.text[start..self.i];
-        if self.peek(0) != Some(b'(') {
-            return Ok(Item::Ident(name.to_string()));
-        }
-        self.call(start, name)
-    }
-
     /// `name(` at `self.i`, through its `)`.
     fn call(&mut self, start: usize, name: &str) -> Result<Item, String> {
         // Counted as it recurses, whatever the scan before it saw.
         if self.depth >= MAX_VALUE_DEPTH {
-            return Err(DEPTH_WORDS.to_string());
+            return Err(depth_words());
         }
         self.depth += 1;
         let item = self.call_in(start, name);

@@ -12,10 +12,10 @@ type Members<'a> = Vec<(&'a Modes, bool, &'a String)>;
 /// digest. With no header, the one candidate (a kept export, or the design's)
 /// with the file's contexts; more than one is refused, since the file's
 /// values cannot tell an edit from another export's.
-fn baseline_for_val(
+fn baseline_for(
     incoming: &Value,
     kept: &[String],
-    make_fresh: impl FnOnce() -> Result<String, Vec<Diagnostic>>,
+    fresh: &str,
     refuse: &dyn Fn(String) -> Vec<Diagnostic>,
 ) -> Result<Value, Vec<Diagnostic>> {
     if let Some(d) = header(incoming).and_then(|h| h["digest"].as_str()) {
@@ -26,8 +26,7 @@ fn baseline_for_val(
                 }
             }
         }
-        let fresh = make_fresh()?;
-        if let Ok(doc) = serde_json::from_str::<Value>(&fresh) {
+        if let Ok(doc) = serde_json::from_str::<Value>(fresh) {
             if header(&doc).and_then(|h| h["digest"].as_str()) == Some(d) {
                 return Ok(doc);
             }
@@ -40,21 +39,20 @@ fn baseline_for_val(
             .map(|c| c.keys().cloned().collect::<Vec<_>>())
     };
     let theirs = keys(incoming);
-    let fresh = make_fresh()?;
-    let mut found: Vec<Value> = Vec::new();
+    let mut found = None;
     let mut digests: Vec<Option<String>> = Vec::new();
-    for b in kept.iter().map(String::as_str).chain([fresh.as_str()]) {
+    for b in kept.iter().map(String::as_str).chain([fresh]) {
         let doc: Value = serde_json::from_str(b).map_err(|e| refuse(format!("a baseline: {e}")))?;
         let d = header(&doc)
             .and_then(|h| h["digest"].as_str())
             .map(str::to_string);
         if keys(&doc) == theirs && !digests.contains(&d) {
             digests.push(d);
-            found.push(doc);
+            found.get_or_insert(doc);
         }
     }
-    match found.len() {
-        1 => Ok(found.pop().unwrap()),
+    match digests.len() {
+        1 => Ok(found.expect("one matching digest")),
         0 => Err(refuse("no baseline for this export: its header is gone and no kept export, nor the design, has its contexts; export again".into())),
         _ => Err(refuse("no baseline for this export: its header is gone, and more than one export it could have come from is kept (the design changed since it was written); export again, and make the edits in that file".into())),
     }
@@ -113,9 +111,10 @@ fn reimport_within(
     let refuse = |m: String| vec![Diagnostic::new("forma-export-import", m, 1, 1)];
     let doc: Value = crate::import::dtcg_doc(incoming, &refuse)?;
     let cur = crate::check(current, vocab)?;
+    // Every baseline requires an exportable current design within the work limit.
+    let fresh = dtcg(&cur, vocab)?;
     let base: Value = match explicit {
         Some(b) => {
-            let fresh = dtcg(&cur, vocab)?;
             let (theirs, ours): (Value, Value) = (
                 crate::import::dtcg_doc(b, &|m| refuse(format!("the baseline: {m}")))?,
                 serde_json::from_str(&fresh)
@@ -136,7 +135,7 @@ fn reimport_within(
             }
             theirs
         }
-        None => baseline_for_val(&doc, kept, || dtcg(&cur, vocab), &refuse)?,
+        None => baseline_for(&doc, kept, &fresh, &refuse)?,
     };
     let contexts =
         context_map(&base).ok_or_else(|| refuse("the baseline is no Forma export".into()))?;
@@ -909,7 +908,7 @@ fn reimport_within(
         .filter(|o| !o.is_empty())
         .collect();
     let judged = if ops.is_empty() {
-        Ok(crate::export_batch::judged_with(
+        Ok(crate::export_batch::judged_on(
             current,
             cur.clone(),
             &members,

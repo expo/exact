@@ -67,6 +67,26 @@ pub(crate) enum DialValue {
     Length(f64),
 }
 
+/// Role and token rows use ASCII case folding. Keep common names on the stack.
+fn lookup<'a, T>(rows: &'a HashMap<String, T>, prefix: &str, key: &str) -> Option<&'a T> {
+    if rows.is_empty() {
+        return None;
+    }
+    if prefix.is_empty() && !key.bytes().any(|b| b.is_ascii_uppercase()) {
+        return rows.get(key);
+    }
+    let mut buf = [0; 128];
+    let Some(bytes) = buf.get_mut(..prefix.len() + key.len()) else {
+        let mut row = format!("{prefix}{key}");
+        row.make_ascii_lowercase();
+        return rows.get(&row);
+    };
+    bytes[..prefix.len()].copy_from_slice(prefix.as_bytes());
+    bytes[prefix.len()..].copy_from_slice(key.as_bytes());
+    bytes.make_ascii_lowercase();
+    rows.get(std::str::from_utf8(bytes).expect("ASCII case folding preserves UTF-8"))
+}
+
 struct Checker<'a> {
     inherited: bool,
     design: &'a Design,
@@ -75,8 +95,6 @@ struct Checker<'a> {
     names: HashMap<String, usize>,
     /// Role by every spelling a value may use, to the row's spelling.
     roles: HashMap<String, (String, String)>,
-    /// Non-system roles indexed by bare lowercase name (without `-exact-`).
-    bare_roles: HashMap<String, (String, String)>,
     dials: HashMap<&'a str, (usize, DialValue)>,
     /// Axis index and value index by name.
     axes: HashMap<&'a str, (usize, HashMap<&'a str, usize>)>,
@@ -163,7 +181,6 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
         errors: Vec::new(),
         names: HashMap::with_capacity(n_tokens),
         roles: HashMap::with_capacity(vocab.roles.len()),
-        bare_roles: HashMap::with_capacity(vocab.roles.len()),
         dials: HashMap::with_capacity(design.dials.len()),
         axes: HashMap::with_capacity(design.axes.len()),
         radix: Vec::with_capacity(design.axes.len()),
@@ -192,10 +209,6 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
         } else {
             format!("-exact-{}", r.name)
         };
-        if !r.system {
-            c.bare_roles
-                .insert(r.name.to_ascii_lowercase(), (r.name.clone(), row.clone()));
-        }
         c.roles
             .insert(row.to_ascii_lowercase(), (r.name.clone(), row));
     }
@@ -223,35 +236,23 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
             continue;
         }
         let mut values = Vec::with_capacity(tuples);
-        if tuples > 1 && t.whens.is_empty() {
-            if let Some(v0) = c.value(i, 0) {
-                values.push(v0.clone());
-                if c.refs[i].is_empty() && (!c.traced || c.based[i].is_empty()) {
-                    let row_base = i * tuples;
-                    for tuple in 1..tuples {
-                        c.memo[row_base + tuple] = Some(Some(v0.clone()));
-                        values.push(v0.clone());
-                    }
-                } else {
-                    for tuple in 1..tuples {
-                        if let Some(v) = c.value(i, tuple) {
-                            values.push(v);
-                        }
-                    }
-                }
-            } else {
-                for tuple in 1..tuples {
-                    if let Some(v) = c.value(i, tuple) {
-                        values.push(v);
-                    }
-                }
+        for tuple in 0..tuples {
+            let Some(value) = c.value(i, tuple) else {
+                continue;
+            };
+            // Only a when or another token can change the value across tuples.
+            // A trace also needs the base names read at each tuple.
+            if tuple == 0
+                && tuples > 1
+                && t.whens.is_empty()
+                && c.refs[i].is_empty()
+                && (!c.traced || c.based[i].is_empty())
+            {
+                c.memo[i * tuples + 1..(i + 1) * tuples].fill(Some(Some(value.clone())));
+                values.resize(tuples, value);
+                break;
             }
-        } else {
-            for tuple in 0..tuples {
-                if let Some(v) = c.value(i, tuple) {
-                    values.push(v);
-                }
-            }
+            values.push(value);
         }
         c.unselected(i);
         let fixed = c.scheme(t, &values);
@@ -446,55 +447,14 @@ impl<'a> Checker<'a> {
     /// The role a token's key overrides: its schema name and its row
     /// spelling. `-exact-secondary-label`, LLP 1095 D4's bare
     /// `secondary-label`, or a CSS system colour's name.
-    pub(super) fn role_key(&self, key: &str) -> Option<(&str, &str)> {
-        if self.roles.is_empty() {
-            return None;
-        }
-        if key.len() <= 128 && key.is_ascii() {
-            let mut buf = [0u8; 128];
-            for (dst, &b) in buf.iter_mut().zip(key.as_bytes()) {
-                *dst = b.to_ascii_lowercase();
-            }
-            let lower = std::str::from_utf8(&buf[..key.len()]).expect("ASCII");
-            if let Some((name, row)) = self.roles.get(lower) {
-                return Some((name.as_str(), row.as_str()));
-            }
+    fn role_key(&self, key: &str) -> Option<(&str, &str)> {
+        let (name, row) = lookup(&self.roles, "", key).or_else(|| {
             if role_spelling(key).is_some() {
                 return None;
             }
-            return self
-                .bare_roles
-                .get(lower)
-                .map(|(name, row)| (name.as_str(), row.as_str()));
-        }
-        let lower = key.to_ascii_lowercase();
-        if let Some((name, row)) = self.roles.get(&lower) {
-            return Some((name.as_str(), row.as_str()));
-        }
-        if role_spelling(key).is_some() {
-            return None;
-        }
-        self.bare_roles
-            .get(&lower)
-            .map(|(name, row)| (name.as_str(), row.as_str()))
-    }
-
-    /// Look up a role by its exact row spelling (case-insensitive) with zero heap allocations.
-    pub(super) fn role_by_row(&self, key: &str) -> Option<&str> {
-        if self.roles.is_empty() {
-            return None;
-        }
-        if key.len() <= 128 && key.is_ascii() {
-            let mut buf = [0u8; 128];
-            for (dst, &b) in buf.iter_mut().zip(key.as_bytes()) {
-                *dst = b.to_ascii_lowercase();
-            }
-            let lower = std::str::from_utf8(&buf[..key.len()]).expect("ASCII");
-            return self.roles.get(lower).map(|(_, row)| row.as_str());
-        }
-        self.roles
-            .get(&key.to_ascii_lowercase())
-            .map(|(_, row)| row.as_str())
+            lookup(&self.roles, "-exact-", key)
+        })?;
+        Some((name, row))
     }
 
     /// Whether a token or dial may take `name`: not a CSS colour keyword,
@@ -1093,7 +1053,7 @@ impl<'a> Checker<'a> {
         }
         let (first, most) = best?;
         if ambiguous {
-            for (_other, w) in t.whens.iter().enumerate().skip(first + 1) {
+            for w in &t.whens[first + 1..] {
                 if w.conds.len() != most
                     || (base && w.conds.iter().any(|(a, _)| self.under(a)))
                     || !w.conds.iter().all(|c| self.holds_at(c, tuple))
@@ -1154,7 +1114,7 @@ impl Names for Literal<'_> {
         if exact_color::parse(name).is_some() {
             return Ok(Named::Unknown);
         }
-        if let Some((_, row)) = self.roles.get(&name.to_ascii_lowercase()) {
+        if let Some((_, row)) = lookup(self.roles, "", name) {
             return Ok(Named::Role(row.clone()));
         }
         Err(FoldError {

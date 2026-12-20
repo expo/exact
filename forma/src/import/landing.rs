@@ -159,30 +159,21 @@ fn kinds_and_old(design: &Design, vocab: &Vocab) -> (HashMap<String, String>, Ve
         .iter()
         .filter_map(|t| Some((t.name.value.clone(), t.kind.clone()?)))
         .collect();
-    if design.tokens.is_empty()
-        && design.dials.is_empty()
-        && design.axes.is_empty()
-        && design.icons.is_empty()
-        && design.exports.is_none()
-        && design.params.is_empty()
-        && design.components.is_empty()
-    {
-        return (out, Vec::new());
-    }
-    let first = crate::check_design(design.clone(), vocab);
-    let old: Vec<Seen> = match first {
-        Ok(f) => {
-            for c in f.tokens {
-                out.insert(c.name, c.kind.name().to_string());
+    let mut old = Vec::new();
+    let mut probe = design.clone();
+    for attempt in 0..16 {
+        match crate::check_design(probe.clone(), vocab) {
+            Ok(f) => {
+                for c in f.tokens {
+                    out.insert(c.name, c.kind.name().to_string());
+                }
+                break;
             }
-            return (out, Vec::new());
-        }
-        Err(all) => {
-            let old: Vec<Seen> = all.iter().map(seen).collect();
-            let mut probe = design.clone();
-            let mut pending = all;
-            for _ in 0..16 {
-                let lines: Vec<u32> = pending.iter().map(|d| d.line).collect();
+            Err(all) => {
+                if attempt == 0 {
+                    old.extend(all.iter().map(seen));
+                }
+                let lines: Vec<u32> = all.iter().map(|d| d.line).collect();
                 let before = (probe.tokens.len(), probe.dials.len());
                 probe.tokens.retain(|t| {
                     !lines.contains(&t.name.line)
@@ -191,21 +182,11 @@ fn kinds_and_old(design: &Design, vocab: &Vocab) -> (HashMap<String, String>, Ve
                 });
                 probe.dials.retain(|d| !lines.contains(&d.name.line));
                 if (probe.tokens.len(), probe.dials.len()) == before {
-                    return (out, old);
-                }
-                match crate::check_design(probe.clone(), vocab) {
-                    Ok(f) => {
-                        for c in f.tokens {
-                            out.insert(c.name, c.kind.name().to_string());
-                        }
-                        return (out, old);
-                    }
-                    Err(next) => pending = next,
+                    break;
                 }
             }
-            old
         }
-    };
+    }
     (out, old)
 }
 
@@ -269,13 +250,9 @@ pub(super) fn landing(
         })
         .sum();
     let spent = std::cell::Cell::new(false);
+    let fold_cost = (design.tokens.len() + tokens.len() + laid_bytes / 16) as u64 + 1;
     let fold = |skip: &[bool]| -> Vec<Diagnostic> {
-        if spent.get()
-            || crate::budget::spend(
-                (design.tokens.len() + tokens.len() + laid_bytes / 16) as u64 + 1,
-            )
-            .is_err()
-        {
+        if spent.get() || crate::budget::spend(fold_cost).is_err() {
             spent.set(true);
             return Vec::new();
         }
@@ -287,7 +264,10 @@ pub(super) fn landing(
                 .collect(),
         }
     };
-    if !axes.is_empty() {
+    if axes.is_empty() {
+        // The axis check has the original design's result when it adds no axes.
+        spent.set(crate::budget::spend(fold_cost).is_err());
+    } else {
         if let Some(d) = fold(&vec![true; tokens.len()]).first() {
             // A design limit the axes pass (too many axes, `when` lines) keeps
             // its own id, as every importer's refusal of one does.

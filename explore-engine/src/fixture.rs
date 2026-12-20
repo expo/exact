@@ -16,24 +16,22 @@ pub fn open(plan: &[u8], session: u64) -> Shipping {
 
 fn open_clock(plan: &[u8], session: u64) -> CoreEngine {
     struct TextMetrics;
+    fn metrics(chars: usize, size: f32) -> Metrics {
+        Metrics {
+            width: chars as f32 * size,
+            height: size,
+            baseline: size,
+        }
+    }
     impl Platform for TextMetrics {
         fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
-            Metrics {
-                width: text.chars().count() as f32 * size,
-                height: size,
-                baseline: size,
-            }
+            metrics(text.chars().count(), size)
         }
     }
     impl StyledPlatform for TextMetrics {
         fn measure(&self, r: &Measurement<'_>) -> Metrics {
-            let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
-            let size = r.runs[0].style.font_size;
-            Metrics {
-                width: chars as f32 * size,
-                height: size,
-                baseline: size,
-            }
+            let chars = r.runs.iter().map(|run| run.text.chars().count()).sum();
+            metrics(chars, r.runs[0].style.font_size)
         }
     }
     let decoded = Plan::decode(plan).expect("decode fixture plan");

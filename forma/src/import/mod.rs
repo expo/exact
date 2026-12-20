@@ -284,35 +284,6 @@ fn same(a: &str, b: &str) -> bool {
     Squashed::new(a).eq(Squashed::new(b))
 }
 
-/// `v` with each run of spaces outside a string one space.
-pub(crate) fn squash(v: &str) -> String {
-    let (mut out, mut quote, mut space) = (String::new(), None, false);
-    let mut chars = v.trim().chars();
-    while let Some(c) = chars.next() {
-        match quote {
-            Some(q) => {
-                out.push(c);
-                if c == '\\' {
-                    out.extend(chars.next());
-                } else if c == q {
-                    quote = None;
-                }
-            }
-            None if c.is_whitespace() => space = true,
-            None => {
-                if std::mem::take(&mut space) {
-                    out.push(' ');
-                }
-                if c == '"' || c == '\'' {
-                    quote = Some(c);
-                }
-                out.push(c);
-            }
-        }
-    }
-    out
-}
-
 struct LiteralColorNames;
 impl crate::fold::Names for LiteralColorNames {
     fn named(&mut self, _name: &str) -> Result<crate::fold::Named, crate::fold::FoldError> {
@@ -393,31 +364,7 @@ pub fn unfolded(value: &str) -> Option<String> {
 
 fn collapse_ws(value: &str) -> std::borrow::Cow<'_, str> {
     let trimmed = value.trim();
-    let bytes = trimmed.as_bytes();
-    let mut prev_space = false;
-    let mut clean = true;
-    for &b in bytes {
-        if b == b' ' {
-            if prev_space {
-                clean = false;
-                break;
-            }
-            prev_space = true;
-        } else if b.is_ascii_whitespace() || b >= 0x80 {
-            if b.is_ascii_whitespace() {
-                clean = false;
-                break;
-            }
-            // Non-ASCII: check via chars conservatively.
-            if trimmed.chars().any(|c| c.is_whitespace() && c != ' ') {
-                clean = false;
-                break;
-            }
-            prev_space = false;
-        } else {
-            prev_space = false;
-        }
-    }
+    let clean = !trimmed.contains("  ") && !trimmed.chars().any(|c| c != ' ' && c.is_whitespace());
     if clean {
         return std::borrow::Cow::Borrowed(trimmed);
     }

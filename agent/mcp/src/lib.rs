@@ -1004,7 +1004,7 @@ pub(crate) fn jsonrpc_result(id: Value, result: Value) -> String {
         jsonrpc: "2.0",
         result,
     })
-    .unwrap_or_default()
+    .expect("JSON-RPC replies contain only JSON values")
 }
 
 pub(crate) fn jsonrpc_error(id: Value, code: i32, message: &str) -> String {
@@ -1024,5 +1024,5 @@ pub(crate) fn jsonrpc_error(id: Value, code: i32, message: &str) -> String {
         id,
         jsonrpc: "2.0",
     })
-    .unwrap_or_default()
+    .expect("JSON-RPC replies contain only JSON values")
 }

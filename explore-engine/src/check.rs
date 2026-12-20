@@ -63,7 +63,8 @@ fn occ_bit(slot: &str) -> u8 {
         "primary" => 1,
         "secondary" => 2,
         "again" => 4,
-        _ => 8,
+        "timer" => 8,
+        _ => unreachable!("unknown fixture slot {slot}"),
     }
 }
 

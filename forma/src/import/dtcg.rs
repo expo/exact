@@ -200,36 +200,19 @@ fn is_token(node: &Value) -> bool {
         .is_some_and(|m| m.contains_key("$value") || legacy(m))
 }
 
-/// Whether a map is a token in `root`: one with a value, or a whole `$ref`
-/// to a token or to anything that is no group (chains followed).
-fn token_like_map(root: &Value, map: &Map<String, Value>) -> bool {
-    if map.contains_key("$value") || legacy(map) {
-        return true;
-    }
-    let Some(r) = map.get("$ref").and_then(Value::as_str) else {
-        return false;
-    };
-    match target(root, r) {
-        Some(next) if next.is_object() => token_like(root, next),
-        _ => true,
-    }
-}
-
-/// Whether a node is a token in `root`: one with a value, or a whole `$ref`
-/// to a token or to anything that is no group (chains followed).
-fn token_like(root: &Value, node: &Value) -> bool {
-    let mut at = node;
+/// Follow at most 64 whole-object references when distinguishing a token from a group.
+fn token_like_map<'a>(root: &'a Value, mut map: &'a Map<String, Value>) -> bool {
     for _ in 0..64 {
-        if is_token(at) {
+        if map.contains_key("$value") || legacy(map) {
             return true;
         }
-        let Some(r) = at.get("$ref").and_then(Value::as_str) else {
+        let Some(r) = map.get("$ref").and_then(Value::as_str) else {
             return false;
         };
-        match target(root, r) {
-            Some(next) if next.is_object() => at = next,
-            _ => return true,
-        }
+        let Some(next) = target(root, r).and_then(Value::as_object) else {
+            return true;
+        };
+        map = next;
     }
     true
 }
@@ -346,7 +329,9 @@ fn tokens(file: &str, tree: &Value) -> Result<Vec<Def>, String> {
         crate::budget::spend(1)?;
         // A whole-token `$ref`: to a token, a `$value` or anything not a group, it is an alias.
         if let Some(r) = map.get("$ref").and_then(Value::as_str) {
-            let to_group = target(root, r).is_some_and(|t| t.is_object() && !token_like(root, t));
+            let to_group = target(root, r)
+                .and_then(Value::as_object)
+                .is_some_and(|t| !token_like_map(root, t));
             if !map.contains_key("$value") && !to_group {
                 out.push(Def {
                     file: file.to_string(),
@@ -398,7 +383,12 @@ fn tokens(file: &str, tree: &Value) -> Result<Vec<Def>, String> {
             owned_group = extended(root, map, &mut Vec::new())?;
             &owned_group
         } else {
+            // Charge the same group and member work as extended and deep.
             crate::budget::spend(1)?;
+            crate::budget::members(map)?;
+            for value in map.values() {
+                crate::budget::copy(value)?;
+            }
             map
         };
         let ty = group

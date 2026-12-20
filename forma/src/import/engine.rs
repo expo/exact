@@ -15,33 +15,8 @@ pub(super) type Specificity = (usize, usize);
 
 pub(super) fn specificity(selector: &str) -> Specificity {
     let mut rank = (0, 0);
-    for word in selector.split_whitespace() {
-        let mut start = 0;
-        let mut depth = 0i32;
-        for (i, c) in word.char_indices() {
-            match c {
-                '[' | '(' => {
-                    if depth == 0 && c == '[' && i > start {
-                        match &word[start..i] {
-                            "html" | "body" => rank.1 += 1,
-                            _ => rank.0 += 1,
-                        }
-                        start = i;
-                    }
-                    depth += 1;
-                }
-                ']' | ')' => depth -= 1,
-                '.' | ':' if depth == 0 && i > start => {
-                    match &word[start..i] {
-                        "html" | "body" => rank.1 += 1,
-                        _ => rank.0 += 1,
-                    }
-                    start = i;
-                }
-                _ => {}
-            }
-        }
-        match &word[start..] {
+    for part in selector.split_whitespace().flat_map(split_compound) {
+        match part {
             "html" | "body" => rank.1 += 1,
             _ => rank.0 += 1,
         }
@@ -591,28 +566,23 @@ fn split_top(list: &str) -> Vec<&str> {
 
 /// A compound selector's simple selectors: `.dark.theme-x` → `.dark`,
 /// `.theme-x`; `[data-theme=x].dark` → `[data-theme=x]`, `.dark`.
-pub fn split_compound(w: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut start, mut depth) = (0, 0);
-    for (i, c) in w.char_indices() {
+pub fn split_compound(w: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0;
+    let ends = w.char_indices().filter_map(move |(i, c)| {
+        let boundary = depth == 0 && i > 0 && matches!(c, '[' | '.' | ':');
         match c {
-            '[' | '(' => {
-                if depth == 0 && c == '[' && i > start {
-                    out.push(&w[start..i]);
-                    start = i;
-                }
-                depth += 1;
-            }
+            '[' | '(' => depth += 1,
             ']' | ')' => depth -= 1,
-            '.' | ':' if depth == 0 && i > start => {
-                out.push(&w[start..i]);
-                start = i;
-            }
             _ => {}
         }
-    }
-    out.push(&w[start..]);
-    out
+        boundary.then_some(i)
+    });
+    let mut start = 0;
+    ends.chain(std::iter::once(w.len())).map(move |end| {
+        let part = &w[start..end];
+        start = end;
+        part
+    })
 }
 
 #[cfg(test)]

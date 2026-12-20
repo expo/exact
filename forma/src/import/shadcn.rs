@@ -490,17 +490,6 @@ impl<'a> Kinds<'a> {
     /// name (`--shadow-sm`, `--font-sans`); a reference the kind of what it
     /// names.
     fn other_kind(&self, var: &str, value: &str) -> Option<&'static str> {
-        if engine::reference(value).is_none() {
-            return if looks_like_length(value) {
-                Some("length")
-            } else if var == "--shadow" || var.starts_with("--shadow-") {
-                Some("box-shadow")
-            } else if var.starts_with("--font-") {
-                Some("family")
-            } else {
-                None
-            };
-        }
         self.through(var, value, &mut HashSet::new())
             .unwrap_or(None)
     }

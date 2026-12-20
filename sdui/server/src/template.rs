@@ -420,8 +420,7 @@ impl ScreenTemplate {
     /// Lower the nested tree once in deterministic pre-order into sealed `X3RS` frames,
     /// compact `SPT1` style presets, and `NamedSlotMap`.
     pub fn compile(&self, version: u32) -> Result<CompiledScreen, TemplateError> {
-        let total = count_screen_nodes(&self.roots);
-        let mut nodes = Vec::with_capacity(total.min(MAX_FIRST_PARTY_NODES));
+        let mut nodes = Vec::new();
         let mut presets = StylePresetTable::new();
         let mut slots = NamedSlotMap::new();
         let mut initial_values: Vec<(u16, ScalarValue)> = Vec::new();
@@ -510,31 +509,6 @@ impl ScreenTemplate {
             initial_values,
         })
     }
-}
-
-fn count_screen_nodes(nodes: &[ScreenNode]) -> usize {
-    let mut n = 0usize;
-    for node in nodes {
-        n += 1;
-        match node {
-            ScreenNode::Column { children, .. }
-            | ScreenNode::Row { children, .. }
-            | ScreenNode::Card { children, .. } => n += count_screen_nodes(children),
-            ScreenNode::Island {
-                fallback, children, ..
-            } => {
-                if let Some(fb) = fallback {
-                    n += count_screen_nodes(std::slice::from_ref(fb));
-                }
-                n += count_screen_nodes(children);
-            }
-            ScreenNode::Text { .. }
-            | ScreenNode::Kpi { .. }
-            | ScreenNode::Button { .. }
-            | ScreenNode::DeferredSlot { .. } => {}
-        }
-    }
-    n
 }
 
 fn intern_style(spec: &StyleSpec, presets: &mut StylePresetTable) -> Result<u16, TemplateError> {
@@ -989,18 +963,23 @@ impl ScreenSession {
         &mut self,
         updates: &[(&str, ScalarValue)],
     ) -> Result<Option<Vec<u8>>, TemplateError> {
-        // Resolve and validate every update first without cloning any ScalarValue.
-        let mut resolved: [(u16, usize, usize); 16] = [(0, 0, 0); 16];
-        let mut resolved_vec: Vec<(u16, usize, usize)> = Vec::new();
-        let use_stack = updates.len() <= resolved.len();
-        if !use_stack {
-            resolved_vec.reserve(updates.len());
-        }
-        let mut len = 0usize;
+        // Sort by position and then input order so the last write to a slot wins.
+        let mut small = [(0usize, 0usize); 16];
+        let mut large;
+        let resolved = if updates.len() <= small.len() {
+            &mut small[..updates.len()]
+        } else {
+            large = vec![(0, 0); updates.len()];
+            &mut large[..]
+        };
         let mut any_changed = false;
-        let mut has_dups = false;
-        for (upd_idx, (name, val)) in updates.iter().enumerate() {
-            let Some(&slot_idx) = self.compiled.slots.get(*name) else {
+        for (i, (name, val)) in updates.iter().enumerate() {
+            let Some(pos) = self
+                .compiled
+                .slots
+                .get(*name)
+                .and_then(|idx| self.last_values.binary_search_by_key(idx, |&(k, _)| k).ok())
+            else {
                 let suggestion =
                     suggest_closest(name, self.compiled.slots.keys().map(String::as_str));
                 return Err(TemplateError {
@@ -1024,70 +1003,26 @@ impl ScreenSession {
                     });
                 }
             }
-            let pos = self
-                .last_values
-                .binary_search_by_key(&slot_idx, |&(k, _)| k)
-                .expect("registered slot present in last_values");
-            if self.last_values[pos].1 != *val {
-                any_changed = true;
-            }
-            if use_stack {
-                let mut dup = false;
-                for item in &mut resolved[..len] {
-                    if item.0 == slot_idx {
-                        item.2 = upd_idx;
-                        dup = true;
-                        has_dups = true;
-                        break;
-                    }
-                }
-                if !dup {
-                    resolved[len] = (slot_idx, pos, upd_idx);
-                    len += 1;
-                }
-            } else {
-                resolved_vec.push((slot_idx, pos, upd_idx));
-            }
+            resolved[i] = (pos, i);
+            any_changed |= self.last_values[pos].1 != *val;
         }
-        if !any_changed && !has_dups {
+        if !any_changed {
             return Ok(None);
         }
-
-        let mut patches: Vec<(u16, ScalarValue)>;
-        let mut patch_positions: Vec<usize>;
-        if use_stack {
-            let slice = &mut resolved[..len];
-            slice.sort_unstable_by_key(|&(slot_idx, _, _)| slot_idx);
-            patches = Vec::with_capacity(len);
-            patch_positions = Vec::with_capacity(len);
-            for &(slot_idx, pos, upd_idx) in slice.iter() {
-                let val = &updates[upd_idx].1;
-                if self.last_values[pos].1 != *val {
-                    patches.push((slot_idx, val.clone()));
-                    patch_positions.push(pos);
-                }
+        resolved.sort_unstable();
+        let mut patches = Vec::new();
+        let mut positions = Vec::new();
+        for (index, &(pos, i)) in resolved.iter().enumerate() {
+            if resolved.get(index + 1).is_some_and(|next| next.0 == pos) {
+                continue;
             }
-        } else {
-            // Stable sort by slot_idx so the last update for a duplicated slot_idx sits last.
-            resolved_vec.sort_by_key(|&(slot_idx, _, _)| slot_idx);
-            patches = Vec::new();
-            patch_positions = Vec::new();
-            let mut i = 0usize;
-            while i < resolved_vec.len() {
-                let (slot_idx, pos, mut upd_idx) = resolved_vec[i];
-                while i + 1 < resolved_vec.len() && resolved_vec[i + 1].0 == slot_idx {
-                    i += 1;
-                    upd_idx = resolved_vec[i].2;
-                }
-                let val = &updates[upd_idx].1;
-                if self.last_values[pos].1 != *val {
-                    patches.push((slot_idx, val.clone()));
-                    patch_positions.push(pos);
-                }
-                i += 1;
+            let (slot, previous) = &self.last_values[pos];
+            let value = &updates[i].1;
+            if value != previous {
+                patches.push((*slot, value.clone()));
+                positions.push(pos);
             }
         }
-
         if patches.is_empty() {
             return Ok(None);
         }
@@ -1121,7 +1056,7 @@ impl ScreenSession {
             fix: Some("ensure all slot patches obey wire byte and patch ceilings".into()),
         })?;
         if let Frame::SlotDelta { patches, .. } = frame {
-            for (pos, (_, val)) in patch_positions.into_iter().zip(patches) {
+            for (pos, (_, val)) in positions.into_iter().zip(patches) {
                 self.last_values[pos].1 = val;
             }
         }

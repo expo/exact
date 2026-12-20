@@ -34,140 +34,90 @@ pub(super) const SIDED: &str =
 /// gives `--x`, or why it cannot be. A string (a quoted family name) is kept
 /// as written: its spaces, and any `var(` in it, are its text.
 pub(super) fn bare(value: &str, token: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut out = String::with_capacity(value.len());
+    parts(value, |part| {
+        match part {
+            Part::Text(text) => out.push_str(text),
+            Part::Variable(var) => {
+                let name =
+                    token(var).ok_or_else(|| format!("`{var}` makes no token for it to name"))?;
+                out.push_str(&name);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The variables named before the first unsupported reference.
+pub(super) fn vars_in(value: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if value.contains('(') {
+        let _ = parts(value, |part| {
+            if let Part::Variable(name) = part {
+                names.push(name.to_owned());
+            }
+            Ok(())
+        });
+    }
+    names
+}
+
+enum Part<'a> {
+    Text(&'a str),
+    Variable(&'a str),
+}
+
+fn parts(value: &str, mut visit: impl FnMut(Part<'_>) -> Result<(), String>) -> Result<(), String> {
     let trimmed = value.trim();
-    let bytes = trimmed.as_bytes();
-    let mut out = String::with_capacity(trimmed.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' || b == b'\'' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 1;
-                    i += trimmed[i..].chars().next().map_or(1, char::len_utf8);
-                    continue;
-                }
-                let ch = bytes[i];
-                i += 1;
-                if ch == b {
+    let mut rest = trimmed;
+    while let Some(c) = rest.chars().next() {
+        if c.is_whitespace() {
+            visit(Part::Text(" "))?;
+            rest = rest.trim_start();
+        } else if matches!(c, '"' | '\'') {
+            let mut chars = rest[1..].chars();
+            while let Some(next) = chars.next() {
+                if next == c {
                     break;
                 }
-            }
-            out.push_str(&trimmed[start..i]);
-            continue;
-        }
-        if b.is_ascii_whitespace() {
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            out.push(' ');
-            continue;
-        }
-        if b >= 0x80 {
-            let ch = trimmed[i..].chars().next().unwrap();
-            if ch.is_whitespace() {
-                i += ch.len_utf8();
-                while i < bytes.len() {
-                    let next = trimmed[i..].chars().next().unwrap();
-                    if !next.is_whitespace() {
-                        break;
-                    }
-                    i += next.len_utf8();
+                if next == '\\' {
+                    chars.next();
                 }
-                out.push(' ');
-            } else {
-                out.push(ch);
-                i += ch.len_utf8();
             }
-            continue;
-        }
-        if i + 4 <= bytes.len() && bytes[i..i + 4].eq_ignore_ascii_case(b"var(") {
+            visit(Part::Text(&rest[..rest.len() - chars.as_str().len()]))?;
+            rest = chars.as_str();
+        } else if rest
+            .as_bytes()
+            .get(..4)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"var("))
+        {
             let mut depth = 1usize;
-            let mut j = i + 4;
-            while j < bytes.len() && depth > 0 {
-                match bytes[j] {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-                j += 1;
-            }
-            if depth > 0 {
-                return Err(format!("`{trimmed}` has a `var(` it does not close"));
-            }
-            let var = trimmed[i + 4..j - 1].trim();
+            let end = rest[4..]
+                .bytes()
+                .position(|b| {
+                    match b {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .ok_or_else(|| format!("`{trimmed}` has a `var(` it does not close"))?;
+            let var = rest[4..4 + end].trim();
             if var.contains(',') {
                 return Err(format!(
                     "`var({var})` has a fallback, which a token never needs"
                 ));
             }
-            match token(var) {
-                Some(name) => out.push_str(&name),
-                None => return Err(format!("`{var}` makes no token for it to name")),
-            }
-            i = j;
-            continue;
+            visit(Part::Variable(var))?;
+            rest = &rest[5 + end..];
+        } else {
+            visit(Part::Text(&rest[..c.len_utf8()]))?;
+            rest = &rest[c.len_utf8()..];
         }
-        out.push(b as char);
-        i += 1;
     }
-    Ok(out)
-}
-
-/// The variables `value`'s `var()`s name, outside its strings.
-pub(super) fn vars_in(value: &str) -> Vec<String> {
-    if !value.contains('(') {
-        return Vec::new();
-    }
-    let trimmed = value.trim();
-    let bytes = trimmed.as_bytes();
-    let mut names = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' || b == b'\'' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 1;
-                    i += trimmed[i..].chars().next().map_or(1, char::len_utf8);
-                    continue;
-                }
-                let ch = bytes[i];
-                i += 1;
-                if ch == b {
-                    break;
-                }
-            }
-            continue;
-        }
-        if i + 4 <= bytes.len() && bytes[i..i + 4].eq_ignore_ascii_case(b"var(") {
-            let mut depth = 1usize;
-            let mut j = i + 4;
-            while j < bytes.len() && depth > 0 {
-                match bytes[j] {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-                j += 1;
-            }
-            if depth > 0 {
-                break;
-            }
-            let var = trimmed[i + 4..j - 1].trim();
-            if var.contains(',') {
-                break;
-            }
-            names.push(var.to_string());
-            i = j;
-            continue;
-        }
-        i += 1;
-    }
-    names
+    Ok(())
 }
 
 /// `text` folded alone as a `kind` value, as the plan writes it
@@ -259,10 +209,8 @@ pub(super) fn unfolded(
         .filter(|&i| {
             tokens[i].kind.is_some()
                 && design_named.get(tokens[i].name.as_str()).is_some_and(|ds| {
-                    ds.iter().any(|d| {
-                        d.kind.is_none()
-                            && super::squash(&d.value.value) != super::squash(&tokens[i].value)
-                    })
+                    ds.iter()
+                        .any(|d| d.kind.is_none() && !super::same(&d.value.value, &tokens[i].value))
                 })
         })
         .collect();
@@ -417,6 +365,15 @@ pub(super) fn unfolded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_preserves_quoted_spaces_and_collapses_mixed_whitespace() {
+        let input = "16px \u{a0}\t'My  Font',\u{b}var(--face)";
+        assert_eq!(
+            bare(input, |_| Some("face".into())).unwrap(),
+            "16px 'My  Font', face"
+        );
+    }
 
     fn token(name: &str, kind: Option<&'static str>, value: &str) -> Mapped {
         Mapped {

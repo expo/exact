@@ -1273,11 +1273,7 @@ impl JsonlCompiler {
         let action = if let Some(press) = obj.get("onPress").and_then(BorrowedVal::as_object) {
             let mut assignments = Vec::new();
             if let Some(set_obj) = press.get("set").and_then(BorrowedVal::as_object) {
-                let mut pairs: Vec<(&str, &BorrowedVal<'_>)> = set_obj.iter().collect();
-                if pairs.len() > 1 {
-                    pairs.sort_unstable_by_key(|&(k, _)| k);
-                }
-                for (target, rhs_val) in pairs {
+                for (target, rhs_val) in set_obj.iter() {
                     let &target_cell = self.cell_index.get(target).ok_or_else(|| {
                         JsonlDiagnostic::new(
                             line_no,
@@ -1312,11 +1308,7 @@ impl JsonlCompiler {
                     .to_owned();
                 let mut fields = Vec::new();
                 if let Some(payload) = emit_obj.get("payload").and_then(BorrowedVal::as_object) {
-                    let mut pairs: Vec<(&str, &BorrowedVal<'_>)> = payload.iter().collect();
-                    if pairs.len() > 1 {
-                        pairs.sort_unstable_by_key(|&(k, _)| k);
-                    }
-                    for (k, fv) in pairs {
+                    for (k, fv) in payload.iter() {
                         let expr =
                             json_to_expr(line_no, op, "onPress.emit.payload", Some(fv), &ctx)?;
                         fields.push((k.to_owned(), expr));

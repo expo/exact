@@ -9,16 +9,7 @@ impl Scope<'_, '_> {
         let c = &mut *self.checker;
         let token = c.names.get(name).copied().or_else(|| {
             let (_, row) = c.role_key(name)?;
-            if row.len() <= 128 && row.is_ascii() {
-                let mut buf = [0u8; 128];
-                for (dst, &b) in buf.iter_mut().zip(row.as_bytes()) {
-                    *dst = b.to_ascii_lowercase();
-                }
-                let lower = std::str::from_utf8(&buf[..row.len()]).expect("ASCII");
-                c.names.get(lower).copied()
-            } else {
-                c.names.get(&row.to_ascii_lowercase()).copied()
-            }
+            lookup(&c.names, "", row).copied()
         });
         if let Some(j) = token {
             c.note_token(j);
@@ -90,7 +81,7 @@ impl Names for Scope<'_, '_> {
                 message: format!("`{name}` is an icon: a `symbol:` source names it, not a value"),
             });
         }
-        if let Some(row) = c.role_by_row(name) {
+        if let Some((_, row)) = lookup(&c.roles, "", name) {
             return Ok(Named::Role(row.to_owned()));
         }
         Ok(Named::Unknown)

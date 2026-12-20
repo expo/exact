@@ -4,8 +4,8 @@ use super::*;
 impl<'a> Checker<'a> {
     /// Token `i`'s value for `tuple`, folded once; refusals reported.
     pub(super) fn value(&mut self, mut i: usize, tuple: usize) -> Option<Value> {
-        let mut first_level = None;
-        let mut extra_levels = Vec::new();
+        // Each depth guard is zero-sized, so the vector needs no allocation.
+        let mut levels = Vec::new();
         let folded = loop {
             if let Some(v) = &self.memo[i * self.tuples + tuple] {
                 break v.clone();
@@ -13,11 +13,7 @@ impl<'a> Checker<'a> {
             let Some(level) = self.enter(i, tuple) else {
                 break None;
             };
-            if first_level.is_none() {
-                first_level = Some(level);
-            } else {
-                extra_levels.push(level);
-            }
+            levels.push(level);
             let t = &self.design.tokens[i];
             let chosen = self.select(t, tuple, false);
             self.selected[i].insert(chosen);
@@ -44,22 +40,14 @@ impl<'a> Checker<'a> {
         };
         // Each alias costs one level just as a computed reference does, without
         // holding a Rust call frame for every name. They all share the same value.
-        let depth = usize::from(first_level.is_some()) + extra_levels.len();
-        for k in 0..depth {
+        for _level in levels {
             if let Some(v) = &folded {
                 self.note_bases(v);
             }
             let token = self.stack.pop().expect("one token per level");
             self.at.pop();
-            let slot = token * self.tuples + tuple;
-            if k + 1 == depth {
-                self.memo[slot] = Some(folded.clone());
-            } else {
-                self.memo[slot] = Some(folded.clone());
-            }
+            self.memo[token * self.tuples + tuple] = Some(folded.clone());
         }
-        drop(extra_levels);
-        drop(first_level);
         folded
     }
 
