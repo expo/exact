@@ -903,6 +903,37 @@ mod entry {
         Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
     }
     #[test]
+    fn seeded_field_colours_follow_the_local_scheme_without_remounting() {
+        let open = |source: &str| {
+            let plan = contract::compile(source).unwrap();
+            let mut app = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+            app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+            app
+        };
+        let mut display = open(SOURCE);
+        let (face, frame) = display.input_face().unwrap();
+        assert_eq!(face.colors, None);
+        let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+        let edit = draft.replace(0..0, "海🦊").unwrap().unwrap();
+        display
+            .deliver(display.targets().edit(edit), |f, _| Ok(f))
+            .unwrap();
+        display.host.set_dark(true);
+        display.dispatch(Tick, |f, _| Ok(f)).unwrap();
+        let dark = display.input_face().unwrap().0;
+        let (paper, ink) = dark.colors.expect("dark field colours");
+        assert!(paper < ink);
+        assert_eq!(dark.field, face.field);
+        assert_eq!(display.host.field_text(face.field.node), "海🦊");
+        let local = open(&SOURCE.replace("column height", "column color-scheme=\"dark\" height"));
+        assert_eq!(local.input_face().unwrap().0.colors, dark.colors);
+        display.host.set_dark(false);
+        display.dispatch(Tick, |f, _| Ok(f)).unwrap();
+        assert_eq!(display.input_face().unwrap().0.colors, None);
+        assert_eq!(display.host.field_text(face.field.node), "海🦊");
+    }
+
+    #[test]
     fn seeded_textarea_preserves_rows_and_rejects_invalid_replacements() {
         let source = SOURCE.replace("input value", "textarea value");
         let plan = contract::compile(&source).unwrap();

@@ -5009,8 +5009,11 @@ owns a subscription per window and holds only a weak reference to
 its message sender. Publish the latest mode before waking the engine.
 Each turn reads that mode, even if the input queue was full.
 Repaint only on a change. Recheck opaque panels with the same palette
-as the frame (LLP 1231 D3). This covers the packaged display surface.
-The native editor retains its system colours.
+as the frame (LLP 1231 D3). A packaged display resolves Field and
+FieldText at the editor node. Publish the dark colour pair with
+the field bounds and focus. A colour change invalidates the retained
+pixels even when geometry is unchanged. [Keep the draft](../host/windows/tests/window.rs)
+and the mounted editor across changes.
 
 1. **Preserve `LLP 1177` D6's per-control table:** Windows retains a per-control table rather than a platform-wide override. Because Windows lacks a lightweight windowless modern widget toolkit (Win32 `HWND`s carry legacy look and airspace limits; WinUI 3 XAML Islands require the ~54 MB Windows App Runtime), controls without a lightweight windowless system counterpart enter the table with Forma-spec painted controls (`LLP 1172.015` E15) as their candidate and `"no lightweight windowless system control"` as the reason, measured against a hand-built Fluent screen and the composition test. System dialogs (`IFileOpenDialog`/`IFileSaveDialog`, print, share), system tooltips (`TOOLTIPS_CLASS`), and owned top-level popup menus/flyouts stay open rows. A lightweight windowless OS control API or a failed `LLP 1115` comparison reverses any painted row.
 2. **Order Windows fidelity by what real users hit first:**
