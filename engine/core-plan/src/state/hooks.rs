@@ -124,17 +124,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         writes: Vec<(SlotsId, Value)>,
         journal: Vec<String>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.settle(
-            &Context::default(),
-            |_, _| {
-                Ok(ActionIntents {
-                    writes,
-                    journal,
-                    ..Default::default()
-                })
-            },
-            |_, _| Ok(()),
-        )
+        self.settle_intents(ActionIntents {
+            writes,
+            journal,
+            ..Default::default()
+        })
     }
 
     /// Write port facts that stand through a refused publication rollback: immediate reads
@@ -159,6 +153,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// All journal lines recorded so far on this session.
     pub fn journal_lines(&self) -> &[String] {
         &self.journal
+    }
+
+    /// Innermost repeat input and its current position in the collection.
+    pub fn repeated_item(&self, target: SlotId) -> Option<(&Value, usize)> {
+        self.occurrence(target)?.1.item(0)
     }
 
     /// Plan declaration node for a mounted `SlotId`, whether static or inside a repeated region.
@@ -896,7 +895,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                     out.extend_from_slice(&bytes);
                 }
-                if let (Some(routes), Some(r_slot)) = (&state.routes, router_slot) {
+                if let (Some((routes, _)), Some(r_slot)) = (state.routing(), router_slot) {
                     if let Some(router) = routes.router(&state.graph.slots[r_slot].value) {
                         out.push(1);
                         out.extend_from_slice(&(router.tab.len() as u64).to_le_bytes());

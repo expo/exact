@@ -168,7 +168,7 @@ pub(crate) fn departing_field(plan: &Plan) -> bool {
 pub(crate) fn focused_field(plan: &Plan, replace_arrival: bool) -> String {
     let mut listeners = Vec::new();
     if handles_blur(plan) {
-        listeners.push(if events::multiple(plan) {
+        listeners.push(if plan.multiple_handlers() {
             let row = events::admit_for(EventKind::Blur, true).expect("blur is admitted");
             format!(
                 "document.activeElement._events?.['{}:{:?}']",
@@ -339,6 +339,7 @@ impl Active {
             | PropId::ImageSource
             | PropId::Src
             | PropId::AccessibilityInvalid
+            | PropId::Refreshing
             | PropId::AccessibilityPressed),
         ) = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
@@ -346,7 +347,7 @@ impl Active {
         else {
             return Err(
                 "active binding beyond text, input value, image or preview source, \
-                 aria-invalid, or aria-pressed"
+                 refreshing, aria-invalid, or aria-pressed"
                     .into(),
             );
         };
@@ -441,7 +442,7 @@ impl Active {
                 .derives
                 .iter()
                 .enumerate()
-                .filter(|(_, d)| d.owner.is_none() && !d.unsettled)
+                .filter(|(id, _)| crate::derive::may_need_root_guard(plan, *id))
                 .filter_map(|(id, d)| {
                     let body = parameters(plan, d.body, &[]).ok()?;
                     let numeric = numeric(plan, d.ty) && body.value.arithmetic();
@@ -602,7 +603,11 @@ impl Active {
         } else if self.handlers.iter().any(|((node, _), handler)| {
             !written_control(node, handler.event) && events::extended(handler.event)
         }) {
-            js.push_str(&events::runtime(plan, false));
+            js.push_str(&events::runtime_for_plan(
+                plan,
+                plan.multiple_handlers(),
+                false,
+            ));
         }
         let mut attribute_writer = "";
         let mut text_writer = "";
@@ -904,12 +909,20 @@ impl Active {
 }
 
 pub(crate) fn reads_request_state(op: Opcode) -> bool {
+    reads_resource(op) || reads_mutation(op)
+}
+
+pub(crate) fn reads_mutation(op: Opcode) -> bool {
     matches!(
         op,
-        Opcode::PendingMutation
-            | Opcode::FailedMutation
-            | Opcode::FailureMutation
-            | Opcode::LoadResource
+        Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
+    )
+}
+
+pub(crate) fn reads_resource(op: Opcode) -> bool {
+    matches!(
+        op,
+        Opcode::LoadResource
             | Opcode::PendingResource
             | Opcode::FailedResource
             | Opcode::FailureResource
@@ -1055,10 +1068,11 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
         codes.extend(resource_inputs(plan, r));
     }
     codes.extend(plan.view_handlers().flat_map(|h| handler_codes(plan, &h)));
-    reached.extend(
-        plan.timers
+    codes.extend(
+        plan.mutations
             .iter()
-            .flat_map(|t| access(plan, plan.action(t.action).body, Opcode::StoreSlot)),
+            .filter_map(|m| m.then)
+            .map(|id| plan.action(id).body),
     );
     codes.extend(plan.all_timer_codes());
     codes.extend(plan.route_guards.iter().map(|g| g.predicate));
@@ -1066,7 +1080,10 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
     // write, mutation or component frame still needs its initializer visited.
     codes.extend(reached.iter().map(|&id| plan.slots[id as usize].init));
     visit(plan, codes, |ops, pending| {
-        for i in ops.iter().filter(|i| i.op == Opcode::LoadSlot) {
+        for i in ops
+            .iter()
+            .filter(|i| matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot))
+        {
             let id = i.args[0] as u32;
             if reached.insert(id) {
                 pending.push(plan.slots[id as usize].init);
@@ -1135,7 +1152,7 @@ pub(crate) fn changing_regions(plan: &Plan) -> bool {
     let mut pending: Vec<_> = plan
         .regions
         .iter()
-        .filter(|r| plan.baked_path(r.parent, r.arm))
+        .filter(|r| plan.baked_path(r.arm))
         .flat_map(|r| [r.subject, r.key])
         .collect();
     let mut seen = BTreeSet::new();

@@ -128,7 +128,7 @@ pub(crate) fn snapshot_data(
             .map(|id| plan.binding(id))
             .filter(props::dataset)
         {
-            let scope = props::site_scope(plan, node.parent, node.arm);
+            let scope = crate::expr::Scope::at_arm(plan, node.arm);
             let diagnostic = |why: String| {
                 let mut diagnostic = refusal(
                     STATIC,
@@ -175,7 +175,8 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
             .map(|id| plan.binding(id))
             .find(props::hatch);
         if let Some(hatch) = hatch.filter(|h| {
-            props::hatch_word(plan, h.expr).is_some_and(|word| !plan.handles_hatch(word, "web"))
+            crate::plan::literal_string(plan, h.expr)
+                .is_some_and(|word| !plan.handles_hatch(word, "web"))
         }) {
             for id in node.bindings.iter() {
                 let binding = plan.binding(id);
@@ -207,7 +208,7 @@ fn authored_hatches(
             .map(|id| plan.binding(id))
             .filter(props::hatch)
         {
-            let word = props::hatch_word(plan, binding.expr);
+            let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
                 Some(word) if plan.handles_hatch(word, "web") => {
                     let hosts = manifest["hatches"]
@@ -346,8 +347,8 @@ pub(crate) fn admit(
     if let Some(name) = delivery {
         let mut diagnostic = refusal(
             STATIC,
-            format!("The web target does not support `exactDelivery()` for resource `{name}`"),
-            format!("Remove `{name}` and its reads from the web app, or build for a native host"),
+            format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
+            format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
         );
         match provenance::declared(map, name, app) {
             Ok(range) => diagnostic.range = range,
@@ -362,10 +363,9 @@ pub(crate) fn admit(
     }
 }
 
-/// Whether the document changes without navigation input, so every route keeps the live
-/// session: a clock ticks, or the account's login can change.
+/// A clock tick, login or language change can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
-    clock::enabled(plan) || auth::declared(plan)
+    clock::enabled(plan) || auth::declared(plan) || crate::texts::enabled(plan)
 }
 
 pub(crate) fn account_sources(
@@ -387,7 +387,7 @@ pub(crate) fn account_sources(
         }) {
             return Err(refusal(
                 STATIC,
-                "the `Exact-Login` header is reserved: `auth.web` sets it on every request to the page's origin",
+                "the `Exact-Login` header is reserved: `auth.web` sets it on every request to the account origin",
                 "Remove the `Exact-Login` header from the source",
             )
             .into());
@@ -442,10 +442,7 @@ pub(crate) fn admit_static(
                     && !crate::bindings::fixed_style(plan, &b)
                     && crate::active::reads_state(plan, b.expr)
             });
-        if active
-            && repeated(plan, node.parent, node.arm)
-            && !crate::bindings::dead_length_site(plan, &node)
-        {
+        if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {
             let d = refusal(
                 crate::diagnostic::REPEATED,
                 format!("Node {site} is an active site inside a repeated region"),
@@ -507,21 +504,6 @@ fn reject(
         Err(e) => d.message.push_str(&format!("; {e}")),
     }
     d
-}
-
-// A loop may enclose ordinary nodes and conditional regions before the active site.
-pub(crate) fn repeated(
-    plan: &Plan,
-    parent: Option<exact_plan::NodesId>,
-    arm: Option<exact_plan::ArmsId>,
-) -> bool {
-    parent.is_some_and(|id| {
-        let node = plan.node(id);
-        repeated(plan, node.parent, node.arm)
-    }) || arm.is_some_and(|id| {
-        let region = &plan.regions[plan.arms[id.0 as usize].region.0 as usize];
-        region.kind == exact_plan::RegionKind::Each || repeated(plan, region.parent, region.arm)
-    })
 }
 
 #[cfg(test)]

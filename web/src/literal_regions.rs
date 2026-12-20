@@ -287,16 +287,17 @@ pub(crate) fn admitted(
         if !link && !markdown {
             return true;
         }
-        let repeated = crate::admission::repeated(plan, node.parent, node.arm);
+        let repeated = plan.repeated(node.arm);
         !(repeated && link)
             && (!markdown
                 || crate::markup::content(plan, site).is_ok_and(|content| {
                     content.is_some_and(|content| {
                         content.links_allowed(|href| {
                             !repeated
-                                && href.starts_with('/')
-                                && !href.starts_with("//")
-                                && table.matches_pattern(href).is_some()
+                                && (crate::routes::external(plan, href)
+                                    || href.starts_with('/')
+                                        && !href.starts_with("//")
+                                        && table.matches_pattern(href).is_some())
                         })
                     })
                 }))

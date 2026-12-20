@@ -8,9 +8,7 @@ struct MacInspectorReader {
   // they can differ by one backing pixel, even at fractional page zoom.
   @MainActor private func matches(_ clip: NSClipView, _ delta: CGFloat, pixels: CGFloat = 1) -> Bool
   {
-    delta == 0
-      || abs(delta) * macRasterScale(clip, clip.window?.backingScaleFactor ?? 2)
-        <= pixels + 1e-6
+    delta == 0 || abs(delta) <= (pixels + 1e-6) * clip.scrollPixel
   }
 
   @MainActor mutating func moved(_ clip: NSClipView) {
@@ -18,19 +16,20 @@ struct MacInspectorReader {
     if !matches(clip, clip.scrollPosition.y - held.expected, pixels: 0.5) { self.held = nil }
   }
 
-  // The clip can lose travel at either edge without a change in pane size.
-  @MainActor mutating func beforeInsetChange(
-    _ scroll: SceneScrollView, to inset: NSEdgeInsets? = nil
-  ) {
+  // Removing both insets is the most travel the clip can lose at fixed size.
+  @MainActor mutating func beforeInsetChange(_ scroll: SceneScrollView, to inset: NSEdgeInsets?) {
     guard held == nil, !scroll.isLiveScrolling else { return }
     let clip = scroll.contentView
     let current = clip.contentInsets
-    guard current.top > 0 || current.bottom > 0 else { return }
+    let band = current.top + current.bottom
+    guard band > 0 else { return }
+    if let inset, inset.top + inset.bottom >= band { return }
+    let metrics = clip.scrollMetrics(insets: current)
+    let y = metrics.position.y
+    guard y > 0, y + band >= metrics.range.height else { return }
     let next = inset ?? scroll.safeAreaInsets
-    let loss = (current.top + current.bottom) - (next.top + next.bottom)
-    if loss > 0, clip.scrollPosition.y + loss >= clip.scrollRange.height {
-      _ = beforeResize(scroll)
-    }
+    let loss = band - (next.top + next.bottom)
+    if loss > 0, y + loss >= metrics.range.height { _ = beforeResize(scroll) }
   }
 
   @MainActor mutating func beforeResize(_ scroll: SceneScrollView, leaving: Bool = false)
@@ -70,7 +69,8 @@ struct MacInspectorReader {
     held?.distance += shift
     guard let held else { return nil }
     let y = clip.scrollPosition.y
-    if held.distance <= clip.scrollRange.height + 0.5 && abs(y - held.distance) < 0.5 {
+    let shortfall = max(held.distance - clip.scrollRange.height, abs(y - held.distance))
+    if matches(clip, shortfall, pixels: 0.5) {
       self.held = nil
       return nil
     }

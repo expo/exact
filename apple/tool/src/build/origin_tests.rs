@@ -702,11 +702,9 @@ fn duo_lab_keeps_live_viewports_after_loading_fixed_answers() {
             "{name}"
         );
     }
-    assert!(
-        app_bytecode::resolve(&dir, &plan, &map, false, false, false)
-            .unwrap()
-            .is_none()
-    );
+    assert!(app_bytecode::resolve(&dir, &plan, &map, false, false)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -865,4 +863,24 @@ fn search_and_arrangement_share_one_pane_controller_when_needed() {
             );
         }
     }
+}
+
+#[test]
+fn a_hidden_checkbox_still_needs_a_uikit_presenter() {
+    let app = App::new(
+        "hidden-checkbox",
+        r#"component App
+  view
+    column
+      Panel(shown=false)
+component Panel(shown: bool)
+  view
+    if shown:
+      input type="checkbox" aria-label="Agree"
+    else:
+      text "Ready"
+"#,
+    );
+    let error = build_preparing(OPTIONS, &app.source(), no_catalogue).unwrap_err();
+    assert!(error.to_string().contains("checkbox"), "{error}");
 }
