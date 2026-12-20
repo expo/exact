@@ -396,6 +396,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [41, "Check each configured app target and collect its diagnostics before verification (LLP 1258.003 D4.2)."],
   [6, "Compile checked TypeScript for signed-in Linux collections (LLP 1231.000 D25)."],
   [21, "Type-check imported functions for Linux device collections (LLP 1231.000 D25)."],
   [1, "Verify Linux collection menu presenters during packaging (LLP 1231.000 D15)."],
@@ -1508,6 +1509,7 @@ grow = [
   [3, "Retain host-dependent declarations without request assertions in the verification receipt."],
   [29, "Validate and install stored root settings before an authored test first opens its app (LLP 1172.025.000 §1.1)."],
   [93, "Type-check authored source and module replies, apply a notification permission per test, and send explicit setup requests to the selected loopback listener (LLP 1172.025.000 §1.8)."],
+  [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
 ]
 
 [[piece]]
@@ -2576,6 +2578,7 @@ seeded = "cargo test -p exact-vector seeds_change_what_they_name"
 interface = "vector/src/record.rs"
 ceiling = 1200
 grow = [
+  [28, "Encode bound line and point geometry with the same limits as a bound SVG path on Apple hosts (LLP 1177.019)."],
   [250, "LLP 1210.000 S0.3 runtime vector bounds and dash expansion budget"],
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
@@ -3856,6 +3859,7 @@ grow = [
   [9, "Draw two scaled keyboard focus borders without changing the DirectWrite label (LLP 1197 D1)."],
   [138, "Confirm one dropped folder per window and pass its read-only directory handle to a new Files process (LLP 1197 D1)."],
   [47, "Open embedded pictures in a scripted document with the same preview record and pixel limits as Files (LLP 1197 D1)."],
+  [99, "Check a packaged loopback GET against its manifest and launch the local model list in a separate window (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -4092,6 +4096,7 @@ grow = [
   [23, "Deliver one committed text export per desktop press to a linked picker (LLP 1197 D1)."],
   [7, "Let a native painter mark keyboard focus after label replay within the rounded clip (LLP 1231 D10)."],
   [21, "Run verified native sources beside TypeScript on the same serial desktop worker (LLP 1197 D1)."],
+  [89, "Reuse the desktop queue for one loopback GET per press and interrupt it on window close (LLP 1197 D1)."],
 ]
 
 [[piece]]
