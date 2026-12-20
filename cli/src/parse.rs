@@ -38,11 +38,8 @@ impl CommandLine {
             let inline = option.split_once('=');
             let declared_option = || {
                 let verb = args.iter().find(|s| !s.starts_with('-'));
-                declared(
-                    &crate::grammar(),
-                    verb.and_then(|s| crate::operation(s)),
-                    arg,
-                )
+                let op = verb.and_then(|s| crate::operation(s));
+                declared(&crate::grammar(), op, arg)
             };
             argv.push(match inline {
                 Some((key, _)) if exact_op::private_argument(key) => format!("--{key}=[redacted]"),

@@ -255,9 +255,15 @@ fn resolve_host_pack_for_stamp(
 }
 
 fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+    let planning = release || request.flag("plan");
     let refuse = |message: String, fix: &str, argv: &[&str]| {
+        let lost = if planning {
+            "No iOS build plan or bundle was produced."
+        } else {
+            "No iOS development bundle was stamped."
+        };
         Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, message)
-            .lost("No iOS build plan or bundle was produced.")
+            .lost(lost)
             .fix(Fix::command(fix, Applicability::None, argv.iter().copied()))])
     };
     let help = ["exact", "help", "build"];
@@ -271,8 +277,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
     if device_signing && !cfg!(target_os = "macos") {
         return Outcome::refused(vec![signing_unavailable(current_target().tag())]);
     }
-    if sdk == SdkTarget::Device && !release && !request.flag("plan") && !unsigned && !device_signing
-    {
+    if sdk == SdkTarget::Device && !planning && !unsigned && !device_signing {
         return Outcome::refused(vec![signing_refusal(
             "Use --sign-identity and --provisioning-profile for local development on macOS or pass --unsigned and sign externally.".into(),
         )]);
@@ -315,7 +320,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             DistributionProfile::AppDrop | DistributionProfile::Direct
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
-    if release || request.flag("plan") {
+    if planning {
         let flavor = classification.flavor;
         let mut summary = if module_link {
             format!(
