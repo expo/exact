@@ -44,6 +44,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) account_files: bool,
     pub(super) packages: super::native_views::local::Packages,
     pub(super) config: CoreArchivePlan,
     development: bool,
@@ -226,7 +227,7 @@ impl Selected {
         if self.config.button_metrics && !per_app {
             return Err(super::button_metrics::UNSUPPORTED.into());
         }
-        let local = super::native_views::local::has_calls(plan)
+        let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
         if local && !standalone {
             return Err("Local Swift providers require a standalone UIKit app".into());
