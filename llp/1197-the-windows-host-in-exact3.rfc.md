@@ -153,10 +153,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   selection, full-message search and reply filtering in Contract.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
-  message number and body for each match. Grant only clipboard
-  writing. Opening history cannot issue a network request.
+  message number and body for each match. Allow clipboard writing
+  and text export. Save only the selected body to a new Markdown
+  file. Use the original message number in the suggested name.
+  Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
-  and verify the first reply is fully visible and the next can be copied.
+  and verify that the first reply is fully visible. Copy a reply
+  and export a match that extends beyond its preview.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
