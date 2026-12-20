@@ -640,6 +640,63 @@ fn missing_auth_in_an_import_names_the_imported_resource() {
 }
 
 #[test]
+fn seeded_secret_header_needs_an_account_product_even_with_a_grant() {
+    let plain = r#"source read(id: string) -> string:
+  url "https://example.test/{id}"
+  header "Accept" "application/json"
+  header "X-Session" "prefix {id}"
+component App:
+  resource result = read("self") as shape string
+  view:
+    text result
+"#;
+    let secret = mutate(plain, "prefix {id}", "prefix {secret:app.session}");
+    let app = App::new(
+        "header",
+        plain,
+        Some(r#"{"app":{"id":"com.example.header","name":"Header"}}"#),
+    );
+    let build = |host| {
+        contract::compile_path_for_build(&app.source(), Default::default(), Some(host))
+            .unwrap()
+            .compiled
+            .0
+    };
+    let hosts = ["macos", "ios", "android", "web", "linux", "windows"];
+    for host in hosts {
+        build(host).unwrap();
+    }
+    std::fs::write(app.source(), secret).unwrap();
+    for granted in [false, true] {
+        if granted {
+            std::fs::write(
+                app.0.join("app.ts"),
+                "export const grants = 'secret.keep app.session';\n",
+            )
+            .unwrap();
+            assert_eq!(contract::kept_secret_names(&app.0), ["app.session"]);
+        }
+        for host in hosts {
+            let errors = build(host)
+                .err()
+                .unwrap_or_else(|| panic!("{host} admitted the header, granted={granted}"));
+            let [error] = errors.as_slice() else {
+                panic!("{errors:?}")
+            };
+            assert_eq!(error.id, "target-secret-header");
+            assert_eq!(error.file.as_deref(), Some(app.source().as_path()));
+            assert_eq!((error.span.line, error.span.col), (4, 3));
+            assert!(
+                error.message.contains("cannot fill")
+                    && error.message.contains("app.session")
+                    && error.message.contains("Remove the header"),
+                "{host}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn sign_in_guide_grants_an_extra_header_secret() {
     let guide = include_str!("../../docs/site/pages/sign-in.md");
     let example = |info: &str| {

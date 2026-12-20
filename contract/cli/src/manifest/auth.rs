@@ -403,6 +403,30 @@ pub(crate) fn missing_imported_account(root: &Path, file: &File) -> Option<Compi
         .then(|| auth_required(&resource.source, resource.span))
 }
 
+pub(crate) fn check_unsealed_headers(
+    host: &str,
+    file: &File,
+    sources: &crate::sources::Sources,
+) -> Result<(), Vec<CompileError>> {
+    let mut errors = Vec::new();
+    for (name, span) in file.sources.iter().flat_map(contract_lower::header_secrets) {
+        let message = if host == "web" {
+            format!("The web host cannot fill this app's source secret header with the kept secret `{name}`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.")
+        } else {
+            format!("The `{host}` host cannot fill the kept secret `{name}` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.")
+        };
+        errors.push(sources.resolve(CompileError {
+            pass: "target",
+            id: "target-secret-header".into(),
+            message,
+            span,
+            file: None,
+            related: Box::new([]),
+        }));
+    }
+    errors.is_empty().then_some(()).ok_or(errors)
+}
+
 pub(crate) fn check_build(
     input: &Path,
     root: &Path,

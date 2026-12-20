@@ -353,6 +353,19 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     let (supported, _) = super::run("exact check ios", &account);
     assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
 
+    let installation = std::str::from_utf8(source)
+        .unwrap()
+        .replace("  partition account keep-sealed\n", "");
+    for host in ["ios", "macos"] {
+        let files = [("app.contract", installation.as_bytes()), account[1]];
+        let (out, _) = super::run(&format!("exact check {host}"), &files);
+        assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+        let finding = &out.findings[0];
+        assert!(finding.message.contains("cannot fill"), "{finding:?}");
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(&installation[range.start..range.end], "header");
+    }
+
     let (supported, local_scratch) = super::run("exact check macos", &local_app);
     assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
     let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&local_scratch.0).unwrap();
@@ -367,6 +380,7 @@ fn apple_collection_preflight_selects_the_standalone_product() {
         .iter()
         .find(|f| f.message.contains("requires an account-capable directory"))
         .unwrap();
+    assert!(finding.message.contains("macOS"), "{finding:?}");
     let range = finding.range.as_ref().unwrap();
     assert_eq!(range.file, "app.contract");
     assert!(source[range.start..].starts_with(b"collection notes"));
