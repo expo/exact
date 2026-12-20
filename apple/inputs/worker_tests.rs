@@ -78,6 +78,18 @@ fn only_the_matching_shown_frame_releases_its_reveal_once() {
     assert!(view.take_reveals(b).is_empty());
 }
 
+#[test]
+fn a_take_with_nothing_staged_keeps_the_shown_frame() {
+    let mut view = mac::Projection::default();
+    let frame = Arc::new(mac::Frame::default());
+    view.pending = Some(Arc::clone(&frame));
+    assert!(view.take().0.is_none());
+    assert!(view.visible.as_ref().is_some_and(|shown| Arc::ptr_eq(shown, &frame)));
+    // A second take with nothing staged must not clear `visible`.
+    assert!(view.take().0.is_none());
+    assert!(view.visible.as_ref().is_some_and(|shown| Arc::ptr_eq(shown, &frame)));
+}
+
 struct WakeFlag {
     count: Mutex<usize>,
     cv: Condvar,
