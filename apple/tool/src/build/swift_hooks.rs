@@ -619,14 +619,14 @@ impl SwiftHooks {
             }
         );
         if !self.text_styles {
-            out.push_str("  @inline(__always) func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }\n");
-            out.push_str("  @inline(__always) func styleText(_ label: UILabel, _ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func applyLabel(_ label: UILabel, _ id: UInt32) {\n");
-            out.push_str("    let f = platformFont(id); if label.font != f { label.font = f }\n");
-            out.push_str(
-                "    let t = snapshot?.text(id) ?? \"\"; if label.text != t { label.text = t }\n",
-            );
-            out.push_str("  }\n");
+            *out += r#"  @inline(__always) func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
+  @inline(__always) func styleText(_ label: UILabel, _ id: UInt32) {}
+  @inline(__always) func applyLabel(_ label: UILabel, _ id: UInt32) {
+    let f = platformFont(id); if label.font != f { label.font = f }
+    let t = snapshot?.text(id) ?? ""
+    if label.text?.utf8.elementsEqual(t.utf8) != true { label.text = t }
+  }
+"#;
         }
         if !self.appearance {
             out.push_str("  @inline(__always) func style(_ id: UInt32) {}\n");
