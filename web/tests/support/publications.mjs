@@ -27,6 +27,14 @@ async function clearDuringReload(page, url, html) {
   await page.waitForLoadState();
 }
 
+async function storageChange(page, change) {
+  await page.evaluate(() => {
+    window.changed = new Promise(resolve => addEventListener('storage', () => resolve(), {once: true}));
+  });
+  await change();
+  await page.evaluate(() => window.changed);
+}
+
 export function registerPublications(build, visit, read, cli) {
   test('a client shell needs a router before startup can adopt form controls', () => {
     const source = `component App:
@@ -103,10 +111,19 @@ component App:
           const draft = page.getByLabel('Draft');
           await draft.fill('First draft');
           const stale = await page.context().newPage();
+          // Miss one notification so reload still has to displace a stale form value.
+          await stale.addInitScript(() => addEventListener('storage', event => {
+            if (event.newValue === '"New revision"') event.stopImmediatePropagation();
+          }));
           await stale.goto(url.href);
           expect(await stale.getByLabel('Draft').inputValue()).toBe('First draft');
+          await storageChange(stale, () => draft.fill('Live revision'));
+          expect(await stale.getByLabel('Draft').inputValue(), engine).toBe('Live revision');
+          expect(await read(stale, 'edits'), engine).toBe('0');
+
           await draft.fill('New revision');
           await page.reload();
+          expect(await stale.getByLabel('Draft').inputValue()).toBe('Live revision');
           expect(await draft.inputValue()).toBe('New revision');
           await stale.getByRole('button', { name: 'Enlarge' }).click();
           await stale.reload();
@@ -146,6 +163,85 @@ component App:
         }, undefined, await suiteBrowser(engine));
       }, 30000);
     }
+    test(`storage events commit changed origin settings once (dev=${dev})`, async () => {
+      const source = `component App:
+  state theme = "light" persist
+  state tags: string[] = ["none"] persist
+  state note = "empty" persist
+  action edit:
+    note = "mine"
+  view:
+    column:
+      text theme testId="theme"
+      text tags.join(",") testId="tags"
+      text note testId="note"
+      button "Edit" press=edit
+`;
+      const slots = {theme: {}, tags: {}, note: {scope: 'window'}};
+      const manifest = {app: {id: 'dev.exact.notes', name: 'Notes'}, web_settings: {version: 1, slots}};
+      const {result, out} = build('storage-' + dev, source, dev, {'app.json': JSON.stringify(manifest)});
+      expect(result.exitCode, result.stdout.toString()).toBe(0);
+      const prefix = 'exact:settings:dev.exact.notes:1:';
+      await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+        const peer = await page.context().newPage();
+        await peer.goto(url.href);
+        await peer.evaluate(key => localStorage.setItem(key, '"dark"'), prefix + 'theme');
+        await page.goto(url.href);
+        expect(await read(page, 'theme')).toBe('dark');
+
+        // A refused window save retries once per accepted turn. It also exposes any echo write.
+        await page.evaluate(() => {
+          window.writes = [];
+          Storage.prototype.setItem = key => {
+            writes.push(key);
+            throw new DOMException('Full', 'QuotaExceededError');
+          };
+        });
+        await page.getByRole('button', {name: 'Edit'}).click();
+        const check = async (theme, tags, turns) => {
+          expect(await read(page, 'theme')).toBe(theme);
+          expect(await read(page, 'tags')).toBe(tags);
+          expect(await read(page, 'note')).toBe('mine');
+          expect(await page.evaluate(() => writes)).toEqual(Array(turns).fill(prefix + 'note'));
+        };
+        const set = (name, raw) => storageChange(page, () =>
+          peer.evaluate(([key, raw]) => localStorage.setItem(key, raw), [prefix + name, raw]));
+        await set('tags', '["one","two"]');
+        await check('dark', 'one,two', 2);
+        await set('tags', '[ "one", "two" ]');
+        await set('tags', '[123]');
+        await set('theme', '{');
+        await set('theme', JSON.stringify('é'.repeat(8192)));
+        await set('note', '"other"');
+        await set('theme:import', '"import"');
+        await check('dark', 'one,two', 2);
+        await storageChange(page, () => peer.evaluate(key => localStorage.removeItem(key), prefix + 'theme'));
+        await check('light', 'one,two', 3);
+        // Refuse one render. A retry with the same value must still reach the view.
+        await page.getByTestId('theme').evaluate(node => {
+          Object.defineProperty(node, 'textContent', {
+            configurable: true,
+            set() {
+              delete this.textContent;
+              throw Error('refuse theme');
+            },
+          });
+        });
+        await set('theme', '"blue"');
+        await check('light', 'one,two', 3);
+        await set('theme', ' "blue"');
+        await check('blue', 'one,two', 4);
+        await page.evaluate(key => {
+          sessionStorage[key] = '"tab"';
+          dispatchEvent(new StorageEvent('storage', {storageArea: sessionStorage, key, newValue: '"tab"'}));
+          dispatchEvent(new StorageEvent('storage', {storageArea: localStorage, key, newValue: '"late"'}));
+          dispatchEvent(new StorageEvent('storage', {storageArea: localStorage}));
+        }, prefix + 'theme');
+        await check('blue', 'one,two', 4);
+        await storageChange(page, () => peer.evaluate(() => localStorage.clear()));
+        await check('light', 'none', 5);
+      });
+    });
     test(`declared settings survive publication and import each typed value once (${dev ? 'development' : 'release'})`, async () => {
       const source = `component App:
   state maximum = 2 persist
@@ -179,6 +275,11 @@ component App:
       const rebuilt=buildPage('rebuild','dev.exact.studio',settings,'      text "Help"\n');
       const peer=buildPage('peer','dev.exact.game',{...settings,slots:{maximum:{},factor:{}}});
       expect(peer).not.toContain('Object.hasOwn(item');
+      const tab = {scope: 'window'};
+      const windows = buildPage('windows', 'dev.exact.editor', {
+        version: 1, slots: {maximum: tab, factor: tab, selected: tab},
+      });
+      expect(windows).not.toContain("addEventListener('storage'");
       const unrelated=buildPage('other','dev.exact.other',{version:1,slots:{factor:{}}});
       const pages=new Map([['/other',unrelated],['/game',peer],['/rebuild',rebuilt]]);
       await visit(first, async (page, url) => {
