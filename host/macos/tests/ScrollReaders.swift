@@ -94,6 +94,9 @@ let macCoreOffMain = true
     h.port(id).reads = 0
   }
   h.visits = 0
+  h.geometry.schedule(h, node: 3, fields: 4)
+  h.drain()
+  precondition(h.port(3).reads == 0, "an inset reader followed the document")
   h.port(3).top = 8
   h.geometry.schedule(h, node: 3)
   h.port(3).top = 8.5

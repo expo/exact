@@ -119,12 +119,21 @@ extension ExactMacAppDelegate {
       }
     }
     // No action or resize publishes a scene for these native adjustments.
-    for top: CGFloat in [17, 0] {
-      port.contentInsets.top = top
+    let originalFrame = port.flippedDoc.frame
+    let changes: [(CGFloat, CGFloat)] = [(0, 23), (17, 23), (0, 23), (17, 0), (0, 0)]
+    for (top, growth) in changes {
+      var frame = originalFrame
+      frame.size.height += growth
+      if port.flippedDoc.frame != frame { port.flippedDoc.frame = frame }
+      if port.contentInsets.top != top { port.contentInsets.top = top }
       let deadline = Date().addingTimeInterval(5)
-      while port.contentView.contentInsets.top != top || measured() != native() {
+      while port.contentView.contentInsets.top != top || measured() != native()
+        || port.flippedDoc.frame != frame || measured("content-guide") != rect(frame)
+      {
         if Date() > deadline {
-          fatalError("native top \(top), clip \(native()), reported \(measured())")
+          fatalError(
+            "top \(top), clip \(native()), reported \(measured()), expected \(frame), document \(port.flippedDoc.frame), guide \(measured("content-guide"))"
+          )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       }

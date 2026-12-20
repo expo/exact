@@ -10,6 +10,8 @@ use alloc::boxed::Box;
 #[derive(Clone, Default)]
 pub struct ViewRegions {
     pub edges: u16,
+    /// Edges read continuously since the last mounted measurement.
+    pub measured_edges: u16,
     pub generation: u32,
     pub measured: Option<alloc::rc::Rc<[[i32; 4]; 4]>>,
 }
