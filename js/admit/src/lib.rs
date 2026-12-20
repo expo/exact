@@ -1157,7 +1157,6 @@ fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
     false
 }
 
-#[allow(clippy::too_many_arguments)]
 /// `typeof X !== "undefined" && X.p` (or `? X.p`, `=== "object"`, or the bundler's
 /// `typeof X < "u"`): a foreign global no native realm defines, read only behind a
 /// check that it exists, so the read never runs. Returns the property, the read's
@@ -1167,6 +1166,24 @@ fn guarded_read<'a>(
     at: usize,
     name: &str,
 ) -> Option<(Cow<'a, str>, usize, usize, usize)> {
+    use TokKind::{ControlRParen, Ident, LBrace, LBracket, LParen, Other, RBrace};
+    // The comparison must be the whole test. An operator on its left that binds tighter
+    // than `&&` takes the `typeof` or the comparison as an operand, and the read can run:
+    // `flag || typeof X !== "undefined" ? X.p : 0`, `!typeof X !== "undefined" && X.p`.
+    let before = |back: usize| (at - 2).checked_sub(back).map(|i| &tokens[i].kind);
+    let whole_test = match (before(2), before(1)) {
+        (_, None) => true,
+        (_, Some(LParen | LBracket | LBrace | RBrace | ControlRParen)) => true,
+        (_, Some(Other(',' | ';' | ':'))) => true,
+        (_, Some(Ident(word))) => word == "return",
+        (Some(Other('&')), Some(Other('&'))) | (Some(Other('=')), Some(Other('>'))) => true,
+        (left, Some(Other('='))) => !matches!(left, Some(Other('=' | '!' | '<' | '>'))),
+        (left, Some(Other('?'))) => !matches!(left, Some(Other('?'))),
+        _ => false,
+    };
+    if !whole_test {
+        return None;
+    }
     let other = |i: usize, c: char| tokens.get(i).is_some_and(|t| t.kind == TokKind::Other(c));
     let (op, mut i) = match (other(at, '!'), other(at, '='), other(at, '<')) {
         (true, _, _) => ('!', at + 1),
@@ -1203,8 +1220,10 @@ fn guarded_read<'a>(
         return None;
     }
     let (prop, next, end) = static_member_after(tokens, i)?;
-    if matches!(prop.as_ref(), "constructor" | "eval" | "Function")
-        || is_assignment_target(tokens, i, next)
+    if matches!(
+        prop.as_ref(),
+        "constructor" | "eval" | "Function" | "require"
+    ) || is_assignment_target(tokens, i, next)
         || tokens.get(next).is_some_and(|t| is_continuation(&t.kind))
     {
         return None;
@@ -1212,6 +1231,7 @@ fn guarded_read<'a>(
     Some((prop, i, end, next))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_ungranted(
     report: &mut AdmissionReport,
     symbol: String,
