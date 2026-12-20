@@ -162,7 +162,20 @@ pub(crate) fn runtime(
                     "group.nodes"
                 },
             ),
-            ("target-arg", if custom { ",apply" } else { "" }),
+            (
+                "target-arg",
+                if geometry {
+                    ",apply,includeAriaHidden"
+                } else if custom {
+                    ",apply"
+                } else {
+                    ""
+                },
+            ),
+            (
+                "check-aria",
+                if geometry { "!includeAriaHidden&&" } else { "" },
+            ),
             (
                 "target-action",
                 if custom {

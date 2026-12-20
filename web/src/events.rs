@@ -470,7 +470,12 @@ fn runtime_for(
         removal.push_str(include_str!("resize.js"));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
-        removal.push_str(include_str!("pointer-payload.js"));
+        let owner = if pointers {
+            "e.currentTarget===window?activePointer.node:"
+        } else {
+            ""
+        };
+        removal.push_str(&include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner));
     }
     if pointers {
         removal.push_str(include_str!("pointer.js"));
