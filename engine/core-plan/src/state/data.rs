@@ -745,8 +745,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let pending = live && self.core.awaiting_presentation();
             let root = timers::due(&state.timers, &self.plan, pending);
             // An instance's timer is due as its row: the step runs the earliest instance.
-            let instance = timers::instance_due(&state.instance_timers, &self.plan, pending)
-                .map(|(at, (i, _))| (at, i));
+            let instance = timers::instance_due(&state.instance_timers, &self.plan, pending);
             [root, instance]
                 .into_iter()
                 .flatten()

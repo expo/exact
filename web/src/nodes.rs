@@ -306,6 +306,7 @@ pub(crate) fn managed_text(plan: &crate::plan::Plan, node: &exact_plan::NodesRow
 pub(crate) fn turns(plan: &crate::plan::Plan) -> bool {
     !plan.handlers.is_empty()
         || !plan.resources.is_empty()
+        || !plan.component_def_timers.is_empty()
         || !plan.timers.is_empty()
         || !plan.mutations.is_empty()
         || (crate::routes::enabled(plan) && crate::routes::stateful(plan))

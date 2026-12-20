@@ -196,10 +196,9 @@ pub(crate) fn ensure_factory(
     Ok(name)
 }
 
-/// Each render of an instance re-reads its def's timers (`component_def_timers`): `$cTimer`
-/// arms one when its gate and key change, keeps it while they hold, and fires its action in
-/// a turn of its own. A timer belongs to the instance's first local slot, so one whose
-/// instance unmounted, or was remade, never fires.
+/// Each render of an instance registers its def's timers with the page clock
+/// (`component_def_timers`, `clock-instances.js`): the clock reads each gate, key and
+/// delay before the turn commits and arms the instance's row as it arms the root's.
 fn def_timers(
     plan: &Plan,
     def: exact_plan::ComponentDefsId,
@@ -211,12 +210,6 @@ fn def_timers(
     };
     let owner = (plan.def_frame(def).and_then(|f| f.slots.iter().next()))
         .ok_or("a def's timers need its local state")?;
-    if !census.def_timer_runtime {
-        census.def_timer_runtime = true;
-        census
-            .view_functions
-            .declare_named("$cTimer", "own,i,d,rep,kv,fn", DEF_TIMER);
-    }
     let mut out = format!("const $o=routeLocal({},k);", owner.0);
     for index in row.timers.start..row.timers.start + row.timers.len {
         // The page clock's view (`plan.timers`) holds the root's timers only.
@@ -234,42 +227,26 @@ fn def_timers(
         } else {
             "true".into()
         };
-        let delay = match plan.delay_for_timer(exact_plan::TimersId(index)) {
-            Some(code) if t.interval_ms == 0 && !t.frame => {
-                census.expression(plan, code, scope, &format!("{site}:delay"))
-            }
-            _ if t.frame => "1000/60".into(),
-            _ => t.interval_ms.to_string(),
+        let (interval, delay) = match plan.delay_for_timer(exact_plan::TimersId(index)) {
+            _ if t.frame => ("Infinity".into(), "null".into()),
+            Some(code) if t.interval_ms == 0 => (
+                "0".into(),
+                format!(
+                    "()=>{}",
+                    census.expression(plan, code, scope, &format!("{site}:delay"))
+                ),
+            ),
+            _ => (t.interval_ms.to_string(), "null".into()),
         };
         let action = census.action_expression(plan, t.action, &action_scope, &site);
         out.push_str(&format!(
-            "$cTimer($o,k+':t{index}',()=>{delay},{},()=>({gate})?[{key}]:null,()=>{{{action}}});",
-            !t.once
+            "clockTask($o,k+':t{index}',{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{action}}});",
+            !t.once && !t.frame,
+            t.frame
         ));
     }
     Ok(out)
 }
-
-/// `$cTimer(own,i,d,rep,kv,fn)`, from a render, registers instance timer `i` (its owner
-/// slot, delay, whether it repeats, gate-and-key thunk, action). `$cTimer()`, after each
-/// commit, re-reads them: one that changes re-arms `d()` from now
-/// and repeats on its own beat (`at + d`, as CoreEngine's `nominal + interval`); one whose
-/// instance's state is gone is dropped.
-const DEF_TIMER: &str = concat!(
-    "const c=$cTimer.c||=(globalThis.exactClock||{now:()=>performance.now(),set:setTimeout.bind(),clear:clearTimeout.bind()});",
-    "const T=$cTimer.all||=new Map();",
-    "const live=new Set(routeLocals.values());",
-    "if(own){const e=T.get(i);if(e&&(e.own===own||!live.has(e.own))){e.own=own;e.kv=kv;e.fn=fn;return;}if(e)c.clear(e.h);",
-    "T.set(i,{own,d,rep,kv,fn,k:undefined,at:0,h:0});return;}",
-    // The sweep reads gates outside the accepted scope, which would otherwise count them as
-    // read once more and release them at the next commit.
-    "const seen=routeSeen,none={add(){},has(){return true}};routeSeen={add(){},locals:none,entries:none,children:new Map()};try{",
-    "for(const [i,t] of T){if(!live.has(t.own)){c.clear(t.h);T.delete(i);continue;}",
-    "const k=t.kv();if(JSON.stringify(k)===JSON.stringify(t.k))continue;",
-    "c.clear(t.h);t.h=0;t.k=k;if(k===null)continue;t.at=c.now()+t.d();",
-    "const fire=()=>{if(T.get(i)!==t||t.k!==k)return;if(t.rep){t.at+=t.d();t.h=c.set(fire,Math.max(0,t.at-c.now()));}else t.h=0;turn(()=>t.fn());};",
-    "t.h=c.set(fire,Math.max(0,t.at-c.now()));}}finally{routeSeen=seen;}"
-);
 
 /// Emit one curried action-prop callback for a `component_use_actions` row.
 ///
@@ -581,6 +558,106 @@ component Badge
             }
         }
         s
+    }
+
+    /// The trace `script` prints for instance `a` of `def` in a page that shares it with a
+    /// second use, then in one with a single use, which inlines it.
+    fn shared_and_inline_traces(def: &str, script: &str) -> [String; 2] {
+        let app_json = r#"{"name":"timers","id":"com.example.timers","app":{"id":"com.example.timers","name":"timers"}}"#;
+        let page = |uses: &str| {
+            let js = extract_scripts(&component_page(
+                app_json,
+                &format!("component App\n  view\n    column\n{uses}\n{def}"),
+            ));
+            let trace = super::component_dom::run(&js, script);
+            let trace = trace
+                .trim_end()
+                .trim_end_matches("DOM_OK")
+                .trim()
+                .to_owned();
+            (js.contains("function _c0("), trace)
+        };
+        let (shared, two) = page("      Use(label=\"a\")\n      Use(label=\"b\")");
+        let (inlined, one) = page("      Use(label=\"a\")");
+        assert!(
+            shared && !inlined,
+            "two uses share the def and one inlines it"
+        );
+        [two, one]
+    }
+
+    /// Rekeying an instance's `after` re-arms it with the delay its turn reads, from the
+    /// turn's time, and a delay the timer refuses refuses the turn and keeps the deadline.
+    #[test]
+    fn a_shared_instance_rekey_reads_its_delay_inside_the_turn_as_inline_does() {
+        let def = r#"component Use
+  props
+    label: string
+  state key = 0
+  state ms = 100
+  state rings = 0
+  action ring
+    rings = rings + 1
+  action later
+    key = 1
+    ms = 250
+  action never
+    key = 2
+    ms = 0
+  task t key=key
+    after(ms, ring)
+  view
+    column
+      button appearance="none" press=later
+        text "later"
+      button appearance="none" press=never
+        text "never"
+      text `${label} ${key} ${rings}`
+"#;
+        let script = r#"
+const a = () => walk(root).find(t => t.startsWith('a '));
+const out = [];
+advance(30); buttons(root)[0].onclick(ev());
+advance(60); buttons(root)[1].onclick(ev()); out.push(a());
+advance(279); out.push(a());
+advance(280); out.push(a());
+console.log(JSON.stringify(out));
+"#;
+        let [shared, inline] = shared_and_inline_traces(def, script);
+        assert_eq!(shared, inline, "shared and inline differ");
+        assert_eq!(inline, r#"["a 1 0","a 1 0","a 1 1"]"#);
+    }
+
+    /// A shared `every(frame)` runs once per presented frame, not on the clock, and
+    /// retiring the page stops every instance's tasks.
+    #[test]
+    fn shared_frame_tasks_follow_the_page_frames_and_retirement_as_inline_does() {
+        let def = r#"component Use
+  props
+    label: string
+  state frames = 0
+  state beats = 0
+  action spin
+    frames = frames + 1
+  action beat
+    beats = beats + 1
+  task f mount
+    every(frame, spin)
+  task b mount
+    every(100, beat)
+  view
+    text `${label} ${frames} ${beats}`
+"#;
+        let script = r#"
+const a = () => walk(root).find(t => t.startsWith('a '));
+const out = [];
+frame(10); advance(100); out.push(a());
+advance(150); detach(); advance(500); frame(510); out.push(a());
+console.log(JSON.stringify(out));
+"#;
+        let [shared, inline] = shared_and_inline_traces(def, script);
+        assert_eq!(shared, inline, "shared and inline differ");
+        assert_eq!(inline, r#"["a 1 1","a 1 1"]"#);
     }
 
     /// A shared def's `every` and `after` tasks fire per instance on the web as CoreEngine fires them

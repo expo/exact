@@ -92,10 +92,11 @@ pub(crate) fn framed_candidate(
         return Err("disallowed-view-root");
     };
     let in_svg = root_tag == "svg";
-    // A def's `after`, `every` and `every(frame)` tasks run per instance; a `change` task
-    // or a scheduling option keeps it inline.
-    if (c.tasks.iter())
-        .any(|t| t.kind == contract_syntax::TaskKind::Change || !t.options.is_empty())
+    // A def's `after`, `every` and `every(frame)` tasks run per instance (anchored to its
+    // local state); a stateless task, `change` task or scheduling option keeps it inline.
+    if (!c.tasks.is_empty() && c.states.is_empty())
+        || (c.tasks.iter())
+            .any(|t| t.kind == contract_syntax::TaskKind::Change || !t.options.is_empty())
     {
         return Ok(false);
     }

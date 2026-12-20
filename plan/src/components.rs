@@ -453,10 +453,12 @@ impl Plan {
                 if self.def_frame(row.def).is_none() {
                     return Err(bad("component_def_timers", i, "def"));
                 }
-                if row.timers.start != next {
+                if row.timers.len == 0 || row.timers.start != next {
                     return Err(bad("component_def_timers", i, "timers"));
                 }
-                next += row.timers.len;
+                next = next
+                    .checked_add(row.timers.len)
+                    .ok_or_else(|| bad("component_def_timers", i, "timers"))?;
             }
             if next as usize != self.timers.len() {
                 return Err(bad("component_def_timers", 0, "timers"));

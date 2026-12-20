@@ -1188,11 +1188,16 @@ impl Windows {
         self.owner(core, id)?.list.mounts.live.get(&id).copied()
     }
 
-    /// Every mounted window's instances.
-    pub(in crate::state) fn lives(&self) -> Vec<&Instances<Value>> {
-        (self.registry.mounted.iter())
-            .map(|(_, window)| &window.live)
-            .collect()
+    /// Every window's instances as `changes` leave them, or as they stand.
+    pub(in crate::state) fn lives<'a>(
+        &'a self,
+        changes: Option<&'a Changes>,
+    ) -> impl Iterator<Item = &'a Instances<Value>> + 'a {
+        let registry = changes.and_then(|c| c.registry.as_ref());
+        (registry.unwrap_or(&self.registry).mounted.iter()).map(move |(key, window)| {
+            let edited = changes.and_then(|c| c.edited.iter().find(|(id, _)| *id == slot(key)));
+            edited.map_or(&window.live, |(_, patch)| &patch.live)
+        })
     }
 
     pub(in crate::state) fn instances(

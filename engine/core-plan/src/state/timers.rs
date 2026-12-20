@@ -1,5 +1,6 @@
 //! Interval timers (`after` / `every`, gated and keyed) settled inside each core turn.
 use super::*;
+use alloc::rc::Rc;
 
 const FRAME_MS: f64 = 1000.0 / 60.0;
 
@@ -240,7 +241,20 @@ pub(super) fn beat_after(beat: f64, interval: f64, t: f64) -> f64 {
     beat + k * interval
 }
 
-/// Fire one due interval timer in its own turn.
+/// The slot a step fires: the root's by row, or one mounted instance's by row and address.
+type Key = (usize, Option<Rc<str>>);
+
+fn slot_mut<'a>(state: &'a mut State, key: &Key) -> Option<&'a mut TimerSlot> {
+    match &key.1 {
+        None => state.timers.get_mut(key.0),
+        Some(address) => {
+            (state.instance_timers.get_mut(&(key.0, address.clone()))).map(|t| &mut t.slot)
+        }
+    }
+}
+
+/// Fire one due interval timer in its own turn. A framed def's row fires its earliest
+/// due instance, its action in the instance's frame.
 #[inline(never)]
 pub(super) fn step<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
@@ -248,17 +262,19 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     live: bool,
     cutoff: f64,
 ) -> Result<Vec<SlotsId>, ActionError> {
-    if session.plan.component_timer(index).is_some() {
-        let state = session.state.as_ref().ok_or(ActionError::MissingRouter)?;
-        let earliest = (state.instance_timers.iter())
+    let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
+    let (key, context) = if session.plan.component_timer(index).is_some() {
+        let Some((address, t)) = (state.instance_timers.iter())
             .filter(|((i, _), t)| *i == index && t.slot.armed && t.slot.next_ms.is_finite())
             .min_by(|(ka, a), (kb, b)| a.slot.next_ms.total_cmp(&b.slot.next_ms).then(ka.cmp(kb)))
-            .map(|(k, _)| k.clone());
-        return match earliest {
-            Some(key) => instance_step(session, key),
-            None => Ok(Vec::new()),
+            .map(|((_, address), t)| (address.clone(), t))
+        else {
+            return Ok(Vec::new());
         };
-    }
+        ((index, Some(address)), t.context.clone())
+    } else {
+        ((index, None), Context::default())
+    };
     let row = &session.plan.timers[index];
     let (once, is_frame, interval, action) = (
         row.once || row.change,
@@ -266,11 +282,10 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         row_interval(row),
         row.action,
     );
-    let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
-    let slot = &mut state.timers[index];
+    let old_change_key = state.change_key;
+    let slot = slot_mut(state, &key).ok_or(ActionError::MissingRouter)?;
     let nominal = slot.next_ms;
     let old_key = slot.current_key.clone();
-    let old_change_key = state.change_key;
     let next_k = slot.frame_k.saturating_add(1);
     let next_ms = if once {
         f64::INFINITY
@@ -290,15 +305,19 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     }
     slot.rearmed_live = false;
     state.change_key = Some(nominal);
-    let result = session.invoke(action, &[], Context::default(), |_, _| Ok(()));
+    let result = session.invoke(action, &[], context, |_, _| Ok(()));
     if let Some(state) = session.state.as_mut() {
         state.change_key = old_change_key;
     }
     if live && !once && result.is_ok() {
         let done = session.now_ms;
         if let Some(state) = session.state.as_mut() {
-            let slot = &mut state.timers[index];
-            if slot.armed {
+            if let Some(address) = &key.1 {
+                if let Some(t) = state.instance_timers.get_mut(&(index, address.clone())) {
+                    t.fired = Some(nominal);
+                }
+            }
+            if let Some(slot) = slot_mut(state, &key).filter(|slot| slot.armed) {
                 if slot.current_key == old_key && slot.next_ms == next_ms {
                     slot.next_ms = beat_after(nominal, interval, done.max(cutoff));
                 } else {
@@ -334,35 +353,37 @@ pub(super) fn reschedule_live(
 pub(super) struct Instance {
     pub(super) slot: TimerSlot,
     pub(super) context: Context<Value>,
+    /// The nominal time of a live firing that the host's completion sample reschedules.
+    pub(super) fired: Option<f64>,
 }
 
 /// Each mounted instance's timers, by timer index and instance address.
-pub(super) type Instances = BTreeMap<(usize, alloc::rc::Rc<str>), Instance>;
+pub(super) type Instances = BTreeMap<(usize, Rc<str>), Instance>;
 
-/// The instance timers after a commit: an instance that mounted arms its def's timers
-/// (from `now_ms`, as the root's arm at boot), one that unmounted drops them, and every
-/// gated or keyed one re-reads its gate and key in the instance's committed frame.
+/// The instance timers a turn leaves, staged inside it as [`gate_step`] stages the root's:
+/// an instance that mounts arms its def's timers (from `now_ms`, as the root's arm at
+/// boot), one that unmounts drops them, and every gated or keyed one re-reads its gate,
+/// key and delay in the instance's candidate frame, so a refusal refuses the turn.
 pub(super) fn reconcile<const DATA: bool>(
     p: &Plan,
     state: &State,
     live: &[&exact_core::keyed::instances::Instances<Value>],
+    changes: &BTreeMap<usize, Value>,
+    locals: &LocalWrites<Value>,
+    questions: Option<&BTreeMap<usize, exact_core_data::Question>>,
     now_ms: f64,
 ) -> Result<Instances, ActionError> {
     let mut next = Instances::new();
-    if p.component_def_timers.is_empty() {
-        return Ok(next);
-    }
     let malformed = |_| ActionError::Trap(Trap::Malformed { pc: 0 });
-    let changes = BTreeMap::new();
     for instances in live {
-        for (address, use_id, context) in instances.component_uses() {
+        for (address, use_id, context) in instances.component_uses(locals) {
             let def = p.component_use(exact_plan::ComponentUsesId(use_id)).def;
             let Some(row) = p.component_def_timers.iter().find(|r| r.def == def) else {
                 continue;
             };
             for index in row.timers.start..row.timers.start + row.timers.len {
                 let index = index as usize;
-                let key = (index, alloc::rc::Rc::<str>::from(address));
+                let key = (index, Rc::<str>::from(address));
                 let t = &p.timers[index];
                 let mut timer = match state.instance_timers.get(&key) {
                     Some(old) => old.clone(),
@@ -388,12 +409,14 @@ pub(super) fn reconcile<const DATA: bool>(
                                 rearmed_live: false,
                             },
                             context: context.clone(),
+                            fired: None,
                         }
                     }
                 };
                 timer.context = context.clone();
                 if t.gated || t.keyed {
-                    let mut scope = Image::<DATA>::new(state, &changes);
+                    let mut scope = Image::<DATA>::new(state, changes);
+                    scope.questions = questions;
                     scope.context = context.clone();
                     if let Some(u) =
                         transition::<DATA>(p, state, index, &timer.slot, &mut scope, now_ms)?
@@ -412,56 +435,13 @@ pub(super) fn reconcile<const DATA: bool>(
 }
 
 /// The first due instance timer, as [`due`] orders the root's.
-pub(super) fn instance_due(
-    timers: &Instances,
-    plan: &Plan,
-    pending: bool,
-) -> Option<(f64, (usize, alloc::rc::Rc<str>))> {
+pub(super) fn instance_due(timers: &Instances, plan: &Plan, pending: bool) -> Option<(f64, usize)> {
     timers
         .iter()
         .filter(|(_, t)| t.slot.armed && t.slot.next_ms.is_finite())
         .filter(|((i, _), _)| !pending || plan.timers[*i].wait != 2)
-        .map(|(k, t)| (t.slot.next_ms, k))
-        .min_by(|(a, ka), (b, kb)| a.total_cmp(b).then(ka.cmp(kb)))
-        .map(|(at, k)| (at, k.clone()))
-}
-
-/// Fire one due instance timer in its own turn, its action in the instance's frame.
-pub(super) fn instance_step<const DATA: bool, const SELECT: u32>(
-    session: &mut Session<DATA, SELECT>,
-    key: (usize, alloc::rc::Rc<str>),
-) -> Result<Vec<SlotsId>, ActionError> {
-    let row = &session.plan.timers[key.0];
-    let (once, is_frame, interval, action) = (
-        row.once || row.change,
-        row.frame,
-        row_interval(row),
-        row.action,
-    );
-    let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
-    let Some(timer) = state.instance_timers.get_mut(&key) else {
-        return Ok(Vec::new());
-    };
-    let nominal = timer.slot.next_ms;
-    let next_k = timer.slot.frame_k.saturating_add(1);
-    timer.slot.next_ms = if once {
-        f64::INFINITY
-    } else if is_frame {
-        virtual_frame(timer.slot.frame_base, next_k)
-    } else {
-        nominal + interval
-    };
-    if is_frame {
-        timer.slot.frame_k = next_k;
-    }
-    let context = timer.context.clone();
-    let old_change_key = state.change_key;
-    state.change_key = Some(nominal);
-    let result = session.invoke(action, &[], context, |_, _| Ok(()));
-    if let Some(state) = session.state.as_mut() {
-        state.change_key = old_change_key;
-    }
-    result
+        .map(|((i, _), t)| (t.slot.next_ms, *i))
+        .min_by(|(a, ia), (b, ib)| a.total_cmp(b).then(ia.cmp(ib)))
 }
 
 #[cfg(test)]

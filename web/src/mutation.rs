@@ -440,7 +440,6 @@ pub(crate) fn script(
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     census.emitted_component_defs.clear();
-    census.def_timer_runtime = false;
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
@@ -1266,8 +1265,8 @@ pub(crate) fn script(
         edit_tables = host::install_inspector(census, &mut js, inline);
         js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
     }
-    // A committed view re-reads each framed instance's timers (`component_factories::def_timers`).
-    js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{timedCommit(...args);$cTimer();};");
+    // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
+    js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     if platform && (controls.ordinary || !remove_script) {
         js.push_str(remove);
