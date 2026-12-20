@@ -21,6 +21,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. The loose-plan preview checks at load and has no update channel.
+- **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
+  for authored faces on a DirectWrite display. Keep the inversion
+  of built-in button faces. Inset both strokes so a clipped row
+  keeps its outline. Draw a two-DIP outer stroke and a one-DIP
+  inner stroke. Use black over white in a light scope and reverse
+  them in a dark scope. Preserve the fill and label inside the
+  borders. [Check](../host/windows/tests/labels.rs) the rounded
+  corners, label pixels and focus change at 96, 120, 144 and 192 DPI.
 - **Window title.** Admit one permanent `head` with only a title
   directly under the root view of a display. Use the shared desktop
   title after a successful turn, including a track change while
@@ -166,7 +174,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   selection, full-message search and reply filtering in Contract.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
-  message number and body for each match. Allow clipboard writing
+  message number and body for each match. Let the reader open
+  a match in the full thread by its original number. Keep the
+  result position, query and reply filter while the reader moves
+  through the thread. Return to the same match. A new query ends
+  that visit and selects the first result. Allow clipboard writing
   and text export. Save only the selected body to a new Markdown
   file. Use the original message number in the suggested name.
   Opening history cannot issue a network request.
@@ -238,6 +250,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Contract sources. Limit the grid to 512 rows and six columns.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
+    rectangle. Check both corners against the grid before reading.
+    Count each visit against the calculation limit. Include zeroes,
+    skip labels and blanks and propagate formula errors. With no
+    numbers return zero except for `AVERAGE`, which reports division
+    by zero. In direct arithmetic an empty cell contributes zero and
+    a text cell gives a value error.
   - Keep a replacement draft in a native textarea. Start at one
     selected cell. Separate columns with tabs and rows with LF.
     Ignore one final LF. Show the destination of a rectangular paste
