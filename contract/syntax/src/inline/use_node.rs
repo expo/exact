@@ -840,9 +840,25 @@ fn prepare_use<'a>(
         });
         child_subst.insert(derive.name.clone(), expr);
     }
+    // A timer runs outside every arm's frame. Resource arguments and
+    // state initializers must agree on which slots it can reach.
+    let state_owner = if c.tasks.is_empty() {
+        owner
+    } else {
+        Owner::Instance
+    };
     if !owned.is_empty() {
-        let thens =
-            super::owned::lift(c, n, &owned, &child_subst, &value_names, *span, routed, ctx)?;
+        let thens = super::owned::lift(
+            c,
+            n,
+            &owned,
+            &child_subst,
+            &value_names,
+            *span,
+            routed,
+            state_owner,
+            ctx,
+        )?;
         ctx.requests
             .extend(owned.values().map(|r| (r.clone(), (owner, instance))));
         ctx.extra_actions
@@ -856,13 +872,6 @@ fn prepare_use<'a>(
         ctx.extra_actions
             .extend(wrappers.into_iter().map(|a| (a, instance)));
     }
-    // A timer runs outside every arm's frame, so a use that owns a task keeps
-    // its state in root slots, which the timer's action can write.
-    let state_owner = if c.tasks.is_empty() {
-        owner
-    } else {
-        Owner::Instance
-    };
     for st in &c.states {
         let expr = subst_expr(&st.expr, &mut child);
         if state_owner != owner {

@@ -48,6 +48,13 @@ fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
         })
 }
 
+fn gated(shown: &Option<Expr>, own: Option<Expr>, span: crate::Span) -> Option<Expr> {
+    match (shown.clone(), own) {
+        (Some(s), Some(g)) => Some(Expr::Binary(BinOp::And, Box::new(s), Box::new(g), span)),
+        (s, g) => s.or(g),
+    }
+}
+
 /// Lift `c`'s owned requests for use `n`. Return `None` when placement
 /// rules refuse the use, so its body cannot read an unbound request.
 /// `subst` maps the child's names to expressions at this use. `owned`
@@ -61,6 +68,7 @@ pub(super) fn lift(
     value_names: &BTreeSet<String>,
     span: crate::Span,
     routed: bool,
+    state_owner: Owner,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
@@ -105,7 +113,7 @@ pub(super) fn lift(
         .map(|(b, _, _)| b.name.clone())
         .chain(ctx.binders.iter().cloned())
         .collect();
-    if shown.is_some() {
+    if matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
@@ -123,10 +131,7 @@ pub(super) fn lift(
         }
         let (args, pages) = super::subst::subst_request(r, &mut renamed);
         let own = r.gate.as_ref().map(|g| subst_expr(g, &mut renamed));
-        let gate = match (shown.clone(), own) {
-            (Some(s), Some(g)) => Some(Expr::Binary(BinOp::And, Box::new(s), Box::new(g), span)),
-            (s, g) => s.or(g),
-        };
+        let gate = gated(&shown, own, span);
         let lifted = ResourceDecl {
             name: owned[&r.name].clone(),
             args,
@@ -243,7 +248,7 @@ pub(super) fn lift_tasks(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a tab panel or a route screen. Use `{name}` outside these regions or under an `if` or a view `match` arm, or move the task to the root, gate it on what shows `{name}` and pass the state as props."
+                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a tab panel or a route screen. Move `{name}` outside these regions or declare the task in the root and pass state as props."
             ),
             span,
         );
@@ -253,35 +258,29 @@ pub(super) fn lift_tasks(
     for t in &c.tasks {
         let (delay, action, at) = &t.timer;
         let own = t.gate.as_ref().map(|g| subst_expr(g, child));
-        let gate = match (shown.clone(), own) {
-            (Some(s), Some(g)) => Some(Expr::Binary(BinOp::And, Box::new(s), Box::new(g), t.span)),
-            (s, g) => s.or(g),
-        };
+        let gate = gated(&shown, own, t.span);
         let key = t.key.as_ref().map(|k| subst_expr(k, child));
         let delay = subst_expr(delay, child);
-        let first = wrappers.len();
-        let wrapper = || lifted(&format!("@task:{}", t.name), n);
-        let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
-        let held = wrappers[first..]
+        // The action's substitution is a call with its captured props.
+        let exprs = gate
             .iter()
-            .flat_map(|w| &w.body)
-            .flat_map(|s| match s {
-                Stmt::Call { args, .. } => args.as_slice(),
-                _ => &[],
-            });
-        let exprs = gate.iter().chain(&key).chain([&delay]).chain(held);
+            .chain(&key)
+            .chain([&delay])
+            .chain(child.map().get(action));
         if let Some(read) = framed_read(ctx, exprs) {
             let name = c.declared_name();
             ctx.refuse(
                 "syntax-child-request-state",
                 format!(
-                    "`{name}`'s task `{}` reads `{read}`, which this use's arm owns or binds and the root timer cannot read: pass the value as a prop from a component outside the arm, or use `{name}` outside every region",
+                    "Task `{}` in `{name}` reads `{read}`, which belongs to an enclosing arm. Pass a value from outside the arm so the root timer can read it.",
                     t.name
                 ),
                 t.span,
             );
             continue;
         }
+        let wrapper = || lifted(&format!("@task:{}", t.name), n);
+        let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,
@@ -299,6 +298,9 @@ pub(super) fn lift_tasks(
 /// The first name in `exprs` that an arm instance owns or a `match` arm
 /// binds, which a root timer cannot read, as its author wrote it.
 fn framed_read<'e>(ctx: &Ctx<'_>, exprs: impl IntoIterator<Item = &'e Expr>) -> Option<String> {
+    if ctx.gates.is_empty() {
+        return None;
+    }
     let mut reads = BTreeSet::new();
     for e in exprs {
         super::routes::collect_expr_idents(e, &mut BTreeSet::new(), &mut reads);
@@ -320,11 +322,54 @@ pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx:
         ctx.refuse(
             "syntax-child-request-state",
             format!(
-                "`{name}` owns a task, so its state `{}` lives for the session, and it starts from `{read}`, which this use's arm owns or binds: pass the value as a prop from outside the arm, or move the task to the root",
+                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. A child with a task initializes its state at launch. Pass the initial value from outside the arm.",
                 st.name
             ),
             st.span,
         );
+    }
+}
+
+/// A callback passed as an action prop can reach its parent's state
+/// without capturing a value. Its body is available only after call expansion.
+pub(super) fn check_task_actions(
+    root: &Component,
+    owners: &[Owner],
+    tasks: &[crate::ast::Task],
+    errors: &mut Vec<SyntaxError>,
+) {
+    if tasks.is_empty() {
+        return;
+    }
+    let framed: BTreeSet<_> = root
+        .states
+        .iter()
+        .zip(owners)
+        .filter(|(_, owner)| matches!(owner, Owner::Arm { .. }))
+        .map(|(s, _)| s.name.as_str())
+        .collect();
+    if framed.is_empty() {
+        return;
+    }
+    let actions: HashMap<_, _> = root.actions.iter().map(|a| (&a.name, a)).collect();
+    for task in tasks {
+        let Some(action) = actions.get(&task.timer.1) else {
+            continue;
+        };
+        let mut names = BTreeSet::new();
+        derives::stmt_reads(&action.body, &mut names);
+        names.extend(action.effects().iter().map(|effect| effect.target));
+        if let Some(state) = names.intersection(&framed).next() {
+            let state = state.split('#').next().unwrap();
+            let task_name = task.name.split('#').next().unwrap();
+            errors.push(SyntaxError {
+                id: "syntax-child-request-state",
+                message: format!(
+                    "The action for task `{task_name}` uses `{state}` from an enclosing arm. Move `{state}` and the action outside the arm so the timer can reach them."
+                ),
+                span: task.span,
+            });
+        }
     }
 }
 
