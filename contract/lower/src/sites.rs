@@ -101,6 +101,8 @@ pub struct Sites {
     pub tool_names: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First applied dialog backdrop declaration.
+    pub backdrop: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -384,6 +386,7 @@ impl Sites {
                 Box::default()
             },
             mouse_detail: None,
+            backdrop: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
