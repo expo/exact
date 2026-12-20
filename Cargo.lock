@@ -4071,6 +4071,7 @@ dependencies = [
 name = "exact-windows"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "exact-core-link",
  "exact-core-plan",

@@ -1,9 +1,7 @@
-use crate::{file::Document, plan, EXPORT};
+use crate::{file::Document as App, plan, EXPORT};
 use exact_plan::Value;
 use exact_windows::{Answer, Calls, Display, Held, Input, Sources};
 use std::{sync::mpsc, time::Duration};
-
-type App = Document<true, true>;
 
 pub struct Interrupted {
     app: App,
@@ -15,6 +13,10 @@ impl Sources for Interrupted {
     const MANIFEST: Option<&'static str> = App::MANIFEST;
     const SINGLE_INPUT: bool = App::SINGLE_INPUT;
     const TEXT_EXPORT: bool = App::TEXT_EXPORT;
+    #[cfg(feature = "embedded-pictures")]
+    fn preview(&self) -> Option<&exact_windows::PicturePreview> {
+        self.app.preview()
+    }
 }
 
 impl Calls for Interrupted {
