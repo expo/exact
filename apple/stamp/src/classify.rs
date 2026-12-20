@@ -530,29 +530,23 @@ fn scan_dir(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        let mut refuse = |kind: &str, detail: String| {
+            push(reasons, kind, detail, Some(&rel), None);
+        };
         if meta.is_dir() {
             if dir == root && s == "modules" && unused_local_packages {
                 continue;
             }
             if dir == root && matches!(s, "modules" | "worlds") {
-                push(
-                    reasons,
-                    "native_module_dir",
-                    format!("native directory `{rel}/`"),
-                    Some(&rel),
-                    None,
-                );
+                refuse("native_module_dir", format!("native directory `{rel}/`"));
             } else {
                 scan_dir(root, &path, template, unused_local_packages, reasons)?;
             }
         } else if meta.is_file() {
             if dir == root && s == "app.ts" && !template.has_ibex_runtime() {
-                push(
-                    reasons,
+                refuse(
                     "ibex_runtime_unlinked",
-                    "app.ts requires runtime/ibex3 in host surface_set",
-                    Some("app.ts"),
-                    None,
+                    "app.ts requires runtime/ibex3 in host surface_set".into(),
                 );
             }
             if path
@@ -560,13 +554,7 @@ fn scan_dir(
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| matches!(e, "swift" | "m" | "mm" | "c" | "cpp"))
             {
-                push(
-                    reasons,
-                    "native_source_file",
-                    format!("native source file `{rel}`"),
-                    Some(&rel),
-                    None,
-                );
+                refuse("native_source_file", format!("native source file `{rel}`"));
             }
         }
     }
