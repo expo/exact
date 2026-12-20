@@ -136,6 +136,37 @@ pub struct Build {
     pub fragment: Option<String>,
 }
 
+enum OpenStage {
+    Admit,
+    Routes,
+    Project(usize, usize),
+    Assemble,
+    Publish,
+}
+
+impl OpenStage {
+    fn report(self, options: &Build, census: &census::Census) -> Result<(), Box<Diagnostic>> {
+        // The opening host owns the directory containing its publication.
+        let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
+            return Ok(());
+        };
+        let progress;
+        let name = match self {
+            Self::Admit => "admit web plan",
+            Self::Routes => "select routes",
+            Self::Project(index, total) => {
+                progress = format!("project document {index} of {total}");
+                &progress
+            }
+            Self::Assemble => "assemble documents",
+            Self::Publish => "publish",
+        };
+        exact_session_host::stage::advance(dir, name).map_err(|why| {
+            diagnostic::refusal(diagnostic::IO, why, "Check the web session directory").into()
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Prepared {
     regions: Option<serde_json::Value>,
@@ -357,6 +388,7 @@ fn prepare_inner(
         &compiled_here
     };
     let reading = timed();
+    OpenStage::Admit.report(options, census)?;
     let (admitted, manifest_bytes) = map
         .admitted_manifest()
         .expect("publication holds its admitted manifest");
@@ -535,6 +567,7 @@ fn prepare_inner(
             Some(app_data::Input::Wasm(digest)) => Some(digest),
             None => None,
         };
+    OpenStage::Routes.report(options, census)?;
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
@@ -980,6 +1013,7 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
+    OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,
         statuses,
@@ -1107,6 +1141,7 @@ fn prepare_inner(
             .into());
         }
     }
+    OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     Ok(Prepared {
         regions: census.regions.clone(),
