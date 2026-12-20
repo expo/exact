@@ -37,7 +37,8 @@ const SOURCE: &str = r#"import { fetch } from "exact:http";
 let opened = "unsent";
 try { opened = fetch("https://api.example.test/opened", "POST", "opened"); } catch (e) { opened = e.reason; }
 function label() { return "label:" + opened; }
-function save(url) {
+async function save(url) {
+    await null;
     try { return fetch(url, "POST", "saved"); } catch (e) { return "refused:" + e.reason; }
 }
 function sneak(url) {
@@ -136,19 +137,26 @@ fn the_declared_operation_sends_exactly_one_request() {
     );
 }
 
-/// A local call opens its engine the same way, so its operation reaches the transport too.
+/// The mutation keeps permission across a microtask. A direct call has no issued target.
 #[test]
 fn a_local_call_runs_the_declared_operation() {
     let (carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
     let url = Value::str("https://api.example.test/items");
-    let mut call = carrier.start_local_answer(&issued("saved", "save", vec![url]));
-    let reply = call
-        .take_reply()
-        .expect("a synchronous call settles as it starts");
+    let issued = issued("saved", "save", vec![url]);
+    let mut call = carrier.start_local_answer(&issued);
+    let reply = call.take_reply().expect("settles after await");
     let exact_engine_api::Reply::Called(Ok(bytes)) = reply else {
         panic!("{reply:?}");
     };
     assert_eq!(Value::from_bytes(&bytes).unwrap().as_str(), Some("hello"));
+    let mut direct = carrier.start_local_call("save", &issued.args);
+    assert_eq!(
+        direct.take_reply(),
+        Some(exact_engine_api::Reply::Called(Ok(Value::str(
+            "refused:outside_grant"
+        )
+        .to_bytes())))
+    );
     assert_eq!(transport.0.lock().unwrap().len(), 1);
 }
 
