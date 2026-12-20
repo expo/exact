@@ -67,6 +67,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   neighbor for an arrow and native scrolling for Home and End.
   Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
+- **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)
+  a virtualized row by list ID, key and optional enclosing key. Use
+  the list index, including estimates for unmeasured rows. Return the
+  displayed list node, row top and height. A query cannot move the
+  [addressed window or its siblings](../engine/core-plan/src/state/list/revealed_tests.rs).
+  The presenter owns the actual scroll offset.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
