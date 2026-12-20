@@ -752,6 +752,23 @@ mod tests {
     }
 
     #[test]
+    fn filter_transition_round_trips_without_claiming_an_engine_property() {
+        let list = Transitions::parse("filter 250ms ease").unwrap();
+        let mut writer = Writer::new();
+        writer.transitions(&list);
+        let bytes = writer.into_vec();
+        assert_eq!(bytes[1], 30);
+        let decoded = Reader::new(&bytes).transitions().unwrap();
+        assert_eq!(decoded, list);
+        for property in Property::ALL
+            .into_iter()
+            .chain([Property::Layout, Property::D])
+        {
+            assert!(decoded.matching(property).is_none(), "{property:?}");
+        }
+    }
+
+    #[test]
     fn scalars_round_trip() {
         let mut w = Writer::new();
         w.u8(7);
