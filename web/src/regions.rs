@@ -60,14 +60,9 @@ impl Document {
     pub(crate) fn remap_ranges(
         &mut self,
         map: impl Fn(usize) -> usize,
-        mut resolve: impl FnMut(&str) -> String,
+        mut expand: impl FnMut(&mut String),
     ) {
         self.view = map(self.view.start)..map(self.view.end);
-        let mut expand = |text: &mut String| {
-            if text.contains(crate::css_sheet::Sheet::MARK) {
-                *text = resolve(text);
-            }
-        };
         for edit in &mut self.edits {
             edit.range = map(edit.range.start)..map(edit.range.end);
             // Preserve the independent edit check across CSS expansion.
