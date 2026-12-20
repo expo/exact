@@ -281,6 +281,7 @@ pub fn app_bytecode(
         expected_sources,
         mode,
         &PublicEnv::default(),
+        false,
     )
 }
 
@@ -290,6 +291,7 @@ fn app_bytecode_with_env(
     expected_sources: &[String],
     mode: BuildMode,
     env: &PublicEnv,
+    actor: bool,
 ) -> Result<Vec<u8>, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
@@ -302,7 +304,13 @@ fn app_bytecode_with_env(
         mode,
     };
     build_app(&request, env)
-        .and_then(|bundle| compile_to_ibc(&bundle))
+        .and_then(|bundle| {
+            if actor {
+                exact_js_admit::check_actor_globals(&bundle.bundle_mjs)
+                    .map_err(|why| BuildError::new("contract-ts-admission", why))?;
+            }
+            compile_to_ibc(&bundle)
+        })
         .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
