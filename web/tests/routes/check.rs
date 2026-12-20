@@ -488,7 +488,6 @@ fn routes_check_stays_under_its_line_ceiling() {
         "web/tests/routes/scroll-ownership/fallback-back.contract",
         "web/tests/routes/scroll-ownership/jump-before-restore.contract",
         "web/tests/routes/scroll-ownership/keyboard-before-reset.contract",
-        "web/tests/routes/scroll-ownership/link-before-reset.contract",
         "web/tests/routes/scroll-ownership/literal-link.contract",
         "web/tests/routes/scroll-ownership/literal-store.contract",
         "web/tests/routes/scroll-ownership/manual-window-back.contract",
@@ -532,7 +531,7 @@ fn seeded_routes_ceiling_refuses_growth() {
     ceiling(ROUTES_CHECK_CEILING);
     assert!(std::panic::catch_unwind(|| ceiling(ROUTES_CHECK_CEILING + 1)).is_err());
 }
-const ROUTES_CHECK_CEILING: usize = 20949;
+const ROUTES_CHECK_CEILING: usize = 20935;
 fn ceiling(lines: usize) {
     assert!(
         lines <= ROUTES_CHECK_CEILING,
