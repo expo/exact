@@ -474,18 +474,24 @@ pub(super) fn launch_hooks(
         } else {
             ("UIViewController", "UIResponder")
         };
-        let _ = writeln!(out, "typealias LaunchScreen = {screen}\ntypealias LaunchAppDelegate = {delegate}\n@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {{}}");
+        let _ = writeln!(out, "typealias LaunchScreen = {screen}");
+        let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
+        out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
         out += swift(origin_observation, "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n", "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n");
     } else if !audit {
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
     if !transport {
-        out += "@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}\n@inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}\n@inline(__always) func pumpAppTransport(_ view: SessionView) {}\n";
+        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}
+@inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
+@inline(__always) func pumpAppTransport(_ view: SessionView) {}
+"#;
         out += OPEN_APP_SESSION;
     }
     // An observed link without `LaunchMark.swift` calls nothing in its place.
     if observed_unmarked {
-        out += "extension ScreenController { @inline(__always) func armLaunchMark() {} }\nextension FrameObserver { @inline(__always) func reportLaunchMark() {} }\n";
+        out += "extension ScreenController { @inline(__always) func armLaunchMark() {} }\n";
+        out += "extension FrameObserver { @inline(__always) func reportLaunchMark() {} }\n";
     }
     out
 }

@@ -121,19 +121,17 @@ fn locked_packages(
             _ => Err(format!("archive Cargo.lock package lacks a valid {name}").into()),
         }
     }
-    for r in &mut records {
-        // Metadata supplies resolved edges; the lockfile does not separate dev edges.
-        let t = r.as_table_mut().ok_or("invalid Cargo.lock package")?;
-        t.remove("dependencies");
-    }
     let mut locked = HashMap::with_capacity(records.len());
-    for table in records.iter().filter_map(toml::Value::as_table) {
+    for record in &mut records {
+        // Metadata supplies resolved edges. Cargo.lock does not distinguish dev edges.
+        let table = record.as_table_mut().ok_or("invalid Cargo.lock package")?;
+        table.remove("dependencies");
         let key = (
             field(table, "name")?,
             field(table, "version")?,
             field(table, "source")?,
         );
-        if locked.insert(key, table).is_some() {
+        if locked.insert(key, &*table).is_some() {
             return Err("archive Cargo.lock repeats a package identity".into());
         }
     }
@@ -759,16 +757,13 @@ impl Inputs {
                         scope_grouped(&grouped, &covered_roots),
                     )
                 });
-                let hash = hash.finalize().into();
-                (
-                    package,
-                    ArchiveInputs {
-                        hash,
-                        roots: covered_roots,
-                        watch,
-                        listing,
-                    },
-                )
+                let inputs = ArchiveInputs {
+                    hash: hash.finalize().into(),
+                    roots: covered_roots,
+                    watch,
+                    listing,
+                };
+                (package, inputs)
             })
             .collect();
         snapshot.listing = Some(listing);
@@ -905,10 +900,10 @@ fn listed_manifests(listing: &str) -> impl Iterator<Item = &str> {
 
 fn source_groups<'a>(
     name: &'a str,
-    roots: &HashMap<&Path, u16>,
+    roots: &HashMap<&Path, usize>,
     owners: &HashSet<&Path>,
     cache: &mut Option<(&'a [u8], Option<&'a Path>, bool)>,
-) -> [u16; 2] {
+) -> [usize; 2] {
     let path = Path::new(name);
     let find = |p: &'a Path| {
         p.ancestors()
@@ -944,53 +939,46 @@ fn source_groups<'a>(
         .and_then(Path::parent)
         .and_then(find)
         .filter(|p| roots.contains_key(p));
-    let id = |p: Option<&Path>| p.and_then(|p| roots.get(p).copied()).unwrap_or(u16::MAX);
+    let id = |p: Option<&Path>| p.and_then(|p| roots.get(p).copied()).unwrap_or(usize::MAX);
     [id(primary), id(parent)]
 }
 
-type Grouped<'a> = (&'a str, HashMap<&'a Path, u16>, Vec<(u32, u32, u16, u16)>);
+type Grouped<'a> = (HashMap<&'a Path, usize>, Vec<(&'a str, [usize; 2])>);
 
 fn group_sources<'a>(
     files: &'a str,
     roots: &'a BTreeSet<PathBuf>,
     owners: &BTreeSet<PathBuf>,
 ) -> Grouped<'a> {
-    assert!(roots.len() < u16::MAX as usize);
     let owners: HashSet<&Path> = owners.iter().map(PathBuf::as_path).collect();
-    let root_ids: HashMap<&'a Path, u16> = roots
+    let root_ids: HashMap<&'a Path, usize> = roots
         .iter()
         .enumerate()
-        .map(|(i, p)| (p.as_path(), i as u16))
+        .map(|(i, p)| (p.as_path(), i))
         .collect();
     let mut names: Vec<&str> = files.split_terminator('\0').collect();
     names.sort_unstable();
     names.dedup();
-    let (base, mut cache) = (files.as_ptr() as usize, None);
-    let mut entries = Vec::with_capacity(names.len());
-    for name in names {
-        let [g0, g1] = source_groups(name, &root_ids, &owners, &mut cache);
-        if g0 != u16::MAX || g1 != u16::MAX {
-            entries.push((
-                (name.as_ptr() as usize - base) as u32,
-                name.len() as u32,
-                g0,
-                g1,
-            ));
-        }
-    }
-    (files, root_ids, entries)
+    let mut cache = None;
+    let entries = names
+        .into_iter()
+        .filter_map(|name| {
+            let groups = source_groups(name, &root_ids, &owners, &mut cache);
+            (groups != [usize::MAX; 2]).then_some((name, groups))
+        })
+        .collect();
+    (root_ids, entries)
 }
 
-fn scope_grouped((files, root_ids, entries): &Grouped<'_>, scope: &BTreeSet<PathBuf>) -> Hash {
+fn scope_grouped((root_ids, entries): &Grouped<'_>, scope: &BTreeSet<PathBuf>) -> Hash {
     let mut in_scope = vec![false; root_ids.len()];
     for id in scope.iter().filter_map(|p| root_ids.get(p.as_path())) {
-        in_scope[*id as usize] = true;
+        in_scope[*id] = true;
     }
-    let (mut hash, bytes) = (Sha256::new(), files.as_bytes());
-    let hit = |g: u16| in_scope.get(g as usize).copied().unwrap_or(false);
-    for &(off, len, g0, g1) in entries {
-        if hit(g0) || hit(g1) {
-            frame(&mut hash, &bytes[off as usize..(off + len) as usize]);
+    let mut hash = Sha256::new();
+    for &(name, groups) in entries {
+        if groups.into_iter().any(|id| in_scope.get(id) == Some(&true)) {
+            frame(&mut hash, name.as_bytes());
         }
     }
     hash.finalize().into()
@@ -1016,8 +1004,7 @@ fn hash_sources<'a>(
     let grouped = group_sources(files, roots, owners);
     let root_paths: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
     let mut hashes = vec![Sha256::new(); roots.len()];
-    for &(off, len, g0, g1) in &grouped.2 {
-        let name = &files[off as usize..(off + len) as usize];
+    for &(name, groups) in &grouped.1 {
         let file = workspace.join(name);
         let result = read(&file);
         // Track absent files too. Restoring one need not change the Git listing.
@@ -1028,10 +1015,10 @@ fn hash_sources<'a>(
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("read archive input {name}: {e}").into()),
         };
-        for gid in [g0, g1].into_iter().filter(|&g| g != u16::MAX) {
-            watched.insert(root_paths[gid as usize].to_owned());
+        for gid in groups.into_iter().filter(|&g| g != usize::MAX) {
+            watched.insert(root_paths[gid].to_owned());
             if let Some(bytes) = &bytes {
-                let hash = &mut hashes[gid as usize];
+                let hash = &mut hashes[gid];
                 frame(hash, name.as_bytes());
                 frame(hash, bytes);
             }
@@ -1149,8 +1136,9 @@ pub(super) fn settings(
         if name == LOADER {
             let lib = Path::new(&sysroot).join("lib");
             // Cargo adds these two directories to its test processes.
-            let tc = [lib.clone(), lib.join("rustlib").join(&host).join("lib")];
-            for path in loader.iter().filter(|p| !tc.contains(p)) {
+            let host_lib = lib.join("rustlib").join(&host).join("lib");
+            let toolchain = [lib, host_lib];
+            for path in loader.iter().filter(|p| !toolchain.contains(p)) {
                 frame(&mut hash, name.as_encoded_bytes());
                 frame(&mut hash, path.as_os_str().as_encoded_bytes());
                 // A caller's library can affect the compiler and can change in place.

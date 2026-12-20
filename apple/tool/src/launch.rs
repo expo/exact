@@ -331,19 +331,11 @@ fn ended(child: &mut Child, until: Instant) -> Result<Option<bool>> {
 /// Whether a value is a device identifier and nothing else, as Xcode writes one: groups of
 /// hexadecimal digits of these lengths. A phone older than the first two has forty digits.
 fn is_identifier(value: &str) -> bool {
-    let dashes: &[usize] = match value.len() {
-        25 => &[8],
-        36 => &[8, 13, 18, 23],
-        40 => &[],
-        _ => return false,
-    };
-    value.bytes().enumerate().all(|(i, c)| {
-        if dashes.contains(&i) {
-            c == b'-'
-        } else {
-            c.is_ascii_hexdigit()
-        }
-    })
+    let shapes: [&[usize]; 3] = [&[8, 16], &[8, 4, 4, 4, 12], &[40]];
+    shapes
+        .iter()
+        .any(|shape| value.split('-').map(str::len).eq(shape.iter().copied()))
+        && value.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
 }
 
 /// The phone's identifier. A name would be a person's, and is refused unrepeated.

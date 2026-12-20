@@ -1264,13 +1264,8 @@ pub(super) fn host_artifacts(outputs: &[String]) -> Result<HostInputs> {
     let [examples, session, development] = outputs else {
         return Err("expected Cargo records of the three host recipes".into());
     };
-    let check = examples
-        .lines()
-        .filter(|line| line.contains("\"compiler-artifact\"") && line.contains("\"input-check\""))
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|row| {
-            row["reason"] == "compiler-artifact" && row["target"]["name"] == "input-check"
-        })
+    let check = core_product::artifacts(examples, "input-check")
+        .filter(|row| row["target"]["name"] == "input-check")
         .find_map(|row| row["executable"].as_str().map(PathBuf::from));
     let archive = |messages, library| {
         core_product::artifact_archive(messages, library).ok_or(format!(
@@ -1385,20 +1380,14 @@ fn publish_wrapper(directory: &Path, digest: &str, bytes: &[u8]) -> std::io::Res
 }
 
 fn archive_fresh(archive: &Path, output: &str) -> Option<bool> {
-    let needle = archive.file_name().and_then(|n| n.to_str());
-    output
-        .lines()
-        .filter(|line| {
-            line.contains("\"compiler-artifact\"") && needle.is_none_or(|name| line.contains(name))
-        })
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|message| {
-            message["reason"] == "compiler-artifact"
-                && message["filenames"].as_array().is_some_and(|names| {
-                    names
-                        .iter()
-                        .any(|name| name.as_str().map(Path::new) == Some(archive))
-                })
+    let needle = archive.file_name()?.to_str()?;
+    core_product::artifacts(output, needle)
+        .find(|row| {
+            row["filenames"].as_array().is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|name| name.as_str().map(Path::new) == Some(archive))
+            })
         })
         .and_then(|message| message["fresh"].as_bool())
 }

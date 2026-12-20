@@ -259,20 +259,14 @@ fn table_source_with_shaders(
         let krate = crate_name(package).ok_or_else(|| {
             format!("worlds.{surface} names {package}, which is no Rust package name; fix: name the world's Cargo package")
         })?;
-        match (shaders.get(surface), assets.get(surface)) {
-            (Some(s), Some(a)) => {
-                let _ = writeln!(out, "    {surface:?} => {krate}::{ENTRY} => include_bytes!({s:?}) => include_bytes!({a:?}),");
-            }
-            (Some(s), None) => {
-                let _ = writeln!(
-                    out,
-                    "    {surface:?} => {krate}::{ENTRY} => include_bytes!({s:?}),"
-                );
-            }
-            (None, _) => {
-                let _ = writeln!(out, "    {surface:?} => {krate}::{ENTRY},");
+        write!(out, "    {surface:?} => {krate}::{ENTRY}").unwrap();
+        if let Some(shader) = shaders.get(surface) {
+            write!(out, " => include_bytes!({shader:?})").unwrap();
+            if let Some(asset) = assets.get(surface) {
+                write!(out, " => include_bytes!({asset:?})").unwrap();
             }
         }
+        out.push_str(",\n");
     }
     out.push_str("}\n");
     Ok(out)
@@ -768,19 +762,7 @@ pub(super) fn build_archive_with_options(
     }
     // Cargo names the archive it wrote, so no path inside the target directory is assumed.
     let name = TABLE_PACKAGE.replace('-', "_");
-    let archive = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| line.contains("\"compiler-artifact\"") && line.contains(&name))
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == name)
-        .filter_map(|row| {
-            row["filenames"]
-                .as_array()?
-                .iter()
-                .filter_map(|path| path.as_str())
-                .map(PathBuf::from)
-                .find(|path| path.extension().is_some_and(|ext| ext == "a"))
-        })
+    let archive = core_product::archives(&String::from_utf8_lossy(&output.stdout), &name)
         .next()
         .ok_or_else(|| "Cargo did not report the world archive")?;
     let dirs: Vec<_> = world_dirs.into_values().collect();

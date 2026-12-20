@@ -238,22 +238,18 @@ pub(super) fn resolve_renderer_policy(
 
 /// Skips whitespace and C `/* ... */` / `// ...` comments starting at `pos`.
 fn skip_ws_and_c_comments(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() {
-        if bytes[pos].is_ascii_whitespace() {
-            pos += 1;
-        } else if pos + 1 < bytes.len() && bytes[pos] == b'/' && bytes[pos + 1] == b'*' {
-            pos += 2;
-            while pos + 1 < bytes.len() && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
-                pos += 1;
+    loop {
+        let rest = &bytes[pos..];
+        match rest {
+            [b'/', b'*', body @ ..] => {
+                let Some(end) = body.windows(2).position(|w| w == b"*/") else {
+                    return bytes.len();
+                };
+                pos += end + 4;
             }
-            pos = (pos + 2).min(bytes.len());
-        } else if pos + 1 < bytes.len() && bytes[pos] == b'/' && bytes[pos + 1] == b'/' {
-            pos += 2;
-            while pos < bytes.len() && bytes[pos] != b'\n' {
-                pos += 1;
-            }
-        } else {
-            break;
+            [b'/', b'/', ..] => pos += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len()),
+            [b, ..] if b.is_ascii_whitespace() => pos += 1,
+            _ => break,
         }
     }
     pos
@@ -264,31 +260,20 @@ fn skip_ws_and_c_comments(bytes: &[u8], mut pos: usize) -> usize {
 pub(super) fn expected_world_exports(header_source: &str) -> Result<BTreeSet<String>> {
     let bytes = header_source.as_bytes();
     let mut exports = BTreeSet::new();
-    let needle = b"exact_world_";
+    let ident = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
     let mut i = 0;
     while i < bytes.len() {
-        let skipped = skip_ws_and_c_comments(bytes, i);
-        if skipped != i {
-            i = skipped;
+        i = skip_ws_and_c_comments(bytes, i);
+        let len = bytes[i..].iter().take_while(|b| ident(b)).count();
+        if len == 0 {
+            i += 1;
             continue;
         }
-        if bytes[i..].starts_with(needle) {
-            let preceded_by_ident =
-                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let mut end = i + needle.len();
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
-            }
-            let after = skip_ws_and_c_comments(bytes, end);
-            if !preceded_by_ident && end > i + needle.len() && bytes.get(after) == Some(&b'(') {
-                let mut sym = String::with_capacity(1 + (end - i));
-                sym.push('_');
-                sym.push_str(&header_source[i..end]);
-                exports.insert(sym);
-            }
-            i = end;
-        } else {
-            i += 1;
+        let name = &header_source[i..i + len];
+        i = skip_ws_and_c_comments(bytes, i + len);
+        if name.starts_with("exact_world_") && name != "exact_world_" && bytes.get(i) == Some(&b'(')
+        {
+            exports.insert(format!("_{name}"));
         }
     }
     if !exports.contains("_exact_world_mount") || !exports.contains("_exact_world_close") {
@@ -310,16 +295,16 @@ pub(super) fn verify_isolated_exports(
                 .into(),
         );
     }
-    if expected.difference(found).next().is_some() {
-        let missing: Vec<&str> = expected.difference(found).map(String::as_str).collect();
+    let missing: Vec<&str> = expected.difference(found).map(String::as_str).collect();
+    if !missing.is_empty() {
         return Err(format!(
             "isolated world object is missing required exact_world.h exports: {}",
             missing.join(", ")
         )
         .into());
     }
-    if found.difference(expected).next().is_some() {
-        let leaked: Vec<&str> = found.difference(expected).map(String::as_str).collect();
+    let leaked: Vec<&str> = found.difference(expected).map(String::as_str).collect();
+    if !leaked.is_empty() {
         return Err(format!(
             "isolated world object exported unexpected global symbols: {}. Check world isolation and the selected headers.",
             leaked.join(", ")
@@ -346,7 +331,7 @@ pub(super) fn audit_archive_symbols(nm_output: &str) -> Result<usize> {
     let mut parsed_count = 0usize;
     let mut forbidden = Vec::new();
     for line in nm_output.lines() {
-        let trimmed = line.trim_ascii();
+        let trimmed = line.trim();
         // Only an archive heading ends in a colon without an address and type.
         let symbol = extract_nm_symbol(trimmed);
         if symbol.is_empty() || (symbol == trimmed && trimmed.ends_with(':')) {
@@ -406,27 +391,6 @@ fn extract_nm_symbol(line: &str) -> &str {
     line
 }
 
-fn find_bytes_with_shift(haystack: &[u8], needle: &[u8], shift: &[usize; 256]) -> Option<usize> {
-    let n = needle.len();
-    if n > haystack.len() {
-        return None;
-    }
-    let first_byte = needle[0];
-    let last = n - 1;
-    let last_byte = needle[last];
-    let mut i = 0;
-    let limit = haystack.len() - n;
-    while i <= limit {
-        let tail = haystack[i + last];
-        if tail == last_byte && haystack[i] == first_byte && haystack[i..i + last] == needle[..last]
-        {
-            return Some(i);
-        }
-        i += shift[tail as usize];
-    }
-    None
-}
-
 /// Finds all exact byte ranges of verified embedded `.shaders` blobs inside an
 /// object/archive buffer so pre-embed/post-embed WGSL scans never false-positive
 /// on verified shader manifest bytes while still checking all other code and rodata.
@@ -444,12 +408,16 @@ pub(super) fn find_embedded_ranges(haystack: &[u8], blobs: &[Vec<u8>]) -> Vec<Ra
         }
         let mut start = 0;
         while start + n <= haystack.len() {
-            let Some(rel) = find_bytes_with_shift(&haystack[start..], blob, &shift) else {
-                break;
-            };
-            let abs = start + rel;
-            ranges.push(abs..abs + n);
-            start = abs + n;
+            let tail = haystack[start + last];
+            if tail == blob[last]
+                && haystack[start] == blob[0]
+                && haystack[start..start + n] == blob[..]
+            {
+                ranges.push(start..start + n);
+                start += n;
+            } else {
+                start += shift[tail as usize];
+            }
         }
     }
     ranges
@@ -464,31 +432,29 @@ pub(super) fn audit_object_bytes(
     dev_markers: &[&str],
 ) -> Result<()> {
     let wgsl_len = FORBIDDEN_WGSL_MARKERS.len();
-    let total = wgsl_len + dev_markers.len();
-    let mut head = [u32::MAX; 256];
-    let mut next = vec![u32::MAX; total];
-    let mut needles: Vec<&[u8]> = Vec::with_capacity(total);
-    needles.extend_from_slice(&FORBIDDEN_WGSL_MARKERS);
-    needles.extend(dev_markers.iter().map(|m| m.as_bytes()));
-    let mut min_len = usize::MAX;
+    let needles: Vec<_> = FORBIDDEN_WGSL_MARKERS
+        .iter()
+        .copied()
+        .chain(dev_markers.iter().map(|m| m.as_bytes()))
+        .collect();
+    let mut head = [usize::MAX; 256];
+    let mut next = vec![usize::MAX; needles.len()];
+    // A possible match must end its shortest prefix on a byte with shift zero.
+    let m = needles
+        .iter()
+        .map(|n| n.len())
+        .filter(|&n| n != 0)
+        .min()
+        .unwrap();
+    let mut shift = [m; 256];
     for (p, needle) in needles.iter().enumerate().rev() {
         if let Some(&first) = needle.first() {
-            min_len = min_len.min(needle.len());
-            next[p] = head[first as usize];
-            head[first as usize] = p as u32;
+            next[p] = std::mem::replace(&mut head[first as usize], p);
+            for (j, &byte) in needle[..m].iter().enumerate() {
+                let step = &mut shift[byte as usize];
+                *step = (*step).min(m - 1 - j);
+            }
         }
-    }
-    if min_len == usize::MAX {
-        return Ok(());
-    }
-    // Wu-Manber minimum-shift table across all active needles skips up to `min_len` bytes per step.
-    let m = min_len.min(255);
-    let mut shift = [m as u8; 256];
-    for needle in &needles {
-        for (j, &b) in needle[..m - 1].iter().enumerate() {
-            shift[b as usize] = shift[b as usize].min((m - 1 - j) as u8);
-        }
-        shift[needle[m - 1] as usize] = 0;
     }
     let mut sorted: Vec<Range<usize>> = excluded_ranges
         .iter()
@@ -499,22 +465,17 @@ pub(super) fn audit_object_bytes(
     sorted.push(bytes.len()..bytes.len());
     let (mut best, mut limit, mut gap_start) = (None, usize::MAX, 0usize);
     'gaps: for ex in sorted {
-        let gap = if gap_start < ex.start {
-            &bytes[gap_start..ex.start]
-        } else {
-            &[]
-        };
+        let gap = &bytes[gap_start.min(ex.start)..ex.start];
         let mut pos = m - 1;
         while pos < gap.len() {
-            let s = shift[gap[pos] as usize] as usize;
+            let s = shift[gap[pos] as usize];
             if s != 0 {
                 pos += s;
                 continue;
             }
             let start = pos + 1 - m;
-            let mut idx = head[gap[start] as usize];
-            while idx != u32::MAX && (idx as usize) < limit {
-                let p = idx as usize;
+            let mut p = head[gap[start] as usize];
+            while p < limit {
                 if gap[start..].starts_with(needles[p]) {
                     best = Some((p, gap_start + start));
                     limit = p;
@@ -523,7 +484,7 @@ pub(super) fn audit_object_bytes(
                     }
                     break;
                 }
-                idx = next[p];
+                p = next[p];
             }
             pos += 1;
         }
