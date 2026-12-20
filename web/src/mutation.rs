@@ -517,7 +517,7 @@ pub(crate) fn script(
             (instances && instance_slots.snapshot(plan)).then_some(&instance_slots),
         )?;
         let template = plan.facts.replies.transport(template, launch)?;
-        transaction_with_requests(
+        let runtime = transaction_with_requests(
             &template,
             local,
             launch,
@@ -530,7 +530,8 @@ pub(crate) fn script(
                 .then(|| crate::drawing::runtime(&plan.facts.drawings))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
-        )?
+        )?;
+        crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
     let focus = crate::commands::selected(plan).focus;
@@ -1421,7 +1422,6 @@ pub(crate) fn script(
         script
     });
     activation.push_str(&js);
-    crate::admission::auth::runtime(plan, census.web_auth.as_ref(), &mut activation)?;
     #[cfg(test)]
     {
         let bytes = &census.publication_work.activation_bytes;
