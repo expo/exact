@@ -57,7 +57,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   directory, parent and folders on the current page for navigation.
   Keep separate keys for regular files. Only **Preview** requests
   their contents. Read through the same document grant and directory
-  handle. Limit the filesystem result to 12 KiB of UTF-8 before
+  handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
   except tabs and line endings. Render plain text. Close the preview
   when the filter or selection changes. Retire previous keys on a
@@ -145,6 +145,19 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     or explicit offset. The preview moves immediately and ignores
     inline alignment. Check fixed-height rows. A variable-height list
     may need a second adjustment after measurement.
+- **One picture per preview.** A packaged window can provide a
+  [picture preview](../host/windows/src/picture.rs). Files chooses the
+  image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
+  on the directory worker. Use the [static decoder](../host/linux/api/src/images.rs)
+  with its dimension, pixel and format limits. Scale to a maximum
+  edge of 1,024 pixels. Give Contract the oriented dimensions and
+  a fresh opaque key. Serialize publications on that worker. Keep at
+  most one pending picture and one mounted picture, each at most
+  4 MiB of RGBA. A reply mounts the key through the ordinary resource
+  ticket. Only the matching source can take the pixels. Reuse them
+  across repaints and discard them on unmount. A missing key cannot
+  start I/O. [Check](../host/windows/tests/files/folder.rs) foreign
+  keys, replacement, resizing and dismissal. Reject loose image plans.
 - **Conversation history.** [Chat](../apps/chat/app.contract) and
   Sheet share a [verified document binding](../host/windows/script_file.rs).
   Load one explicitly selected local conversation of at most 1 MiB.
