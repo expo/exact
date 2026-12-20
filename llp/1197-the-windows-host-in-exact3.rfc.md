@@ -329,6 +329,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
+    and `durationchange` on the selected media elements. Register for
+    position and duration changes on the playback session before setting
+    the source. Keep the latest whole second and positive duration per
+    load. Deliver at most one event per turn, in seconds. Give completion
+    priority and discard pending clock values when a load ends.
+    Wait for queued input and an active press before repainting the clock.
+    While minimized, retain the latest samples without waking the window
+    for them. [Player](../apps/player/app.contract) shows the known
+    duration at completion and resets the clock on failure, replacement
+    or replay.
   - With audio sources and `Sources::MEDIA_KEYS`, convert
     [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
     play, pause, play/pause, previous and next into unmodified desktop
@@ -5401,6 +5412,14 @@ each document. The plan has no file operations. Admit a regular UTF-8
 Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
+
+Attach the native File menu only to a window with a document. Measure
+the client area after attaching it. Give the field and its text service
+first refusal on keys. For Open or Ctrl+O, start the same executable
+without paths. Its picker runs independently so the current window can
+keep saving and handling errors. Save queues the same operation as Ctrl+S.
+Close and Ctrl+W follow the window close path. [Check the menu, queued
+edit and held close key](../host/windows/form/tests/desktop/actions.rs).
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.

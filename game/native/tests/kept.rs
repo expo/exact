@@ -44,6 +44,40 @@ fn store(path: &Path) -> DirectoryStore {
 }
 
 #[test]
+fn a_refused_final_save_reports_the_cause_and_fix() {
+    use exact_game_native::Note;
+
+    // Capture the host's stderr without redirecting the other tests' diagnostics.
+    const CHILD: &str = "EXACT_GAME_FINAL_SAVE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_refused_final_save_reports_the_cause_and_fix",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        assert!(
+            log.contains("the durable save has another format") && log.contains("fix:"),
+            "{log}"
+        );
+        return;
+    }
+
+    let directory = Directory::new("final-save");
+    let (world, _) = held::run(&options(&directory.0), &Command::default()).unwrap();
+    // The final save must read the committed settings before replacing the blob.
+    store(&directory.0).put("whole-save", b"damaged").unwrap();
+    let (events, rx) = std::sync::mpsc::channel();
+    events.send(Event::Close).unwrap();
+    assert!(matches!(world.run(rx), Note::Stopped(_)));
+}
+
+#[test]
 fn timed_input_refuses_a_store_before_restore_can_change_it() {
     use exact_game_native::{spawn, Note};
     use std::sync::mpsc;
