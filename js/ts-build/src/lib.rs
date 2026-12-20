@@ -349,6 +349,7 @@ fn build_snapshot(
     fs::write(&entry, &source)?;
     let types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
+    fs::write(stage.join(HTTP_TYPES), include_str!("exact-http.d.ts"))?;
     let skip = req.mode
         == (BuildMode::Development {
             skip_typecheck: true,
@@ -484,6 +485,8 @@ fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
 
 /// The virtual capability whose import stays in the bundle for ibex to bind.
 pub const HTTP_CAPABILITY: &str = "exact:http";
+/// Its declaration, staged beside the Contract types for the checker.
+pub(crate) const HTTP_TYPES: &str = "exact-http.d.ts";
 
 fn run_bundler(
     tools: &Tools,

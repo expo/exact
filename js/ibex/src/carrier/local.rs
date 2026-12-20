@@ -253,7 +253,9 @@ impl Invocation {
     fn start(carrier: &IbexAppCarrier, source: &str, args: &[u8]) -> Result<Self, RuntimeFault> {
         let signature = carrier.local_signature(source, args)?;
         let host = Host::open(carrier)?;
-        let mut engine = IbexEngine::new(carrier.engine.config.clone())?.with_turn_host();
+        let mut engine = carrier
+            .engine_for(carrier.engine.config.clone())?
+            .with_turn_host();
         let _bound = engine.turn_host.as_ref().unwrap().bind(host.clone());
         let prelude = engine.host_state.clone();
         // Each call's engine is opened alike, so what one kept of the module serves the next.
@@ -271,7 +273,12 @@ impl Invocation {
         let vm = engine.pooled_vm.as_mut().unwrap();
         let exports = vm.push_root(initial);
         let params = decode_plan_bytes_args_to_vm(vm, args, Some(&signature.args))?;
-        let ret = Host::invoke(vm, &engine.config, exports, source, params)?;
+        let ret = {
+            let _gate = engine.http_gate(source);
+            let vm = engine.pooled_vm.as_mut().unwrap();
+            Host::invoke(vm, &engine.config, exports, source, params)?
+        };
+        let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
         Ok(Self {
             engine,
@@ -286,6 +293,7 @@ impl Invocation {
 
     fn pump(&mut self) -> Result<Option<Vec<u8>>, RuntimeFault> {
         let engine = &mut self.engine;
+        let _gate = engine.http_gate(&self.source);
         let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
         let deadline = engine.deadline();
         let vm = engine.pooled_vm.as_mut().unwrap();

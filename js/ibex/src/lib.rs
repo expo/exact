@@ -147,6 +147,24 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
 }
 
+/// The exports allowed to send `exact:http` requests, and the flag the carrier reads.
+#[derive(Clone)]
+pub(crate) struct HttpOperations {
+    pub(crate) names: std::collections::BTreeSet<String>,
+    pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Shuts the HTTP gate again when the operation returns or unwinds.
+pub(crate) struct HttpArmed(Option<Arc<std::sync::atomic::AtomicBool>>);
+
+impl Drop for HttpArmed {
+    fn drop(&mut self) {
+        if let Some(armed) = &self.0 {
+            armed.store(false, Ordering::Release);
+        }
+    }
+}
+
 struct VerifiedModule<'a> {
     ibc: &'a [u8],
     grants: StatelessGrants,
@@ -251,6 +269,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
+    http_operations: Option<HttpOperations>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -286,6 +305,7 @@ impl IbexEngine {
             fixed_now_ms: None,
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
+            http_operations: None,
             turn_host: None,
             web_events: true,
             last_pumps: 0,
@@ -321,6 +341,24 @@ impl IbexEngine {
                 vm.heap.release_external(id as u32);
             }
         }
+    }
+
+    /// Send `exact:http` requests only while one of `operations` runs: module evaluation and
+    /// every other export find the gate shut.
+    pub(crate) fn set_http_operations(&mut self, operations: HttpOperations) {
+        self.http_operations = Some(operations);
+    }
+
+    pub(crate) fn http_gate(&self, export: &str) -> HttpArmed {
+        HttpArmed(
+            self.http_operations
+                .as_ref()
+                .filter(|ops| ops.names.contains(export))
+                .map(|ops| {
+                    ops.armed.store(true, Ordering::Release);
+                    ops.armed.clone()
+                }),
+        )
     }
 
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
@@ -1000,7 +1038,9 @@ impl IbexEngine {
             }
         };
         let exports = self.prepare_turn_vm(module, host_state.clone(), custom_seed.is_some())?;
+        let gate = self.http_gate(export);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
+        drop(gate);
         self.finish_turn();
         Ok(self.outcome(reply?, &host_state))
     }

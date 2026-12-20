@@ -39,6 +39,22 @@ pub struct IbexAppCarrier {
     local_allowed: OnceCell<Rc<LocalAllowedMap>>,
     local_shell: OnceCell<Rc<RefCell<Option<ibex_vm::Vm>>>>,
     retire_replacements: usize,
+    http: Option<(crate::CapSecResolver, crate::HttpOperations)>,
+}
+
+/// The sources an action `send`s: the operations the engine starts from a turn, as opposed
+/// to a resource read the module answers whenever it is asked (LLP 1198 D3).
+fn sent_sources(plan: &Plan) -> std::collections::BTreeSet<String> {
+    plan.actions
+        .iter()
+        .flat_map(|row| {
+            exact_plan::bytecode::instructions_of(plan.code_at(row.body))
+                .map_while(Result::ok)
+                .filter(|ins| ins.op == exact_plan::Opcode::Send)
+                .map(|ins| plan.str(exact_plan::StrId(ins.args[1] as u32)).to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 impl IbexAppCarrier {
@@ -102,6 +118,7 @@ impl IbexAppCarrier {
             local_allowed: OnceCell::new(),
             local_shell: OnceCell::new(),
             retire_replacements: 0,
+            http: None,
         })
     }
 
@@ -150,10 +167,29 @@ impl IbexAppCarrier {
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
-        self.engine.allow_fetch_profile();
-        self.engine
-            .set_capability_resolver(crate::CapSecResolver::new(session).with_http(transport));
+        let operations = crate::HttpOperations {
+            names: sent_sources(&self.plan),
+            armed: Default::default(),
+        };
+        let resolver = crate::CapSecResolver::new(session)
+            .with_gated_http(transport, operations.armed.clone());
+        self.http = Some((resolver, operations));
+        self.engine = self
+            .engine_for(self.engine.config.clone())
+            .map_err(|e| e.to_string())?;
         Ok(self)
+    }
+
+    /// An engine for this carrier's module: the HTTP capability, its policy and its declared
+    /// operations when the carrier has a transport. Ordinary and local calls both open theirs here.
+    pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
+        let mut engine = IbexEngine::new(config)?;
+        if let Some((resolver, operations)) = &self.http {
+            engine.allow_fetch_profile();
+            engine.set_capability_resolver(resolver.clone());
+            engine.set_http_operations(operations.clone());
+        }
+        Ok(engine)
     }
 
     /// Number of times a retired runtime was replaced before an invocation.
