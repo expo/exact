@@ -25,6 +25,8 @@ pub(crate) mod shortcut;
 
 #[cfg(feature = "fields")]
 pub(crate) mod entry;
+#[cfg(feature = "system-theme")]
+mod theme;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
@@ -34,6 +36,8 @@ const WRITE: u32 = WM_APP + 2;
 pub(crate) mod copies;
 #[cfg(feature = "player")]
 mod playback;
+#[cfg(feature = "text-export")]
+pub(crate) mod save;
 const INITIAL: (i32, i32) = (640, 480);
 
 fn error(operation: &str) -> String {
@@ -253,13 +257,15 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
     }
-    ShowWindow(hwnd, SW_SHOWNORMAL);
     // A late answer must not keep the input channel connected after close.
-    let notify = !C::NAMES.is_empty();
+    let notify = cfg!(feature = "system-theme") || !C::NAMES.is_empty();
     #[cfg(feature = "player")]
     let notify = notify || app.calls.audio().is_some();
     let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
+    #[cfg(feature = "system-theme")]
+    let _theme = theme::watch(hwnd, targets.clone(), sender.clone().unwrap());
+    ShowWindow(hwnd, SW_SHOWNORMAL);
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
@@ -354,7 +360,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(feature = "copy-text")]
     match message {
         WM_KILLFOCUS | WM_CANCELMODE | WM_CLOSE | WM_ENDSESSION => {
-            targets.copies.lock().unwrap().cancel();
+            let mut pending = targets.copies.lock().unwrap();
+            pending.cancel();
+            #[cfg(feature = "text-export")]
+            if message == WM_CLOSE || message == WM_ENDSESSION && wparam != 0 {
+                pending.closed = true;
+            }
+        }
+        #[cfg(feature = "text-export")]
+        save::PICK | save::FAILED => {
+            save::handle(&*sender, message, foreground());
+            return 0;
         }
         WRITE => {
             let text = targets.copies.lock().unwrap().take();
@@ -496,6 +512,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 VK_F if held.control => "f",
                 VK_Z if held.control => "z",
                 VK_Y if held.control => "y",
+                #[cfg(feature = "text-export")]
+                VK_S if held.control => "s",
                 #[cfg(feature = "copy-text")]
                 VK_C if held.control => "c",
                 VK_LEFT => "ArrowLeft",
@@ -553,6 +571,19 @@ fn engine<C: crate::Sources>(
     #[cfg(feature = "copy-text")]
     let press = {
         let current = std::rc::Rc::new(std::cell::Cell::new(None));
+        #[cfg(feature = "text-export")]
+        if C::TEXT_EXPORT {
+            let turn = current.clone();
+            let copies = targets.copies.clone();
+            display.host.on_text_export(move |name, text| {
+                copies
+                    .lock()
+                    .unwrap()
+                    .offer(turn.get(), name, text, || unsafe {
+                        PostMessageW(handle as HWND, save::PICK, 0, 0) != 0
+                    });
+            });
+        }
         let turn = current.clone();
         let copies = targets.copies.clone();
         display.host.on_copy(move |text| {
@@ -615,6 +646,14 @@ fn engine<C: crate::Sources>(
         let mut minimized = false;
         let mut caption = String::new();
         loop {
+            #[cfg(feature = "text-export")]
+            if let Some(job) = input.save.take() {
+                job.write(handle, &targets)?;
+            }
+            #[cfg(feature = "system-theme")]
+            display
+                .host
+                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
             match input.input {
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),

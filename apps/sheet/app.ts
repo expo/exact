@@ -3,7 +3,7 @@ type Cell = {
   sourceBytes: number, valueBytes: number,
 }
 type Row = { index: number, cells: Cell[] }
-type Sheet = { columns: string[], rows: Row[], formulas: number, error: string }
+type Sheet = { columns: string[], rows: Row[], formulas: number, error: string, tsv: string }
 
 const letters = "ABCDEF"
 const decimal = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/
@@ -99,7 +99,7 @@ function byteLength(text: string): number {
 type Edit = { row: number, column: number, text: string }
 
 export function calculate(input: string, edits: readonly Edit[]): Sheet {
-  const empty = (error: string): Sheet => ({ columns: [], rows: [], formulas: 0, error })
+  const empty = (error: string): Sheet => ({ columns: [], rows: [], formulas: 0, error, tsv: "" })
   if (input.length > 65536) return empty("Open a smaller table (64 KiB maximum).")
   if (input.includes("\u0000")) return empty("Remove null characters before opening this table.")
   const lines = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n")
@@ -116,12 +116,20 @@ export function calculate(input: string, edits: readonly Edit[]): Sheet {
     }
   }
   for (const edit of edits) {
-    const row = data.at(edit.row)
-    if (!row || edit.column < 0 || edit.column >= width || edit.text.length > 256 || /[\t\r\n\0]/.test(edit.text)) {
-      return empty("Choose one cell and enter a single value.")
+    const block = edit.text.split("\n").map(line => line.split("\t"))
+    const columns = block[0].length
+    if (edit.row < 0 || edit.column < 0 ||
+        edit.column + columns > width || edit.text.length > 256 || /[\r\0]/.test(edit.text) ||
+        block.some(row => row.length !== columns)) {
+      return empty("Choose a rectangle that fits in the table.")
     }
-    while (row.length < edit.column) row.push("")
-    row.splice(edit.column, 1, edit.text)
+    let index = edit.row
+    for (const cells of block) {
+      const row = data.at(index++)
+      if (!row) return empty("The pasted cells extend past the table.")
+      while (row.length < edit.column) row.push("")
+      row.splice(edit.column, columns, ...cells)
+    }
   }
   const columns = letters.slice(0, width).split("")
   const rows: Row[] = []
@@ -185,5 +193,10 @@ export function calculate(input: string, edits: readonly Edit[]): Sheet {
     }
     rows.push({ index: r, cells })
   }
-  return { columns, rows, formulas, error: "" }
+  // The reader consumes one leading byte order mark and one final newline.
+  const prefix = data[0][0].startsWith("\uFEFF") ? "\uFEFF" : ""
+  const suffix = width === 1 && data.at(-1)?.[0] === "" ? "\n" : ""
+  const bytes = rows[rows.length - 1].cells[width - 1].sourceBytes - 1 + byteLength(prefix) + suffix.length
+  const tsv = bytes > 65536 ? "" : prefix + rows.map(row => row.cells.map(cell => cell.source).join("\t")).join("\n") + suffix
+  return { columns, rows, formulas, error: "", tsv }
 }

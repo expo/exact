@@ -28,6 +28,21 @@ the window the default title, **Exact**.
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
 
+## Follow the Windows colour scheme
+
+Enable `system-theme` for a packaged display. Files, Player, Sheet and
+Chat already enable it. Put the light colour first in `light-dark()`.
+For example, Sheet uses `background-color="light-dark(#f4f6f9, #171e28)"`.
+Check the foreground and background together. A local
+`color-scheme="light"` keeps a subtree light.
+
+With the app open, change the Windows app mode in **Settings →
+Personalization → Colors**. The display follows the new mode without
+reloading the document. Windows draws the title bar. A dark input or
+textarea uses the desktop Field and FieldText colours. Changing the
+scheme keeps the native editor and its draft. Contrast themes need
+separate testing.
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
@@ -158,11 +173,30 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To change several cells, select one starting cell. Replace the input
+with tab-separated rows or type a column using Enter between rows.
+For example, start at B2, enter 50, press Enter and enter 27. Check
+the destination **B2:B3** below the grid. Choose **Apply 2 cells**.
+Undo restores both quantities. A blank cell clears the old value.
+Sheet keeps formula references exactly as entered.
+Apply stays disabled when the whole destination matches the draft.
+
+Paste a rectangle that fits in the grid. Each row needs the same
+number of columns. One final line break ends the last row. The
+entire replacement, including tabs and line breaks, must fit in
+256 UTF-16 units. A longer paste leaves the previous draft intact.
+Check the draft before applying it.
+
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
-and redo a cell change in the grid. Inside the input, they edit the
-draft. A new change after Undo drops the redo history. Closing the
-window discards the changes. To keep them, show formulas with F5,
-press Ctrl+A and Ctrl+C in the grid and paste into a new TSV file.
+and redo a change in the grid. Inside the input, they edit the
+draft. A new change after Undo drops the redo history.
+
+Apply the draft before choosing **Save a copy** or pressing
+Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
+formulas even when the grid shows their values. It includes empty
+cells through the last column of every row. That padding counts
+towards the 64 KiB limit. The original stays unchanged. The window
+still marks changes against it and discards them on close.
 
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
@@ -175,8 +209,7 @@ exceeds 64 KiB, select a smaller range.
 Drop a UTF-8 `.tsv` file onto
 the executable to open your own table. Each tab starts a cell and each
 line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. Omit null characters. A replacement can contain up to
-256 UTF-16 units and no tabs or line breaks. The original file stays
+six columns. Omit null characters. The original file stays
 unchanged. Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
@@ -186,6 +219,24 @@ button's press action. A result that arrives later cannot copy text.
 The window must keep focus until the write completes. The display
 accepts plain text up to 64 KiB of UTF-8 without embedded nulls.
 It cannot read the clipboard.
+
+## Export a text file
+
+Enable `text-export` in the Windows embedding, set `Sources::TEXT_EXPORT`
+and provide `Sources::MANIFEST` with the `fs.write doc:/` grant.
+Call the text form of `saveFile` in a press action.
+
+```text
+  action saveCopy:
+    saveFile("export", text=body, suggestedName="Draft.md")
+```
+
+Use one filename ending in `.txt`, `.md` or `.tsv` and up to 64 KiB
+of UTF-8 without nulls. Only a foreground press can open the picker.
+Windows creates the new file at the chosen location. The extension
+must match. Cancellation leaves the folder unchanged. A failed write
+shows an error. The action receives no path or success indication.
+Keep edits available for another attempt.
 
 ## Browse a folder
 
@@ -198,8 +249,9 @@ cargo build --release -p exact-windows --features files --bin exact-files
 
 Choose a local folder at launch or pass its path as the only argument.
 Press Ctrl+F or click **Filter this page** and type part of a name. The
-filter applies to the current page of up to 128 items. It stays active
-as you change folders and pages. Press Ctrl+A and Backspace in the
+filter applies to the current page of up to 128 items. Changing the
+search term shows the first match, even after End. The filter stays
+active as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
 Click a folder to enter it or a file to see its byte count.

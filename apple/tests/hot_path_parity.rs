@@ -1,5 +1,84 @@
-//! Parity and regression tests for `ImageDecodeScheduler` priority buckets and
-//! `AppleKeyframeTracks` zero-allocation stop sampling and Horner cubic-bezier evaluation.
+//! Allocation and output checks for fixtures, host commands, image scheduling and keyframe sampling.
+
+#[path = "../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
+#[test]
+fn fixture_rows_move_the_decoded_response_body() {
+    use exact_apple_session::parse_fixture_rows;
+    use exact_engine_api::Reply;
+    use exact_loader::faults::Action;
+
+    let payload = "é".repeat(8192);
+    let json = format!(r#"[{{"prefix":"/items","method":"GET","body":"{payload}"}}]"#);
+    let (rows, _, bytes, _) = allocations::measure(|| parse_fixture_rows(&json).unwrap());
+    let Action::Answer(Reply::Response { body, .. }) = &rows[0].action else {
+        panic!("expected a response");
+    };
+    assert_eq!(body, payload.as_bytes());
+    assert!(bytes < 2 * payload.len(), "allocated {bytes} bytes");
+}
+
+#[test]
+fn command_words_fit_inline_or_in_one_string_buffer() {
+    use exact_apple_session::window::host_command_wire;
+    use exact_core_engine::{
+        HostCommand, RangeMode, ReplacementSelection, TextRange, TextReplacement,
+    };
+
+    let check = |command, expected: &[(u32, u32)], limit| {
+        let (matches, count, ..) = allocations::measure(|| {
+            host_command_wire(std::hint::black_box(command)).eq(expected.iter().copied())
+        });
+        assert!(matches);
+        assert!(
+            count <= limit,
+            "{count} allocations for {} words",
+            expected.len()
+        );
+    };
+    check(
+        HostCommand::TextRange(
+            9,
+            Box::new(TextRange {
+                offsets: [1, 3],
+                mode: RangeMode::Backward,
+                generation: 17,
+                revision: (2_u64 << 32) | 4,
+            }),
+        ),
+        &[
+            (67, 9),
+            (68, 17),
+            (69, 4),
+            (70, 2),
+            (71, 1),
+            (72, 3),
+            (73, RangeMode::Backward as u32),
+        ],
+        0,
+    );
+    let mut url = vec![(57, 0)];
+    url.extend([(58, 'a' as u32); 64]);
+    url.push((59, 0));
+    check(HostCommand::OpenUrl("a".repeat(64)), &url, 1);
+
+    let mut edit = vec![(61, 3), (62, 0), (63, 1)];
+    edit.extend([(64, 'é' as u32); 49]);
+    edit.push((65, ReplacementSelection::End as u32));
+    check(
+        HostCommand::ReplaceText(
+            3,
+            Box::new(TextReplacement {
+                text: "é".repeat(49),
+                range: Some([0, 1]),
+                selection: ReplacementSelection::End,
+            }),
+        ),
+        &edit,
+        1,
+    );
+}
 
 #[cfg(target_os = "macos")]
 #[test]
