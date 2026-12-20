@@ -28,7 +28,7 @@ pub fn encode(bodies: &BTreeSet<&[u8]>) -> Result<Index, &'static str> {
     let mut hashed = false;
     let mut directory = Vec::new();
     let mut data = Vec::new();
-    for group in sorted.chunk_by(|a, b| a.len() == b.len()) {
+    for group in sorted.chunk_by_mut(|a, b| a.len() == b.len()) {
         let first = group[0];
         directory.push([offset(first)?, offset(&data)?]);
         if group.len() == 1 {
@@ -75,12 +75,9 @@ pub fn encode(bodies: &BTreeSet<&[u8]>) -> Result<Index, &'static str> {
 
 // A digest selects a row. Even a colliding candidate must match every byte.
 // A row stores a template offset and the runs where it differs from that template.
-fn indexed(group: &[&[u8]], data: &mut Vec<u8>, literal: usize) -> Result<bool, &'static str> {
-    data.extend_from_slice(
-        &u32::try_from(group.len())
-            .map_err(|_| "too many linked bodies")?
-            .to_le_bytes(),
-    );
+fn indexed(group: &mut [&[u8]], data: &mut Vec<u8>, literal: usize) -> Result<bool, &'static str> {
+    let count = u32::try_from(group.len()).map_err(|_| "too many linked bodies")?;
+    data.extend_from_slice(&count.to_le_bytes());
 
     let start = data.len();
     let (mut rows, templates) = template_rows(group, data, usize::MAX)?;
@@ -88,14 +85,13 @@ fn indexed(group: &[&[u8]], data: &mut Vec<u8>, literal: usize) -> Result<bool, 
     if (data.len() - start).saturating_add(group.len().saturating_mul(4 + 16)) >= literal {
         return Ok(false);
     }
-    // Leading operands can separate wires that share a long tail. Try suffix
-    // order only once the group already warrants linking the digest lookup.
+    // Leading operands can separate wires with a common tail. Only literal
+    // lookup needs the group in wire order, so we can sort it in place here.
     if templates > 1 {
-        let mut by_suffix = group.to_vec();
-        by_suffix.sort_unstable_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
+        group.sort_unstable_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
         let end = data.len();
         let forward = data.split_off(start);
-        match template_rows(&by_suffix, data, end) {
+        match template_rows(group, data, end) {
             Ok((candidate, _)) if data.len() - start < forward.len() => rows = candidate,
             _ => {
                 data.truncate(start);
@@ -249,104 +245,4 @@ pub fn contains<const HASHED: bool>(groups: &[[u32; 2]], data: &[u8], wire: &[u8
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn interleaved_templates_share_either_end_without_aliasing() {
-        for reverse in [false, true] {
-            let mut wires = [[0; 128]; 32];
-            for (i, wire) in wires.iter_mut().enumerate() {
-                // Two operands interleave bodies with two different shared tails.
-                wire.fill((i / 2 % 2) as u8);
-                wire[0] = (i / 2) as u8;
-                wire[1] = (i % 2) as u8;
-                if reverse {
-                    wire.reverse();
-                }
-            }
-            let mut set: BTreeSet<_> = wires.iter().map(|w| w.as_slice()).collect();
-            set.insert(&[42]);
-            let Index {
-                directory,
-                data,
-                hashed,
-            } = encode(&set).unwrap();
-            assert!(hashed);
-            assert!(
-                data.len() < core::mem::size_of_val(&wires) / 3,
-                "{} bytes",
-                data.len()
-            );
-            for mut wire in wires {
-                assert!(contains::<true>(&directory, &data, &wire));
-                wire[64] ^= 1;
-                assert!(!contains::<true>(&directory, &data, &wire));
-            }
-        }
-    }
-
-    #[test]
-    fn suffix_order_alone_does_not_link_the_digest_lookup() {
-        let mut wires = [[0; 128]; 32];
-        for (i, wire) in wires.iter_mut().enumerate() {
-            wire.fill((i % 2) as u8);
-            wire[0] = i as u8;
-        }
-        let set = wires.iter().map(|w| w.as_slice()).collect();
-        let index = encode(&set).unwrap();
-        assert!(!index.hashed);
-        for wire in &wires {
-            assert!(contains::<false>(&index.directory, &index.data, wire));
-        }
-    }
-
-    #[test]
-    fn wide_operands_keep_literals_when_templates_would_grow_the_index() {
-        let wires = [[1; 64], [2; 64], [3; 64]];
-        let set = wires.iter().map(|w| w.as_slice()).collect();
-        let Index {
-            directory,
-            data,
-            hashed,
-        } = encode(&set).unwrap();
-        assert!(!hashed);
-        assert!(
-            data.len() <= core::mem::size_of_val(&wires) + 8,
-            "{} bytes",
-            data.len()
-        );
-        for wire in &wires {
-            assert!(contains::<false>(&directory, &data, wire));
-        }
-        assert!(!contains::<false>(&directory, &data, &[4; 64]));
-    }
-
-    #[test]
-    fn colliding_keys_still_require_the_entire_wire() {
-        let mut wires = [[0; 1024]; 3];
-        wires[1][0] = 1;
-        wires[1][800] = 1;
-        wires[2][300..600].fill(2);
-        let set = wires.iter().map(|w| w.as_slice()).collect();
-        let Index {
-            directory,
-            mut data,
-            hashed,
-        } = encode(&set).unwrap();
-        assert!(hashed);
-        let start = data.len() - wires.len() * 16;
-        let mut foreign = wires[1];
-        foreign[799] ^= 1;
-        // Force one search range for every query, including the foreign wire.
-        for wire in wires.iter().chain([&foreign]) {
-            for digest in data[start..].chunks_exact_mut(16) {
-                digest.copy_from_slice(&key(wire));
-            }
-            assert_eq!(
-                contains::<true>(&directory, &data, wire),
-                set.contains(wire.as_slice())
-            );
-        }
-    }
-}
+mod tests;
