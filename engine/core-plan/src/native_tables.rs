@@ -333,6 +333,7 @@ macro_rules! native_readers {
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
+            pub(crate) preview: bool,
             pub selectable_paragraphs: bool,
             /// Transitions can link the presentation reader without the UIKit interaction.
             pub selection_groups: bool,
@@ -357,6 +358,7 @@ macro_rules! native_readers {
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
+                    preview: false,
                     selectable_paragraphs: false,
                     selection_groups: false,
                     #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
@@ -415,6 +417,12 @@ impl NativeTables {
     /// The hostless style reader observes authored values through DevStyleSnapshot.
     pub const STYLE_SNAPSHOT: Self = Self {
         style_snapshot: true,
+        ..Self::DYNAMIC
+    };
+
+    /// A portable development session records commands without a presenter.
+    pub const PREVIEW: Self = Self {
+        preview: true,
         ..Self::DYNAMIC
     };
 
