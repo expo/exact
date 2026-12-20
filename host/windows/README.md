@@ -378,7 +378,14 @@ From the keyboard, select the file with the arrows, press Tab to reach
 **Preview** and press Enter. Escape or **Hide** closes the preview.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
-Only the preview command requests file contents.
+
+Choose **Photos** to see up to four pictures from the filtered page.
+Start at a selected picture or the first match. Use Left and Right
+to select a picture, then Enter to preview it. Page Up and Page Down
+switch groups. Escape closes the preview, then returns to the list
+at the selected file. Changing the filter also closes Photos.
+An unavailable picture keeps its name and place. Choose **Preview**
+to try reading it again. Files skips offline data in a chosen folder.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -390,6 +397,15 @@ Bind the key to one `image` with explicit dimensions and
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
 when reopening the preview.
+
+For groups of up to four thumbnails, call `begin_thumbnails` with
+`Answer::key()` before dispatch. On the serial worker, call
+`thumbnails` with the same key, distinct file IDs and a function
+that checks the grant and limits each read to 8 MiB. The reply lists
+sources in order. Show a fallback for an empty source. Set
+`Calls::cancellable` to true and forward retired keys to
+`cancel_thumbnails`. Pass `None` on close. See the
+[Files worker](files/main.rs) and [view](../../apps/files/app.contract).
 
 For embedded pictures, enable `embedded-pictures` and declare a native
 source in the [document binding](script_file.rs). Use
