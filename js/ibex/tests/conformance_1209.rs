@@ -1,4 +1,6 @@
-use exact_js_api::{EngineConfig, ExecutionMode, JsEngine, RuntimeFault, StatelessGrants};
+use exact_js_api::{
+    CompiledModule, EngineConfig, ExecutionMode, JsEngine, RuntimeFault, StatelessGrants,
+};
 use exact_js_ibex::{ActorState, IbexActorRuntime, IbexEngine};
 use exact_js_ibex_compile::compile_module;
 use exact_plan::Value;
@@ -97,7 +99,7 @@ export function guarded() {
 "#,
     )
     .unwrap();
-    let check = |call: &mut dyn FnMut(&str) -> Result<Value, RuntimeFault>| {
+    each_native_realm(&module, |call| {
         let fault = call("member").unwrap_err().to_string();
         assert!(
             fault.contains("ReferenceError: process is not defined"),
@@ -105,11 +107,54 @@ export function guarded() {
         );
         assert_eq!(call("bare").unwrap(), Value::str("undefined"));
         assert_eq!(call("guarded").unwrap(), Value::Bool(false));
-    };
+    });
+}
 
+/// A package function that reads a refused global is admitted with the read replaced
+/// by a throw (LLP 1192 D3). These sources are that rewrite as `js/admit` emits it
+/// (`seeded_ungranted_globals_and_lazy_trap_rewrite` holds the text). The error names
+/// the global, and it is the `ReferenceError` a read of an absent global raises.
+#[test]
+fn seeded_a_trapped_read_throws_an_error_that_names_the_global() {
+    let module = compile_module(
+        "trapped.js",
+        r#"
+export function read() {
+    return (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent;
+}
+export function caught() {
+    try {
+        return { window: (()=>{throw new ReferenceError("Native code may not read `window`");})(), ok: 1 };
+    } catch (error) {
+        return error instanceof ReferenceError ? error.message : "another error";
+    }
+}
+export function unreached(flag) {
+    return flag ? (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent : "safe";
+}
+"#,
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        let fault = call("read").unwrap_err().to_string();
+        assert!(
+            fault.contains("ReferenceError: Native code may not read `navigator`"),
+            "{fault}"
+        );
+        let message = Value::str("Native code may not read `window`");
+        assert_eq!(call("caught").unwrap(), message);
+        assert_eq!(call("unreached").unwrap(), Value::str("safe"));
+    });
+}
+
+/// Calls exports of `module` without arguments on the stateless engine, then on an actor.
+fn each_native_realm(
+    module: &CompiledModule,
+    check: impl Fn(&mut dyn FnMut(&str) -> Result<Value, RuntimeFault>),
+) {
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
     check(&mut |name| {
-        let outcome = engine.call_stateless(&module, name, &[], None)?;
+        let outcome = engine.call_stateless(module, name, &[], None)?;
         Ok(Value::from_bytes(&outcome.value_bytes).unwrap())
     });
     let mut actor =
@@ -117,7 +162,7 @@ export function guarded() {
             .unwrap();
     let instance = actor.instance();
     check(&mut |name| {
-        let (_, turn) = actor.call_turn(&instance, &module, name, &[], None)?;
+        let (_, turn) = actor.call_turn(&instance, module, name, &[], None)?;
         Ok(Value::from_bytes(&turn.value_bytes).unwrap())
     });
 }

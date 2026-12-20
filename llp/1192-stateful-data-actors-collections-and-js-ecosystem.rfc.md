@@ -105,7 +105,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
 | **App-authored** | Top-level | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused** | **Build-refused** |
 | **App-authored** | Inside reachable function | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused** | **Build-refused** |
 | **`node_modules`** | Top-level | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Build-refused** | **Build-refused** |
-| **`node_modules`** | Inside function | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Admitted as lazy runtime trap** (`ExactForbiddenGlobalError`) | **Build-refused** |
+| **`node_modules`** | Inside function | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Admitted as lazy runtime trap** (a `ReferenceError` that names the global) | **Build-refused** |
 
 Native app builds check the emitted module for uses of `Intl` (LLP 1172.005 E14).
 The stateless app carrier has no locale catalogue. Before emitting app bytecode,

@@ -1050,9 +1050,10 @@ fn inspect(
     report
 }
 
-/// Runs admission and rewrites any admitted `node_modules` lazy-trap sites to
-/// explicit `ExactForbiddenGlobalError` throws so emitted bundles never retain
-/// unrewritten forbidden globals, preserving valid syntax for shorthand object properties.
+/// Runs admission and rewrites any admitted `node_modules` lazy-trap sites to explicit
+/// throws so emitted bundles never retain unrewritten forbidden globals, preserving
+/// valid syntax for shorthand object properties. A trap throws the `ReferenceError`
+/// that a read of an absent global raises, with a message that names the global.
 pub fn admit_and_rewrite_traps(
     src: &str,
     origin: ModuleOrigin,
@@ -1068,7 +1069,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
         return Cow::Borrowed(src);
     }
     let traps = &report.admitted_traps;
-    let mut rewritten = String::with_capacity(src.len() + traps.len() * 64);
+    let mut rewritten = String::with_capacity(src.len() + traps.len() * 72);
     let mut cursor = 0usize;
     // Inspection consumes each trap's tokens before it records the next site.
     for trap in traps {
@@ -1077,7 +1078,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
             rewritten.push_str(&src[trap.byte_start..trap.byte_end]);
             rewritten.push_str(": ");
         }
-        rewritten.push_str("(()=>{throw new ExactForbiddenGlobalError(\"");
+        rewritten.push_str("(()=>{throw new ReferenceError(\"Native code may not read `");
         for ch in trap.symbol.chars() {
             match ch {
                 '\\' => rewritten.push_str("\\\\"),
@@ -1085,7 +1086,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
                 _ => rewritten.push(ch),
             }
         }
-        rewritten.push_str("\");})()");
+        rewritten.push_str("`\");})()");
         cursor = trap.byte_end;
     }
     rewritten.push_str(&src[cursor..]);
@@ -1270,7 +1271,7 @@ fn record_ungranted(
                 in_function: true,
                 shorthand_key,
                 disposition: Disposition::AdmittedLazyTrap,
-                reason: "wrapped as ExactForbiddenGlobalError runtime trap",
+                reason: "replaced by a throw that names the global",
             });
         }
         _ => {
