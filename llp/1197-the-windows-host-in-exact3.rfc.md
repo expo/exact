@@ -67,6 +67,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   neighbor for an arrow and native scrolling for Home and End.
   Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
+- **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)
+  a virtualized row by list ID, key and optional enclosing key. Use
+  the list index, including estimates for unmeasured rows. Return the
+  displayed list node, row top and height. A query cannot move the
+  [addressed window or its siblings](../engine/core-plan/src/state/list/revealed_tests.rs).
+  The presenter owns the actual scroll offset.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
@@ -87,6 +93,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   The presenter also checks the load identity so a late event cannot
   finish a second play of the same track. Keep video, native controls
   and loose plans outside this selection.
+  - [Player](../apps/player/app.contract) opens up to 32 local WAV
+    or MP3 files totaling at most 64 MiB. Read bounded snapshots from
+    the selected files. Only the window's map resolves a track ID.
+    Pass the bytes to [MediaSource.CreateFromStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream).
+    Never interpret a Contract source as a path or URL.
+  - Keep one [MediaPlayer](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplayer)
+    on a worker for the window. Give the worker the latest committed
+    track and a single pending wake. Preserve a load across pause and
+    resume. Retire it on replacement, removal or replay after completion.
+    Deliver the first completion to the window even while minimized.
+    [Check](../host/windows/tests/player/turn.rs) replacement followed by
+    replay of the original track and a duplicate completion.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
