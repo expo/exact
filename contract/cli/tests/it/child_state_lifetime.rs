@@ -487,3 +487,28 @@ component Label(value: string):
         assert_eq!(text(&runner, "label"), "visible");
     }
 }
+
+/// An arm a use's argument decides never shows keeps its child's state in
+/// the checker's slots and in the Lean program; only the plan leaves it out.
+#[test]
+fn a_decided_arm_keeps_its_childs_state_until_the_plan() {
+    let src = r#"component App
+  view
+    column
+      Button(loading=false)
+component Button(loading: bool)
+  view
+    if loading:
+      Spinner()
+    else:
+      text "go"
+component Spinner
+  state n = 0
+  view
+    text n
+"#;
+    let lean = contract::lean::lean(src, "App").unwrap();
+    assert!(lean.contains("\"n#"), "{lean}");
+    let plan = contract::compile(src).unwrap();
+    assert!(plan.slots.is_empty(), "the spinner's state is not lowered");
+}

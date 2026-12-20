@@ -1130,34 +1130,17 @@ fn nested_calls_explain_the_exhausted_action_budget() {
     );
 }
 
-/// Skipping an arm that can never show must not skip checking it: the
-/// unreachable `Label` still lacks its `theme` provider.
+/// The checker reads both arms of every `if`; only the expansion lowering
+/// uses leaves out an arm a use's arguments decide, and never an authored one.
 #[test]
-fn a_constant_false_arm_is_checked_but_not_materialized() {
-    for cond in ["false", r#""" != """#] {
-        let source = format!(
-            "component App\n  view\n    column\n      if {cond}:\n        Label()\n      text \"present\"\ncomponent Label\n  inject\n    theme: string\n  view\n    text theme\n"
-        );
-        let (expanded, errors) = super::expand_all(&crate::parse(&source).unwrap(), true);
-        assert!(
-            errors.iter().any(|e| e.id == "syntax-missing-provide"),
-            "if {cond}: {errors:?}"
-        );
-        assert_eq!(
-            expanded.instances.len(),
-            1,
-            "if {cond}: Label is not expanded"
-        );
-    }
-}
-
-#[test]
-fn only_a_constant_condition_drops_an_arm() {
+fn only_a_use_argument_drops_an_arm_and_only_for_lowering() {
     let file = crate::parse(
         r#"component App
   state busy = false
   view
     column
+      if false:
+        Spinner()
       Button(loading=false)
       Button(loading=true)
       Button(loading=busy)
@@ -1175,13 +1158,21 @@ component Spinner
 "#,
     )
     .unwrap();
-    let expanded = super::expand(&file).unwrap();
-    let spinners = expanded
-        .instances
-        .iter()
-        .filter(|i| i.component == "Spinner");
-    assert_eq!(spinners.count(), 2, "loading=true and loading=busy");
-    let live = crate::Node::walk(&expanded.root.view)
+    let spinners = |expanded: &super::Expanded| {
+        let all = expanded.instances.iter();
+        all.filter(|i| i.component == "Spinner").count()
+    };
+    let checked = super::expand(&file).unwrap();
+    assert!(checked.decided_arms);
+    assert_eq!(spinners(&checked), 4, "the checker sees every arm");
+    let (pruned, errors) = super::expand_pruned(&file, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        spinners(&pruned),
+        3,
+        "if false, loading=true and loading=busy"
+    );
+    let live = crate::Node::walk(&pruned.root.view)
         .find_map(|n| match n {
             crate::Node::When {
                 cond: Expr::Ident(name, _),

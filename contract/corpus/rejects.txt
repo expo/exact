@@ -599,6 +599,15 @@ component Label:
   view:
     text text color=accent
 ---
+== type-unknown-name
+# An arm that can never show is still checked.
+component App
+  view
+    column
+      if false:
+        text missing
+      text "present"
+---
 == syntax-missing-provide
 # An arm that can never show is still checked.
 component App

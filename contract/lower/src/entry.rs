@@ -345,6 +345,8 @@ fn lower_for_port_tier(
         } else {
             checked
         };
+    let pruned_owned = pruned(checked_ref, capture);
+    let checked_ref = pruned_owned.as_ref().unwrap_or(checked_ref);
     let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
     let (carried, carried_fallbacks) = crate::var_tokens::carry(checked_ref, &mut var_tokens);
     let checked = carried.as_ref().unwrap_or(checked_ref);
@@ -515,6 +517,27 @@ fn lower_for_port_tier(
         crate::action_bodies::prune(&mut plan, sites.as_mut(), &ex.action_instances);
     }
     Ok((plan, sites))
+}
+
+/// The checked expansion without the arms its uses' arguments decide never
+/// show. Every check read both arms; only the plan leaves them out. Each
+/// remaining slot keeps the type the checker gave it, or nothing is pruned.
+fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
+    let full = &checked.expanded;
+    if !full.decided_arms || !full.unexpanded.is_empty() {
+        return None;
+    }
+    let (expanded, errors) =
+        contract_syntax::inline::expand_pruned(checked.file, capture != CaptureSites::Verification);
+    if !errors.is_empty() {
+        return None;
+    }
+    let types = crate::components_frames::project_types(full, &checked.types, &expanded).ok()?;
+    Some(Checked {
+        file: checked.file,
+        types: types.unwrap_or_else(|| checked.types.clone()),
+        expanded,
+    })
 }
 
 /// A fallback expansion takes its declarations and types from the same check.

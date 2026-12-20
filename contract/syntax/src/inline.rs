@@ -134,6 +134,8 @@ pub struct Expanded {
     /// Non-empty only when closed-interface components bypass full expansion to prevent
     /// $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ frontend work.
     pub unexpanded: BTreeSet<String>,
+    /// Whether a use's arguments decide that an `if` arm never shows ([`expand_pruned`]).
+    pub decided_arms: bool,
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -251,7 +253,7 @@ pub fn expand_all(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
 }
 
 fn expand_hygienic(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxError>) {
-    let (mut expanded, errors) = expand_with_sites(file, capture_callers, false, None);
+    let (mut expanded, errors) = expand_with_sites(file, (capture_callers, false, false), None);
     hygiene(&mut expanded, file);
     (expanded, errors)
 }
@@ -259,7 +261,7 @@ fn expand_hygienic(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxE
 /// [`expand_all`] before [`hygiene`]: what the type pass checks, so a
 /// caller's own names are still the author's when a `let` is refused.
 pub fn expand_checked(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
-    expand_with_sites(file, true, false, None)
+    expand_with_sites(file, (true, false, false), None)
 }
 
 /// [`expand_checked`] keeping closed-interface components in `unexpanded` uninlined so
@@ -271,16 +273,17 @@ pub fn expand_checked_selective(
     unexpanded: &BTreeSet<String>,
 ) -> (Expanded, Vec<SyntaxError>) {
     if unexpanded.is_empty() {
-        return expand_with_sites(file, capture_callers, false, None);
+        return expand_with_sites(file, (capture_callers, false, false), None);
     }
-    let (mut expanded, errors) = expand_with_sites(file, capture_callers, false, Some(unexpanded));
+    let (mut expanded, errors) =
+        expand_with_sites(file, (capture_callers, false, false), Some(unexpanded));
     expanded.unexpanded = unexpanded.clone();
     (expanded, errors)
 }
 
 /// Expand with ownership identities but without retaining component caller spans.
 pub fn expand_checked_for_verification(file: &File) -> (Expanded, Vec<SyntaxError>) {
-    expand_with_sites(file, false, false, None)
+    expand_with_sites(file, (false, false, false), None)
 }
 
 /// [`expand_all`] with every typed prop's and inject's argument ascribed
@@ -289,7 +292,15 @@ pub fn expand_checked_for_verification(file: &File) -> (Expanded, Vec<SyntaxErro
 /// semantics' checker to judge. The plan compiler expands without it.
 /// Its calls are renamed apart as the plan's are ([`hygiene`]).
 pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
-    let (mut expanded, errors) = expand_with_sites(file, true, true, None);
+    let (mut expanded, errors) = expand_with_sites(file, (true, true, false), None);
+    hygiene(&mut expanded, file);
+    (expanded, errors)
+}
+
+/// [`expand_all`] without each `if` arm a use's arguments decide never shows
+/// (`Button(loading=false)` around `if loading:`), for lowering after the checks.
+pub fn expand_pruned(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxError>) {
+    let (mut expanded, errors) = expand_with_sites(file, (capture_callers, false, true), None);
     hygiene(&mut expanded, file);
     (expanded, errors)
 }
@@ -332,8 +343,8 @@ pub fn expand_selective_sites(
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
-    let (mut expanded, mut errors) =
-        expand_prepared(&called, capture_callers, false, Some(compiled), sites);
+    let flags = (capture_callers, false, true);
+    let (mut expanded, mut errors) = expand_prepared(&called, flags, Some(compiled), sites);
     expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
@@ -410,25 +421,23 @@ fn absent(span: crate::Span) -> Expr {
     Expr::Ident("?".into(), span)
 }
 
+/// `flags`: capture callers, ascribe typed props, prune decided arms.
 fn expand_with_sites(
     file: &File,
-    capture_callers: bool,
-    typed_props: bool,
+    flags: (bool, bool, bool),
     compiled: Option<&BTreeSet<String>>,
 ) -> (Expanded, Vec<SyntaxError>) {
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) =
-        expand_prepared(&called, capture_callers, typed_props, compiled, None);
+    let (expanded, mut errors) = expand_prepared(&called, flags, compiled, None);
     called_errors.append(&mut errors);
     (expanded, called_errors)
 }
 
 fn expand_prepared(
     file: &File,
-    capture_callers: bool,
-    typed_props: bool,
+    (capture_callers, typed_props, prune): (bool, bool, bool),
     compiled: Option<&BTreeSet<String>>,
     compiled_sites: Option<&BTreeSet<(String, crate::Span)>>,
 ) -> (Expanded, Vec<SyntaxError>) {
@@ -544,6 +553,8 @@ fn expand_prepared(
         instance: 0,
         capture_callers,
         typed_props,
+        prune,
+        decided_arms: false,
         compiled,
         compiled_sites,
         errors: Vec::new(),
@@ -620,6 +631,7 @@ fn expand_prepared(
         requests: ctx.requests,
         early,
         unexpanded: BTreeSet::new(),
+        decided_arms: ctx.decided_arms,
     };
     (expanded, errors)
 }
@@ -691,6 +703,9 @@ struct Ctx<'a> {
     capture_callers: bool,
     /// Ascribe every typed prop's and inject's argument (`expand_typed`).
     typed_props: bool,
+    /// Leave out each arm a use's arguments decide never shows ([`expand_pruned`]).
+    prune: bool,
+    decided_arms: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
     /// Optional per-use-site filter for compiled-once retention (`(name, span)`).
@@ -875,32 +890,24 @@ fn inline_when(
             depth: ctx.gates.len() + 1,
         })
     });
+    let written = use_node::constant(cond);
     let cond = subst_expr(cond, subst);
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
-    let const_bool = |e: &Expr| match e {
-        Expr::Bool(b, _) => Some(*b),
-        Expr::Binary(crate::ast::BinOp::Ne, l, r, _) => match (l.as_ref(), r.as_ref()) {
-            (Expr::Str(a, _), Expr::Str(b, _)) => Some(a != b),
-            (Expr::Bool(a, _), Expr::Bool(b, _)) => Some(a != b),
-            _ => None,
-        },
-        Expr::Binary(crate::ast::BinOp::Eq, l, r, _) => match (l.as_ref(), r.as_ref()) {
-            (Expr::Str(a, _), Expr::Str(b, _)) => Some(a == b),
-            (Expr::Bool(a, _), Expr::Bool(b, _)) => Some(a == b),
-            _ => None,
-        },
-        _ => None,
+    // An authored constant arm stays in the plan, where the web checks read it.
+    let decided = use_node::constant(&cond).filter(|_| written.is_none());
+    ctx.decided_arms |= decided.is_some();
+    let (then_shown, otherwise_shown) = match decided.filter(|_| ctx.prune) {
+        Some(shown) => (shown, !shown),
+        None => (true, true),
     };
-    let skip_then = const_bool(&cond) == Some(false);
-    let skip_else = const_bool(&cond) == Some(true);
     ctx.push_arm(tag, 0, Some(cond.clone()));
-    let then = ctx.materialize_if(!skip_then, |ctx| inline_nodes(then, subst, ctx));
+    let then = inline_nodes(if then_shown { then } else { &[] }, subst, ctx);
     ctx.pop_arm();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
     ctx.push_arm(tag, 1, Some(negated));
-    let otherwise = ctx.materialize_if(!skip_else, |ctx| inline_nodes(otherwise, subst, ctx));
+    let otherwise = inline_nodes(if otherwise_shown { otherwise } else { &[] }, subst, ctx);
     ctx.pop_arm();
     out.push(Node::When {
         tag,
