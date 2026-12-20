@@ -1,3 +1,4 @@
+import Foundation
 import os
 
 private let probingSettings = CommandLine.arguments.contains("--exact-settings-dir")
