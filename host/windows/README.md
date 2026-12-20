@@ -9,6 +9,25 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
+## Name a display window
+
+Put one `head` directly inside the root column or row. Bind its
+`title` to the whole caption you want users to see in the task
+switcher. For example, [Player](../../apps/player/app.contract)
+uses the current track.
+
+```text
+      head title=(track.title == "" ? "Player" : `${track.title} — Player`)
+```
+
+Keep the head mounted. Only the title is supported. An absent or
+empty title, a null character or more than 4,096 UTF-8 bytes gives
+the window the default title, **Exact**.
+
+[Files](../../apps/files/app.contract) includes the path within the chosen
+folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
+unsaved until you undo them all. Typing a draft leaves the title alone.
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
@@ -219,7 +238,7 @@ disabled states. See [Files](../../apps/files/app.contract).
 
 Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
 packaged app's [Sources](files/main.rs) implementation. Put one
-permanent, single-line input above the list. Give it a label and a
+permanent input or textarea above the list. Give it a label and a
 maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
 string. The input action alone writes that string. Its first statement
 must assign the argument directly to the bound state, before any reset.
@@ -244,6 +263,10 @@ so its scroll position resets with the cursor.
 The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
+
+Use a plain `textarea` to preserve line breaks when pasting text.
+Windows converts CRLF to LF before sending the edit. Use LF in the
+initial string. Enter inserts a line break. Tab leaves the field.
 
 ## Open a Markdown note
 
