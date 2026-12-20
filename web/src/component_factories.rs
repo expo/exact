@@ -755,6 +755,51 @@ if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
         );
     }
 
+    #[test]
+    fn a_refused_action_prop_points_at_the_callers_action() {
+        let app_json = r#"{"name":"spans","id":"com.example.spans","app":{"id":"com.example.spans","name":"spans"}}"#;
+        let src = r#"component App
+  state total = 0
+  action add(k: number)
+    total = total + sin(k)
+  action subtract(k: number)
+    total = total - sin(k)
+  action reset(base: number, k: number)
+    total = base + k
+  view
+    column
+      text `total:${total}`
+      Stepper(up=add, down=reset(sin(total)))
+      Stepper(up=reset(0), down=subtract)
+
+component Stepper
+  props
+    up: action(number)
+    down: action(number)
+  view
+    row
+      button "Up" press=up(1)
+      button "Down" press=down(1)
+"#;
+        let (_dir, env) = build_app(app_json, src, false);
+        let expected = [
+            ("use_action:0:0", 3, 3),
+            ("use_action:0:1:c0", 12, 7),
+            ("use_action:1:1", 5, 3),
+        ];
+        assert_eq!(env.findings.len(), expected.len(), "{:?}", env.findings);
+        for (d, (site, line, column)) in env.findings.iter().zip(expected) {
+            assert_eq!(d.actual.as_deref(), Some(site), "{d:?}");
+            assert!(d.message.contains("Sin"), "{d:?}");
+            let range = d
+                .range
+                .as_ref()
+                .unwrap_or_else(|| panic!("no range: {d:?}"));
+            assert!(range.file.ends_with("app.contract"), "{d:?}");
+            assert_eq!((range.line, range.column), (line, column), "{d:?}");
+        }
+    }
+
     /// Slice B framed components on web (`LLP 1243.002` D3):
     /// 1. Stateful sibling components with local state, local actions, typed curried
     ///    `action(string)` props, and nested DAG child defs compile once into top-level
