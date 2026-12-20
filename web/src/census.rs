@@ -61,6 +61,7 @@ pub(crate) struct PublicationWork {
     pub(crate) initializer_visits: std::cell::Cell<usize>,
     pub(crate) owner_paths: std::cell::Cell<usize>,
     pub(crate) selection_tables: std::cell::Cell<usize>,
+    pub(crate) route_hash_rows: std::cell::Cell<usize>,
     pub(crate) codec_builds: std::cell::Cell<usize>,
     pub(crate) scope_key_builds: std::cell::Cell<usize>,
     pub(crate) handler_node_visits: std::cell::Cell<usize>,

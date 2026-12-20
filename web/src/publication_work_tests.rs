@@ -186,6 +186,7 @@ fn development_routes_share_the_codec_scope_and_selection_table() {
         }
         let work = &census.publication_work;
         assert_eq!(work.selection_tables.get(), 1);
+        assert_eq!(work.route_hash_rows.get(), count);
         assert_eq!(
             (work.codec_builds.get(), work.scope_key_builds.get()),
             (1, 1)
