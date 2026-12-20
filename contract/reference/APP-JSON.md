@@ -12,6 +12,10 @@ The schema covers more than any one host supports. Run `exact check ios` or `exa
 ```json
 {
   "app": { "id": "com.example.sample", "name": "Sample" },
+  "host": {
+    "ios": { "bundleId": "com.example.sample-ios" },
+    "android": { "applicationId": "com.example.sample_android" }
+  },
   "name": "Sample",
   "start_url": "/",
   "icons": [{ "src": "assets/icon-1024.png", "purpose": "any maskable" }],
@@ -23,6 +27,13 @@ Rebuild each target after changing the manifest or grants. Run `exact build ios`
 
 ## Identity and install
 
+Keep `app.id` stable. It identifies the app in the compiled plan and gives `web_settings` its default namespace. If your store listings use different identifiers, set either or both of the following keys in the same `app.json`.
+
+- `host.ios.bundleId` sets the bundle identifier for iOS builds and signing. It defaults to `app.id`. Use at least two nonempty parts separated by dots, with ASCII letters, digits or hyphens in each part.
+- `host.android.applicationId` sets the package name for APKs and Play. It defaults to `app.id` with each hyphen replaced by an underscore. An explicit value needs at least two dot-separated parts. Start each with an ASCII letter and use only ASCII letters, digits and underscores.
+
+Check both identifiers before updating an existing app. Android keeps persisted state in the installed package's private preferences. iOS keeps it in the app's preferences and includes `app.id` in the key when it differs from the bundle identifier. The iOS account Keychain service uses the bundle identifier. Changing identifiers does not migrate saved state or credentials.
+
 To publish a web app manifest with a static site, set `start_url` to a path such as `/` and list at least one icon in `icons`. The build includes `id`, `name`, `short_name`, `display`, `start_url`, `theme_color`, `background_color`, `launch_handler.client_mode`, `share_target` and `icons` when supplied.
 
 Use the optional `host.web.head` array for extra tags. Omitting it has the same effect as supplying an empty array.
@@ -30,7 +41,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | Key | Value | What it does |
 |---|---|---|
 | `$schema` | path or URL | An editor uses this for completions and checks. An app under `apps/` can use `../../tools/browser/app.schema.json`. |
-| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Apple uses it as the bundle identifier. Set `name` to the native display name. The defaults for `version` and `buildNumber` are `"1.0.0"` and `"1"`. `origin` names the web sign-in origin. `command` names an Exact 2 CLI shim. |
+| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Set `name` to the native display name. The defaults for `version` and `buildNumber` are `"1.0.0"` and `"1"`. `origin` names the web sign-in origin. `command` names an Exact 2 CLI shim. |
 | `name` | string | The full name in the web manifest and the default web page title. |
 | `short_name` | string | The name where space is short, such as a home screen or a dock tile. |
 | `id` | string | The web manifest's `id`; usually the same as `app.id`. |
@@ -115,7 +126,7 @@ Which packages and native modules the app links, and how each is configured.
 
 List the capabilities your operations require in `app.json`. Run `exact check` with a target, such as `exact check ios`, to catch a missing capability (`manifest-grant-missing`). A check without a target can pass with a missing grant.
 
-Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, only the `writeText` statement from `@exact/clipboard` runs from Contract. The table below lists declared capabilities, including ones a host refuses.
+Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement. A standalone iOS app without collections, Canvas drawers or `worlds` can also call `startAudioRecording` and `stopAudioRecording` from `@exact/media`. The table below lists declared capabilities, including ones a host refuses.
 
 - For `manifest-usage-description-missing`, add the Apple usage text in `apple.permissions`.
 - For `manifest-android-permission-missing`, add the Android permission and its purpose in top-level `permissions`.
@@ -151,7 +162,7 @@ Contract refuses imports of standard package streams (`contract-module-stream-un
 | `webview.partition.admin` | `@exact/webview` | `listPartitions` and `deletePartition` (also requires `webview.partition.attach`) |
 | `webview.partition.attach` | `@exact/webview` | A `WebView` in a storage partition, `listPartitions` and `deletePartition` |
 
-For a [web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
+For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
 
 The manifest cannot scope a standard package grant to a URL origin or path prefix. Both `@exact/oauth` operations fail with `manifest-grant-scope-owed`. The same applies to `enqueueTransfer` on iOS, macOS and Linux. Android and the web refuse that operation with `contract-module-target-unsupported`.
 
@@ -312,7 +323,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.ios` takes, among others, `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes` and `urlSchemes`; raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `workspace`, `prewarmReader` and `workerEngine`. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes` and `urlSchemes`; raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `workspace`, `prewarmReader` and `workerEngine`. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |

@@ -569,6 +569,8 @@ On the iOS 27.2 Duo simulator, open `card-1016`, tap Info and leave Map selected
 
 The reference returned to the start. The port kept the reader at the end in both presentations. To distinguish restoration from following the end, repeat with a 69 point scroll. The inspector could show 33 points of travel. Folding restored all 69. Repeat once more and scroll back 26 points in the inspector. Both the sheet and inspector then showed 7 points of travel. A new choice supersedes the saved distance (LLP 1263.001 D1).
 
+On a 3× Duo simulator running iOS 27.2, start 69 points down the sheet and open a column with 49⅔ points of travel. Fold without scrolling and the sheet returns to 69. Repeat and scroll back one physical pixel in the column. The map starts six points below the list’s top in both the column and the returning sheet. Relative to the resting position of 55⅓ points, that retains 49⅓ points of scroll. Treating half a point as rounding restored 69 and put the map 13⅔ points above the top.
+
 The picker in the port measured 44 points high in both presentations, compared with 34.3 in the reference. Tap 21 points above and below the center of each segment before folding, in the sheet and after reopening. Each tap switched the visible list. These checks cover settled positions and touch targets on the simulator. They do not measure the transition on hardware.
 
 ### R83. Does the list move with the sheet?
@@ -753,6 +755,86 @@ In the open Duo simulator the list now occupied (0, 0, 951, 635) throughout the 
 Repeat R36 on iOS 27.2 with a four-second pause after each hinge change. On reopening, removing the primary from its parent could reenter placement of the same columns. The split still named the primary, but the primary had no split parent. The field retained `eu` and could not accept the next letter.
 
 Record sidebar ownership before the first removal callback (LLP 1263.001 D1). The port and reference both accepted `eur` without another tap. The first result started 40⅓ points below the list top at all three stops. Its left edge moved from 340 to 20 and back to 340. Repeat with a drag that dismisses the keyboard and require it to stay down (LLP 1263.002 D1).
+
+### R100. Can the split change without moving the inspector?
+
+In `zoomed_inspector` on macOS 27.0.1, add 19 points on the left of the split at 125% zoom. Only the detail touches that edge. Read the split through the inspector’s `exactNativeChain`. Expect 19 on the split and 3 on the list. A stale parent reading fails even if the first row stays put.
+
+Add 7 points above the split’s children, 20 above the inspector’s content and 15 to the window’s 52. The session and window report 67 window points. The split reports 60.6 page points and the inspector 80.6. At 50% they report 141 and 161 page points. Check the local variable, automatic clip insets and displayed row, then remove the additions separately (LLP 1252).
+
+The right edge also depends on the frame. A pane ending at 1151.6 in a 1152-point page cleared 0.4 points before the list began. With 5 points on the split and 8 on the pane, AppKit supplied 12.6 on the right. Adding both insets in full overcounts that edge.
+
+### R101. Which row stays visible when the results title returns?
+
+On the iOS 27.2 Duo simulator, start at `/`, search for `e` and drag up as in R97. Leave the keyboard dismissed. Fold and reopen twice, waiting four seconds after each hinge change. Read the top of result 1004 in window coordinates and subtract the top of the list’s accessible rectangle. Check the preceding row visually as well.
+
+The list began at 24 points after the drag. Reopening placed the large title above it and moved the visible edge to 82. Holding result 1004 at 126⅓ window points reduced its distance from the visible edge from 102⅓ to 44⅓. The preceding row disappeared behind the title. In two reference runs the top of result 1004 on the first reopening differed by 52 points. Use the visible edge as the guide.
+
+The results controller keeps the same route through the move. UIKit can briefly supply 58 points of top inset and adjust the offset from 148 to 90. When UIKit withdraws the inset the controller can still report the full 82. During a fold a report with zero clearance can precede the final 24. Use the final adjusted inset of each update for the result list (LLP 1245.000 S3). No separate position or delayed correction is needed.
+
+On two Duo simulators result 1004 stayed 102⅓ points below the visible edge at all five stops. The preceding row remained visible. The keyboard stayed down. Tap the field and add `u`. The first result started 40⅓ points below the visible edge in both runs.
+
+### R102. Which inset scales in a sheet presented by another sheet?
+
+On macOS 27.0.1, open two sheets in succession. Leave both open while changing page zoom from the second sheet. At 125% the document’s 32 window points occupy 25.6 page points. Read the latter through `env(safe-area-inset-top)`. The hierarchy still reports 32 for the session, 23 for the presenter and 31 for the child. Reading the session view’s scaled inset in the hierarchy gave 26 after rounding and failed the check.
+
+Change the child’s top inset to 43, the presenter’s to 42 and add 53 to the document. At 50% the document now reports 170 page points. The child’s local variable still gives 43. Restore the child while zoomed out, then restore the other insets and return to 100%. Check all three readings and both ancestor frames at each stop on both delivery paths (LLP 1263.000 D6).
+
+### R103. Does a slow search keystroke mean the editor lost focus?
+
+On the iOS 27.2 Duo simulator, begin a search with no selected detail. Enter `e`, then type one letter after each fold and reopening until the query reads `europ`. Type the final `e` without changing displays. Record when XCTest sends each event, the field value and the position of the first result.
+
+One run took 520 seconds and passed. Starting on the first reopening, XCTest waited 60 seconds for an animation notification before each event and another 60 afterward. In all 103 samples during the first wait the main thread was idle. Screenshots showed `eu` before delivery and `eur` during the second wait. In another stalled run, only the blinking caret was animating on the layers we could observe after the fold. Passing runs also had a blinking caret. These observations leave the missing notification unexplained.
+
+Check selection separately. Double-tap `europe` to select it, fold and type `e`. Restore the word, select it, reopen and repeat. Both edits replaced the word. A retained string alone would miss a lost selection (LLP 1263.002 D1).
+
+### R104. What survives repeated changes of sidebar ownership?
+
+Keep the query at `e` for six round trips. At each stop check the keyboard, field, list and first result. Every third of a second, walk the layer tree of each window in the scene. Keep weak references so the measurement itself releases the layers between samples. Count a detached button only when its layer survives outside those trees. Compare the same posture after each transition.
+
+In Landmarks the list ended at 374 points folded and 405 open. The first result stayed 40⅓ points below the visible top. The open scene settled at 458 attached layers. The number of detached search Close buttons rose from two after the first reopening to seven after the sixth. The number of detached Clear buttons stayed at two. Suppressing animation around the two primary column assignments did not stop the growth. This measures retention during the run. It does not establish a permanent leak or explain the wait in R103.
+
+A separate two-column UIKit split with a search controller lost keyboard focus on collapse. Restoring focus after collapse and expansion kept the field editable. In that trial the total number of observed live layers on reopening stayed between 224 and 225.
+
+A Landmarks trial kept the split mounted with no selected detail and asked UIKit to show the primary on collapse. Asking the active field to resume after each change left only one detached Close button. All six folds lost the keyboard, yet the list still stopped at 374. On reopening the field measured 220 points wide instead of 587. Check the keyboard, the native editor frame and the list clearance together (LLP 1263.001 D1).
+
+With UI automation disconnected, activate search and insert `e` through the field. Across six round trips the detached Close count again reached seven. The focused field measured 362 points folded and 587 open. Resigning before both transfers held the count at one but left the reopened field at 216 points and the results heading out of view. Resigning only on the way out of the split still left seven buttons. Resigning only on the way in lost focus during the run. These observations do not establish a cause for the animation wait.
+
+### R105. Who settles a marked range when the toolbar changes?
+
+On the Duo simulator with iOS 27.2, start once open and once folded. In the active search field insert `e`, then call `setMarkedText` with `u` and the caret after it. Check the first responder, field identity, text, marked substring and caret offset before and after changing posture. Repeat in a two-column UIKit split with the search controller on the primary navigation item. Let that split collapse to the primary and resume editing after collapse or expansion if necessary.
+
+In both directions, both applications started with `eu` and a marked `u`. Each settled with a different focused field, `eu`, no marked range and the caret at offset two. Landmarks showed the three Europe results. The replacement field measured 362 points folded and 587 open in both applications. The native input owns this transition. Recreating the old mark would start a composition in a different input. This probe exercises a programmatic mark. Check candidate selection with a live input method separately.
+
+### R106. Can the same split own search through a fold?
+
+On Duo with iOS 27.2, use the primary for collapse while search has no selected detail. Keep the split attached even during the interval when UIKit has expanded and the projection still has no columns. Repeat R104. All twelve stops had one keyboard and a reachable first result. The field measured 362 points folded and 587 open. The visible list ended at 374 and 405 respectively. The count of detached Close buttons stayed at one across six round trips. With the sidebar detached on each fold it reached seven.
+
+Check the selection separately. By the expansion delegate callback the old field had left its window. UIKit focused its replacement with the caret at the end and typing `e` changed a selected `europe` to `europee`. Capturing before the size transition and restoring the selection into a replacement at the end caret gave `e` after both moves. In separate trials, opening Alps while folded and returning kept the query and results. Closing search while folded and reopening left the keyboard and results dismissed.
+
+### R107. What clips a card before the context menu opens?
+
+Hold Mount Fuji in the Asia row on the iPhone 17 Pro simulator with iOS 27.2. The card widened while its top and bottom stayed at the original row edges. The rounded corners returned as the menu appeared. Returning a preview with the default target reproduced the same cut.
+
+Target the enclosing controller and convert the live center and axes as for a drag. Both edges and the shadow clear the row during the initial lift. In the link menu probe, scroll and scale the strip between configuration and highlight. Require the original control, a clear background and the transformed target outside the clipping strip. Disable the link and require no custom highlight.
+
+### R108. Can the gallery fill the bottom band without moving a card?
+
+On the iOS 27.2 simulator the gallery cut off the second row at y = 840 on a 402 by 874 phone and at y = 635 on a 951 by 669 open Duo. Extend the page through the bottom band. Leave the scroll view on automatic adjustment and give the stationary badge overlay its own local bottom padding. In a nested controller the window can report zero while the overlay needs 34 points.
+
+The taller pane also enlarged the photo by 17 points. For this full-height gallery, subtract half the window bottom inset from the photo height and a fifth from the strip height before applying the 140-point minimum. Compare the initial screen, scroll to the last row and toggle badges. The first card stayed at y = 449 on the phone and 377⅔ on Duo. The last row still ended at 840 and 635. The photos filled the bottom band in both Duo postures. On a 375 by 667 simulator with iOS 26.5 the last row ended at 667 in both builds. A tap at the badge button’s center opened and closed the badges even though the automation query reported the button as unhittable.
+
+### R109. Can a scrolled caption obscure a stationary button?
+
+On the SE simulator from R108, scroll to the last row. The badge toggle kept its 48 by 46 frame at (298, 605). The caption behind it filled a 196 by 66 rectangle at (238, 601). XCTest reported the button as unhittable. Dragging just that strip sideways by 200½ points restored the hit. Tapping the button's center worked in both positions.
+
+Order the existing automation entries using the window hit (LLP 1172.015). With the same app plan and bytecode, XCTest found one hittable toggle at launch, at the last row, after opening badges and after closing them. Check the button by identifier at each stop. This measures automation. The container test checks the accessibility list separately.
+
+### R110. Can AppKit observe the map in a release build?
+
+Search for Fuji in Landmarks and select Map. In a stripped release with conditional Swift runtime records, AppKit started tracking the scroll separator as the map entered the window. Objective-C could not find the class for the map subclass's metaclass and aborted. The development build opened the map.
+
+With LLP 1258.002 D3, the signed release opened both the main map and the map in Mount Fuji's Info pane. At 900 by 700, scroll the gallery by 435 points, resize to 390 by 550 and return. The gallery captures before and after matched byte for byte. Repeat the resize with Activities selected in Info. Those captures matched too. These checks cover settled content. They do not measure the animation between sizes.
 
 ## Confidence and exit criteria
 

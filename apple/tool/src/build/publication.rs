@@ -16,24 +16,36 @@ pub(super) fn check_extensions(manifest: &serde_json::Value) -> Result<()> {
     )))
 }
 
-/// Apply the opt-in before linking because the Simulator reads its Keychain
+/// Resolve the ID before linking because the Simulator reads its Keychain
 /// group from the executable even when the bundle has an ad hoc signature.
 pub(super) fn manifest_id(
     action: &BuildAction<'_>,
     manifest: &contract::Manifest,
+    options: Options,
 ) -> Result<Option<String>> {
-    if !matches!(action, BuildAction::LinkSimulatorApp) {
-        return Ok(None);
-    }
-    if !manifest.json["app"]["id"].is_string() {
-        return Err("--manifest-id requires an explicit app.id in app.json".into());
-    }
-    let id = &manifest.id;
-    exact_apple_stamp::plist::validate_bundle_id(id).map_err(|error| error.to_string())?;
+    let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
+    let declared = bundle.or(manifest.json["app"]["id"].as_str());
+    let id = match (action, declared) {
+        (BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp, Some(id)) => id,
+        (BuildAction::LinkSimulatorApp, None) => {
+            return Err(Failure::check(
+                "--manifest-id requires an explicit app.id in app.json",
+            ));
+        }
+        (BuildAction::Link | BuildAction::LinkOwn(core_product::Own::Core), _) => {
+            let device_app = !options.simulator && !options.development;
+            return Ok(bundle.filter(|_| device_app).map(str::to_owned));
+        }
+        _ => return Ok(None),
+    };
+    exact_apple_stamp::plist::validate_bundle_id(id)
+        .map_err(|error| Failure::check(error.message))?;
     if id.contains('_') {
-        return Err("use only letters, digits, periods and hyphens in app.id for Simulator".into());
+        return Err(Failure::check(
+            "use only letters, digits, periods and hyphens in the iOS bundle identifier",
+        ));
     }
-    Ok(Some(id.clone()))
+    Ok(Some(id.to_owned()))
 }
 
 pub(super) fn identifier(
@@ -173,15 +185,17 @@ impl Publication {
         source: &Path,
         input: Option<BuildInput>,
     ) -> Result<Self> {
-        prebuilt::stamp_with_session(
-            compile_session,
+        prebuilt::stamp_with(
             session,
             || Output::claim(out),
             source,
             &self.data_app,
             |_| Ok(()),
-            Some(self),
-            input,
+            Some(prebuilt::Edit {
+                previous: self,
+                compiler: compile_session,
+                input,
+            }),
         )
     }
 }

@@ -8,6 +8,21 @@ use std::ops::Range;
 const CODE: u32 = 0x126553ff;
 const GROUP: usize = 32;
 
+#[derive(Clone, Copy)]
+pub enum Format {
+    Bold,
+    Italic,
+    Code,
+    Strike,
+}
+
+#[cfg(windows)]
+pub(super) struct Formatting {
+    pub at: Range<usize>,
+    pub text: String,
+    pub selection: Range<usize>,
+}
+
 fn style(source: &str) -> md::Styled {
     // Reveal all syntax. A hidden delimiter would change TSF hit testing.
     let end = source.encode_utf16().count() as u32;
@@ -164,15 +179,26 @@ impl Index {
 fn independent(source: &str) -> bool {
     let mut markers = 0;
     let mut brackets = 0;
-    for byte in source.bytes() {
+    // Between letters or digits an underscore cannot open or close
+    // emphasis. A star between spaces has neither flank. A single
+    // tilde cannot pair with a strikethrough delimiter.
+    for (i, byte) in source.bytes().enumerate() {
+        // Slice only at the ASCII markers below, on UTF-8 boundaries.
+        let before = || source[..i].chars().next_back().unwrap_or(' ');
+        let after = || source[i + 1..].chars().next().unwrap_or(' ');
         match byte {
+            b'_' if before().is_alphanumeric() && after().is_alphanumeric() => (),
+            b'*' if before().is_whitespace() && after().is_whitespace() => (),
+            b'~' if before() != '~' && after() != '~' => (),
             b'[' | b']' => brackets += 1,
-            b'\\' | b'<' | b'>' => return false,
             b'`' | b'*' | b'_' | b'~' => markers += 1,
             _ => {}
         }
     }
-    if md::has_fence_marker(source) || md::has_table_rule(source) {
+    // Escapes and angle links stop at a line break. A quote prefix
+    // can change which paragraph the next line continues.
+    let quoted = source.contains('>') && source.lines().any(|s| s.trim_start().starts_with('>'));
+    if quoted || md::has_fence_marker(source) || md::has_table_rule(source) {
         return false;
     }
     if markers == 0 && brackets == 0 && !source.contains("://") {
@@ -180,12 +206,8 @@ fn independent(source: &str) -> bool {
     }
     let parsed = style(source);
     // A URL on a line by itself can become an embed only after a split.
-    if brackets != 2 * parsed.links.len()
-        || parsed
-            .paragraphs
-            .iter()
-            .any(|p| p.kind == md::ParagraphKind::Embed)
-    {
+    let embed = |p: &md::Paragraph| p.kind == md::ParagraphKind::Embed;
+    if brackets != 2 * parsed.links.len() || parsed.paragraphs.iter().any(embed) {
         return false;
     }
     // Code delimiters include padding spaces. Counting those spaces as
@@ -193,15 +215,11 @@ fn independent(source: &str) -> bool {
     let units: Vec<_> = source.encode_utf16().collect();
     let paired = parsed
         .delimiters
-        .iter()
+        .into_iter()
         .flat_map(|(open, close)| [open, close])
-        .map(|range| {
-            units[range.start as usize..range.end as usize]
-                .iter()
-                .filter(|&&unit| unit != u16::from(b' '))
-                .count()
-        })
-        .sum::<usize>();
+        .flat_map(|r| &units[r.start as usize..r.end as usize])
+        .filter(|&&unit| unit != u16::from(b' '))
+        .count();
     markers == paired
 }
 
@@ -305,6 +323,44 @@ pub struct Markdown {
 }
 
 impl Markdown {
+    // Parse from a known restart. Fold the two delimiters and the text
+    // between them into one undoable splice, leaving both margins intact.
+    #[cfg(windows)]
+    pub(super) fn format(&self, at: Range<usize>, format: Format) -> Option<Formatting> {
+        let block = |p| {
+            let line = self.text.char_to_line(self.text.utf16_cu_to_char(p));
+            around(&self.index.blocks, line)
+        };
+        let range = block(at.start).start..block(at.end).end;
+        let base = self
+            .text
+            .char_to_utf16_cu(self.text.line_to_char(range.start));
+        let source = lines(&self.text, range).to_string();
+        let command = match format {
+            Format::Bold => md::Command::Bold,
+            Format::Italic => md::Command::Italic,
+            Format::Code => md::Command::Code,
+            Format::Strike => md::Command::Strike,
+        };
+        let local = md::Range::new((at.start - base) as u32, (at.end - base) as u32);
+        let edit = md::edit(&source, local, command);
+        let start = base + edit.replacements.first()?.0.start as usize;
+        let mut end = start;
+        let mut text = String::new();
+        for (span, replacement) in edit.replacements {
+            let from = self.text.utf16_cu_to_char(end);
+            let to = self.text.utf16_cu_to_char(base + span.start as usize);
+            text.extend(self.text.slice(from..to).chars());
+            text.push_str(&replacement);
+            end = base + span.end as usize;
+        }
+        Some(Formatting {
+            at: start..end,
+            text,
+            selection: base + edit.selection.start as usize..base + edit.selection.end as usize,
+        })
+    }
+
     /// Search the same UTF-16 runs that DirectWrite receives. A caret
     /// uses the style to its right. Hard breaks have no ink.
     pub fn find_style(

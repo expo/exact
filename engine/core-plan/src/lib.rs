@@ -9,9 +9,7 @@ extern crate alloc;
 extern crate self as exact_core_plan;
 #[doc(hidden)]
 pub mod vocab;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use vocab::no_std_prelude::*;
+use alloc::{format, string::String, vec, vec::Vec};
 mod catalog;
 /// Identifiers belong to the package. The plan reader must also build without std.
 #[path = "../../../modules/packages/clipboard/src/identity.rs"]
@@ -531,7 +529,8 @@ impl Links {
                         && (appkit || host == AdmissionHost::Gtk || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| {
-                    (host.supports_clipboard()
+                    ((host.supports_clipboard()
+                        || host == AdmissionHost::Portable && self.clipboard.is_some())
                         && key == "command.copyText"
                         && self.property_mask & CLIPBOARD_WRITER != 0)
                         .then_some(Lower::Metadata)
