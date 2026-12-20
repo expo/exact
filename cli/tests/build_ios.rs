@@ -833,6 +833,15 @@ fn a_stamped_simulator_bundle_is_signed_without_device_entitlements() {
 fn seeded_device_signing_is_explicit_and_private() {
     let app = TempDir::new().unwrap();
     make_app(app.path());
+    for key in ["sign-identity", "provisioning-profile", "device"] {
+        let quoted = format!("--{key} private-value");
+        let args = ["build".into(), "ios".into(), quoted, "--json".into()];
+        let env = exact_cli::run(&args, app.path());
+        assert_eq!(env.exit_code, 2);
+        assert!(!serde_json::to_string(&env)
+            .unwrap()
+            .contains("private-value"));
+    }
     let pair = "--sign-identity=private-name --provisioning-profile private-path";
     for flags in [
         "--unsigned",

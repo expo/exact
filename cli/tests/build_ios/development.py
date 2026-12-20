@@ -1,5 +1,6 @@
 """Exercise the installed macOS tools without changing trust settings."""
 import datetime
+from functools import partial
 import hashlib
 import importlib.util
 import json
@@ -34,7 +35,25 @@ def tool(name, *args, data=b""):
                           check=True).stdout
 
 
-class Signing(unittest.TestCase):
+def private_tools(chain, field, program, *args, run=dev.run, **kw):
+    if field == "Keychain":
+        args = ("find-identity", "-p", "codesigning", chain)
+    if field == "codesign":
+        args = ("--keychain", chain, *args)
+    return run(field, program, *args, **kw)
+
+
+def files(path):
+    return {p: p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+
+def compile_ios(binary, *options):
+    tool("xcrun", "--sdk", "iphoneos", "clang", "-x", "c", "-arch", "arm64",
+         "-miphoneos-version-min=17", "-Wl,-no_adhoc_codesign", *options, "-", "-o", binary,
+         data=b"int main(void) {return 0;}")
+
+
+class Identity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -77,7 +96,7 @@ extendedKeyUsage = codeSigning
             "DeveloperCertificates": [leaf], "DER-Encoded-Profile": b"synthetic",
             "Entitlements": {
                 dev.APP: PREFIX + ".org.example.*", GROUPS: [PREFIX + ".*", "com.apple.token"],
-                TASK: True, dev.TEAM: TEAM, DOMAIN: "*", "extra": True,
+                TASK: True, dev.TEAM: TEAM, DOMAIN: "*", "aps-environment": "development",
             },
             "ExpirationDate": cls.now + datetime.timedelta(days=2),
             "Name": "Test", "ProvisionedDevices": [PHONE], "TeamIdentifier": [TEAM],
@@ -92,6 +111,73 @@ extendedKeyUsage = codeSigning
         return tool("openssl", "cms", "-sign", "-binary", "-nodetach", "-outform", "der",
                     "-inkey", cls.root / "key", "-signer", cls.root / "cert", data=data)
 
+
+class Publication(Identity):
+    def test_publish(self):
+        manifest = json.loads(input())
+        host = manifest["hosts"][0]
+        pack = self.root / "pack"
+        template = pack / host["bundle_dir"]
+        template.mkdir(parents=True)
+        binary = template / host["executable_name"]
+        compile_ios(binary)
+        host.update(executable_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                    host_bytes=binary.stat().st_size)
+        (pack / "apple/manifest.json").write_text(json.dumps(manifest))
+        (self.root / "app.contract").write_text('component Test\n  view\n    text "Test"\n')
+        (self.root / "app.json").write_text(json.dumps({"app": {"name": "Test", "id": ID}}))
+        ios = self.root / ".exact/build/ios"
+        signed, unsigned = ios / "device-signed", ios / "device"
+
+        def check_private(data):
+            for secret in (NAME, PHONE, self.pin, self.sha1, str(self.path)):
+                self.assertFalse(secret.encode() in data)
+
+        def build(*args):
+            command = ["build", "ios", "--sdk", "device", "--host-pack", str(pack), "--json", *args]
+            print(json.dumps([str(self.root), command]), flush=True)
+            reply = input()
+            check_private(reply.encode())
+            return json.loads(reply)
+
+        pair = ["--sign-identity", self.pin, "--provisioning-profile", str(self.path), "--device", PHONE]
+        self.assertEqual(build("--unsigned")["verdict"], "pass")
+        before = files(unsigned)
+        signed.mkdir()
+        signed.chmod(0o755)
+        result = build(*pair)
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(signed.stat().st_mode & 0o777, 0o700)
+        for path in signed.glob("*.json"):
+            check_private(path.read_bytes())
+        product = json.loads((signed / "product.json").read_bytes())
+        bundle = signed / "Test.app"
+        for record in (product, result["result"]):
+            self.assertIs(record["signed"], True)
+            self.assertIs(record["distributable"], False)
+            self.assertEqual(Path(record["bundle"]), bundle)
+        self.assertEqual(product["identifier"], ID)
+        tool("codesign", "--verify", "--strict", bundle)
+        tool("codesign", "-d", "--extract-certificates=" + str(self.root / "leaf"), bundle)
+        self.assertEqual((self.root / "leaf0").read_bytes(), self.profile["DeveloperCertificates"][0])
+        grants = tool("codesign", "-d", "--entitlements", "-", "--xml", bundle)
+        self.assertEqual(plistlib.loads(grants), {dev.APP: PREFIX + "." + ID, dev.TEAM: TEAM, TASK: True})
+        self.assertTrue((bundle / "embedded.mobileprovision").read_bytes() == self.path.read_bytes())
+        prior = files(signed)
+        for args, field in [([*pair, "--bundle-id", "com.example.other"], dev.APP),
+                            (["--unsigned", "--out", str(signed)], "separate --out")]:
+            refusal = build(*args)
+            self.assertIn(field, refusal["findings"][0]["message"])
+            self.assertTrue(files(signed) == prior)
+        (template / "image.png").write_bytes(b"#!/bin/sh")
+        self.assertIn("bundle: supply only unsigned", build(*pair)["findings"][0]["message"])
+        self.assertTrue(files(signed) == prior)
+        self.assertTrue(files(unsigned) == before)
+        self.assertFalse(list(ios.glob(".exact-ios-stage-*")))
+
+
+class Signing(Identity):
     def test_cli(self):
         unsigned = self.root / "external"
         signed = app_dir / ".exact/build/ios/device-signed"
@@ -106,9 +192,6 @@ extendedKeyUsage = codeSigning
                 self.assertFalse(secret.encode() in result.stdout + result.stderr)
             return json.loads(result.stdout)
 
-        def files(path):
-            return {p: p.read_bytes() for p in path.rglob("*") if p.is_file()}
-
         self.assertEqual(build("--unsigned", "--out", unsigned)["verdict"], "pass")
         prior = files(unsigned), files(signed)
         pair = ["--device", PHONE, "--sign-identity", self.pin, "--provisioning-profile", self.path]
@@ -121,10 +204,10 @@ extendedKeyUsage = codeSigning
             self.assertFalse(list(signed.parent.glob(".exact-ios-stage-*")))
 
     def test_snapshot(self):
-        self.assertEqual(dev.read_profile(self.path), (self.path.read_bytes(), self.profile))
+        self.assertTrue(dev.read_profile(self.path) == (self.path.read_bytes(), self.profile))
         binary = self.root / "binary"
         binary.write_bytes(self.cms(plistlib.dumps(self.profile, fmt=plistlib.FMT_BINARY)))
-        self.assertEqual(dev.read_profile(binary), (binary.read_bytes(), self.profile))
+        self.assertTrue(dev.read_profile(binary) == (binary.read_bytes(), self.profile))
         link = self.root / "link"
         link.symlink_to(self.path)
         for path in [link, self.root, self.root / "missing"]:
@@ -139,6 +222,9 @@ extendedKeyUsage = codeSigning
         xml = plistlib.dumps(self.profile)
         declaration = xml.splitlines()[1]
         self.assertTrue(declaration.startswith(b"<!DOCTYPE plist PUBLIC "))
+        plain = self.root / "plain"
+        plain.write_bytes(self.cms(xml.replace(declaration, b"")))
+        self.assertTrue(dev.read_profile(plain) == (plain.read_bytes(), self.profile))
         for replacement in [
             declaration[:-1] + b" []>",
             declaration[:-1] + b' [<!ENTITY x "value">]>',
@@ -173,8 +259,8 @@ extendedKeyUsage = codeSigning
                 with self.assertRaisesRegex(dev.Refusal, key):
                     dev.grants(dict(self.profile, Entitlements={**allowed, **replacement}),
                                REQUIRED, None, self.now)
-        with self.assertRaisesRegex(dev.Refusal, "extra"):
-            dev.grants(self.profile, dict(REQUIRED, extra=True), None, self.now)
+        with self.assertRaisesRegex(dev.Refusal, "aps-environment"):
+            dev.grants(self.profile, {**REQUIRED, "aps-environment": "development"}, None, self.now)
 
     def test_leaf(self):
         # Only the test admits a self-signed leaf from this private keychain.
@@ -210,20 +296,16 @@ extendedKeyUsage = codeSigning
                     dev.select(self.profile, name, TEAM, self.now)
 
     def test_inside_out(self):
-        original = dev.run
         order = []
         mutation = None
 
         def local(field, program, *args, **kw):
             self.assertNotIn("--deep", args)
-            if field == "Keychain":
-                args = ("find-identity", "-p", "codesigning", self.chain)
             if field == "codesign":
                 if mutation == field and args[-1] == app:
                     raise dev.Refusal(field)
                 order.append(args[-1].name)
-                args = ("--keychain", self.chain, *args)
-            data = original(field, program, *args, **kw)
+            data = private_tools(self.chain, field, program, *args, **kw)
             if field == mutation == "framework entitlements":
                 return plistlib.dumps({TASK: True})
             if field == mutation == "certificate readback":
@@ -247,9 +329,7 @@ extendedKeyUsage = codeSigning
                 info = dict(CFBundleIdentifier=ID, CFBundleExecutable=bundle.stem,
                             CFBundlePackageType=kind, CFBundleVersion="1")
                 (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
-                tool("xcrun", "--sdk", "iphoneos", "clang", "-x", "c", "-arch", "arm64",
-                     "-miphoneos-version-min=17", "-Wl,-no_adhoc_codesign", *options, "-",
-                     "-o", bundle / bundle.stem, data=b"int main(void) {return 0;}")
+                compile_ios(bundle / bundle.stem, *options)
             paths = [framework.relative_to(template)]
             for mutation in [None, "codesign", "framework entitlements", "certificate readback",
                              "entitlements readback", "embedded.mobileprovision"]:
@@ -266,5 +346,13 @@ extendedKeyUsage = codeSigning
 
 
 if __name__ == "__main__":
-    exact, app_dir, pack = map(Path, sys.argv[1:])
-    unittest.main(argv=sys.argv[:1], verbosity=2)
+    if sys.argv[1] == "sign":
+        with patch.object(dev, "run", partial(private_tools, sys.argv[2])):
+            dev.main()
+        sys.exit()
+    if sys.argv[1] == "publish":
+        suite = "Publication"
+    else:
+        exact, app_dir, pack = map(Path, sys.argv[1:])
+        suite = "Signing"
+    unittest.main(argv=[sys.argv[0], suite], verbosity=2)

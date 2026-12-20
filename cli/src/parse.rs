@@ -35,14 +35,16 @@ impl CommandLine {
         let mut redact_next = false;
         for arg in args {
             let option = arg.strip_prefix("--").unwrap_or("");
-            let inline = option.split_once('=');
+            let inline = option.split_once(|c: char| c == '=' || c.is_whitespace());
             let declared_option = || {
                 let verb = args.iter().find(|s| !s.starts_with('-'));
                 let op = verb.and_then(|s| crate::operation(s));
                 declared(&crate::grammar(), op, arg)
             };
             argv.push(match inline {
-                Some((key, _)) if exact_op::private_argument(key) => format!("--{key}=[redacted]"),
+                Some((key, value)) if exact_op::private_argument(key) => {
+                    format!("{}[redacted]", &arg[..arg.len() - value.len()])
+                }
                 _ if redact_next && !declared_option() => "[redacted]".into(),
                 _ => arg.clone(),
             });

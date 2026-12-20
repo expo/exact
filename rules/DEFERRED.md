@@ -125,10 +125,11 @@ Without one of the two, a reviewer refuses the change.
 
 - **Local iPhone development signing** (LLP 1242 D3, LLP 1246 §3).
   The panel granted this beta waiver on 2026-12-19, pending owner
-  ratification. The Apple toolchain can sign Shop’s native modules for
-  a developer’s own phone on macOS with an explicit existing identity
-  and development profile. Account access, automatic provisioning,
-  device registration and installation remain outside this waiver.
+  ratification. It authorizes the Apple toolchain to sign a separate
+  development build on macOS with an explicitly supplied identity and
+  profile. Shop’s native modules are the beta consumer. Physical iPhone
+  verification is pending. Account access, automatic provisioning, device
+  registration and installation remain outside this waiver.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,

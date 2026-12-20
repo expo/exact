@@ -211,7 +211,7 @@ def sign(bundle, frameworks, snapshot):
     return True
 
 
-if __name__ == "__main__":
+def main():
     try:
         inputs = json.load(sys.stdin)
         answer = sign(**inputs) if "bundle" in inputs else prepare(**inputs)
@@ -220,3 +220,7 @@ if __name__ == "__main__":
     except Exception:
         answer = dict(refused="Check the signing files and Xcode tools.")
     json.dump(answer, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

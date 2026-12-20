@@ -100,6 +100,7 @@ pub fn prepare(
     out: &Path,
     entitlements: &Entitlements,
     verify: fn(&Path, bool) -> bool,
+    driver: impl Fn() -> Command + 'static,
 ) -> Result<Box<SignBundle>, StampError> {
     if sdk == SdkTarget::Simulator {
         let signer = if cfg!(target_os = "macos") {
@@ -118,11 +119,14 @@ pub fn prepare(
             signer.sign(bundle).map_err(refused)
         }));
     }
+    let development = move |input| run_driver(driver(), input);
     let snapshot = development(json!({
-        "identity":request.string("sign-identity"),
-        "profile":request.string("provisioning-profile").map(|p| request.cwd.join(p)),
-        "device":request.string("device"), "required":entitlements,
-        "out":out, "unsigned":request.cwd.join(".exact/build/ios/device"),
+        "identity": request.string("sign-identity"),
+        "profile": request.string("provisioning-profile").map(|p| request.cwd.join(p)),
+        "device": request.string("device"),
+        "required": entitlements,
+        "out": out,
+        "unsigned": request.cwd.join(".exact/build/ios/device"),
     }))?;
     Ok(Box::new(move |bundle, executable| {
         let frameworks = nested_code(bundle)?;
@@ -141,13 +145,18 @@ pub fn prepare(
     }))
 }
 
+pub fn development_driver() -> Command {
+    let mut command = Command::new("/usr/bin/python3");
+    command.args(["-I", "-S", "-c", include_str!("development.py")]);
+    command
+}
+
 // Keep the validated bytes in memory across linking. The child never receives
 // signing inputs on its command line or inherits the CLI's output streams.
-fn development(input: Value) -> Result<Value, StampError> {
+fn run_driver(mut command: Command, input: Value) -> Result<Value, StampError> {
     use std::process::Stdio;
     let failure = || refused("signer: check the Xcode command line tools");
-    let mut child = Command::new("/usr/bin/python3")
-        .args(["-I", "-S", "-c", include_str!("development.py")])
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

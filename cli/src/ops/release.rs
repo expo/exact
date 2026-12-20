@@ -428,6 +428,10 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             &out_dir,
             entitlements,
             exact_toolchain::payload::unsigned_ios_file,
+            #[cfg(not(test))]
+            sign::development_driver,
+            #[cfg(test)]
+            tests::development_driver(&request.cwd),
         )
     };
     let stamped = match assemble(
@@ -465,6 +469,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         }
     };
 
+    let signed = stamped.product.signed;
     Outcome::new(
         json!({
             "target": "ios",
@@ -485,7 +490,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             "entitlements": stamped.classification.entitlements,
             "privacy_manifest": stamped.classification.privacy_manifest,
             "symbol_archive": stamped.classification.symbol_archive,
-            "signed": stamped.product.signed,
+            "signed": signed,
             "unpinned_host_pack": stamped.product.unpinned_host_pack,
             "bundle": stamped.bundle_path.display().to_string(),
             "entitlements_path": stamped.entitlements_path.display().to_string(),
@@ -497,11 +502,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         format!(
             "build ios ({}, {}): {} {}",
             sdk.as_str(),
-            if stamped.product.signed {
-                "signed"
-            } else {
-                "unsigned"
-            },
+            if signed { "signed" } else { "unsigned" },
             if module_link { "linked" } else { "stamped" },
             stamped
                 .product

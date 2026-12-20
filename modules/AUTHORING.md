@@ -256,16 +256,25 @@ exact build ios --sdk device --sign-identity <fingerprint> \
 
 Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
-this build. It never registers devices or creates credentials. Supply a
-regular file up to 2 MiB. Profiles with a DTD or entity declaration
-require external signing. Keep the original profile intact.
+this build. It never registers devices or creates credentials.
 
-Open the app in `.exact/build/ios/device-signed/` or your chosen `--out`
-directory in Xcode’s Devices and Simulators window to install it. Keep the
-signed copy private because it contains the profile. A failed build leaves
-the previous output intact. This path is **unverified on a physical iPhone**
-until a device test installs and launches the app, upgrades it in place
-and confirms the saved data survives.
+Use the original profile file, up to 2 MiB. Exact accepts the standard
+Apple XML plist declaration and binary plists. It refuses symbolic links,
+internal DTD subsets and entity declarations. These checks catch mismatches
+early. Exact decodes the profile without verifying its CMS signature.
+The iPhone verifies the profile at installation and can reject a build
+that passed the local checks.
+
+Exact signs the frameworks first and the app last. It verifies the code
+signatures and reads back the signing certificate, entitlements and
+embedded profile before publishing the app in
+`.exact/build/ios/device-signed/` or your chosen `--out` directory.
+A failed build leaves the previous output intact. Keep the signed copy
+private because it contains the profile.
+
+Use Xcode’s Devices and Simulators window to install the app. This path
+is **unverified on a physical iPhone** until a device test installs and
+launches the app, upgrades it in place and confirms the saved data survives.
 
 ##### Sign externally
 
