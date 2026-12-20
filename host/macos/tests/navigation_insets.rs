@@ -208,6 +208,15 @@ fn run_swift(source: &str, header: Option<&str>) {
     assert!(Command::new(dir.join("main")).status().unwrap().success());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_scroll_geometry_reads_only_changed_ports() {
+    run_appkit(&[
+        include_str!("../swift/ScrollGeometry.swift"),
+        include_str!("ScrollReaders.swift"),
+    ]);
+}
+
 #[test]
 fn adjusted_scroll_reads_link_only_for_scroll_readers() {
     let source = r#"
