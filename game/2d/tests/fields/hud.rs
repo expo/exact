@@ -35,3 +35,34 @@ fn screen_hud_releases_the_pixel_allocation_at_registration() {
     let mut renderer = Renderer::for_post(Capabilities::default(), 1, 1);
     renderer.add(Inspect(Sprites::screen_hud().atlas(atlas)));
 }
+
+#[test]
+fn an_atlas_refuses_a_layer_or_picture_by_name() {
+    let atlas = Atlas::flat(64, 1, &[[255; 4]]);
+    let layer = Region::Layer {
+        filter: exact_game_render_core::Filter::Nearest,
+        layer: 0,
+        rect: [0, 0, 64, 64],
+    };
+    let picture = Region::Picture {
+        picture: crate::Picture(1),
+        frame: 0,
+    };
+    for region in [layer, picture] {
+        let refused = std::panic::catch_unwind(|| atlas.region_rect(region)).unwrap_err();
+        // A delivery build raises the code; other builds panic with the sentence.
+        if let Some(data) = refused.downcast_ref::<crate::refusal::Refusal>() {
+            assert_eq!(data.code, "E0852");
+        } else {
+            let message = refused
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| refused.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or_default();
+            assert!(
+                message.starts_with("a sprite shows a `Region::Layer` or `Region::Picture`,"),
+                "{message}"
+            );
+        }
+    }
+}
