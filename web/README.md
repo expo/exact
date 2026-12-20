@@ -592,15 +592,23 @@ them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
 The publisher keeps up to 16 distinct numeric stops for a bound length.
-Offsets, box dimensions, flex basis, flex factors, scale, line height
-(unitless or `` `${n}px` ``) and SVG `x`, `y`, `rx`, `ry`, `cx`, `cy` and `r`
-can also read continuous numbers, as can `` aspect-ratio=`${w} / ${h}` `` and
-`` transform-origin=`${x}px ${y}px` ``. Offsets, scale, SVG positions and
-transform origins allow negative values. Sizes, radii, ratios and flex
-factors must be nonnegative. Each number must be finite. A length may also
-interpolate a number followed by a fixed `px` or `%` unit. For example,
-`width=pct(progress)` can use a function that returns `` `${round(progress)}%` ``.
-The page checks the number before applying the unit.
+Offsets, box dimensions, flex basis, flex factors and scale can also read
+continuous numbers. Each number must be finite. Offsets and scale allow
+negative values. Sizes and flex factors must be nonnegative.
+
+A line height must be nonnegative. Use `line-height=n` to multiply the font
+size by `n`, or `` line-height=`${n}px` `` for a length. An aspect ratio takes
+one or two nonnegative terms, as in `` aspect-ratio=`${w} / ${h}` ``. A transform
+origin takes one or two signed pixel lengths, as in
+`` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
+be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative.
+
+A length may interpolate one number followed by `px`, `%`, `em`, `rem`, `vw`,
+`vh`, `vmin`, `vmax`, `svw`, `svh`, `lvw`, `lvh`, `dvw` or `dvh`. The property
+must accept that unit as a literal. For example, `` width=`${size}em` ``
+scales with the element's font size, and `width=pct(progress)` can use a
+function that returns `` `${round(progress)}%` ``. The page checks the number
+before applying the unit.
 
 In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies the entire
 number before `px`. For example, `` width=`calc(100% - ${gap}px)` `` leaves

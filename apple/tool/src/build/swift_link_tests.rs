@@ -1287,3 +1287,26 @@ fn only_search_inputs_select_the_search_editor() {
         );
     }
 }
+
+#[test]
+fn device_push_entitlement_tracks_the_signing_environment() {
+    for (debug, expected) in [(true, "development"), (false, "production")] {
+        let mut grants = Entitlements::new(
+            &Default::default(),
+            "dev.exact.alerts",
+            SdkTarget::Device,
+            debug,
+            true,
+            false,
+        );
+        assert!(!grants.plist(false).contains("aps-environment"));
+        grants.enable_push(debug);
+        assert_eq!(
+            serde_json::to_value(&grants).unwrap()["aps-environment"],
+            expected
+        );
+        assert!(grants
+            .plist(false)
+            .contains(&format!("<string>{expected}</string>")));
+    }
+}
