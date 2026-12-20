@@ -106,6 +106,29 @@ fn hello_passes_with_its_receipt() {
 }
 
 #[test]
+fn a_native_press_runs_in_the_resident_session_and_the_walk() {
+    let app = Copy::of("tests/apps/unnamed", "native-press");
+    std::fs::write(
+        app.0.join("app.json"),
+        r#"{"app":{"id":"org.example.press","name":"Press"},"host":{"ios":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.0.join("app.contract"),
+        r#"component Hello:
+  view:
+    text "Open diary" href="/" -exact-press-haptic="selection"
+"#,
+    )
+    .unwrap();
+    let envelope = run(&app.0, &["verify"]);
+    assert_eq!(envelope["verdict"], "pass", "{envelope:#}");
+    let runtime = &envelope["result"]["claims"][0];
+    assert_eq!(runtime["verdict"], "held");
+    assert_eq!(runtime["evidence"]["walk"]["events"], 1);
+}
+
+#[test]
 fn verify_walks_past_clipboard_url_and_video_controls() {
     let app = Copy::of("tests/apps/unnamed", "video-controls");
     std::fs::write(

@@ -100,12 +100,15 @@ impl Locations {
     }
 }
 
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2];
+
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
 pub struct Compiled {
     clipboard_writer: Result<bool, String>,
     plan: exact_core_plan::PlanRef,
-    portable: [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2],
+    portable: Admissions,
+    native: Admissions,
     dev: DevState,
 }
 
@@ -181,6 +184,7 @@ impl Compiled {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
             plan: plan.into(),
             portable: Default::default(),
+            native: Default::default(),
             dev,
         })
     }
@@ -440,7 +444,8 @@ impl CoreEngine {
         let plan = &app.plan;
         let writer = app.clipboard_writer.clone()?;
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        let start = |column, native| {
+        let index = usize::from(hostless);
+        let start = |column, native, cache: &Admissions| {
             let mut links = exact_core_link::development(plan, column, accounts)
                 .with_clipboard_writer(writer)
                 .with_wakelock(true)
@@ -454,17 +459,22 @@ impl CoreEngine {
                 platform: Box::new(Monospace),
                 column,
             };
-            if accounts || !matches!(column, StyleColumn::Web) {
+            if accounts {
                 return Self::selected(plan, session, host, links);
             }
             Self::product_with(app.plan.clone(), session, host, links, |plan, links| {
-                app.portable[usize::from(hostless)]
+                cache[index]
                     .get_or_init(|| Admitted::new(plan, links))
                     .clone()
             })
         };
-        let mut engine = match start(StyleColumn::Web, &NativeTables::PREVIEW) {
-            Err(_) if test => start(StyleColumn::Ios, &NativeTables::UIKIT_TEST)?,
+        let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
+        // A failed boot after successful admission must remain visible to the verifier.
+        let refused = !accounts && app.portable[index].get().is_some_and(Result::is_err);
+        let mut engine = match portable {
+            Err(_) if test || refused => {
+                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?
+            }
             result => result?,
         };
         let mut dev = app.dev.clone();
