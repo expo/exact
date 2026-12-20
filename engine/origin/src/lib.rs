@@ -831,6 +831,7 @@ impl Collecting {
 
     fn answer(&self, reply: CollectionReply, read: u64) -> Result<OriginAnswer, &'static str> {
         let shape = (self.shape, &self.fields[..], self.check_window.is_some());
+        let window_answer = |rows| OriginAnswer::Window { read, rows };
         Ok(match reply {
             CollectionReply::Opened(result) => OriginAnswer::Opened(
                 result
@@ -852,10 +853,9 @@ impl Collecting {
             CollectionReply::Edited(EditDelivery::Reconcile { op }) => {
                 OriginAnswer::Reconcile { op: runner_op(op) }
             }
-            CollectionReply::Read(Err(why)) => OriginAnswer::Window {
-                read,
-                rows: Err(port_refusal("collection-window", why)),
-            },
+            CollectionReply::Read(Err(why)) => {
+                window_answer(Err(port_refusal("collection-window", why)))
+            }
             CollectionReply::Replaced(Err(ReplaceRefusal::Port(
                 why @ (OriginRefusal::RecoveryRequired
                 | OriginRefusal::Store(
@@ -886,22 +886,16 @@ impl Collecting {
                 );
             }
             CollectionReply::Read(Ok(window)) if window.rows.iter().any(served::inexact) => {
-                OriginAnswer::Window {
-                    read,
-                    rows: Err(refusal(
-                        "collection-window",
-                        "a stored key is a number past 2^53 - 1, which no row shows exactly; \
-                         serve the collection again to replace its rows",
-                        "InexactNumber",
-                    )),
-                }
+                window_answer(Err(refusal(
+                    "collection-window",
+                    "a stored key is a number past 2^53 - 1, which no row shows exactly; \
+                     serve the collection again to replace its rows",
+                    "InexactNumber",
+                )))
             }
             CollectionReply::Read(Ok(window)) => {
                 let rows = row_values(shape, window.rows.iter().map(|presented| &presented.row))?;
-                OriginAnswer::Window {
-                    read,
-                    rows: Ok((runner_head(window.head), rows)),
-                }
+                window_answer(Ok((runner_head(window.head), rows)))
             }
         })
     }
