@@ -6,6 +6,7 @@ pub(super) const BADGES: &str = r#"component App:
     dark = !dark
   provide:
     tone = dark ? "dark" : "light"
+    pressed = dark
   view:
     column:
       button "flip" press=flip testId="flip"
@@ -17,6 +18,7 @@ component Frame:
   slot
   provide:
     tone = "frame"
+    pressed = true
   view:
     row:
       children
@@ -25,10 +27,11 @@ component Badge:
     label: string
   inject:
     tone: string
+    pressed: bool
   derive caption = `${label} ${tone}`
   view:
     row gap=4:
-      text caption testId=label
+      text caption testId=label aria-pressed=pressed
 test "flip":
   expect text "a" == "a light"
   tap "flip"
