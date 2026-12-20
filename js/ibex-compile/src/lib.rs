@@ -144,6 +144,10 @@ pub fn compile_bundle(
         is_typescript: false,
         filename: module_name.to_string(),
         return_module_namespace: true,
+        limits: CompileLimits {
+            max_source_bytes: BUNDLE_MAX_SOURCE_BYTES,
+            ..CompileLimits::default()
+        },
         ..CompileOptions::default()
     };
     let bytes = compile_module_with_exports(input.source, &opts)
@@ -154,6 +158,11 @@ pub fn compile_bundle(
         bytes,
     })
 }
+
+/// The most bytes an admitted app bundle may hold. The 4 MiB default bounds one module an
+/// author writes; a bundle carries every package it imports, and a shipping app's measured
+/// 12.5 MB bundle compiles in 0.6 s.
+pub const BUNDLE_MAX_SOURCE_BYTES: usize = 16 << 20;
 
 /// The most function units a package graph may compile to: the `.ibc` function index's
 /// 16-bit range. A pinned SDK bundle (the effect fixture has 19,084) passes the default
@@ -229,6 +238,22 @@ mod tests {
             compile_app_entry("import './data'; export const x = window;"),
             Err(RuntimeFault::ForbiddenGlobal { .. })
         ));
+    }
+
+    /// A bundle past the 4 MiB single-module default compiles; one past the bundle limit is refused.
+    #[test]
+    fn an_app_bundle_compiles_past_the_single_module_source_limit() {
+        let compile = |len: usize| {
+            let mut source = "export const a = 1;\n".to_owned();
+            source.push_str(&"//".repeat(len / 2));
+            source.push_str("\nexport { a as b };");
+            let range = source.rfind("export {").unwrap()..source.len();
+            let input = BundleInput::admit(&source, range.clone(), &[]).unwrap();
+            compile_bundle("app.bundle.mjs", &input, Some(range))
+        };
+        compile(5 << 20).unwrap();
+        let err = compile(BUNDLE_MAX_SOURCE_BYTES).unwrap_err().to_string();
+        assert!(err.contains("max_source_bytes"), "{err}");
     }
 
     #[test]
