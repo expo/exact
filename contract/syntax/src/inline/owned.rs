@@ -1,6 +1,6 @@
 //! Component-owned requests (LLP 1172.013 E9, LLP 1191 S4b).
 //!
-//! A child's data `resource`s and `mutation`s are lifted into the root, a
+//! A child's data `resource`s, `mutation`s and `task`s are lifted into the root, a
 //! row of each for each use, renamed apart as its states are (`feed#3`), so
 //! two uses of one component never share a request, an answer or a pending
 //! send. A resource whose use sits under `if` arms or view `match` arms is
@@ -207,6 +207,75 @@ pub(super) fn lift(
             then: m.then.as_ref().map(|a| continuation(a, false)),
             failed: m.failed.as_ref().map(|a| continuation(a, true)),
             ..m.clone()
+        });
+    }
+    Some(wrappers)
+}
+
+/// Lift `c`'s tasks for use `n` into the root, renamed apart as its states
+/// are, so two uses run two timers. Only a use outside every region arm is
+/// lifted: a timer fires outside any arm's frame, so its action could not
+/// reach the state an arm's instance owns. `subst` maps the child's names at
+/// this use. Return the wrapper actions the tasks call, or `None` when
+/// placement refuses the use.
+pub(super) fn lift_tasks(
+    c: &Component,
+    n: u32,
+    subst: &BTreeMap<String, Expr>,
+    renamed: &mut Subst<'_, Expr>,
+    span: crate::Span,
+    routed: bool,
+    ctx: &mut Ctx<'_>,
+) -> Option<Vec<Action>> {
+    let name = &c.name;
+    let task = &c.tasks[0].name;
+    if routed || !ctx.gates.is_empty() {
+        ctx.refuse(
+            "syntax-child-request-place",
+            format!(
+                "`{name}` owns task `{task}`, and this use sits in a route screen, an `if`, a `for` row, a `match` arm or a tab panel, whose instance a root timer cannot reach: use `{name}` outside them, or declare the task in the root, gated on what shows `{name}`, and pass `{name}` the state it sets"
+            ),
+            span,
+        );
+        return None;
+    }
+    let mut wrappers = Vec::new();
+    for t in &c.tasks {
+        let at = t.timer.2;
+        // A lifted action takes its captured props before any argument; a
+        // wrapper supplies them, as a lifted mutation's continuation does.
+        let action = match subst.get(&t.timer.1) {
+            Some(Expr::Call(f, held, _)) if !held.is_empty() => {
+                let wrapper = lifted(&format!("@task:{}", t.name), n);
+                wrappers.push(Action {
+                    name: wrapper.clone(),
+                    params: Vec::new(),
+                    requires: Vec::new(),
+                    body: vec![Stmt::Call {
+                        action: format!("{}{f}", calls::MARK),
+                        args: held.clone(),
+                        body: Vec::new(),
+                        authored: 0,
+                        curried: 0,
+                        binding: None,
+                        span: at,
+                    }],
+                    span: at,
+                });
+                wrapper
+            }
+            Some(Expr::Call(f, _, _)) => f.clone(),
+            _ => t.timer.1.clone(),
+        };
+        ctx.extra_tasks.push(crate::ast::Task {
+            name: lifted(&t.name, n),
+            gate: t.gate.as_ref().map(|g| subst_expr(g, renamed)),
+            key: t.key.as_ref().map(|k| subst_expr(k, renamed)),
+            timer: (subst_expr(&t.timer.0, renamed), action, at),
+            options: (t.options.iter())
+                .map(|(o, e, at)| (o.clone(), subst_expr(e, renamed), *at))
+                .collect(),
+            ..t.clone()
         });
     }
     Some(wrappers)

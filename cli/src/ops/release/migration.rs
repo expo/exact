@@ -87,11 +87,7 @@ fn rewrite(request: &Request) -> Result<Vec<String>, String> {
             .map_err(|e| format!("{file}: {e}"))?;
         "migrated"
     };
-    let mut checklist = vec![format!("{file}: {action}")];
-    if before.contains("task") {
-        checklist.extend(session.migration_task_warnings(&path, [(path.clone(), before, after)]));
-    }
-    Ok(checklist)
+    Ok(vec![format!("{file}: {action}")])
 }
 
 pub(super) fn migration_checklist(
@@ -104,22 +100,15 @@ pub(super) fn migration_checklist(
     }
     let (_, files, truncated) = policy.list_contract_files(None, usize::MAX, 128, usize::MAX)?;
     let mut session = contract::CompileSession::with_workspace_policy(policy.clone());
-    let mut edits = Vec::new();
-    let mut has_tasks = false;
     for file in files {
         let (path, _, source) = policy.read_relative_file(&file, policy.max_file_bytes())?;
-        has_tasks |= source.contains("task");
         match session.migrate_path_source(&path, &source) {
             Ok(after) if after != source => {
                 checklist.push(format!("{file}: ready for `exact migrate --write`."));
-                edits.push((path, source, after));
             }
             Err(errors) => checklist.extend(errors.into_iter().map(|e| format!("{file}:{e}"))),
             Ok(_) => checklist.push(format!("{file}: unchanged")),
         }
-    }
-    if has_tasks {
-        checklist.extend(session.migration_task_warnings(policy.root(), edits));
     }
     if truncated {
         checklist.push("The directory walk reached its depth limit. Run the checklist in the remaining subdirectory.".into());

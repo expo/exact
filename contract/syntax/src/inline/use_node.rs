@@ -818,6 +818,12 @@ fn prepare_use<'a>(
             instance,
         ));
     }
+    if !c.tasks.is_empty() {
+        let wrappers =
+            super::owned::lift_tasks(c, n, &child_subst, &mut child, *span, routed, ctx)?;
+        ctx.extra_actions
+            .extend(wrappers.into_iter().map(|a| (a, instance)));
+    }
     ctx.extra_actions
         .extend(actions.into_iter().map(|a| (a, instance)));
     if !children.is_empty() && !c.slot {

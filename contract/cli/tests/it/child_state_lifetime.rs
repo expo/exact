@@ -487,3 +487,39 @@ component Label(value: string):
         assert_eq!(text(&runner, "label"), "visible");
     }
 }
+
+/// A child's task is its instance's own: two uses run two timers, each
+/// writing its own state. A use under an `if` arm is refused: the timer
+/// fires outside the arm's frame, so it could not reach the arm's state.
+#[test]
+fn a_childs_task_runs_once_per_instance() {
+    let src = "component App
+  view
+    column
+      Clock(id=\"a\", step=1)
+      Clock(id=\"b\", step=10)
+component Clock
+  props
+    id: string
+    step: number
+  state n = 0
+  action tick
+    n = n + step
+  task refresh mount
+    every(1000, tick)
+  view
+    text `${n}` testId=id
+";
+    let mut r = boot(src);
+    r.advance_timed(2_000.0);
+    assert_eq!((text(&r, "a"), text(&r, "b")), ("2".into(), "20".into()));
+    r.advance_timed(3_000.0);
+    assert_eq!((text(&r, "a"), text(&r, "b")), ("3".into(), "30".into()));
+
+    let armed = src.replace(
+        "      Clock(id=\"b\", step=10)",
+        "      if true:\n        Clock(id=\"b\", step=10)",
+    );
+    let err = contract::compile(&armed).unwrap_err();
+    assert_eq!(err.id, "syntax-child-request-place", "{err}");
+}

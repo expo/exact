@@ -50,14 +50,6 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
                     r.source, child, r.name, r.source, child
                 ), r.span));
         }
-        if let Some(task) = c.tasks.first() {
-            sink.push(TypeError::new(
-                "type-child-resource", // The rule and the root lead: a root written
-                // below its helpers reads as the child.
-                crate::tasks::child_owns(crate::tasks::declared_name(&file.components[0]), c),
-                task.span,
-            ));
-        }
         if is_route_comp && data {
             let state_names: BTreeSet<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
             let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();

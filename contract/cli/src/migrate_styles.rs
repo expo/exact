@@ -6,7 +6,7 @@ use contract_syntax::{Attr, Expr, File, Node, Span, SyntaxError, TemplatePart};
 use css::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Migrate retired syntax and scoped style values in one file.
 pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
@@ -27,70 +27,6 @@ pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
 }
 
 impl crate::CompileSession {
-    /// Locate child tasks in a project or one of its files. Resolve imports
-    /// against the proposed (path, original, migrated) edits for this walk only.
-    pub fn migration_task_warnings(
-        &mut self,
-        input: &Path,
-        edits: impl IntoIterator<Item = (PathBuf, String, String)>,
-    ) -> Vec<String> {
-        let input = crate::cx::contract_key(input);
-        let (root, selected) = if input.is_dir() {
-            (input, None)
-        } else {
-            let Ok(root) = crate::app_root(&input) else {
-                return Vec::new();
-            };
-            (root, Some(input))
-        };
-        let entry = root.join("app.contract");
-        let selected = selected.as_deref();
-        let entry = selected.filter(|_| !entry.exists()).unwrap_or(&entry);
-        self.with_cx(|cx| {
-            let mut originals = BTreeMap::new();
-            for (path, before, after) in edits {
-                let path = crate::cx::contract_key(&path);
-                if before != after {
-                    originals.insert(path.clone(), before);
-                }
-                cx.contract_overlays.insert(path, after.into());
-            }
-            let Some((mut components, sources)) =
-                crate::sources::migration_components(cx, entry, &root)
-            else {
-                return Vec::new();
-            };
-            let Some(app) = components.next() else {
-                return Vec::new();
-            };
-            let mut warnings = Vec::new();
-            for child in components {
-                for task in &child.tasks {
-                    let id = task.span.source_id as usize;
-                    let path = sources.path(task.span);
-                    if sources.origins[id] != crate::resolve::Origin::App
-                        || selected.is_some_and(|file| file != path)
-                    {
-                        continue;
-                    }
-                    let Ok(relative) = path.strip_prefix(&root) else {
-                        continue;
-                    };
-                    let mut warning = task_warning(&app.name, &child.name, task);
-                    if let Some(before) = originals.get(path) {
-                        warning = original_location(before, &sources.texts[id], warning);
-                    }
-                    let file = relative.to_string_lossy().replace('\\', "/");
-                    warnings.push(format!(
-                        "{file}:{}: warning [{}] {}",
-                        warning.span, warning.id, warning.message
-                    ));
-                }
-            }
-            warnings
-        })
-    }
-
     /// Migrate one file in memory, resolving record shapes under this session's import policy.
     pub fn migrate_path_source(
         &mut self,
@@ -137,20 +73,6 @@ impl crate::CompileSession {
             }
         });
         Ok(after)
-    }
-}
-
-fn task_warning(root: &str, child: &str, task: &contract_syntax::Task) -> SyntaxError {
-    let name = &task.name;
-    SyntaxError {
-        id: "type-child-resource",
-        span: task.span,
-        message: format!(
-            "Move `task {name}`, its action and state from `{child}` to the root `{root}`. \
-             Gate it on the condition that shows `{child}` (`task {name} when visible:`). \
-             Combine visibility with any existing condition using `&&` and keep the key. \
-             Pass values and actions as props. Independent timers need separate state and a root task per instance."
-        ),
     }
 }
 
