@@ -111,7 +111,7 @@ derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, 
 
 ## Send the token with a request
 
-A source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
+With a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
 ```contract
 type Profile = {
@@ -126,7 +126,7 @@ source me() -> Profile:
 - Use the name from `auth.secret` in `app.json` for the access token. It needs no separate grant.
 - A placeholder works only in a header, never in the URL.
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
-- For a single client, when a request gets a 401 or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
+- When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. Send the request to the page's own server instead, and let it add the token (see [Sign in on the web](#sign-in-on-the-web)).
 
 ### Sign in to two APIs on Apple hosts
