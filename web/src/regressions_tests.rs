@@ -20,7 +20,7 @@ pub(super) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     (temp, request)
 }
 
-fn refused(request: &Build, feature: &str) -> Diagnostic {
+pub(super) fn refused(request: &Build, feature: &str) -> Diagnostic {
     let result = build(request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = result.findings.into_iter().next().unwrap();
