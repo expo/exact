@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 // Drive the actual placement hooks with a scroll view and the main queue under test control.
 @MainActor enum DispatchQueue {
@@ -14,17 +15,27 @@ import Foundation
 }
 
 final class UIScrollView {
+  let layer = CALayer()
   let tag = 7
   var isDragging = false, isTracking = false, isDecelerating = false
   var contentOffset = CGPoint.zero
-  let contentSize = CGSize(width: 200, height: 600)
+  var contentSize = CGSize(width: 200, height: 600) {
+    didSet { if !isDragging { clamp() } }
+  }
+  func clamp() {
+    let end = contentSize.height - bounds.height + adjustedContentInset.bottom
+    contentOffset.y = min(contentOffset.y, max(-adjustedContentInset.top, end))
+  }
   let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
   var adjustedContentInset = (top: CGFloat(0), bottom: CGFloat(0))
   func setContentOffset(_ point: CGPoint, animated: Bool) { contentOffset = point }
 }
 func mainAxis(_ scroll: UIScrollView) -> (offset: Double, maximum: Double) {
   let inset = scroll.adjustedContentInset
-  return (Double(scroll.contentOffset.y + inset.top), 500 + Double(inset.top + inset.bottom))
+  return (
+    Double(scroll.contentOffset.y + inset.top),
+    Double(scroll.contentSize.height - scroll.bounds.height + inset.top + inset.bottom)
+  )
 }
 
 struct ExactSceneTarget {
@@ -37,7 +48,7 @@ struct ExactSceneScrollPlacement {
   let kind: UInt32
   let input_epoch: UInt32
   let run: UInt32
-  let total: Float = 25
+  var total: Float = 25
 }
 struct Revision { let presented: [UInt32] = [7] }
 enum Table { case scrollplacement }
@@ -46,6 +57,8 @@ final class Snapshot {
   let header = (session: UInt64(1), generation: UInt32(1), revision: UInt64(1))
   var mounted: Node? = Node()
   var row: ExactSceneScrollPlacement?
+  var size = CGSize(width: 200, height: 600)
+  func scrollExtent(_ id: UInt32) -> CGSize { size }
   func node(_ id: UInt32) -> Node? { mounted }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
@@ -157,3 +170,51 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
   move(0, 40, by: -100, expected: 225)
 }
 exercise()
+
+@MainActor func shrink(duringDrag: Bool, recycle: Bool = false) {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  scroll.contentOffset.y = 450
+  if duringDrag {
+    scroll.isDragging = true
+    beginListGestureHook(view, scroll)
+  } else {
+    scroll.contentOffset.y += 30
+  }
+
+  // Remove 200 points above the reader and append 40 below.
+  snapshot.size.height = 440
+  snapshot.row = ExactSceneScrollPlacement(
+    sequence: 1, kind: 1, input_epoch: 1, run: 1, total: -200)
+  noteListPlacementsHook(view, Revision())
+  scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+  applyListPlacementsHook(view)
+  if duringDrag {
+    check(scroll.contentOffset.y == 450, "the replacement interrupted a drag")
+    check(
+      scroll.layer.sublayerTransform.m42 == 200, "the reading row left the screen during the drag")
+    if recycle {
+      snapshot.mounted = Snapshot.Node(generation: 2)
+      snapshot.row = nil
+      noteListPlacementsHook(view, Revision())
+      check(
+        CATransform3DIsIdentity(scroll.layer.sublayerTransform),
+        "a new mount inherited displaced rows")
+      return
+    }
+    scroll.contentOffset.y += 30
+    scroll.isDragging = false
+    scroll.clamp()
+    resumeListPlacementsHook(view, scroll)
+    DispatchQueue.main.drain()
+  }
+  check(
+    scroll.contentOffset.y == 280, "a shorter list lost its reader at \(scroll.contentOffset.y)")
+  check(CATransform3DIsIdentity(scroll.layer.sublayerTransform), "the drag left rows displaced")
+  check(scroll.contentSize == snapshot.size, "the old end remained reachable")
+  check(answers.last?.offset == 280 && answers.last?.cancelled == false, "the anchor was cancelled")
+}
+shrink(duringDrag: true)
+shrink(duringDrag: false)
+shrink(duringDrag: true, recycle: true)

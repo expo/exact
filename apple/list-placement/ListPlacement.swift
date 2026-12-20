@@ -2,12 +2,28 @@ import ObjectiveC
 import UIKit
 
 /// What a list's scroll view applied, per node generation: a reused node starts afresh.
-private final class AppliedPlacement {
+@MainActor private final class AppliedPlacement {
   let generation: UInt32
   var sequence: UInt32 = 0, run: UInt32 = 0, epoch: UInt32 = 0
   var total: Double = 0
   var gesture = false
   var deferred: (run: UInt32, offset: Double)?
+  weak var resizing: UIScrollView? {
+    willSet {
+      if resizing !== newValue { resizing?.layer.sublayerTransform = CATransform3DIdentity }
+    }
+  }
+
+  func remainder(_ row: ExactSceneScrollPlacement) -> CGFloat {
+    CGFloat(Double(row.total) - (run == row.run ? total : 0))
+  }
+
+  func finishResize(_ scroll: UIScrollView, _ snapshot: Snapshot, _ id: UInt32) {
+    guard resizing === scroll else { return }
+    resizing = nil
+    scroll.contentSize.height = snapshot.scrollExtent(id).height
+  }
+
   init(_ generation: UInt32) { self.generation = generation }
 }
 
@@ -59,7 +75,11 @@ extension SessionView {
     guard let snapshot else { return }
     var host = ListPlacementHost.existing(on: snapshot)
     // Acknowledging a request removes its row, but the list keeps its input epoch.
-    host?.entries.removeAll { snapshot.node($0.id)?.generation != $0.state.generation }
+    host?.entries.removeAll { id, state in
+      guard snapshot.node(id)?.generation != state.generation else { return false }
+      state.resizing = nil
+      return true
+    }
     for id in nodes {
       guard let _: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
         let node = snapshot.node(id)
@@ -68,6 +88,22 @@ extension SessionView {
       _ = active.state(id, node.generation)
       host = active
     }
+  }
+
+  // Shrinking contentSize can clamp UIKit's offset before the anchor moves.
+  // Keep the native range until placement can use the reader's full travel.
+  func listSize(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) -> CGSize {
+    guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
+    else { return size }
+    guard size.height < scroll.contentSize.height,
+      let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
+      row.sequence > state.sequence, row.kind == 1, state.remainder(row) < 0
+    else {
+      state.resizing = nil
+      return size
+    }
+    state.resizing = scroll
+    return CGSize(width: size.width, height: scroll.contentSize.height)
   }
 
   /// A gesture begins a new input epoch for its list, which core stamps on later requests.
@@ -120,6 +156,7 @@ extension SessionView {
       else { continue }
       guard let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement) else {
         state.deferred = nil
+        state.finishResize(scroll, snapshot, id)
         continue
       }
       guard row.sequence > state.sequence else { continue }
@@ -129,6 +166,13 @@ extension SessionView {
       let stale = row.kind == 0 && row.input_epoch < epoch
       if state.deferred?.run != row.run { state.deferred = nil }
       if live && !stale {
+        // Core already lays out the surviving rows at their new positions.
+        if state.resizing === scroll {
+          let shift = -state.remainder(row)
+          if scroll.layer.sublayerTransform.m42 != shift {
+            scroll.layer.sublayerTransform = CATransform3DMakeTranslation(0, shift, 0)
+          }
+        }
         if row.kind == 1, state.deferred == nil {
           state.deferred = (row.run, mainAxis(scroll).offset)
         }
@@ -141,15 +185,14 @@ extension SessionView {
         } ?? false
       state.deferred = nil
       let cancelled = stale || (row.kind == 1 && departed)
+      let target = cancelled || row.kind == 0 ? nil : scroll.contentOffset.y + state.remainder(row)
+      state.finishResize(scroll, snapshot, id)
       if !cancelled {
         let inset = scroll.adjustedContentInset
         let start = -inset.top
         let end = max(start, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
-        if row.kind == 0 {
-          place(scroll, end, start, end)
-        } else {
-          let done = state.run == row.run ? state.total : 0
-          place(scroll, scroll.contentOffset.y + CGFloat(Double(row.total) - done), start, end)
+        place(scroll, target ?? end, start, end)
+        if row.kind == 1 {
           (state.run, state.total) = (row.run, Double(row.total))
         }
       }

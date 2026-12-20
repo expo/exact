@@ -604,8 +604,10 @@ extension SessionView {
       orderKeeps.removeAll(keepingCapacity: true)
     }
     #if SCROLL || NOTES
-      syncScrollExtents(
-        &scrolls, removals: revision.removals, snapshot: snapshot, resize: resizeScroll)
+      syncScrollExtents(&scrolls, removals: revision.removals, snapshot: snapshot) {
+        scroll, id, size in
+        resizeScroll(scroll, id, listSizeHook(self, scroll, id, size))
+      }
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
     #if ACCESSIBILITY_HIDDEN
@@ -1378,6 +1380,9 @@ private func applyTransformDeltaHook(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func retireTransformHook(_: some UIView, _: UInt32) {}
 private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
+private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
+  size
+}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func pendingSheetStops(_: some UIView, _: Revision) -> (() -> Void)? { nil }
 private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool) {}
