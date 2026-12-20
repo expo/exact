@@ -1,23 +1,24 @@
 #[allow(dead_code)]
 mod support;
 
-fn built(level: u32) -> (tempfile::TempDir, exact_op::Envelope) {
+fn publish(source: &str) -> (tempfile::TempDir, exact_op::Envelope) {
     let temp = tempfile::tempdir().unwrap();
     std::fs::copy(
         support::hello().join("app.json"),
         temp.path().join("app.json"),
     )
     .unwrap();
-    std::fs::write(
-        temp.path().join("app.contract"),
-        format!(
-            "component Title\n  view\n    text \"Title\" role=\"heading\" aria-level={level}\n"
-        ),
-    )
-    .unwrap();
+    std::fs::write(temp.path().join("app.contract"), source).unwrap();
     let result = exact_static_web::build(&support::options(temp.path(), &temp.path().join("site")));
     (temp, result)
 }
+
+fn built(level: u32) -> (tempfile::TempDir, exact_op::Envelope) {
+    publish(&format!(
+        "component Title\n  view\n    text \"Title\" role=\"heading\" aria-level={level}\n"
+    ))
+}
+
 fn heading(html: &str, level: u32) -> Result<(), &'static str> {
     if (html.contains(&format!("<h{level}>")) || html.contains(&format!("<h{level} ")))
         && html.contains(&format!(">Title</h{level}>"))
@@ -94,23 +95,13 @@ fn layout_rules_are_emitted_only_for_uncovered_properties() {
     }
 }
 
-// A row's role can change between heading and another role with its data.
-// The element keeps its tag and carries the live role and aria-level.
-#[test]
-fn a_resource_row_with_a_live_heading_role_keeps_role_and_level() {
-    let app = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        support::hello().join("app.json"),
-        app.path().join("app.json"),
-    )
-    .unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        r#"type Row = {
+fn resource_row(attrs: &str) -> (tempfile::TempDir, exact_op::Envelope) {
+    publish(&format!(
+        r#"type Row = {{
   id: string,
   title: string,
   head: bool,
-}
+}}
 source rows() -> Row[]:
   url "https://fixture.example/rows"
 component App:
@@ -118,16 +109,40 @@ component App:
   view:
     column:
       for row in items key=row.id:
-        text row.title role=(row.head ? "heading" : "note") aria-level=2
-"#,
-    )
-    .unwrap();
-    let options = support::options(app.path(), &app.path().join("site"));
-    let result = exact_static_web::build(&options);
+        text row.title {attrs}
+        text "Fixed" role="heading" aria-level=3
+"#
+    ))
+}
+
+#[test]
+fn a_resource_row_with_a_live_heading_role_keeps_role_and_level() {
+    let (temp, result) = resource_row(r#"role=(row.head ? "heading" : "note") aria-level=2"#);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(options.out.join("index.html")).unwrap();
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
     assert!(
-        html.contains(r#"attrs:{role:(v[2]?"heading":"note"),'aria-level':2}"#),
+        html.contains(r#"attrs:{role:(v[2]?"heading":"note"),'aria-level':2}"#)
+            && html.contains("tag:'h3'"),
         "{html}"
     );
+}
+
+#[test]
+fn a_resource_row_requires_finite_role_alternatives() {
+    for attrs in [
+        r#"role=(row.head ? "heading" : row.title) aria-level=2"#,
+        "aria-level=(row.head ? 2 : 3) role=row.title",
+    ] {
+        let (temp, result) = resource_row(attrs);
+        assert_ne!(result.exit_code, 0, "{attrs}");
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.message.contains("finite constant alternatives")),
+            "{:?}",
+            result.findings
+        );
+        assert!(!temp.path().join("site").exists());
+    }
 }

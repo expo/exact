@@ -15,6 +15,7 @@ pub(crate) fn heading_tag(
     scope: &Scope,
 ) -> Checked<Option<String>> {
     let mut props = exact_kernel_style::PropList::default();
+    let mut live_level = false;
     for id in node.bindings.iter() {
         let b = plan.binding(id);
         if b.kind != BindingKind::Prop
@@ -32,23 +33,24 @@ pub(crate) fn heading_tag(
             _ if b.id == PropId::AccessibilityRole as u16 => {
                 let mut scope = scope.clone();
                 scope.finite_items = true;
-                let never_heading =
-                    crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
-                        Some(role) if role != "heading" => Ok(String::new()),
-                        _ => Err(String::new()),
-                    })
-                    .is_ok();
-                if never_heading {
-                    continue;
-                }
+                crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
+                    Some(_) => Ok(String::new()),
+                    None => Err("A live role needs text".into()),
+                })?;
                 return Ok(None);
             }
-            // Keep the authored role and live aria-level on the same element.
-            _ => return Ok(None),
+            // A live level prevents tag promotion, but a later role still needs validation.
+            _ => {
+                live_level = true;
+                continue;
+            }
         };
         let (id, value) = exact_plan_kernel_helpers::bridge::prop_value(b.id, &value)
             .map_err(|e| format!("{e:?}"))?;
         props.set(id, value);
+    }
+    if live_level {
+        return Ok(None);
     }
     crate::projection::heading_tag(&props)
 }
