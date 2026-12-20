@@ -1,11 +1,11 @@
 import AppKit
 
-/// The scene owns pane widths. The split view projects the dividers over those exact frames,
-/// leaving text editors and scrolling views attached to their original superviews during a drag.
 @MainActor func trimMacWorkspaceCaches(_ host: SessionView) {
   (host.workspaceStorage as? MacWorkspace)?.trimForIdle()
 }
 
+/// The scene owns pane widths. The split view projects the dividers over those exact frames,
+/// leaving text editors and scrolling views attached to their original superviews during a drag.
 @MainActor
 final class MacWorkspace: NSObject, NSSplitViewDelegate {
   struct Options: Decodable {
@@ -44,9 +44,11 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
     if let name = options.unsavedIndicator { names.insert(name) }
     self.names = names
     super.init()
-    (split.isVertical, split.dividerStyle, split.delegate) = (true, .thin, self)
+    split.isVertical = true
+    split.dividerStyle = .thin
     split.setAccessibilityLabel("Workspace panes")
     for _ in options.panes { split.addArrangedSubview(NSView()) }
+    split.delegate = self
   }
 
   private func resolve(_ name: String, in host: SessionView) -> UInt32? {
@@ -337,11 +339,17 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
   }
 
   func detach() {
+    guard container.superview != nil || replaced != nil || !childLists.isEmpty else { return }
     container.removeFromSuperview()
     replaced?.isHidden = false
     replaced = nil
-    (childLists, indices, selected, rows) = ([:], [:], IndexSet(), [])
-    table.reloadData()
+    childLists = [:]
+    indices = [:]
+    selected = IndexSet()
+    if !rows.isEmpty {
+      rows = []
+      table.reloadData()
+    }
   }
 
   func compact() {
@@ -452,7 +460,9 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     }
     for row in revision.texts { markText(row.node) }
     for row in revision.labels { markText(row.node) }
-    for row in revision.roles { if let index = indices[row.node] { stateIndices.insert(index) } }
+    for row in revision.roles {
+      if let index = indices[row.node] { stateIndices.insert(index) }
+    }
     for removal in revision.removals {
       let id = UInt32(truncatingIfNeeded: removal.key)
       switch removal.table {

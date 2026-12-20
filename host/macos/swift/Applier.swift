@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import QuartzCore
 
 extension Snapshot {
@@ -91,18 +90,11 @@ func includeMacOwners(
 @MainActor struct MacRetiredViews {
   private static let limit = 128
   private static let defaultBorder = CALayer().borderColor
-  fileprivate var boxes: [SceneBoxView] = [], labels: [SceneTextView] = [], glyphs: [NSView] = []
-  private var idleTrim: MacIdleTrimSchedule?
+  fileprivate var boxes: [SceneBoxView] = []
+  fileprivate var labels: [SceneTextView] = []
+  fileprivate var glyphs: [NSView] = []
 
   var isEmpty: Bool { boxes.isEmpty && labels.isEmpty && glyphs.isEmpty }
-
-  mutating func drain() { (boxes, labels, glyphs) = ([], [], []) }
-  func cancelIdleTrim() { idleTrim?.cancel() }
-  mutating func armIdleTrim(delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
-    let schedule = idleTrim ?? MacIdleTrimSchedule()
-    if idleTrim == nil { idleTrim = schedule }
-    schedule.arm(delay: delay, body)
-  }
 
   mutating func save(_ view: NSView) {
     func prepare() -> Bool {
@@ -237,7 +229,6 @@ extension SessionView {
   }
 
   func apply(_ revision: Revision) throws {
-    retiredViews.cancelIdleTrim()
     try autoreleasepool { try applyRevisionBody(revision) }
   }
 
@@ -274,20 +265,20 @@ extension SessionView {
     }
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision)
-    var inertRoots: [UInt32] = []
-    var accessibilityRoots: [UInt32] = []
-    var reorderedParents: [UInt32] = []
-    var changedColumns: [UInt32] = []
-    var resnapRoots: [UInt32] = []
+    var inertRoots = [UInt32]()
+    var accessibilityRoots = [UInt32]()
+    var reorderedParents = [UInt32]()
     var placementSet = Set<UInt32>()
     var placementOnly = Set<UInt32>()
     var movedParents = Set<UInt32>()
+    var changedColumns: [UInt32] = []
+    var motion = MacDocumentMotion()
     var extentTriggers = Set<UInt32>()
     var scrollExtentDirty = Set<UInt32>()
-    var motion = MacDocumentMotion()
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
     let hasSurfaces = routeOwners.hasMounts || (macosHasDialogs && appOpenDialogsCount(self) > 0)
+    var resnapRoots: [UInt32] = []
     func markScrollAncestors(_ ids: some Sequence<UInt32>) {
       var seen = Set<UInt32>()
       for id in ids {
@@ -425,8 +416,7 @@ extension SessionView {
     let recycle = (!retiring.isEmpty || !retiredViews.isEmpty) && rowRecycleAllowed
     if !recycle && !retiredViews.isEmpty { retiredViews = MacRetiredViews() }
     let batchRetire = retiring.count > 1
-    let canPool =
-      batchRetire && recycle && (whole ? !snapshot.all.isEmpty : !revision.nodes.isEmpty)
+    let canPool = batchRetire && recycle && !revision.nodes.isEmpty
     var pool = MacRetirePool()
     var lockedViews = Set<ObjectIdentifier>()
     if canPool {
@@ -774,40 +764,45 @@ extension SessionView {
       if !title.isEmpty, window.title != title { window.title = title }
     }
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
-    if retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
+    if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
   }
 
-  func compactSessionTables(floor: Int = 128) {
+  private func compactSessionTables(floor: Int) {
     compactMacDict(&views, floor: floor)
     compactMacSet(&hiddenByScene, floor: floor)
     compactMacDict(&testIds, floor: floor)
     compactMacDict(&testIdSlots, floor: floor)
-    compactMacFieldMaterials(&fieldMaterials, floor: floor)
-    compactMacFades(fades, floor: floor)
+    fieldMaterials.compact(floor: floor)
+    fades.compact(floor: floor)
   }
 
-  func scheduleMacIdleTrim(delay: TimeInterval = 2.0) {
-    retiredViews.armIdleTrim(delay: delay) { [weak self] in self?.performMacIdleTrim() }
-  }
-
-  func performMacIdleTrim() {
-    guard !retired else { return }
-    if macScrollActivityActive(self) {
-      scheduleMacIdleTrim()
+  private func scheduleMacIdleTrim() {
+    let delay = 2.0
+    if let idleTrim {
+      idleTrim.fireDate = Date(timeIntervalSinceNow: delay)
       return
     }
+    idleTrim = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.performMacIdleTrim() }
+    }
+  }
+
+  private func performMacIdleTrim() {
+    idleTrim = nil
+    guard !retired else { return }
+    guard trimMacScrollReports(self) else { return scheduleMacIdleTrim() }
     autoreleasepool {
-      retiredViews.drain()
+      retiredViews = MacRetiredViews()
       updateFonts = MacUpdateFonts()
       compactSessionTables(floor: 64)
-      trimMacScrollReports(self)
       trimMacImageCaches(self)
       trimMacFontCaches(self)
       trimMacDialogCaches(self)
       trimMacWorkspaceCaches(self)
       trimMacMaterialCaches(self)
     }
-    _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+    // Worker windows already return allocator pages after three quiet seconds.
+    if !macCoreOffMain { releaseMacAllocatorPages() }
   }
 
   @discardableResult
@@ -1119,8 +1114,11 @@ extension SessionView {
     }
 
     func configureBoxCommon(_ box: SceneBoxView, paint: ExactScenePaint?) {
-      (box.paint, box.pointerEventsNone, box.isDisabled) = (paint, pointerNone, disabled || inert)
-      (box.isPressable, box.isFocusableNode) = (pressable, focusable || pressable)
+      box.paint = paint
+      box.pointerEventsNone = pointerNone
+      box.isDisabled = disabled || inert
+      box.isPressable = pressable
+      box.isFocusableNode = focusable || pressable
       box.listensHover = (node.flags & SceneFlag.nativeHover) != 0
       box.listensKey = (node.flags & SceneFlag.fieldKey) != 0
       box.hitSlop =

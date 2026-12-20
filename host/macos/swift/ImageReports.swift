@@ -97,13 +97,15 @@ final class MacWindowImages {
     loader.trimForIdle()
   }
 
-  private var captionPending = false, flushingCaptions = false
+  private var captionPending = false
+  private var flushingCaptions = false
 
   // A symbol is already measured during apply. Submit that batch immediately
   // after acknowledgement so the first display uses the native width.
   func flushCaptions(_ host: SessionView) {
     guard captionPending, !flushingCaptions else { return }
-    (captionPending, flushingCaptions) = (false, true)
+    captionPending = false
+    flushingCaptions = true
     defer { flushingCaptions = false }
     flushSizes(host)
   }

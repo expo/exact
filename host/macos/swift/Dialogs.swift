@@ -142,7 +142,9 @@ final class MacDialogHost {
   var inputWindow: NSWindow? {
     stack.last.flatMap { openAlerts[$0.node]?.window ?? host?.views[$0.node]?.window }
   }
-  func requestCloseTopmost() { if let top = stack.last { requestCloseDialog(top.node) } }
+  func requestCloseTopmost() {
+    if let top = stack.last { requestCloseDialog(top.node) }
+  }
 
   func containsDescendant(_ nodeId: UInt32, in snapshot: Snapshot) -> Bool {
     guard openDialogCount > 0 else { return false }
@@ -610,10 +612,8 @@ final class MacDialogHost {
       host.take()
     }
   }
+
   @MainActor func trimForIdle() {
-    if let dismissed = lastDismissal, ProcessInfo.processInfo.systemUptime - dismissed.time >= 1 {
-      lastDismissal = nil
-    }
     compactMacDict(&openSheets, floor: 16)
     compactMacDict(&openBackgroundOverlays, floor: 16)
     compactMacDict(&openAlerts, floor: 16)
