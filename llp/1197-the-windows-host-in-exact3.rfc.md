@@ -5104,11 +5104,17 @@ At the next opportunity, flush a sibling file, check the original content
 and replace the file. Keep a displaced version if it changed during
 replacement. A new file must still be absent. Only a successful write
 acknowledges the field revision. Finish queued input before closing.
-On failure, keep the draft available for copying and retry on close.
-Discard requires an explicit choice.
+In a file-backed window, Ctrl+S queues a save behind pending input.
+Give the text service first refusal and ignore held-key repeats.
+On failure, pause automatic saves and keep the draft available for
+copying. Retry on Ctrl+S or close with the same conflict checks.
+Resume automatic saves after a successful retry. Discard requires
+an explicit choice.
 
 [Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
-a second writer, conflicting content and invalid input. A process exit
+a second writer, conflicting content and invalid input. [Hold the file
+open](../host/windows/form/tests/desktop/actions.rs) across Ctrl+S,
+release it, edit again and retry in place. A process exit
 can lose work since the last successful save. Collection storage, power
 loss and signed update qualification remain open.
 

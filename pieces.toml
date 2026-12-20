@@ -3708,6 +3708,7 @@ grow = [
   [-110, "Move bounded Unicode transfer to the shared Windows host and keep selection edits in the form (LLP 1197 D2)."],
   [-1878, "Move the native field control to the shared Windows library and keep the form's focus and event policy here (LLP 1197 D2)."],
   [-215, "Share input validation and the projection of field properties with packaged displays (LLP 1197 D2)."],
+  [28, "Queue a Windows document save after pending edits and retry a failed write without closing the window (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3838,6 +3839,7 @@ grow = [
   [34, "Deliver media commands to an opted-in Windows audio window using the displayed keyboard targets (LLP 1197 D1)."],
   [2, "Dispatch Ctrl+Z and Ctrl+Y to the desktop outside the native text field for Sheet undo and redo (LLP 1197 D1)."],
   [1, "Expose Ctrl+F to desktop key handlers so Files and Chat can focus their search fields (LLP 1197 D1)."],
+  [8, "Offer Ctrl+S to the Windows document host after text service dispatch (LLP 1197 D2, D6)."],
 ]
 
 [[piece]]
