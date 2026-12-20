@@ -206,22 +206,35 @@ fn select_text_targets_the_newly_presented_field_and_then_the_unchanged_field() 
     assert_eq!(host.engine.take_host_commands(), selection);
 }
 
-#[cfg(exact_host_appkit)]
 #[test]
 fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
     use super::failure_tests::grid_engine;
     use super::*;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    std::fs::write(
-        path.join("app.json"),
+    let write = |file: &str, contents| std::fs::write(path.join(file), contents).unwrap();
+    write(
+        "app.json",
         r#"{"app":{"id":"dev.test.icons","name":"Icons"},"host":{"macos":{}}}"#,
-    )
-    .unwrap();
-    std::fs::write(path.join("app.forma"), "forma t\n\ntheme\n  ink = #000000\n\nicons\n  icon.reply = icon(sf \"bubble.left\")\n  icon.saved = icon(sf \"star.fill\")\n").unwrap();
-    let source = path.join("app.contract");
-    std::fs::write(
-        &source,
+    );
+    write(
+        "app.forma",
+        r#"forma t
+theme
+  ink = #000000
+icons
+  icon.reply = icon(sf "bubble.left")
+  icon.saved = icon(sf "star.fill")
+  icon.cutout = icon(svg "mark.svg")
+"#,
+    );
+    std::fs::create_dir(path.join("assets")).unwrap();
+    write(
+        "assets/mark.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path fill="currentColor" fill-rule="evenodd" d="M0 0H8V8H0Z M2 2H6V6H2Z"/></svg>"#,
+    );
+    write(
+        "app.contract",
         r#"component App
   state name = "reply"
   action save
@@ -233,12 +246,11 @@ fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
       image "symbol:icon.reply"
       image `symbol:icon.${name}`
       for i in range(2) key=i
-        image `symbol:icon.${i == 0 ? name : "saved"}`
+        image `symbol:icon.${i == 0 ? name : "cutout"}`
 "#,
-    )
-    .unwrap();
-    let plan = contract::compile_path(&source).unwrap();
-    assert_eq!(plan.icons.len(), 2);
+    );
+    let plan = contract::compile_path(&path.join("app.contract")).unwrap();
+    assert_eq!(plan.icons.len(), 3);
     let mut host = grid_engine(&plan, 7, 480.);
     host.open("/").unwrap();
     let h = host.take_revision().unwrap().unwrap().header;
@@ -247,20 +259,13 @@ fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
         Verdict::Accepted
     );
     let sources = |host: &CoreEngine| {
-        let mut icons: Vec<_> = host
-            .image_and_vector_rows()
-            .unwrap()
-            .0
-            .into_iter()
-            .map(|im| im.source)
-            .collect();
+        let (images, _) = host.image_and_vector_rows().unwrap();
+        let mut icons: Vec<_> = images.into_iter().map(|im| im.source).collect();
         icons.sort();
         icons
     };
-    assert_eq!(
-        sources(&host),
-        ["bubble.left", "bubble.left", "bubble.left", "star.fill"]
-    );
+    let (reply, saved, mark) = ("bubble.left", "star.fill", "mark.svg");
+    assert_eq!(sources(&host), [reply, reply, reply, mark]);
     let Answered::Node(Some(node)) = host
         .sync(Question::Find {
             test_id: "save".into(),
@@ -273,10 +278,16 @@ fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
     assert_eq!(host.run(), Verdict::Accepted);
     #[cfg(exact_canvas_images)]
     assert!(host.take_revision().unwrap().is_some());
-    assert_eq!(
-        sources(&host),
-        ["bubble.left", "star.fill", "star.fill", "star.fill"]
-    );
+    assert_eq!(sources(&host), [reply, mark, saved, saved]);
+
+    host.set_portable_symbols(true);
+    let rows = sources(&host);
+    let cutout = rows
+        .iter()
+        .filter_map(|src| exact_schema::Icon::parse(src))
+        .find(|icon| icon.svg == mark)
+        .expect("missing portable mark after Save");
+    assert!(cutout.even_odd && !cutout.path.is_empty());
 }
 
 #[cfg(any(exact_host_appkit, target_os = "ios"))]
