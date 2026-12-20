@@ -1324,3 +1324,85 @@ fn seeded_ios_location_follows_the_selected_recorder() {
         .delivery_capabilities()
         .is_subset(&full.delivery_capabilities()));
 }
+
+#[test]
+fn standalone_reminders_link_only_the_local_notification_slice() {
+    check_reminder_providers(|_, _| {});
+}
+
+fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
+    use exact_pkg_notifications::PACKAGE_ID;
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    fs::write(
+        &entry,
+        format!(
+            r#"use scheduleLocal from "{PACKAGE_ID}"
+component App:
+  action remind:
+    scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)
+  view:
+    button "Notify" press=remind
+"#
+        ),
+    )
+    .unwrap();
+    let manifest = app.path().join("app.json");
+    let granted = serde_json::json!({
+        "app":{"name":"Read","id":"dev.exact.read"},
+        "packages":[PACKAGE_ID],
+        "grants":["notifications.deliver"]
+    })
+    .to_string();
+    for host in ["ios", "macos"] {
+        fs::write(&manifest, &granted).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!("expected an ordinary app")
+        };
+        let load = || {
+            if host == "ios" {
+                ios(&plan, app.path())
+            } else {
+                macos(&plan, app.path())
+            }
+        };
+        let pkg = load().unwrap();
+        assert!(pkg.calls && !pkg.temporary_files);
+        assert_eq!(pkg.operations.len(), 1);
+        assert_eq!(pkg.operations[0].name, "scheduleLocal");
+        check(host, &pkg);
+        fs::write(&manifest, granted.replace("\"notifications.deliver\"", "")).unwrap();
+        assert!(load().err().unwrap().contains("notifications.deliver"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles both Swift providers with Xcode"]
+fn standalone_reminders_compile_for_both_apple_hosts() {
+    check_reminder_providers(|host, pkg| {
+        let (sdk_name, triple) = if host == "ios" {
+            ("iphonesimulator", "arm64-apple-ios17.0-simulator")
+        } else {
+            ("macosx", "arm64-apple-macos14.0")
+        };
+        let sdk = std::process::Command::new("xcrun")
+            .args(["--sdk", sdk_name, "--show-sdk-path"])
+            .output()
+            .unwrap();
+        let sdk = String::from_utf8(sdk.stdout).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ctx = Build {
+            out: out.path(),
+            cache: out.path(),
+            resources: out.path(),
+            sdk: sdk.trim(),
+            sdk_name,
+            triple,
+            has_exact_modules: false,
+        };
+        pkg.attach_swift(&ctx, &mut Vec::new(), false).unwrap();
+    });
+}

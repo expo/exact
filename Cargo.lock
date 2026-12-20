@@ -1528,6 +1528,7 @@ dependencies = [
  "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-pkg-media",
+ "exact-pkg-notifications",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
