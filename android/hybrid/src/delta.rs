@@ -95,18 +95,12 @@ impl Session {
     }
 
     #[inline]
-    fn placeholder_role_argb(&self, dark: bool) -> Option<u32> {
+    fn placeholder_role_argb(&self, _dark: bool) -> Option<u32> {
         #[cfg(exact_dynamic_colours)]
-        {
-            self.dynamic_colours
-                .palette
-                .map(|p| p.role(dynamic_colours::MaterialRole::OnSurfaceVariant, dark))
+        if let Some(p) = self.dynamic_colours.palette {
+            return Some(p.role(dynamic_colours::MaterialRole::OnSurfaceVariant, _dark));
         }
-        #[cfg(not(exact_dynamic_colours))]
-        {
-            let _ = dark;
-            None
-        }
+        None
     }
 
     // A theme refresh and a full revision use the same scene order and metadata.
@@ -435,47 +429,33 @@ impl Session {
                 #[cfg(not(all(exact_native, exact_scene_admission)))]
                 let track_scopes = false;
                 if !self.sent_nodes.is_empty() && (track_scopes || has_accent_text) {
-                    let root_count = (rev.header.roots as usize).min(rev.children.len());
-                    let prev_roots_set: Option<std::collections::HashSet<u32>> =
-                        (self.roots.len() > 8).then(|| self.roots.iter().copied().collect());
-                    for &r in &rev.children[..root_count] {
-                        let was_root = match &prev_roots_set {
-                            Some(set) => set.contains(&r),
-                            None => self.roots.contains(&r),
-                        };
-                        if !was_root {
-                            if let Some(item) = snapshot.item(r) {
-                                if self.sent_nodes.get(&r) == Some(&item.node.generation) {
-                                    moved.push(r);
-                                }
-                            }
+                    // Treat the root list as the children of a virtual parent.
+                    let mut collect_moved = |prev: &[u32], next: &[u32]| {
+                        if prev == next {
+                            return;
                         }
-                    }
-                    for n in &rev.nodes {
-                        let Some(item) = snapshot.item(n.node) else {
-                            continue;
-                        };
-                        let prev = self.sent_children.get(&n.node).map(Vec::as_slice);
-                        if prev == Some(item.children.as_slice()) {
-                            continue;
-                        }
-                        let prev_set: Option<std::collections::HashSet<u32>> = prev
-                            .filter(|p| p.len() > 8)
-                            .map(|p| p.iter().copied().collect());
-                        for &c in &item.children {
-                            let retained = match (&prev_set, prev) {
-                                (Some(set), _) => set.contains(&c),
-                                (None, Some(p)) => p.contains(&c),
-                                (None, None) => false,
+                        let prior: Option<std::collections::HashSet<u32>> =
+                            (prev.len() > 8).then(|| prev.iter().copied().collect());
+                        for &id in next {
+                            let retained = match &prior {
+                                Some(set) => set.contains(&id),
+                                None => prev.contains(&id),
                             };
-                            if retained {
-                                continue;
+                            if !retained
+                                && snapshot.item(id).is_some_and(|item| {
+                                    self.sent_nodes.get(&id) == Some(&item.node.generation)
+                                })
+                            {
+                                moved.push(id);
                             }
-                            if let Some(c_item) = snapshot.item(c) {
-                                if self.sent_nodes.get(&c) == Some(&c_item.node.generation) {
-                                    moved.push(c);
-                                }
-                            }
+                        }
+                    };
+                    let root_count = (rev.header.roots as usize).min(rev.children.len());
+                    collect_moved(&self.roots, &rev.children[..root_count]);
+                    for n in &rev.nodes {
+                        if let Some(item) = snapshot.item(n.node) {
+                            let prev = self.sent_children.get(&n.node).map(Vec::as_slice);
+                            collect_moved(prev.unwrap_or_default(), &item.children);
                         }
                     }
                 }
