@@ -66,8 +66,8 @@ impl Expr {
         self.visit(&mut |expr| match expr {
             Self::Fits(_) => *into = into.with(expr::Helper::StringExtent),
             Self::CheckedConcat(_) => *into = into.with(expr::Helper::CheckedConcat),
-            Self::Function(f, _) => {
-                if let Some(helper) = expr::function_helper(*f) {
+            Self::Function(f, args) => {
+                if let Some(helper) = expr::call_form(*f, "", |i| args[i].text()).1 {
                     *into = into.with(helper);
                 }
             }
@@ -161,6 +161,13 @@ impl Expr {
         }
     }
 
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(s) => Some(s),
+            _ => None,
+        }
+    }
+
     fn known_value(&self) -> Option<Value> {
         match self {
             Self::Number(value) => Some(Value::Number(*value)),
@@ -215,6 +222,7 @@ impl Expr {
                 let Disposition::Lowered(form) = expr::function(*f) else {
                     unreachable!("admitted standard function {f:?}");
                 };
+                let form = expr::call_form(*f, form, |i| args[i].text()).0;
                 expr::print(form, &args.iter().map(js).collect::<Vec<_>>())
             }
             Self::Choose(test, yes, no) => {
@@ -637,10 +645,7 @@ fn lower_at(
             Opcode::Call => {
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
                 let args = operands(&mut frame.stack, f.arity())?;
-                expr::check_format(f, |i| match &*args[i] {
-                    Expr::Text(s) => Some(s),
-                    _ => None,
-                })?;
+                expr::check_format(f, |i| args[i].text())?;
                 call(plan, f, args)
             }
             Opcode::List => Expr::List(operands(&mut frame.stack, id as usize)?),

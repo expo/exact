@@ -1049,6 +1049,7 @@ fn live_decimal_counter_selects_one_formatter_only_when_needed() {
         let html = crate::expr_tests::build(&source).unwrap();
         assert!(html.contains(">999<"));
         assert_eq!(html.matches("Intl.NumberFormat").count(), 1);
+        assert!(!html.contains("$styled"));
 
         let fixed = source.replace("  state count", "  state fixed = 1234.5\n  state count");
         for number in ["1234.5", "fixed"] {
@@ -1069,28 +1070,25 @@ fn add_format_locales(request: &Build) {
 }
 
 #[test]
-fn seeded_live_decimal_variants_are_refused_by_check_and_build() {
+fn live_number_styles_select_the_styled_formatter_and_other_locales_refuse() {
+    use crate::expr::Helper::{Decimal, Styled};
     for route in ["", crate::expr_tests::days::BUILD_ROUTE] {
         for style in [
             r#""compact""#,
             r#""percent""#,
             r#""currency", "USD""#,
             r#""decimal", 0"#,
-            r#""decimal""#,
         ] {
             let source = format!("{route}{}", DECIMAL_COUNTER.replace(r#""decimal""#, style));
             let (_temp, mut request) = fixture(&source);
-            request.development = false;
-            if style == r#""decimal""# {
-                add_format_locales(&request);
-            }
-            let form = r#"formatNumber(n, "decimal")"#;
             let findings = check_source(&request.app.join("app.contract"), &source);
-            assert!(
-                findings.iter().any(|d| d.message.contains(form)),
-                "{findings:?}"
-            );
-            refused(&request, form);
+            assert!(findings.is_empty(), "{findings:?}");
+            let html = crate::expr_tests::build(&source).unwrap();
+            assert_eq!(html.matches(Styled.source()).count(), 1, "{source}");
+            assert!(!html.contains(Decimal.source()), "{source}");
+            request.development = false;
+            add_format_locales(&request);
+            refused(&request, "format locale's table");
         }
     }
 }

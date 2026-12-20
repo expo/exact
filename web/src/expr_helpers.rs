@@ -78,6 +78,7 @@ helpers! {
         "const $group=Intl.NumberFormat('en-US').format;",
         "const $decimal=n=>Number.isFinite(n)?$group(n):'';",
     ),
+    Styled => "const $styled=(n,s,c)=>Number.isFinite(n)?Intl.NumberFormat('en-US',s==='compact'?{notation:'compact',roundingMode:'trunc',signDisplay:'negative'}:s==='percent'?{style:'percent'}:s==='currency'?{style:'currency',currency:c}:{minimumFractionDigits:c,maximumFractionDigits:c}).format(n):'';",
     Range => range_source(false, false),
     RangeLimit => range_source(false, true),
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.
@@ -143,6 +144,19 @@ pub(crate) fn function_helper(f: Stdlib) -> Option<Helper> {
         _ => None,
     }
 }
+
+/// A call's form and helper: `formatNumber` other than default decimal names its options.
+pub(crate) fn call_form<'a>(f: Stdlib, form: &'static str, s: impl Fn(usize) -> Text<'a>) -> Form {
+    match f {
+        Stdlib::FormatNumber if [s(1), s(2)] != [Some("decimal"), Some("")] => {
+            ("$styled({0},{1},{2})", Some(Helper::Styled))
+        }
+        _ => (form, function_helper(f)),
+    }
+}
+
+type Form = (&'static str, Option<Helper>);
+type Text<'a> = Option<&'a str>;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {

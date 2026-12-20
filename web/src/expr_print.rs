@@ -1,6 +1,6 @@
 use super::{
-    entry, function, function_helper, known, opcode, Checked, Condition, Disposition, Entry,
-    Helper, Scope,
+    call_form, entry, function, known, opcode, Checked, Condition, Disposition, Entry, Helper,
+    Scope,
 };
 use crate::plan::Plan;
 use crate::resource::{guarded, quote};
@@ -444,12 +444,7 @@ pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str
     if !f.localized() {
         return Ok(());
     }
-    let default_locale = text(f.arity() - 1) == Some("");
-    if f == Stdlib::FormatNumber {
-        if !default_locale || text(1) != Some("decimal") || text(2) != Some("") {
-            return Err(r#"For changing numbers on the web, use formatNumber(n, "decimal") with the default en-US locale"#.into());
-        }
-    } else if !default_locale {
+    if text(f.arity() - 1) != Some("") {
         return Err(format!("{f:?} in a format locale's table"));
     }
     Ok(())
@@ -520,7 +515,8 @@ pub(super) fn call(
             Err("resource text needs a scalar projection".into())
         }
         Disposition::Lowered(form) => {
-            if let Some(helper) = function_helper(f) {
+            let (form, helper) = call_form(f, form, |i| args[i].value.as_ref()?.as_str());
+            if let Some(helper) = helper {
                 *traps |= matches!(helper, Helper::Range);
                 helper.require(plan);
             }
