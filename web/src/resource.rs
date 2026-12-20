@@ -1440,7 +1440,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &(page.cold.bind_action(plan, false) + "node.onclick=row.press||null;"),
     );
     let runtime = crate::number_rows::wire(plan, runtime, false)?;
-    let mut runtime = crate::active::events::wire(plan, &runtime, "node.onclick=row.press||null;")?;
+    let mut runtime = crate::active::events::wire(
+        plan,
+        plan.multiple_handlers(),
+        &runtime,
+        "node.onclick=row.press||null;",
+    )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     let runtime = runtime.as_str();
     if plan

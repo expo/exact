@@ -884,7 +884,7 @@ pub(crate) fn script(
     let multi = if cold && !plan_hover {
         census.events_multiple
     } else {
-        events::multiple(plan)
+        plan.multiple_handlers()
     };
     let drawing = plan.facts.drawings.enabled();
     let remove_tree = format!(

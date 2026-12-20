@@ -239,7 +239,7 @@ pub(crate) struct Facts {
     pub(crate) local_insets: Cell<u32>,
     pub(crate) container_units: Cell<bool>,
     action_bodies: OnceCell<HashSet<exact_plan::Code>>,
-    pub(crate) multiple_handlers: OnceCell<bool>,
+    multiple_handlers: OnceCell<bool>,
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
@@ -564,6 +564,16 @@ impl<'p> Plan<'p> {
                 Routes::with_index(self.plan, true).map(|r| Some(Rc::new(r)))
             })
             .clone()
+    }
+
+    pub(crate) fn multiple_handlers(&self) -> bool {
+        *self.facts.multiple_handlers.get_or_init(|| {
+            self.nodes.iter().any(|n| {
+                #[cfg(test)]
+                crate::census::record_visit(&self.facts.publication_work.handler_node_visits);
+                n.handlers.len > 1
+            })
+        })
     }
 
     pub(crate) fn is_action_body(&self, code: exact_plan::Code) -> bool {

@@ -299,15 +299,6 @@ pub(crate) fn form(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == exact_kernel_style::NodeType::TextInput as u8
         && handles(plan, node, EventKind::Submit)
 }
-pub(crate) fn multiple(plan: &crate::plan::Plan) -> bool {
-    *plan.facts.multiple_handlers.get_or_init(|| {
-        plan.nodes.iter().any(|n| {
-            #[cfg(test)]
-            crate::census::record_visit(&plan.facts.publication_work.handler_node_visits);
-            n.handlers.len > 1
-        })
-    })
-}
 pub(crate) fn extended_events(
     mut nodes: impl Iterator<Item = NodesRow>,
     mut events: impl Iterator<Item = EventKind>,
@@ -404,9 +395,6 @@ pub(crate) fn refresh_style(plan: &Plan, css: &mut String) {
         css.push_str("[data-exact-pull]{overscroll-behavior-y:contain}[data-exact-pull=ready],[data-exact-refreshing=true]{box-shadow:inset 0 3px currentColor}");
     }
 }
-pub(crate) fn runtime(plan: &crate::plan::Plan, input: bool) -> String {
-    runtime_for_plan(plan, multiple(plan), input)
-}
 pub(crate) fn direct_form_runtime() -> String {
     runtime_for(
         &[EventKind::Submit],
@@ -417,7 +405,7 @@ pub(crate) fn direct_form_runtime() -> String {
         &Default::default(),
     )
 }
-fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
+pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -785,11 +773,11 @@ pub(crate) fn retirement_turn(
 
 /// Keep press/input output byte-identical when a plan reaches no new mechanism.
 pub(crate) fn wire(
-    plan: &crate::plan::Plan,
+    plan: &Plan,
+    multi: bool,
     runtime: &str,
     anchor: &str,
 ) -> Result<String, String> {
-    let multi = multiple(plan);
     let helper = runtime_for_plan(plan, multi, true);
     if helper.is_empty() {
         return Ok(runtime.into());

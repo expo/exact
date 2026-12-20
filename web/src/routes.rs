@@ -1191,7 +1191,7 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
         && !crate::resource::transactional(plan)
         && plan.mutations.is_empty()
         && plan.timers.is_empty()
-        && !crate::active::events::multiple(plan)
+        && !plan.multiple_handlers()
         && !crate::resource::guarded(plan, None)
 }
 
