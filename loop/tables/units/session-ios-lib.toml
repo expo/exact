@@ -1,4 +1,4 @@
-check = "cargo test -p exact-session-ios --lib -- pool::tests resident_tests::typed_prepare_refuses_a_missing_captured_design resident_tests::unpresentable_app_source_plan_is_refused_before_build"
+check = "cargo test -p exact-session-ios --lib -- pool::tests resident_tests::unpresentable_app_source_plan_is_refused_before_build"
 measured_ms = 532
 budget_ms = 1100
 readings_ms = [431, 532, 435, 432, 437]

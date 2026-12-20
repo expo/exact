@@ -51,6 +51,7 @@ fn unpresentable_app_source_plan_is_refused_before_build() {
         without_style.contains("app sources greet need a data carrier"),
         "{without_style}"
     );
+    check_missing_design_on_edit(&app);
 }
 
 #[test]
@@ -548,12 +549,8 @@ fn check_missing_design(message: &str, root: &Path) {
     assert!(!message.contains(root.to_str().unwrap()), "{message}");
 }
 
-#[test]
-fn typed_prepare_refuses_a_missing_captured_design() {
-    let scratch = caltrain::Scratch::at(
-        std::env::temp_dir().join(format!("ex-ios-typed-prepare-{}", std::process::id())),
-    );
-    let app = &scratch.0;
+// Reuse the refused app. An edit with one unreadable input must name that input.
+fn check_missing_design_on_edit(app: &Path) {
     let source = app.join("app.contract");
     let design = app.join("design/ink.forma");
     fs::create_dir_all(design.parent().unwrap()).unwrap();
@@ -584,7 +581,7 @@ fn typed_prepare_refuses_a_missing_captured_design() {
         }
         let error = prepare().expect_err("captured input must refuse the edit");
         assert_eq!(error.id, "session.refused");
-        check_missing_design(&error.message, &scratch.0);
+        check_missing_design(&error.message, app);
         assert_eq!(fs::read_to_string(&source).unwrap(), before);
     }
 }
