@@ -134,7 +134,7 @@ fn select_collection(
         .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account = account;
+    origin.account = account.map(|account| account.record);
     if qualify || origin.account.is_some() {
         Ok((plan, origin))
     } else {

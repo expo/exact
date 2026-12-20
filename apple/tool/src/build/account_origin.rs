@@ -40,7 +40,7 @@ pub(super) fn record(
     let mut grants = vec![&auth.secret];
     grants.extend(kept.iter().filter(|name| **name != auth.secret));
     grants.dedup();
-    let fields: Vec<&str> = [
+    let mut fields: Vec<&str> = vec![
         &auth.issuer,
         &auth.authorization_endpoint,
         &auth.token_endpoint,
@@ -48,11 +48,8 @@ pub(super) fn record(
         &auth.callback,
         &auth.secret,
         &scopes,
-    ]
-    .into_iter()
-    .chain(grants)
-    .map(String::as_str)
-    .collect();
+    ];
+    fields.extend(grants.into_iter().map(String::as_str));
     if fields.iter().any(|s| s.chars().any(char::is_control)) {
         return Err(
             "the sign-in record cannot contain control characters or newlines; fix app.json auth fields"
@@ -100,18 +97,10 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
     .collect()
 }
 
-/// UIKit emits the callback through its own sign-in link selection.
-pub(super) fn select(
-    dir: &Path,
-    plan: &CollectionPlan,
-) -> std::result::Result<Option<String>, String> {
-    Ok(product(dir, plan)?.map(|p| p.record))
-}
-
 #[derive(Clone, Debug)]
 pub struct Account {
     pub callback: String,
-    record: String,
+    pub(super) record: String,
 }
 
 impl Account {
@@ -124,7 +113,7 @@ impl Account {
 }
 
 /// Both hosts refuse unsupported features at the account declaration before selecting an archive.
-pub fn product(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<Account>, String> {
+pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<Account>, String> {
     let name = &plan.declaration().name;
     if plan.account_partition().is_none() {
         return Ok(None);
@@ -164,7 +153,7 @@ pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
     let contract::PortCompiled::Collection(compiled) = compiled else {
         return Ok(None);
     };
-    select(dir, &compiled.plan)
+    Ok(select(dir, &compiled.plan)?.map(|account| account.record))
 }
 
 /// The hooks `Links.swift` carries for an account product with `record`.

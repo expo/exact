@@ -29,7 +29,7 @@ pub(crate) fn collection_product(
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
     let collection = &compiled.plan;
-    let Some(account) = account_origin::product(dir, collection)? else {
+    let Some(account) = account_origin::select(dir, collection)? else {
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
