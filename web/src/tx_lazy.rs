@@ -342,7 +342,6 @@ fn build_wrap_payload(
 
     // A reload or a return after eviction must restore the entry before a
     // traversal can move the browser to another record.
-    let click = crate::active::events::replay_click(plan.takes_mouse_record());
     let resume = if plan.router.is_some() {
         "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();"
     } else {
@@ -370,7 +369,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
             &settle_hook,
-            click,
+            plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
         let boot_path = format!(
@@ -389,7 +388,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
         resume,
-        click,
+        plan,
     );
     Some(BuiltWrap::Inline { door_body })
 }
@@ -490,9 +489,19 @@ fn build_lazy_door_body(
     root_init: &str,
     boot_body: &str,
     settle_hook: &str,
-    click: &str,
+    plan: &Plan,
 ) -> String {
+    let click = crate::active::events::replay_click(plan.takes_mouse_record());
+    let external = crate::routes::external_guard(plan, "a");
+    let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
+    // Window capture can install the document listener before this same key reaches it.
+    let keydown = match boot_body.contains(crate::events::ROOT_CAPTURE) {
+        true if warm.is_empty() => "on(self,'keydown',wake);".into(),
+        true => format!("on(self,'keydown',e=>{{{warm}wake();}});"),
+        false => format!("on(r,'keydown',e=>{{{warm}if(e.key==='Enter'||e.key===' '||e.key.startsWith('Arrow'))wake();}});"),
+    };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
+    let native = crate::routes::NATIVE_LINK;
     let tail = format!(
         "}}let api,aw=0;const dirty=new Set(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
@@ -507,9 +516,9 @@ else{{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'chang
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.{click};}}\
 return api;}}\
-on(r,'pointerdown',e=>{{if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
+on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
-on(r,'keydown',e=>{{if(e.key==='Enter'||e.key===' '||e.key.startsWith('Arrow'))wake();}});\
+{keydown}\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{dirty.add(t);wake();}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
@@ -517,8 +526,8 @@ on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.
 const nv=globalThis.navigation;\
 if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
-const a=e.sourceElement?.closest('a');if(a?.matches('[target],[download]'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;\
+const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
+const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}\
 const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',scroll:'manual',handler:()=>b.rl(e,u,a)}});}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\

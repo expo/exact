@@ -1,7 +1,7 @@
 //! Cold-dormant single-session wake-up for content and form routes on `tx_split`
 //! publications.
 //!
-//! Routes whose cold view has no state-reactive collections and no inline tab-key handler
+//! Routes whose cold view has no state-reactive collections, tab keys or root key capture
 //! ship zero eager activation JS: the full cold activation session is extracted to an
 //! SRI-verified ES module `regions/<boot-hash>.js` with Merkle-chained child chunk hashes,
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
@@ -90,7 +90,7 @@ return verifiedRegion(path,i);}};"
     let boot_path = format!("regions/{}.js", chunk_api::digest(boot_src.as_bytes()));
     files.insert(boot_path.clone(), boot_src.into_bytes());
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
-    let door = build_wake_door(plan);
+    let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
     let prefix = &patched[..script_start];
     let (a, b) = prefix
@@ -130,6 +130,8 @@ fn eligible(plan: &Plan, defer_nav: bool, doc: &TxDoc, patched: &str) -> bool {
             "data-exact-height-target",
             "r._focus",
             "data-exact-viewport",
+            // A key handler must be able to prevent the default before dispatch returns.
+            crate::events::ROOT_CAPTURE,
         ]
         .iter()
         .any(|s| patched.contains(s))
@@ -178,13 +180,9 @@ fn push_stripped_cold_data_k(html: &str, out: &mut String) {
     out.push_str(&html[copied..]);
 }
 
-fn build_wake_door(plan: &Plan) -> &'static str {
-    static DOORS: [std::sync::OnceLock<String>; 2] =
-        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+fn build_wake_door(plan: &Plan) -> String {
     let mouse = plan.takes_mouse_record();
-    DOORS[mouse as usize]
-        .get_or_init(|| {
-            let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
+    let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
@@ -207,7 +205,7 @@ else{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change
 for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t./*click*/;}\
 return api;});\
-on(r,'pointerdown',e=>{if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
+on(r,'pointerdown',e=>{/*warm*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
 const mk=e=>{const t=e.target;if(t?.matches?.(inp)){dirty.add(t);go();}};\
 on(r,'input',mk);on(r,'change',mk);\
@@ -216,15 +214,20 @@ on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.p
 const nv=globalThis.navigation;\
 if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
-const a=e.sourceElement?.closest('a');if(a?.matches('[target],[download]'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;\
+const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
+const u=new URL(e.destination.url);if(u.origin!==location.origin)return;/*external*/\
 e.intercept({focusReset:'manual',scroll:'manual',async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
 on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
 }else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
 })();";
-            let script = script.replace("/*click*/", crate::active::events::replay_click(mouse));
-            let body = crate::sanitize::escape_inline_script(&script);
-            format!("<script>{body}</script>")
-        })
-        .as_str()
+    let script = script
+        .replace("/*native-link*/", crate::routes::NATIVE_LINK)
+        .replace("/*click*/", crate::active::events::replay_click(mouse))
+        .replace(
+            "/*warm*/",
+            &crate::routes::external_guard(plan, "e.target?.closest?.('a')"),
+        )
+        .replace("/*external*/", &crate::routes::external_guard(plan, "a"));
+    let body = crate::sanitize::escape_inline_script(&script);
+    format!("<script>{body}</script>")
 }

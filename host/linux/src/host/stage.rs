@@ -18,6 +18,34 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    /// Refill a locally drawn list before resolving the press. Only the
+    /// final state is frozen. The list program excludes scroll handlers.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn press_after_scroll(
+        &mut self,
+        owner: u32,
+        generation: u32,
+        positions: [Option<ScrollPosition>; 2],
+        index: usize,
+        key: &str,
+    ) -> Result<Option<(u32, u32)>, String> {
+        if !self.has_scroller(owner) {
+            return Ok(None);
+        }
+        for position in positions.into_iter().flatten() {
+            if self.post_scroll(owner, position) {
+                self.drain_input();
+            }
+        }
+        let target = self.engine.list_press_target(owner, generation, index, key);
+        if let Some((node, _)) = target {
+            self.prevented = false;
+            self.engine.post(Event::Press { node });
+        }
+        self.settle_from(target.is_some())?;
+        Ok(target)
+    }
+
     fn palette(&self) -> crate::paint::Palette {
         crate::paint::Palette {
             dark: self.dark,
@@ -76,6 +104,63 @@ where
         }) {
             self.editor = None;
         }
+    }
+
+    pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
+        #[cfg(feature = "commands")]
+        if let Some((id, edit)) = exact_core_engine::EditorCommand::read(name, arguments) {
+            self.aimed.push(Aim::Element(Aimed::Edit(edit), id));
+            return;
+        }
+        let word = |at: usize| arguments.get(at).and_then(Value::as_str);
+        match (name, word(0)) {
+            #[cfg(all(target_os = "linux", feature = "signed-live"))]
+            ("deliveryCheck", _) if arguments.is_empty() => self.delivery = Some(Request::Check),
+            #[cfg(all(target_os = "linux", feature = "signed-live"))]
+            ("deliveryActivate", _) if arguments.is_empty() => {
+                self.delivery = Some(Request::Activate)
+            }
+            #[cfg(feature = "desktop-audio")]
+            ("fastSeek", Some(id)) => {
+                if let (Some(seek), [_, Value::Number(seconds)]) = (&self.seek, arguments) {
+                    if seconds.is_finite() {
+                        if let Some(track) = editor_node(&self.companion, id)
+                            .and_then(|node| self.companion.audio.get(&node))
+                        {
+                            seek(track, *seconds);
+                        }
+                    }
+                }
+            }
+            ("preventDefault", _) => self.prevented = true,
+            ("close", None | Some("")) => self.closed = true,
+            ("close", Some(dialog)) => {
+                self.engine.close_terminal_modal_silently(dialog);
+            }
+            ("blur", _) => {
+                self.blur = self.editor.as_ref().map(|e| e.field);
+                self.stale |= self.blur.is_some();
+            }
+            ("focus", Some(target)) => self
+                .aimed
+                .push(Aim::Element(Aimed::Focus, target.to_string())),
+            #[cfg(feature = "list-seek")]
+            ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
+                self.aimed.push(Aim::Row(arguments.to_vec()));
+            }
+            ("scrollIntoView", Some(target)) => {
+                self.aimed
+                    .push(Aim::Element(Aimed::Reveal, target.to_string()));
+            }
+            _ => {}
+        }
+    }
+
+    /// A seek names a unique element in the committed action's input frame.
+    /// The presenter must still verify the decoder load before seeking.
+    #[cfg(feature = "desktop-audio")]
+    pub fn on_media_seek(&mut self, seek: impl Fn(&crate::AudioTrack, f64) + 'static) {
+        self.seek = Some(Box::new(seek));
     }
 
     pub(super) fn apply_aims(&mut self) {

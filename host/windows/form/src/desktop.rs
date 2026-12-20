@@ -195,6 +195,11 @@ fn engine(
                         Event::Paint(size) => pending = Some(size),
                         #[cfg(feature = "documents")]
                         Event::Save => saves.write(&mut form, false),
+                        #[cfg(feature = "documents")]
+                        Event::SaveAs(path) => {
+                            saves.recover(&mut form, &path);
+                            break;
+                        }
                         Event::Close => {
                             #[cfg(feature = "documents")]
                             if !saves.close(&mut form) {
@@ -429,6 +434,22 @@ impl Window {
 
     // A text service or the menu loop can deliver WM_CLOSE inside a key.
     // Return to the pump before finishing that field and closing the queue.
+    unsafe fn request_close(&self) {
+        if !self.closing() {
+            self.shutdown.set(Shutdown::Requested);
+            let _ = EndMenu();
+        }
+    }
+
+    unsafe fn field_key(&self, field: &Control, msg: &MSG) -> Result<bool> {
+        let handled = field.key(self, msg)?;
+        #[cfg(feature = "documents")]
+        if !handled && self.document {
+            return self.document_key(msg);
+        }
+        Ok(handled)
+    }
+
     unsafe fn finish_close(&self) -> Result<()> {
         if self.shutdown.get() == Shutdown::Requested {
             if let Some(field) = self.field(GetFocus()) {
@@ -789,10 +810,11 @@ impl Window {
             TEXT_SIZE => self.refresh_text_size()?,
             WM_QUERYENDSESSION => return Ok(LRESULT(1)),
             WM_CLOSE | WM_ENDSESSION if msg == WM_CLOSE || w.0 != 0 => {
-                if !self.closing() {
-                    self.shutdown.set(Shutdown::Requested);
-                    let _ = EndMenu();
-                }
+                self.request_close();
+            }
+            #[cfg(feature = "documents")]
+            WM_COMMAND if self.document && l.0 == 0 && w.0 <= u16::MAX as usize => {
+                self.document_command(VIRTUAL_KEY(w.0 as u16))?;
             }
             WM_COMMAND => self.command(w, l)?,
             WM_VSCROLL if l.0 == 0 => self.scroll(SCROLLBAR_COMMAND(w.0 as u16 as i32))?,
@@ -958,6 +980,10 @@ pub(super) unsafe extern "system" fn root(
 }
 
 unsafe fn mount(window: &Window) -> Result<()> {
+    #[cfg(feature = "documents")]
+    if window.document {
+        save::menu(window.hwnd)?;
+    }
     let instance = GetModuleHandleW(None)?;
     let class = WNDCLASSW {
         style: CS_DBLCLKS,
@@ -1027,7 +1053,7 @@ unsafe fn pump<T>(window: &Window, worker: &thread::JoinHandle<T>) -> Result<()>
             continue;
         }
         if let Some(field) = window.field(msg.hwnd) {
-            if field.key(window, &msg)? {
+            if window.field_key(&field, &msg)? {
                 continue;
             }
             if msg.message == WM_CHAR && GetFocus() == msg.hwnd {
@@ -1056,7 +1082,6 @@ pub(super) unsafe fn run(
     plan: FormPlan,
     #[cfg(feature = "documents")] file: Option<std::path::PathBuf>,
 ) -> std::result::Result<(), String> {
-    let view = Viewport::read(hwnd).map_err(|e| e.to_string())?;
     let handle = hwnd.0 as usize;
     let (queue, rx) = Queue::channel();
     let (publish, received) = sync_channel(1);
@@ -1069,6 +1094,7 @@ pub(super) unsafe fn run(
         file.is_some(),
     ));
     mount(&window).map_err(|e| e.to_string())?;
+    let view = Viewport::read(hwnd).map_err(|e| e.to_string())?;
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {

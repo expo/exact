@@ -52,6 +52,73 @@ The mutation's `then` action runs on a successful reply.
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root. Provider files must be regular files.
 
+## Install a device module
+
+Run `exact module install camera` from the app directory. Replace `camera`
+with another name from the table for each feature you need. The command
+writes the provider under `modules/` and adds its `local/` import to
+`packages`. Commit the files with your app. Installation leaves permission
+decisions to you. Put each grant in `grants` and give each Apple purpose
+key a sentence in `apple.permissions` explaining how the app uses the data.
+
+| Name | Hosts | Grants | Apple purpose keys |
+| --- | --- | --- | --- |
+| `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
+| `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
+| `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
+
+Import the members you use, for example
+`use { requestCamera, camera-preview } from "local/camera"`.
+Start permission requests from a button press. Show a fallback when the
+call fails or the user declines.
+
+- Mount `camera-preview(width="100%", height=160, unavailable=onError)`
+  after `requestCamera()` returns true. The error action takes a string.
+  Removing the view stops the live feed. On the web use HTTPS or localhost.
+- `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
+  values with an identifier, name, first phone number and first email.
+  An absent phone number or address is an empty string.
+- `addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)`
+  saves an alarm on the default list and returns its identifier. Use a
+  named time zone. A local time skipped by a clock change fails.
+- `startListening(locale="en-US")` needs on-device recognition for that
+  locale. If it returns true, use `stopListening()` to release the microphone
+  and read the latest transcript. The last phrase can still be partial.
+
+Run `exact check ios` or the corresponding host check, then rebuild the
+app. Exercise the prompt and denial paths on a device with the hardware
+you plan to use.
+
+## Keep files between launches
+
+For named TypeScript sources on iOS, macOS and Android, run
+`exact module install storage` and add `"storage.files"` to the
+`grants` array in `app.json`. Use the generated imports from `app.ts`.
+
+```ts
+import { listFiles, readFile, writeFile, removeFile } from "local/storage";
+
+export async function enqueue(chunk: Uint8Array): Promise<number> {
+  await writeFile({ name: "outbox", cache: false, data: chunk, append: true });
+  const pending = await readFile({ name: "outbox", cache: false });
+  return pending.length;
+}
+```
+
+Use `cache: false` for a durable queue or a picture the user saved.
+With `cache: true`, the system may reclaim space. A write replaces the
+file atomically. Setting `append: true` preserves existing bytes under
+the same lock. Supply your own record separators. For large queues,
+write each item under a unique name and list them with
+`await listFiles({ cache: false })`. A missing file fails a read.
+`await removeFile({ name: "outbox", cache: false })` returns false
+when the file was already absent.
+
+A name has 1 to 191 ASCII letters, digits, hyphens, underscores or dots.
+Start with a character other than a dot. Each directory belongs to
+one app. Store credentials with the account host.
+
 ## Tell a refresh from a relaunch
 
 If your app saves a marker to detect an interrupted run, save the process
@@ -141,7 +208,7 @@ To use the example declaration, import
 `await describeMeter({ label: "A" })`. Use `Uint8Array` for bytes.
 Keep subscriptions, published values and view bindings in Contract.
 
-To share state across calls on iOS, see [Keep a client for one iOS session](../docs/site/pages/typescript.md#keep-a-client-for-one-ios-session).
+To share state across calls on iOS, see [Keep a client for one iOS session](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
 
 ## Implement the same member on each host
 
@@ -158,6 +225,11 @@ When the input emits `entered`, the screen sends
 `normalizeItemCode(value=value)` to its `itemCode` mutation. Only a
 successful reply updates the query. The text field and service can be
 replaced separately.
+
+A Contract source in an installed package can import the same
+`local/<slug>` providers. Each app that uses the package resolves the
+import against its own `packages` list in `app.json` and its own
+`modules/<slug>/` directory.
 
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
@@ -241,22 +313,50 @@ a result to whichever screen happens to be current.
 
 #### Sign a development build for your iPhone
 
-Run these commands on a Mac from the app directory. Device builds
-require `--unsigned`, including when you omit `--sdk`. An ad hoc signature
-cannot authorize the app on an iPhone. AppDrop signs its own preview archives.
+On a Mac with Xcode, use an Apple Development identity already in your
+Keychain and a current [development provisioning profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).
+The profile must cover the certificate, phone, app ID and requested
+entitlements and allow debugging (`get-task-allow`).
+
+Find the identity with `security find-identity -v -p codesigning`. In the
+app directory, supply its 40-digit SHA-1 fingerprint or the certificate’s
+64-digit SHA-256 fingerprint and the path to the profile. An exact
+certificate name works only if it identifies one valid identity.
 
 ```sh
-exact build ios --sdk device --unsigned
-security find-identity -v -p codesigning
+exact build ios --sdk device --sign-identity <fingerprint> \
+  --provisioning-profile <path> --device <UDID>
 ```
 
-Select an Apple Development identity and a current
-[development provisioning profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
-that covers its certificate, the phone, the app ID and all requested
-entitlements. Check `ProvisionedDevices` and the profile’s `Entitlements`
-before signing. The profile must allow debugging (`get-task-allow`).
-Set `profile` to the file you downloaded and `identity` to the 40-digit
-hexadecimal hash from the identity list.
+Omit `--device` to skip the check for a specific phone. Exact reads the
+team and App ID prefix separately from the profile. It signs only for
+this build. It never registers devices or creates credentials.
+
+Use the original profile file, up to 2 MiB. Exact accepts the standard
+Apple XML plist declaration and binary plists. It refuses symbolic links,
+internal DTD subsets and entity declarations. These checks catch mismatches
+early. Exact decodes the profile without verifying its CMS signature.
+The iPhone verifies the profile at installation and can reject a build
+that passed the local checks.
+
+Exact signs the frameworks first and the app last. It verifies the code
+signatures and reads back the signing certificate, entitlements and
+embedded profile before publishing the app in
+`.exact/build/ios/device-signed/` or your chosen `--out` directory.
+A failed build leaves the previous output intact. Keep the signed copy
+private because it contains the profile.
+
+Use Xcode’s Devices and Simulators window to install the app. This path
+is **unverified on a physical iPhone** until a device test installs and
+launches the app, upgrades it in place and confirms the saved data survives.
+Its tests sign with a self-signed identity and a synthetic profile, so no
+Apple-issued development certificate or iOS profile has been through it.
+
+##### Sign externally
+
+For CI or a separate signer, run `exact build ios --sdk device --unsigned`.
+AppDrop also requires `--unsigned` and signs its own preview archives.
+Use separate output directories for signed and unsigned builds.
 
 `product.json` lists the complete entitlement template under
 `signing_inputs.entitlements`. The sibling `entitlements.plist` lists
@@ -272,7 +372,6 @@ out=.exact/build/ios/device
 record="$out/product.json"
 work=$(mktemp -d)
 security cms -D -i "$profile" -o "$work/profile.plist"
-plutil -p "$work/profile.plist"
 prefix=$(plutil -extract ApplicationIdentifierPrefix.0 raw "$work/profile.plist")
 team=$(plutil -extract TeamIdentifier.0 raw "$work/profile.plist")
 plutil -extract signing_inputs.entitlements xml1 -o "$work/template.plist" "$record"

@@ -866,14 +866,16 @@ fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
         &req,
         |_| {},
         Tools {
-            sign: Some(&|bundle| {
-                let entitlements = bundle.parent().unwrap().join("entitlements.plist");
-                assert!(entitlements.is_file());
-                fs::remove_file(bundle.join("hello.plan")).unwrap();
-                Err(exact_apple_stamp::StampError::new(
-                    "stamp.signing",
-                    "signer refused",
-                ))
+            prepare_signer: Some(&|_| {
+                Ok(Box::new(|bundle, _| {
+                    let entitlements = bundle.parent().unwrap().join("entitlements.plist");
+                    assert!(entitlements.is_file());
+                    fs::remove_file(bundle.join("hello.plan")).unwrap();
+                    Err(exact_apple_stamp::StampError::new(
+                        "stamp.signing",
+                        "signer refused",
+                    ))
+                }))
             }),
             ..Tools::default()
         },
@@ -894,13 +896,15 @@ fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
         &req,
         |_| {},
         Tools {
-            sign: Some(&|bundle| {
-                let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
-                assert!(plist.contains(
-                    "<key>CFBundleIdentifier</key><string>org.example.2048-ios</string>"
-                ));
-                fs::write(bundle.join("signature"), b"ad hoc").unwrap();
-                Ok(())
+            prepare_signer: Some(&|_| {
+                Ok(Box::new(|bundle, _| {
+                    let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+                    assert!(plist.contains(
+                        "<key>CFBundleIdentifier</key><string>org.example.2048-ios</string>"
+                    ));
+                    fs::write(bundle.join("signature"), b"ad hoc").unwrap();
+                    Ok(())
+                }))
             }),
             ..Tools::default()
         },
@@ -955,6 +959,11 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
             "deploy": { "store": { "ios": "0" } }
         }),
     );
+    fs::write(
+        app.path().join("app.forma"),
+        "forma probe\n\ntheme\n  AccentColor = light-dark(#c8102e, #ff453a)\n",
+    )
+    .unwrap();
     fs::create_dir_all(app.path().join("assets")).unwrap();
     fs::write(app.path().join("assets/readme.txt"), b"bundled").unwrap();
 
@@ -1004,6 +1013,10 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     assert!(res.build_record_path.is_file());
 
     let plist = fs::read_to_string(res.bundle_path.join("Info.plist")).unwrap();
+    assert!(plist.contains(&format!(
+        "<key>ExactAccentColor</key><array><integer>{}</integer><integer>{}</integer></array>",
+        0xc8102eff_u32, 0xff453aff_u32
+    )));
     assert!(plist
         .contains("<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>"));
     assert!(

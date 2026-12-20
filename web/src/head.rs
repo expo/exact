@@ -103,17 +103,15 @@ pub(crate) fn helper(plan: &Plan, census: &crate::census::Census) -> String {
         "split-top",
         crate::routes::split::selected(plan),
     );
-    let mut helper = format!(
-        "const headDefault={};",
-        crate::resource::quote(&census.title)
-    );
+    // document.title collapses whitespace. Compare the title element's raw text.
+    let template = crate::routes::select_template(&template, "head-tags", extended)
+        .replace("/*head.default*/", &crate::resource::quote(&census.title));
     if extended {
         let rows = serde_json::to_string(&tags).unwrap();
-        helper.push_str(&format!(
-            "const headTags={rows},headKeys=['title',...headTags.map(t=>t[0])];"
-        ));
+        format!("const headTags={rows},headKeys=['title',...headTags.map(t=>t[0])];{template}")
+    } else {
+        template
     }
-    helper + &crate::routes::select_template(&template, "head-tags", extended)
 }
 
 pub(crate) fn patch_end(plan: &Plan, census: &crate::census::Census) -> &'static str {
@@ -332,11 +330,8 @@ pub(crate) fn cold_documents(
             let node = runner
                 .view_node(id)
                 .ok_or("A cold document lost its node")?;
-            if let Some(raw) = node.props.str(PropId::Href) {
-                let target = raw.split('#').next().unwrap();
-                if target.starts_with('/') && !target.starts_with("//") {
-                    targets.insert(crate::routes::href(plan, target)?);
-                }
+            if let Some(target) = crate::routes::local_target(plan, node.props.str(PropId::Href)) {
+                targets.insert(crate::routes::href(plan, target)?);
             }
         }
         drop(runner);

@@ -286,12 +286,13 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ScrollVerticalIndicatorInsets | P::ScrollHorizontalIndicatorInsets =>
             Inert("the browser owns native scroll and indicator adjustment"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
+        P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action | P::ScrollDocument |
-        P::Refreshing | P::BitmapWidth | P::BitmapHeight | P::Fe | P::In | P::In2 | P::Result |
+        P::BitmapWidth | P::BitmapHeight | P::Fe | P::In | P::In2 | P::Result |
         P::StdDeviation | P::FeDx | P::FeDy | P::Operator | P::K1 | P::K2 | P::K3 | P::K4 |
         P::Mode | P::Values | P::EdgeMode | P::FeRadius | P::TableValues |
         P::Slope | P::Intercept | P::Amplitude | P::Exponent | P::BaseFrequency |
@@ -779,27 +780,33 @@ fn expression(
         return Ok("...{}".into());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {
-        let value = match serde_json::from_str::<String>(value) {
-            Ok(raw) => {
-                href_url(&raw)?;
-                if raw.contains('#') {
-                    plan.facts.fragment_href.set(true);
-                }
-                crate::resource::quote(&if crate::routes::is_path_href(&raw) {
-                    crate::routes::href(plan, &raw)?
-                } else {
-                    raw
-                })
+        use crate::routes;
+        if let Ok(raw) = serde_json::from_str::<String>(value) {
+            href_url(&raw)?;
+            if raw.contains('#') {
+                plan.facts.fragment_href.set(true);
             }
-            Err(_) => {
-                plan.facts.route_href.set(true);
-                if !plan.facts.fragment_href.get() && crate::routes::fragment_link(plan, code) {
-                    plan.facts.fragment_href.set(true);
-                }
-                format!("routeHref({value})")
+            let base = raw.trim_start_matches(' ');
+            let href = if base.starts_with(['/', '\\']) && !routes::is_scheme_relative(base) {
+                routes::href(plan, &raw)?
+            } else {
+                return Ok(format!("href:{}", crate::resource::quote(&raw)));
+            };
+            let mut attrs = format!("href:{}", crate::resource::quote(&href));
+            if raw != href && routes::external(plan, &href) {
+                attrs.push_str(",'data-exact-local':1");
             }
-        };
-        return Ok(format!("href:{value}"));
+            return Ok(attrs);
+        }
+        plan.facts.route_href.set(true);
+        if !plan.facts.fragment_href.get() && routes::fragment_link(plan, code) {
+            plan.facts.fragment_href.set(true);
+        }
+        return Ok(if plan.facts.route_options.external_paths.is_empty() {
+            format!("href:routeHref({value})")
+        } else {
+            format!("...((s,h=routeHref(s))=>({{href:h,'data-exact-local':+(s!==h)}}))({value})")
+        });
     }
     let (name, printer) = row(id, tag, namespace)?;
     if matches!(printer, Printer::Reference | Printer::References) {
@@ -827,20 +834,16 @@ fn expression(
             }
             Err(_) => format!("String({value}).trim().split(/\\s+/).join(' ')"),
         }
-    } else if printer == Printer::Image {
+    } else if matches!(printer, Printer::Image | Printer::Media) {
         match serde_json::from_str::<String>(value) {
             Ok(source) => {
-                image_url(&source)?;
+                match printer {
+                    Printer::Image => image_url(&source)?,
+                    _ => media_url(&source)?,
+                }
                 crate::resource::quote(&crate::assets::url_for(plan, &source))
             }
-            Err(_) => format!("$image({value})"),
-        }
-    } else if printer == Printer::Media {
-        match serde_json::from_str::<String>(value) {
-            Ok(source) => {
-                media_url(&source)?;
-                crate::resource::quote(&crate::assets::url_for(plan, &source))
-            }
+            Err(_) if printer == Printer::Image => format!("$image({value})"),
             Err(_) => format!("$media({value})"),
         }
     } else if printer == Printer::Href {
@@ -859,10 +862,7 @@ fn expression(
     } else {
         value.into()
     };
-    // Keep the established value/type spelling so unused features cost no bytes.
-    let name = if matches!(name, "value" | "type") {
-        name.into()
-    } else if name.contains('-') {
+    let name = if name.contains('-') {
         format!("'{name}'")
     } else {
         name.into()
@@ -922,9 +922,8 @@ pub(crate) fn binding(
         .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == id as u16)
 }
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
-    binding(plan, site, id)
-        .and_then(|b| lower(plan, b.expr, &Scope::default()).ok())
-        .and_then(|v| serde_json::from_str(&v).ok())
+    let code = binding(plan, site, id)?.expr;
+    serde_json::from_str(&lower(plan, code, &Scope::default()).ok()?).ok()
 }
 
 /// Maps internal `link window=` target sentinels lowered onto `PropId::Target`
@@ -1048,22 +1047,7 @@ pub(crate) fn expression_scoped(
         return Ok(format!("src:$symbolSource({})", retained()?));
     }
     if id == PropId::ImageSource && tag == "svg" {
-        let attributes = |source: &str| -> Result<String, String> {
-            let (view_box, paths) = symbol(plan, source)?;
-            let role = if has_prop(plan, site, PropId::AccessibilityRole) {
-                ""
-            } else {
-                ",role:'img'"
-            };
-            let symbol = crate::grouped::symbol_mark(plan, site, source)
-                .map(|(name, value)| format!(",'{name}':'{value}'"))
-                .unwrap_or_default();
-            Ok(format!(
-                "viewBox:{},width:'1em',height:'1em'{role},'data-symbol':{}{symbol}",
-                crate::resource::quote(&view_box),
-                crate::resource::quote(&paths)
-            ))
-        };
+        let attributes = |source: &str| artwork::live(plan, site, source);
         if let Ok(source) = serde_json::from_str::<String>(value) {
             return attributes(&source);
         }
@@ -1319,34 +1303,8 @@ pub(crate) fn attribute_at(
     if id == PropId::Destructive && tag == "button" && !destructive::uses_ink(plan, site) {
         return Ok(String::new());
     }
-    if id == PropId::ImageSource
-        && node.style.mask.has(exact_kernel_style::StyleId::TintColor)
-        && !value.as_str().is_some_and(|s| s.starts_with("symbol:"))
-    {
+    if id == PropId::ImageSource && node.style.mask.has(exact_kernel_style::StyleId::TintColor) {
         return Err(RASTER_TINT.into());
-    }
-    if id == PropId::ImageSource && value.as_str().is_some_and(|s| s.starts_with("symbol:")) {
-        let (view_box, _) = symbol(plan, value.as_str().unwrap())?;
-        let hidden = has_prop(plan, site, PropId::AccessibilityLabel)
-            && node
-                .props
-                .str(PropId::AccessibilityLabel)
-                .is_none_or(str::is_empty)
-            && !has_prop(plan, site, PropId::AccessibilityRole)
-            && !has_prop(plan, site, PropId::AccessibilityElementsHidden);
-        let symbol = crate::grouped::symbol_mark(plan, site, value.as_str().unwrap())
-            .map(|(name, value)| format!(" {name}=\"{value}\""))
-            .unwrap_or_default();
-        return Ok(format!(
-            " viewBox=\"{}\" width=\"1em\" height=\"1em\"{}{}{symbol}",
-            super::escape(&view_box),
-            if has_prop(plan, site, PropId::AccessibilityRole) {
-                ""
-            } else {
-                " role=\"img\""
-            },
-            if hidden { " aria-hidden=\"true\"" } else { "" }
-        ));
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
         if idref::repeated_id(plan, target).is_none() {

@@ -25,6 +25,7 @@ pub(super) struct Snapshot {
 pub(super) struct CheckerWork {
     pub(super) allow_ts_extensions: bool,
     pub(super) env_reads: BTreeSet<String>,
+    pub(super) storage: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -412,6 +413,7 @@ impl Stager<'_> {
         while let Some((rel, refs)) = self.queue.pop_front() {
             if !rel.starts_with("node_modules") {
                 self.work.env_reads.extend(refs.env_reads);
+                self.work.storage |= refs.storage;
             }
             let dir = rel.parent().unwrap_or_else(|| Path::new(""));
             for path_ref in refs.reference_paths {
@@ -746,6 +748,11 @@ impl SourceMounts {
         };
         let json: Value = serde_json::from_slice(&bytes)
             .map_err(|e| bundle_error(format!("repair app.json: {e}")))?;
+        if json["env"].as_array().is_some_and(|keys| !keys.is_empty()) {
+            if let Some(paths) = &mut probes {
+                paths.extend([".env.local", ".env"].map(|file| app.join(file)));
+            }
+        }
         let Some(sources) = json.pointer("/typescript/sources") else {
             return Ok(Self::default());
         };
@@ -1004,6 +1011,7 @@ fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>)
 struct ModuleRefs {
     expands_types: bool,
     env_reads: BTreeSet<String>,
+    storage: bool,
     specifiers: Vec<String>,
     runtime_locals: BTreeSet<String>,
     reference_paths: Vec<String>,
@@ -1033,18 +1041,40 @@ impl<'a> Visit<'a> for ModuleRefs {
         walk::walk_ts_type(self, it);
     }
 
-    fn visit_static_member_expression(&mut self, it: &oxc_ast::ast::StaticMemberExpression<'a>) {
-        if let Expression::StaticMemberExpression(env) = &it.object {
-            if env.property.name == "env" && matches!(env.object, Expression::ImportMeta(_)) {
-                self.env_reads.insert(it.property.name.to_string());
-                return;
+    fn visit_expression(&mut self, expr: &Expression<'a>) {
+        // Assignment targets skip this visitor. Deletion also needs a reference,
+        // so visit the target's children without accepting it as a read.
+        if let Expression::UnaryExpression(unary) = expr {
+            if unary.operator.is_delete() {
+                return walk::walk_expression(self, unary.argument.get_inner_expression());
             }
         }
-        if it.property.name == "env" && matches!(it.object, Expression::ImportMeta(_)) {
-            // A bare env object cannot be replaced by a public literal.
+        if let Expression::StaticMemberExpression(read) = expr {
+            if let Expression::StaticMemberExpression(env) = &read.object {
+                if !read.optional
+                    && !env.optional
+                    && env.property.name == "env"
+                    && matches!(env.object, Expression::ImportMeta(_))
+                {
+                    self.env_reads.insert(read.property.name.to_string());
+                    return;
+                }
+            }
+            if read.property.name == "storage" && matches!(read.object, Expression::ImportMeta(_)) {
+                self.storage = true;
+            }
+        }
+        if expr.as_member_expression().is_some_and(|member| {
+            matches!(
+                member.object().get_inner_expression(),
+                Expression::ImportMeta(_)
+            ) && member
+                .static_property_name()
+                .is_some_and(|name| name == "env")
+        }) {
             self.env_reads.insert(String::new());
         }
-        walk::walk_static_member_expression(self, it);
+        walk::walk_expression(self, expr);
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
