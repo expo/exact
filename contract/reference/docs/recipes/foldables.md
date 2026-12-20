@@ -7,9 +7,18 @@ establish availability. `env(viewport-segment-<left|top|width|height> <x> <y>)`
 places a box in segment `x, y`.
 
 Start with automatic layout. The root’s `viewport-fit="auto"` is the default.
-Use `data-pane-layout="automatic"` and `data-safe-area-adjustment="automatic"`
-on an iOS `hatch="arranged-panes"` container. Let the host choose card spacing
-by omitting `cardInset` or writing `cardInset="automatic"` on an inset-grouped list.
+Let the host choose card spacing by omitting `cardInset` or writing
+`cardInset="automatic"` on an inset-grouped list.
+
+In a routed iOS app, declare `"hatches": {"arranged-panes": ["ios"]}` in
+`app.json`. Put two direct `scroll` children in a `column hatch="arranged-panes"`.
+Give each scroll view `flex=1 min-height=0 min-width=0` for the fallback layout.
+When `exactViewport().arrangementAvailable` is true (iOS 27.1 or later),
+UIKit chooses the split direction and the navigation bar’s safe-area adjustment.
+You can also write both defaults explicitly. List `pane-layout` and
+`safe-area-adjustment` in the manifest’s `data` array and set
+`data-pane-layout="automatic"` and `data-safe-area-adjustment="automatic"`
+on the column. Set `data-pane-layout="css"` to use your own layout on iOS.
 
 For a custom pane, read the current segment from the window origin. The
 window inset is `env(safe-area-inset-bottom)`. Inside a route or sheet,
