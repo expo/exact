@@ -64,7 +64,6 @@ export async function chromeEnvironment(renderer, signal) {
 export const chromeShading = `
   uniform sampler2D studio;
   uniform float flowTime;
-  uniform float edgeProgress;
   uniform vec2 studioTilt;
   varying vec3 objectPosition;
   varying vec3 viewPosition;
@@ -95,7 +94,7 @@ export const chromeShading = `
     // The logo's distance-field face mask becomes a smooth spherical silhouette mask.
     float faceMotion = smoothstep(0.08, 0.55, abs(dot(normal, view)));
     vec3 n = normalize(normal + vec3(flow * 0.035 * faceMotion, 0.0));
-    float k = 0.045 * edgeProgress;
+    const float k = 0.045;
     vec3 rr = reflect(view, normalize(n * vec3(1.0 + k, 1.0 + k, 1.0)));
     vec3 rg = reflect(view, n);
     vec3 rb = reflect(view, normalize(n * vec3(1.0 - k, 1.0 - k, 1.0)));
@@ -123,9 +122,9 @@ export const chromeShading = `
     color += vec3(0.96, 0.98, 1.0) * key * 1.25
       + vec3(0.98, 0.99, 1.0) * (softbox * 0.65 + glint * 1.6)
       + vec3(0.96, 0.98, 1.0) * sparkle
-      + edgeProgress * (vec3(0.32, 0.58, 1.0) * blue * 2.0
-        + vec3(0.72, 0.78, 1.0) * violet * 0.35
-        + vec3(1.0, 0.61, 0.24) * gold * 1.35);
+      + vec3(0.32, 0.58, 1.0) * blue * 2.0
+      + vec3(0.72, 0.78, 1.0) * violet * 0.35
+      + vec3(1.0, 0.61, 0.24) * gold * 1.35;
     return color * mix(1.08, 0.82, smoothstep(0.6, 1.0, abs(dot(n, view))));
   }
 
