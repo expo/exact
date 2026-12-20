@@ -1411,7 +1411,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             .map(|a| expr(plan, plan.arg(a).expr))
             .collect::<Checked<Vec<_>>>()?;
         // An absent gate state is unevaluated; false is the engine's sleeping state.
-        let source = if extended {
+        let source = if extended || !plan.refusals.is_empty() {
             format!("source:{},", quote(plan.str(r.source)))
         } else {
             String::new()

@@ -414,6 +414,9 @@ if ({browser}) {{
     println!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
+#[path = "refusal_tests.rs"]
+mod refusal_tests;
+
 #[test]
 fn seeded_captions_do_not_select_startup_or_navigation_handlers() {
     let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
