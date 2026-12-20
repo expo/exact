@@ -127,7 +127,9 @@ internal class ListPlacement {
     // and its reports in platform coordinates until the placement settles.
     fun shownScrollY(scene: SceneState, node: SceneNode): Float {
         val state = mounts[node.id] ?: return node.scrollY
-        if (state.gesture == null || state.generation != node.generation) return node.scrollY
+        if (state.gesture == null && state.restReport == null || state.generation != node.generation) {
+            return node.scrollY
+        }
         // Native views project the incoming scene before commit.
         val rows = incoming
         val request = if (rows == null) state.request else {

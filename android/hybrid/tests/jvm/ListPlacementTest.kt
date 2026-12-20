@@ -476,6 +476,9 @@ object ListPlacementTest {
             publish(1, 1, 20f, requestsOnly = true) { check(scene.shownScrollY(node) == 35f) }
             publish(1, 1, 12f, renewed = true) { check(scene.shownScrollY(node) == 0f) }
             rest(drag)
+            check(scene.shownScrollY(node) == 35f) {
+                "the displayed correction vanished while the rest report was pending"
+            }
             check(node.scrollY == 12f && answers().last().epoch == 0)
             check(writes == listOf(20f, 12f))
         }
