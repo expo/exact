@@ -169,18 +169,17 @@ extension SessionView: UITextFieldDelegate {
     func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
       guard views[id] === input, !fieldCompletion(input, .end),
         let draft = changeDrafts.removeValue(forKey: id),
-        let owner = draft.owner
+        var shown = draft.owner
       else { return }
       let value = readTextInput(id, input)
       if draft.original?.utf8.elementsEqual(value.utf8) == true {
         settleFields()
         return
       }
-      guard let snapshot, snapshot.acceptsTarget(id, generation: owner.target.generation) else {
+      guard let snapshot, snapshot.acceptsTarget(id, generation: shown.target.generation) else {
         return
       }
       // Only the displayed revision changes. Keep the draft's authority and capture.
-      var shown = owner
       shown.target.revision = snapshot.header.revision
       dirtyFields[id] = value
       deliverText(shown, value, capture: draft.capture)
