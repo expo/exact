@@ -76,6 +76,7 @@ pub(super) struct Selected {
     switch_control: bool,
     pub(super) grouped_rows: bool,
     wall_clock: bool,
+    bundle_version: bool,
     pub(super) button_metrics: bool,
     root_settings: bool,
     timer_delays: bool,
@@ -517,6 +518,7 @@ impl Selected {
             self.images = images;
             self.select_control = exact_core_link::plan_uses_select(plan);
             self.key_routes = crate::selection::window_keys(plan);
+            self.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.root_settings = plan.root_settings_required();
             let mut gaps = Vec::new();
@@ -673,6 +675,7 @@ impl Selected {
             switch_control: self.switch_control,
             grouped_rows: self.grouped_rows,
             wall_clock: self.wall_clock,
+            bundle_version: self.bundle_version || self.delivery_check,
             button_metrics: self.button_metrics,
             root_settings: self.root_settings,
             timer_delays: self.timer_delays,
@@ -856,6 +859,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.root_settings, "exact_root_settings"),
         (plan.wall_clock, "exact_wall_clock"),
+        (plan.bundle_version, "exact_bundle_version"),
     ] {
         if enabled {
             flags.extend(["--cfg", flag]);
@@ -1048,6 +1052,7 @@ pub struct CoreArchivePlan {
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub wall_clock: bool,
+    pub bundle_version: bool,
     pub button_metrics: bool,
     pub root_settings: bool,
     pub timer_delays: bool,
@@ -1063,6 +1068,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.host_requires_std
+            && !self.bundle_version
             && !self.root_settings
             && !self.button_metrics
             && !self.images
@@ -1204,22 +1210,39 @@ fn archive(out: &Path, plan: &CoreArchivePlan, links_source: Option<&str>) -> Re
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
 }
 
-/// The chosen static library, where Cargo's own messages say it wrote it.
-pub(super) fn artifact_archive(messages: &str, library: &str) -> Option<PathBuf> {
-    let archives = messages
+// Escapes can hide a matching name or reason from the plain-text filter.
+pub(super) fn artifacts<'a>(
+    messages: &'a str,
+    needle: &'a str,
+) -> impl Iterator<Item = serde_json::Value> + 'a {
+    messages
         .lines()
+        .filter(move |line| {
+            line.contains('\\') || line.contains(needle) && line.contains("\"compiler-artifact\"")
+        })
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == library)
+        .filter(|row| row["reason"] == "compiler-artifact")
+}
+
+pub(super) fn archives<'a>(
+    messages: &'a str,
+    library: &'a str,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    artifacts(messages, library)
+        .filter(move |row| row["target"]["name"] == library)
         .filter_map(|row| {
-            let files = row["filenames"].as_array()?;
-            let archive = |path: &&str| Path::new(path).extension().is_some_and(|e| e == "a");
-            files
+            row["filenames"]
+                .as_array()?
                 .iter()
                 .filter_map(|path| path.as_str())
-                .find(archive)
+                .find(|path| Path::new(path).extension().is_some_and(|e| e == "a"))
                 .map(PathBuf::from)
-        });
-    archives.last()
+        })
+}
+
+/// The chosen static library, where Cargo's own messages say it wrote it.
+pub(super) fn artifact_archive(messages: &str, library: &str) -> Option<PathBuf> {
+    archives(messages, library).last()
 }
 
 #[cfg(test)]

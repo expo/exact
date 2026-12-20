@@ -256,6 +256,8 @@ Each subscriber gets the current count, then the latest value. When a subscripti
 
 A session can end while the process keeps running. If a pending write must survive a restart, save it to durable storage before reporting success.
 
+For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `app.json` and use [the browser file API](../../@main/web/DATA.md#trusted-browser-sources) through `import.meta.storage.fs`. This opts the module into the full privileges of the page. Native named sources and the pure web compiler do not supply this object.
+
 ## Split code into files
 
 `app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`.

@@ -5,7 +5,7 @@ An app can sign a person in to its own service and send that person's access tok
 The sign-in flow depends on the host.
 
 - **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
-- **The web** signs in through a cookie session that a server on the page's own origin keeps. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
+- **The web** signs in through a cookie session that the account server keeps. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
 - **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
 - **macOS** can build a [single-window account app](#try-sign-in-on-macos). The AppKit flow is **unverified for distribution**.
 - **Android** refuses an app that reads the account.
@@ -36,12 +36,26 @@ The `auth` block requires all the keys shown above and refuses unknown keys.
 | Key | Value |
 | --- | --- |
 | `kind` | `"oauth2-pkce"`, the only kind. |
-| `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. The token endpoint must name the same issuer (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
+| `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. A provider-supplied issuer must match it exactly (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
 | `authorizationEndpoint`, `tokenEndpoint` | HTTPS URLs with no user name, password or fragment, and no reserved OAuth parameters in their query (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` on the authorization URL; `grant_type`, `code`, `client_id`, `redirect_uri`, `code_verifier`, `refresh_token` on the token URL). HTTP is accepted for `localhost` and `127.0.0.1` (manifest checks also accept `[::1]`, which native OAuth rejects). |
 | `clientId` | The app's client ID at the provider. |
 | `scopes` | A non-empty list of non-empty strings without whitespace or control characters. |
 | `callback` | The redirect URI registered with the provider: a private scheme in reverse-DNS form, such as `com.example.books:/oauth` or `com.example.books://oauth`. Its query cannot name `code`, `state`, `iss`, `error`, `error_description` or `error_uri`. |
 | `secret` | The name that requests use for the access token, such as `auth.access_token`: 1 to 64 lowercase letters, digits, `.`, `_` or `-`, without a leading `.`. |
+
+On iOS and macOS, add these optional fields inside `auth` when your provider uses them.
+
+```json
+{
+  "resource": "https://api.example.com/books",
+  "authorizationParameters": { "prompt": "select_account", "ui_locales": "en fr" },
+  "userInfoEndpoint": "https://id.example.com/userinfo"
+}
+```
+
+- `resource` gives the API's absolute HTTPS URL for [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). The host sends it on authorization, code exchange and refresh. Use one resource per login.
+- `authorizationParameters` adds public string values to the authorization request only. Give the original values and let the host encode them. Avoid secrets, repeated names and fields the host controls, including state, scope, redirect and PKCE parameters.
+- `userInfoEndpoint` selects the provider's [UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo). Choose a provider that accepts this API's access token there. See [What the token endpoint returns](#what-the-token-endpoint-returns).
 
 An optional `web` entry adds sign-in on the web (see [Sign in on the web](#sign-in-on-the-web)). Using the account without an `auth` block is refused with `app-auth-required`.
 
@@ -141,12 +155,14 @@ The token endpoint answers with JSON of at most 32 KiB, with these fields:
 | --- | --- |
 | `access_token` | The bearer token. |
 | `token_type` | `"Bearer"`. |
-| `subject` | The account's identifier, which `exactAccount()` reports. |
-| `issuer` | The same issuer as `auth.issuer` in `app.json`. |
+| `subject` or `sub` | The account's identifier. Optional with `userInfoEndpoint`. |
+| `issuer` or `iss` | The same issuer as `auth.issuer`. Optional with `userInfoEndpoint`. |
 | `refresh_token` | Optional. Without one, an expired token means signing in again. |
 | `expires_in` | Optional. The token's lifetime in whole seconds, zero or greater. |
 
-`subject` and `issuer` are not part of a standard OAuth token response, so point `tokenEndpoint` at a server that adds them. An answer without them fails with `invalid_token_response`.
+With `userInfoEndpoint`, a standard bearer response is enough. After both sign-in and refresh the host sends a GET to the configured endpoint with the new bearer token. It requires HTTP 200 and a JSON object of at most 32 KiB containing a nonempty string `sub`. The host refuses redirects. The subject must agree with any subject in the token response and stay the same on refresh.
+
+The host pairs that subject with `auth.issuer`. Any [authorization response issuer](https://www.rfc-editor.org/rfc/rfc9207) in the callback, token response issuer or UserInfo `iss` must match. The host ignores `id_token`. Without UserInfo, include both identity fields in the token response.
 
 ## Keep records per account
 
@@ -209,7 +225,7 @@ This host also excludes gestures, drag handles, reorder lists, images, vector dr
 
 ## Try sign-in on macOS
 
-Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Check that your token endpoint returns `subject` and `issuer` on both sign-in and refresh.
+Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Configure [UserInfo or identity fields](#what-the-token-endpoint-returns) for both sign-in and refresh.
 
 Run `exact check macos` in the app directory. Use one window, plain fields with one `input` handler and a virtualized list. The checker refuses a second window and features the account archive cannot serve, including images, gestures, dialogs and bundled bytecode. Leave out `app.ts`, native stores and `delivery.json`.
 
@@ -226,7 +242,7 @@ We tested Notes against the loopback provider with stand-ins for the system shee
 
 ## Sign in on the web
 
-On the web, a server on the page's origin signs the person in and keeps the tokens, and the browser holds only an `HttpOnly` session cookie. Add a `web` entry to the `auth` block, beside the keys above:
+On the web, the account server signs the person in and keeps the tokens, and the browser holds only an `HttpOnly` session cookie. Add a `web` entry to the `auth` block, beside the keys above:
 
 ```json
 "web": {
@@ -237,12 +253,27 @@ On the web, a server on the page's origin signs the person in and keeps the toke
 }
 ```
 
-Each path starts with a single `/` and stays on the page's origin. Omit fragments and percent escapes.
+Each path starts with a single `/`. Omit fragments and percent escapes.
+By default the server shares the page’s origin. A static site can set
+`"origin": "https://api.example.org"` inside `auth.web` and publish
+the page at `https://app.example.org`. Use absolute URLs on that API
+origin for sources that need the session. Other origins receive neither
+the login generation nor credentials on declared requests.
+
+For a separate origin, use a same-site, HTTPS account server. Check the
+request’s `Origin` against the exact site origin before serving the request.
+Allow only that origin in `Access-Control-Allow-Origin`, set
+`Access-Control-Allow-Credentials: true` and expose `Exact-Login` with
+`Access-Control-Expose-Headers`. Handle OPTIONS preflights for the methods
+and headers you use, including `Exact-Login`, `X-Exact-Account` and
+`Content-Type`. Keep the session cookie host-only. See the
+[CORS guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+Cross-site cookie restrictions can prevent sign-in across unrelated sites.
 
 - The page sends a `GET` to `session`. The server returns JSON with the string fields `state`, `subject` and `error`. Only `"signed-in"` counts as signed in.
-- `exactSignIn()` and `exactSignOut()` post to `signIn` and `signOut` with an `X-Exact-Account` header (`"exactSignIn"` or `"exactSignOut"`). The server returns JSON in the `AuthOutcome` shape. If sign-in returns `ok` true and a `location` string, the page opens that URL only if it belongs to the page's origin or the issuer's.
+- `exactSignIn()` and `exactSignOut()` post to `signIn` and `signOut` with an `X-Exact-Account` header (`"exactSignIn"` or `"exactSignOut"`). The server returns JSON in the `AuthOutcome` shape. If sign-in returns `ok` true and a `location` string, the page opens that URL only if it belongs to the account origin or the issuer’s.
 
-The page sends its own requests with the session cookie, so keep the API behind the same origin: the server checks the session and adds the bearer token when it calls the API. [Calling an API after web sign-in](../../@main/web/DATA.md#calling-an-api-after-web-sign-in) shows such a source.
+Keep private APIs behind the account server. The server checks the session and adds the bearer token when it calls the API. [Calling an API after web sign-in](../../@main/web/DATA.md#calling-an-api-after-web-sign-in) shows such a source.
 
 Declare an account operation such as `exactAccount()` in Contract to enable the cookie session. Configuring `auth.web` alone leaves API requests anonymous.
 
@@ -252,7 +283,7 @@ The same [cookie session protocol](../../@main/contract/reference/APP-JSON.md#we
 
 1. Mint a fresh generation at every login, even for the same subject. Encode at least 128 random bits as unpadded base64url. Keep it on token refresh and use `none` when signed out.
 2. Return the generation in `Exact-Login` with `Cache-Control: no-store` on the session GET. Without either header the page reports `error`, names the header in the console and sends no API request.
-3. Before handling any same-origin API request or either account POST, compare `Exact-Login` with the cookie's login. On mismatch or a missing or malformed header, do nothing and return an empty `409` with `Exact-Login: changed` and `Cache-Control: no-store`.
+3. Before handling any API request on the account origin or either account POST, compare `Exact-Login` with the cookie's login. On mismatch or a missing or malformed header, do nothing and return an empty `409` with `Exact-Login: changed` and `Cache-Control: no-store`.
 4. Confirm every accepted response with the generation from the incoming cookie, including ordinary application conflicts. Never log it.
 
 The page checks this header before displaying a reply. A change in this tab or another clears private answers and drafts and cancels outstanding work. Queued writes fail with `login-changed`. Web Locks and BroadcastChannel coordinate the tabs. A tab that opens under the same login leaves other tabs' drafts and answers in place. If a provider callback replaces the cookie directly, a tab may still show the previous account's local files until its next request or a peer's announcement.

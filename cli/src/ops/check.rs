@@ -13,7 +13,7 @@ use super::check_admit::{self as admit, rel_display};
 mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "Use a literal angle around the z axis on a view, text, image or button with no children.";
+    "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
@@ -60,7 +60,7 @@ fn to_diag_fix(cwd: &Path, fix: &contract::DiagnosticFix) -> Fix {
 }
 
 pub fn run(request: &Request) -> Outcome {
-    let mut session = contract::CompileSession::new();
+    let mut overlays = None;
     if request.flag("overlays-stdin") {
         if request.host.as_deref() != Some("web")
             || ["stdin", "grammar-textmate", "grammar-treesitter"]
@@ -71,8 +71,8 @@ pub fn run(request: &Request) -> Outcome {
             return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED,
                 "Use exact check web <entry> --overlays-stdin with a JSON buffer set as its only input mode.")]);
         }
-        session = match overlays::read(&request.cwd, std::io::stdin()) {
-            Ok(session) => session,
+        overlays = match overlays::read(&request.cwd, std::io::stdin()) {
+            Ok(session) => Some(session),
             Err(message) => {
                 return Outcome::refused(vec![Diagnostic::new(
                     ids::CLI_ARGUMENT_MALFORMED,
@@ -101,12 +101,76 @@ pub fn run(request: &Request) -> Outcome {
         .string("stdin-as")
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
-    check_source(
-        request,
-        target,
-        request.flag("stdin"),
-        request.flag("overlays-stdin").then_some(session),
-    )
+    if request.host.is_none() {
+        if let Some(out) = configured(request, target, request.flag("stdin")) {
+            return out;
+        }
+    }
+    check_source(request, target, request.flag("stdin"), overlays)
+}
+
+/// Each target can select different imports and providers. Read the editor
+/// buffer once and give every target its own compilation of the same text.
+pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option<Outcome> {
+    let path = request.cwd.join(target);
+    if path.file_name()? != "app.contract" {
+        return None;
+    }
+    let manifest = contract::Manifest::read(path.parent()?).ok()?;
+    let hosts = ["ios", "macos", "android", "web", "linux"]
+        .into_iter()
+        .filter(|&host| manifest.json["host"][host].is_object())
+        .collect::<Vec<_>>();
+    if hosts.is_empty() {
+        return None;
+    }
+    let buffer = if stdin {
+        match read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                return Some(Outcome::refused(vec![Diagnostic::new(
+                    ids::CLI_INTERNAL,
+                    format!("cannot read stdin: {e}"),
+                )]))
+            }
+        }
+    } else {
+        None
+    };
+    let run = |host| {
+        let mut check = request.clone();
+        check.verb = "check";
+        check.host = host;
+        let overlay = buffer.as_ref().map(|text| {
+            let mut session = contract::CompileSession::new();
+            session.set_contract_overlay(&path, text.as_str());
+            session
+        });
+        check_source(&check, target, false, overlay)
+    };
+    let mut out = run(None);
+    let common = out.findings.len();
+    for host in hosts {
+        for mut d in run(Some(host)).findings {
+            if !out.findings[..common].contains(&d) {
+                d.message = format!("[{host}] {}", d.message);
+                out.findings.push(d);
+            }
+        }
+    }
+    if out.findings.len() > common {
+        if common == 0 {
+            out.text.clear();
+        }
+        let errors = out
+            .findings
+            .iter()
+            .filter(|d| d.severity == exact_diag::Severity::Error)
+            .count();
+        out.result["errors"] = json!(errors);
+        out.result["ok"] = json!(errors == 0);
+    }
+    Some(out)
 }
 
 /// Android and iOS release builds already run the full target check.
@@ -147,11 +211,10 @@ pub(super) fn check_source(
     stdin: bool,
     overlays: Option<contract::CompileSession>,
 ) -> Outcome {
-    let has_overlays = overlays.is_some();
-    let mut session = overlays.unwrap_or_else(contract::CompileSession::new);
+    let mut session = overlays;
     let path = request.cwd.join(target);
 
-    let mut report = if has_overlays {
+    let mut report = if let Some(session) = session.as_mut() {
         let source = session
             .contract_overlay(&path)
             .map(str::to_owned)
@@ -188,10 +251,11 @@ pub(super) fn check_source(
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
             return None;
         }
+        let session = session.get_or_insert_with(contract::CompileSession::new);
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, &mut session);
+            target_findings = exact_static_web::check_session(&path, session);
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -261,11 +325,16 @@ pub(super) fn check_source(
 
     let mut ranges = std::collections::BTreeMap::<&Path, _>::new();
     let mut locate = |file, text, span: contract_syntax::Span| {
-        let index = || contract::edits::span_ranges(text);
-        let (start, end) = ranges.entry(file).or_insert_with(index)(span)?;
+        let (relative, lookup) = ranges.entry(file).or_insert_with_key(|path| {
+            (
+                rel_display(&request.cwd, &path.to_string_lossy()),
+                contract::edits::span_ranges(text),
+            )
+        });
+        let (start, end) = lookup(span)?;
         let prefix = text[..start].rsplit('\n').next().unwrap();
         Some(Range {
-            file: rel_display(&request.cwd, &file.to_string_lossy()),
+            file: relative.clone(),
             start,
             end,
             line: span.line as usize,
@@ -540,10 +609,12 @@ pub(super) fn check_source(
         unmapped.join("\n")
     };
     if let Some((message, _)) = &activities {
-        text.push_str(&format!("\n{message}"));
+        text.push('\n');
+        text.push_str(message);
     }
     if let Some(profile) = regions {
-        text.push_str(&format!("\n{}", profile.summary()));
+        text.push('\n');
+        text.push_str(&profile.summary());
     }
     let mut out = Outcome::new(
         json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null }),

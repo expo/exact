@@ -12,9 +12,9 @@ class GeometryScroll: GeometryScrollBase {
   // UIKit moves the frame guide with the bounds. A size-only reader should
   // not send a report for every change in content offset.
   private func guides(_ sample: inout ExactScrollMeasurement) {
-    func rect(_ r: CGRect) -> ExactSegmentRect {
+    func rect(_ r: CGRect, axes: UInt8) -> ExactSegmentRect {
       ExactSegmentRect(
-        x: Float(r.origin.x), y: Float(r.origin.y),
+        x: axes & 1 == 0 ? 0 : Float(r.origin.x), y: axes & 2 == 0 ? 0 : Float(r.origin.y),
         width: Float(r.width), height: Float(r.height))
     }
     if geometryFields & 2 != 0 {
@@ -22,9 +22,7 @@ class GeometryScroll: GeometryScrollBase {
       if frame.size == .zero && bounds.size != .zero {
         frame = CGRect(origin: .zero, size: bounds.size)
       }
-      if geometryFields & 8 == 0 { frame.origin.x = 0 }
-      if geometryFields & 16 == 0 { frame.origin.y = 0 }
-      sample.frame = rect(frame)
+      sample.frame = rect(frame, axes: geometryFields >> 3)
     }
     if geometryFields & 4 != 0 {
       var content = contentLayoutGuide.layoutFrame
@@ -32,7 +30,7 @@ class GeometryScroll: GeometryScrollBase {
       if content.size == .zero && contentSize != .zero {
         content = CGRect(origin: .zero, size: contentSize)
       }
-      sample.content = rect(content)
+      sample.content = rect(content, axes: geometryFields >> 5)
     }
   }
 

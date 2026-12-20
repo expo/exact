@@ -128,7 +128,19 @@ fn compile_path_lowered(
         );
     }
     let mut own = Vec::new();
-    let compiled = loaded.and_then(|file| {
+    let compiled = loaded.and_then(|mut file| {
+        if cx.authored_test && file.collections().is_empty() {
+            // Unit commands need a private mutation to receive a test reply.
+            for m in &mut file.modules {
+                if m.package.starts_with("@exact/")
+                    && m.package != "@exact/clipboard"
+                    && m.request.starts_with("schema:")
+                    && m.kind != contract_syntax::ModuleKind::Event
+                {
+                    m.package.insert_str(0, "local/");
+                }
+            }
+        }
         let warned = warned.is_some().then_some(&mut own);
         // A language check runs before the selected host admits collections and streams.
         let (tier, checking, holes) = match mode {
@@ -241,8 +253,8 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
-        if target == Some("ios") && file.collections().is_empty() {
-            exact_module_schema::local::bind_ios_calls(&mut file);
+        if matches!(target, Some("ios" | "macos")) && file.collections().is_empty() {
+            exact_module_schema::local::bind_apple_calls(&mut file, target == Some("ios"));
         }
         // All shipping targets (`CoreEngine` on Apple/Android/Desktop and `exact-static-web`)
         // execute Format-6 `FRAMES_FORMAT_DIGEST` framed components natively (`LLP 1243.002` D2/D3).
@@ -943,4 +955,11 @@ fn compile_file_lowered_with_holes<'a>(
         ret.keep(file, &held, mapped, checked);
     }
     result
+}
+
+/// Lower one-shot module operations onto the test session's call carrier.
+pub fn compile_path_for_authored_test(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
+    let mut cx = CompileCx::empty();
+    cx.authored_test = true;
+    compile_path_mapped_in(&mut cx, path)
 }

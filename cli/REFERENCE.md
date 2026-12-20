@@ -52,7 +52,7 @@ Verbs:
   test             Run authored Contract tests in fresh hostless sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Serve the app locally with live reload and interactive platform launch keys.
+  dev              Preview the app with live reload and platform shortcuts.
   fmt              Format a Contract source file without changing literal spelling.
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
@@ -62,7 +62,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Create or inspect app-owned native modules.
+  module           Create, install or inspect app-owned native modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1143,27 +1143,27 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Serve the app locally with live reload and interactive platform launch keys.
+exact dev: Preview the app with live reload and platform shortcuts.
 
-Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once]
+Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Watches the app in the current directory and rebuilds with live reload. For
-web or iOS, serves its development web build on loopback HTTP and offers
-single-key TTY shortcuts (w web, i iOS Simulator, Shift+I pick simulator,
-m macOS, r rebuild, l logs, q quit). For `macos`, stamps and launches the
-native macOS dev host without starting the web server unless `w` is pressed.
-Linux opens a native window and restarts it after a valid edit. Saved
-data uses a separate dev directory. Pass `--once` to build and return.
+Watches the app in the current directory and reloads it on edits. The web
+preview uses loopback HTTP by default. In a terminal, press w for web, i
+for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
+l for logs or q to quit. The macOS host starts the web server only when
+you press w. Linux restarts the native window on valid edits and keeps
+development data separate.
 
 Hosts: web, ios, macos, linux; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. Loopback HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864).
+  --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Open an interactive iOS Simulator picker before launching iOS.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build once (and resolve the target simulator if `ios`), return the envelope, and exit.
+  --once            Build, resolve the simulator for iOS, and exit.
+  --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1252,19 +1252,22 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Create or inspect app-owned native modules.
+exact module: Create, install or inspect app-owned native modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
 module.contract and web, iOS, Android and macOS providers in modules/barcode.
+`exact module install NAME` adds an editable Apple camera, contacts,
+reminders, speech or storage provider. Camera also supports the web.
+Storage also supports Android.
 `exact module inspect ios` lists public members and grants.
 Add --receipt candidate.json to export a candidate for push.
 
 Hosts: none; it takes no host.
-Target: <action>, required. Use new or inspect.
+Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Slug for new or ios, android, macos or web for inspect.
+  <name>  required. Module name for new or install, or ios, android, macos or web for inspect.
   --receipt <string>  optional. Write the candidate to a new file.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
@@ -1376,11 +1379,11 @@ Usage: exact check [host] [path] [--stdin-as <string>] [--stdin] [--overlays-std
 
 Checks a Contract entry (default `app.contract`) and its imports. Reports parse,
 type, analysis, assertion and lowering diagnostics with `exact fix` edits.
-A named host checks target admission. Without a host, `--strict` checks preview
-session admission. Both run without Cargo or a platform SDK (LLP 1258.003 D4.2).
+Check each host configured in app.json for app.contract. Name one host to
+check only it. With no host, --strict also checks preview admission.
 For one editor buffer, use `--stdin` with optional `--stdin-as <path>`.
 
-Hosts: web, ios, macos, android, linux; optional (with none, checks Contract and skips target admission).
+Hosts: web, ios, macos, android, linux; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. Contract file to check (default app.contract).
 Arguments:
   --stdin-as <string>  optional. Virtual path for resolving relative `use` imports with `--stdin`.
