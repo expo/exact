@@ -395,7 +395,8 @@ search term shows the first match, even after End. The filter stays
 active as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
-Choose **Search folder** to find names on every page of this folder.
+Press Enter in the filter or choose **Search folder** to find names
+on every page of this folder.
 The search skips subfolders' contents. Files shows the applied term and
 total above the list. The count below the list is for this page.
 Next, Previous and Refresh keep the search. If the last page disappears,
@@ -506,6 +507,13 @@ so its scroll position resets with the cursor.
 The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
+
+Add `submit=searchFolder` to a single-line input to handle Enter.
+Use an action without parameters. Read the bound string there and
+leave it unchanged. Windows delivers the edits before the action.
+Enter used to commit an input method composition stays with the
+editor. [Files](../../apps/files/app.contract) uses the same action
+on its search button and ignores repeated searches while waiting.
 
 Use a plain `textarea` to preserve line breaks when pasting text.
 Windows converts CRLF to LF before sending the edit. Use LF in the

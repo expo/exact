@@ -74,6 +74,9 @@ component Files:
     page = number
     picked = ""
     revision = revision + 1
+  action searchFolder:
+    if !pending(listing) && !failed(listing) && canSearch:
+      browse(folderId, 0, query)
   action choose(item: Entry):
     reading = ""
     if item.folder:
@@ -142,7 +145,7 @@ component Files:
       row align-items="center" gap=10 height=36 flex-shrink=0:
         column width=6 height=24 border-radius=3 background-color="light-dark(#147563, #79d7c0)"
         text "Files" font-size=23 font-weight=700 color="light-dark(#173643, #e7f0f4)"
-        input value=query input=filterPage inputmode="search" placeholder="Filter this page" aria-label="Filter this page" maxlength=128 height=34 flex=1 min-width=0 testId="filter"
+        input value=query input=filterPage submit=searchFolder inputmode="search" placeholder="Filter this page" aria-label="Filter this page" maxlength=128 height=34 flex=1 min-width=0 testId="filter"
         button "Home" press=browse("", 0, "") disabled=pending(listing) width="4.25rem" height=32 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)" aria-keyshortcuts="Control+Home" testId="home"
         if folderId != "" && !pending(listing) && !failed(listing):
           button "Up" press=browse(listing.up, 0, "") width="3.25rem" height=32 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)" aria-keyshortcuts="Alt+ArrowUp" testId="up"
@@ -157,7 +160,7 @@ component Files:
           row height=(canSearch ? 30 : 24) align-items="center" gap=8 flex-shrink=0:
             text (showing && listing.term != "" ? `${listing.location}   ·   ${listing.term}` : listing.location) font-size=16 font-weight=600 color="light-dark(#147563, #79d7c0)" flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="location"
             if canSearch:
-              button "Search folder" press=browse(folderId, 0, query) width=120 height=30 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=6 font-size=14 font-weight=600 color="light-dark(#ffffff, #12312b)" background-color="light-dark(#146657, #8cdeca)" testId="search-folder"
+              button "Search folder" press=searchFolder width=120 height=30 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=6 font-size=14 font-weight=600 color="light-dark(#ffffff, #12312b)" background-color="light-dark(#146657, #8cdeca)" testId="search-folder"
           if listing.term != "" && !showing:
             row height=30 align-items="center" gap=8 flex-shrink=0:
               text (listing.total == 1 ? "1 match in folder" : `${listing.total} matches in folder`) font-size=14 font-weight=600 color="light-dark(#173643, #e7f0f4)" testId="scope"
