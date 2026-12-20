@@ -21,7 +21,7 @@ impl Target {
             .map(|index| Self::Mutation(index as u64))
     }
 
-    pub fn at_release(self, engine: &impl crate::walk::Inspect, name: &str) -> Self {
+    pub fn at_release(self, engine: &CoreEngine, name: &str) -> Self {
         match self {
             Self::Resource(i) if engine.pending_more(name) => Self::Tail(i),
             _ => self,
