@@ -105,10 +105,7 @@ impl Projection {
         if !self.ortho && d - r <= self.ends[0] {
             return b;
         }
-        for a in 0..2 {
-            let n = [16, 9][a] as f32;
-            let c = [p.x, p.y][a];
-            let sign = if a == 0 { 1.0 } else { -1.0 };
+        for (a, n, c, sign) in [(0, 16.0, p.x, 1.0), (1, 9.0, p.y, -1.0)] {
             let mut low = f32::MAX;
             let mut high = f32::MIN;
             for edge in [c - r, c + r] {
