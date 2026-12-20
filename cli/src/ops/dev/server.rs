@@ -672,8 +672,8 @@ fn resolve_request(dir: &Path, routes: &[RouteRow], raw_target: &str) -> Resolve
             body,
         })
     };
-    let path = raw_path.trim_start_matches('/');
-    let rel = if path.is_empty() { "index.html" } else { path };
+    let path = exact_location::decode_url(raw_path.trim_start_matches('/'), false);
+    let rel = if path.is_empty() { "index.html" } else { &path };
     // As published: a non-HTML file answers before a pattern such as `/:name`.
     let exact = routes.iter().find(|r| r.pattern == raw_path);
     if let Some(response) = file(rel, 200).filter(|_| exact.is_none() && !rel.ends_with(".html")) {

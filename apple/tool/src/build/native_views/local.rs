@@ -20,6 +20,7 @@ pub struct Packages {
     pub(in crate::build) legacy: Vec<PathBuf>,
     pub(super) legacy_root: Option<PathBuf>,
     pub purposes: BTreeMap<String, String>,
+    background_modes: BTreeSet<String>,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -243,6 +244,7 @@ fn resolve_packages(
         let access = provider.access;
         result.temporary_files |= provider.temporary_files;
         result.purposes.extend(access.purposes);
+        result.background_modes.extend(access.background_modes);
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -491,19 +493,11 @@ impl Packages {
     /// Compile only the selected app code. The caller supplies the matching host
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
-        if !self.can_reuse_host() {
-            return Err("installed Swift providers require local packages without legacy modules/apple sources".into());
-        }
-        for name in ["ExactModules", "ExactAppModules"] {
-            for file in [format!("{name}.swiftmodule"), format!("lib{name}.a")] {
-                let path = sdk_dir.join(file);
-                if !path.is_file() {
-                    return Err(format!(
-                        "missing installed Swift SDK input {}",
-                        path.display()
-                    ));
-                }
-            }
+        if !self.can_register(ctx.has_exact_modules) {
+            return Err(
+                "the installed host requires a clipboard writer or supported local Swift providers"
+                    .into(),
+            );
         }
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
@@ -527,6 +521,15 @@ impl Packages {
         args.insert(0, object.display().to_string());
         self.write_receipt(ctx)?;
         Ok(args)
+    }
+
+    pub(in crate::build) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
+        opts.usage_descriptions.extend(self.purposes.clone());
+        opts.add_background_modes(self.background_modes.iter().cloned());
+        opts.authentication_schemes = self.callbacks.iter().cloned().collect();
+        for scheme in self.url_schemes() {
+            opts.add_url_scheme(&scheme);
+        }
     }
 
     pub fn has_hatches(&self) -> bool {
@@ -563,8 +566,12 @@ impl Packages {
     }
 
     pub fn can_reuse_host(&self) -> bool {
+        self.can_register(false)
+    }
+
+    fn can_register(&self, clipboard: bool) -> bool {
         !self.temporary_files
-            && !self.providers.is_empty()
+            && (clipboard || !self.providers.is_empty())
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
     }
@@ -619,7 +626,7 @@ impl Packages {
             graph.select(root)?;
             graph.frameworks(root, ctx.sdk_name)?;
         }
-        if self.providers.is_empty() {
+        if self.providers.is_empty() && !matches!(mode, Composition::Installed(_)) {
             search.extend(graph.build(ctx, &self.lock, &mut args)?);
             args.extend_from_slice(&search);
             graph.link(ctx.resources, ctx.triple, &mut args)?;

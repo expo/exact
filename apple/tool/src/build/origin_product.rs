@@ -135,6 +135,7 @@ pub fn build_target_origin_archive_with_options(
         args.push("--config".into());
         args.push("profile.release.debug=\"line-tables-only\"".into());
     }
+    flags.extend_from_slice(macos_release_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
@@ -241,16 +242,8 @@ pub(super) fn archive_directory(
     }
 }
 
-pub(super) fn link(
-    args: &mut Vec<String>,
-    (bundle, identifier, simulator): (&Path, &str, bool),
-    origin: &origin::Origin,
-) -> Result<()> {
+pub(super) fn link(args: &mut Vec<String>, bundle: &Path, origin: &origin::Origin) -> Result<()> {
     let start = match origin.account {
-        Some(_) if simulator => {
-            super::account_origin::entitle(args, bundle, identifier)?;
-            super::account_origin::START
-        }
         Some(_) => super::account_origin::START,
         None => START,
     };
