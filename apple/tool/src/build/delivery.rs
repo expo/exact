@@ -213,7 +213,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 pub(super) fn build_archive(
     target: &str,
     unit: &str,
-    paged_code: Option<bool>,
+    account: Option<(bool, &str)>,
     development: bool,
 ) -> Result<PathBuf> {
     let root = root();
@@ -230,14 +230,18 @@ pub(super) fn build_archive(
         .unwrap_or_else(|| root.join("target/skelios").join(&name));
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
-    if development && !target.ends_with("-darwin") {
-        push_rustflags(&mut args, &["--cfg", IOS_DEVELOPMENT]);
+    let mut flags = if development && !target.ends_with("-darwin") {
+        vec!["--cfg", IOS_DEVELOPMENT]
     } else {
-        push_rustflags(&mut args, macos_release_flags(target, development));
+        macos_release_flags(target, development).to_vec()
+    };
+    if let Some((_, catalogue)) = account {
+        catalogue_flags(&mut flags, catalogue, false);
     }
+    push_rustflags(&mut args, &flags);
     args.push("--message-format=json".into());
     let mut cargo = catalogue::device_cargo(&root, &target_dir, &mut args)?;
-    if let Some(paged) = paged_code {
+    if let Some((paged, _)) = account {
         origin_product::select_code(&mut cargo, paged);
     }
     let output = catalogue::run_recipe_command(&root, cargo, "cargo", &args)

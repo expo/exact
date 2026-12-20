@@ -118,24 +118,19 @@ pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<A
     if plan.account_partition().is_none() {
         return Ok(None);
     }
-    let manifest = contract::Manifest::read(dir).map_err(|why| {
-        format!(
-            "The collection `{name}` declares `partition account keep-sealed`, but app.json does not read: {why}. Fix app.json so its `auth` block reads."
-        )
-    })?;
-    let unsigned = || {
-        format!(
-            "The collection `{name}` declares `partition account keep-sealed`, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block to app.json, or remove the account partition."
-        )
-    };
-    let auth = manifest.auth()?.ok_or_else(unsigned)?;
+    let partition = format!("The collection `{name}` declares `partition account keep-sealed`");
+    let manifest = contract::Manifest::read(dir)
+        .map_err(|why| format!("{partition}, but app.json does not read: {why}. Fix app.json."))?;
+    let auth = manifest.auth()?.ok_or_else(|| format!(
+        "{partition}, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block or remove the account partition."
+    ))?;
     let mut unsupported = unsupported(plan.plan());
     if dir.join("app.ibc").is_file() {
         unsupported.push("bundled `app.ibc`");
     }
     if !unsupported.is_empty() {
         return Err(format!(
-            "The collection `{name}` declares `partition account keep-sealed`, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
+            "{partition}, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
             unsupported.join(", ")
         ));
     }
@@ -196,12 +191,6 @@ pub(super) fn startup(
     *swift += &hooks(record);
     let unit = root().join("apple/account-origin/swift");
     sources.extend(SOURCES.map(|name| unit.join(format!("{name}.swift"))));
-}
-
-/// The account-origin archive, which carries the session's entries, the account door, the
-/// Keychain store and the sign-in unit, built with the device recipe like every opt-in unit.
-pub(super) fn archive(target: &str, paged_code: bool, development: bool) -> Result<PathBuf> {
-    delivery::build_archive(target, "account-origin", Some(paged_code), development)
 }
 
 /// Appends the sign-in archive of an app that signs in, unless the app is an account
