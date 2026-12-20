@@ -418,9 +418,13 @@ pub trait Scope {
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Run the active framed def's action prop `prop` with `args` in this turn, through the
-    /// enclosing use's binding (`LLP 1243.002` D1). Only an action's scope can.
-    fn call_action_prop(&mut self, _prop: u16, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
+    /// Only an action scope can call a component binding (LLP 1243.002 D1).
+    fn call_action_prop(
+        &mut self,
+        _prop: exact_plan::ActionsId,
+        _args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
     /// Journal a refused intent; the caller keeps it only when its turn commits.
@@ -909,9 +913,9 @@ pub mod op {
         f.scope.command(name, args, s.pc)
     }
     pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let prop = (s.operand >> 16) as u16;
+        let prop = exact_plan::ActionsId((s.operand >> 16) as u32);
         let arity = (s.operand & 0xffff) as usize;
-        if f.depth != 0 {
+        if f.depth != 0 || f.plan.component_action_prop(prop).is_none() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let start = f

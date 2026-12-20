@@ -502,8 +502,7 @@ impl Pass<'_> {
                     self.record_write(SlotsId(a), v);
                     continue;
                 }
-                // A called action prop runs the caller's bound action, whose own body is read
-                // where that action is: here it takes its arguments, as a command does.
+                // The pass visits a bound action at its declaration.
                 Opcode::Command | Opcode::Send | Opcode::CallActionProp => {
                     work.discard(if ins.op == Opcode::Send {
                         c as usize

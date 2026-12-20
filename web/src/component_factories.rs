@@ -509,9 +509,6 @@ component Badge
         s
     }
 
-    /// A framed def's action that calls its own action prop runs the caller's bound action
-    /// in the same turn: the root total, the def's own state and a statement after the
-    /// call all land on one press.
     #[test]
     fn a_framed_local_action_runs_its_action_prop_in_the_same_turn() {
         let app_json = r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
@@ -541,7 +538,10 @@ component Stepper
       text `${label} ${taps} ${seen}`
 "##;
         let js = extract_scripts(&component_page(app_json, src));
-        assert!(js.contains("function _c0("), "expected Stepper compiled once");
+        assert!(
+            js.contains("function _c0("),
+            "expected Stepper compiled once"
+        );
         super::component_dom::run(
             &js,
             r#"

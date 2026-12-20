@@ -496,14 +496,6 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// The index in the active def's `action_props` of the prop `name` names, if any.
-    pub(crate) fn action_prop_index(&self, name: &str) -> Option<u16> {
-        self.components.active_def?;
-        let action = self.actions[*self.action_names.get(name)?];
-        let (_, prop) = self.b.plan().component_action_prop(action)?;
-        u16::try_from(prop).ok()
-    }
-
     fn swap_mappings(&mut self, m: &mut Mappings<'a>) {
         use std::mem::swap;
         swap(&mut self.root, &mut m.root);

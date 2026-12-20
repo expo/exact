@@ -204,9 +204,9 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
-use actions::{resolve_action_prop, Resolve};
 #[cfg(exact_host_appkit)]
 pub use actions::HistoryStep;
+use actions::{resolve_action_prop, Resolve};
 mod columns;
 mod data;
 pub(crate) mod geometry;
@@ -661,8 +661,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.run,
             )
             .map_err(ActionError::Event)?;
-        let (action, args) = resolve_action_prop(&self.plan, state, &mut snapshot, action, args)
-            .map_err(|e| match e {
+        let (action, args) =
+            resolve_action_prop(&self.plan, &mut snapshot, action, args).map_err(|e| match e {
                 Resolve::Trap(t) => ActionError::Event(EventError::Argument(t)),
                 Resolve::Unknown(a) => ActionError::UnknownAction(a),
             })?;
@@ -930,9 +930,6 @@ struct Prepared {
 #[derive(Default)]
 struct ActionIntents {
     writes: Vec<(SlotsId, Value)>,
-    /// Writes to instance slots by an action a framed def called through an action prop,
-    /// each in the context that action ran in; the turn's own `context` stages the rest.
-    called_writes: Vec<(SlotsId, Value, Context<Value>)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
@@ -1024,7 +1021,7 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
 }
 
-struct Image<'a, const DATA: bool> {
+struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     journal: Vec<String>,
     context: Context<Value>,
     state: &'a State,
@@ -1036,15 +1033,14 @@ struct Image<'a, const DATA: bool> {
     params: &'a [Value],
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     writes: Vec<(SlotsId, Value)>,
-    called_writes: Vec<(SlotsId, Value, Context<Value>)>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     did_reset: bool,
-    /// Action props followed through calls in this turn: a cycle traps at 16.
+    /// Number of nested calls through component bindings.
     called: u8,
 }
-impl<'a, const DATA: bool> Image<'a, DATA> {
+impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
         Self {
             state,
@@ -1058,7 +1054,6 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             params: &[],
             allowed: None,
             writes: Vec::new(),
-            called_writes: Vec::new(),
             demands: BTreeMap::new(),
             sends: Vec::new(),
             commands: Vec::new(),
@@ -1074,7 +1069,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             .ok_or(Trap::Malformed { pc })
     }
 }
-impl<const DATA: bool> Scope for Image<'_, DATA> {
+impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
     fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
         Some((self.siblings.as_deref_mut()?, &mut self.reads))
     }
@@ -1162,28 +1157,24 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         });
         Ok(())
     }
-    fn call_action_prop(&mut self, prop: u16, args: Vec<Value>, pc: usize) -> Result<(), Trap> {
-        let Some((plan, _)) = self.allowed else {
+    fn call_action_prop(
+        &mut self,
+        prop: ActionsId,
+        args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        if const { SELECT & crate::COMPONENTS == 0 } {
             return Err(Trap::Malformed { pc });
-        };
+        }
+        let (plan, _) = self.allowed.ok_or(Trap::Malformed { pc })?;
         if self.called >= 16 {
             return Err(Trap::CallDepth { pc });
         }
-        let (use_id, _) =
-            (self.context.enclosing_component_use()).ok_or(Trap::BadScope { pc, depth: 0 })?;
-        let def = plan.component_use(exact_plan::ComponentUsesId(use_id)).def;
-        let df = plan.def_frame(def).ok_or(Trap::Malformed { pc })?;
-        if u32::from(prop) >= df.action_props.len {
-            return Err(Trap::Malformed { pc });
-        }
-        let placeholder = ActionsId(df.action_props.start + u32::from(prop));
-        // The caller's action runs in this turn, after the statements before the call and
-        // before those after it: its intents join this action's in statement order.
-        let mut callee = Image::<DATA>::new(self.state, self.changes);
+        let mut callee = Image::<DATA, SELECT>::new(self.state, self.changes);
         callee.questions = self.questions;
         callee.context = self.context.clone();
-        let (action, args) = resolve_action_prop(plan, self.state, &mut callee, placeholder, args)
-            .map_err(|e| match e {
+        let (action, args) =
+            resolve_action_prop(plan, &mut callee, prop, args).map_err(|e| match e {
                 Resolve::Trap(t) => t,
                 Resolve::Unknown(_) => Trap::Malformed { pc },
             })?;
@@ -1195,12 +1186,9 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
                 ActionError::Trap(t) => t,
                 _ => Trap::Malformed { pc },
             })?;
-        let owner = |&(slot, _): &(SlotsId, Value)| plan.slot(slot).owner.is_some();
-        let (own, root): (Vec<_>, Vec<_>) = callee.writes.into_iter().partition(owner);
-        self.writes.extend(root);
-        self.called_writes
-            .extend(own.into_iter().map(|(slot, v)| (slot, v, context.clone())));
-        self.called_writes.extend(callee.called_writes);
+        // Every resolved frame encloses this one. Settlement finds each local
+        // by slot in that same chain and validates all writes together.
+        self.writes.extend(callee.writes);
         self.journal.extend(callee.journal);
         for (index, demand) in callee.demands {
             (self.demands.entry(index))

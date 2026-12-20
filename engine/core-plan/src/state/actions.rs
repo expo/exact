@@ -7,17 +7,15 @@ pub(super) enum Resolve {
     Unknown(ActionsId),
 }
 
-/// Follow `action` while it is an action-prop placeholder of a framed def (`LLP 1243.002`
-/// D1/D2): walk outward through the enclosing `component_use_frames`, evaluating each
-/// curried argument in the caller's lexical context and prepending it to `args`. Leaves
-/// `scope.context` at the context the resolved action runs in.
-pub(super) fn resolve_action_prop<const DATA: bool>(
+/// Follow each binding out to its caller and evaluate its curried arguments there.
+/// The resolved action runs in the final caller's context (LLP 1243.002 D2).
+pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
     plan: &Plan,
-    state: &State,
-    scope: &mut Image<'_, DATA>,
+    scope: &mut Image<'_, DATA, SELECT>,
     mut action: ActionsId,
     mut args: Vec<Value>,
 ) -> Result<(ActionsId, Vec<Value>), Resolve> {
+    let state = scope.state;
     let mut depth = 0usize;
     while let Some((def_id, prop_idx)) = plan.component_action_prop(action) {
         if depth >= 16 {
@@ -40,6 +38,10 @@ pub(super) fn resolve_action_prop<const DATA: bool>(
         };
         let ua = plan.component_use_action(ua_id);
         scope.context = caller_context;
+        action = ua.target;
+        if ua.curried.is_empty() {
+            continue;
+        }
         let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
         for arg_id in ua.curried.iter() {
             let expr = plan.arg(arg_id).expr;
@@ -52,7 +54,6 @@ pub(super) fn resolve_action_prop<const DATA: bool>(
         }
         combined.extend(args);
         args = combined;
-        action = ua.target;
     }
     Ok((action, args))
 }
@@ -132,7 +133,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         let writes = |plan: &Plan, state: &State| {
             let snapshot = BTreeMap::new();
-            let mut scope = Image::<DATA>::new(state, &snapshot);
+            let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.evaluate(plan, id, params, &context)?;
             scope.intents()
         };
@@ -140,7 +141,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
-impl<'a, const DATA: bool> Image<'a, DATA> {
+impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     pub(super) fn evaluate(
         &mut self,
         plan: &'a Plan,
@@ -174,11 +175,10 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
         self.params = params;
         self.allowed = Some((plan, row.writes));
         #[cfg(not(exact_core_no_std))]
-        {
-            if self.writes.is_empty() {
-                state.last_write_pcs.borrow_mut().clear();
-            }
-            state.running_action.set(Some(id.0));
+        let caller = state.running_action.replace(Some(id.0));
+        #[cfg(not(exact_core_no_std))]
+        if caller.is_none() && self.writes.is_empty() {
+            state.last_write_pcs.borrow_mut().clear();
         }
         #[cfg(not(exact_core_no_std))]
         let hooked = state
@@ -226,7 +226,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
         };
         #[cfg(not(exact_core_no_std))]
         {
-            state.running_action.set(None);
+            state.running_action.set(caller);
             eval_result?;
         }
         #[cfg(exact_core_no_std)]
@@ -242,7 +242,6 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
         }
         Ok(ActionIntents {
             writes: self.writes,
-            called_writes: self.called_writes,
             journal: self.journal,
             demands: self.demands,
             sends: self.sends,
@@ -289,7 +288,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 owner,
                 |plan, state| {
                     let changes = BTreeMap::new();
-                    let mut scope = Image::<DATA>::new(state, &changes);
+                    let mut scope = Image::<DATA, SELECT>::new(state, &changes);
                     scope.evaluate(plan, report, &args, &context)?;
                     if !scope.writes.iter().any(|(slot, _)| *slot == router) {
                         if let Some((action, params, frame)) = &next {

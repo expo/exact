@@ -234,6 +234,38 @@ impl Graph {
                 Some(id),
             )?;
         }
+        for site in &plan.component_uses {
+            let def = plan.component_def(site.def);
+            let scope = self.site_scope(plan, site.parent, site.arm);
+            for (arg, prop) in site.args.iter().zip(def.props.iter()) {
+                let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
+                self.edge(value, self.derives + prop.0 as usize);
+            }
+        }
+        for frame in &plan.component_use_frames {
+            let site = plan.component_use(frame.use_id);
+            let Some(def) = plan.def_frame(site.def) else {
+                continue;
+            };
+            let scope = self.site_scope(plan, site.parent, site.arm);
+            for (id, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
+                let binding = plan.component_use_action(id);
+                let target = self.actions[binding.target.0 as usize].params;
+                let mut params =
+                    (0..plan.action(binding.target).params.len as usize).map(|i| target + i);
+                for (arg, param) in binding.curried.iter().zip(&mut params) {
+                    let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
+                    self.edge(value, param);
+                }
+                let first = self.actions[prop.0 as usize].params;
+                for (i, param) in params
+                    .take(plan.action(prop).params.len as usize)
+                    .enumerate()
+                {
+                    self.edge(first + i, param);
+                }
+            }
+        }
         for (id, derive) in plan.derives.iter().enumerate() {
             let value = self.code(plan, derive.body, 0, self.scope(derive.owner), None)?;
             self.edge(value, self.derives + id);
@@ -489,14 +521,15 @@ impl Graph {
                 Record => plan.types[id].fields.len as usize,
                 List => id,
                 NativeProps => id * 2,
-                // The bound caller action is its own graph node; here it only takes its arguments.
                 CallActionProp => {
-                    stack.truncate(
-                        stack
-                            .len()
-                            .checked_sub(op.args[1] as usize)
-                            .ok_or_else(shape)?,
-                    );
+                    let arity = op.args[1] as usize;
+                    if arity != plan.actions[id].params.len as usize {
+                        return Err(shape());
+                    }
+                    let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
+                    for (i, value) in stack.drain(start..).enumerate() {
+                        self.edge(value, self.actions[id].params + i);
+                    }
                     continue;
                 }
                 Command => {

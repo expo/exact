@@ -301,9 +301,6 @@ mod checks {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
-    /// A framed def's action that calls its own action prop stays shared: the caller's bound
-    /// action runs in the same turn, its root writes and the def's instance writes land
-    /// together, and statements after the call still run.
     #[test]
     fn a_local_action_calling_an_action_prop_runs_the_binding_in_its_turn() {
         let src = program("local-action-calls-an-action-prop");

@@ -96,7 +96,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         | O::FailureMoreResource | O::MoreResource | O::RetryResource
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
-        O::CallActionProp => Lowered("$f[i](...), the caller's bound action, in this turn"),
+        O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
         O::NativeProps => Refused(NATIVE),
     }
 }
@@ -1327,10 +1327,14 @@ fn lower_checked(
                 Opcode::Return => None,
                 // The use's callback for the prop runs the caller's action inside this turn.
                 Opcode::CallActionProp => {
+                    let (_, prop) = plan
+                        .component_action_prop(exact_plan::ActionsId(id))
+                        .filter(|(def, _)| scope.component_def.is_some_and(|d| d.0 == def.0))
+                        .ok_or("action prop outside its component")?;
                     let at = (stack.len().checked_sub(i.args[1] as usize))
                         .ok_or("action prop arguments")?;
                     let args: Vec<String> = stack.split_off(at).into_iter().map(|v| v.js).collect();
-                    statements.push_str(&format!("$f[{id}]({});", args.join(",")));
+                    statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
                     None
                 }
                 Opcode::Command => {
