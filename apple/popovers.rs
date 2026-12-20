@@ -10,7 +10,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::BTreeSet;
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Point a button at a unique popover id outside repeated content, or open a menu from a navigation bar button or a routed link.";
+pub const GUIDANCE: &str = "Point a button at a unique popover id outside repeated content, or open a menu from a navigation bar button, a button beside it or a routed link.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node.bindings
@@ -94,32 +94,33 @@ fn collect_alertdialog_popover_targets(plan: &Plan) -> Vec<(String, TargetScope)
     candidates
 }
 
-/// A native bar presents flat actions. A link can open a submenu. A repeated route
-/// can have several live instances, each with the same local menu id.
+/// A page button presents flat actions. Bars and links can also open submenus.
+/// A repeated route can have several live instances, each with the same local menu id.
 pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
     use exact_schema::StyleId;
     use PropId::*;
     let mut accepted = BTreeSet::new();
-    if plan.router.is_none()
-        || !plan
-            .bindings
-            .iter()
-            .any(|b| b.kind == BindingKind::Prop && b.id == Popover as u16)
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Prop && b.id == Popover as u16)
     {
         return accepted;
     }
     let word =
         |n, prop| last_prop(plan, &plan.node(n), prop).and_then(|b| single_constant_word(plan, &b));
     let has = |n, prop| last_prop(plan, &plan.node(n), prop).is_some();
-    let mut by_parent = vec![Vec::new(); plan.nodes.len()];
-    for (at, n) in plan.nodes.iter().enumerate() {
-        let parent = n.parent.or_else(|| {
+    let parent_of = |n: &NodesRow| {
+        n.parent.or_else(|| {
             exact_core_plan::ancestor_nodes(plan, None, n.arm)
                 .first()
                 .copied()
-        });
-        if let Some(parent) = parent {
+        })
+    };
+    let mut by_parent = vec![Vec::new(); plan.nodes.len()];
+    for (at, n) in plan.nodes.iter().enumerate() {
+        if let Some(parent) = parent_of(&n) {
             by_parent[parent.0 as usize].push(NodesId(at as u32));
         }
     }
@@ -150,6 +151,7 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
     // Each link uses the menu in its nearest navigation entry. A loop can
     // have no links, or several links sharing one data-dependent menu.
     let route_of = |id: NodesId| {
+        plan.router.as_ref()?;
         let n = plan.node(id);
         exact_core_plan::ancestor_nodes(plan, n.parent, n.arm)
             .into_iter()
@@ -249,6 +251,34 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
             && handles(&plan.node(id), EventKind::Press)
             && text_label(id, label)
             && labels.next().is_none()
+    };
+    let page_opener = |root| {
+        let parent = parent_of(&plan.node(root))?;
+        let name = word(root, Id)?;
+        let mut openers = children(parent).filter(|&id| {
+            button(id)
+                && names(id, root)
+                && !has(id, Popovertargetaction)
+                && plan.node(id).handlers.iter().next().is_none()
+        });
+        let opener = openers.next()?;
+        // A repeat may mount several actions, but only one menu per visit.
+        let visit = route_of(root).and_then(|id| plan.node(id).arm);
+        let repeated = node_scope(plan, root)?
+            .1
+            .into_iter()
+            .take_while(|&a| Some(a) != visit)
+            .any(|a| plan.region(plan.arm(a).region).kind == exact_plan::RegionKind::Each);
+        (openers.next().is_none()
+            && !repeated
+            && children(parent).all(|id| {
+                id == root
+                    || last_prop(plan, &plan.node(id), Id)
+                        .is_none_or(|b| all_closed_words(plan, &b, |s| s != name))
+            })
+            && children(root).next().is_some()
+            && children(root).all(|id| choice(id, root)))
+        .then_some(opener)
     };
     let group_opener = |id| {
         let n = plan.node(id);
@@ -365,6 +395,12 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
     for (at, node) in plan.nodes.iter().enumerate() {
         let root = NodesId(at as u32);
         if !menu(root) || inactive_site(plan, root) {
+            continue;
+        }
+        if let Some(opener) = page_opener(root) {
+            accepted.insert(opener);
+            accepted.extend(children(root));
+            accepted.insert(root);
             continue;
         }
         let (Some(route), Some(id_code)) = (route_of(root), expr(root, Id)) else {
@@ -505,6 +541,19 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
         }
     }
     accepted
+}
+
+/// Resolve targets only for views that declare a placement. The sets also include invokers.
+pub fn anchored(
+    plan: &Plan,
+    inactive_site: fn(&Plan, NodesId) -> bool,
+) -> impl Fn(NodesId) -> bool + '_ {
+    let menus = std::cell::LazyCell::new(move || menu_nodes(plan, inactive_site));
+    let panels = std::cell::LazyCell::new(move || panel_nodes(plan));
+    move |site| {
+        plan.node(site).node_type == NodeType::View as u8
+            && (menus.contains(&site) || panels.contains(&site))
+    }
 }
 
 /// The engine resolves ordinary invocations by id. A repeated route or a

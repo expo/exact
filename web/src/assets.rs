@@ -338,9 +338,15 @@ fn collect_value_assets(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Output {
+    Slot(u32),
+    Argument(ActionsId, u16),
+}
+
 struct BodyFlow {
     returned: AssetFlow,
-    stored: BTreeMap<u32, AssetFlow>,
+    stored: BTreeMap<Output, AssetFlow>,
 }
 
 fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
@@ -352,7 +358,7 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
         .enumerate()
         .map(|(i, ins)| (ins.pc, i))
         .collect();
-    let mut stored: BTreeMap<u32, AssetFlow> = BTreeMap::new();
+    let mut stored: BTreeMap<Output, AssetFlow> = BTreeMap::new();
     let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), &[], &mut stored);
     Some(BodyFlow { returned, stored })
 }
@@ -373,7 +379,7 @@ fn analyze_flow_range(
     start: usize,
     end: usize,
     init_locals: &[AssetFlow],
-    stored: &mut BTreeMap<u32, AssetFlow>,
+    stored: &mut BTreeMap<Output, AssetFlow>,
 ) -> AssetFlow {
     #[cfg(test)]
     let mut visited = BTreeSet::new();
@@ -407,23 +413,6 @@ fn analyze_flow_range(
             let mut next_idx = Some(idx + 1);
 
             match ins.op {
-                Opcode::Number
-                | Opcode::Bool
-                | Opcode::None
-                | Opcode::Unit
-                | Opcode::LoadIndex
-                | Opcode::PendingResource
-                | Opcode::PendingMutation
-                | Opcode::FailedResource
-                | Opcode::FailedMutation
-                | Opcode::CurrentResource
-                | Opcode::HasMoreResource
-                | Opcode::CappedResource
-                | Opcode::FailedMoreResource
-                | Opcode::FailureMoreResource
-                | Opcode::PendingMoreResource
-                | Opcode::FailureResource
-                | Opcode::FailureMutation => stack.push(AssetFlow::default()),
                 Opcode::Str => {
                     let mut f = AssetFlow::default();
                     let s = plan.str(StrId(a0 as u32));
@@ -482,12 +471,6 @@ fn analyze_flow_range(
                     }
                     stack.push(merged);
                 }
-                Opcode::NativeProps => {
-                    for _ in 0..(a0 as usize * 2) {
-                        stack.pop();
-                    }
-                    stack.push(AssetFlow::default());
-                }
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
                     let mut lhs = stack.pop().unwrap_or_default();
@@ -506,31 +489,22 @@ fn analyze_flow_range(
                         stack.push(AssetFlow::default());
                     }
                 }
-                Opcode::Add
-                | Opcode::Sub
-                | Opcode::Mul
-                | Opcode::Div
-                | Opcode::Rem
-                | Opcode::Eq
-                | Opcode::Ne
-                | Opcode::Lt
-                | Opcode::Le
-                | Opcode::Gt
-                | Opcode::Ge => {
-                    stack.pop();
-                    stack.pop();
-                    stack.push(AssetFlow::default());
-                }
-                Opcode::Neg | Opcode::Not => {
-                    stack.pop();
-                    stack.push(AssetFlow::default());
-                }
-                Opcode::Pop => {
-                    stack.pop();
-                }
                 Opcode::StoreSlot => {
                     let v = stack.pop().unwrap_or_default();
-                    stored.entry(a0 as u32).or_default().extend_from(&v);
+                    stored
+                        .entry(Output::Slot(a0 as u32))
+                        .or_default()
+                        .extend_from(&v);
+                }
+                Opcode::CallActionProp => {
+                    for i in (0..ins.args[1] as u16).rev() {
+                        if let Some(arg) = stack.pop() {
+                            stored
+                                .entry(Output::Argument(ActionsId(a0 as u32), i))
+                                .or_default()
+                                .extend_from(&arg);
+                        }
+                    }
                 }
                 Opcode::BindLocal => {
                     locals.push(stack.pop().unwrap_or_default());
@@ -541,17 +515,6 @@ fn analyze_flow_range(
                 Opcode::DropLocal => {
                     locals.pop();
                 }
-                Opcode::Command => {
-                    for _ in 0..(ins.args[1] as usize) {
-                        stack.pop();
-                    }
-                }
-                Opcode::Send => {
-                    for _ in 0..(ins.args[2] as usize) {
-                        stack.pop();
-                    }
-                }
-                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => {}
                 Opcode::Return => {
                     if let Some(top) = stack.pop() {
                         returned.extend_from(&top);
@@ -627,6 +590,13 @@ fn analyze_flow_range(
                     }
                     stack.push(out);
                 }
+                _ => {
+                    let (pop, produces) = plan.stack_effect(&ins).expect("calls handled above");
+                    stack.truncate(stack.len().saturating_sub(pop));
+                    if produces {
+                        stack.push(AssetFlow::default());
+                    }
+                }
             }
 
             match next_idx {
@@ -654,7 +624,7 @@ fn analyze_flow_range(
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
     slot_owners: BTreeMap<exact_plan::RegionsId, ComponentUsesId>,
-    slot_writer_actions: BTreeMap<u32, Vec<u32>>,
+    writers: BTreeMap<Output, Vec<u32>>,
     action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
     action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
     def_uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
@@ -679,26 +649,29 @@ struct AssetWalker<'a, 'b> {
 
 impl<'a, 'b> AssetWalker<'a, 'b> {
     fn new(plan: &'a Plan<'b>, seeds: &[(Code, Option<ArmsId>)]) -> Self {
-        let mut slot_writer_actions: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut writers: BTreeMap<Output, Vec<u32>> = BTreeMap::new();
         for (aid, action) in plan.actions.iter().enumerate() {
-            if action.body.len == 0 {
+            let mut record = |output| writers.entry(output).or_default().push(aid as u32);
+            for w in action.writes.iter() {
+                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
+            }
+            if !action.writes.is_empty() && plan.component_use_actions.is_empty() {
                 continue;
             }
-            let mut record = |slot| {
-                slot_writer_actions
-                    .entry(slot)
-                    .or_default()
-                    .push(aid as u32);
-            };
-            if !action.writes.is_empty() {
-                for w in action.writes.iter() {
-                    record(plan.writes[w.0 as usize].slot.0);
-                }
-            } else if let Ok(ops) =
-                instructions(plan.code(action.body)).collect::<Result<Vec<_>, _>>()
+            let code = plan.code(action.body);
+            if action.writes.is_empty()
+                || (!plan.component_use_actions.is_empty()
+                    && code.contains(&(Opcode::CallActionProp as u8)))
             {
-                for ins in ops.into_iter().filter(|i| i.op == Opcode::StoreSlot) {
-                    record(ins.args[0] as u32);
+                for ins in instructions(code).flatten() {
+                    let id = ins.args[0] as u32;
+                    if ins.op == Opcode::StoreSlot && action.writes.is_empty() {
+                        record(Output::Slot(id));
+                    } else if ins.op == Opcode::CallActionProp {
+                        for arg in 0..ins.args[1] as u16 {
+                            record(Output::Argument(ActionsId(id), arg));
+                        }
+                    }
                 }
             }
         }
@@ -730,7 +703,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         Self {
             plan,
             slot_owners,
-            slot_writer_actions,
+            writers,
             action_handlers,
             action_slots,
             def_uses,
@@ -787,14 +760,23 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         action_id: ActionsId,
         param_idx: u16,
         projection: &Projection,
+        flows: &mut Vec<(AssetFlow, Option<ArmsId>, Option<ComponentUsesId>)>,
     ) {
-        let mut pending = vec![(action_id, param_idx, None)];
-        while let Some((aid, pidx, active_use)) = pending.pop() {
+        let mut pending = vec![(action_id, param_idx, None, projection.clone())];
+        while let Some((aid, pidx, active_use, projection)) = pending.pop() {
             if !self
                 .seen_action_params
                 .insert((aid.0, pidx, active_use, projection.clone()))
             {
                 continue;
+            }
+            for (caller, flow) in self.outputs(Output::Argument(aid, pidx), &projection) {
+                for (source, selection) in &flow.sources {
+                    if let Source::Param(index) = source {
+                        pending.push((caller, *index, active_use, selection.clone()));
+                    }
+                }
+                flows.push((flow, None, active_use));
             }
             for &(site, hid) in self.action_handlers.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
@@ -830,7 +812,12 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                     .and_then(|df| df.action_props.iter().nth(slot_idx))
                 {
                     // A forwarded handler reads the value props of this use alone.
-                    pending.push((prop_action, pidx - ua.curried.len as u16, Some(use_id)));
+                    pending.push((
+                        prop_action,
+                        pidx - ua.curried.len as u16,
+                        Some(use_id),
+                        projection.clone(),
+                    ));
                 }
             }
         }
@@ -885,6 +872,23 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
     }
 
+    fn outputs(&mut self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
+        let plan = self.plan;
+        self.writers
+            .get(&output)
+            .into_iter()
+            .flatten()
+            .filter_map(|&aid| {
+                let body = self
+                    .action_flows
+                    .entry(aid)
+                    .or_insert_with(|| analyze_flow(plan, plan.actions[aid as usize].body));
+                let flow = body.as_ref()?.stored.get(&output)?;
+                Some((ActionsId(aid), flow.clone().project(projection)))
+            })
+            .collect()
+    }
+
     fn slot(
         &mut self,
         id: u32,
@@ -900,23 +904,10 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             self.queue
                 .push((slot.init, slot.owner, None, projection.clone()));
         }
-        let writers = self
-            .slot_writer_actions
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
-        for aid in writers {
-            let body = self
-                .action_flows
-                .entry(aid)
-                .or_insert_with(|| analyze_flow(plan, plan.actions[aid as usize].body));
-            let Some(flow) = body.as_ref().and_then(|b| b.stored.get(&id)) else {
-                continue;
-            };
-            let write = flow.clone().project(&projection);
+        for (aid, write) in self.outputs(Output::Slot(id), &projection) {
             for (source, selection) in &write.sources {
                 if let Source::Param(index) = source {
-                    self.enqueue_action_param(ActionsId(aid), *index, selection);
+                    self.enqueue_action_param(aid, *index, selection, pending);
                 }
             }
             pending.push((write, slot.and_then(|s| s.owner), None));
@@ -1074,12 +1065,21 @@ pub(crate) fn collect(
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
+    for row in &plan.icons {
+        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
+            add(&mut result, &file)?;
+        }
+    }
     let fonts = plan.faces.iter().map(|face| plan.str(face.source));
     let urls = sources.iter().map(String::as_str).chain(fonts);
     for (name, _) in urls.filter_map(local_asset) {
         add(&mut result, name)?;
     }
     Ok(result)
+}
+
+pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {
+    (icon.path.is_empty() && !icon.svg.is_empty()).then(|| format!("assets/{}", icon.svg))
 }
 
 pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap<String, Vec<u8>>) {
