@@ -53,7 +53,13 @@ fn parse_glyph_tail(delta: &[u8]) -> Option<ParsedGlyphTail> {
     for _ in 0..removed_count {
         out.removed.push(read_u32(&mut at));
     }
-    assert_eq!(at, delta.len(), "EXGL tail must end cleanly at buffer EOF");
+    // Placement builds append a table even when the scene has no windowed lists.
+    let remaining: &[u8] = if cfg!(all(exact_native, exact_android_placement)) {
+        b"EXLP\0\0\0\0"
+    } else {
+        b""
+    };
+    assert_eq!(&delta[at..], remaining, "unexpected data after EXGL");
     Some(out)
 }
 
@@ -318,6 +324,7 @@ mod tier2_tests {
       text (plain ? "# South" : "# North") markup="markdown"
       text "- one\n- two" markup="markdown"
       text (plain ? "```" : "**Visible**") markup="markdown"
+      text (plain ? "**Café** au lait" : "Café au **lait**") markup="markdown"
 "##,
         )
         .unwrap();
@@ -334,12 +341,15 @@ mod tier2_tests {
             CountingBridge::default(),
         )
         .unwrap();
+        let mut faces = std::collections::HashMap::new();
         for (step, plain) in [false, true, false].into_iter().enumerate() {
-            session.take_and_acknowledge_delta().unwrap();
+            let delta = session.take_and_acknowledge_delta().unwrap();
+            let tail = parse_glyph_tail(&delta).unwrap();
+            faces.extend(tail.faces);
             let scene = session.snapshot();
             let root = scene.item(scene.tables().roots[0]).unwrap();
-            let [toggle, label, heading, list, body] = root.children[..] else {
-                panic!("expected five labels")
+            let [toggle, label, heading, list, body, emphasis] = root.children[..] else {
+                panic!("expected six labels")
             };
             let glyphs = |id| {
                 let (_, wire) = scene.row::<exact_scene::GlyphLines>(id).unwrap();
@@ -365,9 +375,27 @@ mod tier2_tests {
             let size = |run: &exact_scene::exgl::ExglRun| f32::from_bits(run.size_bits);
             assert!(size(&title.lines[0].runs[0]) > size(&text.lines[0].runs[0]));
             assert_eq!(glyphs(list).lines.len(), 2);
-            if !plain || scene.row::<exact_scene::GlyphLines>(body).is_some() {
-                assert_eq!(glyphs(body).source_text, if plain { "" } else { "Visible" });
+            if plain {
+                assert_eq!(scene.row::<exact_scene::Text>(body).unwrap().1, "");
+                if scene.row::<exact_scene::GlyphLines>(body).is_some() {
+                    assert!(glyphs(body).lines.iter().all(|line| line.runs.is_empty()));
+                }
+            } else {
+                assert_eq!(glyphs(body).source_text, "Visible");
             }
+
+            // Moving emphasis keeps the words but changes which glyphs use the bold face.
+            let (_, wire) = tail.updates.iter().find(|(id, _)| *id == emphasis).unwrap();
+            let changed = exact_scene::exgl::decode_base64(wire).unwrap();
+            assert_eq!(changed.source_text, "Café au lait");
+            let bold: String = changed.lines[0]
+                .runs
+                .iter()
+                .filter(|run| faces[&run.face_index].contains("'wght' 700"))
+                .flat_map(|run| &run.glyphs)
+                .map(|g| &changed.source_text[g.source_start as usize..g.source_end as usize])
+                .collect();
+            assert_eq!(bold, if plain { "Café" } else { "lait" });
             if step < 2 {
                 let generation = scene.item(toggle).unwrap().node.generation;
                 assert!(session.press(scene.header.revision, toggle, generation, 10 + step as u64));
