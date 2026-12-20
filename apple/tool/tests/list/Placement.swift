@@ -32,7 +32,6 @@ final class UIScrollView: UIView {
   }
   let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
   var adjustedContentInset = (top: CGFloat(0), bottom: CGFloat(0))
-  func setContentOffset(_ point: CGPoint, animated: Bool) { contentOffset = point }
 }
 func mainAxis(_ scroll: UIScrollView) -> (offset: Double, maximum: Double) {
   let inset = scroll.adjustedContentInset
@@ -62,7 +61,6 @@ final class Snapshot {
   var mounted: Node? = Node()
   var row: ExactSceneScrollPlacement?
   var size = CGSize(width: 200, height: 600)
-  func scrollExtent(_ id: UInt32) -> CGSize { size }
   func node(_ id: UInt32) -> Node? { mounted }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
@@ -183,12 +181,19 @@ exercise()
   let indicator = UIView(0)
   view.views[8] = row
   scroll.subviews = [row, indicator]
-  row.layer.position.y = 270
   indicator.layer.position.y = 510
   scroll.contentOffset.y = 450
   if duringDrag {
     scroll.isDragging = true
     beginListGestureHook(view, scroll)
+    // Measurements above and below the reader can offset each other.
+    snapshot.row = ExactSceneScrollPlacement(
+      sequence: 1, kind: 1, input_epoch: 1, run: 1, total: -10)
+    noteListPlacementsHook(view, Revision())
+    row.layer.position.y = 460
+    scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+    applyListPlacementsHook(view)
+    check(row.layer.position.y == 470, "a measurement moved the row before the resize")
   } else {
     scroll.contentOffset.y += 30
   }
@@ -196,8 +201,9 @@ exercise()
   // Remove 200 points above the reader and append 40 below.
   snapshot.size.height = 440
   snapshot.row = ExactSceneScrollPlacement(
-    sequence: 1, kind: 1, input_epoch: 1, run: 1, total: -200)
+    sequence: 2, kind: 1, input_epoch: 1, run: 1, total: -200)
   noteListPlacementsHook(view, Revision())
+  row.layer.position.y = 270
   scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
   applyListPlacementsHook(view)
   if duringDrag {
