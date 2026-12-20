@@ -696,7 +696,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 Some((stamp, old)) => (*stamp, old.as_ref()),
                 None => (reader.generation, reader.measured.as_deref()),
             };
-            if (stamp != generation && old.is_some()) || reader.changed(old, local.as_ref()) {
+            let missing = pending.is_none() && reader.measured_edges != reader.edges;
+            if (stamp != generation && old.is_some())
+                || (missing && local.is_some())
+                || reader.changed(old, local.as_ref())
+            {
                 self.pending_views
                     .get_or_insert_with(Default::default)
                     .insert(slot, (generation, local));
