@@ -33,6 +33,7 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 30
+    config.timeoutIntervalForResource = 35
     config.httpCookieStorage = nil
     config.urlCache = nil
     config.urlCredentialStorage = nil

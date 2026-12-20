@@ -6,7 +6,7 @@ use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
 use std::ffi::{c_char, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::LazyLock;
 
 extern "C" {
     fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
@@ -33,7 +33,11 @@ public func capture(
 public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) }
 "#;
 
-fn sender() -> Sender {
+// Loading the Swift class twice registers duplicate names with the Objective-C runtime.
+// Only the two immutable function pointers are shared. Every hop creates its own session.
+static SENDER: LazyLock<Arc<Sender>> = LazyLock::new(|| Arc::new(load_sender()));
+
+fn load_sender() -> Sender {
     let dir = std::env::temp_dir().join(format!(
         "exact-http-sender-{}-{:?}",
         std::process::id(),
@@ -105,16 +109,24 @@ fn request(url: &str, host: &str, port: u16) -> HttpRequest {
     }
 }
 
-/// Answers each connection with the address it was accepted on and the Host it was sent.
-fn answer_with_address(listener: TcpListener) {
+fn read_head(socket: &mut TcpStream) -> String {
+    use std::io::{BufRead, BufReader};
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut head = String::new();
+    let mut reader = BufReader::new(socket);
+    while !head.ends_with("\r\n\r\n") {
+        assert!(reader.read_line(&mut head).unwrap() > 0);
+    }
+    head
+}
+
+fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        for mut socket in listener.incoming().flatten() {
-            let mut head = Vec::new();
-            let mut byte = [0];
-            while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).unwrap_or(0) == 1 {
-                head.push(byte[0]);
-            }
-            let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let text = read_head(&mut socket).to_ascii_lowercase();
             let host = text
                 .lines()
                 .find_map(|l| l.strip_prefix("host: "))
@@ -124,9 +136,9 @@ fn answer_with_address(listener: TcpListener) {
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             );
-            let _ = socket.write_all(reply.as_bytes());
+            socket.write_all(reply.as_bytes()).unwrap();
         }
-    });
+    })
 }
 
 // URLSession resolved the name itself, so both hops reached the first address it chose.
@@ -135,20 +147,21 @@ fn each_hop_reaches_the_address_the_carrier_selected() {
     let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
     let port = v6.local_addr().unwrap().port();
     let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
-    answer_with_address(v6);
-    answer_with_address(v4);
-    let sender = sender();
+    let servers = [answer_with_address(v6), answer_with_address(v4)];
     for host in ["localhost", "a.localhost"] {
         for ip in [
             IpAddr::V6(Ipv6Addr::LOCALHOST),
             IpAddr::V4(Ipv4Addr::LOCALHOST),
         ] {
             let url = format!("http://{host}:{port}/");
-            let mut response = sender.send_hop(&request(&url, host, port), ip).unwrap();
+            let mut response = SENDER.send_hop(&request(&url, host, port), ip).unwrap();
             let mut body = String::new();
             response.body.read_to_string(&mut body).unwrap();
             assert_eq!(body, format!("{ip} {host}:{port}"), "{url}");
         }
+    }
+    for server in servers {
+        server.join().unwrap();
     }
 }
 
@@ -158,22 +171,35 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
     const MIB: usize = 1 << 20;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (wrote, written) = mpsc::channel();
-    std::thread::spawn(move || {
+    let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        let mut head = [0; 1024];
-        let _ = socket.read(&mut head).unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        read_head(&mut socket);
         let length = 72 * MIB;
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
         let chunk = vec![b'x'; MIB];
-        let mut sent = socket.write_all(head.as_bytes());
+        socket.write_all(head.as_bytes()).unwrap();
         for count in 0..length / MIB {
             if count == 65 {
-                std::thread::sleep(Duration::from_millis(500));
+                socket
+                    .set_read_timeout(Some(Duration::from_millis(500)))
+                    .unwrap();
+                if matches!(socket.read(&mut [0]), Ok(0)) {
+                    return true;
+                }
             }
-            sent = sent.and_then(|()| socket.write_all(&chunk));
+            if let Err(error) = socket.write_all(&chunk) {
+                use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+                assert!(
+                    matches!(error.kind(), BrokenPipe | ConnectionReset),
+                    "{error}"
+                );
+                return true;
+            }
         }
-        wrote.send(sent.is_err()).unwrap();
+        false
     });
     let grants = format!("net.fetch http://127.0.0.1:{port}\nnet.fetch local-network development");
     let policy = exact_grants::policy::AppGrantPolicy {
@@ -182,7 +208,7 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
     };
     let session =
         exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
-    let carrier = ExactHttpCarrier::new(session, Arc::new(sender()));
+    let carrier = ExactHttpCarrier::new(session, SENDER.clone());
     let url = format!("http://127.0.0.1:{port}/large");
     let refused = carrier.fetch_simple("app", &url, "GET", vec![], 16 * MIB);
     assert!(
@@ -190,7 +216,57 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends() {
         "{refused:?}"
     );
     assert!(
-        written.recv().unwrap(),
+        server.join().unwrap(),
         "the server finished writing the response"
     );
+}
+
+#[test]
+fn https_localhost_keeps_the_tls_name_and_selects_a_relay() {
+    // Return the request head in place of a response so this check does not need a TLS identity.
+    unsafe extern "C" fn capture(
+        head: *const u8,
+        len: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        event(out, 3, 0, head, len);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn close(_: *mut c_void) {}
+    let mut hop = request("https://localhost/", "localhost", 443);
+    hop.origin.scheme = "https".into();
+    let sender = Sender {
+        start: capture,
+        close,
+    };
+    let head = sender
+        .send_hop(&hop, Ipv4Addr::LOCALHOST.into())
+        .err()
+        .unwrap();
+    let port = head.strip_prefix("https://localhost/\nGET\n").unwrap();
+    assert_ne!(port.parse::<u16>().unwrap(), 0);
+}
+
+#[test]
+fn a_large_delegate_callback_is_split_before_copying_into_the_channel() {
+    let (events, received) = sync_channel::<Message>(4);
+    const SIZE: usize = 128 * 1024 + 1;
+    let producer = std::thread::spawn(move || unsafe {
+        let out = Box::into_raw(Box::new(events)).cast::<c_void>();
+        let bytes = vec![1; SIZE];
+        assert!(event(out, 1, 0, bytes.as_ptr(), bytes.len()));
+        assert!(event(out, 2, 0, std::ptr::null(), 0));
+    });
+    let mut total = 0;
+    for message in received {
+        if let Message::Chunk(chunk) = message {
+            assert!(chunk.len() <= 64 * 1024, "queued {} bytes", chunk.len());
+            total += chunk.len();
+        }
+    }
+    producer.join().unwrap();
+    assert_eq!(total, SIZE);
 }

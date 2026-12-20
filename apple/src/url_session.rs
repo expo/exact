@@ -4,9 +4,8 @@
 //!
 //! URLSession resolves a host name itself, so a hop to a name goes through a SOCKS5 relay
 //! on loopback that connects to the address the carrier checked, while TLS in URLSession
-//! still names and verifies the host in the URL. URLSession never proxies `localhost`, so
-//! a plain HTTP hop to it puts the checked address in the URL and the name in `Host`. An
-//! HTTPS hop to `localhost` keeps the name, which the system resolves from its hosts table.
+//! still names and verifies the host in the URL. Some hosts bypass proxies for `localhost`.
+//! For plain HTTP there, put the checked address in the URL and the name in `Host`.
 use exact_js_ibex::capsec_carriers::{HttpRequest, HttpResponse, HttpTransport};
 use std::ffi::c_void;
 use std::io::{Read, Write};
@@ -65,6 +64,7 @@ unsafe extern "C" fn event(
     } else {
         std::slice::from_raw_parts(data, len)
     };
+    let events = out.cast::<SyncSender<Message>>();
     let message = match kind {
         0 => {
             let text = String::from_utf8_lossy(bytes);
@@ -75,12 +75,15 @@ unsafe extern "C" fn event(
             }
             Message::Head(status, pairs)
         }
-        1 => Message::Chunk(bytes.to_vec()),
+        // Foundation chooses the callback size. Bound the bytes in each of the four slots.
+        1 => {
+            return bytes
+                .chunks(64 * 1024)
+                .all(|chunk| (*events).send(Message::Chunk(chunk.to_vec())).is_ok())
+        }
         2 => Message::End(Ok(())),
         _ => Message::End(Err(String::from_utf8_lossy(bytes).into_owned())),
     };
-    let events = out.cast::<SyncSender<Message>>();
-    // Blocks while the carrier holds unread chunks, so the server waits on TCP.
     let sent = (*events).send(message).is_ok();
     if kind >= 2 {
         drop(Box::from_raw(events.cast_mut()));
@@ -148,7 +151,7 @@ impl HttpTransport for Sender {
             headers.retain(|(name, _)| !name.eq_ignore_ascii_case("host"));
             headers.push(("Host".into(), authority.into()));
             url = format!("http://{target}{path}");
-        } else if host != "localhost" && literal.is_err() {
+        } else if literal.is_err() {
             relay = Some(Relay::open(target).map_err(|e| e.to_string())?);
         }
         let port = relay.as_ref().map_or(0, |relay| relay.port);
@@ -197,33 +200,34 @@ impl HttpTransport for Sender {
 /// connection first can only make this hop fail.
 struct Relay {
     port: u16,
-    done: Arc<AtomicBool>,
+    claimed: Arc<AtomicBool>,
 }
 
 impl Relay {
     fn open(target: SocketAddr) -> std::io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
-        let done = Arc::<AtomicBool>::default();
-        let stop = done.clone();
+        let claimed = Arc::<AtomicBool>::default();
+        let accepted = claimed.clone();
         std::thread::Builder::new()
             .name("exact-http-relay".into())
             .spawn(move || {
                 if let Ok((client, _)) = listener.accept() {
-                    if !stop.load(Ordering::Acquire) {
+                    if !accepted.swap(true, Ordering::AcqRel) {
                         let _ = relay(client, target);
                     }
                 }
             })?;
-        Ok(Self { port, done })
+        Ok(Self { port, claimed })
     }
 }
 
 impl Drop for Relay {
     /// Ends a relay that never saw its connection.
     fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+        if !self.claimed.swap(true, Ordering::AcqRel) {
+            let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+        }
     }
 }
 
