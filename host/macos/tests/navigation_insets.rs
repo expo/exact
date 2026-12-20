@@ -149,8 +149,11 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         &format!("enum Plain {{\n{stub}\n}}"),
         include_str!("../swift/PageZoom.swift"),
         include_str!("../swift/MacDeferredWrites.swift"),
+        include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
+        "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
         &scroll,
         include_str!("../swift/InspectorReader.swift"),
+        include_str!("../swift/IdentifiedView.swift"),
         include_str!("../swift/ScrollReports.swift"),
         include_str!("../swift/StripReader.swift"),
         include_str!("../swift/DeferredDisplays.swift"),
@@ -203,6 +206,15 @@ fn run_swift(source: &str, header: Option<&str>) {
     }
     assert!(compile.status().unwrap().success());
     assert!(Command::new(dir.join("main")).status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_scroll_geometry_reads_only_changed_ports() {
+    run_appkit(&[
+        include_str!("../swift/ScrollGeometry.swift"),
+        include_str!("ScrollReaders.swift"),
+    ]);
 }
 
 #[test]
