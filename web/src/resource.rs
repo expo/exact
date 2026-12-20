@@ -85,9 +85,6 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
         .transactional
         .get_or_init(|| transactional_fact(plan))
 }
-pub(crate) fn shadow_binding(b: &exact_plan::BindingsRow) -> bool {
-    b.kind == BindingKind::Style && b.id == exact_kernel_style::StyleId::BoxShadow as u16
-}
 pub(crate) fn has_live_style(plan: &Plan) -> bool {
     plan.view_bindings().any(|b| {
         crate::bindings::styles::live_choice(plan, &b) || crate::bindings::live_length(plan, &b)
@@ -1466,6 +1463,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let runtime = crate::number_rows::wire(plan, runtime, false)?;
     let mut runtime = crate::active::events::wire(plan, &runtime, "node.onclick=row.press||null;")?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    let runtime = runtime.as_str();
     if plan
         .nodes
         .iter()
@@ -1476,7 +1474,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             "node._press=row.press;node._door=e=>r.contains(node)?(node._press(e),'Accepted'):'Dropped';node.onclick=row.press?node._door:null;",
         ));
     } else {
-        js.push_str(&runtime);
+        js.push_str(runtime);
     }
     if page.cold.actions() {
         js.push_str(if turned {
