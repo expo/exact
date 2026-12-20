@@ -1,7 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
-use exact_plan::{Plan, Value};
-use exact_windows::{Answer, Calls, Script, Sources};
+use exact_plan::Plan;
 use std::path::Path;
 
 #[cfg(test)]
@@ -13,33 +12,14 @@ fn plan() -> Result<Plan, String> {
         .map_err(|e| format!("Cannot load Sheet: {e:?}"))
 }
 
-struct Table {
-    text: String,
-    script: Script,
-}
+#[path = "../script_file.rs"]
+mod file;
+use file::Document as Table;
 
-impl Table {
-    fn new(plan: &Plan, text: String) -> Result<Self, String> {
-        let code = include_bytes!(concat!(env!("OUT_DIR"), "/sheet.ibc"));
-        let script = Script::verified(plan, code.to_vec(), &["tableText".into()])?;
-        Ok(Self { text, script })
-    }
-}
-
-impl Sources for Table {
-    const NAMES: &'static [&'static str] = &["tableText", "calculate"];
-    const MANIFEST: Option<&'static str> = Some(include_str!("../../../apps/sheet/app.json"));
-}
-
-impl Calls for Table {
-    fn call(&mut self, name: &str, args: &[Value], answer: Answer) {
-        match name {
-            "tableText" if args.is_empty() => answer.give(Ok(Value::str(&self.text))),
-            "calculate" => self.script.call(name, args, answer),
-            _ => answer.give(Err("Unknown table request.".into())),
-        }
-    }
-}
+const INPUT: &str = "tableText";
+const EXPORT: &str = "calculate";
+const MANIFEST: &str = include_str!("../../../apps/sheet/app.json");
+const MODULE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sheet.ibc"));
 
 fn read(path: &Path) -> Result<String, String> {
     if !path

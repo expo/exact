@@ -15,14 +15,14 @@ use std::sync::{
 };
 use std::{collections::HashMap, time::Duration};
 
-#[cfg(all(windows, any(feature = "files", feature = "player")))]
+#[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
 #[path = "win32/choose.rs"]
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
 #[cfg(windows)]
 mod win32;
-#[cfg(all(windows, any(feature = "files", feature = "player")))]
+#[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
 pub use choose::choose;
 #[cfg(all(windows, feature = "quads"))]
 pub use win32::run_animated;
@@ -116,7 +116,7 @@ const LINKS: Links = Links {
 };
 
 /// Read the selected regular file once, including a bound on concurrent growth.
-#[cfg(any(feature = "sheet", feature = "player"))]
+#[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut options = std::fs::File::options();
@@ -266,6 +266,7 @@ impl Program {
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             ("copyText", 1) if writer => false,
             _ => {
                 command = Some(name.to_owned());
