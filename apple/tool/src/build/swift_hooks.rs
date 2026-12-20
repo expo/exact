@@ -428,6 +428,7 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_http: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -1088,6 +1089,9 @@ impl SwiftHooks {
         }
         window_hooks::emit_owner_hooks(out, self);
         if self.ibex_carrier {
+            if !self.app_http {
+                out.push_str("@inline(__always) func installIbexHTTP(_: UnsafeMutableRawPointer) -> Bool { true }\n");
+            }
             out.push_str(
                 "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
                  func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",

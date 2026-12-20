@@ -1234,15 +1234,12 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
-#[cfg(all(
-    not(exact_apple_canvas),
-    any(exact_mac_store, feature = "ibex-carrier")
-))]
+#[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(feature = "ibex-carrier")]
-pub mod url_session;
+mod url_session;
 
 macro_rules! selected_session {
     ($engine:ty) => {

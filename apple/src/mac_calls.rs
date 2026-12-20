@@ -1,6 +1,8 @@
-//! Off-main app work for native Mac windows (LLP 1252, P2, P14).
+//! Off-main app work for Apple sessions (LLP 1208, LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
-use crate::{BootBytes, CoreEngine, Session};
+#[cfg(feature = "ibex-carrier")]
+use crate::ibex_carrier::AppleIbexCarrier;
+use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 use std::{
     ffi::{c_char, c_void, CStr},
@@ -16,7 +18,7 @@ mod app_store {
     include!(env!("EXACT_MAC_STORE"));
 }
 
-type Ticket = <CoreEngine as Engine>::Capability;
+type Ticket = <Interim as Engine>::Capability;
 type Batch = Vec<Call<Ticket>>;
 type Answers = Vec<(Ticket, Reply)>;
 type Callback = unsafe extern "C" fn(*mut c_void);
@@ -45,7 +47,7 @@ struct Runtime {
     #[cfg(exact_mac_store)]
     store: Result<app_store::Store, String>,
     #[cfg(feature = "ibex-carrier")]
-    ibex: Result<crate::ibex_carrier::AppleIbexCarrier, String>,
+    ibex: Result<AppleIbexCarrier, String>,
 }
 
 impl Runtime {
@@ -56,12 +58,7 @@ impl Runtime {
         let _ = (plan, bytecode);
         Self {
             #[cfg(feature = "ibex-carrier")]
-            ibex: crate::ibex_carrier::AppleIbexCarrier::open(
-                plan,
-                bytecode,
-                exact_js_api::EngineConfig::default(),
-            )
-            .and_then(crate::ibex_carrier::AppleIbexCarrier::with_host_transport),
+            ibex: AppleIbexCarrier::open(plan, bytecode, exact_js_api::EngineConfig::default()),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
         }
@@ -109,7 +106,12 @@ impl Runtime {
 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
 mod modules;
 
+#[cfg(feature = "ibex-carrier")]
+type Configure = Box<dyn FnOnce(AppleIbexCarrier) -> Result<AppleIbexCarrier, String> + Send>;
+
 enum Request {
+    #[cfg(feature = "ibex-carrier")]
+    Configure(Configure),
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     Complete(modules::Completion),
     Calls(Batch),
@@ -149,6 +151,16 @@ impl Worker {
                 }
                 for request in receive {
                     let answers = match request {
+                        #[cfg(feature = "ibex-carrier")]
+                        Request::Configure(configure) => {
+                            if runtime.ibex.is_ok() {
+                                runtime.ibex = runtime.ibex.and_then(configure);
+                                if runtime.ibex.is_err() {
+                                    wake.post(true);
+                                }
+                            }
+                            continue;
+                        }
                         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
                         Request::Complete(done) => jobs.complete(done),
                         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -295,6 +307,15 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
     }
     // The last pump before a take may already have moved a request ahead of its wake.
     modules.as_ref().is_some_and(|p| !p.inbox.is_empty())
+}
+
+/// The owner posts configuration before the first pump. Type erasure lets
+/// the linker omit the entire HTTP adapter from other workers.
+#[cfg(feature = "ibex-carrier")]
+pub(crate) unsafe fn configure(raw: *mut c_void, configure: Configure) -> bool {
+    raw.cast::<Worker>()
+        .as_ref()
+        .is_some_and(|worker| worker.requests.send(Request::Configure(configure)).is_ok())
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.

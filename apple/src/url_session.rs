@@ -4,32 +4,51 @@
 use exact_js_ibex::capsec_carriers::{HttpRequest, HttpResponse, HttpTransport};
 use std::ffi::c_void;
 use std::net::{IpAddr, ToSocketAddrs};
-use std::sync::OnceLock;
+use std::sync::Arc;
 
-/// Writes one response into `out` through `deliver`: the status, the headers as
-/// `name\nvalue\n` pairs, and the body. A status of 0 is a transport failure whose body is
-/// the message.
-pub type Deliver = unsafe extern "C" fn(*mut c_void, u16, *const u8, usize, *const u8, usize);
+/// Deliver the status, alternating header names and values, and body.
+/// Status zero carries a transport error in the body.
+type Deliver = unsafe extern "C" fn(*mut c_void, u16, *const u8, usize, *const u8, usize);
+type SendHop =
+    unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize, *mut c_void, Deliver);
 
-/// Sends one request without following redirects and calls `deliver` once before it
-/// returns. It runs on the app worker thread and waits there, never on the main thread.
-/// The request is the URL, method and headers as `\n`-separated lines, then the body.
-pub type Send = unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut c_void, Deliver);
+struct Sender {
+    context: *mut c_void,
+    send: SendHop,
+    release: unsafe extern "C" fn(*mut c_void),
+}
 
-static SENDER: OnceLock<Send> = OnceLock::new();
+// The retained Swift object wraps a thread-safe URLSession. Each hop owns its reply.
+unsafe impl Send for Sender {}
+unsafe impl Sync for Sender {}
+impl Drop for Sender {
+    fn drop(&mut self) {
+        unsafe { (self.release)(self.context) }
+    }
+}
 
-/// Register the host's sender once, before the app worker starts.
+/// # Safety
+/// The owner exclusively borrows a live worker before pumping it. The callbacks
+/// live for the worker's lifetime. The sender calls deliver exactly once before
+/// returning, borrows the buffers only during the call and refuses redirects.
 #[no_mangle]
-pub extern "C" fn exact_http_sender_install(send: Send) {
-    let _ = SENDER.set(send);
+pub unsafe extern "C" fn exact_http_sender_install(
+    worker: *mut c_void,
+    open: unsafe extern "C" fn() -> *mut c_void,
+    send: SendHop,
+    release: unsafe extern "C" fn(*mut c_void),
+) -> bool {
+    crate::mac_calls::configure(
+        worker,
+        Box::new(move |carrier| {
+            carrier.with_host_transport(Arc::new(Sender {
+                context: open(),
+                send,
+                release,
+            }))
+        }),
+    )
 }
-
-pub(crate) fn transport() -> Option<std::sync::Arc<dyn HttpTransport>> {
-    let send = *SENDER.get()?;
-    Some(std::sync::Arc::new(Sender(send)))
-}
-
-struct Sender(Send);
 
 #[derive(Default)]
 struct Reply(Option<Result<HttpResponse, String>>);
@@ -91,7 +110,8 @@ impl HttpTransport for Sender {
         }
         let mut reply = Reply::default();
         unsafe {
-            (self.0)(
+            (self.send)(
+                self.context,
                 head.as_ptr(),
                 head.len(),
                 req.body.as_ptr(),

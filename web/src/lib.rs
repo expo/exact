@@ -109,6 +109,7 @@ pub(crate) mod web_keep;
 pub(crate) mod web_persist;
 mod window_mode;
 pub mod witness;
+mod woff2;
 pub(crate) mod world;
 
 use std::{
@@ -134,6 +135,37 @@ pub struct Build {
     pub development: bool,
     /// The id of an existing mount element. The fragment never emits that id.
     pub fragment: Option<String>,
+}
+
+enum OpenStage {
+    Admit,
+    Routes,
+    Project(usize, usize),
+    Assemble,
+    Publish,
+}
+
+impl OpenStage {
+    fn report(self, options: &Build, census: &census::Census) -> Result<(), Box<Diagnostic>> {
+        // The opening host owns the directory containing its publication.
+        let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
+            return Ok(());
+        };
+        let progress;
+        let name = match self {
+            Self::Admit => "admit web plan",
+            Self::Routes => "select routes",
+            Self::Project(index, total) => {
+                progress = format!("project document {index} of {total}");
+                &progress
+            }
+            Self::Assemble => "assemble documents",
+            Self::Publish => "publish",
+        };
+        exact_session_host::stage::advance(dir, name).map_err(|why| {
+            diagnostic::refusal(diagnostic::IO, why, "Check the web session directory").into()
+        })
+    }
 }
 
 #[derive(Default)]
@@ -356,7 +388,26 @@ fn prepare_inner(
         compiled_here = (compiled, map);
         &compiled_here
     };
+    if let Some(unpruned) = map.unpruned() {
+        // The emitter checks references across arms, including those the
+        // caller's arguments exclude from the published document.
+        let mut checking = census::Census::default();
+        if let Err(mut refusals) = prepare_for(
+            options,
+            &mut checking,
+            None,
+            cold_entries,
+            drawing_transport,
+            Some(unpruned),
+            resolve,
+        ) {
+            let last = refusals.pop().expect("a refused preparation has a refusal");
+            census.additional_refusals.extend(refusals);
+            return Err(Box::new(last));
+        }
+    }
     let reading = timed();
+    OpenStage::Admit.report(options, census)?;
     let (admitted, manifest_bytes) = map
         .admitted_manifest()
         .expect("publication holds its admitted manifest");
@@ -535,6 +586,7 @@ fn prepare_inner(
             Some(app_data::Input::Wasm(digest)) => Some(digest),
             None => None,
         };
+    OpenStage::Routes.report(options, census)?;
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
@@ -878,6 +930,7 @@ fn prepare_inner(
     census.split_regions = !options.development && (request_regions || literal_regions);
     // SDUI's document policy excludes the blob modules used by transactional route splits.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
         options,
@@ -980,6 +1033,7 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
+    OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,
         statuses,
@@ -1107,6 +1161,7 @@ fn prepare_inner(
             .into());
         }
     }
+    OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     Ok(Prepared {
         regions: census.regions.clone(),

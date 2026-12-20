@@ -7,11 +7,9 @@ void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n\
-bool exact_ibex_carrier_pump_session(void *, void *);\n\
 void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
-void exact_mac_calls_close(void *);\n\
-void exact_http_sender_install(void (*)(const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t)));\n";
+void exact_mac_calls_close(void *);\n";
 
 /// Off-main `CoreEngine` worker C header declarations (`LLP 1250.001`, `P2`, `P9`).
 pub const WORKER_ENGINE_C_HEADER: &str = "\
@@ -224,6 +222,9 @@ impl SwiftHooks {
         if self.ibex_carrier {
             header.push_str(IBEX_CARRIER_C_HEADER);
             sources.push(root.join("apple/swift/IbexCarrier.swift"));
+        }
+        if self.app_http {
+            header.push_str("bool exact_http_sender_install(void *, void *(*)(void), void (*)(void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t)), void (*)(void *));\n");
             sources.push(root.join("apple/native-views/HttpSender.swift"));
         }
         if self.gestures {

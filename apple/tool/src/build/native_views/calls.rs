@@ -3,16 +3,12 @@ use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, Type
 use std::fmt::Write;
 
 pub const WORKER: &str = "\
-void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_transfer(void *, void *);\n\
-bool exact_mac_calls_pump(void *, void *);\n\
-void exact_mac_calls_close(void *);\n\
 void *exact_ibex_local_bridge_create(void);\n\
 void exact_ibex_local_bridge_complete(void *, uint64_t, bool, const uint8_t *, size_t);\n\
 void exact_ibex_local_bridge_cancel(void *);\n\
 void exact_ibex_local_bridge_free(void *);\n\
-bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t), const uint8_t **, size_t *);\n\
-void exact_http_sender_install(void (*)(const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t)));\n";
+bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t), const uint8_t **, size_t *);\n";
 
 pub const HEADER: &str = "\
 void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
@@ -300,12 +296,15 @@ pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mu
         (true,false) => out.push_str("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool { view.pumpAppModules(); return false }\n"),
         (false,true) => out.push_str(r#"
 @MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {
-  guard let session = view.session, let carrier = IbexCarrierHost.attached(to: view) else { return false }
-  HttpSender.installOnce()
-  if !carrier.pumpSession(session, ready: { [weak view] in view?.take() }) {
+  guard let session = view.session, let worker = IbexCarrierHost.attached(to: view) else { return false }
+  if !worker.pump(session) {
     view.refuse("The app worker stopped. Reopen this screen.")
   }
   return false
+}
+extension SessionView {
+  @inline(__always) func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }
+  @inline(__always) func dispatchIbexImports() {}
 }
 "#),
         (false,false) => {}
