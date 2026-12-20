@@ -3,6 +3,7 @@ import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {extname, join, resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
+import {fixtureReady} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 
@@ -515,7 +516,11 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         });
       }
       await call('Page.navigate', {url: server.url.origin + route});
-      await new Promise((res) => setTimeout(res, 200));
+      if (mockShopApi) {
+        await fixtureReady({evaluate}, 'Shop cart', `document.querySelector('[data-testid="cart-badge"]')?.textContent === 'Bag (2)'`);
+      } else {
+        await fixtureReady({evaluate}, route, `location.pathname === '${route}' && document.readyState === 'complete'`);
+      }
       return {targetId, evaluate};
     }
 
@@ -568,6 +573,26 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           path: '/products/item-1',
           title: 'Jacket 1',
         });
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // A direct visit adopts the published path. A link builds it with the Home writer.
+    for (const route of ['/', '/catalog']) {
+      const {targetId, evaluate} = await openPage(route, true);
+      try {
+        if (route === '/') {
+          await evaluate(`window.home = document; document.querySelector('[data-testid="nav-catalog"]').click()`);
+          await fixtureReady({evaluate}, 'Catalog', `location.pathname === '/catalog' && !!document.querySelector('[data-testid="sort-btn"]')`);
+          expect(await evaluate('window.home === document')).toBe(true);
+        }
+        const icon = await evaluate(`(() => {
+          const svg = document.querySelector('[aria-label="Refresh"]');
+          const path = svg?.querySelector('path');
+          return {svg: svg instanceof SVGSVGElement, artwork: path instanceof SVGPathElement && path.getTotalLength() > 0};
+        })()`);
+        expect(icon, route).toEqual({svg: true, artwork: true});
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }

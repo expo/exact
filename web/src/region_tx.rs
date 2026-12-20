@@ -1,8 +1,8 @@
 //! Single-session transactional route-template splitting, validation-safe derive pruning,
 //! and constant-derive folding.
 use crate::{
-    active, census::Census, chunk_api, native_route::SplitOutcome, plan::Plan, regions, resource,
-    routes, tab_keys,
+    active, census::Census, chunk_api, native_route::SplitOutcome, plan::Plan, projection::nodes,
+    regions, resource, routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{EventKind, Opcode, Value};
@@ -484,10 +484,12 @@ pub(crate) fn split_tx(
 
     // 2. Intersect top-level session bindings across all cold transactional documents so
     // shared template modules reference only names present in every cold session.
+    let mut rows = nodes::LiveRows::default();
     let mut common_bound: Option<BTreeSet<String>> = None;
     let mut any_written: BTreeSet<String> = BTreeSet::new();
     let mut seen_route_shapes: BTreeSet<(&str, bool, bool, bool)> = BTreeSet::new();
     for doc in tx_docs {
+        rows.include(census.boots[&doc.file].rows);
         if !seen_route_shapes.insert((
             doc.route_name.as_str(),
             doc.has_inline_tabs,
@@ -531,7 +533,6 @@ pub(crate) fn split_tx(
         any_written.extend(NAV_WRITTEN.iter().map(|&s| s.to_owned()));
     }
     let common_bound = common_bound.unwrap_or_default();
-    let canonical_session = build_canonical_session(&common_bound, &any_written);
 
     // 3. Emit one template expression per route (including proved static routes so live
     // sessions can SPA-navigate into them with live root state intact).
@@ -556,6 +557,7 @@ pub(crate) fn split_tx(
         let mut selected_plan = plan.selection();
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
+        selected_plan.facts.motion.clone_from(&plan.facts.motion);
         selected_plan.facts.release_single_session = true;
         selected_plan.facts.authored_tab_keys = tabs.authored.clone();
         selected_plan.facts.derive_cache.set(derives_flag);
@@ -638,6 +640,7 @@ pub(crate) fn split_tx(
             census.emitted.entry(key).or_default().extend(classes);
         }
         raw_templates.insert(name, emitted?);
+        rows.include(selected_plan.facts.live_rows.take());
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
@@ -650,9 +653,22 @@ pub(crate) fn split_tx(
 
     // 4. Close every template (plus optional deferred nav module) over the common session
     // context and hash into regions/<hash>.js.
+    let helpers = rows.helpers(plan);
+    let (artwork, namespace) = if rows.has_artwork() {
+        (nodes::ART, nodes::CREATE_NS)
+    } else {
+        ("", "")
+    };
+    let canonical_session = build_canonical_session(&common_bound, &any_written, &helpers);
     let (mut closed_modules, context_literal) =
         chunk_api::close_templates(&raw_templates, &canonical_session)?;
     const SESSION_HELPERS: &[&str] = &[
+        "$symbolRow",
+        "$symbolSource",
+        "$image",
+        "$media",
+        "$href",
+        "$mcss",
         "kept",
         "derived",
         "region",
@@ -719,7 +735,7 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
             .boots
             .get_mut(&doc.file)
             .ok_or("Missing transaction boot")?;
-        let doc_has_keep = boot.kept;
+        let doc_has_keep = boot.rows.kept;
         let (paths_json, base_integrity, base_map) = route_meta
             .entry((doc.route_name.as_str(), doc_has_keep))
             .or_insert_with(|| {
@@ -787,20 +803,25 @@ function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has
             boot.session_len += expr.len() - crate::tx_opt::TX_COLD_NAV_MARK.len();
         }
         boot.extend_tail_removal(boot_shim.len() - TX_BOOT_MARK.len());
+        boot.root = boot
+            .root
+            .checked_sub(nodes::TX_HELPERS.len())
+            .ok_or("Missing row helper slot before the transaction root")?
+            + helpers.len();
         let pairs = [
+            (nodes::TX_HELPERS, helpers.as_str()),
             (TX_BOOT_MARK, boot_shim.as_str()),
             (TX_VAL_MARK, val_repl),
+            (nodes::TX_ART, artwork),
+            (nodes::TX_SVG, namespace),
             (
                 crate::tx_opt::TX_COLD_NAV_MARK,
                 init_expr.as_deref().unwrap_or(""),
             ),
         ];
-        let mut patched = crate::mutation::replace_many(
-            html,
-            &pairs[..2 + usize::from(init_expr.is_some())],
-            false,
-        )
-        .unwrap_or_else(|| html.to_owned());
+        let active = pairs.len() - usize::from(init_expr.is_none());
+        let mut patched = crate::mutation::replace_many(html, &pairs[..active], false)
+            .ok_or("Missing transactional boot slots")?;
         let (mut boot_module, mut deferred_map) = (None, None);
         if let Some(deferred) =
             crate::tx_wake::maybe_defer_boot(plan, boot, doc, &patched, base_integrity, files)?
@@ -870,10 +891,15 @@ fn extract_tx_script(html: &str) -> Result<&str, String> {
     Ok(&html[start..end])
 }
 
-fn build_canonical_session(bound: &BTreeSet<String>, written: &BTreeSet<String>) -> String {
+fn build_canonical_session(
+    bound: &BTreeSet<String>,
+    written: &BTreeSet<String>,
+    helpers: &str,
+) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(16 + bound.len() * 16);
     out.push_str("function _s(){");
+    out.push_str(helpers);
     for name in bound {
         let _ = if written.contains(name) {
             write!(out, "let {name}=0;{name}=1;")

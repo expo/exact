@@ -412,7 +412,7 @@ pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
@@ -438,33 +438,55 @@ impl LiveRows {
         self.href = true;
         format!("$href({value})")
     }
+
+    // A kept subtree belongs only to the document that adopted it.
+    pub fn include(&mut self, other: Self) {
+        self.image |= other.image;
+        self.media |= other.media;
+        self.href |= other.href;
+        self.motion |= other.motion;
+        self.symbols |= other.symbols;
+        self.artwork |= other.artwork;
+    }
+
+    pub fn has_artwork(self) -> bool {
+        self.symbols || self.artwork
+    }
+
+    pub fn helpers(self, plan: &crate::plan::Plan) -> String {
+        let mut helpers = String::new();
+        if self.symbols {
+            helpers.push_str(&super::props::artwork::runtime(plan));
+        }
+        if self.symbols || self.image {
+            helpers.push_str(&super::props::image_runtime(plan));
+        }
+        if self.media {
+            helpers.push_str(&super::props::media_runtime(plan));
+        }
+        if self.href {
+            helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
+        }
+        if self.motion {
+            helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
+        }
+        helpers
+    }
 }
 
-/// Specialise the DOM writer before combining it with authored expressions.
+/// Reserve the split writer’s hooks before combining it with authored expressions.
 pub(crate) fn specialize(
     plan: &crate::plan::Plan,
     page: &mut super::Page,
     dom: &mut String,
 ) -> Result<(), String> {
     runtime(plan, dom)?;
-    let rows = plan.facts.live_rows.take();
-    page.boot.kept = rows.kept;
-    let helpers = &mut page.row_helpers;
-    if rows.symbols {
-        helpers.push_str(&super::props::artwork::runtime(plan));
-    }
-    if rows.symbols || rows.image {
-        helpers.push_str(&super::props::image_runtime(plan));
-    }
-    if rows.media {
-        helpers.push_str(&super::props::media_runtime(plan));
-    }
-    if rows.href {
-        helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
-    }
-    if rows.motion {
-        helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
-    }
+    page.boot.rows = plan.facts.live_rows.take();
+    page.row_helpers = if plan.facts.tx_split {
+        TX_HELPERS.to_owned()
+    } else {
+        page.boot.rows.helpers(plan)
+    };
     Ok(())
 }
 
@@ -482,30 +504,34 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
+// Split sessions fill these slots once the deferred templates have emitted their rows.
+// Authored text escapes '<' in both HTML and inline JavaScript.
+pub(crate) const TX_HELPERS: &str = "/*<tx.helpers>*/";
+pub(crate) const TX_ART: &str = "/*<tx.art>*/";
+pub(crate) const TX_SVG: &str = "/*<tx.svg>*/";
+pub(crate) const ART: &str = "if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}else ";
+pub(crate) const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
+
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
-    let rows = plan.facts.live_rows.borrow();
-    let artwork = rows.symbols || rows.artwork;
-    if artwork {
+    let artwork = plan.facts.live_rows.borrow().has_artwork();
+    let split = plan.facts.tx_split;
+    if artwork || split {
+        let apply = if split { TX_ART } else { ART };
         hook(
             dom,
             "else patch(node,row.children);",
-            "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}else patch(node,row.children);",
+            &format!("else {apply}patch(node,row.children);"),
             "symbol contents",
         )?;
     }
-    let svg = artwork
-        || plan.view_nodes().any(|(_, n)| {
-            NodeType::from_wire(n.node_type)
-                .is_some_and(|kind| matches!(disposition(kind), Disposition::Element(_, SVG)))
-        });
-    if svg {
+    let svg = plan.view_nodes().any(|(_, n)| {
+        NodeType::from_wire(n.node_type)
+            .is_some_and(|kind| matches!(disposition(kind), Disposition::Element(_, SVG)))
+    });
+    if svg || artwork || split {
         let from = "document.createElement(row.tag)";
-        hook(
-            dom,
-            from,
-            "row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag)",
-            "SVG live projection",
-        )?;
+        let create = if split && !svg { TX_SVG } else { CREATE_NS };
+        hook(dom, from, &format!("{create}{from}"), "SVG live projection")?;
     }
     let removes_attribute = |site, b: exact_plan::BindingsRow| match PropId::from_wire(b.id) {
         Some(PropId::AccessibilityRole) => {

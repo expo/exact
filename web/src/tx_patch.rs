@@ -14,6 +14,7 @@ pub(crate) fn wire_cold_patch(
     dom: String,
     has_head: bool,
     routed_rows: bool,
+    artwork: bool,
     fixed_buttons: Option<bool>,
     mount: &str,
     placement: &str,
@@ -134,8 +135,14 @@ pub(crate) fn wire_cold_patch(
     } else {
         String::new()
     };
+    // The SVG owns its published paths. They have no child rows to adopt.
+    let descend = if artwork {
+        "&&!row.attrs?.['data-symbol']"
+    } else {
+        ""
+    };
     let loop_head_to = format!(
-        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined)patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
+        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
     );
     out = events::replace_once(&out, &format!("{loop_head_from}{mount}"), &loop_head_to)?;
 
@@ -251,7 +258,7 @@ mod tests {
         // Seeded refusal: corrupting the patch() anchor causes wire_cold_patch to return Err.
         let invalid = "function patch(parent,rows){}".to_owned();
         assert!(
-            wire_cold_patch(invalid, false, false, None, "", "", "", "").is_err(),
+            wire_cold_patch(invalid, false, false, false, None, "", "", "", "").is_err(),
             "wire_cold_patch must fail closed on missing patch() anchor"
         );
     }

@@ -451,3 +451,115 @@ fn seeded_captions_do_not_select_startup_or_navigation_handlers() {
     }
     assert!(failed.is_empty(), "{failed:?}");
 }
+
+#[test]
+fn split_session_binds_the_row_helpers_of_deferred_routes() {
+    use std::fs;
+    let source = r#"routes nav:
+  home "/" render=build
+  catalog "/catalog" render=build
+  notfound render=build
+component App:
+  state alt = false
+  state angle = 0
+  action follow(url: string):
+    nav = go(nav, url)
+  action toggle:
+    alt = !alt
+  action rotate(dx: number, dy: number):
+    angle = angle + dx
+  view:
+    column navigationKey="main" navigate=follow:
+      link href="/catalog":
+        text "Catalog"
+      if top(nav).name == "home":
+        column:
+          button (alt ? "/*<tx.art>*/" : "Toggle") press=toggle
+          text "PAD"
+      elif top(nav).name == "catalog":
+        column:
+          ROWS
+      else:
+        text "Missing"
+"#;
+    // Cross the split threshold with a single static row.
+    let source = source.replace("PAD", &"x".repeat(1200));
+    let live = r#"image (alt ? "symbol:icon.day" : "/photo.jpg") alt="Photo"
+          video src=(alt ? "/a.mp4" : "/b.mp4")
+          head canonical=(alt ? "/a" : "/b") image=(alt ? "/a.jpg" : "/b.jpg")
+          box pan=rotate rotate=angle width=40 height=40"#;
+    let names = [
+        "$image",
+        "$media",
+        "$href",
+        "$mcss",
+        "$symbolSource",
+        "$symbolRow",
+    ];
+    for (rows, artwork, helpers) in [
+        (
+            r#"text "'data-symbol': $image( $media( $href( $mcss(""#,
+            false,
+            &[][..],
+        ),
+        (r#"image "symbol:refresh" alt="Refresh""#, true, &[][..]),
+        (
+            r#"image (alt ? "/a.jpg" : "/b.jpg") alt="Photo""#,
+            false,
+            &["$image"][..],
+        ),
+        (live, true, &names[..]),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source.replace("ROWS", rows));
+        request.development = false;
+        if rows == live {
+            fs::write(
+                request.app.join("app.forma"),
+                "forma Sky\nicons\n  icon.day = icon(svg \"day.svg\")\n",
+            )
+            .unwrap();
+            fs::create_dir(request.app.join("assets")).unwrap();
+            fs::write(
+                request.app.join("assets/day.svg"),
+                r#"<svg viewBox="0 0 24 24"><path d="M2 2H22V22H2Z"/></svg>"#,
+            )
+            .unwrap();
+        }
+        let site = crate::prepare(&request).unwrap();
+        let regions = site.regions.as_ref().unwrap();
+        assert_eq!(regions["single_session"], true);
+        let read =
+            |file: &str| std::str::from_utf8(&site.files[file.trim_start_matches('/')]).unwrap();
+        let home = read(
+            regions["entries"]["index.html"]["boot"]
+                .as_str()
+                .unwrap_or("index.html"),
+        );
+        let catalog = read(regions["templates"]["catalog"].as_str().unwrap());
+        if helpers.is_empty() {
+            assert!(!read("catalog/index.html").contains("<script"));
+        }
+        assert!(!home.contains("Refresh"));
+        assert!(home.contains(r"/*\u003ctx.art>*/"));
+        assert_eq!(
+            home.contains("document.createElementNS(row.ns,row.tag)"),
+            artwork
+        );
+        assert_eq!(
+            home.contains("node.innerHTML=row.attrs['data-symbol']"),
+            artwork
+        );
+        for name in names {
+            assert_eq!(
+                home.matches(&format!("function {name}(")).count(),
+                usize::from(helpers.contains(&name)),
+                "{name}"
+            );
+            if helpers.contains(&name) {
+                assert!(catalog.contains(&format!("{name}(")), "{name}");
+            }
+        }
+        let missing = crate::chunk_api::missing_session_helpers(catalog, &names).unwrap();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}
