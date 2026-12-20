@@ -2,7 +2,7 @@
 
 use exact_plan::{Plan, Value};
 use exact_windows::{Answer, Calls, Script, Sources};
-use std::{io::Read, path::Path};
+use std::path::Path;
 
 #[cfg(test)]
 #[path = "../tests/sheet/app.rs"]
@@ -48,26 +48,7 @@ fn read(path: &Path) -> Result<String, String> {
     {
         return Err("Choose a tab-separated .tsv file.".into());
     }
-    let mut options = std::fs::File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-    }
-    let file = options.open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("Choose a regular file.".into());
-    }
-    let limit = 64 * 1024;
-    let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > limit {
-        return Err("Open a table of at most 64 KiB.".into());
-    }
+    let bytes = exact_windows::snapshot(path, 64 * 1024, "Open a table of at most 64 KiB.")?;
     String::from_utf8(bytes).map_err(|_| "Save the table as UTF-8.".into())
 }
 

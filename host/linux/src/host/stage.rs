@@ -57,6 +57,16 @@ where
         Ok(host)
     }
 
+    #[cfg(feature = "desktop-audio")]
+    pub fn audio_event(
+        &mut self,
+        track: &crate::AudioTrack,
+        event: crate::AudioEvent,
+    ) -> Result<(), String> {
+        self.engine.audio_event(track, event)?;
+        self.settle()
+    }
+
     /// Receive committed writes from the first turn of a press.
     /// The embedding must still verify its grant and foreground window.
     #[cfg(feature = "copy-output")]
