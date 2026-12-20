@@ -170,7 +170,7 @@ component App:
 }
 
 #[test]
-fn development_routes_share_the_codec_and_history_scope() {
+fn development_routes_share_the_codec_scope_and_selection_table() {
     for count in [4, 16] {
         let mut source = String::from("routes nav:\n  home \"/\" render=build\n");
         for i in 1..count {
@@ -185,6 +185,7 @@ fn development_routes_share_the_codec_and_history_scope() {
             assert!(html.contains(&format!(">/r{i}<")));
         }
         let work = &census.publication_work;
+        assert_eq!(work.selection_tables.get(), 1);
         assert_eq!(
             (work.codec_builds.get(), work.scope_key_builds.get()),
             (1, 1)
