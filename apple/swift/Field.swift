@@ -1,8 +1,6 @@
 import UIKit
 
-/// Shared controlled-input surface implemented by `UITextField` and `SceneTextArea` (`UITextView`)
-/// so IME composition guards, controlled-value sync, styling, and input/change/blur posting obey
-/// one semantics (`LLP 1245.000` S2, `P11`).
+/// Fields and text areas share composition, controlled writes and events (LLP 1245.000 S2).
 @MainActor
 protocol TextInputView: UIView, UITextInput {
   var textInputText: String { get set }
@@ -157,9 +155,7 @@ extension SessionView: UITextFieldDelegate {
       clearCompositionCapture(id)
     }
     private func discardFieldDraft(_ id: UInt32, retainingCapture: Bool) {
-      if let draft = changeDrafts.removeValue(forKey: id), retainingCapture,
-        let capture = draft.heldCapture
-      {
+      if let capture = changeDrafts.removeValue(forKey: id)?.heldCapture, retainingCapture {
         retainCompositionCapture(id, capture)
       }
     }
@@ -209,11 +205,10 @@ extension SessionView: UITextFieldDelegate {
         dirtyFields[id] = value
         if let field { capture = held ?? capture.extending(field) }
         deliverText(owner, value, capture: capture)
-      } else if let draft = changeDrafts[id], draft.owner != nil {
-        if let field, !draft.capture.isSecure {
-          let extended = draft.capture.extending(field)
-          if extended.isSecure { changeDrafts[id]?.capture = extended }
-        }
+      } else if let held = changeDrafts[id]?.heldCapture {
+        guard let field, !held.isSecure else { return }
+        let extended = held.extending(field)
+        if extended.isSecure { changeDrafts[id]?.capture = extended }
       } else if let owner = snapshot.shown(target) {
         if let field { capture = capture.extending(field) }
         changeDrafts[id] = FieldChangeDraft(
@@ -360,9 +355,7 @@ extension SessionView: UITextFieldDelegate {
       if delivered != nil { dirtyFields[id] = nil }
       return
     }
-    guard !textInputChangeDraftPending(id) || fieldCompletion(field, .maySettleInput) else {
-      return
-    }
+    if textInputChangeDraftPending(id) && !fieldCompletion(field, .maySettleInput) { return }
     dirtyFields[id] = nil
     if let field = field as? UITextField { settleFieldDelivery(id, field) }
     guard let value = fieldValues[id] else { return }
