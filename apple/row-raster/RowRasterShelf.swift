@@ -123,7 +123,7 @@ public final class RowRasterShelf {
   }
 
   private var nextJobId: UInt64 = 0
-  private var slots: [Slot] = []
+  private var slots = ContiguousArray<Slot>()
   private var freeSlots: [Int] = []
   private var keyToSlot: [RowRasterKey: Int] = [:]
   private var lruHead: Int = -1
@@ -250,7 +250,7 @@ public final class RowRasterShelf {
   public func handleMemoryWarning() {
     evictUnpinned { false }
     guard !keyToSlot.isEmpty, !freeSlots.isEmpty else { return }
-    var kept: [Slot] = []
+    var kept = ContiguousArray<Slot>()
     kept.reserveCapacity(keyToSlot.count)
     var keptMap = [RowRasterKey: Int](minimumCapacity: keyToSlot.count)
     var idx = lruHead
@@ -319,18 +319,23 @@ public final class RowRasterShelf {
     residentBytes = 0
   }
 
+  // Borrow the slots once per link edit so each neighbor write shares the same uniqueness check.
   private func unlink(_ idx: Int) {
-    let p = slots[idx].prev
-    let n = slots[idx].next
-    if p != -1 { slots[p].next = n } else { lruHead = n }
-    if n != -1 { slots[n].prev = p } else { lruTail = p }
+    slots.withUnsafeMutableBufferPointer { entries in
+      let p = entries[idx].prev
+      let n = entries[idx].next
+      if p != -1 { entries[p].next = n } else { lruHead = n }
+      if n != -1 { entries[n].prev = p } else { lruTail = p }
+    }
   }
 
   private func appendToTail(_ idx: Int) {
-    slots[idx].prev = lruTail
-    slots[idx].next = -1
-    if lruTail != -1 { slots[lruTail].next = idx } else { lruHead = idx }
-    lruTail = idx
+    slots.withUnsafeMutableBufferPointer { entries in
+      entries[idx].prev = lruTail
+      entries[idx].next = -1
+      if lruTail != -1 { entries[lruTail].next = idx } else { lruHead = idx }
+      lruTail = idx
+    }
   }
 
   private func moveToTail(_ idx: Int) {
@@ -340,7 +345,7 @@ public final class RowRasterShelf {
   }
 
   private func insertResident(key: RowRasterKey, image: CGImage, bytes: Int) {
-    let pins = pendingPins.removeValue(forKey: key) ?? 0
+    let pins = pendingPins.isEmpty ? 0 : pendingPins.removeValue(forKey: key) ?? 0
     let entry = Slot(key: key, image: image, bytes: bytes, prev: -1, next: -1, pinCount: pins)
     let idx: Int
     if let reused = freeSlots.popLast() {
