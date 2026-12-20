@@ -500,6 +500,8 @@ pub enum Code {
     NoHost,
     /// A host is opening, or the handle does not belong to this session.
     Busy,
+    /// The hostless engine could not start for this operation.
+    Engine,
     /// A checked edit could not identify its declaration.
     EditRefused,
 }
