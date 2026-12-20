@@ -414,6 +414,7 @@ fn prepare_inner(
     let authored = compiled;
     let mut compiled = compiled.clone();
     admission::auth::lower(&mut compiled, manifest);
+    app_data::delivery(&mut compiled, admitted, !options.development)?;
     admission::authored_data(manifest)?;
     admission::omit_native_hatch_props(&mut compiled);
     grouped::neutral(&mut compiled);
