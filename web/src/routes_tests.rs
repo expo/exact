@@ -493,3 +493,8 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
         "embedded routeArrive must check host top-layer dialog:modal before focusing background pane"
     );
 }
+
+#[test]
+fn seeded_workspace_tables_agree_on_canonical_paths() {
+    codec::tests::check_workspace_tables(false);
+}

@@ -1217,6 +1217,15 @@ fn build_at(
             images,
         );
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
+        if own.packages.push_notifications() {
+            let environment = if simulator || development {
+                "sandbox"
+            } else {
+                "production"
+            };
+            registry += &format!("let exactPushEnvironment = {environment:?}\n");
+            sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
+        }
         hooks.emit(&mut registry);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
