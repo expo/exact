@@ -154,13 +154,13 @@ private fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
     // A vertical row can also reveal its list inside a horizontal strip.
     list.x = 450f
     outer.contentWidth = 1200f
-    outer.reportsScrollX = true
+    outer.scrollFlags = 2
     val offsets = mutableListOf<Float>()
     scene.revealRows(commands(arrayOf(align(0))), false, 0, {}, 0, {}) { owner, x, y, _ ->
         if (owner.moveScroll(x, y)) offsets.add(owner.reportOffset)
     }
     requireHybridEquals(listOf(1015f, 450f), offsets, "each owner reports its own axis")
-    outer.reportsScrollX = false
+    outer.scrollFlags = 0
     outer.flags = FLAG_SCROLLS or FLAG_COVERED
     check(end() == null)
     outer.flags = FLAG_SCROLLS
@@ -192,11 +192,11 @@ private fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
     requireHybridEquals(0, pending.nextDeferred(deferred, list.generation, false, 1, defer = false), "settle clears its own drag")
     requireHybridEquals(3, pending.nextDeferred(1, list.generation, false, 3, defer = true), "another deferred report queues the old owner")
     check(scene.takePendingScroll(pending, 0) === list)
-    outer.reportsScrollX = true
+    outer.scrollFlags = 2
     pending.nextDeferred(3, outer.generation, true, 1, defer = true)
     check(scene.takePendingScroll(pending, 0) === outer)
     pending.nextDeferred(3, outer.generation, true, 1, defer = true)
-    outer.reportsScrollX = false
+    outer.scrollFlags = 0
     check(scene.takePendingScroll(pending, 0) == null && pending.isEmpty())
     fun checkHiddenOwner() {
         pending[1] = list.generation to false

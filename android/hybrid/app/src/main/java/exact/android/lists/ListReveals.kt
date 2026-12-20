@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
 internal const val LIST_REVEALS = true
+private val SceneNode.windowedScroll: Boolean get() = scrollFlags.toInt() and 128 != 0
 
 private fun aligned(
     current: Float, port: Float, low: Float, high: Float,

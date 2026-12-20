@@ -176,8 +176,8 @@ class SceneNode(var id: Int) {
 
     var contentWidth: Float = 0f
     var contentHeight: Float = 0f
-    var windowedScroll: Boolean = false
-    var reportsScrollX: Boolean = false
+    @JvmField internal var scrollFlags: Byte = 0
+    val reportsScrollX: Boolean get() = scrollFlags.toInt() and 2 != 0
     val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
     var quietLo: Float = Float.POSITIVE_INFINITY
     var quietHi: Float = Float.NEGATIVE_INFINITY
@@ -272,8 +272,7 @@ class SceneNode(var id: Int) {
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
         contentWidth = 0f; contentHeight = 0f
-        windowedScroll = false
-        reportsScrollX = false
+        scrollFlags = 0
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
@@ -650,10 +649,9 @@ class SceneState : PlacementOwner() {
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
-                val geometry = buf.get().toInt()
+                node.scrollFlags = buf.get()
+                val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0
-                node.reportsScrollX = geometry and 2 != 0
-                node.windowedScroll = geometry and 128 != 0
                 if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
                     val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }
                     if (previous != nextGeneration) {

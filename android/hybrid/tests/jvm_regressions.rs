@@ -373,6 +373,7 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "FieldCommandsStubKt",
                 "ListRevealsStubKt",
+                "windowedScroll",
             ] {
                 assert!(
                     !bytes
