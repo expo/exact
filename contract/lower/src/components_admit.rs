@@ -27,8 +27,8 @@ const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
 ];
-/// What each use's nearest enclosing element must be (including bare `button`). The section
-/// containers are a `view` with a semantic tag, which no lowering reads as a parent.
+/// A use can share a body under these parents. Section containers lower to
+/// a `view` whose semantic tag leaves child lowering unchanged.
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "main", "header", "section", "nav", "article", "aside",
     "footer",

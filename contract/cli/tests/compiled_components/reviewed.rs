@@ -12,6 +12,7 @@ pub const PROGRAMS: &[(&str, &str)] = &[
   view:
     main:
       button "flip" press=flip testId="flip"
+      Badge(label="direct", disabled=on)
       header:
         Badge(label="a", disabled=on)
       section:
@@ -34,6 +35,7 @@ component Badge:
       text caption testId=label
 test "flip":
   tap "flip"
+  expect text "direct" == "direct (off)"
   expect text "a" == "a (off)"
   expect text "b" == "b"
   tap "flip"
@@ -302,14 +304,11 @@ mod checks {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
-    /// A use whose nearest element is a section container (`main`, `header`, `section`,
-    /// `nav`, `article`, `aside`, `footer`) is a plain block, as under `column`: the
-    /// body is shared rather than copied at each use.
     #[test]
     fn uses_under_section_containers_share_one_body() {
         let (compiled, _) = accepted(program("uses-under-section-containers"));
         assert_eq!(compiled.component_defs.len(), 1);
-        assert_eq!(compiled.component_uses.len(), 6);
+        assert_eq!(compiled.component_uses.len(), 7);
     }
 
     #[test]
