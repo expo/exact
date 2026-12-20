@@ -60,7 +60,9 @@ fn run(fixture: &str, canvas: bool) -> Result<()> {
     for symbol in ledger::live_symbols(&map)? {
         let symbol = String::from_utf8_lossy(symbol);
         assert!(
-            !symbol.contains("HttpSender") && !symbol.contains("exact_apple_session11url_session"),
+            !symbol.contains("HttpHop")
+                && !symbol.contains("exact_http_sender_install")
+                && !symbol.contains("exact_apple_session11url_session"),
             "non-HTTP worker linked {symbol}"
         );
     }
