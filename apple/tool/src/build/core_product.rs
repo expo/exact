@@ -263,7 +263,7 @@ impl Selected {
             && self.config.data_actor.is_none()
             && !local
             && !hatches
-            && !self.config.clipboard_writer
+            && !(standalone && self.config.clipboard_writer)
             && !screen
             && !self.config.button_metrics
         {
