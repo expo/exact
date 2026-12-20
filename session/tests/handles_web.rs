@@ -250,5 +250,9 @@ fn seeded_web_admission_is_independent_of_the_session_engine() {
         web["result"]["checkpoint"]
     );
     assert_eq!(answer(&pass(&["show", "web", "count"])), answer(&web));
+    let again = pass(&["open", "web", "/", "--handle"]);
+    assert_eq!(again["result"]["checkpoint"], web["result"]["checkpoint"]);
+    let handle = again["result"]["handle"]["handle"].as_str().unwrap();
+    pass(&["wait", handle, "--within", "10000"]);
     pass(&["close"]);
 }

@@ -571,7 +571,7 @@ fn start(app: &Path, host: Option<&str>) -> Result<Client, Diagnostic> {
     let exe = std::env::current_exe().map_err(|e| internal(&e.to_string()))?;
     let mut command = Command::new(&exe);
     command.arg("--session").args([app, &dir]);
-    if host == Some("web") {
+    if host.is_some_and(crate::is_web) {
         command.arg("web");
     }
     command.stderr(Stdio::null());
@@ -935,11 +935,7 @@ pub fn set_token(request: &Request) -> Outcome {
                 format!("`{name}`: supply --in low..high with --step"),
             ));
         }
-        if range.is_some()
-            && !r
-                .host
-                .is_some_and(|host| host.split('#').next() == Some("web"))
-        {
+        if range.is_some() && !r.host.is_some_and(crate::is_web) {
             return Err(explained(
                 ids::SESSION_REFUSED,
                 format!("`{name}`: use set-token web to supply a dial range"),

@@ -1,4 +1,4 @@
-//! The resident session (LLP 1172.025 A2, A7): one engine per app and worktree, the journal
+//! The resident session (LLP 1172.025 A2, A7): at most one engine per app and worktree, the journal
 //! of the external events it was given, and the work it released that is not yet answered.
 //! Clients attach over a socket, act and detach; nothing is rebuilt between them.
 //!
@@ -925,6 +925,18 @@ fn engine_checkpoint(local: &Option<Live>) -> String {
         .map_or_else(|| api::checkpoint(0, digest(0, b"")), |s| s.checkpoint())
 }
 
+fn is_web(name: &str) -> bool {
+    name.split('#').next() == Some("web")
+}
+
+fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
+    if is_web(host) {
+        hosts.checkpoint(host)
+    } else {
+        engine_checkpoint(local)
+    }
+}
+
 /// The session's one thread that touches the engine.
 fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
     let inbox = &begun.inbox;
@@ -973,13 +985,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
             }
         }
 
-        let checkpoint = |host: &str| {
-            if host == "web" {
-                hosts.checkpoint(host)
-            } else {
-                engine_checkpoint(&local)
-            }
-        };
+        let checkpoint = |host: &str| work_checkpoint(&local, &hosts, host);
         let fixed = || {
             local
                 .as_ref()
@@ -1024,7 +1030,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let _ = tell.send(reply(engine_checkpoint(&local), seq, result));
             }
             Ok(Msg::Call(seq, Ok(Op::WaitHandle { handle, within_ms }), tell)) => {
-                handles.wait(seq, handle, within_ms, tell, engine_checkpoint(&local))
+                handles.wait(seq, handle, within_ms, tell, checkpoint)
             }
             Ok(Msg::Attach(id, stream)) => drop(streams.insert(id, stream)),
             Ok(wake @ (Msg::Carried | Msg::Collected)) => {
@@ -1102,14 +1108,23 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let _ = tell.send(reply(hosts.checkpoint(&host), seq, result));
             }
             Ok(Msg::Call(seq, op, tell)) => {
-                let op = op.and_then(|op| match fixed().filter(|_| origin::writes(&op)) {
-                    Some(why) => Err(why),
-                    None => Ok(op),
+                let mut refused_host = None;
+                let op = op.and_then(|op| {
+                    if let Some(why) = fixed().filter(|_| origin::writes(&op)) {
+                        refused_host = handles::Handles::target(&op)
+                            .filter(|h| is_web(h))
+                            .map(str::to_owned);
+                        return Err(why);
+                    }
+                    Ok(op)
                 });
                 let (result, host) = match op {
                     Ok(Op::Why(subject)) if subject.ends_with("/publication") => (
                         Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
-                        (subject == "web/publication").then(|| "web".to_owned()),
+                        subject
+                            .strip_suffix("/publication")
+                            .filter(|h| is_web(h))
+                            .map(str::to_owned),
                     ),
                     Ok(Op::Selection {
                         host: Some(host),
@@ -1143,7 +1158,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                     }
                     op => (
                         op.and_then(|op| local.as_mut().expect("engine operation").handle(op)),
-                        None,
+                        refused_host,
                     ),
                 };
                 response = Some((seq, result, host, tell));
@@ -1174,7 +1189,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 .tell
                 .send(reply(engine_checkpoint(&local), h.seq, h.result));
         }
-        handles.wake(|| engine_checkpoint(&local));
+        handles.wake(|host| work_checkpoint(&local, &hosts, host));
         // Reading one wait can deliver a carrier reply after another wait was checked.
         let mut observed = before;
         loop {

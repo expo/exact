@@ -225,7 +225,7 @@ impl Handles {
         handle: String,
         within_ms: u64,
         tell: Sender<Reply>,
-        checkpoint: String,
+        checkpoint: impl FnOnce(&str) -> String,
     ) {
         let error = if !self.work.contains_key(&handle) {
             Some(Refused::new(
@@ -241,9 +241,10 @@ impl Handles {
             None
         };
         if let Some(error) = error {
+            let host = self.work.get(&handle).map_or("", |w| w.info.host.as_str());
             let _ = tell.send(Reply {
                 seq,
-                checkpoint,
+                checkpoint: checkpoint(host),
                 result: Err(error),
             });
         } else {
@@ -258,8 +259,7 @@ impl Handles {
     pub fn deadline(&self) -> Option<Instant> {
         self.waiting.iter().map(|w| w.by).min()
     }
-    pub fn wake(&mut self, checkpoint: impl FnOnce() -> String) {
-        let checkpoint = std::cell::LazyCell::new(checkpoint);
+    pub fn wake(&mut self, checkpoint: impl Fn(&str) -> String) {
         let work = &self.work;
         self.waiting.retain(|wait| {
             let w = &work[&wait.handle];
@@ -300,8 +300,7 @@ impl Handles {
                 .verdict
                 .as_ref()
                 .and_then(|v| v.result["checkpoint"].as_str())
-                .unwrap_or_else(|| checkpoint.as_str())
-                .into();
+                .map_or_else(|| checkpoint(&w.info.host), str::to_owned);
             let _ = wait.tell.send(Reply {
                 seq: wait.seq,
                 checkpoint,
