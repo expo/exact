@@ -94,7 +94,7 @@ fn collect_alertdialog_popover_targets(plan: &Plan) -> Vec<(String, TargetScope)
     candidates
 }
 
-/// A native bar or a page button presents flat actions. A link can open a submenu.
+/// A page button presents flat actions. Bars and links can also open submenus.
 /// A repeated route can have several live instances, each with the same local menu id.
 pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
@@ -111,20 +111,16 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
     let word =
         |n, prop| last_prop(plan, &plan.node(n), prop).and_then(|b| single_constant_word(plan, &b));
     let has = |n, prop| last_prop(plan, &plan.node(n), prop).is_some();
-    let parents: Vec<_> = plan
-        .nodes
-        .iter()
-        .map(|n| {
-            n.parent.or_else(|| {
-                exact_core_plan::ancestor_nodes(plan, None, n.arm)
-                    .first()
-                    .copied()
-            })
+    let parent_of = |n: &NodesRow| {
+        n.parent.or_else(|| {
+            exact_core_plan::ancestor_nodes(plan, None, n.arm)
+                .first()
+                .copied()
         })
-        .collect();
+    };
     let mut by_parent = vec![Vec::new(); plan.nodes.len()];
-    for (at, parent) in parents.iter().enumerate() {
-        if let Some(parent) = *parent {
+    for (at, n) in plan.nodes.iter().enumerate() {
+        if let Some(parent) = parent_of(&n) {
             by_parent[parent.0 as usize].push(NodesId(at as u32));
         }
     }
@@ -155,6 +151,7 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
     // Each link uses the menu in its nearest navigation entry. A loop can
     // have no links, or several links sharing one data-dependent menu.
     let route_of = |id: NodesId| {
+        plan.router.as_ref()?;
         let n = plan.node(id);
         exact_core_plan::ancestor_nodes(plan, n.parent, n.arm)
             .into_iter()
@@ -254,6 +251,34 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
             && handles(&plan.node(id), EventKind::Press)
             && text_label(id, label)
             && labels.next().is_none()
+    };
+    let page_opener = |root| {
+        let parent = parent_of(&plan.node(root))?;
+        let name = word(root, Id)?;
+        let mut openers = children(parent).filter(|&id| {
+            button(id)
+                && names(id, root)
+                && !has(id, Popovertargetaction)
+                && plan.node(id).handlers.iter().next().is_none()
+        });
+        let opener = openers.next()?;
+        // A repeat may mount several actions, but only one menu per visit.
+        let visit = route_of(root).and_then(|id| plan.node(id).arm);
+        let repeated = node_scope(plan, root)?
+            .1
+            .into_iter()
+            .take_while(|&a| Some(a) != visit)
+            .any(|a| plan.region(plan.arm(a).region).kind == exact_plan::RegionKind::Each);
+        (openers.next().is_none()
+            && !repeated
+            && children(parent).all(|id| {
+                id == root
+                    || last_prop(plan, &plan.node(id), Id)
+                        .is_none_or(|b| all_closed_words(plan, &b, |s| s != name))
+            })
+            && children(root).next().is_some()
+            && children(root).all(|id| choice(id, root)))
+        .then_some(opener)
     };
     let group_opener = |id| {
         let n = plan.node(id);
@@ -372,33 +397,11 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
         if !menu(root) || inactive_site(plan, root) {
             continue;
         }
-        // A page button opens a menu of actions beside it as its own menu.
-        if let Some(parent) = parents[at] {
-            let siblings = &by_parent[parent.0 as usize];
-            let openers = siblings
-                .iter()
-                .copied()
-                .filter(|&id| {
-                    button(id)
-                        && names(id, root)
-                        && !has(id, Popovertargetaction)
-                        && plan.node(id).handlers.iter().next().is_none()
-                })
-                .collect::<Vec<_>>();
-            if !openers.is_empty()
-                && siblings
-                    .iter()
-                    .filter(|&&id| expr(id, Id) == expr(root, Id))
-                    .count()
-                    == 1
-                && children(root).next().is_some()
-                && children(root).all(|id| choice(id, root))
-            {
-                accepted.extend(openers);
-                accepted.extend(children(root));
-                accepted.insert(root);
-                continue;
-            }
+        if let Some(opener) = page_opener(root) {
+            accepted.insert(opener);
+            accepted.extend(children(root));
+            accepted.insert(root);
+            continue;
         }
         let (Some(route), Some(id_code)) = (route_of(root), expr(root, Id)) else {
             continue;

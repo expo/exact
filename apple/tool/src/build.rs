@@ -549,7 +549,7 @@ fn build_at(
         let search = reloadable || crate::selection::header_search(&plan);
         own.bar_menus |= reloadable;
         own.arrangement = owner.arrangement || owner.route_bar;
-        flags.nav_chrome |= own.bar_menus
+        flags.nav_chrome |= (own.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
             || crate::selection::navigation_chrome(&plan)

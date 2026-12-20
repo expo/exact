@@ -326,6 +326,8 @@ fn button_invocations_open_and_dismiss_an_ordinary_uikit_popover() {
 #[test]
 fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let source = r#"component App:
   state picked = "First"
   action pick(value: string):
@@ -342,6 +344,10 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
       text picked testId="picked"
 "#;
     for invalid in [
+        source.replace(
+            "        button popovertarget=",
+            "        button \"More\" popovertarget=\"picker\"\n        button popovertarget=",
+        ),
         source.replace("        column id=", "      row:\n        column id="),
         source.replace("action=\"hide\"", "action=\"show\""),
     ] {
@@ -359,33 +365,36 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     let taken = h.apply(&Op::Present);
     assert!(taken.starts_with("taken"), "{opened}, {taken}");
     let (open, menu, second) = (h.node("open"), h.node("menu"), h.node("Second"));
+    let invocation = h.scene.row::<Invocation>(open).unwrap().0;
+    assert_eq!(invocation.target, menu);
     assert_eq!(
-        h.scene
-            .row::<exact_scene::Invocation>(open)
-            .unwrap()
-            .0
-            .target,
-        menu
+        invocation.command,
+        exact_scene::native_command("toggle-popover").unwrap()
     );
+    assert_eq!(h.scene.role(menu), Some(Role::Menu));
+    let target = |id| {
+        Target::new(
+            h.scene.header.revision,
+            id,
+            h.scene.item(id).unwrap().node.generation,
+        )
+    };
+    assert!(h.scene.accepts_target(&target(open)));
+    assert_eq!(h.scene.row::<DialogPart>(second).unwrap().0.owner, menu);
+    let checked = |h: &Host| {
+        h.scene.row::<Authored>(second).unwrap().0.state & exact_scene::state::CHECKED != 0
+    };
+    assert!(!checked(&h));
     assert_eq!(
-        h.scene
-            .row::<exact_scene::DialogPart>(second)
-            .unwrap()
-            .0
-            .owner,
-        menu
+        h.engine.post(Event::Native {
+            target: target(second),
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: String::new(),
+        }),
+        Verdict::Queued
     );
-    for checked in [false, true] {
-        let state = h
-            .scene
-            .row::<exact_scene::Authored>(second)
-            .unwrap()
-            .0
-            .state;
-        assert_eq!(state & exact_scene::state::CHECKED != 0, checked);
-        if !checked {
-            h.apply(&Op::Press("Second"));
-            assert!(h.apply(&Op::Present).starts_with("taken"));
-        }
-    }
+    assert_eq!(h.engine.run(), Verdict::Accepted);
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    assert!(checked(&h));
 }

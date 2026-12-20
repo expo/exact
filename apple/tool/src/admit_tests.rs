@@ -1212,7 +1212,14 @@ fn page_button_opens_the_menu_beside_it() {
 "#;
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
+    assert!(product_menus(&plan).unwrap());
     for (from, to) in [
+        (
+            "        button popovertarget=",
+            "        button \"More\" popovertarget=\"picker\"\n        button popovertarget=",
+        ),
+        ("      row:", "      for n in [1, 2] key=n:"),
+        ("\"picker\"", "\"\""),
         ("press=pick(a) ", ""),
         ("action=\"hide\"", "action=\"show\""),
         ("aria-checked=(a == picked) ", ""),
