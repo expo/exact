@@ -546,10 +546,7 @@ where
             },
             &mut writes,
         );
-        if broadcast
-            && verdict == Verdict::Accepted
-            && (cfg!(feature = "login-reset") || !self.plan.route_guards.is_empty())
-        {
+        if broadcast && verdict == Verdict::Accepted && resets_login(&self.plan) {
             #[cfg(not(exact_core_no_std))]
             Self::discard_android_urls(self.session.as_mut(), &mut self.window);
             self.broadcast_auth_fence_if_attached();
@@ -995,4 +992,8 @@ where
     pub(crate) fn sync_auth_fence(&mut self) -> bool {
         false
     }
+}
+
+pub(super) fn resets_login(plan: &Plan) -> bool {
+    cfg!(feature = "login-reset") || !plan.route_guards.is_empty()
 }

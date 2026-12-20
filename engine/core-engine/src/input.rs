@@ -1179,8 +1179,7 @@ where
                 }
             }
         }
-        let did_reset = session.take_did_reset()
-            && (cfg!(feature = "login-reset") || !plan.route_guards.is_empty());
+        let did_reset = session.take_did_reset() && routing::resets_login(plan);
         // A later timer in this clock batch can already open a URL for the new account.
         #[cfg(not(exact_core_no_std))]
         if did_reset {
