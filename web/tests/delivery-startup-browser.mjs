@@ -1274,7 +1274,8 @@ describe('cold shell', () => {
         url:new URL('/trigger', server.url).href, browserContextId:browser.browserContextId,
       });
       try {
-        await fixtureReady({evaluate:() => !!witness}, 'prerendered document witness', '');
+        // The inventory request and the witness can reach the server in either order.
+        await fixtureReady({evaluate:() => !!witness && attempts.length > 0}, 'prerender witness and inventory request', '');
         expect(witness.activationState).toEqual(['hidden', true]);
         expect(witness.requests, 'prerender sends during activation').toEqual([['/inventory', false]]);
         expect(witness.scheduled).toBe(0);
