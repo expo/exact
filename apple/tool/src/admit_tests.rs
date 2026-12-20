@@ -682,6 +682,10 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
 "#;
     let (dir, plan) = compile_ios_plan(anchored);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
+    // UIKit anchors an admitted panel on its invoker, so the authored side is carried.
+    let placed = anchored.replace("width=240", "position-area=\"bottom span-right\" width=240");
+    let (dir, plan) = compile_ios_plan(&placed);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
     for invalid in [
         anchored.replace(
             "Open\" popovertarget=\"details",

@@ -761,10 +761,10 @@ pub(crate) fn style_refusals_for_product(
                         return Some((i as u32, name));
                     }
                     let carried = carried
-                        // UIKit positions only admitted menu popovers itself.
+                        // UIKit positions admitted menus and panels beside their invoker itself.
                         || (id == StyleId::PositionArea as u32
                             && n.node_type == NodeType::View as u8
-                            && menus.get_or_init(|| crate::admit::bar_menu_nodes(plan)).contains(&exact_plan::NodesId(i as u32)))
+                            && menus.get_or_init(|| crate::admit::anchored_popover_nodes(plan)).contains(&exact_plan::NodesId(i as u32)))
                         || (tier2 && tier2_carried_style(id))
                         || (gesture && gesture_carried_style(id))
                         || (reorder_handle && id == StyleId::TouchAction as u32)

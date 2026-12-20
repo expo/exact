@@ -509,7 +509,7 @@ pub fn menu_nodes(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> BTr
 
 /// The engine resolves ordinary invocations by id. A repeated route or a
 /// second matching name needs the visit-aware menu resolver instead.
-fn panel_nodes(plan: &Plan) -> BTreeSet<NodesId> {
+pub fn panel_nodes(plan: &Plan) -> BTreeSet<NodesId> {
     use exact_core_plan::native_tables::{uikit_panel_mode, uikit_panel_role};
     use PropId::*;
     let mut names = std::collections::BTreeMap::new();

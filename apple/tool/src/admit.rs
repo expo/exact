@@ -129,6 +129,13 @@ pub(crate) fn bar_menu_nodes(plan: &Plan) -> BTreeSet<NodesId> {
     popovers::menu_nodes(plan, inactive_site)
 }
 
+/// Popovers UIKit anchors on their invoking control: bar and link menus and panels.
+pub(crate) fn anchored_popover_nodes(plan: &Plan) -> BTreeSet<NodesId> {
+    let mut nodes = bar_menu_nodes(plan);
+    nodes.extend(popovers::panel_nodes(plan));
+    nodes
+}
+
 pub(crate) fn product_menus(plan: &Plan) -> crate::Result<bool> {
     let admission = popovers::inspect(plan, inactive_site);
     if let Some(message) = admission.message() {
