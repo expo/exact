@@ -60,10 +60,9 @@ func reportController(
     }
     if owner is UISplitViewController { kinds |= 4 }
     if owner.parent is UISplitViewController { kinds |= 8 }
-    entries.append(
-      owner === controller
-        ? ownerBand(owner.viewIfLoaded, kinds: kinds, sidebar: sidebar)
-        : nativeBand(owner.viewIfLoaded, kinds: kinds))
+    let view = owner.viewIfLoaded
+    let band = nativeBand(view, kinds: kinds)
+    entries.append(owner === controller ? ownerBand(view, band, sidebar: sidebar) : band)
     current = owner.parent
   }
   readAdjacentBar(controller, &entries[0])
@@ -72,7 +71,12 @@ func reportController(
   }
   SessionBands(host, window: controller.viewIfLoaded?.window).append(to: &entries)
   if #available(iOS 26.0, tvOS 26.0, *), let tab, let view = tab.viewIfLoaded {
-    entries.append(nativeBand(view, relation: 5, guide: tab.contentLayoutGuide.layoutFrame))
+    let bounds = view.bounds
+    let rect = tab.contentLayoutGuide.layoutFrame
+    let insets = ExactSafeAreaInsets(
+      top: Float(max(0, rect.minY - bounds.minY)), right: Float(max(0, bounds.maxX - rect.maxX)),
+      bottom: Float(max(0, bounds.maxY - rect.maxY)), left: Float(max(0, rect.minX - bounds.minX)))
+    entries.append(nativeBand(view, relation: 5, insets: insets))
   }
   return entries.withUnsafeBufferPointer { bands in
     exact_session_update_controller_chain(

@@ -270,6 +270,24 @@ extension FoldHostProbeMain {
       "session translation did not move the raw frame")
     report()
     check(probe_sample_calls() == calls + 2, "duplicate document report")
+
+    // Supply four distinct edges at the viewport boundary. A second read of
+    // the live view here would describe a different instant.
+    let captured = ExactSafeAreaInsets(top: 7, right: 11, bottom: 13, left: 17)
+    _ = FoldHost.ensure(on: host).sendSample(
+      session: host.session!, view: host, size: host.viewport, font: host.font,
+      insets: captured, changed: true)
+    for i in [0, 1] {
+      let safe = probe_band(i).insets
+      check(
+        safe.top == 7 && safe.right == 11 && safe.bottom == 13 && safe.left == 17,
+        "session hierarchy resampled the viewport")
+    }
+    check(
+      probe_band(2).insets.top == Float(root.view.safeAreaInsets.top),
+      "viewport insets replaced the root")
+    report()
+    check(probe_band(0).insets.top == first.insets.top, "stale session safe area")
   }
 }
 
