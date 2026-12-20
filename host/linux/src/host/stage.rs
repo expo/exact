@@ -35,6 +35,18 @@ where
         }
     }
 
+    /// Field background and text in RGBA order for a native dark editor.
+    pub fn dark_field_colors(&self, node: u32) -> Option<(u32, u32)> {
+        use exact_scene::ColourRole::{Field, FieldText};
+        let colors = self
+            .palette()
+            .at(&self.snapshot, &self.companion, Some(node));
+        if !colors.dark {
+            return None;
+        }
+        Some((colors.role(Field)?, colors.role(FieldText)?))
+    }
+
     pub(super) fn refresh_navigation(&mut self) {
         let navigation = crate::navigation::Navigation::read(
             &self.snapshot,

@@ -38,9 +38,10 @@ Check the foreground and background together. A local
 
 With the app open, change the Windows app mode in **Settings →
 Personalization → Colors**. The display follows the new mode without
-reloading the document. Windows draws the title bar. Native text
-fields use their own system colours. Contrast themes need separate
-testing.
+reloading the document. Windows draws the title bar. A dark input or
+textarea uses the desktop Field and FieldText colours. Changing the
+scheme keeps the native editor and its draft. Contrast themes need
+separate testing.
 
 ## Answer a Contract resource in a packaged app
 
@@ -225,8 +226,9 @@ cargo build --release -p exact-windows --features files --bin exact-files
 
 Choose a local folder at launch or pass its path as the only argument.
 Press Ctrl+F or click **Filter this page** and type part of a name. The
-filter applies to the current page of up to 128 items. It stays active
-as you change folders and pages. Press Ctrl+A and Backspace in the
+filter applies to the current page of up to 128 items. Changing the
+search term shows the first match, even after End. The filter stays
+active as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
 Click a folder to enter it or a file to see its byte count.
