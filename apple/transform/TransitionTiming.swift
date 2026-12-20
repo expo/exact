@@ -28,6 +28,8 @@ extension ExactSceneTransitionTiming {
     }
     animation.fromValue = from
     animation.toValue = duration == 0 ? from : to
+    // A frame sampled just before beginTime would otherwise show the new model value.
+    animation.fillMode = .backwards
     if duration == 0 {
       // A delayed step holds the old value until removal exposes the new model value.
       animation.duration = Double(delay)
@@ -43,7 +45,6 @@ extension ExactSceneTransitionTiming {
       }
       animation.duration = Double(duration) * factor
       animation.beginTime = now + Double(delay) * (delay < 0 ? factor : 1)
-      animation.fillMode = .backwards
     }
     return animation
   }

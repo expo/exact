@@ -74,5 +74,9 @@ extension SessionView {
     sample(0.05, 0.5, "release delay")
     update(0.5, 0.11, 0)
     check(layer.animation(forKey: "exact.opacity") == nil, "reversal kept a delayed clock")
+    update(1, 0, 0)
+    sample(-0.001, 0.5, "frame before delayed step")
+    sample(0.051, 0.5, "during step delay")
+    sample(0.051, 1, "after delayed step")
   }
 }
