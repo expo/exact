@@ -103,46 +103,93 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
             let ids = ids.join(", ");
             let _ = writeln!(out, "  case {route}: ids = [{ids}]");
         }
-        out.push_str(r#"  default: return nil
+        out.push_str(
+            r#"  default: return nil
   }
   let index = Int(row.selected_detent) - 1
   return ids.indices.contains(index) ? ids[index] : nil
 }
-@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> (() -> Void)? {
+"#,
+        );
+    }
+    if hooks.selected_stop || hooks.route_grabber {
+        out.push_str(r#"@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> (() -> Void)? {
   guard !revision.chrome.isEmpty, !view.modals.navigation.isEmpty else { return nil }
-  let changes = revision.chrome.compactMap { row -> UInt32? in
-    guard row.selected_detent != 0, let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome),
-      old.selected_detent != row.selected_detent || old.detent_request != row.detent_request else { return nil }
-    return row.node
+  let changes = revision.chrome.compactMap { row -> (node: UInt32, stop: Bool, grabber: Bool)? in
+    guard let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome) else { return nil }
+    let stop = row.selected_detent != 0 &&
+      (old.selected_detent != row.selected_detent || old.detent_request != row.detent_request)
+    let grabber = old.sheet_grabber != row.sheet_grabber
+    return stop || grabber ? (row.node, stop, grabber) : nil
   }
   guard !changes.isEmpty else { return nil }
   return {
     for item in view.modalEntryGroups() {
-      guard let root = item.entries.first, changes.contains(root.node), view.routeDetents[root.route] == nil,
-        let nav = view.modals.navigation[item.group], !nav.isBeingDismissed, let sheet = nav.sheetPresentationController,
-        let id = requestedSheetStop(view, root), id != sheet.selectedDetentIdentifier else { continue }
-      sheet.animateChanges { sheet.selectedDetentIdentifier = id }
-      view.scheduleModalBoundsSync()
+      guard let root = item.entries.first, let change = changes.first(where: { $0.node == root.node }),
+        view.routeDetents[root.route] == nil, let nav = view.modals.navigation[item.group],
+        !nav.isBeingDismissed, let sheet = nav.sheetPresentationController else { continue }
+"#);
+        if hooks.route_grabber {
+            out.push_str("      if change.grabber { applyRouteGrabber(view, root, sheet, initial: false) }\n");
+        }
+        if hooks.selected_stop {
+            out.push_str(r#"      if change.stop, let id = requestedSheetStop(view, root), id != sheet.selectedDetentIdentifier {
+        sheet.animateChanges { sheet.selectedDetentIdentifier = id }
+        view.scheduleModalBoundsSync()
+      }
+"#);
+        }
+        out.push_str("    }\n  }\n}\n");
     }
-  }
+    if !hooks.window_host || (hooks.sheet_options.is_empty() && !hooks.route_grabber) {
+        return;
+    }
+    if hooks.route_grabber {
+        out.push_str(r#"@MainActor private func applyRouteGrabber(
+  _ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController, initial: Bool
+) {
+  guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome),
+    !initial || row.sheet_grabber != 0 else { return }
+  let visible = row.sheet_grabber == 1 || (row.sheet_grabber == 0 && sheet.detents.count > 1)
+  if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
 }
 "#);
     }
-    if !hooks.window_host || hooks.sheet_options.is_empty() {
+    out.push_str("@MainActor func routeSheetOptions(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) {\n");
+    if hooks.route_grabber {
+        out.push_str("  applyRouteGrabber(view, root, sheet, initial: true)\n");
+    }
+    if hooks.sheet_options.is_empty() {
+        out.push_str("}\n");
         return;
     }
-    out.push_str("@MainActor func routeSheetOptions(_ view: SessionView, _ route: UInt32, _ sheet: UISheetPresentationController) {\n  switch route {\n");
-    for (route, limit, edge) in &hooks.sheet_options {
+    out.push_str("  switch root.route {\n");
+    for (row, limit) in &hooks.sheet_options {
+        let route = row.route.0 + 1;
         let _ = writeln!(out, "  case {route}:");
-        if *edge {
+        if row.edge_attached {
             out.push_str("    sheet.prefersEdgeAttachedInCompactHeight = true\n");
+        }
+        for (property, preference) in [
+            (
+                "prefersScrollingExpandsWhenScrolledToEdge",
+                row.scroll_expands(),
+            ),
+            (
+                "widthFollowsPreferredContentSizeWhenEdgeAttached",
+                row.width_follows(),
+            ),
+        ] {
+            if let Some(value) = preference {
+                let _ = writeln!(out, "    sheet.{property} = {value}");
+            }
         }
         if let Some(id) = limit {
             let _ = writeln!(out, "    sheet.largestUndimmedDetentIdentifier = {id}");
         }
     }
     out.push_str("  default: break\n  }\n}\n");
-    if hooks.sheet_options.iter().any(|(_, id, _)| id.is_some()) {
+    if hooks.sheet_options.iter().any(|(_, id)| id.is_some()) {
         out.push_str(r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {
   guard let limit = sheet.largestUndimmedDetentIdentifier,
     let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
@@ -159,7 +206,9 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
     }
 }
 
-pub(super) fn sheet_options(plan: &exact_plan::Plan) -> Vec<(u32, Option<String>, bool)> {
+pub(super) fn sheet_options(
+    plan: &exact_plan::Plan,
+) -> Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)> {
     plan.route_sheet_options
         .iter()
         .map(|o| {
@@ -168,7 +217,7 @@ pub(super) fn sheet_options(plan: &exact_plan::Plan) -> Vec<(u32, Option<String>
             let id = plan
                 .sheet_stop(&plan.routes[o.route.0 as usize], stop)
                 .and_then(|i| Some(identifier(Detent::parse(stop)?, route, i)));
-            (route, id, o.edge_attached)
+            (o.clone(), id)
         })
         .collect()
 }
@@ -557,23 +606,26 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     }
 }
 
+/// Append each selected group to Links.swift in declaration order.
+/// A group can supply a stub for builds that omit it.
+#[macro_export]
+macro_rules! swift_sources {
+    ($out:expr; $($enabled:expr => [$($source:expr),+] $(else $stub:expr)?);+ $(;)?) => {
+        $(
+            if $enabled {
+                $($out.push_str($source);)+
+            } $(else {
+                $out.push_str($stub);
+            })?
+        )+
+    };
+}
+
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // Only the native scene catalogue declares the margin tables these writers read.
     let reloaded_margins = hooks.native_hints && (hooks.resident || hooks.development);
     let policy = hooks.owner;
-    // Keep each group of Swift sources under the condition that selects it.
-    macro_rules! sources {
-        ($($enabled:expr => [$($file:expr),+] $(else $stub:literal)?;)+) => {
-            $(
-                if $enabled {
-                    $(out.push_str($file);)+
-                } $(else {
-                    out.push_str($stub);
-                })?
-            )+
-        };
-    }
-    sources! {
+    swift_sources! { out;
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
         policy.view_geometry && !hooks.canvas => [include_str!("../../../swift/ViewGeometry.swift")];
@@ -629,7 +681,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let arranged = policy.arrangement && hooks.window_host && hooks.scroll;
     let route_bar = policy.route_bar && hooks.window_host;
     let detail = hooks.header_search && policy.search_detail;
-    sources! {
+    swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) => [include_str!("../../../swift/LinkPreview.swift")];
         hooks.hrefs && hooks.drag_links => [
