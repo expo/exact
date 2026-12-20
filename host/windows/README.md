@@ -411,8 +411,8 @@ to the selected folder.
 
 Press Ctrl+F or click **Filter this page** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
-search term shows the first match, even after End. The filter stays
-active as you change folders and pages. Press Ctrl+A and Backspace in the
+search term shows the first match, even after End. Paging and Refresh
+keep the filter active. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
 Press Enter in the filter or choose **Search folder** to find names
@@ -424,8 +424,10 @@ Files shows the last page still available.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
-page. **End search** or changing folders ends the search and keeps the
-page filter. In Photos, return to **List** to reach the search controls.
+page. **End search** or opening a folder shows all names on the page.
+The text stays in the field. Edit it to filter again or press Enter in
+the field to search the new folder. In Photos, return to **List** to
+reach the search controls.
 
 Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.

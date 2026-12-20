@@ -94,7 +94,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - Resolve `crypto` in the complete emitted module because a dependency can declare the binding and the app can read it. Only declarations, resolved references and export names pass as local data. Apply the grant table to each free reference at its own origin.
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.
-   - Admit numeric member keys in both origins when the emitted JavaScript proves the key is a number (LLP 1192.000).
+   - Admit a member key in either origin when the emitted JavaScript proves it can only yield a Number or a BigInt (LLP 1192.000).
    - In native bundles and trusted browser sources, replace each direct read of `import.meta.env.NAME` with the public string declared through `app.json` or `undefined` when unset (LLP 1209.001 D1). Resolve the value once per build and share it with Contract API bases (LLP 1218.000 D4). Reject undeclared names, unused declarations and reads of the settings object. Native admission refuses any remaining `import.meta`. App logic has no module URL.
    - Enforce a **total classification table** aligned with `LLP 1172.005 E14` (`crypto.getRandomValues`/`randomUUID` and declared host grants work in both app and dependency code under host read-marking, `data/src/crypto.rs:156,183`):
 

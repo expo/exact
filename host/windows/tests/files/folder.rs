@@ -576,7 +576,22 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     fs::write(temp.path().join("Morning/Tea"), "t").unwrap();
     assert_eq!(click(&mut display, "refresh").0.as_deref(), Some("Morning"));
     let root_title = display.host.title().unwrap().to_owned();
+    filter(&mut display, "Morn");
     assert_eq!(click(&mut display, "open-0").0.as_deref(), Some("Tea"));
+    assert_eq!(display.host.field_text(field.node), "Morn");
+    assert!(display.host.find("unfiltered").is_some());
+    assert_eq!(click(&mut display, "refresh").0.as_deref(), Some("Tea"));
+    filter(&mut display, "unmatched");
+    assert!(display.host.find("empty-filter").is_some());
+    assert!(display.host.find("unfiltered").is_none());
+    assert_eq!(click(&mut display, "up").0.as_deref(), Some("Morning"));
+    filter(&mut display, "Morning");
+    press(&mut display, "open-0");
+    filter(&mut display, "absent");
+    settle(&mut display);
+    assert!(display.host.find("empty-filter").is_some());
+    assert_eq!(display.host.field_text(field.node), "absent");
+    filter(&mut display, "");
     assert_eq!(
         display.host.title().unwrap(),
         format!("{} — Files", display.host.text("location").unwrap())
@@ -652,10 +667,12 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     );
     key(&mut display, "Home", plain, false);
     visible(&display, 0);
+    filter(&mut display, "Morning");
     key(&mut display, "ArrowDown", plain, false);
     key(&mut display, "Enter", plain, false);
     assert_eq!(display.host.text("entry-0").as_deref(), Some("Tea"));
     assert_eq!(display.host.text("detail"), None);
+    filter(&mut display, "");
 
     let (copied, receive) = mpsc::channel();
     display
@@ -722,6 +739,7 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     display.dispatch(Input::Context(None), show).unwrap();
     let file = display.host.shortcut().unwrap();
     assert!(!file.actions[0].1);
+    filter(&mut display, "Morn");
     key(&mut display, "ArrowDown", plain, false);
     display.dispatch(Input::Context(None), show).unwrap();
     let folder = display.host.shortcut().unwrap();
@@ -770,6 +788,8 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     click(&mut display, "end-search");
     assert!(display.host.find("scope").is_none());
     assert_eq!(display.host.field_text(field.node), "missing");
+    assert_eq!(display.host.text("entry-0").as_deref(), Some("Breakfast"));
+    assert!(display.host.find("unfiltered").is_some());
     filter(&mut display, "");
     assert_eq!(display.host.text("entry-0").as_deref(), Some("Breakfast"));
     display.dispatch(Input::FieldFocus(true), show).unwrap();
