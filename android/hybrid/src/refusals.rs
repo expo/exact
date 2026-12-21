@@ -104,7 +104,7 @@ fn a_later_press_cannot_hide_or_repeat_a_refusal() {
     assert_ne!(lines[0], lines[1]);
     for line in lines {
         assert!(
-            line.contains("CommitRefused") && line.contains("NonFiniteValue"),
+            line.contains("CommitRefused. Action `fail`") && line.contains("NonFiniteValue"),
             "{line}"
         );
     }
