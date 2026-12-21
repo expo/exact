@@ -46,6 +46,44 @@ fn exchange_replaces_nonempty_previous_app() {
     assert!(!new.exists());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn seeded_unused_provider_retires_only_its_previous_signing_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let sidecar = out.join("Sample.entitlements.plist");
+    let mut packages = exact_apple_tool::build::native_views::local::Packages::default();
+    packages.apple_sign_in = true;
+    let xml = crate::plist::module_entitlements(&packages);
+    fs::write(&sidecar, &xml).unwrap();
+    fs::create_dir(out.join("Sample.app")).unwrap();
+    let replace = |include: bool| {
+        let stage = tempfile::tempdir_in(out).unwrap();
+        let app = stage.path().join("Sample.app");
+        fs::create_dir(&app).unwrap();
+        let inputs = app.with_extension("entitlements.plist");
+        let mut files = vec![(app.as_path(), out)];
+        if include {
+            fs::write(&inputs, &xml).unwrap();
+            files.push((&inputs, out));
+        }
+        publish(stage, &files)
+    };
+    replace(false).unwrap();
+    assert!(!sidecar.exists());
+    replace(true).unwrap();
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), xml);
+    fs::write(&sidecar, "unrelated").unwrap();
+    replace(false).unwrap();
+    fs::write(out.join("Sample.app/version"), "previous").unwrap();
+    assert!(replace(true).unwrap_err().contains("--out"));
+    assert_eq!(
+        fs::read(out.join("Sample.app/version")).unwrap(),
+        b"previous"
+    );
+    assert_eq!(fs::read_to_string(sidecar).unwrap(), "unrelated");
+}
+
 #[cfg(unix)]
 #[test]
 fn native_layers_share_compilers_but_never_previous_imports() {

@@ -329,6 +329,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
 #[derive(Debug)]
 pub enum BuildError {
     Admission(String),
+    AppleSignIn,
     Presentation(Box<PresentationFailure>),
     Tool(String),
 }
@@ -363,6 +364,10 @@ impl std::fmt::Debug for PresentationFailure {
 impl std::fmt::Display for BuildError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::AppleSignIn => write!(
+                f,
+                "Sign in with Apple needs a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {APPLE_SIGN_IN_PROFILE}"
+            ),
             Self::Admission(message) | Self::Tool(message) => f.write_str(message),
             Self::Presentation(failure) => {
                 for (idx, refusal) in failure.refusals.iter().enumerate() {
@@ -382,6 +387,8 @@ impl std::fmt::Display for BuildError {
     }
 }
 
+pub const APPLE_SIGN_IN_PROFILE: &str = r#"The external signer must embed a matching Mac development or Mac App Store provisioning profile with com.apple.developer.applesignin = ["Default"]. A Developer ID profile cannot authorize Sign in with Apple."#;
+
 struct PresentedApp {
     plan: Plan,
     map: contract::SourceMap,
@@ -394,6 +401,12 @@ struct PresentedApp {
 }
 
 impl PresentedApp {
+    fn external_entitlements(&self) -> Option<String> {
+        self.packages
+            .apple_sign_in
+            .then(|| crate::plist::module_entitlements(&self.packages))
+    }
+
     fn select(&self, config: &mut MacosAppConfig, release: bool) -> SelectedPlan {
         config.url_schemes = self.packages.url_schemes();
         if let Some(account) = &self.account {
@@ -479,6 +492,11 @@ impl PresentedApp {
     }
 }
 
+pub fn plan_external_entitlements(app_dir: &Path) -> Result<Option<String>, String> {
+    let compiled = compile_presented_app(app_dir, None).map_err(|e| e.to_string())?;
+    Ok(compiled.external_entitlements())
+}
+
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
@@ -540,6 +558,10 @@ pub fn build_artifacts(
     config.validate()?;
 
     let compiled = compile_presented_app(&app_dir, None)?;
+    if compiled.packages.apple_sign_in && (!options.unsigned || options.signing_identity.is_some())
+    {
+        return Err(BuildError::AppleSignIn);
+    }
     if compiled.account.is_some() && options.signing_identity.is_some() {
         return Err(BuildError::Admission(format!(
             "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
@@ -912,7 +934,7 @@ fn build_compiled(
             sign_cmd.args(["--options", "runtime", "--timestamp"]);
             if !packages.purposes.is_empty() {
                 let entitlements = local_work.join("ModuleEntitlements.plist");
-                let plist = crate::plist::capture_entitlements(&packages.purposes);
+                let plist = crate::plist::module_entitlements(packages);
                 fs::write(&entitlements, plist).map_err(|e| e.to_string())?;
                 sign_cmd.arg("--entitlements").arg(entitlements);
             }
@@ -925,6 +947,13 @@ fn build_compiled(
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
     let bundle_bytes = directory_bytes(&stage_bundle).map_err(|e| e.to_string())?;
+    let entitlements = stage_bundle.with_extension("entitlements.plist");
+    let entitlements_path = if let Some(xml) = compiled.external_entitlements() {
+        fs::write(&entitlements, xml).map_err(|e| e.to_string())?;
+        Some(out_dir.join(entitlements.file_name().unwrap()))
+    } else {
+        None
+    };
     let mut product = MacosProduct {
         bundle: stage_bundle,
         executable: stage_exec,
@@ -934,6 +963,7 @@ fn build_compiled(
         no_std: selected.no_std,
         signed,
         hardened_runtime,
+        entitlements_path,
         dsym_archive,
         executable_bytes,
         bundle_bytes,
@@ -945,6 +975,9 @@ fn build_compiled(
         .transpose()?;
     let dest = out_dir.as_path();
     let mut artifacts = vec![(product.bundle.as_path(), dest)];
+    if product.entitlements_path.is_some() {
+        artifacts.push((&entitlements, dest));
+    }
     if let Some(zip) = &product.dsym_archive {
         artifacts.push((zip, dest));
     }
@@ -1062,6 +1095,9 @@ pub fn build_dev_generation_observing(
 
     let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs).map_err(|e| e.to_string())?;
+    if compiled.packages.apple_sign_in {
+        return Err(BuildError::AppleSignIn.to_string());
+    }
     let plan = &compiled.plan;
     let origin_envelope = &compiled.origin_envelope;
     let (compatible, mut report) =
@@ -1229,6 +1265,7 @@ pub fn build_dev_generation_observing(
         no_std: false,
         signed: true,
         hardened_runtime: false,
+        entitlements_path: None,
         dsym_archive: None,
         executable_bytes,
         bundle_bytes,

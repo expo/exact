@@ -61,6 +61,12 @@ impl ReleaseOptions<'_> {
             result["dmg_bytes"] = json!(package.dmg_bytes);
             summary.push_str(&format!(" + {dmg}"));
         }
+        if let Some(path) = &product.entitlements_path {
+            let profile = crate::build::APPLE_SIGN_IN_PROFILE;
+            result["entitlements_path"] = json!(path.display().to_string());
+            result["steps"] = json!([profile]);
+            summary.push_str(&format!(" + {}\n{profile}", path.display()));
+        }
         summary
     }
 }
@@ -197,6 +203,9 @@ pub(super) fn stage_image(
 ) -> Result<MacosPackage, String> {
     reject_if!(!cfg!(target_os = "macos") =>
         "packaging a macOS .dmg requires macOS");
+    if product.entitlements_path.is_some() && identity.is_some() {
+        return Err(crate::build::BuildError::AppleSignIn.to_string());
+    }
     let stem = product
         .bundle
         .file_stem()

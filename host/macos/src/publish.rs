@@ -99,7 +99,30 @@ pub(super) fn publish(
     stage: tempfile::TempDir,
     artifacts: &[(&Path, &Path)],
 ) -> Result<(), String> {
-    exact_native_cache::publish(stage, artifacts, |to| {
+    let mut obsolete = None;
+    if let Some((app, out)) = artifacts
+        .iter()
+        .find(|(p, _)| p.extension().is_some_and(|ext| ext == "app"))
+    {
+        let file = app.with_extension("entitlements.plist");
+        let prior = out.join(file.file_name().unwrap());
+        if prior.try_exists().map_err(|e| e.to_string())? && !prior.is_symlink() && prior.is_file()
+        {
+            let bytes = fs::read(&prior).map_err(|e| e.to_string())?;
+            let owned = String::from_utf8_lossy(&bytes).contains(crate::plist::SIGNING_MARKER);
+            match (owned, file.exists()) {
+                (true, false) => obsolete = Some(prior),
+                (false, true) => {
+                    return Err(format!(
+                        "Preserving {}. Choose another --out directory.",
+                        prior.display()
+                    ))
+                }
+                _ => {}
+            }
+        }
+    }
+    exact_native_cache::publish(stage, artifacts, obsolete.as_deref(), |to| {
         if to
             .file_name()
             .is_some_and(|n| n == super::prebuilt::DIRECTORY)
