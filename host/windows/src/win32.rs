@@ -18,6 +18,7 @@ use windows_sys::{
     },
 };
 
+mod keys;
 #[cfg(feature = "shortcut-menu")]
 mod menu;
 #[cfg(feature = "shortcut-menu")]
@@ -531,37 +532,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 alt: GetKeyState(VK_MENU as i32) < 0,
                 meta: GetKeyState(VK_LWIN as i32) < 0 || GetKeyState(VK_RWIN as i32) < 0,
             };
-            let name = match wparam as u16 {
-                VK_LEFT if held.alt => "BrowserBack",
-                VK_UP if held.alt => "ArrowUp",
-                _ if message == WM_SYSKEYDOWN => {
-                    return DefWindowProcW(hwnd, message, wparam, lparam)
-                }
-                #[cfg(feature = "range-text")]
-                VK_F2 => "F2",
-                VK_F5 => "F5",
-                VK_A if held.control => "a",
-                VK_F if held.control => "f",
-                VK_Z if held.control => "z",
-                VK_Y if held.control => "y",
-                #[cfg(feature = "text-export")]
-                VK_S if held.control => "s",
-                #[cfg(feature = "copy-text")]
-                VK_C if held.control => "c",
-                VK_LEFT => "ArrowLeft",
-                VK_RIGHT => "ArrowRight",
-                VK_UP => "ArrowUp",
-                VK_DOWN => "ArrowDown",
-                VK_TAB => "Tab",
-                VK_RETURN => "Enter",
-                VK_ESCAPE => "Escape",
-                VK_SPACE => " ",
-                VK_HOME => "Home",
-                VK_END => "End",
-                VK_NEXT => "PageDown",
-                VK_PRIOR => "PageUp",
-                VK_BROWSER_BACK => "BrowserBack",
-                _ => return DefWindowProcW(hwnd, message, wparam, lparam),
+            let Some(name) = keys::name(message, wparam as u16, held) else {
+                return DefWindowProcW(hwnd, message, wparam, lparam);
             };
             post(Input::Stroke(name, held, lparam & (1 << 30) != 0));
         }
