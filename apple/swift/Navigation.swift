@@ -228,7 +228,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       guard
         !syncSplitColumns(
           outlet, group, animatePush: animateTransitions && mainUncovered,
-          modalEntryController, makeNavigationController)
+          { self.modalEntryController($0) }, makeNavigationController)
       else { continue }
       if nav.viewControllers != stack {
         recordStackChange(outlet)
