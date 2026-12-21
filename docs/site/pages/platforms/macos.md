@@ -6,14 +6,21 @@ Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` 
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
-`exact setup` and `exact build macos` look for Xcode's macOS SDK in the selected developer directory, so an installed Xcode is not enough on its own. `xcode-select -p` prints the selected directory. When it prints `/Library/Developer/CommandLineTools`, setup reports `macos unavailable` and names that directory. Select Xcode for every process, or for one command with `DEVELOPER_DIR`:
+`exact setup` and `exact build macos` look for Xcode's macOS SDK in the selected developer directory. Run `xcode-select -p` to see which directory is active. If it prints `/Library/Developer/CommandLineTools`, setup reports `macos unavailable` and names that directory, even if Xcode is installed.
+
+To select Xcode for one command, prefix it with `DEVELOPER_DIR`. Use the same prefix when you run `exact build macos`.
 
 ```sh
-sudo xcode-select -s /Applications/Xcode.app
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer exact setup
 ```
 
-A `DEVELOPER_DIR` that is set and not empty overrides the `xcode-select` choice. Setup reports `macos ready` once the selected directory is an Xcode with the macOS SDK.
+To make Xcode the system default, run the following command. A nonempty `DEVELOPER_DIR` overrides this default.
+
+```sh
+sudo xcode-select -s /Applications/Xcode.app
+```
+
+`exact setup` reports `macos ready` when it finds Xcode's macOS SDK in the selected directory.
 
 ## Run the app
 
