@@ -546,8 +546,12 @@ Copy and Save note take only the message text.
 
 Press Ctrl+F and type part of a message. The search covers the
 whole conversation, including text beyond the previews. It ignores
-case. Press Ctrl+A and Backspace to clear the field. Tab returns to
-the conversation.
+case. The count beside the field is the number of matching messages.
+Above the selected message, see a passage and its position among the
+matches in that message. Press Enter in the field or choose **Next**
+to see the next passage. At the last match, both wrap to the first.
+Copy and Save note still use the entire message. Press Ctrl+A and
+Backspace to clear the field. Tab returns to the conversation.
 
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
@@ -570,7 +574,7 @@ Ctrl+F starts a new search.
 Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse the
 conversation. **Back to results** or Ctrl+Enter takes you back to the
-same match. Editing the search starts a new search with the same
+same passage. Editing the search starts a new search with the same
 reply filter.
 
 Ctrl+C copies the full selected message.
