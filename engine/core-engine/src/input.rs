@@ -1017,6 +1017,12 @@ where
         #[cfg(not(exact_core_no_std))]
         self.collect_host_commands(Some(id));
         self.apply_changes(windows);
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        if kind == exact_plan::EventKind::Press && self.view.dialogs.selected {
+            if let Some(command) = self.mounted_opener(id) {
+                self.view.dialogs.open_once(command);
+            }
+        }
         Verdict::Accepted
     }
 

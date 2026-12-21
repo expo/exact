@@ -66,6 +66,22 @@ pub fn root_font_command_required(plan: &Plan) -> bool {
 
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
+    // A press can mount its own target. Its opening command then travels
+    // with the revision that first gives the host the target.
+    if !plan.regions.is_empty()
+        && plan.nodes.iter().any(|node| {
+            crate::sites::press_handler(plan, &node)
+                && crate::sites::node_bindings(plan, &node).any(|b| {
+                    b.is_prop(PropId::Popovertarget)
+                        || (b.is_prop(PropId::Command)
+                            && b.direct_text(plan).is_none_or(|cmd| {
+                                matches!(cmd, "show-modal" | "toggle-popover" | "show-popover")
+                            }))
+                })
+        })
+    {
+        return true;
+    }
     let candidate =
         |name: &str| matches!(name, "showModal" | "showPopover" | "hidePopover" | "close");
     plan.strings.iter().any(candidate)
