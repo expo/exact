@@ -803,16 +803,9 @@ pub fn collect_bundled_fonts(app_dir: &std::path::Path, plan: &Plan) -> Vec<Stri
         {
             continue;
         }
-        let Ok(clean) = crate::fs_confined::clean_relative(raw) else {
-            continue;
-        };
-        let Ok(confined) = crate::fs_confined::join_confined(app_dir, &clean) else {
-            continue;
-        };
-        let regular_non_symlink = std::fs::symlink_metadata(&confined)
-            .map(|m| m.file_type().is_file())
-            .unwrap_or(false);
-        if regular_non_symlink {
+        if crate::fs_confined::join_confined(app_dir, raw)
+            .is_ok_and(|path| path.symlink_metadata().is_ok_and(|m| m.is_file()))
+        {
             found.insert(raw.to_owned());
         }
     }
