@@ -295,6 +295,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close.
+  Offer separate presses to copy or save the displayed assistant
+  text alone. Bind the buttons to the displayed pair so a held press
+  cannot cross a change of reply. Exclude pending and incomplete
+  replies and the review screen. Require the respective output grant
+  in the same packaged manifest. Suggest a fixed Markdown filename.
+  Refuse nulls and replies over 20,000 UTF-16 units so the whole
+  answer fits the 64 KiB output limit even at three bytes per unit.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
