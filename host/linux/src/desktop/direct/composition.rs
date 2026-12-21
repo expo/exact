@@ -68,7 +68,7 @@ struct Batch {
 }
 
 pub(super) struct Mark {
-    text: String,
+    pub(super) text: String,
     begin: i32,
     end: i32,
 }
