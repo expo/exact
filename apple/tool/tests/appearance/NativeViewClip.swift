@@ -14,6 +14,10 @@ final class ClipModule: ExactModule {
 
 final class ClipPanel: ExactNativeInstance {
   private final class Face: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+      point.x < 40 ? super.hitTest(point, with: event) : nil
+    }
+
     private(set) var firstSize: CGSize?
 
     override func didMoveToWindow() {
@@ -54,6 +58,19 @@ final class ClipPanel: ExactNativeInstance {
           self.finish("first mount \(String(describing: face?.firstSize))")
           return
         }
+      }
+      // A full-width overlay owns only its leading control.
+      let behind = UIButton(frame: box.frame)
+      parent.insertSubview(behind, belowSubview: box)
+      defer { behind.removeFromSuperview() }
+      let leading = box.convert(CGPoint(x: 20, y: 20), to: parent)
+      let trailing = box.convert(CGPoint(x: 120, y: 20), to: parent)
+      guard sceneHit(parent, leading, nil) === self.child,
+        sceneHit(parent, trailing, nil) === behind,
+        box.hitTest(CGPoint(x: 120, y: 20), with: nil) == nil
+      else {
+        self.finish("native overlay hit testing")
+        return
       }
       self.finish(Self.check() ?? "visible")
     }

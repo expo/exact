@@ -152,7 +152,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
       if view is SceneBox || view is UILabel, ignoresTouch(node) { return nil }
     }
   #endif
-  if isInlineLabel(view) { return nil }
+  if isInlineLabel(view) || isNativeViewContainer(view) { return nil }
   if let box = view as? SceneBox, let node = box.host?.snapshot?.node(UInt32(box.tag)) {
     return ignoresTouch(node) ? nil : hitSelf()
   }
@@ -764,6 +764,7 @@ private func refreshBoxShadowAppearanceHook(_: some UIView) {}
 private func refreshMotionAppearanceHook(_: some UIView) {}
 private func notifyScrollRebalanceImages(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
+private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
 private func localDropHit(_: some UIView, clipped: Bool) -> Bool? { nil }
 private func resolvingLocalDrop(_: some UIView) -> Bool { false }
