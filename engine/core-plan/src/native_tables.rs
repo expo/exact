@@ -206,32 +206,25 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
 
 /// The ordered list keys of a mounted node. The frame address also contains
 /// position, branch and component indices, which are local to each declaration.
-#[cfg(exact_native)]
+#[cfg(all(exact_native, exact_invokers))]
 pub fn invocation_scope(
     core: &exact_core::CoreSession,
     slot: exact_core::SlotId,
 ) -> alloc::vec::Vec<&str> {
-    match core.repeated_row(slot).and_then(|row| row.key(0)) {
-        Some(exact_core::keyed::Scalar::Utf8(address)) => {
-            exact_core_regions::template::occurrences(address)
-                .filter(|key| key.contains(':'))
-                .collect()
-        }
-        _ => alloc::vec::Vec::new(),
-    }
+    use exact_core::keyed::Scalar::Utf8;
+    let Some(Utf8(address)) = core.repeated_row(slot).and_then(|row| row.key(0)) else {
+        return alloc::vec::Vec::new();
+    };
+    exact_core_regions::template::occurrences(address)
+        .filter(|key| key.contains(':'))
+        .collect()
 }
 
-/// A toggle on a freshly mounted popover opens it.
-pub fn opening_command(command: &str) -> Option<exact_core::DialogTarget> {
-    if command.eq_ignore_ascii_case("show-modal") {
-        Some(exact_core::DialogTarget::Modal)
-    } else if command.eq_ignore_ascii_case("show-popover")
-        || command.eq_ignore_ascii_case("toggle-popover")
-    {
-        Some(exact_core::DialogTarget::Popover)
-    } else {
-        None
-    }
+#[cfg(exact_invokers)]
+pub fn uses_invokers(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::Commandfor) || b.is_prop(PropId::Popovertarget))
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
@@ -243,9 +236,7 @@ pub fn is_alertdialog_role(role: &str) -> bool {
 
 #[inline]
 pub fn is_popover_command(cmd: &str) -> bool {
-    ["show-popover", "hide-popover", "toggle-popover"]
-        .iter()
-        .any(|c| cmd.eq_ignore_ascii_case(c))
+    cmd.to_ascii_lowercase().ends_with("-popover")
 }
 
 #[inline]
@@ -267,82 +258,19 @@ pub struct PanelCommand<'a> {
     pub opens: bool,
 }
 
-/// UIKit checks literal arguments against the same panels as button invocations.
+/// Collect literal modal targets for source checks or panel calls for UIKit admission.
 /// A jump into an argument list means the last arm alone cannot prove its value.
-pub fn panel_commands(plan: &Plan) -> Option<alloc::vec::Vec<PanelCommand<'_>>> {
+pub fn panel_commands(
+    plan: &Plan,
+    #[cfg(not(exact_core_product))] modals: bool,
+) -> Option<alloc::vec::Vec<PanelCommand<'_>>> {
     let mut commands = alloc::vec::Vec::new();
     let candidate = |name: &str| matches!(name, "showPopover" | "hidePopover");
+    #[cfg(not(exact_core_product))]
+    let candidate = |s: &str| (modals && s == "showModal") || (!modals && candidate(s));
     if !plan.strings.iter().any(candidate) {
         return Some(commands);
     }
-    dialog_calls(plan, |name, arity, args| {
-        if candidate(name) {
-            let opens = name == "showPopover";
-            let (target, source) = match (opens, arity) {
-                (true, 2) => (args[0]?, args[1]),
-                (false, 1) => (args[1]?, None),
-                _ => return None,
-            };
-            commands.push(PanelCommand {
-                target,
-                source,
-                opens,
-            });
-        }
-        Some(())
-    })?;
-    Some(commands)
-}
-
-#[cfg(not(any(exact_core_product, exact_core_no_std)))]
-pub(crate) fn check_modal_targets(
-    plan: &Plan,
-    admission: &mut crate::Admission,
-    site: &mut impl FnMut(crate::AdmissionSite, &str),
-) {
-    use crate::sites::{dialog_block, literal_text};
-    if !plan.strings.iter().any(|s| s == "showModal") {
-        return;
-    }
-    let mut names = alloc::collections::BTreeSet::new();
-    dialog_calls(plan, |name, arity, args| {
-        if let ("showModal", 1, Some(id)) = (name, arity, args[1]) {
-            names.insert(id);
-        }
-        Some(())
-    });
-    let mut panels = alloc::collections::BTreeMap::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let Some(id) = literal_text(plan, &node, PropId::Id).filter(|id| names.contains(id)) else {
-            continue;
-        };
-        let has = |key| node_bindings(plan, &node).any(|b| b.is_prop(key));
-        let alert = node_bindings(plan, &node)
-            .filter(|b| b.is_prop(PropId::AccessibilityRole))
-            .any(|b| {
-                let mut possible = false;
-                !crate::closed_words(plan, &b, |word| possible |= is_alertdialog_role(word))
-                    || possible
-            });
-        if dialog_block(plan, &node) || alert {
-            names.remove(id);
-        } else if has(PropId::Popover) {
-            panels.insert(id, NodesId(index as u32));
-        }
-    }
-    for (id, node) in panels {
-        if names.contains(id) {
-            let key = "command.showModal.target";
-            admission.count_str(key, 1, false);
-            site(crate::AdmissionSite::Node(node), key);
-        }
-    }
-}
-
-fn dialog_calls<'a>(
-    plan: &'a Plan,
-    mut visit: impl FnMut(&'a str, u64, [Option<&'a str>; 2]) -> Option<()>,
-) -> Option<()> {
     for row in plan.actions.iter() {
         let mut joins = alloc::collections::BTreeSet::new();
         let mut args = [None; 2];
@@ -360,13 +288,57 @@ fn dialog_calls<'a>(
                 Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                     joins.insert(ins.args[0] as usize);
                 }
-                Opcode::Command => visit(word(), ins.args[1], args)?,
+                Opcode::Command if candidate(word()) => {
+                    #[cfg(not(exact_core_product))]
+                    if modals && args[1].is_none() {
+                        continue;
+                    }
+                    let opens = word() == "showPopover";
+                    let (target, source) = match (opens, ins.args[1]) {
+                        (true, 2) => (args[0]?, args[1]),
+                        (false, 1) => (args[1]?, None),
+                        _ => return None,
+                    };
+                    commands.push(PanelCommand {
+                        target,
+                        source,
+                        opens,
+                    });
+                }
                 _ => {}
             }
             args = [None; 2];
         }
     }
-    Some(())
+    Some(commands)
+}
+
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub(crate) fn check_modal_targets(
+    plan: &Plan,
+    admission: &mut crate::Admission,
+    site: &mut impl FnMut(crate::AdmissionSite, &str),
+) {
+    use crate::sites::{dialog_block, literal_text};
+    let Some(calls) = panel_commands(plan, true).filter(|c| !c.is_empty()) else {
+        return;
+    };
+    let names: alloc::collections::BTreeSet<_> = calls.iter().map(|c| c.target).collect();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let ordinary = |b: BindingsRow| {
+            !b.is_prop(PropId::AccessibilityRole)
+                || crate::code::word_domain::<true>(plan, &b, |s| !is_alertdialog_role(s))
+        };
+        if literal_text(plan, &node, PropId::Id).is_some_and(|id| names.contains(id))
+            && !dialog_block(plan, &node)
+            && node_bindings(plan, &node).all(ordinary)
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::Popover))
+        {
+            let key = "command.showModal.target";
+            admission.count_str(key, 1, false);
+            site(crate::AdmissionSite::Node(NodesId(index as u32)), key);
+        }
+    }
 }
 
 #[inline]
@@ -557,7 +529,7 @@ macro_rules! native_readers {
                     host: None,
                     #[cfg(exact_native)]
                     check: if MASK & (FIELD | VIEWPORT | DIALOG | DIALOG_PART) != 0 {
-                        Some(rows::check::<MASK>)
+                        Some(rows::check::<MASK, { cfg!(exact_invokers) }>)
                     } else {
                         None
                     },
@@ -836,7 +808,7 @@ mod rows {
     };
     use exact_schema::{NodeType, PropId};
 
-    pub(super) fn check<const MASK: u8>(
+    pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
         plan: &super::Plan,
         sheet_host: bool,
         admission: &mut crate::Admission,
@@ -848,7 +820,8 @@ mod rows {
                 let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
                     Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
                         let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                            exact_scene::native_command(s).is_ok()
+                            (POPOVERS || cfg!(exact_host_appkit) || !super::is_popover_command(s))
+                                && exact_scene::native_command(s).is_ok()
                         });
                         if !ok {
                             *admission

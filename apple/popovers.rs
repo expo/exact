@@ -929,7 +929,7 @@ pub fn anchored<'p>(
 fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
     use exact_core_plan::native_tables::{uikit_panel_mode, uikit_panel_role};
     use PropId::*;
-    let commands = panel_commands(plan)?;
+    let commands = panel_commands(plan, false)?;
     let mut names = BTreeMap::new();
     let mut open_ids = Vec::new();
     let mut panels = BTreeMap::new();
@@ -959,45 +959,36 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
                 }
             }
         }
-        let (target, opens) = if let Some(command) = prop(Command) {
-            // A custom button (including a hide button) lowers to a pressable.
-            let button = node.node_type == NodeType::Pressable as u8
-                || (node.node_type == NodeType::Control as u8
-                    && prop(Type).is_some_and(|b| all_closed_words(plan, &b, |s| s == "button")));
-            if !button
-                || [
-                    Popovertarget,
-                    Popovertargetaction,
-                    ContextPopover,
-                    Popover,
-                    Href,
-                ]
-                .iter()
-                .any(|&p| prop(p).is_some())
-                || !all_closed_words(plan, &command, is_popover_command)
-            {
-                continue;
+        let button = node.node_type == NodeType::Control as u8
+            && prop(Type).is_some_and(|b| all_closed_words(plan, &b, |s| s == "button"));
+        if prop(ContextPopover).is_some() || prop(Popover).is_some() || prop(Href).is_some() {
+            continue;
+        }
+        let action = prop(Popovertargetaction);
+        let add = |buttons: &mut Vec<_>, key, opens| {
+            if let Some(target) = prop(key).and_then(|b| single_constant_word(plan, &b)) {
+                buttons.push((id, target, opens));
             }
-            (
-                Commandfor,
-                all_closed_words(plan, &command, |s| !s.eq_ignore_ascii_case("hide-popover")),
-            )
-        } else {
-            let action = prop(Popovertargetaction);
-            if !standalone_button(plan, &node)
-                || action.is_some_and(|a| {
-                    !all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
-                })
-            {
-                continue;
-            }
-            (
-                Popovertarget,
-                action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide")),
-            )
         };
-        if let Some(target) = prop(target).and_then(|b| single_constant_word(plan, &b)) {
-            buttons.push((id, target, opens));
+        if let Some(command) = prop(Command) {
+            // A custom button lowers to a pressable.
+            if (button || node.node_type == NodeType::Pressable as u8)
+                && prop(Popovertarget).is_none()
+                && action.is_none()
+                && all_closed_words(plan, &command, is_popover_command)
+            {
+                let opens =
+                    all_closed_words(plan, &command, |s| !s.eq_ignore_ascii_case("hide-popover"));
+                add(&mut buttons, Commandfor, opens);
+            }
+        } else if button
+            && prop(Commandfor).is_none()
+            && action.is_none_or(|a| {
+                all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
+            })
+        {
+            let opens = action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide"));
+            add(&mut buttons, Popovertarget, opens);
         }
     }
     let mut accepted = BTreeSet::new();
@@ -1065,7 +1056,7 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
     use PropId::*;
     if !uses_any_prop(plan, &[Popover, Popovertarget, ContextPopover, Command]) {
         return Admission {
-            invalid_command: panel_commands(plan).is_none_or(|c| !c.is_empty()),
+            invalid_command: panel_commands(plan, false).is_none_or(|c| !c.is_empty()),
             ..Admission::default()
         };
     }

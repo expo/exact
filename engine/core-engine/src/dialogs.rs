@@ -6,19 +6,17 @@ use super::*;
 pub(super) struct DialogState {
     pub(super) selected: bool,
     pending: Vec<DialogCommand>,
+    #[cfg(exact_invokers)]
+    pub(super) openers: Vec<(u32, u32)>,
     pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
     pub(super) presented: Vec<Node>,
 }
 
 impl DialogState {
-    pub(super) fn open_once(&mut self, command: DialogCommand) {
-        if !self.pending.iter().any(|c| c.target == command.target) {
-            self.pending.push(command);
-        }
-    }
-
     pub(super) fn clear_open(&mut self) {
         self.pending.clear();
+        #[cfg(exact_invokers)]
+        self.openers.clear();
         self.in_flight = None;
         self.presented.clear();
     }
@@ -56,68 +54,51 @@ where
         }
     }
 
-    // The host owns any invocation already present when the press began.
-    // Only synthesize an opening for a target mounted by this turn.
-    pub(super) fn mounted_opener(&self, id: exact_core::SlotId) -> Option<DialogCommand> {
-        use exact_core::{scene_delta::StringProperty, DialogTarget};
-        let session = self.session.as_ref()?;
-        let reader = session.reader();
-        let button = reader.get(id)?;
-        let source = reader.number(id)?;
+    // Only a button without an invocation at activation can acquire one on this press.
+    #[cfg(exact_invokers)]
+    pub(super) fn idle_invoker(&self, id: exact_core::SlotId) -> Option<(u32, u32)> {
+        if !self.view.sites.invokers {
+            return None;
+        }
+        let node = self.view.numbers.held(id)?;
+        self.view.last.as_ref()?.dialogs.invoker(node)?;
         let scene = self.view.scene.snapshot();
-        if scene.row::<exact_scene::Invocation>(source).is_some()
-            || scene.item(source)?.node.generation != button.mount_generation
-        {
+        if scene.row::<exact_scene::Invocation>(node).is_some() {
             return None;
         }
-        let (kind, name) =
-            if let Some((name, action)) = crate::native::popover_target(&button.properties) {
-                (
-                    DialogTarget::Popover,
-                    (action != "hide-popover").then_some(name)?,
-                )
-            } else {
-                let (command, name) = crate::native::command_of(&button.properties)?;
-                (
-                    command.with_str(exact_core_plan::native_tables::opening_command)?,
-                    name,
-                )
-            };
-        let scope = |slot| exact_core_plan::native_tables::invocation_scope(session.core(), slot);
-        let keys = scope(id);
-        let slot = self
-            .mounted_slots(&reader)
-            .filter_map(|slot| {
-                let props = reader.get(slot)?.properties;
-                if props.string(StringProperty::Id)? != name {
-                    return None;
-                }
-                let path = scope(slot);
-                keys.starts_with(&path).then_some((path.len(), slot))
+        Some((node, scene.item(node)?.node.generation))
+    }
+
+    #[cfg(exact_invokers)]
+    fn collect_openers(&mut self) {
+        use DialogAction::{Show, ShowModal, Toggle};
+        let dialogs = &mut self.view.dialogs;
+        let scene = self.view.scene.snapshot();
+        let generation = |id| scene.item(id).map(|s| s.node.generation);
+        let opening = |source: (u32, u32)| {
+            let (inv, _) = scene.row::<exact_scene::Invocation>(source.0)?;
+            let target = inv.target;
+            let is = |action| inv.command == exact_scene::dialog_command(action);
+            if generation(source.0) != Some(source.1) || !(is(ShowModal) || is(Show) || is(Toggle))
+            {
+                return None;
+            }
+            let action = if is(ShowModal) { ShowModal } else { Show };
+            let popover = (action == Show).then_some(PopoverTarget {
+                generation: generation(target)?,
+                source: Some(source),
+            });
+            Some(DialogCommand {
+                target,
+                action,
+                popover,
             })
-            .max_by_key(|(depth, _)| *depth)?
-            .1;
-        let target = reader.number(slot)?;
-        let generation = reader.get(slot)?.mount_generation;
-        if scene
-            .item(target)
-            .is_some_and(|old| old.node.generation == generation)
-        {
-            return None;
+        };
+        for cmd in dialogs.openers.drain(..).filter_map(opening) {
+            if !dialogs.pending.iter().any(|c| c.target == cmd.target) {
+                dialogs.pending.push(cmd);
+            }
         }
-        let modal = matches!(kind, DialogTarget::Modal);
-        Some(DialogCommand {
-            target,
-            action: if modal {
-                DialogAction::ShowModal
-            } else {
-                DialogAction::Show
-            },
-            popover: (!modal).then_some(PopoverTarget {
-                generation,
-                source: Some((source, button.mount_generation)),
-            }),
-        })
     }
 
     pub(super) fn collect_dialog_commands(&mut self) {
@@ -168,6 +149,10 @@ where
     pub(super) fn resolve_dialog_commands(&mut self) {
         use DialogAction::{Close, Hide, Show};
         self.collect_dialog_commands();
+        #[cfg(exact_invokers)]
+        if !self.view.dialogs.openers.is_empty() {
+            self.collect_openers();
+        }
         if !self.has_pending_dialog_commands() {
             return;
         }

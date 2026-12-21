@@ -773,6 +773,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.sheet_return, "exact_sheet_return"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
@@ -918,6 +919,7 @@ pub struct CoreArchivePlan {
     pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
+    pub invokers: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -962,6 +964,7 @@ impl CoreArchivePlan {
             development,
             gaps,
         )?;
+        self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }

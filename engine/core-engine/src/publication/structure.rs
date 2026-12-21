@@ -531,6 +531,8 @@ impl Built {
                         self.links,
                         numbers,
                         &last.rows,
+                        &core.reader(),
+                        #[cfg(exact_invokers)]
                         core,
                     )?;
                 }

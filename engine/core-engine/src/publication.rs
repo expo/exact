@@ -44,6 +44,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub history_policy: bool,
     #[cfg(exact_native)]
     pub dialogs: bool,
+    #[cfg(all(exact_native, exact_invokers))]
+    pub invokers: bool,
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
@@ -179,6 +181,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             portable_symbols: false,
             #[cfg(exact_native)]
             navigation,
+            #[cfg(all(exact_native, exact_invokers))]
+            invokers: exact_core_plan::native_tables::uses_invokers(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
             history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
@@ -455,7 +459,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            dialogs.publish(&mut tables, native_links, numbers, &rows, core)?;
+            dialogs.publish(
+                &mut tables,
+                native_links,
+                numbers,
+                &rows,
+                &reader,
+                #[cfg(exact_invokers)]
+                core,
+            )?;
         }
         #[cfg(exact_native)]
         if self.reorder {
@@ -644,6 +656,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 self.native.copied(),
                 numbers,
                 &next.rows,
+                &reader,
+                #[cfg(exact_invokers)]
                 core,
             )?;
         }

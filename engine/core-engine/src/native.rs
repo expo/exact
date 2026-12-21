@@ -829,6 +829,14 @@ impl Dialogs {
         }
     }
 
+    #[cfg(all(exact_invokers, not(exact_core_no_std)))]
+    pub(super) fn invoker(&self, node: u32) -> Option<()> {
+        let c = self.parts.get(&node)?.0.carried()?;
+        c.get(PropId::Commandfor as u16)
+            .or_else(|| c.get(PropId::Popovertarget as u16))?;
+        Some(())
+    }
+
     pub fn has_dialog_binding(&self, node: u32) -> bool {
         self.roots.contains_key(&node)
             || self.ids.contains_key(&node)
@@ -915,8 +923,10 @@ impl Dialogs {
         links: Option<NativeTables>,
         numbers: &NodeNumbers,
         rows: &PublishedRows,
-        core: &exact_core::CoreSession,
+        reader: &ReaderProjection,
+        #[cfg(exact_invokers)] core: &exact_core::CoreSession,
     ) -> Result<(), String> {
+        use exact_core_plan::native_tables::is_popover_command;
         use exact_scene::{Dialog, DialogPart, Invocation};
         #[cfg(test)]
         assert!(!self.refuse_rebuild, "rebuilt unrelated dialogs");
@@ -924,7 +934,6 @@ impl Dialogs {
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
         tables.sides.context_menus.clear();
-        let reader = &core.reader();
         // The projection has already placed every row, including rows shifted by splices.
         let item_at = |node| {
             numbers
@@ -939,70 +948,68 @@ impl Dialogs {
         } else {
             self.menus(reader, &tables.sides, item_at)?
         };
-        // Index repeated ids once. An action inside a nested list can still
-        // dismiss a panel belonging to an enclosing row.
-        let scope = |node| {
-            numbers
-                .id(node)
-                .map(|slot| exact_core_plan::native_tables::invocation_scope(core, slot))
-                .unwrap_or_default()
-        };
-        let mut repeated = BTreeMap::new();
-        for (name, nodes) in &self.targets {
-            if nodes.len() > 1 {
-                let mut rows = BTreeMap::new();
-                for &node in nodes {
-                    rows.entry(scope(node)).or_insert(node);
+        #[cfg(exact_invokers)]
+        let resolve = {
+            use exact_core_plan::native_tables::invocation_scope;
+            // Numeric ids follow allocation order. The empty key keeps the first
+            // match in tree order for buttons outside the repeated rows.
+            let mut targets = BTreeMap::new();
+            for (&node, name) in &self.ids {
+                let Some(slot) = numbers.id(node) else {
+                    continue;
+                };
+                let candidate = (rows.index(slot), node);
+                let named = targets.entry(name.as_str()).or_insert_with(BTreeMap::new);
+                for key in [Vec::new(), invocation_scope(core, slot)] {
+                    let first = named.entry(key).or_insert(candidate);
+                    *first = candidate.min(*first);
                 }
-                repeated.insert(name.as_str(), rows);
             }
-        }
-        let invocation = |node, props: &Properties| -> Result<Option<(u32, u32)>, String> {
-            let resolve = |name: &Text| {
-                name.with_str(|id| {
-                    let mut keys = scope(node);
-                    let Some(rows) = repeated.get(id) else {
-                        // A conditional can leave just one sibling's target mounted.
-                        let target = *self.targets.get(id)?.first()?;
-                        return (keys.is_empty() || keys.starts_with(&scope(target)))
-                            .then_some(target);
-                    };
-                    loop {
-                        if let Some(&target) = rows.get(&keys) {
-                            return Some(target);
-                        }
-                        keys.pop()?;
-                    }
-                })
+            move |node, name: &Text, popover: bool| {
+                let named = name.with_str(|id| targets.get(id))?;
+                let path = invocation_scope(core, numbers.id(node)?);
+                let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
+                let root = self.roots.get(target)?;
+                let valid = (popover && root.popover) || (!popover && root.kind != 3);
+                valid.then_some(*target)
+            }
+        };
+        let popover_target_cmd = |props: &Properties, _node: u32| -> Option<(u32, &'static str)> {
+            let columns = props.carried()?;
+            if columns.get(PropId::Commandfor as u16).is_some() {
+                return None;
+            }
+            let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
+                return None;
             };
-            let Some((id, action)) = popover_target(props) else {
-                let Some((cmd, id)) = command_of(props) else {
-                    return Ok(None);
-                };
-                let Some(target) = resolve(&id) else {
-                    return Ok(None);
-                };
-                return Ok(Some((target, cmd.with_str(exact_scene::native_command)?)));
-            };
-            let Some(target) = resolve(&id) else {
-                return Ok(None);
+            #[cfg(exact_invokers)]
+            let target = resolve(_node, target_name, true)?;
+            #[cfg(not(exact_invokers))]
+            let target = target_name.with_str(|id| {
+                self.targets
+                    .get(id)
+                    .and_then(|nodes| nodes.first().copied())
+            })?;
+            let action = match columns.get(PropId::Popovertargetaction as u16) {
+                Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
+                    "show" => "show-popover",
+                    "hide" => "hide-popover",
+                    _ => "toggle-popover",
+                }),
+                _ => "toggle-popover",
             };
             let alert = self
                 .roots
                 .get(&target)
                 .is_some_and(|r| r.popover && r.kind != 3);
-            let command = if exact_core_plan::native_tables::uikit_admits_popover_close(
+            if exact_core_plan::native_tables::uikit_admits_popover_close(
                 false,
                 action == "hide-popover",
                 alert,
             ) {
-                "close"
-            } else if HOST_POPOVERS || menus.panels.contains(&target) {
-                action
-            } else {
-                return Err(POPOVER_ERR.into());
-            };
-            Ok(Some((target, exact_scene::native_command(command)?)))
+                return Some((target, "close"));
+            }
+            (HOST_POPOVERS || menus.panels.contains(&target)).then_some((target, action))
         };
         for (&node, (props, _)) in &self.parts {
             let context = if UIKIT_BAR_MENUS {
@@ -1025,12 +1032,53 @@ impl Dialogs {
                     continue;
                 }
             }
-            if let Some((target, cmd)) = invocation(node, props)? {
-                side(&mut tables.sides, Invocation::new(node, target, cmd));
+            let Some(columns) = props.carried() else {
+                continue;
+            };
+            let command = match columns.get(PropId::Command as u16) {
+                Some(Value::Str(cmd)) => Some(cmd),
+                _ => None,
+            };
+            if !cfg!(exact_invokers)
+                && !HOST_POPOVERS
+                && command.is_some_and(|cmd| cmd.with_str(is_popover_command))
+            {
+                return Err(POPOVER_ERR.into());
+            }
+            if columns.get(PropId::Popovertarget as u16).is_some() {
+                if let Some((target, cmd_name)) = popover_target_cmd(props, node) {
+                    side(
+                        &mut tables.sides,
+                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
+                    );
+                } else if !cfg!(exact_invokers) && !HOST_POPOVERS {
+                    return Err(POPOVER_ERR.into());
+                }
+            } else if let Some(Value::Str(id)) = columns.get(PropId::Commandfor as u16) {
+                #[cfg(exact_invokers)]
+                let Some(target) =
+                    command.and_then(|c| resolve(node, id, c.with_str(is_popover_command)))
+                else {
+                    continue;
+                };
+                let command = match command {
+                    Some(text) => text.with_str(exact_scene::native_command)?,
+                    None => exact_scene::native_command("")?,
+                };
+                #[cfg(not(exact_invokers))]
+                let target = id.with_str(|id| {
+                    self.targets
+                        .get(id)
+                        .and_then(|nodes| nodes.first().copied())
+                        .ok_or_else(|| {
+                            format!(
+                                "commandfor `{id}` has no target; give the dialog or popover that id"
+                            )
+                        })
+                })?;
+                side(&mut tables.sides, Invocation::new(node, target, command));
             }
         }
-        let close = exact_scene::native_command("close")?;
-        let hide = exact_scene::native_command("hide-popover")?;
         for (&node, root) in &self.roots {
             let mut lines = Vec::new();
             let mut stack: Vec<_> = item_at(node)?.children.iter().copied().rev().collect();
@@ -1044,11 +1092,13 @@ impl Dialogs {
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
                 if item.node.kind == Kind::Button as u32 || menus.openers.contains_key(&child) {
-                    let invocation = tables.sides.invocations.get(&u64::from(child));
-                    let closes = invocation.is_some_and(|(inv, _)| {
-                        inv.target == node
-                            && (inv.command == close || (root.popover && inv.command == hide))
-                    });
+                    let closes = if root.popover {
+                        matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)
+                    } else {
+                        authored
+                            .and_then(|(props, _)| close_id(props))
+                            .is_some_and(|id| root.id.as_ref() == Some(&id))
+                    };
                     let style = if destructive {
                         2
                     } else {
@@ -1122,29 +1172,13 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
     .any(|p| c.get(p as u16).is_some())
 }
 
-pub(super) fn popover_target(props: &Properties) -> Option<(Text, &'static str)> {
-    let columns = props.carried()?;
-    let Value::Str(id) = columns.get(PropId::Popovertarget as u16)? else {
-        return None;
-    };
-    let action = match columns.get(PropId::Popovertargetaction as u16) {
-        Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
-            "show" => "show-popover",
-            "hide" => "hide-popover",
-            _ => "toggle-popover",
-        }),
-        _ => "toggle-popover",
-    };
-    Some((id.clone(), action))
-}
-
-pub(super) fn command_of(props: &Properties) -> Option<(Text, Text)> {
+fn close_id(props: &Properties) -> Option<Text> {
     let columns = props.carried()?;
     match (
         columns.get(PropId::Command as u16)?,
         columns.get(PropId::Commandfor as u16)?,
     ) {
-        (Value::Str(command), Value::Str(id)) => Some((command.clone(), id.clone())),
+        (Value::Str(command), Value::Str(id)) if *command == "close" => Some(id.clone()),
         _ => None,
     }
 }

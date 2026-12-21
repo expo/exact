@@ -127,6 +127,7 @@ selection_flags! {
         audio: false,
         clipboard_writer: false,
         bar_menus: false,
+        invokers: true,
         arrangement: false,
         hatches: false,
         key_routes: false,
