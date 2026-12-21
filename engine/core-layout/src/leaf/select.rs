@@ -29,12 +29,11 @@ impl CoreLayoutDriver {
                 .filter(|s| !s.is_empty())
                 .map_or(&*option.text, |s| s.as_ref());
             matched |= current == value;
-            let title = match (&*option.text, value) {
+            labels.push_str(match (&*option.text, value) {
                 ("", "") => continue,
                 ("", value) => value,
                 (label, _) => label,
-            };
-            labels.push_str(title);
+            });
             labels.push('\n');
         }
         if !matched {
