@@ -801,6 +801,48 @@ fn seeded_sheet_rejects_large_or_malformed_files() {
 }
 
 #[test]
+fn seeded_control_arrows_follow_data_and_extend_across_empty_cells() {
+    let first = "0\tlabel\t=1/0\t\t\t\t\t7\t8\t9";
+    let mut app = open(&format!("{first}\n1\n2\n{}\n3\n4\n", "\n".repeat(250)));
+    let jump = |app: &mut Display<Table>, key, shift| {
+        let held = Held {
+            control: true,
+            shift,
+            ..Default::default()
+        };
+        app.dispatch(Input::Stroke(key, held, false), |f, _| Ok(f))
+            .unwrap();
+        assert_eq!(app.host.unanswered(), 0);
+    };
+    for (arrow, target) in [
+        ("ArrowRight", "C1"),
+        ("ArrowRight", "H1"),
+        ("ArrowRight", "J1"),
+        ("ArrowRight", "J1"),
+        ("ArrowLeft", "H1"),
+        ("ArrowLeft", "C1"),
+        ("ArrowLeft", "A1"),
+        ("ArrowDown", "A3"),
+        ("ArrowDown", "A255"),
+        ("ArrowDown", "A256"),
+        ("ArrowUp", "A255"),
+        ("ArrowUp", "A3"),
+    ] {
+        jump(&mut app, arrow, false);
+        assert_eq!(app.host.text("address").as_deref(), Some(target));
+        assert!(app.host.find(target).is_some(), "{target}");
+    }
+    jump(&mut app, "ArrowUp", true);
+    jump(&mut app, "ArrowRight", true);
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:C3"));
+    click(&mut app, "D1");
+    jump(&mut app, "ArrowRight", false);
+    assert_eq!(app.host.text("address").as_deref(), Some("H1"));
+    jump(&mut app, "ArrowDown", false);
+    assert_eq!(app.host.text("address").as_deref(), Some("H256"));
+}
+
+#[test]
 fn seeded_arrow_keys_keep_the_active_row_visible() {
     let mut display = open(&"Tea\t3\t2\n".repeat(512));
     let count = display.host.presented().unwrap().controls.len();
