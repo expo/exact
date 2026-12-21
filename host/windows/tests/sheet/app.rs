@@ -39,6 +39,63 @@ fn settle(display: &mut Display<Table>, rx: &mpsc::Receiver<()>) {
 }
 
 #[test]
+fn seeded_close_keeps_newer_drafts_and_leaves_save_available() {
+    let show = |frame, _| Ok(frame);
+    assert!(!open("2").dispatch(Input::Close, show).unwrap());
+    let (mut app, wake) = open_with_wake("2\t=A1*3");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "5").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    for _ in 0..2 {
+        assert!(app.dispatch(Input::Close, show).unwrap());
+        assert_eq!(app.host.focus(), Some(app.host.find("keep").unwrap()));
+    }
+    let stale = pointer(&app, "discard").map(|input| app.targets().capture(input));
+    let edit = draft.replace(0..1, "7").unwrap().unwrap();
+    assert!(app.deliver(app.targets().edit(edit), show).unwrap());
+    for message in stale {
+        assert!(app.deliver(message, show).unwrap());
+    }
+    assert!(app.host.find("discard").is_none());
+    assert_eq!(app.host.field_text(face.field.node), "7");
+    assert!(app.dispatch(Input::Close, show).unwrap());
+    let key = |name| Input::Stroke(name, Held::default(), false);
+    assert!(app.dispatch(key("Escape"), show).unwrap());
+    assert!(app.host.find("discard").is_none());
+    click(&mut app, "apply");
+    settle(&mut app, &wake);
+    assert!(app.dispatch(Input::Close, show).unwrap());
+    click(&mut app, "keep");
+    assert_eq!(export(&mut app), "7\t=A1*3");
+    assert!(app.dispatch(Input::Close, show).unwrap());
+    assert!(app.dispatch(key("Tab"), show).unwrap());
+    assert_eq!(app.host.focus(), app.host.find("discard"));
+    assert!(app
+        .dispatch(Input::Stroke("Enter", Held::default(), true), show)
+        .unwrap());
+    assert!(!app.dispatch(key("Enter"), show).unwrap());
+}
+
+#[test]
+fn seeded_close_discard_requires_a_current_confirmation() {
+    let (mut app, wake) = open_with_wake("2");
+    click(&mut app, "clear-cells");
+    settle(&mut app, &wake);
+    let show = |frame, _| Ok(frame);
+    assert!(app.dispatch(Input::Close, show).unwrap());
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    assert!(app.host.find("discard").is_none());
+    click(&mut app, "redo");
+    settle(&mut app, &wake);
+    assert!(app.dispatch(Input::Close, show).unwrap());
+    let [down, up] = pointer(&app, "discard");
+    assert!(app.dispatch(down, show).unwrap());
+    assert!(!app.dispatch(up, show).unwrap());
+}
+
+#[test]
 fn seeded_retry_recalculates_the_edit_and_preserves_the_draft() {
     let app = retry::run(
         Source {
@@ -774,7 +831,7 @@ fn seeded_arrow_keys_keep_the_active_row_visible() {
     }
 }
 
-fn click(display: &mut Display<Table>, id: &str) {
+fn pointer(display: &Display<Table>, id: &str) -> [Input; 2] {
     let cell = display.host.find(id).unwrap();
     let clicked = display
         .host
@@ -786,7 +843,11 @@ fn click(display: &mut Display<Table>, id: &str) {
         .unwrap()
         .rect;
     let (x, y) = (clicked.x + 8, clicked.y + 8);
-    for event in [Input::Down(x, y), Input::Up(x, y)] {
+    [Input::Down(x, y), Input::Up(x, y)]
+}
+
+fn click(display: &mut Display<Table>, id: &str) {
+    for event in pointer(display, id) {
         display.dispatch(event, |frame, _| Ok(frame)).unwrap();
     }
 }
