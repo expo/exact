@@ -423,13 +423,8 @@ fn check_conditional_columns(depth: usize, leaf: &str) {
     assert!(script.contains("s0+resources[0].value[0]"));
 }
 
-#[test]
-fn route_projection_lowers_nested_conditionals_on_workers() {
-    check_conditional_columns(126, "text(`${d0 + screen.width}`)");
-}
-
-#[test]
-fn route_projection_forwards_props_through_conditional_components() {
+/// The longest chain a view may inline: 32 components that each pass `value` on.
+fn forwarding_components() -> String {
     let mut view = String::from("C0(value=d0 + screen.width)\n");
     for n in 0..32 {
         writeln!(view, "component C{n}(value: number):").unwrap();
@@ -440,7 +435,29 @@ fn route_projection_forwards_props_through_conditional_components() {
             writeln!(view, "      C{}(value=value)", n + 1).unwrap();
         }
     }
-    check_conditional_columns(110, &view);
+    view
+}
+
+#[test]
+fn route_projection_lowers_conditional_columns_on_workers() {
+    check_conditional_columns(80, "text(`${d0 + screen.width}`)");
+}
+
+#[test]
+fn route_projection_forwards_props_on_workers() {
+    check_conditional_columns(1, &forwarding_components());
+}
+
+#[test]
+#[ignore = "hourly: 126 conditional columns publish on workers"]
+fn route_projection_lowers_nested_conditionals_on_workers() {
+    check_conditional_columns(126, "text(`${d0 + screen.width}`)");
+}
+
+#[test]
+#[ignore = "hourly: the forwarding components publish under 110 conditional columns"]
+fn route_projection_forwards_props_through_conditional_components() {
+    check_conditional_columns(110, &forwarding_components());
 }
 
 #[test]
