@@ -606,6 +606,16 @@ the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
+
+Outside animation, sample up to eight consecutive plain edits already
+queued for one window, field generation, displayed frame and draft
+base. Require consecutive revisions. Run each input action in order.
+The engine can defer intermediate frames behind its first unshown
+revision. Stop sampling on composition, a pending deadline or request,
+or any other message. Keep the next message with its original target
+and frame. [Check the final text and reject a stale press](../host/windows/tests/window.rs)
+before accepting a fresh press.
+
 An optional single-line `submit` action takes no arguments and cannot
 write the draft. On plain Enter outside composition, flush the edits
 then post `Targets::submit` in order. Skip key repeats. Require the

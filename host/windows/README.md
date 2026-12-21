@@ -596,6 +596,11 @@ row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
 action. After assigning the input, you can set other local states to
 number, boolean or string literals. Keep those states transient.
+
+Windows runs your input action for each edit in order. During fast
+typing it can draw the result of several edits together. Enter and
+composition end the group. A click still belongs to the frame the
+user saw when they pressed the button.
 [Chat](../../apps/chat/app.contract) keys the results pane by query
 so its scroll position resets with the cursor.
 
