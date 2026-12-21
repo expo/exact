@@ -115,17 +115,15 @@ pub(crate) fn changing(plan: &Plan) -> bool {
     parts(plan).keys().any(|&site| {
         [AccessibilityRole, AccessibilityElementsHidden, Inert]
             .into_iter()
-            .any(|id| {
-                props::binding(plan, site, id).is_some_and(|b| crate::active::depends(plan, b.expr))
-            })
+            .filter_map(|id| props::binding(plan, site, id))
+            .any(|b| crate::active::depends(plan, b.expr))
     })
 }
 
 // A retained static placeholder lacks the attributes read by a live ancestor.
 pub(crate) fn needs_rows(plan: &Plan, site: usize) -> bool {
-    let parts = parts(plan);
     let ancestors = crate::mode::ancestry(plan, Some(NodesId(site as u32)));
-    !parts.is_empty()
+    !parts(plan).is_empty()
         && ancestors.map(|id| id.0 as usize).any(|site| {
             let p = part(plan, site);
             p.computed || p.role == Some("list") && may_be_empty(plan, site)
@@ -136,16 +134,18 @@ pub(crate) fn needs_rows(plan: &Plan, site: usize) -> bool {
 // Contract has no hidden attribute on rows. The live printer represents
 // presence attributes by an empty string and absence by null.
 pub(crate) fn excluded(row: SsrNode) -> bool {
+    let visibility = row.style.get(StyleId::Visibility);
     row.props.bool(PropId::AccessibilityElementsHidden) == Some(true)
         || row.props.bool(PropId::Inert) == Some(true)
         || matches!(row.style.get(StyleId::Display), RowValue::Enum("none"))
-        || matches!(
-            row.style.get(StyleId::Visibility),
-            RowValue::Enum("hidden" | "collapse")
-        )
+        || matches!(visibility, RowValue::Enum("hidden" | "collapse"))
 }
 
-const EXCLUDED: &str = "a=>a['aria-hidden']||a.hidden!=null||a.inert!=null||/(^|;)(display:none|visibility:(hidden|collapse));/.test(a.style)";
+fn live_exclusion(plan: &Plan) -> String {
+    const PREFIX: &str = "(hostStyles?.[a['data-site']]??'')+";
+    let fixed = crate::control_emission::pick(plan.facts.development, PREFIX);
+    format!("a=>a['aria-hidden']||a.hidden!=null||a.inert!=null||/(^|;)(display:none|visibility:(hidden|collapse));/.test({fixed}a.style)")
+}
 
 fn header_id(plan: &Plan, id: usize) -> String {
     direct(plan, id, PropId::Id).map_or_else(|| format!("{HEADER}{id}"), str::to_owned)
@@ -217,7 +217,7 @@ impl Part {
             let body = project.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
         } else if self.role == Some("list") && may_be_empty(plan, site) {
-            format!("(c=>{{if(c.children.every(i=>({EXCLUDED})(i.attrs)))c.attrs.role='group';return c}})({row})")
+            format!("(c=>{{if(c.children.every(i=>({})(i.attrs)))c.attrs.role='group';return c}})({row})", live_exclusion(plan))
         } else {
             row
         };
@@ -226,7 +226,7 @@ impl Part {
         }
         let attrs = format!("role:'listitem','{WRAP}':''");
         if may_hide(plan, &plan.node(NodesId(site as u32))) {
-            format!("(r=>({{tag:'div',key:'g{site}'+k,attrs:{{{attrs},'aria-hidden':({EXCLUDED})(r.attrs)}},children:[r]}}))({row})")
+            format!("(r=>({{tag:'div',key:'g{site}'+k,attrs:{{{attrs},'aria-hidden':({})(r.attrs)}},children:[r]}}))({row})", live_exclusion(plan))
         } else {
             format!("{{tag:'div',key:'g{site}'+k,attrs:{{{attrs}}},children:[{row}]}}")
         }
@@ -237,8 +237,7 @@ fn may_be_empty(plan: &Plan, site: usize) -> bool {
     let card = NodesId(site as u32);
     let arm = plan.node(card).arm;
     let parent = Some(card);
-    let fixed = plan.nodes_at(parent, arm).any(|(_, n)| !may_hide(plan, &n));
-    !fixed
+    plan.nodes_at(parent, arm).all(|(_, n)| may_hide(plan, &n))
         && !plan.regions_at(parent, arm).any(|(_, region)| {
             if region.kind != RegionKind::Each
                 || !crate::list_window::single_row(plan, region)

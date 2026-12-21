@@ -273,6 +273,11 @@ for (const [fixture, before, after] of [
   test(`section list names and item ownership follow ${fixture}`, async () => {
     async function check(tab, expected, label) {
       const roles = await lists(tab, expected);
+      expect(await tab.evaluate(`document.querySelector('[role="null"]')===null`)).toBe(true);
+      if (fixture === 'exclusions') {
+        const cards = await tab.evaluate(`[...document.querySelectorAll('section>div')].map(e=>e.role)`);
+        expect(cards).toEqual(Array(5).fill(expected.length ? 'list' : 'group'));
+      }
       if (fixture === 'collision' || fixture === 'id-loop') {
         expect(await tab.evaluate("document.querySelector('header[id], [role=list][aria-label], [role=list][aria-labelledby]')===null")).toBe(true);
       }

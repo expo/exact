@@ -235,16 +235,22 @@ fn grouped_list_browser_products() {
         section:
           header:
             text "Visibility"
+          row visibility="hidden":
+            text "Valley"
           row visibility=(on ? "visible" : "hidden"):
             text "Atlas"
         section:
           header:
             text "Collapse"
+          row role="note" visibility="collapse":
+            text "Trail"
           row role="note" visibility=(on ? "visible" : "collapse"):
             text "Map"
         section:
           header:
             text "Display"
+          row display="none":
+            text "Summit"
           row display=(on ? "flex" : "none"):
             text "Guide"
         section:
