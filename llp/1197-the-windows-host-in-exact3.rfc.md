@@ -334,6 +334,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   across repaints and discard them on unmount. A missing key cannot
   start I/O. [Check](../host/windows/tests/files/folder.rs) foreign
   keys, replacement, resizing and dismissal. Reject loose image plans.
+  Expand and collapse the same mounted preview. While expanded,
+  step through picture keys on the current filtered page, retaining
+  failed items in order. On return reveal the selected file in the
+  list or its group in Photos. [Check the mounted copy and both return
+  paths](../host/windows/tests/files/selection.rs).
 - **Thumbnails.** A press on **Photos** requests up to four matching
   pictures in filtered page order, starting with the group containing
   the selected picture. Changing groups issues a fresh request.

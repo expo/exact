@@ -973,6 +973,12 @@ or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
+In an image preview, choose **Expand** or press Ctrl+Enter. Left and
+Right move through pictures on the filtered page. Home and End jump
+to the first and last picture on that page. You can move past an
+unreadable file. Press Escape to return to the list or the matching
+group in Photos. Press it again to hide the preview.
+
 In a text preview, choose **Expand** or press Ctrl+Enter. Page Down,
 Page Up, Home, End and the vertical arrows now scroll the text.
 Press Escape or Ctrl+Enter to bring the selected row back into view

@@ -1111,7 +1111,10 @@ extension SessionView {
     viewport = size
     self.font = font
     viewportInsets = insets
-    if publish && result > 0 { take() }
+    if publish && result > 0 {
+      if previous != size { sampleSheetPresenter(self) }
+      take()
+    }
     if publish && previous != size && rotatingFrom == nil && acknowledgement == nil {
       settleWindowPlacement(self, from: previous)
     }
@@ -1123,6 +1126,7 @@ extension SessionView {
 // Default zero-cost viewport sample hooks when `FoldHost.swift` is not linked (`P9`).
 // Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
 private func prepareFoldHost(_: some UIView) {}
+private func sampleSheetPresenter(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}
 
 @inline(__always)
