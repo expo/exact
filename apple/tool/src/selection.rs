@@ -399,7 +399,7 @@ mod tests;
 
 /// Only UIKit reads the accent mask to follow a view's tint.
 pub fn native_hints(plan: &Plan) -> bool {
-    shortcuts(plan) || shared_native_hints(plan) || exact_core_link::plan_paints_accent(plan)
+    shared_native_hints(plan) || exact_core_link::plan_paints_accent(plan)
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
@@ -759,16 +759,18 @@ pub fn status_role(plan: &Plan) -> bool {
     property_values(plan, PropId::AccessibilityRole).any(|code| names_role(plan, code, &["status"]))
 }
 
+fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {
+    node_styles(plan, node)
+        .any(|b| b.is_style(StyleId::Appearance) && literal_string(plan, b.expr) == Some("none"))
+}
+
 pub(crate) fn radio_segments(plan: &Plan) -> bool {
     use exact_scene::Role;
     let has = |role: Role| {
         plan.nodes.iter().any(|node| {
             crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
                 .is_some_and(|b| names_role(plan, b.expr, &[role.name()]))
-                && !node_styles(plan, &node).any(|b| {
-                    b.id == StyleId::Appearance as u16
-                        && literal_string(plan, b.expr) == Some("none")
-                })
+                && !appearance_none(plan, &node)
                 && (role == Role::Radiogroup
                     || native_kind(plan, &node) == Some(exact_scene_images::Kind::Button))
         })
@@ -953,21 +955,42 @@ pub fn pinned_headers(plan: &Plan) -> bool {
     })
 }
 
-pub fn header_search(plan: &Plan) -> bool {
+fn projects_bar(plan: &Plan, header: &NodesRow) -> bool {
+    !appearance_none(plan, header)
+        && !header.parent.is_some_and(|route| {
+            node_props(plan, &plan.node(route)).any(|b| {
+                b.is_prop(PropId::NavigationBar) && literal_string(plan, b.expr) == Some("none")
+            })
+        })
+}
+
+fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     plan.router.is_some()
-        && fields::inputs(plan).any(|node| {
-            node_props(plan, &node).any(|b| {
-                b.id == PropId::Type as u16
-                    && literal_string(plan, b.expr).is_none_or(|value| value == "search")
-            }) && mounts.ancestors(&node).into_iter().any(|parent| {
-                node_props(plan, &plan.node(parent)).any(|b| {
-                    b.id == PropId::SemanticTag as u16
-                        && literal_string(plan, b.expr) == Some("header")
-                })
+        && nodes.any(|node| {
+            mounts.ancestors(&node).into_iter().any(|parent| {
+                let header = plan.node(parent);
+                node_props(plan, &header).any(|b| {
+                    b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("header")
+                }) && (!bar || projects_bar(plan, &header))
             })
         })
+}
+
+pub fn header_search(plan: &Plan) -> bool {
+    let search = fields::inputs(plan).filter(|node| {
+        node_props(plan, node).any(|b| {
+            b.id == PropId::Type as u16
+                && literal_string(plan, b.expr).is_none_or(|value| value == "search")
+        })
+    });
+    in_header(plan, search, false)
+}
+
+pub fn header_shortcuts(plan: &Plan) -> bool {
+    let bound = |node: &NodesRow| has_prop(plan, node, PropId::AccessibilityKeyShortcuts);
+    in_header(plan, plan.nodes.iter().filter(bound), true)
 }
 
 pub fn navigation_chrome(plan: &Plan) -> bool {

@@ -1297,6 +1297,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
         }
+        #[cfg(exact_shortcuts)]
+        if let Some(keys) = crate::carried::shortcut_prop(&row.properties) {
+            insert(sides, exact_scene::Shortcut::new(node), keys);
+        }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
             #[cfg(exact_host_appkit)]

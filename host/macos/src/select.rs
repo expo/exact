@@ -126,6 +126,7 @@ selection_flags! {
         audio: false,
         clipboard_writer: false,
         bar_menus: false,
+        shortcut_rows: false,
         arrangement: false,
         hatches: false,
         key_routes: false,
@@ -208,6 +209,7 @@ selection_flags! {
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents",
         shortcuts: true,
+        header_shortcuts: true,
         opening_keys: false,
         ordered_keys: false,
         prepare_editor: false,
@@ -667,6 +669,7 @@ pub(crate) fn select_with_modules(
     s.window_commands = exact_core_link::plan_uses_window_commands(plan);
     s.navigation_scroll =
         s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));
+    s.header_shortcuts = s.nav_chrome && s.shortcuts && selection::header_shortcuts(plan);
     s.header_search = s.nav_chrome && s.field && selection::header_search(plan);
     s.drag_links = selection::drag_links(plan);
     s.local_drops = selection::local_drops(plan);

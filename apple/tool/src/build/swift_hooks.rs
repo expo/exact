@@ -851,7 +851,14 @@ impl SwiftHooks {
     fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_shadow(out, self);
         swift_sources! { out;
-            self.shortcuts => [include_str!("../../../swift/Shortcuts.swift")];
+            self.shortcuts => [
+                include_str!("../../../swift/Shortcuts.swift"),
+                "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
+                swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
+                " }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
+                swift(self.field, "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput", "nil"),
+                " }\n"
+            ];
             self.uses_menu_interactions() => ["@MainActor func hasMenuInteraction(_ view: UIView) -> Bool { view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n"]
                 else "@MainActor @inline(__always) func hasMenuInteraction(_ view: UIView) -> Bool { false }\n";
             self.colour_scopes => [

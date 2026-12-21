@@ -43,6 +43,7 @@ const NON_APPLIER: &[&str] = &[
     "FoldContinuous.swift",
     "KeyboardHost.swift",
     "FieldKeys.swift",
+    "Shortcuts.swift",
     "GlyphTextView.swift",
     "IbexCarrier.swift",
 ];

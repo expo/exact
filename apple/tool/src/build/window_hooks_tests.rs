@@ -16,7 +16,7 @@ fn only_shortcuts_and_reloadable_windows_link_key_commands() {
         hooks.emit(&mut source);
         source.contains("override var keyCommands")
     };
-    assert!(crate::selection::native_hints(&keys));
+    assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
     for navigation in [false, true] {
         assert!(!links(&plain, navigation, false));

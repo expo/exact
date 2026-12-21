@@ -47,8 +47,7 @@ extension ScreenController {
         exact_snapshot_side_text(scene.raw, SceneTable.shortcut.rawValue, UInt64(id), $0)
       }
       guard !text.isEmpty, let node = scene.node(id), node.flags & SceneFlag.pressable != 0,
-        node.width > 0 || node.height > 0
-          || scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil,
+        node.width > 0 || node.height > 0 || shortcutBarItem(scene, id),
         scene.acceptsTarget(id, generation: node.generation)
       else { continue }
       for token in text.split(whereSeparator: \.isWhitespace) {
@@ -65,13 +64,20 @@ extension ScreenController {
   }
 
   @objc private func activateShortcut(_ command: UIKeyCommand) {
-    guard let host = soleSession, let scene = host.snapshot,
-      let target = command.propertyList as? [UInt32], target.count == 2,
-      keyCommands?.contains(where: {
+    guard let host = soleSession, let target = command.propertyList as? [UInt32], target.count == 2
+    else { return }
+    func current() -> Bool {
+      keyCommands?.contains {
         $0.input == command.input && $0.modifierFlags == command.modifierFlags
           && $0.propertyList as? [UInt32] == target
-      }) == true
-    else { return }
+      } == true
+    }
+    guard current() else { return }
+    if let editor = shortcutEditor(host), editor.markedTextRange != nil {
+      editor.unmarkText()
+      guard host === soleSession, current() else { return }
+    }
+    guard let scene = host.snapshot else { return }
     host.dispatchPress(target[0], generation: target[1], snapshot: scene)
   }
 }

@@ -209,14 +209,8 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.timer_delays = plan.has_timer_delays();
-        if standalone && self.config.timer_delays && self.own.is_none() {
-            self.own = Some(Own::Core);
-        }
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        if self.config.button_metrics && self.own.is_none() {
-            self.own = Some(Own::Core);
-        }
         self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
@@ -257,6 +251,7 @@ impl Selected {
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !screen
+            && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
         {
             return Ok(());
@@ -784,6 +779,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.button_metrics, "exact_button_metrics"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.shortcut_rows, "exact_shortcuts"),
             (plan.arrangement, "exact_arrangement"),
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
@@ -929,6 +925,7 @@ pub struct CoreArchivePlan {
     pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
+    pub shortcut_rows: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -1006,11 +1003,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    if links_path.is_none() && (plan.audio || plan.hatches || plan.wakelock || plan.orientationlock)
-    {
-        return Err(
-            "Generate per-app links for audio, hatches, wakelock or orientationlock.".into(),
-        );
+    let screen = plan.wakelock || plan.orientationlock;
+    if links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) {
+        return Err("Generate per-app links for the selected UIKit providers.".into());
     }
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {

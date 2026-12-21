@@ -35,10 +35,12 @@ struct MacKeyChord: Hashable {
   }
 
   var belongsToEditor: Bool {
-    modifiers.intersection([.command, .control]).isEmpty
+    let arrows = NSUpArrowFunctionKey...NSRightArrowFunctionKey
+    return modifiers.intersection([.command, .control]).isEmpty
       || (modifiers == [.command, .option] && key == "V")
-      || (modifiers == .command
-        && (key == "a" || key == "c" || key == "v" || key == "x" || key == "z" || key == "Z"))
+      || (modifiers == .command && ["a", "c", "v", "x", "z", "Z"].contains(key))
+      || (modifiers.subtracting(.shift) == .command && key.utf16.count == 1
+        && key.utf16.first.map { arrows.contains(Int($0)) } == true)
   }
 
   var formatsMarkdown: Bool { modifiers == .command && macMarkdownCommand(key) != nil }
@@ -69,8 +71,7 @@ struct MacKeyChord: Hashable {
   /// `"Control+S"`, `"Alt+Enter"` into a normalized `MacKeyChord` (`LLP 1258.001` D2).
   static func parse(_ spec: String) -> MacKeyChord? {
     var token = spec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if token == "+" { token = "plus" }
-    if token.hasSuffix("++") { token = String(token.dropLast()) + "plus" }
+    if token == "+" || token.hasSuffix("++") { token = token.dropLast() + "plus" }
     let parts = token.split(separator: "+", omittingEmptySubsequences: false)
     guard let last = parts.last, let key = logicalKey(last) else { return nil }
     var modifiers: NSEvent.ModifierFlags = []
@@ -467,11 +468,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
-    if refresh {
-      for chord in keyItems.keys { syncKey(chord) }
-    } else {
-      for chord in editorKeys { syncKey(chord) }
-    }
+    if refresh { return keyItems.keys.forEach(syncKey) }
+    editorKeys.forEach(syncKey)
   }
 
   @MainActor
@@ -541,10 +539,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     {
       return false
     }
-    for id in nodes {
-      if host.performAccessiblePress(id, shortcut: host.isWindowKey) { return true }
-    }
-    return false
+    return nodes.contains { host.performAccessiblePress($0, shortcut: host.isWindowKey) }
   }
 
   func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {

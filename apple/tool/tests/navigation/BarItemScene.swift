@@ -167,6 +167,12 @@ final class Snapshot {
   }
 }
 
+func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil
+}
+
+@MainActor func shortcutEditor(_ host: SessionView) -> UITextInput? { host.editor }
+
 class ScreenController: UIViewController {
   var soleSession: SessionView?
 }
@@ -176,6 +182,7 @@ final class FakeModals {
 }
 
 final class SessionView: UIView {
+  let editor = UITextField()
   var snapshot: Snapshot?
   var mountedRoots: [UInt32] = []
   func mount(
@@ -327,7 +334,11 @@ struct ChromeBarItemsMain {
       restore.modifierFlags == [.command, .shift] && restore.title == "Restore", "header chord")
     check(commands.contains { $0.input == "+" && $0.modifierFlags == .command }, "plus shortcut")
     check(commands.contains { $0.input == "\r" && $0.modifierFlags == .control }, "second chord")
+    session.editor.setMarkedText("draft", selectedRange: NSRange(location: 5, length: 0))
+    check(session.editor.markedTextRange != nil, "missing composition")
     _ = screen.perform(restore.action, with: restore)
+    check(
+      session.editor.markedTextRange == nil && session.editor.text == "draft", "marked shortcut")
     check(session.pressed.count == 1 && session.pressed.first?.0 == 23, "shortcut press")
     session.pressed.removeAll()
     snap.blockedTargets.insert(23)
