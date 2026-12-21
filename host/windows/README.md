@@ -169,6 +169,13 @@ aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
+For video, choose **Expand** or press Ctrl+E to hide the queue.
+Resize the window to give the picture more room, even while paused.
+The timeline, volume and playback controls stay available. Press
+Escape or choose **Show queue** to return to the playing row.
+Changing tracks also brings the queue back. The picture scales
+from a frame of at most 960 by 540 pixels.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
@@ -581,6 +588,13 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+For a total below the prices, select C2 and press Shift+Down five
+times. Choose **Sum in C8** beside the range address. This enters
+`=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
+For a row the total goes on the right. Select at least two cells
+in one row or column. The command needs an empty input and a blank
+destination inside the table.
+
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
 E4 now contains `=SUM(D$2:D4)`. The dollar sign fixes the first row.
@@ -889,6 +903,9 @@ the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages
 and name searches. It keeps any new text you typed in the filter.
+Back highlights the folder you left if its name is still visible.
+Use Up or Down to continue from that row. Editing the filter while
+the parent loads cancels the highlight.
 Choose **Forward** or press Alt+Right or Browser Forward in the list
 to retrace those steps. The folder must still appear on the current
 page under the same name. After a text search, Forward opens page one
@@ -952,6 +969,13 @@ replacements can still exhaust a limit and end the preview.
 The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
+
+To reveal a row after a resource loads, use a keyed change task
+like the one in [Files](../../apps/files/app.contract). With one
+native input, the task can run one `scrollIntoView` command. Use
+literal arguments or read state and derives directly. Put the
+condition in the task gate. This keeps the task from writing the
+draft, changing focus or triggering itself.
 
 Add `submit=searchFolder` to a single-line input to handle Enter.
 Use an action without parameters. Read the bound string there and
