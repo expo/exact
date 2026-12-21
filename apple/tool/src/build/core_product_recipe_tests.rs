@@ -57,6 +57,31 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
+    for (sibling, stacking) in [("", false), ("      box height=80\n", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column position="relative":
+{sibling}      column height=40:
+        text "Badge" position="absolute" top=0 left=0
+"#
+        ))
+        .unwrap();
+        let selected = registered_product(&plan, Own::Core, false, false);
+        for target in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+            let archive = selected.ios_plan(false, ("rust", target, "session"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(NO_STD)),
+                !stacking,
+                "{target}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_computed_after_selects_the_delay_reader() {
     for simulator in [false, true] {
         assert!(archive_recipes(simulator)

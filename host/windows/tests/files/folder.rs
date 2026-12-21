@@ -808,9 +808,18 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         display.host.text("detail").as_deref(),
         Some("Breakfast    /    3 bytes")
     );
-    assert!(display.host.find("selection").is_some());
-    assert_eq!(display.host.focus(), display.host.find("selection"));
+    assert!(display.host.find("preview").is_some());
+    assert_eq!(display.host.text("content"), None);
     key(&mut display, "Enter", plain, false);
+    assert_eq!(display.host.text("content").as_deref(), Some("tea"));
+    key(&mut display, "Escape", plain, false);
+    assert_eq!(display.host.text("content"), None);
+    assert_eq!(display.host.focus(), display.host.find("preview"));
+    key(&mut display, "Enter", plain, false);
+    assert_eq!(display.host.text("content").as_deref(), Some("tea"));
+    key(&mut display, "Enter", plain, false);
+    assert_eq!(display.host.text("content"), None);
+    click(&mut display, "selection");
     assert_eq!(display.host.text("detail"), None);
     let folder = display.host.find("open-1").unwrap();
     let row = display
@@ -848,7 +857,17 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     key(&mut display, "Home", plain, false);
     display.dispatch(Input::Context(None), show).unwrap();
     let file = display.host.shortcut().unwrap();
-    assert!(!file.actions[0].1);
+    assert_eq!(file.actions[0], ("Preview".into(), true));
+    display.host.invoke_shortcut(&file, 0).unwrap();
+    display.dispatch(Input::Tick, show).unwrap();
+    settle(&mut display);
+    assert_eq!(display.host.text("content").as_deref(), Some("tea"));
+    display.dispatch(Input::Context(None), show).unwrap();
+    let hide = display.host.shortcut().unwrap();
+    assert_eq!(hide.actions[0], ("Hide preview".into(), true));
+    display.host.invoke_shortcut(&hide, 0).unwrap();
+    display.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(display.host.text("content"), None);
     filter(&mut display, "Morn");
     key(&mut display, "ArrowDown", plain, false);
     display.dispatch(Input::Context(None), show).unwrap();

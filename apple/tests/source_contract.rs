@@ -588,6 +588,14 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
 }
 
 #[test]
+fn bundled_plan_requests_safe_mapping() {
+    let applier = include_str!("../swift/Applier.swift");
+    let (_, loader) = applier.split_once("func loadBundledPlan()").unwrap();
+    let (body, _) = loader.split_once("\n}").unwrap();
+    assert!(body.contains("Data(contentsOf: url, options: .mappedIfSafe)"));
+}
+
+#[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
     let split = include_str!("../swift/SplitHost.swift");

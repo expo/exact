@@ -1163,6 +1163,56 @@ pub(crate) fn record_hero_preload(
     }
 }
 
+pub(crate) fn dialog(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_scene::Role;
+
+    crate::plan::bindings(plan, node).any(|b| {
+        if b.kind != exact_plan::BindingKind::Prop {
+            return false;
+        }
+        match PropId::from_wire(b.id) {
+            Some(PropId::SemanticTag) => {
+                crate::plan::literal_string(plan, b.expr) == Some("dialog")
+            }
+            Some(PropId::AccessibilityRole) => {
+                crate::mode::literal(plan, b.expr).is_some_and(|s| {
+                    matches!(
+                        Role::authored(&s),
+                        Ok(Some(Role::Dialog | Role::Alertdialog))
+                    )
+                })
+            }
+            _ => false,
+        }
+    })
+}
+
+pub(crate) fn dialog_named(plan: &Plan, site: usize) -> bool {
+    let given = |id| {
+        binding(plan, site, id).is_some_and(|b| {
+            crate::mode::literal(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
+        })
+    };
+    given(PropId::AccessibilityLabel)
+        || given(PropId::AccessibilityLabelledBy)
+        || given(PropId::Title)
+        // Only a compiler-marked alert title generates a label reference.
+        || alert_parts(plan, site, "title").next().is_some()
+}
+
+fn alert_parts<'a>(
+    plan: &'a Plan,
+    site: usize,
+    part: &'static str,
+) -> impl Iterator<Item = usize> + 'a {
+    let parent = exact_plan::NodesId(site as u32);
+    plan.children(Some(parent), plan.node(parent).arm)
+        .0
+        .iter()
+        .copied()
+        .filter(move |&i| literal(plan, i, PropId::AlertPart).as_deref() == Some(part))
+}
+
 fn alert_targets(
     plan: &crate::plan::Plan,
     site: usize,
@@ -1172,13 +1222,7 @@ fn alert_targets(
         ("title", "aria-labelledby"),
         ("message", "aria-describedby"),
     ] {
-        let candidates: Vec<_> = (0..plan.nodes.len())
-            .filter(|&i| {
-                plan.node(exact_plan::NodesId(i as u32)).parent
-                    == Some(exact_plan::NodesId(site as u32))
-                    && literal(plan, i, PropId::AlertPart).as_deref() == Some(part)
-            })
-            .collect();
+        let candidates: Vec<_> = alert_parts(plan, site, part).collect();
         if candidates.len() > 1 {
             return Err(format!(
                 "alert {site} has duplicate {part} sites {candidates:?}; keep one marked part"

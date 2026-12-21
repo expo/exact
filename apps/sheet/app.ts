@@ -237,10 +237,18 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean): 
   for (const edit of edits) {
     if (edit.fill) {
       const across = edit.fill === "right"
-      if ((!across && edit.fill !== "down") ||
+      if ((!across && edit.fill !== "down" && edit.fill !== "clear") ||
           edit.row < 0 || edit.height < 1 || edit.row + edit.height > data.length ||
           edit.column < 0 || edit.width < 1 || edit.column + edit.width > width) {
         return empty("Choose a range inside the table.")
+      }
+      if (edit.fill === "clear") {
+        const end = edit.column + edit.width
+        for (let r = edit.row; r < edit.row + edit.height; r++) {
+          data.at(r)!.fill("", edit.column, end)
+          for (let c = edit.column; c < end; c++) fills.delete(r * width + c)
+        }
+        continue
       }
       const count = across ? edit.height : edit.width
       const length = across ? edit.width : edit.height

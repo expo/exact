@@ -180,7 +180,7 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-fn authored_hatches(
+fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
     map: &contract::SourceMap,
@@ -188,7 +188,23 @@ fn authored_hatches(
     census: &mut crate::census::Census,
 ) {
     use crate::projection::props;
+    let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
+        if props::dialog(plan, &node)
+            && !props::dialog_named(plan, site)
+            && map
+                .node(site)
+                .is_none_or(|location| unnamed.insert(location))
+        {
+            census.record_refusal(
+                format!("node:{site}"),
+                refusal(
+                    crate::diagnostic::INPUT,
+                    "This dialog has no accessible name. A heading alone does not name the dialog.",
+                    r#"Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog"#,
+                ),
+            );
+        }
         for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
@@ -230,7 +246,7 @@ pub(crate) fn admit(
     style_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    authored_hatches(plan, manifest, map, app, census);
+    authored_nodes(plan, manifest, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =
