@@ -5993,8 +5993,14 @@ open files for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
 
 Search the file names and saved text locally in lowercase. Show an
-excerpt for each hit. Count lines only for the selected result to
-bound list steps. On **Open note**, resolve the key in this selection.
+excerpt for each hit. Count lines and nonoverlapping matches only
+for the selected result to bound list steps. **Preview** shows the
+saved Markdown source in a virtual list without taking a lease.
+Keep the chosen occurrence when returning to results. Reset it when
+the query or selection changes. Retire a pending press when the
+view, note, occurrence or search term changes.
+
+On **Open note**, resolve the key in this selection.
 Take the normal editing lease. Reopen the chosen path and require
 the same file identity and contents, including the signature. Never
 create a missing note from a search. Place the caret at the start of
