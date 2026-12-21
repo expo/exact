@@ -296,6 +296,10 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         r#"{"done":true,"message":{"role":"assistant","content":"Ocha"}}"#,
     );
     assert_eq!(app.host.text("reply").as_deref(), Some("Ocha"));
+    assert!(
+        app.host.find("new-message").is_none(),
+        "keep the next draft"
+    );
     assert!(app.host.find("copy-reply").is_some());
     assert!(app.host.find("save-reply").is_some());
     // A fast reply may arrive between two clicks at the Send position.
@@ -471,12 +475,38 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             peer,
             &format!(r#"{{"done":true,"message":{{"role":"assistant","content":"reply {i}"}}}}"#),
         );
+        assert!(
+            app.host.find("new-message").is_some(),
+            "offer a fresh draft"
+        );
+        if i == 2 {
+            press(&mut app, "older");
+            assert!(app.host.find("new-message").is_none());
+            press(&mut app, "latest");
+            press(&mut app, "new-message");
+            let (revision, clear) = app.take_replacement().unwrap();
+            assert_eq!(revision, draft.revision());
+            assert_eq!(clear.range, Some([0, 4096]));
+            assert!(clear.text.is_empty());
+            assert!(!app.host.field_text(face.field.node).is_empty());
+            let edit = draft.replace(0..draft.units(), "").unwrap().unwrap();
+            app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+            assert!(app.host.find("new-message").is_none());
+            assert_eq!(app.host.text("reply").as_deref(), Some("reply 2"));
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            let edit = draft.replace(0..0, "Next").unwrap().unwrap();
+            app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        }
     }
     press(&mut app, "review");
     press(&mut app, "send");
     let (peer, _) = request(&listener, "POST /api/chat HTTP/1.1");
     assert!(app.host.find("older").is_none());
     reply(&mut app, peer, "not JSON");
+    assert!(app.host.find("new-message").is_none());
     for i in (2..=9).rev() {
         press(&mut app, "older");
         assert_eq!(app.host.text("reply").unwrap(), format!("reply {i}"));

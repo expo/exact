@@ -3743,6 +3743,7 @@ grow = [
   [69, "Recover a paused draft under a fresh name and move the document lease after checking the new text (LLP 1197 D6)."],
   [80, "Give document windows a native File menu and open notes without interrupting saves in the current window (LLP 1197 D6)."],
   [49, "Offer Format for Markdown documents and bind the choice to the focused selection (LLP 1197 D6)."],
+  [71, "Offer Save As without losing a pending autosave or opening a second picker during recovery (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3822,6 +3823,7 @@ grow = [
   [71, "Apply shared Markdown commands as one reversible Windows edit with the intended selection (LLP 1197 D2)."],
   [4, "Expose task list and completion edits in the Windows Markdown field (LLP 1197 D2)."],
   [40, "Continue one short Markdown list item with a bounded parse and an atomic text store edit (LLP 1197 D2)."],
+  [66, "Apply one UTF-16 replacement to the accepted Windows draft and restore its selection on undo and redo (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3902,6 +3904,8 @@ grow = [
   [12, "Check clipboard and chosen-document grants against the packaged manifest of a local form (LLP 1197 D1)."],
   [22, "Share Markdown commands and validate the edit target for both Windows menus (LLP 1197 D6)."],
   [79, "Search one page of small local text files through the existing directory grant and return bounded excerpts (LLP 1197 D1)."],
+  [92, "Route one setRangeText command to the live Windows field and reject competing requests before launch (LLP 1197 D2)."],
+  [43, "Settle up to eight queued edits of one Windows draft while preserving the next input and its displayed frame (LLP 1197 D1, D2)."],
 ]
 
 [[piece]]
@@ -4145,8 +4149,11 @@ grow = [
   [20, "Resolve the named media element for an opted-in desktop fastSeek command (LLP 1197 D1)."],
   [51, "Combine focus feedback with a button action in one frame and bound the wait with a compositor callback (LLP 1231.000 D3)."],
   [78, "Bound accessible list updates during passive scrolling and reconcile pending actions (LLP 1231.000 D3)."],
+  [33, "Resolve an opted-in desktop replacement against the unique editable field in the projected scene (LLP 1197 D2)."],
   [100, "Place the caret and drag a selection in the displayed single-line field layout (LLP 1231.000 D3)."],
   [40, "Skip the ground only beneath a full viewport of opaque rows with pixel-aligned edges (LLP 1231.000 D3)."],
+  [433, "Compose single-line edits on Wayland without publishing provisional text (LLP 1231.000 D3)."],
+  [114, "Expose committed field text, caret and selection to assistive clients on Wayland (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

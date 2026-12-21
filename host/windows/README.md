@@ -190,6 +190,11 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+After a complete reply, choose **New message** to clear the sent
+text and focus the editor. Ctrl+Z restores it. The exchange stays
+visible. This action disappears if you edit the draft, browse an
+earlier reply or start another review.
+
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
 Choose **Remove previous exchange** to send only the draft. Only
@@ -318,6 +323,13 @@ Select B2 and enter `=20+20` in **New value or formula**. Press Tab
 and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
+
+To change one number in a formula, select D2 and press F2 or click
+**Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
+Tab and Enter to apply the change. The selected cell changes only
+when you apply the draft. To load another cell, first apply or clear
+any different text you typed. In the grid, Escape reduces a range
+to one cell.
 
 To average the prices in the sample, select C8 and apply
 `=AVERAGE(C1:C7)`. The heading in C1 is skipped. Try `=MIN(C2:C7)`,
@@ -584,6 +596,11 @@ row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
 action. After assigning the input, you can set other local states to
 number, boolean or string literals. Keep those states transient.
+
+Windows runs your input action for each edit in order. During fast
+typing it can draw the result of several edits together. Enter and
+composition end the group. A click still belongs to the frame the
+user saw when they pressed the button.
 [Chat](../../apps/chat/app.contract) keys the results pane by query
 so its scroll position resets with the cursor.
 
@@ -601,6 +618,22 @@ on its search button and ignores repeated searches while waiting.
 Use a plain `textarea` to preserve line breaks when pasting text.
 Windows converts CRLF to LF before sending the edit. Use LF in the
 initial string. Enter inserts a line break. Tab leaves the field.
+
+### Load text into a live editor
+
+Enable `range-text` for a display with one editable field. Give the
+field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
+`setRangeText("draft", active.source, 0, 256, "end")` to replace
+the entire draft. The last offset is the field's maximum length.
+Windows clamps both UTF-16 offsets to the current text. An offset
+inside a surrogate pair cancels the edit.
+
+Omit the offsets and mode to replace the current selection. With
+offsets, choose `"select"`, `"start"`, `"end"` or the default
+`"preserve"`. Use one call per action and omit `focus`. A successful
+edit focuses the field. The input action receives changed text once.
+Undo in the field restores the old text and selection. A newer draft,
+an active composition or a result over `maxlength` cancels the request.
 
 ## Open a Markdown note
 
@@ -628,6 +661,13 @@ A dot before the file name means a save is pending. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
+
+To start another version, choose **File → Save As** or press
+Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
+before you keep editing. Earlier changes may already be saved in the
+original. Undo still works in the new file. If you cancel or pick a
+name that is taken, automatic saving continues in the original unless
+that file also failed to save.
 
 Select text and open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and

@@ -56,21 +56,22 @@ extension FrameObserver {
         if let offset = step["scroll"].flatMap(Double.init) {
           scroll?.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
         }
-        if let label = step["check-safe-top"] {
+        if let id = step["check-safe-top"] {
           let checkpoint = walkNext - 1
           var positions: [[CGFloat]] = []
           func sample() {
-            guard self.walk.count == checkpoint + 1,
-              let top = h.navigation.values.first?.topViewController?.viewIfLoaded,
-              let button = h.views.values.first(where: { $0.accessibilityLabel == label })
+            guard self.walk.count == checkpoint + 1 else { return }
+            afterFrameCommit(sample)
+            let view = h.views.first { h.testIdentifier($0.key) == id }?.value
+            guard let v = view, v.window === window,
+              let top = h.hostViewController(for: v)?.viewIfLoaded
             else { return }
             let guide = top.safeAreaLayoutGuide.layoutFrame
-            let position = [guide.minY, button.convert(button.bounds, to: top).minY]
+            let position = [guide.minY, v.convert(v.bounds, to: top).minY]
             if positions.last != position {
               positions.append(position)
               self.walk[checkpoint]["safeTops"] = positions
             }
-            afterFrameCommit(sample)
           }
           afterFrameCommit(sample)
         }
@@ -233,7 +234,8 @@ extension FrameObserver {
       #endif
       let labels = h.views.compactMap { id, v -> [String: Any]? in
         guard v is UILabel || v is UIButton else { return nil }
-        let text = (v as? UILabel)?.text ?? (v as? UIButton)?.currentTitle ?? ""
+        let btn = v as? UIButton
+        let text = (v as? UILabel)?.text ?? btn?.configuration?.title ?? btn?.currentTitle ?? ""
         let frame = v.convert(v.bounds, to: window).intersection(window.bounds)
         var at: UIView? = v
         var shown = v.window === window && !frame.isNull && !frame.isEmpty
