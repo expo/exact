@@ -1105,6 +1105,12 @@ the heading. To format several lines, select them and choose
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
 
+Press Ctrl+G or choose **Search → Go to heading** for the document
+outline. It opens at the current section. Compare duplicate titles
+by their parent and line number. Use Home, End, Page Up, Page Down
+and the arrows. Press Enter or double-click a row to jump. Press
+Escape to keep the selection. Long titles have a 160-character preview.
+
 Jump to the next heading with Ctrl+Page Down or the previous one with
 Ctrl+Page Up. Both commands are on the Search menu. They skip the
 current line and wrap around. The caret lands after the heading marker.
