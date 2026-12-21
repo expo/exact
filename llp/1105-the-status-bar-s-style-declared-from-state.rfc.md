@@ -50,7 +50,10 @@ no extra layout pass in the engine.
 
 The Apple build selects the controller source for a plan with a style
 or visibility declaration and for a reloadable host with native hints.
-An animation alone does not select the source.
+An animation alone does not select the source. Both development templates
+advertise the linked controller preferences as `system_bars` (LLP 1242 D2).
+Check that withholding that capability still admits animation alone, scroll
+policies and view margins in `loaded_scroll_policies_require_a_capable_template`.
 
 The linked app uses controller-based status bar appearance. The manifest's
 fixed `host.ios.statusBarHidden` option opts out of controller control on
