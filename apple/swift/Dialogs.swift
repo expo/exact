@@ -72,7 +72,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   private func clearDismissEpoch(for key: ObjectIdentifier) {
     guard let old = dismissEpochs.removeValue(forKey: key), old.ownsCloseTargets else { return }
-    deferredCloseTargets = deferredCloseTargets.filter { $0.value.epoch != old.epoch }
+    releaseCloseTargets(old.epoch)
+  }
+  private func releaseCloseTargets(_ epoch: UInt64) {
+    deferredCloseTargets = deferredCloseTargets.filter { $0.value.epoch != epoch }
     flushRetirements()
   }
   private func dismissBarrierSeq() -> UInt64 {
@@ -265,10 +268,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     return dialog?.commanded == 0 ? nil : dialog
   }
   func text(_ id: UInt32) -> String {
-    guard let s = host?.snapshot else { return "" }
-    return stringBytes {
-      exact_snapshot_side_text(s.raw, SceneTable.dialog.rawValue, UInt64(id), $0)
-    }
+    guard let raw = host?.snapshot?.raw else { return "" }
+    return stringBytes { exact_snapshot_side_text(raw, SceneTable.dialog.rawValue, UInt64(id), $0) }
   }
   func parts(_ id: UInt32) -> [ExactSceneDialogPart] {
     guard let s = host?.snapshot else { return [] }
@@ -439,19 +440,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         let handler: (AlertDelivery) -> Void = { [weak self, weak alert] deliver in
           guard let self, let host = self.host else { return }
           let current = host.snapshot
-          let validTarget =
+          var valid =
             alert != nil && self.controllers[part.owner] === alert
             && current?.node(target.node).map {
               $0.generation == target.generation && $0.flags & SceneFlag.disabled == 0
             } == true && current?.inert(target.node) == false
           #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-            let valid =
-              validTarget
-              && current?.authority.map {
-                $0.same(as: captured.authority)
-              } == true
-          #else
-            let valid = validTarget
+            valid = valid && current?.authority?.same(as: captured.authority) == true
           #endif
           guard valid || self.allowsRetiredAlertHandler() else { return }
           #if DEVELOPMENT || ACCEPTANCE
@@ -498,11 +493,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         bindDialogOwner(host, sheet, id, generation)
       }
       configure(sheet, r)
-    } else if r.kind == 4 {
-      controller.sheetPresentationController?.detents = [.medium(), .large()]
-      controller.sheetPresentationController?.prefersGrabberVisible = true
-    }
-    if r.kind == 3 {
+    } else {
       controller.popoverPresentationController?.delegate = self
       configurePopoverAnchor(for: controller, in: host, container: host)
     }
@@ -558,11 +549,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
     guard let host else { return false }
-    let queued = host.nativeInput(target, .activate)
     // UIKit dismisses before it invokes the alert action. Report that dismissal
     // after the activation in the input queue, including when its commit aborts.
-    close(.afterPostedTurn)
-    return queued
+    defer { close(.afterPostedTurn) }
+    return host.nativeInput(target, .activate)
   }
   private func activeDialogIDs(in s: Snapshot) -> [UInt32] {
     #if NAVIGATION
@@ -603,14 +593,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     let closing = Set(cascade.filter { presented[$0] != nil && attached($0) })
     let lowestDismissed = cascade.last { retired.contains($0) && attached($0) }
-    let clearPending: (UInt32) -> Void = { id in
-      guard self.pending?.1 == id else { return }
-      let seq = self.presented[id]?.seq ?? 0
-      (self.pending, self.pendingCascaded) = (nil, nil)
-      if seq > 0 { self.flushRetirements(above: seq) }
-    }
     let clearRetiredContent: ([UIViewController]) -> Void = { list in
-      for vc in list where vc.presentingViewController == nil {
+      for vc in list where vc.presentingViewController == nil && vc.viewIfLoaded is SceneContent {
         for subview in vc.viewIfLoaded?.subviews ?? [] { subview.removeFromSuperview() }
         for sublayer in vc.viewIfLoaded?.layer.sublayers ?? [] { sublayer.removeFromSuperlayer() }
       }
@@ -625,6 +609,18 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
       }
       return nil
+    }
+    func removeRetired(_ id: UInt32) -> (UIViewController, Presentation?) {
+      if pending?.1 == id {
+        let seq = presented[id]?.seq ?? 0
+        (pending, pendingCascaded) = (nil, nil)
+        if seq > 0 { self.flushRetirements(above: seq) }
+      }
+      let controller = removeController(id)!
+      removePendingShow(id)
+      actionShapes[id] = nil
+      host.worked("dialog-retirement", id)
+      return (controller, detach(id, retiring: true))
     }
     var retiredContent: [UIViewController] = []
     var skippedDismissingChild = false
@@ -641,31 +637,21 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         retire(detach(id, retiring: true))
         continue
       }
-      clearPending(id)
-      let retiringDismissEpoch = controllers[id].flatMap(inFlightDismissEpoch)
-      let controller = removeController(id)!
-      removePendingShow(id)
-      let retiredTarget = detach(id, retiring: true)
-      host.worked("dialog-retirement", id)
+      let epoch = controllers[id].flatMap(inFlightDismissEpoch)
+      let (controller, target) = removeRetired(id)
       if closing.contains(id) { auditDialogDetached(host) }
       if controller.viewIfLoaded is SceneContent { retiredContent.append(controller) }
       if id == lowestDismissed {
-        let toClear = retiredContent
-        retiredContent.removeAll()
-        retire(retiredTarget)
-        dismiss(id, controller, throughPresenter: true, animated: animated) { _ in
-          clearRetiredContent(toClear)
+        retire(target)
+        dismiss(id, controller, throughPresenter: true, animated: animated) { [retiredContent] _ in
+          clearRetiredContent(retiredContent)
         }
-      } else if let retiredTarget, let retiringDismissEpoch,
-        skippedDismissingChild || id == cascade.first
-      {
-        deferredCloseTargets[ObjectIdentifier(controller)] = (
-          retiringDismissEpoch, retiredTarget.shown
-        )
+        retiredContent.removeAll()
+      } else if let target, let epoch, skippedDismissingChild || id == cascade.first {
+        deferredCloseTargets[ObjectIdentifier(controller)] = (epoch, target.shown)
       } else {
-        retire(retiredTarget)
+        retire(target)
       }
-      actionShapes[id] = nil
     }
     for vc in retiredContent {
       if vc.presentingViewController == nil {
@@ -679,17 +665,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     for id in retired.subtracting(cascade).sorted(by: {
       (presented[$0]?.seq ?? 0) > (presented[$1]?.seq ?? 0)
     }) {
-      clearPending(id)
-      let controller = removeController(id)!
-      removePendingShow(id)
-      let dropped = detach(id, retiring: true)
-      host.worked("dialog-retirement", id)
-      let toClear = controller.viewIfLoaded is SceneContent ? [controller] : []
+      let (controller, target) = removeRetired(id)
       dismiss(id, controller, throughPresenter: true, animated: animated) { _ in
-        clearRetiredContent(toClear)
+        clearRetiredContent([controller])
       }
-      retire(dropped)
-      actionShapes[id] = nil
+      retire(target)
     }
     flushRetirements()
     for id in ids {
@@ -751,7 +731,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       {
         updatePreferredSize(controller, id, in: s)
       }
-      if fresh && row(id)?.commanded == 0 { show(id, animated: animated) }
     }
   }
   func retryPendingShows() {
@@ -759,13 +738,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     drainingPendingShows = true
     defer { drainingPendingShows = false }
     while let id = pendingShowOrder.first {
-      guard let queued = pendingShows[id],
-        host?.snapshot?.node(id)?.generation == queued.generation
-      else {
+      if let queued = pendingShows[id], host?.snapshot?.node(id)?.generation == queued.generation {
+        show(id, animated: queued.animated, fromQueue: true)
+      } else {
         removePendingShow(id)
-        continue
       }
-      show(id, animated: queued.animated, fromQueue: true)
       if pendingShowOrder.first == id { break }
     }
   }
@@ -781,8 +758,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let host, let presentedTarget = host.snapshot?.nativeTarget(id)
     else {
       removePendingShow(id)
-      publishRetiredStack()
-      return
+      return publishRetiredStack()
     }
     guard let owner = owner() else { return publishRetiredStack() }
     func captureOpener() -> SheetOpener? {
@@ -807,9 +783,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         if self?.pendingShows[id]?.seq == seq { self?.retryPendingShows() }
       }
     }
-    let ready =
+    let ownerReady =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
-      && owner.presentedViewController == nil && controller.presentingViewController == nil
+      && owner.presentedViewController == nil
+    let ready = ownerReady && controller.presentingViewController == nil
     let blockedByQueue = !fromQueue && !pendingShowOrder.isEmpty && pendingShowOrder.first != id
     guard !blockedByQueue, ready else {
       queueShow()
@@ -928,26 +905,21 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     auditDialogFocus(phase, target?.accessibilityLabel.map { [$0] } ?? [])
   }
   private func dismiss(
-    _ id: UInt32, _ controller: UIViewController, throughPresenter: Bool = false,
-    animated: Bool? = nil, ownsCloseTargets: Bool = false, closeMaxSeq: UInt64 = 0,
+    _ id: UInt32, _ controller: UIViewController, throughPresenter: Bool,
+    animated: Bool? = nil, closeMaxSeq: UInt64? = nil,
     attemptsLeft: Int = modalRetryLimit, epoch: UInt64? = nil,
     completed: ((UInt64) -> Void)? = nil
   ) {
     let controllerId = ObjectIdentifier(controller)
     let sheet = controller as? SheetController
-    let activeEpoch: UInt64
-    if let epoch {
-      guard dismissEpochs[controllerId]?.epoch == epoch else { return }
-      activeEpoch = epoch
-    } else {
+    if epoch == nil {
       clearDismissEpoch(for: controllerId)
       nextTransition &+= 1
-      activeEpoch = nextTransition
       dismissEpochs[controllerId] = (
-        epoch: activeEpoch, controller: { [weak controller] in controller },
-        ownsCloseTargets: ownsCloseTargets, maxSeq: closeMaxSeq
+        nextTransition, { [weak controller] in controller }, closeMaxSeq != nil, closeMaxSeq ?? 0
       )
     }
+    let activeEpoch = epoch ?? nextTransition
     var finished = false
     let finishOnce: @MainActor () -> Void = { [weak self, weak sheet] in
       guard !finished else { return }
@@ -957,12 +929,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         self?.dismissEpochs.removeValue(forKey: controllerId)
       }
       completed?(activeEpoch)
-      if ownsCloseTargets, let self {
-        self.deferredCloseTargets = self.deferredCloseTargets.filter {
-          $0.value.epoch != activeEpoch
-        }
-        self.flushRetirements()
-      }
+      if closeMaxSeq != nil { self?.releaseCloseTargets(activeEpoch) }
       self?.retryPendingShows()
       #if NAVIGATION
         self?.host?.presentWaitingModals()
@@ -993,8 +960,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           guard let controller else { return finishOnce() }
           self.dismiss(
             id, controller, throughPresenter: throughPresenter, animated: requestedAnimated,
-            ownsCloseTargets: ownsCloseTargets, closeMaxSeq: closeMaxSeq,
-            attemptsLeft: attemptsLeft - 1, epoch: activeEpoch, completed: completed)
+            closeMaxSeq: closeMaxSeq, attemptsLeft: attemptsLeft - 1, epoch: activeEpoch,
+            completed: completed)
         })
     }
     if dismisser.isBeingPresented || chain.contains(where: \.isBeingPresented)
@@ -1035,10 +1002,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       controller.presentingViewController != nil, !controller.isBeingDismissed
     {
       let closing = raw[start...].reversed().map { ($0.0, $0.1, presented[$0.0]?.seq ?? 0) }
-      let closeMaxSeq = closing.map(\.2).max() ?? 0
-      dismiss(
-        id, controller, throughPresenter: true, ownsCloseTargets: true, closeMaxSeq: closeMaxSeq
-      ) { [weak self] activeEpoch in
+      let closeMaxSeq = closing.lazy.map(\.2).max() ?? 0
+      dismiss(id, controller, throughPresenter: true, closeMaxSeq: closeMaxSeq) {
+        [weak self] activeEpoch in
         guard let self else { return }
         // UIKit can retain a child's presenter after detaching both controllers.
         // Only the live presentation chain can still own that child's Close.
@@ -1047,16 +1013,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           guard !live.contains(where: { $0.1 === controller }) else { return nil }
           let key = ObjectIdentifier(controller)
           if let deferred = self.deferredCloseTargets[key], deferred.epoch == activeEpoch {
-            self.deferredCloseTargets.removeValue(forKey: key)
             return (seq, deferred.target)
           }
           guard self.presented[node]?.seq == seq else { return nil }
           return self.detach(node)
         }
-        if !closed.isEmpty {
-          self.reportStack()
-          self.postClosedTargets(closed, timing: timing, barrierSeq: closeMaxSeq)
-        }
+        guard !closed.isEmpty else { return }
+        self.reportStack()
+        self.postClosedTargets(closed, timing: timing, barrierSeq: closeMaxSeq)
       }
       return
     }
@@ -1132,25 +1096,18 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func requestClose(_ id: UInt32) {
     reconcilePresented(report: true)
-    if let target = presented[id]?.shown { requestClose(target) }
-  }
-  func requestClose(_ target: NativeTarget) {
-    let id = target.target.node
-    guard pending == nil, row(id)?.closedby != 0, controllers[id].map(isRetiring) != true else {
-      return
-    }
+    guard pending == nil, let target = presented[id]?.shown, row(id)?.closedby != 0,
+      controllers[id].map(isRetiring) != true
+    else { return }
     let next = request + 1
-    if host?.nativeInput(target, .requestclose, request: next) == true {
-      request = next
-      pending = (next, id)
-      pendingCascaded = nil
-      DispatchQueue.main.async { [weak self] in self?.completeRequest(next) }
-    }
+    guard host?.nativeInput(target, .requestclose, request: next) == true else { return }
+    request = next
+    pending = (next, id)
+    DispatchQueue.main.async { [weak self] in self?.completeRequest(next) }
   }
   private func retire(_ item: Presentation?) {
     guard let (seq, target) = item else { return }
-    let barrier = closeBarrierSeq()
-    if pending != nil || (barrier > 0 && seq <= barrier) {
+    if pending != nil || seq <= closeBarrierSeq() {
       host?.worked("dialog-retirement-deferred", target.target.node)
       deferredRetirements.append((seq, target))
     } else {
@@ -1209,29 +1166,21 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       || controllers[id].map({ $0.presentingViewController == nil && !$0.isBeingDismissed }) == true
     {
       if pendingSeq > 0 { flushRetirements(above: pendingSeq) }
-      if let target = detach(id) {
-        let barrier = closeBarrierSeq()
-        if barrier > 0 && pendingSeq <= barrier {
-          if dismissBarrierSeq() >= pendingSeq { noteRetiredPresentation() } else { reportStack() }
-          retire(target)
-        } else {
-          reportStack()
-          postClosedTargets([target], timing: .immediate, barrierSeq: pendingSeq)
-        }
-      }
-      return
+      guard let target = detach(id) else { return }
+      let held = pendingSeq <= closeBarrierSeq()
+      let waitsForDismissal = held && dismissBarrierSeq() >= pendingSeq
+      if waitsForDismissal { noteRetiredPresentation() } else { reportStack() }
+      if held { return retire(target) }
+      return postClosedTargets([target], timing: .immediate)
     }
     if pendingSeq > 0 { flushRetirements(above: pendingSeq) }
     guard let answer, answer.generation == presented[id]?.shown.target.generation else { return }
     if answer.allowed != 0 { close(id) }
   }
   private func decision(_ request: UInt64, _ node: UInt32) -> ExactSceneNativeDecision? {
-    guard let session = host?.session else { return nil }
     var answer = ExactSceneNativeDecision()
-    guard exact_session_native_decision(session, &answer), answer.request == request,
-      answer.node == node
-    else { return nil }
-    return answer
+    guard let raw = host?.session, exact_session_native_decision(raw, &answer) else { return nil }
+    return answer.request == request && answer.node == node ? answer : nil
   }
   func adaptivePresentationStyle(
     for controller: UIPresentationController, traitCollection: UITraitCollection
@@ -1241,34 +1190,28 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     .none
   }
 
-  func presentationControllerShouldDismiss(_ presentationController: UIPresentationController)
-    -> Bool
-  { false }
+  func presentationControllerShouldDismiss(_: UIPresentationController) -> Bool { false }
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     reconcilePresented(report: true)
   }
-  func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController)
-  {
-    let key = ObjectIdentifier(presentationController.presentedViewController)
+  func presentationControllerDidAttemptToDismiss(_ presentation: UIPresentationController) {
+    let key = ObjectIdentifier(presentation.presentedViewController)
     if let id = controllerIDs[key] { requestClose(id) }
   }
   #if DEVELOPMENT || ACCEPTANCE
     func texts(_ id: UInt32) -> [String]? {
-      if let alert = controllers[id] as? UIAlertController {
-        guard alert.presentingViewController != nil else { return [] }
+      let part: ExactSceneDialogPart? =
+        controllers[id] is UIAlertController ? nil : host?.snapshot?.row(id, .dialogpart)
+      guard let alert = controllers[part?.owner ?? id] as? UIAlertController else { return nil }
+      guard alert.presentingViewController != nil else { return [] }
+      guard let part else {
         return [alert.title, alert.message].compactMap { $0 }.filter { !$0.isEmpty }
           + alert.actions.compactMap { $0.title }
       }
-      if let part: ExactSceneDialogPart = host?.snapshot?.row(id, .dialogpart),
-        let alert = controllers[part.owner] as? UIAlertController
-      {
-        guard alert.presentingViewController != nil else { return [] }
-        let actions = parts(part.owner).filter { $0.part == 4 }
-        if let index = actions.firstIndex(where: { $0.node == id }), index < alert.actions.count {
-          return [alert.actions[index].title ?? ""]
-        }
-      }
-      return nil
+      let actions = parts(part.owner).filter { $0.part == 4 }
+      guard let index = actions.firstIndex(where: { $0.node == id }), index < alert.actions.count
+      else { return nil }
+      return [alert.actions[index].title ?? ""]
     }
     func press(_ id: UInt32, deliver: AlertDelivery? = nil, finished: @escaping () -> Void = {})
       throws -> Bool
@@ -1306,15 +1249,15 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 @MainActor class SheetOpener {
   let mount: ExactSceneTarget
   init(_ mount: ExactSceneTarget) { self.mount = mount }
-  func view(in host: SessionView) -> UIView? {
-    guard host.snapshot?.node(mount.node)?.generation == mount.generation,
-      let view = host.views[mount.node], view.window != nil
-    else { return nil }
-    return view
+  func view(in host: SessionView, target: ExactSceneTarget? = nil) -> UIView? {
+    let target = target ?? mount
+    guard host.snapshot?.node(target.node)?.generation == target.generation else { return nil }
+    let view = host.views[target.node]
+    return view?.window == nil ? nil : view
   }
   func dismissing(_: UIView) {}
   func restore(_ dialogs: DialogHost, superseded: Bool = false) {
-    dialogs.returnFocus(dialogs.host.flatMap(view))
+    dialogs.returnFocus(dialogs.host.flatMap { view(in: $0) })
   }
 }
 

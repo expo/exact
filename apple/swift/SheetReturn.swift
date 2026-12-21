@@ -57,22 +57,19 @@ import UIKit
     guard let host, let raw = host.session, let scene = host.snapshot,
       session == (scene.header.session, scene.header.generation)
     else { return }
-    guard host.acknowledgement == nil else {
-      dialogs.waitingForRow = self
-      return
+    if host.acknowledgement == nil {
+      var target = mount
+      var top = Double.nan
+      guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top),
+        scene.header.revision == target.revision,
+        let view = view(in: host, target: target), !view.isHidden, !scene.inert(target.node)
+      else { return }
+      guard top.isFinite else { return dialogs.returnFocus(view) }
+      guard !requested, let scroll = view as? UIScrollView else { return }
+      requested = true
+      scroll.scrollRectToVisible(CGRect(x: 0, y: top, width: 1, height: 1), animated: false)
+      host.flushReports(finishedOnly: true)
     }
-    var target = mount
-    var top = Double.nan
-    guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top),
-      scene.header.revision == target.revision,
-      scene.node(target.node)?.generation == target.generation, !scene.inert(target.node),
-      let view = host.views[target.node], view.window != nil, !view.isHidden
-    else { return }
-    guard top.isFinite else { return dialogs.returnFocus(view) }
-    guard !requested, let scroll = view as? UIScrollView else { return }
-    requested = true
-    scroll.scrollRectToVisible(CGRect(x: 0, y: top, width: 1, height: 1), animated: false)
-    host.flushReports(finishedOnly: true)
     if host.acknowledgement != nil { dialogs.waitingForRow = self }
   }
 }
