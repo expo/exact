@@ -591,7 +591,10 @@ asks before discarding changes when you close the window. Choose
 the changes, tab from **Keep editing** to **Discard and close** and
 press Enter.
 
-Use the arrows, Home and End to move.
+Use the arrows, Home and End to move. In the grid, Ctrl+Arrow moves
+to the end of a block of values. Across a gap it finds the next
+filled cell, or the table edge if the rest is empty. A formula
+counts as filled even when it reports an error.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
 Click a column letter or press Ctrl+Space in the grid to select the
