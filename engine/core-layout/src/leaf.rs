@@ -663,9 +663,9 @@ impl super::CoreLayoutDriver {
         &mut self,
         id: SlotId,
         size: Option<(f32, f32)>,
-    ) -> Result<(), CoreFault> {
+    ) -> Result<bool, CoreFault> {
         let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
-            return Ok(());
+            return Ok(false);
         };
         let kind = meta.kind;
         if !matches!(
@@ -679,11 +679,20 @@ impl super::CoreLayoutDriver {
         ) {
             return Err(CoreFault::TypeMismatch);
         }
-        if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)) {
+        // An AppKit caption reports zero for a missing glyph. No entry means
+        // the cell has yet to measure this source.
+        let missing = cfg!(exact_host_appkit)
+            && kind == LayoutKind::Image
+            && meta.is_caption
+            && size == Some((0., 0.))
+            && meta.text.starts_with("symbol:");
+        if !missing
+            && size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.))
+        {
             return Err(CoreFault::MalformedStyle);
         }
         if self.intrinsic.get(&id).copied() == size {
-            return Ok(());
+            return Ok(false);
         }
         let key = meta.leaf_key()?;
         let old = match size {
@@ -698,7 +707,7 @@ impl super::CoreLayoutDriver {
         } else if kind == LayoutKind::Image {
             self.mark_button_dirty(id);
         }
-        Ok(())
+        Ok(true)
     }
 }
 

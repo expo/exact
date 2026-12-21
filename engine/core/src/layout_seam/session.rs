@@ -846,10 +846,10 @@ impl Turn<'_> {
         &mut self,
         id: SlotId,
         size: Option<(f32, f32)>,
-    ) -> Result<(), CoreFault> {
+    ) -> Result<bool, CoreFault> {
         self.stage(|s| {
             let Some(row) = s.layout.rows.get(id) else {
-                return Ok(());
+                return Ok(false);
             };
             if !matches!(
                 row.kind,
@@ -857,11 +857,12 @@ impl Turn<'_> {
             ) {
                 return Err(CoreFault::TypeMismatch);
             }
-            if let Some(driver) = s.layout_links.driver.as_mut() {
-                driver.set_intrinsic_size(id, size)?;
-            }
-            s.layout.needs_flush = true;
-            Ok(())
+            let changed = match s.layout_links.driver.as_mut() {
+                Some(driver) => driver.set_intrinsic_size(id, size)?,
+                None => false,
+            };
+            s.layout.needs_flush |= !cfg!(exact_host_appkit) || changed;
+            Ok(changed)
         })
     }
     /// Update or clear `\n`-separated measurement reservation candidates on a text node.

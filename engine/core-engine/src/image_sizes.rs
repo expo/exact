@@ -608,15 +608,22 @@ where
                 if current_source != size.source {
                     continue;
                 }
-                // A missing system glyph has a name but no intrinsic face.
-                // Only that matching native caption may clear a named size.
-                if dimensions.is_none()
-                    && !current_source.is_empty()
-                    && !(kind == 2 && self.view.sites.button_caption(core, &row))
-                {
+                let caption = || kind == 2 && self.view.sites.button_caption(core, &row);
+                if dimensions.is_none() && !current_source.is_empty() && !caption() {
                     return Verdict::AppRefused;
                 }
                 any_live = true;
+                // The node and generation can survive a change of symbol. Only
+                // layout knows if this source already has the reported size.
+                if cfg!(exact_host_appkit) && self.host.native_button_sizing && caption() {
+                    updates.push((
+                        slot,
+                        size.node,
+                        size.generation,
+                        Some((size.width, size.height)),
+                    ));
+                    continue;
+                }
                 let existing = self
                     .host
                     .image_intrinsics
@@ -638,8 +645,10 @@ where
             return Verdict::Ended;
         };
         let sizes = updates.iter().map(|&(slot, _, _, size)| (slot, size));
-        if session.set_intrinsic_sizes(sizes).is_err() {
-            return Verdict::AppRefused;
+        match session.set_intrinsic_sizes(sizes) {
+            Err(_) => return Verdict::AppRefused,
+            Ok(false) if cfg!(exact_host_appkit) => return Verdict::Idle,
+            Ok(_) => {}
         }
         for &(_, node, generation, dimensions) in &updates {
             match dimensions {

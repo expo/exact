@@ -430,19 +430,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         size: Option<(f32, f32)>,
     ) -> Result<(), exact_core::CoreVerdict> {
-        self.set_intrinsic_sizes([(id, size)])
+        self.set_intrinsic_sizes([(id, size)]).map(|_| ())
     }
 
     /// Apply the host's measurements together so layout sees one complete batch.
     pub fn set_intrinsic_sizes(
         &mut self,
         sizes: impl IntoIterator<Item = (SlotId, Option<(f32, f32)>)>,
-    ) -> Result<(), exact_core::CoreVerdict> {
+    ) -> Result<bool, exact_core::CoreVerdict> {
         self.core.turn(|turn| {
+            let mut changed = false;
             for (slot, size) in sizes {
-                turn.set_intrinsic_size(slot, size)?;
+                changed |= turn.set_intrinsic_size(slot, size)?;
             }
-            Ok(())
+            Ok(changed)
         })
     }
     /// Cover or uncover native route headers in layout without mutating authored styles.

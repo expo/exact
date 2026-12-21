@@ -293,3 +293,56 @@ fn a_missing_caption_glyph_clears_only_the_matching_native_face() {
     assert_eq!(engine.image_sizes(&[missing]), Verdict::Dropped);
     assert_eq!(engine.image_sizes(&[good]), Verdict::Idle);
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_accepts_zero_once_per_missing_symbol_name() {
+    let plan = contract::compile(
+        r#"component App:
+  state next = false
+  action toggle:
+    next = !next
+  view:
+    row:
+      button testId="button" press=toggle:
+        image `symbol:sf/${next ? "exact.unavailable" : ""}` testId="mark"
+        text "Trail"
+      button testId="plain" press=toggle:
+        text "Trail"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        91,
+        HostInputs {
+            viewport: VIEWPORT,
+            platform: Box::new(Fixed),
+            column: Column::Web,
+        },
+    )
+    .unwrap();
+    engine.set_native_button_sizing(true);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let id = find(&mut engine, "mark");
+    let button = find(&mut engine, "button");
+    let plain = find(&mut engine, "plain");
+    let title = scene.item(plain).unwrap().node.width;
+    for (index, source) in ["", "exact.unavailable"].into_iter().enumerate() {
+        if index > 0 {
+            press(&mut engine, "button");
+            present(&mut engine, &mut scene);
+        }
+        assert!(scene.item(button).unwrap().node.width > title);
+        let missing = size_report(&scene, id, source, 0., 0.);
+        assert_eq!(
+            engine.image_sizes(std::slice::from_ref(&missing)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        assert_eq!(scene.item(button).unwrap().node.width, title);
+        assert_eq!(engine.image_sizes(&[missing]), Verdict::Idle);
+    }
+}
