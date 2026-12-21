@@ -341,7 +341,7 @@ pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
-            || expanded(plan) && crate::route_scroll::client(plan)
+            || retained(plan) && crate::route_scroll::client(plan)
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
             || crate::admission::live(plan)
@@ -351,8 +351,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
-            || operations(plan).moves
-            || operations(plan).store)
+            || local_move(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -585,7 +584,39 @@ pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
         || !plan.query_params.is_empty()
         || crate::url_inputs::needed(plan)
 }
+fn only_router(plan: &Plan) -> bool {
+    plan.resources.is_empty()
+        && plan.mutations.is_empty()
+        && plan.handlers.is_empty()
+        && plan.slots.len() == 1
+}
+
+// A press on a build-rendered route can move even if it reads no stack.
+// Keep the usual admission rules for request and client shells.
+fn local_move(plan: &Plan) -> bool {
+    crate::active::reached(plan).moves
+        && plan
+            .routes
+            .iter()
+            .all(|r| r.render == exact_plan::RenderPolicy::Build)
+}
+
+fn moving_stack(plan: &Plan) -> bool {
+    let ops = crate::active::reached(plan);
+    ops.moves && (ops.stack || ops.depth || local_move(plan))
+}
+
 pub(crate) fn stateful(plan: &Plan) -> bool {
+    session_state(plan)
+        || enabled(plan) && {
+            let reads = crate::active::reached(plan);
+            reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
+        }
+}
+
+// A stack read can select the session writer for a URL shell. It cannot
+// provide navigation for a keyed view that depends on the opening URL.
+pub(crate) fn session_state(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
         || (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
         || scalar_session(plan)
@@ -595,12 +626,10 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
         || crate::drawing::Drawings::any_surface(plan)
         || crate::window_mode::enabled(plan)
         || crate::app_data::esm::enabled(plan)
-        || enabled(plan) && {
-            let ops = operations(plan);
-            ops.moves || ops.store || ops.record || ops.tab || ops.stack
-        }
+        || plan.router.is_some() && moving_stack(plan)
+        || enabled(plan) && crate::active::reached(plan).stack && crate::active::reached(plan).depth
         || (plan.router.is_some()
-            && !expanded(plan)
+            && !retained(plan)
             && !plan.resources.is_empty()
             && plan.mutations.is_empty()
             && !plan.query_params.is_empty())
@@ -627,12 +656,7 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
             "Use a mutation refresh or add transactional scalar route actions",
         ));
     }
-    if !stateful(plan)
-        && (!plan.resources.is_empty()
-            || !plan.mutations.is_empty()
-            || !plan.handlers.is_empty()
-            || plan.slots.len() != 1)
-    {
+    if !stateful(plan) && !only_router(plan) {
         return Err(unsupported(
             "Routed state needs visit-owned history and retirement lowering",
             "Add an action handler or mark the root route `tab` for multi-screen push stacks",
@@ -694,6 +718,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         if scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
             || requests::has_refresh(plan)
+            || !joined(plan) && crate::active::reached(plan).moves
         {
             selected.facts.transactional.get_or_init(|| true);
         }
@@ -754,7 +779,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         crate::expr::SCRIPT_START,
         prelude(plan, page.covered, split::active(plan, census),)
     );
-    let reads_depth = operations(plan).depth;
+    let reads_depth = crate::active::reached(plan).depth;
     js.push_str("let nav;const routeTop=()=>nav;try{const d=routeURL(location.pathname+location.search,true);let depth=0,row=d.row;");
     if reads_depth && plan.facts.route_options.reserve_literals {
         js.push_str(ROUTE_ANCESTOR);
@@ -838,9 +863,7 @@ pub(crate) fn call(
             match f {
                 Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
                 Depth => format!("{router}.stack.length"),
-                // An inlined local can also print as nav. Use the short
-                // read only when the projection supplies it.
-                _ if router == "nav" && operations(plan).top => "routeTop()".into(),
+                _ if router == "nav" => "routeTop()".into(),
                 _ => format!("{router}.stack.at(-1)"),
             }
         }
@@ -873,8 +896,8 @@ fn joined_fact(plan: &Plan) -> bool {
     if plan.handlers.is_empty() {
         return false;
     }
-    let retained = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
-    expanded(plan) && client(plan) && retained
+    let keeps_state = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
+    retained(plan) && client(plan) && keeps_state
         || split::selected(plan)
         || crate::route_window::enabled(plan)
         || plan.resources.len() == 2
@@ -890,10 +913,14 @@ fn joined_fact(plan: &Plan) -> bool {
                 })
 }
 
-/// A single stack needs the indexed router fields only when the app reads them.
+// Indexed Router fields also work on a single stack. Reading them alone
+// does not change which pages keep history or require a session.
 pub(crate) fn expanded(plan: &Plan) -> bool {
-    let ops = operations(plan);
-    retained(plan) || ops.tab || ops.record
+    retained(plan)
+        || plan.router.is_some() && {
+            let reads = crate::active::reached(plan);
+            reads.tab || reads.record
+        }
 }
 
 pub(crate) fn retained(plan: &Plan) -> bool {
@@ -963,7 +990,9 @@ fn record_key(plan: &Plan) -> serde_json::Value {
 pub(crate) use kept::scope_key;
 
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
-    plan.router.is_some() && (development || enabled(plan)) && plan.facts.cold_region.is_none()
+    plan.router.is_some()
+        && (development || enabled(plan) || moving_stack(plan))
+        && plan.facts.cold_region.is_none()
 }
 
 pub(crate) fn dialog_or_popover(plan: &Plan, site: usize) -> bool {

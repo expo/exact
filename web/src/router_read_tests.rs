@@ -31,14 +31,17 @@ fn script(source: &str, path: &str, development: bool) -> String {
     component_dom::extract_scripts(html)
 }
 
-fn press(source: &str, start: &str, expected: &str, destination: &str, dev: bool) {
+fn page(source: &str, start: &str, dev: bool) -> String {
     let setup = r#"(()=>{
 const location=new URL('https://example.orgPATH');
 const history={replaceState(){},pushState(_,title,url){location.href=new URL(url,location)}};
 globalThis.address=location;"#;
-    let js = script(source, start, dev).replacen("(()=>{", &setup.replace("PATH", start), 1);
+    script(source, start, dev).replacen("(()=>{", &setup.replace("PATH", start), 1)
+}
+
+fn press(source: &str, start: &str, expected: &str, destination: &str, dev: bool) {
     component_dom::run(
-        &js,
+        &page(source, start, dev),
         &format!(
             r#"
 const assert = require('node:assert/strict');
@@ -57,14 +60,30 @@ fn reads_top_through_a_router_alias() {
 }
 
 #[test]
-fn reads_top_through_an_inlined_action_local() {
-    let app = source("title")
-        .replace("  state shown", "  state title = \"before\"\n  state shown")
+fn reads_router_fields_through_an_action_argument_and_a_saved_value() {
+    let argument = source("title")
+        .replace(
+            "  action show:",
+            r#"  state title = ""
+  action show(history: Router):"#,
+        )
         .replace(
             "shown = true",
-            "shown = true\n    let history = nav\n    title = top(history).name",
+            "shown = true\n    title = `${history.tab} ${history.tabs.length} ${history.next}`",
+        )
+        .replace("press=show", "press=show(nav)");
+    let saved = source("`${saved.tab} ${saved.tabs.length} ${saved.next}`")
+        .replace("  action show:", "  state saved = nav\n  action show:");
+    for app in [argument, saved] {
+        press(&app, "/", "home 1 1", "/", false);
+        press(
+            &app.replace("  about ", "    about "),
+            "/",
+            "home 1 1",
+            "/",
+            true,
         );
-    press(&app, "/", "home", "/", false);
+    }
 }
 
 #[test]
@@ -115,4 +134,76 @@ fn unused_router_reads_and_moves_do_not_change_a_local_script() {
   action show:"#,
     );
     assert_eq!(script(&baseline, "/", false), script(&dead, "/", false));
+    for body in [
+        "if false:\n      nav = go(nav, \"/about\")",
+        "let unused = go(nav, \"/about\")",
+    ] {
+        let app = baseline.replace("shown = true", &format!("shown = true\n    {body}"));
+        assert!(!script(&app, "/", false).contains("function routeMove("));
+    }
+}
+
+#[test]
+fn a_push_with_no_back_button_commits_the_route() {
+    let app = r#"routes nav:
+  home "/"
+    item "/item/:id"
+component App:
+  action more:
+    nav = push(nav, "/item/7")
+  action back:
+    nav = back(nav)
+  view:
+    column:
+      button "Show" press=more
+      text top(nav).name
+"#;
+    for app in [
+        app.to_owned(),
+        app.replace("component App:", "  notfound\ncomponent App:"),
+    ] {
+        component_dom::run(
+            &page(&app, "/", false),
+            r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Show', 'home']);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root), ['Show', 'item']);
+assert.equal(address.pathname, '/item/7');
+"#,
+        );
+    }
+}
+
+#[test]
+fn selecting_route_bindings_does_not_reenter_row_pruning() {
+    let app = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  state size = 20
+  action grow:
+    size = size + 1
+  view:
+    column:
+      button "Show" press=grow width=size
+      for x in [1] key=x:
+        if x == 1:
+          Value(size=size)
+          Value(size=size)
+component Value(size: number):
+  view:
+    text "Ready"
+"#;
+    component_dom::run(
+        &page(app, "/", false),
+        r#"
+const assert = require('node:assert/strict');
+const button = buttons(root)[0];
+assert.equal(button.getAttribute('style'), 'width:20px;');
+button.onclick(ev());
+assert.equal(button.getAttribute('style'), 'width:21px;');
+assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
+"#,
+    );
 }

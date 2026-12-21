@@ -446,7 +446,7 @@ pub(crate) fn project_plan<'p>(
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
         if context.census.refusals.is_empty() && !page.activation.is_empty() {
-            // The activation cache is shared. Each document supplies its own route values.
+            // Bind fixed route reads after the shared cache so each document gets its own visits.
             if plan.router.is_some()
                 && !crate::routes::activated(plan, context.census.development)
                 && plan.facts.cold_region.is_none()

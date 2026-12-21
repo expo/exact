@@ -19,66 +19,35 @@ pub(crate) struct Operations {
     pub(super) shorten: bool,
     pub(super) saved: bool,
     pub(super) store: bool,
-    pub(crate) top: bool,
-    pub(crate) depth: bool,
-    pub(crate) stack: bool,
-    pub(crate) tab: bool,
-    pub(crate) record: bool,
-    pub(super) moves: bool,
 }
 
-fn authored<'a>(plan: &'a Plan) -> &'a Operations {
+// A running session supports the declared navigation verbs. Its activation
+// and the fixed document's stack bindings depend on active::reached.
+fn declared<'a>(plan: &'a Plan) -> &'a Operations {
     plan.facts.route_ops.get_or_init(|| {
         let mut ops = Operations::default();
-        let Some(slot) = plan.router else { return ops };
-        let router = u64::from(slot.0);
-        let ty = plan.slot(slot).ty;
-        crate::active::visit_turns(plan, |instructions| {
-            use Opcode as O;
-            for (at, op) in instructions.iter().enumerate() {
-                let prev = instructions[..at].last();
-                let direct = prev.is_some_and(|p| p.op == O::LoadSlot && p.args[0] == router);
-                // Only a direct top(nav) reads the short entry projection.
-                // Field numbers also occur on unrelated records.
-                if op.op != O::Call {
-                    if direct
-                        || prev.is_some_and(|p| match p.op {
-                            O::LoadDerive => plan.derives[p.args[0] as usize].ty == ty,
-                            O::Call => Stdlib::from_wire(p.args[0] as u8).is_some_and(moves_router),
-                            _ => false,
-                        })
-                    {
-                        match op.op {
-                            O::Field if op.args[0] == 0 => ops.tab = true,
-                            O::Field | O::BindLocal | O::Jump | O::Some | O::List | O::Record => {
-                                ops.record = true
-                            }
-                            _ => {}
-                        }
-                    }
-                    continue;
-                }
-                let Some(f) = Stdlib::from_wire(op.args[0] as u8) else {
-                    continue;
-                };
-                ops.moves |= moves_router(f);
-                ops.top |= f == Stdlib::Top && direct;
-                ops.stack |= f == Stdlib::Stack || f == Stdlib::Top && !direct;
-                ops.depth |= f == Stdlib::Depth;
+        let router = plan.router.map(|id| u64::from(id.0));
+        plan.each_code(&mut |code| {
+            let instructions = exact_plan::bytecode::instructions(plan.code(code))
+                .flatten()
+                .collect::<Vec<_>>();
+            let calls = instructions.iter().filter(|op| op.op == Opcode::Call);
+            for f in calls.filter_map(|op| Stdlib::from_wire(op.args[0] as u8)) {
                 ops.back |= f == Stdlib::Back;
                 ops.replace |= f == Stdlib::Replace;
                 ops.select |= f == Stdlib::Select;
                 ops.reset |= f == Stdlib::Reset;
                 ops.shorten |= shortens(f);
             }
-            if instructions
-                .iter()
-                .any(|op| op.op == O::StoreSlot && op.args[0] == router)
-            {
+            if let Some(router) = router.filter(|router| {
+                instructions
+                    .iter()
+                    .any(|op| op.op == Opcode::StoreSlot && op.args[0] == *router)
+            }) {
                 ops.store = true;
                 ops.shorten |=
-                    !ops.shorten && stores_live(plan, instructions, router, false).is_none();
-                ops.saved |= !ops.saved && stores_live(plan, instructions, router, true).is_none();
+                    !ops.shorten && stores_live(plan, &instructions, router, false).is_none();
+                ops.saved |= !ops.saved && stores_live(plan, &instructions, router, true).is_none();
             }
         });
         ops
@@ -86,12 +55,15 @@ fn authored<'a>(plan: &'a Plan) -> &'a Operations {
 }
 
 pub(crate) fn back_or_select(plan: &Plan) -> bool {
-    let ops = authored(plan);
-    ops.back || ops.select || ops.reset
+    if plan.router.is_none() || !crate::active::reached(plan).moves {
+        return false;
+    }
+    let calls = declared(plan);
+    calls.back || calls.select || calls.reset
 }
 
 pub(crate) fn operations(plan: &Plan) -> Operations {
-    let calls = authored(plan);
+    let calls = declared(plan);
     // Development can invoke route operations without an authored call.
     let dev = plan.facts.development;
     Operations {
