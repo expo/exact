@@ -169,6 +169,13 @@ aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
+For video, choose **Expand** or press Ctrl+E to hide the queue.
+Resize the window to give the picture more room, even while paused.
+The timeline, volume and playback controls stay available. Press
+Escape or choose **Show queue** to return to the playing row.
+Changing tracks also brings the queue back. The picture scales
+from a frame of at most 960 by 540 pixels.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
