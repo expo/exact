@@ -5,6 +5,16 @@ use std::{sync::mpsc, time::Duration};
 #[path = "../document/retry.rs"]
 mod retry;
 
+#[test]
+fn seeded_chat_launch_distinguishes_cancel_from_a_failed_picker() {
+    let no_paths = std::iter::empty;
+    assert_eq!(file::one_path(no_paths(), || Ok(None)), Ok(None));
+    assert_eq!(
+        file::one_path(no_paths(), || Err("Unavailable".into())),
+        Err("Unavailable".into())
+    );
+}
+
 fn open(input: &str) -> Display<History> {
     launch(input).0
 }
