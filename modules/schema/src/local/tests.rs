@@ -1088,7 +1088,11 @@ fn emitted_type_references_reserve_their_host_names() {
         ("Swift", "Double", "async send(value: number) -> string"),
         ("Swift", "Double", "view test-box:\n    prop amount: number"),
         ("Swift", "Double", "stream values: number lossless(2)"),
-        ("Swift", "Task", "stream values: string latest-value"),
+        (
+            "Swift",
+            "CancellationError",
+            "stream values: string latest-value",
+        ),
         ("Swift", "AsyncStream", "stream values: string lossless(2)"),
         (
             "Swift",

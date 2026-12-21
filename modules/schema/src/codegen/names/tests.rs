@@ -26,7 +26,6 @@ fn fixture_reserves_type(name: &str) -> bool {
         name,
         "CaseIterable"
             | "AsyncStream"
-            | "Task"
             | "CancellationError"
             | "ExactNativeEvents"
             | "ExactNativeFactory"

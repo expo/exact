@@ -11,7 +11,7 @@ pub(crate) enum Position {
     BytesType,
     HandleType,
     EnumProtocol,
-    StreamTask,
+    StreamLoop,
     StreamSource,
     ViewBase,
     Presentation,
@@ -54,7 +54,7 @@ const SWIFT: Host = Host {
     conflicts: &[
         (NumberType, &["Double"]),
         (EnumProtocol, &["CaseIterable"]),
-        (StreamTask, &["Task", "CancellationError"]),
+        (StreamLoop, &["CancellationError"]),
         (StreamSource, &["AsyncStream"]),
         (
             ViewBase,
@@ -153,8 +153,8 @@ pub fn host_identifiers() -> BTreeSet<&'static str> {
                 .chain(host.conflicts.iter().flat_map(|(_, names)| names.iter()))
                 .copied()
         })
-        // Value names share a spelling with types without shadowing them.
-        .chain(["Some", "Ok", "Err", "UI", "VIEWS"])
+        // These names stay available in the generated scopes.
+        .chain(["Some", "Ok", "Err", "UI", "VIEWS", "Task"])
         .collect()
 }
 
@@ -385,7 +385,7 @@ pub(crate) fn type_scopes(schema: &ModuleSchema) -> Vec<Position> {
         include(ViewBase);
     }
     for stream in &schema.streams {
-        include(StreamTask);
+        include(StreamLoop);
         if !matches!(stream.contract, StreamContract::LatestValue { .. }) {
             include(StreamSource);
         }

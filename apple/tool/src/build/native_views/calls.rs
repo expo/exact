@@ -132,10 +132,12 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         if op.result == TypeRef::Unit {
             out.push_str("    try await call(context, args)\n    return Data(\"null\".utf8)\n");
         } else {
+            let output = encode(schema, &op.result);
             writeln!(
                 out,
-                "    let result = try await call(context, args)\n    return try {}",
-                encode(schema, &op.result)
+                r#"    let result = try await call(context, args)
+    try Swift.Task.checkCancellation()
+    return try {output}"#
             )
             .unwrap();
         }
@@ -156,7 +158,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     {source}
     var last: Data?
     for await result in stream {{
-      try Task.checkCancellation()
+      try Swift.Task.checkCancellation()
       let sample = try {output}
       guard publish(sample) else {{ throw CancellationError() }}
       last = sample
