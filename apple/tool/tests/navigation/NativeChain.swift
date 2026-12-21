@@ -9,7 +9,7 @@ typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 }
 
 enum ProbeTable { case viewmargins }
-enum SceneTable: UInt32 { case controllermargins, scrollposition, entry }
+enum SceneTable: UInt32 { case controllermargins, scrollposition }
 struct Revision {
   var entries: [ExactSceneEntry] = []
   var scroll_positions: [ExactSceneScrollPosition] = []
@@ -106,65 +106,6 @@ extension FoldHostProbeMain {
     }
   }
 
-  static func returningPage(back: Bool) {
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-    let host = SessionView(frame: window.bounds)
-    window.addSubview(host)
-    defer { FoldHost.detach(from: host) }
-    let root = SceneContent(frame: host.bounds)
-    root.tag = 7
-    root.host = host
-    let page = UIViewController()
-    page.view = root
-    host.controllers[42] = page
-    host.viewport = host.bounds.size
-    let band = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
-    root.addSubview(band)
-    host.addSubview(root)
-    probe_contain()
-    defer { probe_cover() }
-    host.scheduleOwnerReport(root)
-    drainOwnerReports()
-    check(probe_owner().width == 390, "missing initial root measurement")
-    root.removeFromSuperview()
-    window.frame.size.width = 510
-    host.frame = window.bounds
-    host.scheduleViewportUpdate()
-    drainOwnerReports()
-    check(host.viewport.width == 510, "window did not resize under the stack")
-    var committed = false
-    @MainActor func attach() {
-      afterFrameCommit {
-        check(
-          root.window != nil && root.bounds.width == 510, "return did not attach the resized root")
-        if back {
-          check(band.layer.presentation()?.bounds.width == 510, "Back committed the old band width")
-        } else {
-          check(!host.pendingResizeLayout, "returning sidebar published ahead of the window")
-        }
-        committed = true
-      }
-      host.acknowledgement = pendingObserver()
-      var removed = ExactSceneRemoval()
-      removed.table = SceneTable.entry.rawValue
-      _ = flushOwnerLayout(host, Revision(removals: back ? [removed] : []))
-      host.addSubview(root)
-      root.frame = host.bounds
-      window.layoutIfNeeded()
-      host.acknowledgement = nil
-      if host.pendingResizeLayout { band.frame.size.width = CGFloat(probe_owner().width) }
-    }
-    Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in
-      MainActor.assumeIsolated { attach() }
-    }
-    let limit = Date(timeIntervalSinceNow: 2)
-    while !committed && Date() < limit {
-      _ = RunLoop.main.run(mode: .default, before: limit)
-    }
-    check(committed, "Back never committed")
-    drainOwnerReports()
-  }
-
   static func windowTransition() {
     let screen = ScreenController()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
@@ -184,7 +125,20 @@ extension FoldHostProbeMain {
     host.viewport = host.bounds.size
     probe_contain()
     defer { probe_cover() }
+    let sidebar = SceneContent(frame: CGRect(x: 0, y: 0, width: 220, height: 951))
+    sidebar.tag = 8
+    sidebar.host = host
+    let primary = UIViewController()
+    primary.view = sidebar
+    host.controllers[43] = primary
+    host.entryByNode[8] = ProbeEntry(visit: 43)
+    host.addSubview(sidebar)
+    let initial = probe_second_calls()
+    window.layoutIfNeeded()
     drainOwnerReports()
+    check(probe_second_calls() == initial + 1, "missing initial sidebar measurement")
+    sidebar.removeFromSuperview()
+    host.controllers[43] = nil
     let change = BackTransition(from: screen, to: screen, interactive: false)
     change.transitionDuration = 0
     let size = CGSize(width: 678, height: 466)
@@ -204,16 +158,12 @@ extension FoldHostProbeMain {
     host.nextTake = {
       check(host.acknowledgement == nil, "the hinge report blocked the window")
       holdRevision()
-      // The new projection adds a column and narrows the detail.
-      let sidebar = SceneContent(frame: CGRect(x: 0, y: 0, width: 220, height: 466))
-      sidebar.tag = 8
-      sidebar.host = host
-      let primary = UIViewController()
-      primary.view = sidebar
+      // UIKit lays out the returning sidebar before the host places both columns.
       host.controllers[43] = primary
-      host.entryByNode[8] = ProbeEntry(visit: 43)
       host.addSubview(sidebar)
-      host.scheduleOwnerReport(sidebar)
+      sidebar.frame.size.height = size.height
+      sidebar.layoutIfNeeded()
+      check(probe_second_calls() == other, "returning sidebar published before column placement")
       host.nextTake = {
         check(host.acknowledgement == nil, "the window revision blocked the column measurements")
       }
@@ -226,7 +176,7 @@ extension FoldHostProbeMain {
         check(
           probe_owner_calls() == before + 1 && probe_owner().width == 458,
           "detail used its old column at transition completion")
-        check(probe_second_calls() == other + 1, "new column waited past transition completion")
+        check(probe_second_calls() == other + 1, "sidebar waited past transition completion")
         check(host.takes == taken + 2, "the column measurements need one shared publication")
         completed = true
       }
@@ -800,8 +750,6 @@ extension FoldHostProbeMain {
   }
 
   static func unchangedPlacement() {
-    returningPage(back: false)
-    returningPage(back: true)
     windowTransition()
     windowPadding()
     let old = CGSize(width: 466, height: 678)

@@ -7,7 +7,6 @@ import UIKit
 private final class OwnerReport {
   static let key = unsafeBitCast(OwnerReport.self, to: UnsafeRawPointer.self)
   weak var host: SessionView?
-  var viewport: CGSize?
   var lastLayout: (CGSize, UIEdgeInsets)?
   var pending: (node: UInt32, generation: UInt32, visit: UInt64, route: UInt32)?
 
@@ -22,7 +21,6 @@ private final class OwnerReport {
       current.route == mount.route, acceptsOwner(host, current.route),
       host.snapshot?.node(mount.node)?.generation == mount.generation
     else { return }
-    viewport = host.viewport
     if current.modal_group != 0 { lastLayout = (content.bounds.size, content.safeAreaInsets) }
     host.reportContentOwner(
       content, rect: host.entryContent(current), node: mount.node, generation: mount.generation,
@@ -96,7 +94,6 @@ private final class OwnerReport {
 }
 
 @MainActor func flushOwnerLayout(_ host: SessionView, _ revision: Revision) -> Bool {
-  host.removedEntry = revision.removals.contains { $0.table == SceneTable.entry.rawValue }
   for entry in revision.entries {
     guard let page = host.controllers[entry.visit], host.isPushing(page),
       let content = page.viewIfLoaded as? SceneContent
@@ -124,10 +121,6 @@ extension SessionView {
     let idle = report.pending == nil
     report.host = self
     report.pending = (node, generation, entry.visit, entry.route)
-    // Back can reattach a page during the layout that acknowledges the pop.
-    if layout, removedEntry, acknowledgement != nil, let old = report.viewport, old != viewport {
-      return report.deliver(content) { $0.pendingResizeLayout = true }
-    }
     // UIKit can change a sheet’s insets before or after its bounds.
     // Only page layout can advance a resize in the current transaction.
     if layout, entry.modal_group != 0, let old = report.lastLayout,

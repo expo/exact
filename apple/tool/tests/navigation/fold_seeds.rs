@@ -730,15 +730,9 @@ pub fn compile_seeds(
         ),
         (
             "early_sidebar",
-            "if layout, removedEntry, acknowledgement != nil,",
-            "if layout, acknowledgement != nil,",
-            "returning sidebar published ahead of the window",
-        ),
-        (
-            "stale_return",
-            "$0.pendingResizeLayout = true",
-            "$0.pendingResizeLayout = false",
-            "Back committed the old band width",
+            "guard idle else { return }",
+            "if layout, resizingWindow { return report.deliver(content) }\n    guard idle else { return }",
+            "returning sidebar published before column placement",
         ),
         (
             "old_columns",

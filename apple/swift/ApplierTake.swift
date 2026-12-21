@@ -225,11 +225,10 @@ extension SessionView {
       #endif
       #if NAVIGATION
         if self.barsMoving(ignoringPushes: true) { return }
-        let takeOwnerLayout = self.pendingResizeLayout || self.isPushing(self.pendingPushOwner)
-        self.pendingResizeLayout = false
+        let takePushLayout = self.isPushing(self.pendingPushOwner)
         self.pendingPushOwner = nil
       #else
-        let takeOwnerLayout = false
+        let takePushLayout = false
       #endif
       CFRunLoopObserverInvalidate(observer)
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
@@ -300,11 +299,11 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
-      let tookOwnerLayout = takeOwnerLayout && accepted
-      if tookOwnerLayout { self.take() }
+      let tookPushLayout = takePushLayout && accepted
+      if tookPushLayout { self.take() }
       #if IMAGES
         let flushedButtonFaces =
-          accepted && !tookOwnerLayout && self.acknowledgement == nil && self.flushButtonFaceSizes()
+          accepted && !tookPushLayout && self.acknowledgement == nil && self.flushButtonFaceSizes()
       #else
         let flushedButtonFaces = false
       #endif
@@ -313,7 +312,7 @@ extension SessionView {
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookOwnerLayout && !flushedButtonFaces { self.take() }
+        if !tookPushLayout && !flushedButtonFaces { self.take() }
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT
