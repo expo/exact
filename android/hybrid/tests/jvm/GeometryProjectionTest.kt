@@ -195,6 +195,16 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     box.height = 88.1f
     requireHybridEquals(212f, projectMediaGeometry(boxScene, box)?.topDp, "preserve the unscaled origin")
 
+    // A poster is content of the box. Its own clip can be tighter than the scroll port.
+    box.clipEnabled = true
+    box.clipX = 4f
+    box.clipY = 7f
+    box.clipW = 116f
+    box.clipH = 60f
+    val inset = requireNotNull(projectMediaGeometry(boxScene, box))
+    assertClose(4f, inset.localClipLeftDp, "poster follows the box clip")
+    assertClose(67f, inset.localClipBottomDp, "poster respects the clipped bottom")
+
     // Incoming route native-view conflict detection matches outgoing conflict fencing.
     val pbScene = SceneState().apply {
         roots = intArrayOf(1)

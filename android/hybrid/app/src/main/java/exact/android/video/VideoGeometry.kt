@@ -109,17 +109,17 @@ internal fun projectMediaGeometry(
     var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
     if (effAlpha <= 0f) return null
 
-    val chain = IntArray(MAX_SCENE_DEPTH)
-    var depth = 0
+    val chain = ArrayList<SceneNode>()
+    chain.add(node)
     var pid = node.parentId
-    while (pid != 0 && depth < MAX_SCENE_DEPTH) {
+    while (pid != 0 && chain.size <= MAX_SCENE_DEPTH) {
         if (hiddenReorderRowId != 0 && pid == hiddenReorderRowId) return null
         val p = scene.nodes[pid] ?: return null
         if (p.isCovered || p.isDialogRoot || p.opacity <= 0f) return null
         val pgt = transformFor(pid)
         effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
         if (effAlpha <= 0f) return null
-        chain[depth++] = pid
+        chain.add(p)
         pid = p.parentId
     }
 
@@ -131,11 +131,10 @@ internal fun projectMediaGeometry(
     var clipBottom = Float.POSITIVE_INFINITY
     val bounds = FloatArray(4)
 
-    for (i in depth - 1 downTo 0) {
-        val aid = chain[i]
-        val p = scene.nodes[aid] ?: return null
-        val pgt = transformFor(aid)
-        val col = scene.columnOf(aid)
+    for (i in chain.lastIndex downTo 0) {
+        val p = chain[i]
+        val pgt = if (i == 0) gtSelf else transformFor(p.id)
+        val col = scene.columnOf(p.id)
         val pH = pgt.heightOr(p.shownHeight)
         m.preTranslate(
             p.shownX + scene.transforms.dx(p) + (col?.colX ?: 0f) + (pgt?.tx ?: 0f),
@@ -155,6 +154,8 @@ internal fun projectMediaGeometry(
             clipLeft = max(clipLeft, bounds[0])
             clipRight = min(clipRight, bounds[2])
         }
+        // The player occupies the node itself. A poster occupies its box's content.
+        if (i == 0 && p.kind == KIND_VIDEO) break
         if (p.isScrollable) {
             m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
             clipLeft = max(clipLeft, bounds[0])
@@ -169,27 +170,6 @@ internal fun projectMediaGeometry(
             clipRight = min(clipRight, bounds[2])
             clipBottom = min(clipBottom, bounds[3])
         }
-    }
-
-    // Apply the video node's own placement, column offset, and gesture transform.
-    val selfCol = scene.columnOf(node.id)
-    m.preTranslate(
-        node.shownX + scene.transforms.dx(node) + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f),
-        node.shownY + scene.transforms.dy(node) + (gtSelf?.ty ?: 0f),
-    )
-    if (gtSelf != null && gtSelf.hasNonIdentity()) {
-        if (gtSelf.rotateDeg != 0f) {
-            m.preRotate(gtSelf.rotateDeg, node.shownWidth * 0.5f, effH * 0.5f)
-            effRotate += gtSelf.rotateDeg
-        }
-        if (gtSelf.scale != 1f) {
-            m.preScale(gtSelf.scale, gtSelf.scale, node.shownWidth * 0.5f, effH * 0.5f)
-        }
-    }
-    if (selfCol != null && selfCol.colW > 0f) {
-        m.mapRectBounds(0f, 0f, selfCol.colW, max(effH, 1e6f), bounds)
-        clipLeft = max(clipLeft, bounds[0])
-        clipRight = min(clipRight, bounds[2])
     }
 
     // Compute exact transformed video center and bounding box in root dp.
