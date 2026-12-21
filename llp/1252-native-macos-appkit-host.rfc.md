@@ -1317,8 +1317,9 @@ For a session with `viewport-fit`, map cover to the window’s `.fullSizeContent
 Make the title bar transparent during cover so AppKit can hit the page
 beside the window controls. Restore the opaque title bar when cover ends.
 In `buttons::painted_controls_in_the_title_bar_receive_clicks`, click a
-pressable box, its label and a painted button. Check that a disabled
-button leaves its space draggable and a visible toolbar keeps its hits.
+pressable box, its label and a painted button. A disabled button keeps
+the hit without pressing or dragging. Check that the adjacent background
+stays draggable and a visible toolbar keeps its hits.
 
 The worker selects the opening style at build time. A direct session asks Core at launch. Both use the same check for a literal `viewport-fit="cover"` on the unconditional window root (LLP 1245.000 S3). Apply that style before sampling the window. Queue the worker’s size and insets ahead of open (LLP 1250.001 D2). Once a scene exists, read the fit of its first root. In `mail::viewport_edges_without_fit_or_style_reads`, repeat the fixed-size inset changes with a covering child. Neither session should acquire full-size content.
 

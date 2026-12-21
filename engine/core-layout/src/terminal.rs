@@ -201,7 +201,7 @@ impl LayoutDriver for TerminalLayoutDriver {
         fn place_before(&mut self, id: SlotId, parent: SlotId, before: Option<SlotId>) -> Result<(), CoreFault>;
         fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
         fn set_text_runs(&mut self, id: SlotId, runs: Option<Box<[OwnedTextRun]>>) -> Result<(), CoreFault>;
-        fn set_intrinsic_size(&mut self, id: SlotId, size: Option<(f32, f32)>) -> Result<bool, CoreFault>;
+        fn set_intrinsic_size(&mut self, id: SlotId, size: Option<(f32, f32)>) -> Result<(), CoreFault>;
         fn set_table_span(&mut self, id: SlotId, row: bool, span: Option<u32>) -> Result<(), CoreFault>;
         fn set_text_reservation(&mut self, id: SlotId, reservation: Option<&str>) -> Result<(), CoreFault>;
         fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;

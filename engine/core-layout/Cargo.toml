@@ -15,9 +15,6 @@ exact-layout-grid = { path = "../../layout/grid" }
 exact-text = { path = "../../text/engine" }
 exact-text-balance = { path = "../../text/balance" }
 
-[target.'cfg(all(exact_host_appkit, not(exact_core_no_std)))'.dependencies]
-exact-schema = { path = "../../kernel/schema" }
-
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../core-link" }

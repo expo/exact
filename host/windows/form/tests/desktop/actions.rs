@@ -25,30 +25,37 @@ pub(super) unsafe fn check_save(
     path: &std::path::Path,
 ) -> Result<()> {
     use std::{fs, os::windows::fs::OpenOptionsExt};
-    let reader = fs::File::options()
-        .read(true)
-        .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
-        .open(path)
-        .unwrap();
+    let block_save = || {
+        fs::File::options()
+            .read(true)
+            .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
+            .open(path)
+            .unwrap()
+    };
+    let reader = block_save();
     window.activate(0);
     let note = &window.children().fields[0];
     let menu = GetMenu(window.hwnd);
     assert!(!menu.is_invalid(), "missing document menu");
     let file = GetSubMenu(menu, 0);
-    let command = |shortcut: &str| {
-        (0..GetMenuItemCount(Some(file)))
+    let command = |menu: HMENU, shortcut: &str| {
+        (0..GetMenuItemCount(Some(menu)))
             .find_map(|i| {
                 let mut name = [0; 64];
-                let n = GetMenuStringW(file, i as u32, Some(&mut name), MF_BYPOSITION);
+                let n = GetMenuStringW(menu, i as u32, Some(&mut name), MF_BYPOSITION);
                 String::from_utf16_lossy(&name[..n as usize])
                     .ends_with(shortcut)
-                    .then(|| GetMenuItemID(file, i))
+                    .then(|| GetMenuItemID(menu, i))
             })
             .unwrap_or_else(|| panic!("missing {shortcut}"))
     };
-    let open = command("\tCtrl+O");
-    let write = command("\tCtrl+S");
-    let close = command("\tCtrl+W");
+    let open = command(file, "\tCtrl+O");
+    let write = command(file, "\tCtrl+S");
+    let branch = command(file, "\tCtrl+Shift+S");
+    let close = command(file, "\tCtrl+W");
+    assert!(![open, write, close].contains(&branch));
+    reflow::press_key(window, note, VK_S, true, true, 0x40000002)?;
+    assert!(!window.picker.active());
     assert!(open != write && write != close && close != open);
     let mut save = |ch: char| -> Result<()> {
         note.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(1))?;
@@ -81,8 +88,66 @@ pub(super) unsafe fn check_save(
     assert!(matches!(input.next(), Some(Event::Save)));
     saves.write(form, false);
     assert_eq!(fs::read(path).unwrap(), b"ABC");
+    let format = GetSubMenu(menu, 1);
+    assert!(!format.is_invalid(), "missing Format menu");
+    let prepare = || {
+        window.handle(
+            window.hwnd,
+            WM_INITMENUPOPUP,
+            WPARAM(format.0 as usize),
+            LPARAM(1),
+        )
+    };
+    let store = note.store();
+    store.select_span(0..1)?;
+    prepare()?;
+    assert_eq!(GetMenuItemCount(Some(format)), 6);
+    let bold = command(format, "\tCtrl+B");
+    let apply = || window.handle(window.hwnd, WM_COMMAND, WPARAM(bold as usize), LPARAM(0));
+    store.select_span(1..3)?;
+    apply()?;
+    assert_eq!(
+        store.value()?,
+        "ABC",
+        "selection changed during menu tracking"
+    );
+    prepare()?;
+    apply()?;
+    assert_eq!(store.value()?, "A**BC**");
+    assert_eq!(store.selected_text()?, "BC");
+    let Some(Event::Edit(edit)) = input.next() else {
+        panic!("missing format edit")
+    };
+    form.edit(edit).unwrap();
+    assert!(input.next().is_none());
+    saves.write(form, false);
+    assert_eq!(fs::read(path).unwrap(), b"A**BC**");
+    reflow::press_key(window, note, VK_Z, true, false, 1)?;
+    assert_eq!(store.value()?, "ABC");
+    assert_eq!(store.selection(), 1..3);
+    let Some(Event::Edit(undo)) = input.next() else {
+        panic!("missing undo before Save As")
+    };
+    form.edit(undo).unwrap();
     saves.changed();
     assert!(saves.wait().is_some(), "autosave stayed disabled");
+    let taken = path.with_file_name("Occupied.md");
+    fs::write(&taken, "Keep").unwrap();
+    saves.save_as(form, &taken);
+    assert_eq!(fs::read(&taken).unwrap(), b"Keep");
+    assert!(saves.wait().is_some(), "lost the original save deadline");
+    let copy = path.with_file_name("Walk 日本.md");
+    let reader = block_save();
+    saves.write(form, false);
+    saves.save_as(form, &taken);
+    assert!(saves.wait().is_none());
+    assert_eq!(fs::read(&taken).unwrap(), b"Keep");
+    saves.save_as(form, &copy);
+    drop(reader);
+    assert_eq!(fs::read(&copy).unwrap(), b"ABC");
+    assert_eq!(fs::read(path).unwrap(), b"A**BC**");
+    assert!(saves.wait().is_none());
+    assert_eq!(store.selection(), 1..3);
     assert_eq!(GetFocus(), note.hwnd);
     reflow::press_key(window, note, VK_W, true, false, 0x40000002)?;
     assert!(!window.closing());

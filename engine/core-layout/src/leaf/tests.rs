@@ -1097,31 +1097,32 @@ fn pending_button_symbols_keep_their_estimated_size() {
 
 #[cfg(exact_host_appkit)]
 #[test]
-fn a_missing_appkit_symbol_leaves_only_the_title_until_the_source_changes() {
+fn appkit_uses_the_last_reported_face_until_the_next_measurement() {
     use exact_core::scene_delta::StringProperty::ImageSource;
 
     let (mut s, button, img) = symbol_button(false, true, 12., 20.);
-    let width = |s: &exact_core::CoreSession| s.layout_output(button).unwrap().rect.width;
-    s.turn(|t| t.set_string_property(img, ImageSource, "symbol:sf/exact.unavailable"))
-        .unwrap();
-    assert_eq!(width(&s), 120 * 64);
-    s.turn(|t| t.set_intrinsic_size(img, Some((0., 0.))))
-        .unwrap();
-    assert_eq!(width(&s), 88 * 64);
-    s.turn(|t| t.set_string_property(img, ImageSource, "symbol:sf/star"))
-        .unwrap();
-    assert_eq!(width(&s), 120 * 64);
+    let check = |s: &exact_core::CoreSession, width, height| {
+        let r = s.layout_output(button).unwrap().rect;
+        assert_eq!((r.width, r.height), (width * 64, height * 64));
+    };
     s.turn(|t| t.set_intrinsic_size(img, Some((132., 38.))))
         .unwrap();
-    assert_eq!(width(&s), 132 * 64);
-    // The host sees the same name for both spellings and sends no new size.
-    s.turn(|t| t.set_string_property(img, ImageSource, "symbol:star"))
-        .unwrap();
-    assert_eq!(width(&s), 132 * 64);
-    s.turn(|t| t.set_string_property(img, ImageSource, "symbol:sf/exact.unavailable"))
-        .unwrap();
-    assert_eq!(width(&s), 120 * 64);
+    for name in [
+        "symbol:star",
+        "symbol:sf/heart",
+        "symbol:sf/exact.unavailable",
+    ] {
+        s.turn(|t| t.set_string_property(img, ImageSource, name))
+            .unwrap();
+        check(&s, 132, 38);
+    }
     s.turn(|t| t.set_intrinsic_size(img, Some((0., 0.))))
         .unwrap();
-    assert_eq!(width(&s), 88 * 64);
+    check(&s, 88, 34);
+    s.turn(|t| t.set_string_property(img, ImageSource, "symbol:sf/star"))
+        .unwrap();
+    check(&s, 88, 34);
+    s.turn(|t| t.set_intrinsic_size(img, Some((132., 38.))))
+        .unwrap();
+    check(&s, 132, 38);
 }

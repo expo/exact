@@ -382,14 +382,18 @@ pub trait LayoutDriver: core::any::Any {
     fn set_button_symbol(&mut self, _id: SlotId, _source: &str) -> Result<bool, CoreFault> {
         Ok(false)
     }
-    /// Return whether the replaced box's host measurement changed. An AppKit
-    /// symbol caption distinguishes a missing glyph (zero) from a pending size (None).
+    /// Whether the last cell measurement confirmed that the caption has no glyph.
+    #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
+    fn button_symbol_missing(&self, _id: SlotId) -> bool {
+        false
+    }
+    /// Update or clear a replaced box's host-reported natural size in points.
     fn set_intrinsic_size(
         &mut self,
         _id: SlotId,
         _size: Option<(f32, f32)>,
-    ) -> Result<bool, CoreFault> {
-        Ok(false)
+    ) -> Result<(), CoreFault> {
+        Ok(())
     }
     /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
     fn set_text_reservation(

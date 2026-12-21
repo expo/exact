@@ -608,21 +608,27 @@ where
                 if current_source != size.source {
                     continue;
                 }
-                let caption = || kind == 2 && self.view.sites.button_caption(core, &row);
-                if dimensions.is_none() && !current_source.is_empty() && !caption() {
-                    return Verdict::AppRefused;
-                }
                 any_live = true;
-                // The node and generation can survive a change of symbol. Only
-                // layout knows if this source already has the reported size.
-                if cfg!(exact_host_appkit) && self.host.native_button_sizing && caption() {
-                    updates.push((
-                        slot,
-                        size.node,
-                        size.generation,
-                        Some((size.width, size.height)),
-                    ));
-                    continue;
+                if dimensions.is_none() {
+                    let caption = kind == 2 && self.view.sites.button_caption(core, &row);
+                    if !current_source.is_empty() && !caption {
+                        return Verdict::AppRefused;
+                    }
+                    #[cfg(all(
+                        exact_host_appkit,
+                        any(not(exact_core_product), exact_canvas_images)
+                    ))]
+                    if self.host.native_button_sizing && caption {
+                        // Only layout keeps the zero pair. No entry there means
+                        // the cell has yet to report its first measurement.
+                        if !core
+                            .layout_driver()
+                            .is_some_and(|d| d.button_symbol_missing(slot))
+                        {
+                            updates.push((slot, size.node, size.generation, Some((0., 0.))));
+                        }
+                        continue;
+                    }
                 }
                 let existing = self
                     .host
@@ -645,12 +651,12 @@ where
             return Verdict::Ended;
         };
         let sizes = updates.iter().map(|&(slot, _, _, size)| (slot, size));
-        match session.set_intrinsic_sizes(sizes) {
-            Err(_) => return Verdict::AppRefused,
-            Ok(false) if cfg!(exact_host_appkit) => return Verdict::Idle,
-            Ok(_) => {}
+        if session.set_intrinsic_sizes(sizes).is_err() {
+            return Verdict::AppRefused;
         }
         for &(_, node, generation, dimensions) in &updates {
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
+            let dimensions = dimensions.filter(|&size| size != (0., 0.));
             match dimensions {
                 Some(dim) => {
                     self.host.image_intrinsics.insert(node, (generation, dim));

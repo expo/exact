@@ -1144,18 +1144,6 @@ impl LayoutDriver for CoreLayoutDriver {
         if !meta.is_caption || meta.kind != LayoutKind::Image || &*meta.text == source {
             return Ok(false);
         }
-        #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
-        if self.intrinsic.contains_key(&id) {
-            // AppKit reports the resolved name. Aliases share one cell measurement.
-            let old = meta.text.strip_prefix("symbol:");
-            let new = source.strip_prefix("symbol:");
-            if old.zip(new).is_some_and(|(a, b)| {
-                exact_schema::apple_symbol_name(a) == exact_schema::apple_symbol_name(b)
-            }) {
-                return Ok(false);
-            }
-            self.set_image_intrinsic(id, None)?;
-        }
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().text = DriverText::from_owned(source.into());
         self.mark_button_dirty(id);
@@ -1258,11 +1246,16 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_slot_text_runs(id, runs)
     }
 
+    #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
+    fn button_symbol_missing(&self, id: SlotId) -> bool {
+        self.intrinsic.get(&id) == Some(&(0., 0.))
+    }
+
     fn set_intrinsic_size(
         &mut self,
         id: SlotId,
         size: Option<(f32, f32)>,
-    ) -> Result<bool, CoreFault> {
+    ) -> Result<(), CoreFault> {
         unmounted!(self, "set_intrinsic_size");
         self.set_image_intrinsic(id, size)
     }

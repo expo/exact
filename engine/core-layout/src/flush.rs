@@ -126,8 +126,11 @@ impl CoreLayoutDriver {
                     Err(title) => joined = title,
                 }
             }
+            // Keep the last cell measurement across source edits. The worker can
+            // coalesce them and AppKit need not report an unchanged face again.
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
+            let symbol = symbol.filter(|_| face.is_none());
             let symbol_extent = symbol
-                .filter(|_| !cfg!(exact_host_appkit) || face.is_none())
                 .and_then(|child| self.nodes.find(&slot_key(child)))
                 .filter(|meta| meta.text.starts_with("symbol:"))
                 .map_or(0, |meta| font_size(meta.kind, &meta.style).units.max(0));
