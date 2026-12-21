@@ -811,6 +811,7 @@ extension SessionView {
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
+    refreshShortcutMenu(self, revision, whole || !generations.isEmpty)
     applySystemBars(self, revision)
     return autofocus
   }
@@ -1422,6 +1423,7 @@ private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncArrangements(_: some UIView, _: Revision) {}
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
+private func refreshShortcutMenu(_: some UIView, _: Revision, _: Bool) {}
 private func applySystemBars(_: some UIView, _: Revision) {}
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}

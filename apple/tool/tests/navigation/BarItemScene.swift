@@ -182,6 +182,9 @@ func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 @MainActor func shortcutEditor(_ host: SessionView) -> UITextInput? { host.editor }
 
+struct Revision { let tableMask: UInt64 }
+final class AppDelegate: UIResponder, UIApplicationDelegate {}
+
 class ScreenController: UIViewController {
   var soleSession: SessionView?
 }
