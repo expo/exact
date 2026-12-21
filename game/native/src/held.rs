@@ -27,15 +27,16 @@ const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up
 
 const KEY: &str = "use a case-sensitive key code such as `KeyA`, `Digit1`, `ArrowLeft` or `Space`";
 
-fn control(words: &[&str]) -> Option<Held> {
-    Some(match *words {
+fn held_line(line: usize, words: &[&str]) -> Option<Line> {
+    let control = match *words {
         ["key", code] => Held::Key(key(code)?),
         ["button", name] => Held::Button(PointerButton::parse(name)?),
         ["pad", i, "joined", p] => Held::Pad(i.parse().ok()?, Player(p.parse().ok()?)),
         ["pad", i, "button", b] => Held::PadButton(i.parse().ok()?, PadButton::parse(b)?),
         ["pad", i, "axis", a, v] => Held::PadAxis(i.parse().ok()?, Axis::parse(a)?, axis(v)?),
         _ => return None,
-    })
+    };
+    Some(Line::Held { line, control })
 }
 
 /// A live keyboard can send codes that no binding accepts. In a script they
@@ -72,12 +73,7 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
             let pixels = |v: &str| number(v).map(|v| (v * scale).round() as u32);
             Event::Size([pixels(w)?, pixels(h)?], scale)
         }
-        ["held", ref words @ ..] => {
-            return Some(Line::Held {
-                line: n,
-                control: control(words)?,
-            })
-        }
+        ["held", ref words @ ..] => return held_line(n, words),
         ["draw", phase] => return Some(Line::Draw(number(phase)? as f32)),
         ["args", hex] if hex.len() % 2 == 0 => {
             let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
