@@ -26,6 +26,10 @@ pub mod field;
 mod picture;
 #[cfg(feature = "picture-preview")]
 pub use picture::PicturePreview;
+#[cfg(feature = "player")]
+mod playlist;
+#[cfg(feature = "player")]
+pub use playlist::PlaylistNames;
 #[cfg(windows)]
 mod win32;
 #[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
@@ -129,6 +133,24 @@ const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
     tables
 }
 
+#[cfg(feature = "player")]
+const fn media_tables<C: Sources>(video: bool) -> exact_core_plan::native_tables::NativeTables {
+    use exact_core_plan::native_tables::NativeTables;
+    let tables = if video {
+        NativeTables::DESKTOP_VIDEO
+    } else {
+        NativeTables::DESKTOP_AUDIO
+    };
+    let tables = tables
+        .with_media_time(C::MEDIA_TIME)
+        .with_media_seek(C::MEDIA_SEEK);
+    if C::TEXT_EXPORT {
+        tables.with_text_export()
+    } else {
+        tables
+    }
+}
+
 /// Read the selected regular file once, including a bound on concurrent growth.
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
@@ -214,6 +236,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     const SYSTEM_TRACKS: bool = false;
     #[cfg(feature = "player")]
     fn audio(&self) -> Option<&AudioFiles> {
+        None
+    }
+    /// Permit a text export with the m3u8 extension only for these selected names.
+    #[cfg(feature = "player")]
+    fn playlist_names(&self) -> Option<&PlaylistNames> {
         None
     }
     /// The packaged application's app.json, supplied by the embedding.
@@ -324,6 +351,12 @@ impl LocalGet {
         }
         let manifest: serde_json::Value =
             serde_json::from_str(&self.manifest).map_err(|e| format!("app.json: {e}"))?;
+        if manifest.get("event_streams").is_some() {
+            return Err("event_streams requires the web publisher".into());
+        }
+        if manifest.get("ndjson_posts").is_some() && !cfg!(feature = "local-stream") {
+            return Err("enable local-stream for ndjson_posts".into());
+        }
         let grant = format!("net.fetch {origin}");
         if !manifest["grants"]
             .as_array()
@@ -339,6 +372,8 @@ impl LocalGet {
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    #[cfg(feature = "local-stream")]
+    stream: Option<display::PostStream>,
     #[cfg(windows)]
     caption: bool,
     links: Links,
@@ -420,28 +455,6 @@ impl Program {
         let mut audio = _calls.audio().is_some();
         #[cfg(feature = "player")]
         let mut video = C::VIDEO && audio && !pictures;
-        #[cfg(feature = "player")]
-        let links = if audio {
-            use exact_core_plan::native_tables::NativeTables;
-            Links {
-                native: Some(if video {
-                    &const {
-                        NativeTables::DESKTOP_VIDEO
-                            .with_media_time(C::MEDIA_TIME)
-                            .with_media_seek(C::MEDIA_SEEK)
-                    }
-                } else {
-                    &const {
-                        NativeTables::DESKTOP_AUDIO
-                            .with_media_time(C::MEDIA_TIME)
-                            .with_media_seek(C::MEDIA_SEEK)
-                    }
-                }),
-                ..links
-            }
-        } else {
-            links
-        };
         #[cfg(feature = "text-export")]
         let links = if C::TEXT_EXPORT
             && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
@@ -456,20 +469,21 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            let tables = &const { display_tables().with_text_export() };
-            #[cfg(feature = "player")]
-            let tables = if audio {
-                &const {
-                    exact_core_plan::native_tables::NativeTables::DESKTOP_AUDIO
-                        .with_media_time(C::MEDIA_TIME)
-                        .with_media_seek(C::MEDIA_SEEK)
-                        .with_text_export()
-                }
-            } else {
-                tables
-            };
             Links {
-                native: Some(tables),
+                native: Some(&const { display_tables().with_text_export() }),
+                ..links
+            }
+        } else {
+            links
+        };
+        #[cfg(feature = "player")]
+        let links = if audio {
+            Links {
+                native: Some(if video {
+                    &const { media_tables::<C>(true) }
+                } else {
+                    &const { media_tables::<C>(false) }
+                }),
                 ..links
             }
         } else {
@@ -488,7 +502,13 @@ impl Program {
         for node in plan.nodes.iter() {
             use NodeType::*;
             match NodeType::from_wire(node.node_type) {
-                Some(View | Text | ScrollView | List | Pressable | Control) => (),
+                #[cfg(feature = "follow-end")]
+                Some(ScrollView) => {
+                    exact_core_plan::lists::plain_follow_end(&plan, &node)?;
+                }
+                #[cfg(not(feature = "follow-end"))]
+                Some(ScrollView) => (),
+                Some(View | Text | List | Pressable | Control) => (),
                 Some(Image) if pictures => (),
                 Some(Head) => {
                     if caption
@@ -565,8 +585,16 @@ impl Program {
             return Err("Windows preview does not support link targets".into());
         }
         exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+        let app = ExactApp::new(plan);
+        #[cfg(feature = "local-stream")]
+        let stream = match _calls.local_get() {
+            Some(local) => display::PostStream::from_manifest(app.plan(), &local.manifest)?,
+            None => None,
+        };
         Ok(Self {
-            app: ExactApp::new(plan),
+            app,
+            #[cfg(feature = "local-stream")]
+            stream,
             #[cfg(windows)]
             caption,
             links,
@@ -821,6 +849,22 @@ impl<C: Sources> Display<C> {
             #[cfg(feature = "loopback")]
             if !program.app.plan().fetches.is_empty() {
                 host.loopback_with(program.app.plan())?;
+                #[cfg(feature = "local-stream")]
+                if let Some(stream) = &program.stream {
+                    host.stream_with(stream.clone(), |_thread| {
+                        // Socket shutdown can leave a synchronous receive waiting for the peer.
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::io::AsRawHandle;
+                            // SAFETY: the dedicated reader owns this thread until its handle drops.
+                            unsafe {
+                                windows_sys::Win32::System::IO::CancelSynchronousIo(
+                                    _thread.as_raw_handle(),
+                                );
+                            }
+                        }
+                    })?;
+                }
             }
             host.wake_with(Box::new(move || {
                 if let Some(wake) = notify.upgrade() {
@@ -829,6 +873,12 @@ impl<C: Sources> Display<C> {
             }));
             // An answer can arrive between boot and installing the mailbox wake.
             host.settle()?;
+            host
+        };
+        #[cfg(feature = "follow-end")]
+        let host = {
+            let mut host = host;
+            host.scroll_scale(dpi as f32 / 96.);
             host
         };
         Ok(Self {
@@ -1045,6 +1095,8 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
             if view.is_none() && size != pixels {
                 return Err("scaled input needs a window viewport".into());
             }
+            #[cfg(feature = "follow-end")]
+            host.scroll_scale(pixels.1 as f32 / size.1 as f32);
             if size != host.size() {
                 host.resize(size)?;
             }

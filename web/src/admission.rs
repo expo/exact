@@ -51,6 +51,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                     .filter(|w| {
                         w.id == crate::app_data::types::SKIPPED.name
                             || w.id == crate::diagnostic::SHARE_TARGET.name
+                            || w.id == crate::diagnostic::MOTION_IGNORED.name
                     })
                     .collect()
             }
@@ -180,9 +181,9 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-fn image_refusal(plan: &Plan, site: usize) -> Option<Diagnostic> {
+fn image_refusal(plan: &Plan, site: usize, decorative: Option<bool>) -> Option<Diagnostic> {
     use crate::diagnostic::INPUT;
-    use crate::projection::props::{self, artwork};
+    use crate::projection::props;
     use exact_kernel_style::PropId::*;
 
     if let Some(label) = props::binding(plan, site, AccessibilityLabel) {
@@ -214,13 +215,10 @@ fn image_refusal(plan: &Plan, site: usize) -> Option<Diagnostic> {
     let labelled = props::binding(plan, site, AccessibilityLabelledBy).is_some_and(|b| {
         crate::plan::literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
     });
-    let id = exact_plan::NodesId(site as u32);
-    let decorative = artwork::symbol_source(plan, &plan.node(id)) == Some(true)
-        && !matches!(
-            artwork::symbol_control(plan, id),
-            artwork::SymbolControl::Outside
-        );
-    if labelled || props::hidden(plan, site) == Some(true) || decorative {
+    if labelled
+        || props::hidden(plan, site) == Some(true)
+        || props::artwork::decorative(plan, site, decorative)
+    {
         return None;
     }
     Some(refusal(
@@ -228,6 +226,39 @@ fn image_refusal(plan: &Plan, site: usize) -> Option<Diagnostic> {
         "This image has no text alternative",
         r#"Describe the image with `alt="…"` or mark it as decorative with `alt=""`"#,
     ))
+}
+
+pub(crate) fn images(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &Path,
+    census: &mut crate::census::Census,
+) {
+    let mut images = std::collections::BTreeMap::new();
+    for &site in &census.image_sites {
+        let decorative = census.decorative_images.get(&site).copied();
+        let Some(issue) = image_refusal(plan, site, decorative) else {
+            continue;
+        };
+        let (_, finding) = images
+            .entry((map.node(site), issue.message.clone()))
+            .or_insert((site, issue));
+        for (file, span) in map.node_calls(plan, site) {
+            let at = [span.line, span.col, span.line, span.end_col];
+            let Ok(range) = provenance::location(map, file, at, app) else {
+                continue;
+            };
+            if !finding.related.iter().any(|r| r.range == range) {
+                finding.related.push(exact_diag::Related {
+                    range,
+                    note: "This call includes the image".into(),
+                });
+            }
+        }
+    }
+    for (site, finding) in images.into_values() {
+        census.record_refusal(format!("node:{site}"), finding);
+    }
 }
 
 fn authored_nodes(
@@ -238,28 +269,25 @@ fn authored_nodes(
     census: &mut crate::census::Census,
 ) {
     use crate::projection::props;
-    use exact_kernel_style::NodeType;
-
-    let mut images = std::collections::BTreeMap::new();
+    let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
-        if node.node_type == NodeType::Image as u8 {
-            if let Some(issue) = image_refusal(plan, site) {
-                let (_, finding) = images
-                    .entry((map.node(site), issue.message.clone()))
-                    .or_insert((site, issue));
-                for (file, span) in map.node_calls(plan, site) {
-                    let at = [span.line, span.col, span.line, span.end_col];
-                    let Ok(range) = provenance::location(map, file, at, app) else {
-                        continue;
-                    };
-                    if !finding.related.iter().any(|r| r.range == range) {
-                        finding.related.push(exact_diag::Related {
-                            range,
-                            note: "This call includes the image".into(),
-                        });
-                    }
-                }
-            }
+        if node.node_type == exact_kernel_style::NodeType::Image as u8 {
+            census.image_sites.push(site);
+        }
+        if props::dialog(plan, &node)
+            && !props::dialog_named(plan, site)
+            && map
+                .node(site)
+                .is_none_or(|location| unnamed.insert(location))
+        {
+            census.record_refusal(
+                format!("node:{site}"),
+                refusal(
+                    crate::diagnostic::INPUT,
+                    "This dialog has no accessible name. A heading alone does not name the dialog.",
+                    r#"Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog"#,
+                ),
+            );
         }
         for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
             let word = crate::plan::literal_string(plan, binding.expr);
@@ -290,9 +318,6 @@ fn authored_nodes(
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
-    }
-    for (site, finding) in images.into_values() {
-        census.record_refusal(format!("node:{site}"), finding);
     }
 }
 

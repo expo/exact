@@ -97,16 +97,22 @@ fn symbol_needs_a_named_widget_to_hide() {
 
 #[test]
 fn symbol_visibility_uses_each_initial_role() {
-    let page = crate::expr_tests::build(
-        r#"component App:
+    let source = r#"component App:
   view:
     column:
       for kind in ["group", "button", "link"] key=kind:
         row role=kind aria-label="Add":
           image "symbol:add"
-"#,
-    )
-    .unwrap();
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let entry = request.app.join("app.contract");
+    let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
+    let runner = crate::projection::boot(raw, "/").unwrap();
+    let mut census = crate::census::Census::default();
+    let page =
+        crate::projection::project(&runner, &map, &request.app, &[], &mut census, false, false)
+            .unwrap()
+            .html;
     let hidden: Vec<_> = page
         .split("<svg ")
         .skip(1)
@@ -118,6 +124,10 @@ fn symbol_visibility_uses_each_initial_role() {
         })
         .collect();
     assert_eq!(hidden, [false, true, true]);
+    // The group exposes its symbol, so the shared declaration needs an alternative.
+    let findings = crate::check_source(&entry, source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].message.contains("no text alternative"));
 }
 
 #[test]

@@ -305,26 +305,58 @@ fn named_buttons_hide_only_their_decorative_symbols() {
       button aria-label="Save":
         image "symbol:star"
       button appearance="none" aria-label="Save":
-        image "symbol:star"
+        image ("symbol:" + "star")
+      for name in ["symbol:add", "symbol:star"] key=name:
+        button aria-label="Save":
+          image name
       button:
         text "Save"
         image "symbol:star"
 "#;
     let html = crate::expr_tests::build(source).unwrap();
-    assert_eq!(html.matches(r#"aria-hidden="true""#).count(), 3);
+    assert_eq!(html.matches(r#"aria-hidden="true""#).count(), 5);
     let files = r#"component App:
   state photo = "/image.svg"
+  action clear:
+    photo = ""
   view:
     column:
       button aria-label="Save":
         image "/image.svg"
         image photo
         image (photo == "" ? "symbol:star" : "/image.svg")
+        image (photo == "" ? "/image.svg" : "symbol:star")
+      for name in ["symbol:star", "/image.svg"] key=name:
+        button aria-label="Save":
+          image name
+      button "Clear" press=clear
 "#;
     let (_temp, request) = crate::regressions_tests::fixture(files);
     let findings = crate::check_source(&request.app.join("app.contract"), files);
-    assert_eq!(findings.len(), 3);
+    assert_eq!(findings.len(), 5, "{findings:?}");
     assert!(findings
         .iter()
         .all(|f| f.message.contains("no text alternative")));
+}
+
+#[test]
+fn a_symbol_that_can_leave_a_control_needs_its_own_name() {
+    let source = r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    column:
+      button "Toggle" press=toggle
+      if on:
+        text "Changed"
+      row role=(on ? "button" : "group") aria-label="Save":
+        image "symbol:add"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].message.contains("no text alternative"));
+    let always_named = source.replace("\"group\"", "\"link\"");
+    crate::expr_tests::build(&always_named).unwrap();
 }

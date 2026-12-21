@@ -138,7 +138,7 @@ async function symbolRoles(publish, visit) {
         text "Changed"
       for item in ["One", "Two"] key=item:
         row role=(on ? "button" : "group") aria-label=item:
-          image "symbol:add"
+          image "symbol:add" alt=(on ? "" : item)
       row role=(on ? "link" : "button") aria-label="Add" tabindex=0:
         image "symbol:add"
 `, false);
@@ -154,6 +154,9 @@ async function symbolRoles(publish, visit) {
     await toggle.click();
     expect(await hidden()).toEqual([false, false, true]);
     expect(await page.getByRole('img').count()).toBe(2);
+    for (const name of ['One', 'Two']) {
+      expect(await page.getByRole('img', {name}).count()).toBe(1);
+    }
   });
 }
 
@@ -184,7 +187,7 @@ component App:
         text "Grow"
         image (n == 25 ? "/preview.png" : choose(n)) alt=""
       row role=(n == 25 ? "group" : "button") aria-label="Change":
-        image choose(n)
+        image choose(n) alt=(n == 25 ? "Sunrise" : "")
       if n == 75:
         button aria-label="Add" press=grow:
           image "symbol:add"
@@ -202,6 +205,7 @@ icons
   expect(result.exitCode, result.stdout.toString()).toBe(0);
   await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
     await page.goto(url.href);
+    expect(await page.getByRole('img', {name:'Sunrise'}).count()).toBe(1);
     const mark = page.getByRole('img', {name:'Mark'});
     const {data, width} = decodePng(await mark.screenshot());
     const pixel = (x, y) => {

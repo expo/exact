@@ -83,12 +83,6 @@ fn has_name_source(plan: &Plan, id: NodesId) -> bool {
     names(&node) || crate::plan::descendants(plan, Some(id), node.arm, 0, &|child, _| names(child))
 }
 
-/// A mixed or open source may produce a file, which needs its own alternative.
-pub(crate) fn symbol_source(plan: &Plan, node: &NodesRow) -> Option<bool> {
-    let source = crate::plan::first_prop(plan, node, PropId::ImageSource)?;
-    fixed_kind(plan, source.expr, |s| s.starts_with("symbol:"))
-}
-
 /// A symbol with its own semantics or focus target needs its own alternative.
 /// For a bound role, the current instance determines whether the ancestor is a widget.
 pub(crate) fn symbol_control(plan: &Plan, site: NodesId) -> SymbolControl {
@@ -109,7 +103,10 @@ pub(crate) fn symbol_control(plan: &Plan, site: NodesId) -> SymbolControl {
     {
         return Outside;
     }
-    if symbol_source(plan, &node) == Some(false) {
+    if crate::plan::first_prop(plan, &node, ImageSource)
+        .and_then(|b| fixed_kind(plan, b.expr, |s| s.starts_with("symbol:")))
+        == Some(false)
+    {
         return Outside;
     }
     let mut roles = Vec::new();
@@ -143,6 +140,37 @@ pub(crate) fn role_inputs(plan: &Plan, site: NodesId) -> impl Iterator<Item = Co
         _ => Vec::new(),
     };
     roles.into_iter().map(|(_, code)| code)
+}
+
+/// Use the decision that wrote aria-hidden on every rendered instance.
+pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> bool {
+    let id = NodesId(site as u32);
+    let node = plan.node(id);
+    if let Some(hidden) = initial {
+        if !hidden {
+            return false;
+        }
+        let source = crate::plan::first_prop(plan, &node, PropId::ImageSource);
+        let changing = source
+            .into_iter()
+            .map(|b| b.expr)
+            .chain(role_inputs(plan, id))
+            .any(|code| crate::active::depends(plan, code));
+        if !changing {
+            return true;
+        }
+    }
+    // Unmounted rows and changing bindings also need the live emitter's
+    // decision. Keep the probe's expression helpers out of the publication.
+    let probe = plan.unselected();
+    let mut scope = Scope::at_arm(&probe, node.arm);
+    scope.finite_items = true;
+    scope.string_choices = true;
+    symbol_control(&probe, id)
+        .live(&probe, &scope)
+        .is_ok_and(|hidden| hidden.as_deref() == Some("true"))
+        && crate::projection::nodes::plan_element_in(&probe, &node, Some(&scope))
+            .is_ok_and(|(tag, _)| tag == "svg")
 }
 
 impl SymbolControl {
@@ -210,12 +238,11 @@ impl Symbol {
         &self,
         plan: &Plan,
         site: usize,
-        runner: &DevStyleSnapshot,
+        decorative: bool,
         node: SsrNode<'_>,
     ) -> String {
         let role = has_prop(plan, site, PropId::AccessibilityRole);
         let props = node.props;
-        let decorative = symbol_control(plan, NodesId(site as u32)).initial(runner, node);
         let empty_label = has_prop(plan, site, PropId::AccessibilityLabel)
             && props
                 .str(PropId::AccessibilityLabel)

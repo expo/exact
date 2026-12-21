@@ -268,7 +268,7 @@ impl Active {
                     *slot = Some(literal);
                 }
             }
-            match self.binding(plan, &binding, node.node_type == NodeType::Image as u8) {
+            match self.binding(plan, &node, &binding) {
                 Ok(Some((PropId::Src, _))) if node.node_type != NodeType::WebView as u8 => {
                     census.refuse(&owner, "active src outside a preview frame");
                 }
@@ -317,8 +317,8 @@ impl Active {
     fn binding(
         &mut self,
         plan: &Plan,
+        node: &exact_plan::NodesRow,
         binding: &exact_plan::BindingsRow,
-        image: bool,
     ) -> Result<Option<(PropId, Expr)>, String> {
         // Static expressions are rendered by the runner.
         let body = match lower(plan, binding.expr) {
@@ -337,18 +337,23 @@ impl Active {
             | PropId::Value
             | PropId::ImageSource
             | PropId::Src
-            | PropId::AccessibilityInvalid
             | PropId::AccessibilityLabel
+            | PropId::Title
+            | PropId::AccessibilityInvalid
             | PropId::Refreshing
             | PropId::AccessibilityPressed),
         ) = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
-            .filter(|&prop| image || prop != PropId::AccessibilityLabel)
+            .filter(|id| {
+                !matches!(id, PropId::AccessibilityLabel | PropId::Title)
+                    || *id == PropId::AccessibilityLabel && node.node_type == NodeType::Image as u8
+                    || crate::projection::props::dialog(plan, node)
+            })
         else {
             return Err(
                 "active binding beyond text, input value, image source or alt, preview source, \
-                 refreshing, aria-invalid, or aria-pressed"
+                 refreshing, dialog aria-label or title, aria-invalid, or aria-pressed"
                     .into(),
             );
         };
@@ -811,7 +816,10 @@ impl Active {
                         "function attr(n,k,v){if(n.getAttribute(k)!==v)n.setAttribute(k,v)}";
                     let label = *prop == PropId::AccessibilityLabel;
                     let symbol = label && self.symbol_labels.contains(node);
-                    let name = if label && !symbol { "alt" } else { name };
+                    let file = label
+                        && !symbol
+                        && plan.node(NodesId(*node)).node_type == NodeType::Image as u8;
+                    let name = if file { "alt" } else { name };
                     if symbol
                         && crate::projection::props::artwork::hide_when_empty(plan, *node as usize)
                     {
