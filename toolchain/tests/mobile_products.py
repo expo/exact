@@ -596,35 +596,58 @@ class Products(unittest.TestCase):
                 worker.device_product(self.app, self.root, self.root, {"product": "ios"})
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "xcode")
 
-    def test_worker_archives_expression_record_outside_the_payload(self):
+    def test_worker_checks_copied_files_against_the_device_receipt(self):
         app = self.root / "build/Shop.app"
         app.mkdir(parents=True)
-        (app / "Info.plist").write_bytes(plistlib.dumps({}))
+        (app / "Info.plist").write_bytes(plistlib.dumps(
+            dict(CFBundlePackageType="APPL", CFBundleExecutable="Shop")))
+        (app / "Shop").write_bytes(b"code")
+        plan, request = app / "hello.plan", app.with_name("entitlements.plist")
         record = app.with_name("linked-expressions.json")
-        record.write_bytes(b"linked bodies")
-        artifact = {"path": str(record), "revision": "sha256:" + release.sha(record)}
-        entitlements = app.with_name("entitlements.plist")
-        groups = {"keychain-access-groups": ["$(AppIdentifierPrefix)dev.exact.shop"]}
-        entitlements.write_bytes(plistlib.dumps(groups))
-        signing = {"path": str(entitlements), "revision": "sha256:" + release.sha(entitlements)}
-        receipt = {"result": {"bundle": str(app)}, "artifacts": [artifact, signing]}
-        result = SimpleNamespace(returncode=0, stdout=json.dumps(receipt))
-        meta = dict(product="ios", name="Shop", id="dev.exact.shop", version="1", build="2")
-        with patch("mobile_worker.subprocess.run", return_value=result), \
-             patch.object(release, "apple_product", return_value=("uuid", "plan")), \
-             patch.object(release, "uuid", return_value="uuid"):
-            record.write_bytes(b"edited")
-            with self.assertRaisesRegex(ValueError, "expression record"):
-                worker.device_product(self.app, self.root, self.root, meta)
-            record.write_bytes(b"linked bodies")
-            entitlements.write_bytes(plistlib.dumps({}))
-            with self.assertRaisesRegex(ValueError, "entitlements"):
-                worker.device_product(self.app, self.root, self.root, meta)
-            entitlements.write_bytes(plistlib.dumps(groups))
-            copied, _ = worker.device_product(self.app, self.root, self.root, meta)
-        self.assertEqual(meta["keychain-access-groups"], groups["keychain-access-groups"])
-        self.assertEqual((self.root / record.name).read_bytes(), record.read_bytes())
+        key = "keychain-access-groups"
+        groups = ["$(AppIdentifierPrefix)dev.exact.shop"]
+        domains = plistlib.dumps({"com.apple.developer.associated-domains": ["applinks:example.org"]})
+
+        def prepare(name, entitlements=plistlib.dumps({key: groups}), after=lambda receipt: None):
+            # `after` changes the build output or its receipt before the worker copies it.
+            linked = {plan: b"linked plan", request: entitlements, record: b"linked bodies"}
+            for path, data in linked.items():
+                path.write_bytes(data)
+            receipt = {"result": {"bundle": str(app)}, "artifacts": [
+                {"path": str(path), "revision": "sha256:" + release.sha(path)} for path in linked]}
+            after(receipt)
+            work = self.root / name
+            work.mkdir()
+            meta = dict(product="ios", name="Shop", id="dev.exact.shop", version="1", build="2")
+            result = SimpleNamespace(returncode=0, stdout=json.dumps(receipt))
+            with patch("mobile_worker.subprocess.run", return_value=result), \
+                 patch.object(release, "apple_native", return_value="uuid"), \
+                 patch.object(release, "uuid", return_value="uuid"):
+                copied, _ = worker.device_product(self.app, work, work, meta)
+            return meta, work, copied
+
+        meta, work, copied = prepare("linked")
+        self.assertEqual((meta["plan"], meta[key]), (release.digest(b"linked plan"), groups))
+        self.assertEqual((work / record.name).read_bytes(), b"linked bodies")
         self.assertFalse((copied / record.name).exists())
+        self.assertEqual(prepare("domains", domains)[0][key], [])
+        again = ". Run the worker again to rebuild the input, then approve the new input."
+        stale_plan = "hello.plan differs from the build receipt" + again
+        stale_request = "entitlements.plist is missing or differs from the build receipt" + again
+        unreadable = "Cannot read .*entitlements.plist.*app.json.*" + again
+        for name, reason, change in [
+            ("edited record", "expression record", dict(after=lambda _: record.write_bytes(b"edited"))),
+            ("substituted plan", stale_plan, dict(after=lambda _: plan.write_bytes(b"another plan"))),
+            ("unlisted plan", stale_plan, dict(after=lambda receipt: receipt["artifacts"].pop(0))),
+            ("edited request", stale_request, dict(after=lambda _: request.write_bytes(plistlib.dumps({})))),
+            ("missing request", stale_request, dict(after=lambda _: request.unlink())),
+            ("control character", unreadable, dict(entitlements=domains.replace(b"example", b"exam\x01ple"))),
+            ("not a plist", unreadable, dict(entitlements=b"not a plist")),
+            ("list root", unreadable, dict(entitlements=plistlib.dumps([]))),
+            ("data group", unreadable, dict(entitlements=plistlib.dumps({key: [b"group"]}))),
+        ]:
+            with self.subTest(name), self.assertRaisesRegex(ValueError, reason):
+                prepare(name, **change)
 
     def test_module_digest_ignores_workspace_and_packaging_time(self):
         variants = []

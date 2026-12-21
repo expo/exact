@@ -10,12 +10,14 @@ import subprocess
 import sys
 import tempfile
 from xml.etree import ElementTree as XML
+from xml.parsers.expat import ExpatError
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 import mobile_release as release
 from mobile_release import check, run, ANDROID
 
 ROOT = Path(__file__).resolve().parent.parent
+REBUILD = "Run the worker again to rebuild the input, then approve the new input."
 
 
 def latest(folder):
@@ -93,6 +95,23 @@ def android(app, work, dest, meta, icon):
     module(raw, work, dest, meta, icon)
 
 
+def keychain_request(path, revision):
+    data = path.read_bytes() if path.is_file() else b""
+    check(revision == "sha256:" + release.digest(data),
+          f"{path.name} is missing or differs from the build receipt. " + REBUILD)
+    try:
+        request = plistlib.loads(data)
+        groups = request.get(release.KEYCHAIN, []) if isinstance(request, dict) else None
+        check(isinstance(groups, list) and all(isinstance(group, str) for group in groups),
+              f"expected a dictionary whose {release.KEYCHAIN} is a list of strings")
+    except (ValueError, ExpatError) as error:
+        # The device link wrote these bytes, so only an app.json value can make them unreadable.
+        raise ValueError(f"Cannot read {path}: {error}. Remove any control character from the "
+                         "entitlement values in app.json, such as host.ios.associatedDomains. "
+                         + REBUILD) from None
+    return groups
+
+
 def device_product(app, work, dest, meta):
     symbols = work / "App.app.dSYM"
     env = dict(os.environ, EXACT_DEVICE_DSYM=str(symbols),
@@ -113,10 +132,7 @@ def device_product(app, work, dest, meta):
     revisions = {ROOT / a["path"]: a["revision"] for a in receipt["artifacts"]}
     if meta["product"] == "ios":
         path = product.with_name("entitlements.plist")
-        data = path.read_bytes()
-        check(revisions.get(path) == "sha256:" + release.digest(data),
-              "Rebuild the device app with an entitlements.plist that matches the build receipt.")
-        meta[release.KEYCHAIN] = plistlib.loads(data).get(release.KEYCHAIN, [])
+        meta[release.KEYCHAIN] = keychain_request(path, revisions.get(path))
     record = product.with_name(release.EXPRESSION_RECORD)
     if record in revisions:
         archived = dest / record.name
@@ -141,6 +157,8 @@ def device_product(app, work, dest, meta):
     info.write_bytes(plistlib.dumps(plist))
     target = dict(meta, product="ios-payload")
     meta["native"], meta["plan"] = release.apple_product(copied, target, signed=False)
+    check(revisions.get(product / "hello.plan") == "sha256:" + meta["plan"],
+          "The copied hello.plan differs from the build receipt. " + REBUILD)
     check(release.uuid(symbols) == meta["native"], "device symbols do not match")
     return copied, symbols
 
