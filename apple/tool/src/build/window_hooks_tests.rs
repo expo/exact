@@ -62,6 +62,48 @@ component App:
 }
 
 #[test]
+fn bar_prominence_links_only_for_header_actions_that_can_request_it() {
+    let src = r#"
+routes nav:
+  home "/"
+component App:
+  state active = false
+  action toggle:
+    active = !active
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          header:
+            h1 "Edit"
+            button press=toggle buttonStyle="plain":
+              text "Done"
+          button press=toggle buttonStyle="bordered-prominent":
+            text "Continue"
+"#;
+    let linked = |style: &str, reloadable| {
+        let plan = contract::compile(&src.replace(r#""plain""#, style)).unwrap();
+        let mut hooks = super::super::SwiftHooks {
+            button: true,
+            button_face: true,
+            ..Default::default()
+        };
+        hooks.select_chrome_extras(true, &plan, reloadable, &mut Vec::new());
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        links.contains("ButtonFaceOverride.borderedProminent")
+    };
+    assert!(!linked(r#""plain""#, false));
+    assert!(linked(r#""bordered-prominent""#, false));
+    assert!(linked(
+        r#"(active ? "plain" : "bordered-prominent")"#,
+        false
+    ));
+    assert!(!linked(r#"(active ? "plain" : "filled")"#, false));
+    assert!(linked(r#""plain""#, true));
+}
+
+#[test]
 fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
     use super::super::SwiftHooks;
 

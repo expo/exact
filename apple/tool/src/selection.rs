@@ -947,6 +947,28 @@ pub fn pinned_headers(plan: &Plan) -> bool {
     })
 }
 
+fn in_header(mounts: &Mounts, node: &NodesRow) -> bool {
+    let plan = mounts.plan();
+    mounts.ancestors(node).into_iter().any(|parent| {
+        node_props(plan, &plan.node(parent)).any(|b| {
+            b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("header")
+        })
+    })
+}
+
+pub(crate) fn prominent_header_button(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
+
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        last_prop(plan, &node, PropId::ButtonStyle).is_some_and(|style| {
+            !all_closed_words(plan, &style, |s| s != "bordered-prominent")
+                && in_header(&mounts, &node)
+        })
+    })
+}
+
 pub fn header_search(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
@@ -955,12 +977,7 @@ pub fn header_search(plan: &Plan) -> bool {
             node_props(plan, &node).any(|b| {
                 b.id == PropId::Type as u16
                     && literal_string(plan, b.expr).is_none_or(|value| value == "search")
-            }) && mounts.ancestors(&node).into_iter().any(|parent| {
-                node_props(plan, &plan.node(parent)).any(|b| {
-                    b.id == PropId::SemanticTag as u16
-                        && literal_string(plan, b.expr) == Some("header")
-                })
-            })
+            }) && in_header(&mounts, &node)
         })
 }
 
