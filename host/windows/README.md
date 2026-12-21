@@ -612,14 +612,16 @@ or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
 
-Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
-Right-click for inline code and strikethrough. Markdown markers stay
-visible. Ctrl+Z undoes the formatting in one step.
+Select text and open **Format** with Alt+O. Choose Bold, Italic,
+Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
+italic directly. Markdown markers stay visible. Ctrl+Z undoes the
+formatting in one step.
 
 Select several lines and press Ctrl+Shift+T to turn them into a task
 list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
-uncheck it. Both commands are also on the right-click menu.
+uncheck it. All six commands appear on both the Format menu and
+the right-click menu.
 
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.
