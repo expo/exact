@@ -706,12 +706,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         if matches!(rule, Lower::ControlType) {
                             emit(&format!("value.{key}"));
                         } else {
-                            emit(if edge_missing {
-                                "style.border-binding-unlinked"
-                            } else if paint || style.is_some() {
-                                binding_gap(paint, closed)
-                            } else {
-                                "style-binding.computed"
+                            emit(match style {
+                                #[cfg(any(test, exact_android_diagnostics))]
+                                _ if b.is_style(StyleId::Animation) => "animation.unreadable",
+                                _ if edge_missing => "style.border-binding-unlinked",
+                                prop if paint || prop.is_some() => binding_gap(paint, closed),
+                                _ => "style-binding.computed",
                             });
                         }
                     }
