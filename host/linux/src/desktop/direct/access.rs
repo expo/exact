@@ -4,7 +4,6 @@ use accesskit::{
     Action as Request, ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate,
 };
 use accesskit_unix::Adapter;
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -51,7 +50,7 @@ impl accesskit::DeactivationHandler for Notify {
 pub(super) struct Bridge {
     adapter: Adapter,
     updates: ScrollUpdates,
-    requests: Receiver<Option<ActionRequest>>,
+    requests: mpsc::Receiver<Option<ActionRequest>>,
     seen: HashMap<Hit, NodeId>,
     next: u64,
     name: String,
