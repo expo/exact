@@ -188,11 +188,13 @@ you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
 
-To change the order without interrupting playback, choose **Play next**
-beside a track. It moves to the spot marked **Up next**. Previous,
-Next and automatic playback follow the new order. **Restore order**
-returns to the order the files opened in and keeps the current track
-and time.
+To move a track, click or Tab to **Ctrl + ↑ ↓** beside its title.
+Press Ctrl+Up or Ctrl+Down once per position. The focus follows
+the track. You can even move the playing track without restarting it.
+To put another track immediately after it, choose **Play next**.
+Previous, Next and automatic playback follow the new order.
+**Restore order** returns to the opening order and keeps the current
+track and time.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
@@ -676,8 +678,10 @@ Press Escape to return to one starting cell.
 Paste a rectangle in the input. Each row needs the same
 number of columns. One final line break ends the last row. The
 entire replacement, including tabs and line breaks, must fit in
-256 UTF-16 units. A longer paste leaves the previous draft intact.
-Check the draft before applying it.
+4,096 UTF-16 units after Windows converts CRLF to LF. For example,
+512 rows of seven digits each fit with a line break after every row.
+A longer paste leaves the previous draft intact. Check the destination
+and draft before applying it. Each cell still has a 256-unit limit.
 
 To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
@@ -689,6 +693,9 @@ one step. The table must still fit in 512 rows, 26 columns and
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
 draft. A new change after Undo drops the redo history.
+Sheet reserves 256 UTF-16 units for each edit. Larger pastes can
+share another 32,768 units in this window. If a paste needs more
+space, undo a large paste or save a copy and reopen it.
 
 Apply the draft before choosing **Save a copy** or pressing
 Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
@@ -710,7 +717,7 @@ Click a column letter or press Ctrl+Space in the grid to select the
 whole column. Click a row number or press Shift+Space for the whole
 row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
-If the draft would exceed 256 UTF-16 units, select a smaller range.
+If the draft would exceed 4,096 UTF-16 units, select a smaller range.
 
 Sheet shows up to six columns at a time. Use the arrows beside the
 column letters to browse without moving the selection. Choose **Show**
@@ -884,6 +891,19 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
 
+To copy a list of names, select a row with an arrow. Hold Shift and
+press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+matching rows on the current page, up to 128. Check the count and
+choose **Copy names** or press Ctrl+C. Paste into a text editor to
+see one name per line in list order. Clipboard history can keep a
+copy. If the list exceeds 21,845 UTF-16 units including line breaks,
+select fewer rows.
+
+Press Escape or choose **Clear** to drop the range. A plain arrow
+returns to one row. Right-click selects only the row under the
+pointer. Filtering, changing pages and Refresh clear the range.
+While editing the filter, Ctrl+A and Ctrl+C act on its text.
+
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
 8,192 pixels per side and 4,194,304 pixels in total. The dimensions
@@ -1056,7 +1076,7 @@ initial string. Enter inserts a line break. Tab leaves the field.
 
 Enable `range-text` for a display with one editable field. Give the
 field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
-`setRangeText("draft", active.source, 0, 256, "end")` to replace
+`setRangeText("draft", active.source, 0, 4096, "end")` to replace
 the entire draft. The last offset is the field's maximum length.
 Windows clamps both UTF-16 offsets to the current text. An offset
 inside a surrogate pair cancels the edit.

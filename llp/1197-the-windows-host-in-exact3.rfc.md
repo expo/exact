@@ -189,7 +189,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
-  With the packaged clipboard grant, copy only the selected display name.
+  In the page list, extend a selection with Shift and Up, Down,
+  Home or End. Ctrl+A selects the current filtered page. Preserve
+  native text selection in the filter. Resolve both ends by entry
+  key in the same ordered page. Reveal the active end and show the
+  selected count and page scope before copying. Clear a range on
+  Escape, filter edit, reload, navigation, sorting or mode change.
+  A plain arrow or context menu selects a single row again.
+  With the packaged clipboard grant, one explicit copy sends only
+  the selected display names in list order, one per line. Include
+  selected rows outside the viewport. Bind the range button to the
+  page revision and endpoints. Refuse the whole list above 21,845
+  UTF-16 units including LF separators. Even three UTF-8 bytes per
+  unit fit the 64 KiB limit before Windows expands line breaks.
+  [Check](../host/windows/tests/files/selection.rs) that a held
+  press or an old key cannot copy a changed selection.
   [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
 - **Open a dropped folder.** An embedding with `folder-drop` and
@@ -532,7 +546,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     clock and pause state when the current position changes. Restore
     the opening order by ID. Titles can repeat. [Check](../host/windows/tests/player/app.rs)
     a move from each side of the playing row, automatic advance, media
-    keys and restoration while paused.
+    keys and restoration while paused. Enable `reorder-steps` (LLP 1215.004 D4)
+    to move any track one position with Ctrl+Up or Ctrl+Down on its
+    handle. Keep focus on the moved track, reveal it and save the new
+    order. Check an old key after a move, a repeated title, completion
+    of the same load and travel both ways through all 32 positions.
   - Keep one [MediaPlayer](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplayer)
     on a worker for the window. Give the worker the latest committed
     track and a single pending wake. Preserve a load across pause and
@@ -726,8 +744,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the table. Apply the whole rectangle on one explicit command. Preserve
     formulas as entered and clear cells with empty values. Treat one
     paste as one edit for undo and redo. Ignore a paste that matches
-    the entire destination. Keep up to 128 edits
-    of at most 256 UTF-16 units each in window state. Undo and redo
+    the entire destination. Compare one source row at a time.
+    Allow 4,096 UTF-16 units in the draft after newline conversion.
+    A column of 512 seven-digit numbers fits with a final newline.
+    Keep each cell within 256 units. Check these bounds before
+    applying or expanding and again when replaying the edits.
+    Keep up to 128 edits in window state. For the first N edits,
+    limit the combined replacement text to 32,768 + 256 × N units.
+    This leaves room for a full cell in every remaining edit even
+    after eight large pastes. Count the stored text after removing
+    one terminator. [Check the column, a correction and a new branch
+    after undo](../host/windows/tests/sheet/history.rs). Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
   - For a rectangular paste starting at one cell and crossing a table
