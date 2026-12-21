@@ -28,6 +28,21 @@ the window the default title, **Exact**.
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
 
+## Protect a draft on close
+
+Enable `before-unload` on `exact-windows`. Put one `beforeunload` listener
+on the permanent root view. The app decides whether to keep the window
+open. In [Sheet](../../apps/sheet/app.contract), the action calls
+`preventDefault()` when the table has edits or the draft has changed.
+It focuses **Keep editing** and leaves the native input mounted.
+The **Discard and close** button calls `close()` to exit directly.
+
+Check the decision in the action that calls `close()`. Withdraw the offer
+when an edit arrives. Windows checks the native draft revision again
+before exiting. Finish text composition or a save before retrying Close.
+This hook covers ordinary window close requests. A crash or Windows
+shutdown can still lose work.
+
 ## Follow the Windows colour scheme
 
 Enable `system-theme` for a packaged display. Files, Player, Sheet and
@@ -123,9 +138,15 @@ Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
 queue. Once the duration appears, press Left or Right to move ten
 seconds back or forward. The buttons work while paused too. Player
 aims for the start or the last full second near the ends. The decoder
-can land nearby. Select a track title to play it. Playback continues while minimized
-and stops at the end of the queue. If Windows cannot decode a track,
-choose another row or press Play to retry.
+can land nearby. Select a track title to play it. Playback continues
+while minimized and stops at the end of the queue by default.
+
+Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
+**Repeat one** and **Repeat off**. Repeat all returns to the first
+track after the last. Repeat one replays the current track until
+you change modes or select a different track. Next and Previous
+still work. A playback error stops even in repeat mode. Choose
+another track or press Play to retry.
 
 To change the order without interrupting playback, choose **Play next**
 beside a track. It moves to the spot marked **Up next**. Previous,
@@ -282,8 +303,13 @@ arrive while you type without taking focus from the draft.
 Use **Older**, **Newer** and **Latest** to read earlier replies
 without losing your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting
-a review leaves history and shows just the draft. Choosing **Models**
-or closing the window clears the history.
+a review leaves history and shows just the draft.
+
+Before clearing a conversation, **Models** offers **Keep chat** or
+**Clear and switch**. Switching keeps the draft. Closing the window
+clears both the chat and the draft. Press Escape at either prompt
+to go back. Typing in the editor also cancels the choice. To keep
+the complete exchanges on disk, export them first.
 
 **Copy reply** puts just the displayed answer on the Windows
 clipboard. Clipboard history may keep a copy. **Save as .md** lets
@@ -559,8 +585,11 @@ Apply the draft before choosing **Save a copy** or pressing
 Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
-towards the 64 KiB limit. The original stays unchanged. The window
-still marks changes against it and discards them on close.
+towards the 64 KiB limit. The original stays unchanged. Sheet still
+asks before discarding changes when you close the window. Choose
+**Keep editing** or press Escape to return to the table. To discard
+the changes, tab from **Keep editing** to **Discard and close** and
+press Enter.
 
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
@@ -732,10 +761,13 @@ Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
 Choose **Photos** to see up to four pictures from the filtered page.
-Start at a selected picture or the first match. Use Left and Right
-to select a picture, then Enter to preview it. Page Up and Page Down
-switch groups. Escape closes the preview, then returns to the list
-at the selected file. Changing the filter also closes Photos.
+Start at a selected picture or the first match. Left and Right move
+one picture at a time across groups on this page. Press Enter to
+preview a picture. Enlarge the window to see more detail. Left and
+Right now open the adjacent previews.
+Page Up and Page Down switch groups and close the preview.
+Escape closes the preview, then returns to the list at the selected
+file. Changing the filter also closes Photos.
 An unavailable picture keeps its name and place. Choose **Preview**
 to try reading it again. Files skips offline data in a chosen folder.
 
