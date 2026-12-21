@@ -154,6 +154,12 @@ const fn media_tables<C: Sources>(video: bool) -> exact_core_plan::native_tables
 /// Read the selected regular file once, including a bound on concurrent growth.
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
+    bounded_snapshot(path, limit)?.ok_or_else(|| too_large.to_owned())
+}
+
+/// Return None only when the regular file exceeds the snapshot budget.
+#[cfg(any(feature = "script-file", feature = "player"))]
+pub fn bounded_snapshot(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
     let mut options = std::fs::File::options();
     options.read(true);
@@ -169,16 +175,16 @@ pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<V
         return Err("Choose a regular file.".into());
     }
     if metadata.len() > limit {
-        return Err(too_large.into());
+        return Ok(None);
     }
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > limit {
-        return Err(too_large.into());
+        return Ok(None);
     }
-    Ok(bytes)
+    Ok(Some(bytes))
 }
 
 #[cfg(feature = "player")]
@@ -190,6 +196,21 @@ pub struct AudioFile {
 /// A window can play only these snapshots, addressed by opaque source IDs.
 #[cfg(feature = "player")]
 pub type AudioFiles = Arc<HashMap<String, AudioFile>>;
+
+#[cfg(all(windows, feature = "player"))]
+#[path = "win32/stream.rs"]
+mod stream;
+#[cfg(all(windows, feature = "player"))]
+pub use stream::LocalTrack;
+
+/// A window grants either immutable snapshots or selected local handles.
+#[cfg(feature = "player")]
+#[derive(Clone)]
+pub enum MediaFiles {
+    Snapshots(AudioFiles),
+    #[cfg(windows)]
+    Selected(Arc<HashMap<String, LocalTrack>>),
+}
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
@@ -237,6 +258,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     #[cfg(feature = "player")]
     fn audio(&self) -> Option<&AudioFiles> {
         None
+    }
+    /// Supply the media for the lifetime of this window.
+    #[cfg(feature = "player")]
+    fn media(&self) -> Option<MediaFiles> {
+        self.audio().cloned().map(MediaFiles::Snapshots)
     }
     /// Permit a text export with the m3u8 extension only for these selected names.
     #[cfg(feature = "player")]
@@ -452,7 +478,7 @@ impl Program {
             links
         };
         #[cfg(feature = "player")]
-        let mut audio = _calls.audio().is_some();
+        let mut audio = _calls.media().is_some();
         #[cfg(feature = "player")]
         let mut video = C::VIDEO && audio && !pictures;
         #[cfg(feature = "text-export")]
