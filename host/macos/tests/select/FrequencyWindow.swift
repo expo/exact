@@ -29,6 +29,15 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    let pairs = ["largeFont", "besideLargeFont", "unmatched", "besideUnmatched"].map(control)
+    let widths = pairs.map { $0.popup.bounds.width }
+    guard widths == [97, 97, 97, 97],
+      pairs.allSatisfy({ $0.popup.title == "Monthly" && fits($0) })
+    else {
+      let message = "Expected two 194-point rows of whole Monthly titles, got widths \(widths)"
+      FileHandle.standardError.write(Data(message.utf8))
+      exit(1)
+    }
     precondition(fits(long) && long.popup.bounds.width >= long.popup.intrinsicContentSize.width)
     window.setContentSize(NSSize(width: 320, height: host.bounds.height))
     window.layoutIfNeeded()

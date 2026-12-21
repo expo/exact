@@ -92,6 +92,24 @@ fn popup_titles_fit_the_available_row() {
           option "Daily"
           option "Weekly"
           option "Monthly"
+      row width=194:
+        select value="Monthly" font-size=24 flex-grow=1 min-width=0 aria-label="largeFont" testId="largeFont":
+          option "Monthly"
+          option "Weekly"
+          option "Daily"
+        select value="Monthly" flex-grow=1 min-width=0 aria-label="besideLargeFont" testId="besideLargeFont":
+          option "Monthly"
+          option "Weekly"
+          option "Daily"
+      row width=194:
+        select value="Not available in this account" flex-grow=1 min-width=0 aria-label="unmatched" testId="unmatched":
+          option "Monthly"
+          option "Weekly"
+          option "Daily"
+        select value="Monthly" flex-grow=1 min-width=0 aria-label="besideUnmatched" testId="besideUnmatched":
+          option "Monthly"
+          option "Weekly"
+          option "Daily"
 "#,
     )
     .unwrap();

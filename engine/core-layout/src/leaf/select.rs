@@ -55,10 +55,12 @@ impl CoreLeaf {
         if let Some((m, _)) = self.intrinsic.get() {
             return Ok([m.width, m.height]);
         }
+        let font = self.popup_font(font)?;
         let Some((w, h)) = self.reservation_bounds(&self.measurer.borrow(), font)? else {
             return Ok(default);
         };
-        // A regular NSPopUpButton adds 48 pt for its insets and arrows.
+        // Measured on a regular, text-only NSPopUpButton. Small and mini add
+        // 40 and 32 pt respectively. A leading image needs additional space.
         // UIKit can add title insets for some scripts even with zero configured insets.
         let chrome = if cfg!(exact_host_appkit) { 48 } else { 40 };
         let m = Measurement {
@@ -68,5 +70,22 @@ impl CoreLeaf {
         };
         self.intrinsic.set(Some((m, None)));
         Ok([m.width, m.height])
+    }
+
+    fn popup_font<'a>(&self, font: MeasureFont<'a>) -> Result<MeasureFont<'a>, LeafFailure> {
+        // SceneSelectView keeps the system font sampled when the window opens.
+        #[cfg(exact_host_appkit)]
+        let font = {
+            let mut style = ComputedStyle::default();
+            style.font_size =
+                exact_core::layout_seam::point_units(self.measurer.borrow().popup_font.points())
+                    .map_err(|_| LeafFailure::InvalidReply)?;
+            MeasureFont {
+                size: font_size(LayoutKind::Select, &style),
+                typography: None,
+                ..font
+            }
+        };
+        Ok(font)
     }
 }
