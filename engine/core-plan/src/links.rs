@@ -404,6 +404,14 @@ pub const STATEFUL: u32 = 4;
 
 pub const STYLED: u32 = 8;
 pub const BOUND_STYLE: u32 = 16;
+/// A binding implies a style unit. The two bits encode no styles, literal
+/// styles, bound styles with position, or other bound styles, in that order.
+pub const STYLE_MASK: u32 = STYLED | BOUND_STYLE;
+// A computed position uses the evaluator. A bare binding flag on a
+// property-specific reader does not select the position proof.
+pub(crate) const fn positions(select: u32) -> bool {
+    select == u32::MAX || select & (STATEFUL | STYLE_MASK) == STATEFUL | BOUND_STYLE
+}
 pub const MOUNTED_STYLE: u32 = 32;
 pub const BORDERS: u32 = 64;
 pub const PROPERTY_WORDS: u32 = 128;
@@ -430,7 +438,9 @@ pub const CLIPBOARD_WRITER: u32 = 4;
 /// This bit controls admission only. The style link selects
 /// STYLED at this position in the engine mask.
 pub const WAKELOCK: u32 = 8;
-/// Admission only. BOUND_STYLE takes this position in the executable selection.
+/// A plain text root has no styles. For products with a style binder the
+/// same property bit selects computed position instead of the text driver.
+pub const POSITION_CHOICES: u32 = BOUND_STYLE;
 pub const TEXT_ROOT: u32 = 16;
 /// The hostless test driver supplies image failures. MOUNTED_STYLE uses this bit at runtime.
 pub const IMAGE_ERRORS: u32 = 32;
@@ -464,7 +474,7 @@ pub const UNREAD_ROWS: u32 = support::UNREAD_ROWS;
 pub const GUARD_CALLS: u32 = 1 << 15;
 /// A display slot takes its values from a conditional store in an action.
 pub const DISPLAY_TOGGLE: u32 = 1 << 24;
-/// A display matches an optional slot or a position needs its keyword alternatives.
+/// A display binding matches an optional slot to choose between literal keywords.
 pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.

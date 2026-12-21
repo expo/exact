@@ -267,10 +267,9 @@ impl BoxStyle {
 }
 
 impl BoxSummary {
-    pub fn with_position(mut self, keyword: u8) -> Self {
+    pub fn set_position(&mut self, keyword: u8) {
         self.position = keyword;
         self.flags = (self.flags & !RELATIVE) | if keyword == 0 { 0 } else { RELATIVE };
-        self
     }
     fn has(&self, flag: u16) -> bool {
         self.flags & flag != 0
@@ -402,7 +401,8 @@ pub fn solver_gaps(
 ) {
     use super::driver::LayoutRefusalKey as Key;
     use crate::style_ir::Display;
-    let has_grid = boxes.iter().any(|b| b.display == Display::Grid);
+    let grid = |b: &BoxSummary| b.display == Display::Grid;
+    let has_grid = boxes.iter().any(grid);
     let mut in_flow = alloc::vec![0u32; usize::from(has_grid) * boxes.len()];
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
@@ -429,11 +429,7 @@ pub fn solver_gaps(
         }
     }
     if has_grid {
-        for (node, _) in boxes
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.display == Display::Grid)
-        {
+        for (node, _) in boxes.iter().enumerate().filter(|(_, b)| grid(b)) {
             // The admitted grid subset auto-flows in rows and can declare columns.
             if grid_track_limit(
                 in_flow[node] as usize,

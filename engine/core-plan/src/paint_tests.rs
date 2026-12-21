@@ -665,3 +665,37 @@ fn computed_position_with_an_open_domain_names_the_node() {
         );
     }
 }
+
+#[test]
+fn optional_display_and_computed_position_select_independent_readers() {
+    assert!(!links::positions(BOUND_STYLE | GUARD_CALLS));
+    let optional = r#"(match fixed { case some(h) => "flex", case none => "none" })"#;
+    let bound = r#"(fixed == none ? "static" : "relative")"#;
+    for display in [r#""flex""#, optional] {
+        for position in [r#""relative""#, bound] {
+            let p = plan(&format!(
+                r#"component App:
+  state fixed = some(24)
+  action hide:
+    fixed = none
+  view:
+    view display={display} position={position}
+"#
+            ));
+            let product = Links {
+                property_mask: optional_displays(&p) | (position_choices(&p) & POSITION_CHOICES),
+                product: Some(&Product {
+                    flex: true,
+                    grid: false,
+                    buttons: false,
+                    bound_edges: &[],
+                }),
+                ..DYNAMIC
+            };
+            let selection = product.selection();
+            assert_eq!(selection & OPTIONAL_DISPLAY != 0, display == optional);
+            assert_eq!(links::positions(selection), position == bound);
+            assert_ne!(selection & STYLE_MASK, 0);
+        }
+    }
+}

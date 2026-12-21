@@ -368,7 +368,48 @@ mod domain {
     }
 
     mod keywords;
-    use keywords::{keyword_stores, match_words};
+
+    fn display(b: &BindingsRow) -> bool {
+        b.is_style(crate::vocab::StyleId::Display)
+    }
+
+    // The some arm discards the bound payload. The none arm pops the option
+    // that JumpIfNone inspected. Both leave just their literal at Return.
+    fn optional_display(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
+        use Opcode::{BindLocal, DropLocal, Jump, JumpIfNone, LoadSlot, Pop, Str, Unwrap};
+        let [(_, LoadSlot, slot), (_, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), ref arms @ ..] =
+            *steps
+        else {
+            return None;
+        };
+        let [(_, Str, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
+            *arms
+        else {
+            return None;
+        };
+        let row = p.slot(SlotsId(slot as u32));
+        let ty = p.type_(row.ty);
+        if other != none
+            || end != ret
+            || row.owner.is_some()
+            || row.late
+            || ty.kind != exact_plan::TypeKind::Option
+            || ty.elem.is_none()
+        {
+            return None;
+        }
+        // Region arms use a separate table of baked alternatives.
+        if !p.regions.is_empty()
+            && p.nodes
+                .iter()
+                .filter(|n| n.arm.is_some())
+                .any(|n| n.bindings.iter().any(|id| p.binding(id) == *b))
+        {
+            return None;
+        }
+        let pair = [literal(p, Str, yes)?, literal(p, Str, no)?];
+        (pair[0] != pair[1]).then_some(pair)
+    }
 
     pub(crate) fn local_display_guard<const OPTIONAL: bool>(p: &Plan, b: &BindingsRow) -> bool {
         let Some((steps, ret)) = decode(&p.code_at(b.expr)) else {
@@ -383,18 +424,17 @@ mod domain {
             }
             Opcode::LoadDerive => false,
             _ => true,
-        }) && (OPTIONAL && match_words(p, b, &steps, ret).is_some()
+        }) && (OPTIONAL && optional_display(p, b, &steps, ret).is_some()
             || super::string_choice(p, b).is_some())
     }
 
-    /// A closed position and an optional display share the keyword reader.
+    /// Select the option match only for a product whose display binding uses it.
     pub fn optional_displays(p: &Plan) -> u32 {
         if p.bindings.iter().any(|b| {
-            b.is_style(StyleId::PositionType) && crate::literal_value(p, &b).is_none()
-                || b.is_style(StyleId::Display)
-                    && decode(&p.code_at(b.expr))
-                        .and_then(|(steps, ret)| match_words(p, &b, &steps, ret))
-                        .is_some()
+            display(&b)
+                && decode(&p.code_at(b.expr))
+                    .and_then(|(steps, ret)| optional_display(p, &b, &steps, ret))
+                    .is_some()
         }) {
             crate::OPTIONAL_DISPLAY
         } else {
@@ -426,8 +466,6 @@ mod domain {
         Some(row.body)
     }
 
-    pub(super) use keywords::positions;
-
     fn branch<const SELECT: u32>(
         p: &Plan,
         row: &BindingsRow,
@@ -440,11 +478,7 @@ mod domain {
         if depth == super::MAX_CHOICE_DEPTH {
             return None;
         }
-        if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && row.is_style(StyleId::PositionType) {
-            if let Some(pair) = match_words(p, row, steps, join) {
-                values.extend(pair);
-                return Some(());
-            }
+        if const { crate::links::positions(SELECT) } && row.is_style(StyleId::PositionType) {
             if let [body @ .., (bind, Opcode::BindLocal, _), (_, Opcode::LoadLocal, 0), (_, Opcode::DropLocal, _)] =
                 steps
             {
@@ -454,22 +488,14 @@ mod domain {
                 return branch::<SELECT>(p, row, body, *bind, values, seen, depth + 1);
             }
             if let [(_, Opcode::LoadSlot, slot)] = steps {
-                let slot = SlotsId(*slot as u32);
-                if Some(slot) == p.router || p.slot(slot).owner.is_some() || host_supplied(p, slot)
-                {
-                    return None;
-                }
-                let super::Value::Str(s) = Scan::scalar(&p.code_at(p.slot(slot).init))? else {
-                    return None;
-                };
-                values.push(Value::str(p.str(s)));
-                for action in p
-                    .actions
-                    .iter()
-                    .filter(|r| r.writes.iter().any(|i| p.write(i).slot == slot))
-                {
-                    values.extend(keyword_stores(p, row, slot, &p.code_at(action.body))?);
-                }
+                let id = SlotsId(*slot as u32);
+                return self::values::<SELECT>(p, row, Some(id), true, true, |v| {
+                    values.push(v);
+                    Some(())
+                });
+            }
+            if let Some(pair) = keywords::matched(p, steps, join) {
+                values.extend(pair);
                 return Some(());
             }
         }
@@ -649,18 +675,20 @@ mod domain {
     pub(crate) fn values<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
+        nested_slot: Option<SlotsId>,
         allow_identical_arms: bool,
         strict_slots: bool,
         mut add: impl FnMut(Value) -> Option<()>,
     ) -> Option<()> {
         let expr = value_expr(p, b)?;
-        let Some(slot) = direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId) else {
+        let slot = match nested_slot {
+            Some(id) => Some(id),
+            None => direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId),
+        };
+        let Some(slot) = slot else {
             let (steps, ret) = decode(&p.code_at(expr))?;
-            if const { SELECT & crate::OPTIONAL_DISPLAY != 0 }
-                && expr == b.expr
-                && b.is_style(StyleId::Display)
-            {
-                if let Some(pair) = match_words(p, b, &steps, ret) {
+            if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
+                if let Some(pair) = optional_display(p, b, &steps, ret) {
                     return pair.into_iter().try_for_each(add);
                 }
             }
@@ -692,6 +720,10 @@ mod domain {
             .filter(|r| r.writes.iter().any(|i| p.write(i).slot == slot))
         {
             let code = p.code_at(action.body);
+            if const { crate::links::positions(SELECT) } && b.is_style(StyleId::PositionType) {
+                keywords::stores(p, b, slot, &code, &mut add)?;
+                continue;
+            }
             let mut r = exact_plan::bytes::Reader::new(&code);
             let mut last = None;
             while !r.is_empty() {
@@ -703,9 +735,9 @@ mod domain {
                     if const { SELECT & crate::DISPLAY_TOGGLE != 0 }
                         && op == Opcode::JumpIfFalse
                         && b.expr == expr
-                        && b.is_style(StyleId::Display)
+                        && display(b)
                     {
-                        for value in keyword_stores(p, b, slot, &code)? {
+                        for value in display_toggle(p, slot, &code)? {
                             add(value)?;
                         }
                         continue 'writers;
@@ -724,7 +756,7 @@ mod domain {
     /// Select the conditional store proof only where a display slot needs it.
     pub fn display_toggles(p: &Plan) -> u32 {
         if p.bindings.iter().any(|b| {
-            b.is_style(StyleId::Display)
+            display(&b)
                 && direct(&p.code_at(b.expr), Opcode::LoadSlot).is_some()
                 && super::closed_values(p, &b, |_| Some(())).is_none()
                 && super::guarded_values::<{ crate::DISPLAY_TOGGLE }>(p, &b, |_| Some(())).is_some()
@@ -738,6 +770,37 @@ mod domain {
     // Persisted or host-supplied state can start outside the authored choices.
     pub(crate) fn external_slot(p: &Plan, slot: SlotsId) -> bool {
         p.surface == "terminal" || host_supplied(p, slot)
+    }
+
+    fn display_toggle(p: &Plan, slot: SlotsId, code: &[u8]) -> Option<[Value; 2]> {
+        use Opcode::{Eq, Jump, JumpIfFalse, LoadSlot, StoreSlot, Str};
+        if external_slot(p, slot) || p.type_(p.slot(slot).ty).kind != exact_plan::TypeKind::String {
+            return None;
+        }
+        // Region arms use a separate table of baked style alternatives.
+        if !p.regions.is_empty()
+            && p.nodes.iter().filter(|n| n.arm.is_some()).any(|n| {
+                node_bindings(p, &n)
+                    .any(|b| display(&b) && direct(&p.code_at(b.expr), LoadSlot) == Some(slot.0))
+            })
+        {
+            return None;
+        }
+        let (steps, _) = decode(code)?;
+        let [(_, LoadSlot, read), (_, Str, _), (_, Eq, _), (_, JumpIfFalse, other), ref arms @ ..] =
+            steps[..]
+        else {
+            return None;
+        };
+        let [(_, Str, yes), (_, Jump, join), (otherwise, Str, no), (store, StoreSlot, write)] =
+            *arms
+        else {
+            return None;
+        };
+        if read != u64::from(slot.0) || write != read || other != otherwise || join != store {
+            return None;
+        }
+        Some([literal(p, Str, yes)?, literal(p, Str, no)?])
     }
 }
 
@@ -1171,11 +1234,11 @@ pub(crate) fn offset_values(
 }
 
 /// Both literal arms of a slot test in the binding or its settled derive,
-/// with their string offsets. Admission prepares the arms with `guarded_values`.
+/// with their string offsets. Only a direct test of a shared boolean identifies a guard slot.
 pub(crate) fn string_choice<'a>(
     p: &'a exact_plan::Plan,
     b: &exact_plan::BindingsRow,
-) -> Option<[(u32, &'a str); 2]> {
+) -> Option<(Option<exact_plan::SlotsId>, [(u32, &'a str); 2])> {
     let (expr, ty) = match crate::direct(&p.code_at(b.expr), Opcode::LoadDerive) {
         // A component argument can replace the body of an at-read derive.
         Some(id) => {
@@ -1199,6 +1262,7 @@ pub(crate) fn string_choice<'a>(
         }
         _ => return None,
     };
+    let id = exact_plan::SlotsId(*slot as u32);
     let slot = p.slots.get(*slot as usize)?;
     // Settled derives run before late initialization and outside component instances.
     if ty.is_some() && (slot.late || slot.owner.is_some()) {
@@ -1215,7 +1279,8 @@ pub(crate) fn string_choice<'a>(
         let offset = expr.offset.checked_add(u32::try_from(pc).ok()?)?;
         Some((offset.checked_add(1)?, word))
     };
-    Some([literal(*yes, *left)?, literal(*no, *right)?])
+    let guard = (kind == exact_plan::TypeKind::Bool && slot.owner.is_none()).then_some(id);
+    Some((guard, [literal(*yes, *left)?, literal(*no, *right)?]))
 }
 
 pub fn closed_values(
@@ -1223,7 +1288,7 @@ pub fn closed_values(
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
-    domain::values::<0>(p, b, false, false, add)
+    domain::values::<0>(p, b, None, false, false, add)
 }
 
 /// A helper can construct a fixed CSS expression after lowering its arguments
@@ -1281,19 +1346,16 @@ pub fn fixed_template(
     exact_core_eval::run(&steps, p, &mut Closed).ok()
 }
 
-/// [`closed_values`] with the selected guard calls and keyword choices.
+/// [`closed_values`] with the selected guard calls and display option matches.
 pub(crate) fn guarded_values<const SELECT: u32>(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
-    if const { SELECT & crate::OPTIONAL_DISPLAY != 0 }
+    let position = const { crate::links::positions(SELECT) }
         && b.is_style(crate::vocab::StyleId::PositionType)
-        && crate::literal_value(p, b).is_none()
-    {
-        return domain::positions::<SELECT>(p, b, add);
-    }
-    domain::values::<SELECT>(p, b, false, false, add)
+        && crate::literal_value(p, b).is_none();
+    domain::values::<SELECT>(p, b, None, position, position, add)
 }
 
 /// Whether an instruction of a guard is a call the table's `guards` block admits for the
@@ -1342,7 +1404,7 @@ pub fn binding_closed_values_with<const SELECT: u32>(
     if let Some(value) = binding_literal_value(p, b) {
         return add(value);
     }
-    domain::values::<SELECT>(p, b, allow_identical_arms, true, add)
+    domain::values::<SELECT>(p, b, None, allow_identical_arms, true, add)
 }
 
 /// An authored press action or link can turn a label into a press target.
@@ -1364,8 +1426,8 @@ pub(crate) fn selected_press_cue<const SELECT: u32>(p: &Plan, b: &BindingsRow, m
     let silent = |v: exact_plan::Value| (v.as_str() == Some("none")).then_some(());
     press_cue(b)
         && match SELECT & mask & crate::GUARD_CALLS {
-            0 => domain::values::<0>(p, b, true, true, silent),
-            _ => domain::values::<SELECT>(p, b, true, true, silent),
+            0 => domain::values::<0>(p, b, None, true, true, silent),
+            _ => domain::values::<SELECT>(p, b, None, true, true, silent),
         }
         .is_none()
 }
@@ -1406,7 +1468,7 @@ pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
             Value::Bool(_) => true,
         };
     }
-    domain::values::<0>(p, b, true, false, |value| {
+    domain::values::<0>(p, b, None, true, false, |value| {
         let accepted = match value {
             exact_plan::Value::Number(_) => !REJECT_NUMBERS,
             _ => value.as_str().is_none_or(&mut valid),

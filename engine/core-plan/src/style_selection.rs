@@ -390,8 +390,8 @@ pub fn grid_templates<'a, const CHOICES: bool>(
     } else if CHOICES {
         let fixed = |&(_, word): &(u32, &str)| crate::theme::any_token(p, word).is_none();
         crate::code::string_choice(p, b)
-            .filter(|arms| arms.iter().all(fixed))
-            .map_or([None, None], |arms| arms.map(Some))
+            .filter(|(_, arms)| arms.iter().all(fixed))
+            .map_or([None, None], |(_, arms)| arms.map(Some))
     } else {
         [None, None]
     };
@@ -440,6 +440,14 @@ pub(super) fn centered_caption<'a>(
             })
 }
 
+pub fn position_choices(p: &Plan) -> u32 {
+    let bound = p
+        .bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::PositionType) && crate::literal_value(p, &b).is_none());
+    u32::from(bound) * (crate::POSITION_CHOICES | crate::STATEFUL)
+}
+
 // Each keyword occupies bit 1 << keyword. A direct boolean test also
 // records which keyword each arm supplies, in true, false order.
 #[derive(Clone, Copy)]
@@ -449,40 +457,32 @@ pub(super) struct Positions {
 }
 
 impl Positions {
-    fn of<const SELECT: u32>(p: &Plan, b: &BindingsRow, parse: crate::StyleLink) -> Option<Self> {
+    pub(super) fn of<const SELECT: u32>(
+        p: &Plan,
+        b: &BindingsRow,
+        styles: Option<&crate::StyleUnit>,
+    ) -> Option<Self> {
         use crate::{Declaration, StyleValue};
+        let parse = styles?.parse;
         let keyword = |value: &exact_plan::Value| match parse(p, b, value)? {
             Declaration::Set(StyleValue::Keyword(k @ 0..=3)) => Some(1u8 << k),
             Declaration::Clear => Some(1),
             _ => None,
         };
+        if let Some((Some(slot), [(_, yes), (_, no)])) = crate::code::string_choice(p, b) {
+            let a = keyword(&exact_plan::Value::str(yes))?;
+            let b = keyword(&exact_plan::Value::str(no))?;
+            return Some(Self {
+                mask: a | b,
+                guard: Some((slot, [a, b])),
+            });
+        }
         let mut mask = 0;
         crate::code::guarded_values::<SELECT>(p, b, |v| {
             mask |= keyword(&v)?;
             Some(())
         })?;
-        let guard = (|| {
-            let [(_, yes), (_, no)] = crate::code::string_choice(p, b)?;
-            let expr = crate::code::value_expr(p, b)?;
-            let first = exact_plan::bytecode::instructions_of(p.code_at(expr))
-                .next()?
-                .ok()?;
-            let slot = exact_plan::SlotsId(first.args[0] as u32);
-            if first.op != exact_plan::Opcode::LoadSlot
-                || p.slot(slot).owner.is_some()
-                || p.type_(p.slot(slot).ty).kind != exact_plan::TypeKind::Bool
-            {
-                return None;
-            }
-            Some((
-                slot,
-                [
-                    keyword(&exact_plan::Value::str(yes))?,
-                    keyword(&exact_plan::Value::str(no))?,
-                ],
-            ))
-        })();
-        Some(Self { mask, guard })
+        Some(Self { mask, guard: None })
     }
 
     fn possible(self, guard: Option<(exact_plan::SlotsId, usize)>) -> u8 {
@@ -491,31 +491,6 @@ impl Positions {
             _ => self.mask,
         }
     }
-}
-
-pub(super) fn positions<const SELECT: u32>(
-    p: &Plan,
-    styles: Option<&crate::StyleUnit>,
-    mut refuse: impl FnMut(crate::AdmissionSite),
-) -> Vec<Option<Positions>> {
-    let mut choices = Vec::new();
-    for (i, node) in p.nodes.iter().enumerate() {
-        for id in node.bindings.iter() {
-            let b = p.binding(id);
-            if b.is_style(StyleId::PositionType) && crate::literal_value(p, &b).is_none() {
-                if let Some(known) = styles.and_then(|s| Positions::of::<SELECT>(p, &b, s.parse)) {
-                    choices.resize(i + 1, None);
-                    choices[i] = Some(known);
-                } else {
-                    refuse(crate::AdmissionSite::NodeBinding(
-                        exact_plan::NodesId(i as u32),
-                        id,
-                    ));
-                }
-            }
-        }
-    }
-    choices
 }
 
 pub(super) fn solver_gaps(
@@ -939,7 +914,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
             PositionedGap::PaintOrder => paint_order_key::<SELECT>(links),
         })
     };
-    if const { SELECT & crate::OPTIONAL_DISPLAY == 0 } || choices.is_empty() {
+    if !const { crate::links::positions(SELECT) } || choices.is_empty() {
         paint_gaps(boxes.iter().enumerate(), boxes, layout_parent, report);
     } else {
         // Inspect the child once per guard value. On its ancestor path a
@@ -958,13 +933,13 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
                     if mask == 1 {
                         continue;
                     }
-                    projected[node] = boxes[node].with_position(if mask & 4 != 0 { 2 } else { 1 });
+                    projected[node].set_position(if mask & 4 != 0 { 2 } else { 1 });
                 }
                 let mut at = layout_parent(node);
                 for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
                     let Some(id) = at else { break };
                     if let Some(c) = choice(id) {
-                        projected[id] = boxes[id].with_position(u8::from(c.possible(key) & 1 == 0));
+                        projected[id].set_position(u8::from(c.possible(key) & 1 == 0));
                     }
                     at = layout_parent(id);
                 }
