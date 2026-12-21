@@ -6,12 +6,23 @@ private final class SelectionBar: UISearchBar {
   override var searchTextField: UISearchTextField { editor }
 }
 
-private final class SelectionField: UITextField {
-  override var isFirstResponder: Bool { true }
+private protocol SelectionEditor: TextInputView {
+  var active: Bool { get set }
 }
 
-private final class SelectionSearchField: UISearchTextField {
-  override var isFirstResponder: Bool { true }
+private final class SelectionArea: SceneTextArea, SelectionEditor {
+  var active = true
+  override var isFirstResponder: Bool { active }
+}
+
+private final class SelectionField: UITextField, SelectionEditor {
+  var active = true
+  override var isFirstResponder: Bool { active }
+}
+
+private final class SelectionSearchField: UISearchTextField, SelectionEditor {
+  var active = true
+  override var isFirstResponder: Bool { active }
 }
 
 private typealias SearchListOrigin = Never
@@ -30,7 +41,8 @@ extension TextAreaProbeMain {
     let frame = CGRect(x: 0, y: 0, width: 320, height: 44)
     let bar = SelectionBar(frame: frame)
     let header = SearchEvents()
-    let editors: [(String, UITextField)] = [
+    let editors: [(String, SelectionEditor)] = [
+      ("textarea", SelectionArea(frame: frame, textContainer: nil)),
       ("plain", SelectionField(frame: frame)),
       ("standalone", SelectionSearchField(frame: frame)),
       ("header", bar.editor),
@@ -40,16 +52,29 @@ extension TextAreaProbeMain {
       let scene = host.snapshot!
       scene.nodes[1] = ExactSceneNode(
         node: 1, generation: 1, flags: SceneFlag.editable | SceneFlag.fieldInput)
+      let edit: () -> Void
+      let blur: () -> Void
+      field.tag = 1
+      host.views[1] = field
       if field === bar.editor {
         header.host = host
         header.id = 1
         header.generation = 1
         header.bind(bar.editor, host, scene)
         bar.delegate = header
+        edit = { header.searchBar(bar, textDidChange: field.textInputText) }
+        blur = { header.searchBarTextDidEndEditing(bar) }
+      } else if let area = field as? SceneTextArea {
+        scene.nodes[1]!.flags |= SceneFlag.fieldMultiline
+        host.installTextArea(area)
+        edit = { host.textViewDidChange(area) }
+        blur = { host.textViewDidEndEditing(area) }
+      } else if let single = field as? UITextField {
+        host.installField(single)
+        edit = { host.edit(single) }
+        blur = { host.textFieldDidEndEditing(single) }
       } else {
-        field.tag = 1
-        host.views[1] = field
-        host.installField(field)
+        preconditionFailure("unknown selection editor")
       }
       func select(_ start: Int, _ end: Int) {
         let a = field.position(from: field.beginningOfDocument, offset: start)!
@@ -57,27 +82,39 @@ extension TextAreaProbeMain {
         field.selectedTextRange = field.textRange(from: a, to: b)
       }
       scene.hints[1]!.selection_change = 1
-      scene.texts[1] = "a😀b"
-      host.fieldFace(1)
-      select(3, 3)
-      settleSelection()
-      check(host.selections.last?.2 == "3 3 none change\na😀b", "\(name) missed the initial caret")
-      host.selections.removeAll()
-      field.setMarkedText("a中c", selectedRange: NSRange(location: 1, length: 1))
-      if field === bar.editor {
-        header.searchBar(bar, textDidChange: field.text!)
-      } else {
-        host.edit(field)
+      enum Commit { case echo, replace, blur }
+      for route in [Commit.echo, .replace, .blur] {
+        if route == .replace && field is SceneTextArea { continue }
+        scene.texts[1] = "a😀b"
+        host.fieldFace(1)
+        select(3, 3)
+        settleSelection()
+        check(host.selections.last?.2 == "3 3 none change\na😀b", "\(name) missed the initial caret")
+        host.selections.removeAll()
+        field.setMarkedText("a中c", selectedRange: NSRange(location: 1, length: 1))
+        edit()
+        scene.texts[1] = route == .replace ? "q" : field.textInputText
+        host.fieldFace(1)
+        host.settleFields()
+        settleSelection()
+        check(field.markedTextRange != nil && host.selections.isEmpty, "\(name) published a mark")
+        commitFromTimer(field, blur: route == .blur ? blur : nil)
+        settleSelection()
+        switch route {
+        case .echo:
+          check(
+            host.selections.map(\.2) == ["4 4 none change\na😀a中cb"],
+            "\(name) must report the committed caret once")
+        case .replace:
+          check(
+            host.selections.map(\.2) == ["1 1 none change\nq"],
+            "\(name) must report only the deferred replacement")
+        case .blur:
+          check(host.selections.isEmpty, "\(name) published a selection after blur")
+        }
       }
-      scene.texts[1] = field.text
-      host.fieldFace(1)
-      host.settleFields()
-      settleSelection()
-      check(field.markedTextRange != nil && host.selections.isEmpty, "\(name) published a mark")
-      commitFromTimer(field)
-      check(
-        host.selections.map(\.2) == ["4 4 none change\na😀a中cb"],
-        "\(name) must report the committed caret once")
+      field.active = true
+      guard let field = field as? UITextField else { continue }
       for edits in [true, false] {
         host.listenEdits = edits
         scene.texts[1] = "a😀b"
@@ -108,7 +145,9 @@ extension TextAreaProbeMain {
   }
 
   // A timer lets the main queue drain before the search bar checks for a commit.
-  private static func commitFromTimer(_ field: UITextField) {
+  private static func commitFromTimer(
+    _ field: SelectionEditor, blur: (() -> Void)?
+  ) {
     var finished = false
     let loop = CFRunLoopGetMain()
     let observer = CFRunLoopObserverCreateWithHandler(
@@ -119,7 +158,15 @@ extension TextAreaProbeMain {
     CFRunLoopAddObserver(loop, observer, .commonModes)
     defer { CFRunLoopObserverInvalidate(observer) }
     RunLoop.main.add(
-      Timer(timeInterval: 0, repeats: false) { _ in field.unmarkText() }, forMode: .default)
+      Timer(timeInterval: 0, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          field.unmarkText()
+          if let blur {
+            field.active = false
+            blur()
+          }
+        }
+      }, forMode: .default)
     let deadline = Date().addingTimeInterval(5)
     while !finished && Date() < deadline {
       RunLoop.main.run(mode: .default, before: deadline)

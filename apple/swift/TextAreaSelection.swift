@@ -15,6 +15,10 @@ import UIKit
       let hints: ExactSceneFieldHints = scene.row(id, .fieldhints), hints.selection_change != 0,
       let range = input.textInputSelection
     else { return }
+    // The search bar checks for commits after the main queue drains. Queue its held write first.
+    if let field = input as? UITextField, field.delegate !== host, host.composingFields[id] != nil {
+      host.textInputDidChangeSelection(field)
+    }
     revision += 1
     // UIKit can report selection before the edit delegate publishes the new value.
     DispatchQueue.main.async { [weak host, weak input, revision] in

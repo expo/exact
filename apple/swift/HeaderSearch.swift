@@ -39,12 +39,10 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   private var cancellation: UInt64 = 0
   private var cancelled = false
   private let clear = SearchClear()
-  // UIKit can empty its field before dismissal. Only an unbound field
-  // needs a saved draft for a cancelled default action.
+  // Keep an unbound draft in case UIKit clears the field before a cancelled dismissal.
   private var draft: String?
 
-  // A search bar owns its text field delegate. A commit that only removes
-  // the marked range gives the bar no text change to forward.
+  // Removing a mark can commit a draft without a search bar text change.
   private var composition: CFRunLoopObserver?
 
   private func observeCommit(_ bar: UISearchBar) {
@@ -52,17 +50,14 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
     composition = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
     ) { [weak self, weak bar] observer, _ in
-      guard let self, let bar, let host = self.current(bar) else {
-        CFRunLoopObserverInvalidate(observer)
-        self?.composition = nil
-        return
+      if let self, let bar, let host = self.current(bar) {
+        let field = bar.searchTextField
+        guard field.markedTextRange == nil else { return }
+        if host.fieldValues[self.id] == nil && !self.cancelled { self.draft = field.text }
+        host.textInputDidChangeSelection(field)
       }
-      let field = bar.searchTextField
-      guard field.markedTextRange == nil else { return }
       CFRunLoopObserverInvalidate(observer)
-      self.composition = nil
-      if host.fieldValues[self.id] == nil && !self.cancelled { self.draft = field.text }
-      host.textInputDidChangeSelection(field)
+      self?.composition = nil
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), composition, .commonModes)
   }

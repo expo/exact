@@ -122,6 +122,20 @@ fn seeded_sources(
         "header must report the committed caret once",
     );
     seed(
+        "early-header-selection",
+        "TextAreaSelection.swift",
+        "host.textInputDidChangeSelection(field)",
+        "if !$active { host.textInputDidChangeSelection(field) }",
+        "header must report only the deferred replacement",
+    );
+    seed(
+        "selection-after-blur",
+        "TextAreaSelection.swift",
+        "host.views[id] === input, input.isFirstResponder,",
+        "host.views[id] === input, ($active || input.isFirstResponder),",
+        "textarea published a selection after blur",
+    );
+    seed(
         "unobserved-field",
         "Links.swift",
         "r.selection_change == 0 ?",
@@ -391,7 +405,7 @@ fn search_events(dir: &Path) -> PathBuf {
     let source = [
         section("import ObjectiveC", "  func searchBarShouldBeginEditing"),
         section(
-            "  func searchBar(_ bar: UISearchBar, textDidChange",
+            "  func searchBarTextDidEndEditing",
             "  func searchBarCancelButtonClicked",
         ),
         "}\n",
