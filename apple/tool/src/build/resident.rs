@@ -41,7 +41,7 @@ impl Resident {
         app: &Path,
     ) -> Result<(contract::Manifest, exact_plan::Plan, contract::SourceMap)> {
         Self::validate(session, app)?;
-        let manifest = contract::Manifest::read(app)?;
+        let manifest = admit_manifest(app)?;
         let id = &manifest.id;
         reject_if!(!id.split('.').all(|label| {
             !label.is_empty()
@@ -55,7 +55,7 @@ impl Resident {
             origin::Target::Resident,
             |errors| contract::format_compile_errors(&errors).into(),
         )?;
-        check_native_inputs(app, &manifest, &plan)?;
+        check_swift(app, &manifest, &plan)?;
         Ok((manifest, plan, map))
     }
     fn preflight_plan(session: &str, app: &Path) -> Result<(exact_plan::Plan, Option<PathBuf>)> {
@@ -177,14 +177,57 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_native_inputs(
+pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
+    use exact_apple_stamp::classify::{classify, ClassifyRequest, DevelopmentHost, Target};
+    use exact_apple_stamp::{
+        host_manifest::HostPackManifest, plist::associated_domains, SdkTarget,
+    };
+
+    let manifest = contract::Manifest::read(app)?;
+    if associated_domains(&manifest).next().is_none() {
+        return Ok(manifest);
+    }
+    let sdk = SdkTarget::Simulator;
+    let plan = classify(&ClassifyRequest {
+        app_dir: app,
+        sdk,
+        overrides: Default::default(),
+        host_target: Target::MacArm64,
+        host_env: Default::default(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+    .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))?;
+    let command: &[&str] = if plan.module_link {
+        &["exact", "build", "ios", "--sdk", "simulator"]
+    } else {
+        &[
+            "exact-apple-tool",
+            "build",
+            "simulator",
+            "--app",
+            "./app.contract",
+            "development",
+            "core",
+        ]
+    };
+    Err(Failure::finding(
+        format!(
+            "The resident host cannot embed host.ios.associatedDomains. On macOS with Xcode, run `{}` from the app directory.",
+            command.join(" ")
+        ),
+        command,
+    ))
+}
+
+pub(super) fn check_swift(
     app: &Path,
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
-    reject_if!(exact_apple_stamp::plist::associated_domains(manifest).next().is_some() =>
-        "The resident host cannot embed host.ios.associatedDomains. Use exact build ios --sdk simulator on macOS with Xcode.");
     let packages = plan.package_extensions();
     if packages.values().any(|id| id.starts_with("local/")) {
         let selected = native_views::local::ios(plan, app)?;

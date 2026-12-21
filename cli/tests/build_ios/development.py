@@ -444,21 +444,30 @@ class Domains(Identity):
         self.assertEqual(plistlib.loads(inputs["release"].encode()), {DOMAIN: domains})
         src, worker = self.root / "source", self.root / "worker"
         src.mkdir()
-        (src / "app.json").write_bytes(release.encode(inputs["manifest"]))
         (src / "app.contract").write_text('component Test:\n  view:\n    text "Test"\n')
         archive = worker / "App.xcarchive"
         app = self.make_app(archive / "Products/Applications")
         (archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": {}}))
         meta = dict(id=ID, name="Test", product="ios", platform="ios", version="1", build="1",
-                    source=release.source_id(src), compiler="a" * 40, plan="b" * 64, rehearsal=False,
+                    compiler="a" * 40, plan="b" * 64, rehearsal=False,
                     native=self.profile["UUID"])
         expected = {dev.APP: TEAM + "." + ID, dev.TEAM: TEAM, TASK: False, DOMAIN: domains}
         permissions = {**expected, DOMAIN: "*"}
         profile = dict(self.profile, Entitlements=permissions)
         del profile["ProvisionedDevices"]
         env = dict(EXACT_APPLE_TEAM=TEAM, EXACT_APPLE_PROFILE=profile["UUID"], EXACT_STORE_CERT_SHA256=self.pin)
+
+        def approve(value):
+            with patch.dict(inputs["manifest"]["host"]["ios"], associatedDomains=value):
+                (src / "app.json").write_bytes(release.encode(inputs["manifest"]))
+            receipt = release.seal(worker, dict(meta, source=release.source_id(src)))
+            return release.approve(src, worker, receipt, "ios", "", "")
+
         with patch.dict(release.os.environ, env, clear=True):
-            approved = release.approve(src, worker, release.seal(worker, meta), "ios", "", "")
+            for empty in (False, True, []):
+                self.assertNotIn(DOMAIN, release.profile_grants(profile, approve(empty)))
+                (worker / "input.json").unlink()
+            approved = approve(domains)
             for allowed in ("*", ["*"], domains + ["applinks:other.example"]):
                 with patch.dict(permissions, {DOMAIN: allowed}):
                     self.assertEqual(release.profile_grants(profile, approved), expected)

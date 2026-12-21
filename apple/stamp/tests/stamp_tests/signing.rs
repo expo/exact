@@ -191,6 +191,7 @@ fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
         (serde_json::json!([domain]), true),
         (serde_json::json!([]), false),
         (serde_json::json!(false), false),
+        (serde_json::json!(true), false),
     ] {
         write_hello_app(
             app.path(),

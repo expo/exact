@@ -19,7 +19,8 @@ use exact_module_schema::closure::{
 use exact_module_schema::{local, GrantSpec};
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 use exact_schema::StyleId;
-use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode, HostEnvironment, Target};
+pub use exact_toolchain_api::Target;
+use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode, HostEnvironment};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

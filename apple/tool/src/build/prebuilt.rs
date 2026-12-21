@@ -599,7 +599,7 @@ pub(super) fn stamp_with<'a>(
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
     }
-    let manifest = contract::Manifest::read(app)?;
+    let manifest = resident::admit_manifest(app)?;
     reject_if!(previous.is_some_and(|old| old.manifest().declared) && !manifest.declared =>
         "captured app.json is missing; restore it or close and reopen the iOS host");
     let plan_started = Instant::now();
@@ -619,7 +619,7 @@ pub(super) fn stamp_with<'a>(
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_native_inputs(app, &manifest, &plan)?;
+    resident::check_swift(app, &manifest, &plan)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
     let output = output()?;

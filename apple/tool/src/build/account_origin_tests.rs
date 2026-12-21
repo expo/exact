@@ -874,6 +874,30 @@ fn account_sharing_and_copy_use_the_current_mount() {
     assert!(swift.contains("= exact_account_view_take_host_commands"));
 }
 
+#[test]
+fn associated_domains_resident_refusal_names_a_supported_link() {
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path();
+    let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"associatedDomains":["applinks:example.org"]}}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for (view, command) in [
+        (r#"text "Test""#, "exact build ios --sdk simulator"),
+        (
+            r#"image "symbol:sf/star.fill" aria-label="Favourite""#,
+            "exact-apple-tool build simulator --app ./app.contract development core",
+        ),
+    ] {
+        fs::write(
+            dir.join("app.contract"),
+            format!("component Test:\n  view:\n    {view}\n"),
+        )
+        .unwrap();
+        let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
+        assert!(refusal.to_string().contains(command), "{view}: {refusal}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn associated_domains_reach_the_simulator_and_device_signers() {
@@ -885,13 +909,6 @@ fn associated_domains_reach_the_simulator_and_device_signers() {
     let manifest = json!({"app":{"id":"org.example.test","name":"Test"},
         "host":{"ios":{"associatedDomains":["applinks:example.org","webcredentials:example.org"]}}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    fs::write(
-        dir.join("app.contract"),
-        "component Test:\n  view:\n    text \"Test\"\n",
-    )
-    .unwrap();
-    let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
-    assert!(refusal.to_string().contains("exact build ios"), "{refusal}");
     let app = contract::Manifest::read(dir).unwrap();
     let packages = native_views::local::Packages::default();
     let grants = |sdk, dev| packages.ios_entitlements(&app, "org.example.test", sdk, dev, false);

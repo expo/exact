@@ -724,7 +724,7 @@ def approve(app, root, approval, platform, version, build):
               "invalid archive UUID")
         check_apple_purposes(root / "App.xcarchive", config)
         domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
-        if domains is not False:
+        if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
                   "Set host.ios.associatedDomains to false or a list of nonempty strings.")
             if domains:
