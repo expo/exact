@@ -813,6 +813,12 @@ pub fn compile_seeds(
             "viewport sampled an inactive or unchanged sheet",
         ),
         (
+            "premature_sheet_presenter",
+            "last == (content.bounds.size, content.safeAreaInsets)",
+            "last.0 == content.bounds.size",
+            "viewport advanced a pending sheet inset",
+        ),
+        (
             "late_sheet_presenter",
             "host.scheduleOwnerReport(content, withViewport: true)",
             "host.scheduleOwnerReport(content)",

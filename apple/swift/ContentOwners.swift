@@ -112,12 +112,16 @@ extension SessionView {
       acceptsOwner(self, entry.route), let generation = snapshot?.node(node)?.generation
     else { return }
     let report = OwnerReport.forContent(content)
+    // Only page layout can advance the sheet’s own bounds or insets.
+    if withViewport {
+      guard let last = report.lastLayout, last == (content.bounds.size, content.safeAreaInsets)
+      else { return }
+    }
     let idle = report.pending == nil
     report.host = self
     report.pending = (node, generation, entry.visit, entry.route)
     if withViewport { return report.deliver(content, withViewport: true) }
     // UIKit can change a sheet’s insets before or after its bounds.
-    // Only page layout can advance a resize in the current transaction.
     if layout, entry.modal_group != 0, let old = report.lastLayout,
       old != (content.bounds.size, content.safeAreaInsets),
       acknowledgement == nil, !installing, !modals.resizingSheet,

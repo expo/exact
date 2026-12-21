@@ -201,6 +201,15 @@ extension FoldHostProbeMain {
     host.entryByNode[7]?.modal_group = 1
     presenter.presented = nil
     check(!publish(), "detached sheet forced a viewport acknowledgement")
+    presenter.presented = nav
+    let beforeLayout = probe_owner_calls()
+    page.extraRight = 4
+    page.safeAreaInsetsDidChange()
+    sampleSheetPresenter(host)
+    check(probe_owner_calls() == beforeLayout, "viewport advanced a pending sheet inset")
+    page.setNeedsLayout()
+    page.layoutIfNeeded()
+    check(probe_owner_calls() == beforeLayout + 1, "viewport swallowed the next sheet layout")
     host.modals.navigation.removeAll()
     page.host = nil
   }
