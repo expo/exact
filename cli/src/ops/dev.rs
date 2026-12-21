@@ -127,7 +127,7 @@ pub fn run(request: &Request) -> Outcome {
         _ => Ok(()),
     };
     if let Err(err) = launch {
-        return Outcome::refused(vec![launch_refusal(err)]);
+        return Outcome::refused(vec![launch_refusal(&app, err)]);
     }
 
     if interactive {
@@ -168,7 +168,7 @@ pub fn run(request: &Request) -> Outcome {
                     }
                     key @ (b'i' | b'I') => {
                         if let Err(err) = ios.launch(sim_arg, key == b'I', &mut term) {
-                            report_ios_error(err);
+                            report_ios_error(&app, err);
                         }
                     }
                     b'l' => {
@@ -195,7 +195,7 @@ pub fn run(request: &Request) -> Outcome {
                     report_build(inputs, s.rebuild());
                 }
                 if let Err(err) = ios.reload() {
-                    report_ios_error(err);
+                    report_ios_error(&app, err);
                 }
                 if let Err(err) = macos.reload(inputs) {
                     eprintln!("exact dev (macOS): {err}");
@@ -605,15 +605,15 @@ impl Drop for MacosRunner {
     }
 }
 
-fn report_ios_error(error: exact_apple_tool::Failure) {
+fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
     if matches!(error, exact_apple_tool::Failure::ResidentSwift { .. }) {
-        eprint!("{}", exact_diag::render(&launch_refusal(error)));
+        eprint!("{}", exact_diag::render(&launch_refusal(app, error)));
     } else {
         eprintln!("exact dev (iOS): {error}");
     }
 }
 
-fn launch_refusal(error: exact_apple_tool::Failure) -> Diagnostic {
+fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
     use exact_diag::{Applicability, Fix};
     let exact_apple_tool::Failure::ResidentSwift {
         provider,
@@ -634,10 +634,47 @@ fn launch_refusal(error: exact_apple_tool::Failure) -> Diagnostic {
     };
     let simulator = exact_apple_stamp::SdkTarget::Simulator.as_str();
     let profile = exact_toolchain_api::DistributionProfile::Direct.as_str();
+    let build_argv = [
+        "exact",
+        build.verb,
+        "ios",
+        &option("sdk"),
+        simulator,
+        &option("profile"),
+        profile,
+    ];
+    let inspect: Vec<_> = build_argv
+        .into_iter()
+        .chain(["--plan", "--json"])
+        .map(String::from)
+        .collect();
+    // An app can select the same provider and lose its link by adding an image.
+    let can_link =
+        crate::parse::parse(&crate::grammar(), &inspect[1..], app).is_ok_and(|(op, request)| {
+            if !request.flag("plan") {
+                return false;
+            }
+            let plan = (op.handler)(&request).result;
+            plan["module_link"] == true || plan["state"] == "prepared"
+        });
+    let mut guidance =
+        String::from("The prebuilt iOS development host cannot load app-owned Swift.");
+    let diagnostic = |message| {
+        Diagnostic::new(ids::DEV_REFUSED, message)
+            .actual(provider)
+            .lost("The development launcher did not complete.")
+    };
+    if !can_link {
+        guidance.push_str(" The standalone build cannot link this app for the simulator. Check the plan for native requirements.");
+        return diagnostic(guidance).fix(Fix::command(
+            "Check the standalone simulator build",
+            Applicability::None,
+            inspect,
+        ));
+    }
     let output = format!(".exact/build/ios/{simulator}/{bundle}");
-    let mut guidance = String::from(
-        "The prebuilt iOS development host cannot load app-owned Swift. \
-         With Xcode and one booted simulator, run these commands in order from the app directory.",
+    guidance.push_str(
+        " With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
     if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
         guidance.push_str(&format!(
@@ -647,21 +684,8 @@ fn launch_refusal(error: exact_apple_tool::Failure) -> Diagnostic {
     }
     let command =
         |title, argv: &[&str]| Fix::command(title, Applicability::None, argv.iter().copied());
-    Diagnostic::new(ids::DEV_REFUSED, guidance)
-        .actual(provider)
-        .lost("The development launcher did not complete.")
-        .fix(command(
-            "Build the standalone app",
-            &[
-                "exact",
-                build.verb,
-                "ios",
-                &option("sdk"),
-                simulator,
-                &option("profile"),
-                profile,
-            ],
-        ))
+    diagnostic(guidance)
+        .fix(command("Build the standalone app", &build_argv))
         .fix(command(
             "Install the app",
             &["xcrun", "simctl", "install", "booted", &output],

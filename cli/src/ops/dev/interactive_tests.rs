@@ -125,10 +125,7 @@ component App:
     assert!(error.contains("modules/alpha/ios/Alpha.swift"), "{error}");
 }
 
-#[test]
-fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
-    let app = meter();
-    let dir = app.path();
+fn swift_refusal(dir: &Path) -> exact_op::Envelope {
     let args = [
         "dev",
         "ios",
@@ -146,6 +143,14 @@ fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
         finding.actual.as_deref(),
         Some("modules/meter/ios/Meter.swift")
     );
+    refusal
+}
+
+#[test]
+fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
+    let app = meter();
+    let dir = app.path();
+    let refusal = swift_refusal(dir);
     let [build, install, launch] = refusal.next.as_slice() else {
         panic!("{:?}", refusal.next);
     };
@@ -174,4 +179,23 @@ fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
         exact_diag::render_argv(&launch.argv),
         "xcrun simctl launch booted org.example.iosmeter"
     );
+}
+
+#[test]
+fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
+    let app = meter();
+    let dir = app.path();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    let with_image =
+        "    column:\n      image \"https://example.com/icon.png\" alt=\"icon\"\n      button";
+    fs::write(entry, source.replace("    button", with_image)).unwrap();
+    let refusal = swift_refusal(dir);
+    let [inspect] = refusal.next.as_slice() else {
+        panic!("{:?}", refusal.next);
+    };
+    assert!(inspect.argv.iter().any(|arg| arg == "--plan"));
+    let plan = crate::run(&inspect.argv[1..], dir);
+    assert_eq!(plan.exit_code, 0, "{:?}", plan.findings);
+    assert_eq!(plan.result["module_link"], false);
 }
