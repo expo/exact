@@ -232,7 +232,7 @@ impl Site<'_> {
                     return Ok(());
                 }
             }
-            if matches!(style, StyleId::ExitAnimation | StyleId::LayoutTransition) {
+            if matches!(disposition(style), Disposition::IgnoredMotion) {
                 return Ok(());
             }
             return Err(crate::projection::styles::unsupported(style));

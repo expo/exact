@@ -649,6 +649,8 @@ pub(crate) enum Disposition {
     Print(Printer),
     /// Printing it would not reproduce what it does; the reason says what does.
     Behaviour(&'static str),
+    /// Accepted on ordinary elements without playback during the beta.
+    IgnoredMotion,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -691,7 +693,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
-        S::ExitAnimation | S::LayoutTransition | S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
+        S::ExitAnimation | S::LayoutTransition => IgnoredMotion,
+        S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
@@ -818,13 +821,16 @@ pub(crate) fn unsupported(id: StyleId) -> String {
 }
 
 /// Row `id` of `style` as one declaration, `name:value;`. `plan` resolves a
-/// font stack. A row the table does not print is refused by name.
+/// font stack. Unsupported rows are refused by name.
 pub(crate) fn declaration(
     style: &StyleProps,
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    if matches!(disposition(id), Disposition::MergedInto(_)) {
+    if matches!(
+        disposition(id),
+        Disposition::MergedInto(_) | Disposition::IgnoredMotion
+    ) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {
@@ -841,9 +847,6 @@ pub(crate) fn declaration(
             return Ok(format!("translate:{x} {y};"));
         }
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
-            return Ok(String::new());
-        }
-        if matches!(id, StyleId::ExitAnimation | StyleId::LayoutTransition) {
             return Ok(String::new());
         }
         return Err(unsupported(id));

@@ -189,6 +189,7 @@ pub(crate) struct Scope {
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,
     pub(crate) string_choices: bool,
+    pub(crate) validate_only: bool,
     pub(crate) optional_style: bool,
     pub(crate) finite_items: bool,
     credential_alternatives: Option<fn(&str) -> bool>,
@@ -808,7 +809,8 @@ fn lower_checked(
                     Some(Entry {
                         option,
                         unbounded_text: plan.type_(slot.ty).kind == TypeKind::String,
-                        slot: (option || scope.swatch.is_some()).then_some(id),
+                        slot: (option || scope.swatch.is_some() || scope.validate_only)
+                            .then_some(id),
                         ..entry(value, false)
                     })
                 }

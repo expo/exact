@@ -20,6 +20,12 @@ pub(crate) const SHARE_TARGET: Id = Id {
     severity: Severity::Warning,
     title: "The web share target accepts text fields over GET",
 };
+pub(crate) const MOTION_IGNORED: Id = Id {
+    name: "web.motion-ignored",
+    class: Class::Finding,
+    severity: Severity::Warning,
+    title: "Web motion playback is unavailable",
+};
 pub(crate) const REPEATED: Id = Id {
     name: "web.repeated-active-site",
     class: Class::Finding,

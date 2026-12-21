@@ -1128,6 +1128,9 @@ fn prepare_inner(
         warnings.push(control::readonly_diagnostic(ranges.range(site, &app).ok()));
     }
     warnings.extend(type_warning);
+    if census.refusals.is_empty() {
+        warnings.extend(motion::check_ignored(&plan, map, census));
+    }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, &app));
     }

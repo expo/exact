@@ -1,13 +1,81 @@
 //! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
 //! Emits zero bytes and zero files on plans that declare no gestures, gesture events, or reorder props.
 use crate::plan::Plan;
-use exact_kernel_style::PropId;
+use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, EventKind};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
 };
+
+pub(crate) fn check_ignored(
+    raw: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    census: &mut crate::census::Census,
+) -> Option<exact_diag::Diagnostic> {
+    use contract_lower::tags::AttrTarget::Styles;
+    let (mut exits, mut layouts) = (0, 0);
+    for name in map.declaration_tokens() {
+        match contract_lower::style_names::lookup(name) {
+            Some(Styles([StyleId::ExitAnimation])) => exits += 1,
+            Some(Styles([StyleId::LayoutTransition])) => layouts += 1,
+            _ => {}
+        }
+    }
+    if exits + layouts == 0 {
+        return None;
+    }
+    // Both readers skip CSS generation. Check their values with the host
+    // parser on a separate plan so probing choices selects no page helpers.
+    let plan = &Plan::new(raw);
+    let frames = std::cell::OnceCell::new();
+    let mut failures = vec![None; plan.regions.len()];
+    for node in plan.nodes.iter() {
+        for id in node.bindings.iter() {
+            let b = plan.binding(id);
+            if b.kind != BindingKind::Style {
+                continue;
+            }
+            let name = match StyleId::from_bit(b.id.into()) {
+                Some(StyleId::ExitAnimation) => "-exact-exit-animation",
+                Some(StyleId::LayoutTransition) => "-exact-layout-transition",
+                _ => continue,
+            };
+            let mut scope = crate::expr::Scope::with_arm_cache(plan, node.arm, &mut failures);
+            scope.string_choices = true;
+            scope.optional_style = true;
+            scope.validate_only = true;
+            let result = crate::expr::finite(plan, b.expr, &scope, &mut |value| {
+                if matches!(value, exact_plan::Value::Option(None)) {
+                    return Ok(String::new());
+                }
+                let (mut style, _) = crate::mode::read(plan, &b, value, 0)
+                    .map_err(|_| format!("Invalid {name} value {:?}", value.text()))?;
+                if style.mask.has(StyleId::ExitAnimation)
+                    && !frames
+                        .get_or_init(|| exact_plan_kernel_helpers::bridge::keyframes(plan))
+                        .resolve(&mut style.rare.exit_animation)
+                        .is_empty()
+                {
+                    return Err(format!(
+                        "Unknown keyframes in {name} value {:?}",
+                        value.text()
+                    ));
+                }
+                Ok(String::new())
+            });
+            if let Err(why) = result {
+                census.refuse(format!("binding:{}", id.0), why);
+            }
+        }
+    }
+    let mut note = exact_diag::Diagnostic::new(crate::diagnostic::MOTION_IGNORED, format!(
+        "These declarations do not play on the web yet. The app’s source has {exits} -exact-exit-animation and {layouts} -exact-layout-transition declarations. Nodes disappear at once and layout changes are immediate."
+    ));
+    note.doc = "web/ELEMENTS-AND-STYLES.md".into();
+    Some(note)
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
@@ -247,7 +315,6 @@ pub(crate) fn dynamic_style(
     census: &mut crate::census::Census,
     site: &str,
 ) -> Result<Option<String>, String> {
-    use exact_kernel_style::StyleId;
     let (prop, unit) = match StyleId::from_bit(b.id.into()) {
         Some(StyleId::Translate) => ("translate", ""),
         Some(StyleId::TranslatePercent | StyleId::TranslateZ) => {
@@ -275,79 +342,5 @@ pub(crate) fn dynamic_style(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_recognizer_edit_gets_a_new_wasm_target() -> std::io::Result<()> {
-        use std::{ffi::OsStr, fs};
-
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        for package in ["web/motion", "motion", "color", "num"] {
-            fs::create_dir_all(root.join(package).join("src"))?;
-            fs::write(root.join(package).join("Cargo.toml"), "")?;
-        }
-        for file in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
-            fs::write(root.join(file), "")?;
-        }
-        fs::create_dir(root.join("motion/src/gesture"))?;
-        let file = root.join("motion/src/gesture/runtime.rs");
-        fs::write(&file, "old")?;
-        let (first, _) = motion_build(root, root)?;
-        fs::write(&file, "new")?;
-        let (second, cargo) = motion_build(root, root)?;
-        assert_ne!(second, first);
-        let env: BTreeMap<_, _> = cargo.get_envs().collect();
-        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
-            assert_eq!(env[OsStr::new(key)], Some(second.as_os_str()), "{key}");
-        }
-        fs::write(file, "old")?;
-        assert_eq!(motion_build(root, root)?.0, first);
-        fs::write(root.join("rust-toolchain.toml"), "new pin")?;
-        assert_ne!(motion_build(root, root)?.0, first);
-        Ok(())
-    }
-
-    fn publish(name: &str, motion: bool) -> String {
-        let temp = tempfile::tempdir().unwrap();
-        let output = temp.path().join(name);
-        let result = crate::build_unmeasured(&crate::Build {
-            app: Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../apps")
-                .join(name),
-            out: output.clone(),
-            development: false,
-            fragment: None,
-        });
-        let verdict = result.verdict;
-        assert_eq!(verdict, exact_op::Verdict::Pass, "{:?}", result.findings);
-        for asset in ["motion.wasm", "exact-motion.mjs"] {
-            let path = output.join(asset);
-            assert_eq!(path.exists(), motion, "{asset}");
-            assert!(!motion || path.is_file(), "{asset}");
-        }
-        std::fs::read_to_string(output.join("index.html")).unwrap()
-    }
-
-    #[test]
-    fn hello_emits_zero_motion_assets_or_script() {
-        assert!(!publish("hello", false).contains("exact-motion.mjs"));
-    }
-
-    #[test]
-    fn apple_gestures_builds_on_static_web_with_motion_runtime() {
-        let html = publish("apple-gestures", true);
-        assert!(html.contains("/exact-motion.mjs"), "{html}");
-        for gesture in [
-            "swipe(both, knee=64, commit=110, resistance=0.2)",
-            "detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)",
-        ] {
-            assert!(html.contains(gesture), "{html}");
-        }
-        assert!(
-            html.contains("data-reorderfor") || html.contains("single-list"),
-            "{html}"
-        );
-    }
-}
+#[path = "motion_tests.rs"]
+mod tests;

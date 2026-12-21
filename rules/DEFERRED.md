@@ -274,6 +274,12 @@ Without one of the two, a reviewer refuses the change.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
+- **Web exit animations and layout transitions** (LLP 1172.012 E4). Under
+  the owner’s delegation, the panel issued a beta waiver pending owner
+  ratification. The web publisher accepts and ignores `-exact-exit-animation`
+  and `-exact-layout-transition` on ordinary elements. The waiver closes
+  when web playback lands. Pull request 7479 tracks playback.
+
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
