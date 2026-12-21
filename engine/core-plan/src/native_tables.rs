@@ -314,7 +314,7 @@ pub fn panel_commands(
 }
 
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-pub(crate) fn check_modal_targets(
+fn check_modal_targets(
     plan: &Plan,
     admission: &mut crate::Admission,
     site: &mut impl FnMut(crate::AdmissionSite, &str),
@@ -716,21 +716,24 @@ pub(crate) fn sheet_dialog(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         })
 }
 
-/// A build without native tables still checks the sheet bindings for the target host.
-#[cfg(not(any(exact_native, exact_core_no_std)))]
-pub(crate) fn check_sheet_bindings(
+/// Native tables check their own sheet bindings. Source checks also validate literal targets.
+#[cfg(not(any(exact_core_no_std, all(exact_native, exact_core_product))))]
+pub(crate) fn check_dialog_bindings(
     plan: &Plan,
     sheet_host: bool,
     admission: &mut crate::Admission,
+    _site: &mut impl FnMut(crate::AdmissionSite, &str),
 ) {
-    if !admission.used.contains_key("prop.navigationDetent")
-        && !admission.used.contains_key("prop.navigationGrabber")
-    {
-        return;
+    #[cfg(not(exact_core_product))]
+    if sheet_host && admission.used.contains_key("prop.popover") {
+        check_modal_targets(plan, admission, _site);
     }
-    for node in plan.nodes.iter() {
-        for binding in node_bindings(plan, &node) {
-            if binding.kind == BindingKind::Prop {
+    #[cfg(not(exact_native))]
+    if admission.used.contains_key("prop.navigationDetent")
+        || admission.used.contains_key("prop.navigationGrabber")
+    {
+        for node in plan.nodes.iter() {
+            for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
                 check_sheet(plan, &node, &binding, sheet_host, admission);
             }
         }
