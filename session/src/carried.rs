@@ -1,6 +1,6 @@
 //! The session's carrier (LLP 1172.005 E20) starts on the first call and restarts on the
 //! first call after the session hears its end. Replies go back through the delivery door.
-use crate::test_faults::{local_modules, Faults};
+use crate::test_faults::Faults;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
 use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
 use exact_session_host::HostWake;
@@ -651,14 +651,15 @@ impl crate::startup::SuiteBuild {
 fn script_worker(
     plan: &exact_plan::Plan,
     bytes: Vec<u8>,
-    faults: Option<&Faults>,
+    _faults: Option<&Faults>,
 ) -> Result<exact_js_ibex::IbexCarrierWorker, String> {
     use exact_js_ibex::IbexCarrierWorker;
     let config = exact_js_api::EngineConfig::default();
     let thread = "exact-test-ibex";
-    if let Some(table) = faults {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(table) = _faults {
         let mut names = HashMap::new();
-        for m in local_modules(plan).filter(|m| m.send) {
+        for m in crate::test_faults::local_modules(plan).filter(|m| m.send) {
             let key = (
                 plan.str(m.package).to_owned(),
                 plan.str(m.declared).to_owned(),

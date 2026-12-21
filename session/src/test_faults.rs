@@ -255,6 +255,7 @@ impl Table {
     }
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, String> {
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
             return Err(self.missing_module(source));
