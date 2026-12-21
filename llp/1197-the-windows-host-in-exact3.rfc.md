@@ -352,7 +352,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   pairs. Show one at a time. Browsing preserves the draft and any
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
-  model list or close.
+  model list or close. Confirm before clearing a conversation or
+  closing a window with a draft. Keep the draft on a model switch.
+  Keep the two decisions distinct even on a repeated close request.
+  An edit withdraws either choice. Neither action sends a message.
   Keep the waiting message in view above a long question. Open
   each answer at its start below a single line of the question.
   Let the reader return to the full question. Give the reading

@@ -297,8 +297,13 @@ arrive while you type without taking focus from the draft.
 Use **Older**, **Newer** and **Latest** to read earlier replies
 without losing your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting
-a review leaves history and shows just the draft. Choosing **Models**
-or closing the window clears the history.
+a review leaves history and shows just the draft.
+
+Before clearing a conversation, **Models** offers **Keep chat** or
+**Clear and switch**. Switching keeps the draft. Closing the window
+clears both the chat and the draft. Press Escape at either prompt
+to go back. Typing in the editor also cancels the choice. To keep
+the complete exchanges on disk, export them first.
 
 **Copy reply** puts just the displayed answer on the Windows
 clipboard. Clipboard history may keep a copy. **Save as .md** lets
