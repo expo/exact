@@ -246,6 +246,7 @@ type Reading = {
 
 module:
   async describe(label: string) -> Reading
+  async import(label: string) -> string
   value ready: boolean
   stream samples: string lossless(8)
   view meter-view:
@@ -276,14 +277,16 @@ must be listed. An import used only for its type brings in no provider.
   Commands targeting a hidden or retired instance can fail.
 
 TypeScript can await an operation from an async function in `app.ts`.
-To use the example declaration, import
-`import { describe as describeMeter } from "local/meter"` and call
-`await describeMeter({ label: "A" })`. An operation named after a
-keyword, such as `import`, keeps its declared name as the export.
-Import it under an alias, as in
-`import { import as importWord } from "local/meter"`. Use `Uint8Array`
-for bytes. Keep subscriptions, published values and view bindings in
-Contract.
+For example, add `import { describe as describeMeter } from "local/meter"`
+and call `await describeMeter({ label: "A" })`.
+
+The module exports each operation under its declared name. Since
+`import` is a keyword, give it a local alias with
+`import { import as importWord } from "local/meter"` and call
+`await importWord({ label: "A" })`.
+
+Use `Uint8Array` for bytes. Keep subscriptions, published values and
+view bindings in Contract.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
