@@ -109,8 +109,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
   handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
-  except tabs and line endings. Render plain text. Close the preview
-  when the filter or selection changes. Retire previous keys on a
+  except tabs and line endings. Render plain text. Expand a successful
+  text preview in place. Give its scroll view keyboard focus and
+  suspend row navigation. Escape restores the list and reveals the
+  selection by key. Keep the text until the preview closes. [Check a
+  file that changes during reading](../host/windows/tests/files/folder.rs).
+  Close the preview when the filter or selection changes. Retire previous keys on a
   successful directory read. **Search folder** submits a term of up
   to 128 UTF-16 units. Match immediate names by lowercase substring
   before sorting and paging. Return the applied term, count and page
@@ -334,6 +338,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   JSON value. Before reading the body, refuse any Content-Type field
   naming NDJSON, JSON sequences or server-sent events. A single
   streamed record can otherwise look like a complete exchange.
+- **Taskbar attention for a local question.** A packaged form may
+  request one taskbar flash after an explicit choice for this send.
+  Capture the boolean consent state on the admitted POST ticket.
+  Consume that ticket once. Require a successful terminal HTTP status,
+  an accepted delivery and a true completion derive in Contract.
+  A fragment, history navigation or title change cannot trigger it.
+  [Check](../host/windows/tests/loopback.rs) ordinary and streamed
+  replies, cancellation and a second review.
+  Require the same minimized interval on the worker and window
+  thread. Confirm the window is still minimized and outside the
+  foreground. Use [FlashWindowEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-flashwindowex)
+  with [FLASHW_TRAY](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-flashwinfo)
+  and a count of one. Restore and close cancel queued and active
+  requests. Keep message text out of the request.
 - **Local question.** [LocalForm](../host/windows/chat/local.rs)
   adds one fixed JSON POST path at that same origin. Use the live
   mutation owner from LLP 1172.000 E12. Require its named source,
@@ -554,9 +572,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   snapshot. Keep the path out of the plan. Compile and check
   [the calculation module](../apps/sheet/app.ts) against the remaining
   Contract sources. Limit the grid to 512 rows, 26 columns and
-  3,072 cells including padding to the widest row.
+  6,144 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Carry a literal's text once. Only a formula adds a result string,
+    always a number or an error. Use the source when that string is
+    empty. Keep the byte counts for copying sources and displayed
+    values separate. [Check](../host/windows/tests/sheet/app.rs) a
+    512-row table with 12 columns through a fill, offscreen copy,
+    last-cell formula, paste at the limit and undo.
   - Use the extension to declare comma or tab separation alongside
     the snapshot text. In TypeScript strip one initial byte order mark
     and split records at CRLF, LF or CR. For CSV accept quoted commas,
@@ -708,6 +732,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   so losing a release cannot leave a button armed. Verify under
   separate 200 ms engine and presenter stalls, including a scroll, DPI change,
   capture loss, resize and focus transfer.
+- **Consecutive arrows.** A package may bind plain arrows to one
+  collection through a single permanent root key handler. Check that
+  listener when opening the plan. Before presenting, sample at most
+  two adjacent identical presses from the same window and displayed
+  revision. Never wait for the second. Require an idle display with
+  no pending request or pointer press. After the first keydown, check
+  the queue once before delivering replies it released. A reply's
+  wake ahead of the next key ends the pair. Dispatch the second as its own
+  keydown only if the first prevented the default and the same enabled
+  control retains focus and generation. A field, shortcut, modal,
+  deadline, resource delivery, modifier or auto-repeat rules out the
+  pair. Preserve any different message with its original identity.
+  [Check](../host/windows/tests/files/folder.rs) photo order, focus
+  transfer, a competing listener, an immediate read failure, a reversal
+  and a stale Enter.
 - **Apartments and thread ownership:**
   - The Win32 UI thread initializes **COM STA (`OleInitialize`)**—required by OLE `RegisterDragDrop`, TSF, and `ICoreWebView2CompositionController`—and owns HWNDs, message dispatch, input, TSF, UIA, and modal loops.
   - The engine runs off the UI thread (`LLP 1172.023` E14), publishing atomic scene revisions (`LLP 1172.023` E13).
@@ -5730,6 +5769,16 @@ Finish pending input when the menu opens. Require focus and a writable
 selection outside composition. Bind the command to that edit target.
 Cancel it if focus, selection or text changes before dispatch. Use
 the existing undo and save paths for the edit.
+
+The optional [format bar](../host/windows/form/src/desktop/toolbar.rs)
+puts Bold, Italic and Code above the Markdown editor. Keep the single
+document writer. These native buttons invoke field commands on the
+window thread. Capture the mounted field and its edit target before
+focus leaves for a button. Discard the target on deactivation. Restore
+focus and check the target again before editing. An accessibility
+client invoking a button while the field retains focus uses the current
+selection. Hide trailing buttons that no longer fit at the selected
+text size. Keep every command on the Format menu.
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
