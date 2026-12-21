@@ -2,7 +2,7 @@
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
-use exact_plan::{Code, NodesId, RegionKind};
+use exact_plan::{ArmsId, Code, NodesId, RegionKind};
 use std::collections::BTreeMap;
 
 type MountedView = (
@@ -12,39 +12,37 @@ type MountedView = (
 
 #[derive(Default)]
 pub(crate) struct MountedIds {
-    pub(in crate::projection) names: Vec<String>,
     pub(super) by_site: std::cell::OnceCell<std::collections::BTreeMap<usize, Vec<MountedView>>>,
 }
 
-pub(crate) fn arms(plan: &Plan, site: usize) -> Vec<exact_plan::ArmsId> {
-    let node = plan.node(NodesId(site as u32));
-    let mut arms: Vec<_> = plan.arm_path(node.arm).map(|(id, _)| id).collect();
+fn site_arm(plan: &Plan, site: usize) -> Option<ArmsId> {
+    plan.node(NodesId(site as u32)).arm
+}
+
+pub(crate) fn arms(plan: &Plan, site: usize) -> Vec<ArmsId> {
+    let arm = site_arm(plan, site);
+    let mut arms: Vec<_> = plan.arm_path(arm).map(|(id, _)| id).collect();
     arms.reverse();
     arms
 }
-pub(crate) fn repeated_site(plan: &crate::plan::Plan, site: usize) -> bool {
-    let n = plan.node(exact_plan::NodesId(site as u32));
-    plan.repeated(n.arm)
+pub(crate) fn repeated_site(plan: &Plan, site: usize) -> bool {
+    plan.repeated(site_arm(plan, site))
 }
 pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
-    plan.facts
-        .dialog_row_ids
-        .borrow()
-        .get(&site)
-        .cloned()
-        .or_else(|| {
-            repeated_site(plan, site)
-                .then(|| literal(plan, site, PropId::Id))
-                .flatten()
-        })
+    if let Some(id) = plan.facts.dialog_row_ids.borrow().get(&site) {
+        return Some(id.clone());
+    }
+    repeated_site(plan, site)
+        .then(|| literal(plan, site, PropId::Id))
+        .flatten()
 }
 
 pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> String {
-    let arm = plan.node(NodesId(site as u32)).arm;
+    let arm = site_arm(plan, site);
     if !plan.repeated(arm) {
         return quote(name);
     }
-    let keys = if arm == plan.node(NodesId(from as u32)).arm {
+    let keys = if arm == site_arm(plan, from) {
         "$ids".to_owned()
     } else {
         format!("$ids.slice(0,{})", plan.repeat_regions(arm).count())
@@ -52,21 +50,19 @@ pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> 
     let prefix = quote(&format!("{name}@{site}:"));
     format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
 }
-fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
+fn route_owner(plan: &Plan, site: usize) -> Option<usize> {
     crate::mode::ancestry(plan, Some(NodesId(site as u32)))
         .map(|id| id.0 as usize)
         .find(|&id| literal(plan, id, PropId::NavigationKey).is_some())
 }
-fn id_scope(plan: &crate::plan::Plan, site: usize) -> crate::expr::Scope {
-    let n = plan.node(exact_plan::NodesId(site as u32));
-    Scope::at_arm(plan, n.arm)
+fn id_scope(plan: &Plan, site: usize) -> Scope {
+    Scope::at_arm(plan, site_arm(plan, site))
 }
 // An injective template of the list key names one possible row. Other data
 // expressions cannot prove a unique target and retain the named refusal.
 fn keyed_template(plan: &Plan, site: usize, id: PropId) -> Option<(String, String)> {
     let binding = binding(plan, site, id)?;
-    let context = arms(plan, site);
-    let region = plan.region(plan.arm(*context.last()?).region);
+    let region = plan.region(plan.arm(site_arm(plan, site)?).region);
     if region.kind != exact_plan::RegionKind::Each {
         return None;
     }
@@ -97,7 +93,7 @@ fn keyed_template(plan: &Plan, site: usize, id: PropId) -> Option<(String, Strin
     }
     None
 }
-fn possible_id(plan: &crate::plan::Plan, site: usize, name: &str) -> bool {
+fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
     if literal(plan, site, PropId::Id).as_deref() == Some(name) {
         return true;
     }
@@ -118,11 +114,7 @@ fn possible_id(plan: &crate::plan::Plan, site: usize, name: &str) -> bool {
     .is_ok()
         && found
 }
-fn existing_target(
-    plan: &crate::plan::Plan,
-    from: Option<usize>,
-    name: &str,
-) -> Result<usize, String> {
+fn existing_target(plan: &Plan, from: Option<usize>, name: &str) -> Result<usize, String> {
     let ids = declarations(plan);
     // Candidate names depend on the declarations. Visibility depends on the caller.
     let mut cache = ids.candidates.borrow_mut();
@@ -264,7 +256,7 @@ fn tab_panel_reference(plan: &Plan, site: usize) -> bool {
 }
 
 fn conditional(plan: &Plan, site: usize) -> bool {
-    plan.arm_path(plan.node(NodesId(site as u32)).arm)
+    plan.arm_path(site_arm(plan, site))
         .any(|(_, id)| plan.region(id).kind != RegionKind::Each)
 }
 
@@ -333,34 +325,27 @@ fn ancestors<'a>(plan: &'a Plan, site: usize) -> impl Iterator<Item = usize> + '
     crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).map(|id| id.0 as usize)
 }
 
-fn dialog_copy(plan: &Plan, source: usize, target: usize) -> Option<Vec<exact_plan::ArmsId>> {
-    let context = arms(plan, target);
-    (context == arms(plan, source)).then_some(context)
-}
-
 fn native_dialog_command(
     plan: &Plan,
     source: usize,
     target: usize,
     name: &str,
 ) -> Result<(), String> {
-    let context = dialog_copy(plan, source, target).ok_or_else(|| conditional_target(name))?;
+    let context = site_arm(plan, target);
+    if context != site_arm(plan, source) {
+        return Err(conditional_target(name));
+    }
     // A routed component can mount inside its visit's guard. Its own
     // declaration and button must be unconditional inside that visit.
-    let rows: Vec<_> = context
-        .iter()
-        .filter_map(|&arm| {
-            let region = plan.arm(arm).region;
-            (plan.region(region).kind == RegionKind::Each).then_some(region)
-        })
-        .collect();
-    let router_stack = match rows.as_slice() {
-        [tabs, entries] => crate::route_scroll::entry_tabs(plan, *entries) == Some(Some(*tabs)),
-        [_] | [] | [_, _, _, ..] => false,
-    };
+    let mut rows = plan.repeat_regions(context);
+    let router_stack = matches!(
+        (rows.next(), rows.next(), rows.next()),
+        (Some(entries), Some(tabs), None)
+            if crate::route_scroll::entry_tabs(plan, entries) == Some(Some(tabs))
+    );
     let visit_root = router_stack
         && ancestors(plan, target).any(|site| {
-            arms(plan, site) == context
+            site_arm(plan, site) == context
                 && binding(plan, site, PropId::NavigationKey).is_some_and(|key| {
                     !crate::active::access(plan, key.expr, exact_plan::Opcode::LoadItem).is_empty()
                 })
@@ -431,6 +416,7 @@ pub(crate) fn command_target(
     command: &str,
 ) -> Result<DialogTarget, String> {
     let subject = format!("browser Command {command} target {name:?}");
+    let target = |site, scoped| Ok(DialogTarget { site, scoped });
     let matches_tag = |site| has_tag(plan, site, tag);
     let non_dialog = || format!("{subject} must name a dialog. Give that id to a dialog.");
     let outside = || {
@@ -442,17 +428,14 @@ pub(crate) fn command_target(
     let Some(source) =
         source.filter(|_| plan.idref_sources.is_some() || plan.facts.dialog_copies.get().is_some())
     else {
-        let target = target_site(plan, None, name)?;
-        if !matches_tag(target) {
+        let site = target_site(plan, name)?;
+        if !matches_tag(site) {
             return Err(non_dialog());
         }
-        if !arms(plan, target).is_empty() {
+        if site_arm(plan, site).is_some() {
             return Err(outside());
         }
-        return Ok(DialogTarget {
-            site: target,
-            scoped: false,
-        });
+        return target(site, false);
     };
     let copies = component_copies(plan)?;
     let sites = declarations(plan)
@@ -465,14 +448,11 @@ pub(crate) fn command_target(
             .is_some_and(|copy| Some(copy) == copies.get(source))
     };
     if let Ok(site) = existing_target(plan, None, name) {
-        if own(site) && matches_tag(site) && arms(plan, site).is_empty() {
+        if own(site) && matches_tag(site) && site_arm(plan, site).is_none() {
             if !sites.is_empty() {
                 unique_constant(plan, name)?;
             }
-            return Ok(DialogTarget {
-                site,
-                scoped: false,
-            });
+            return target(site, false);
         }
     }
     let mut dialogs = sites
@@ -485,22 +465,19 @@ pub(crate) fn command_target(
                 "{subject} is declared by more than one dialog in this copy. {DUPLICATE_DIALOG_FIX}"
             ));
         }
-        if arms(plan, site).is_empty() {
+        if site_arm(plan, site).is_none() {
             // Standalone ids share one DOM namespace, including across component copies.
-            target_site(plan, None, name)?;
-            return Ok(DialogTarget {
-                site,
-                scoped: false,
-            });
+            target_site(plan, name)?;
+            return target(site, false);
         }
-        if dialog_copy(plan, source, site).is_some() {
+        if site_arm(plan, source) == site_arm(plan, site) {
             if !repeated_site(plan, site) {
                 if sites.iter().filter(|&&site| matches_tag(site)).count() > 1 {
                     return Err(format!("{subject} is shared by more than one dialog copy. Give each copy a distinct id."));
                 }
                 unique_constant(plan, name)?;
             }
-            return Ok(DialogTarget { site, scoped: true });
+            return target(site, true);
         }
         return Err(outside());
     }
@@ -515,9 +492,9 @@ pub(crate) fn command_target(
     ))
 }
 
-pub(crate) fn target_site(plan: &Plan, from: Option<usize>, name: &str) -> Result<usize, String> {
-    let existing = existing_target(plan, from, name);
-    if existing.is_ok() || from.is_some() || !declarations(plan).constants.contains_key(name) {
+fn target_site(plan: &Plan, name: &str) -> Result<usize, String> {
+    let existing = existing_target(plan, None, name);
+    if existing.is_ok() || !declarations(plan).constants.contains_key(name) {
         return existing;
     }
     let site = unique_constant(plan, name)?;
@@ -619,13 +596,13 @@ pub(super) fn expression(
                     retained()?
                 }
                 Err(_) => {
-                    let context = arms(plan, site);
+                    let context = site_arm(plan, site);
                     let matches = declarations(plan)
                         .dynamic
                         .iter()
                         .copied()
                         .filter(|&target| {
-                            arms(plan, target) == context
+                            site_arm(plan, target) == context
                                 && keyed_template(plan, target, PropId::Id).is_some()
                                 && super::binding(plan, target, PropId::Id).is_some_and(|b| {
                                     crate::expr::lower(plan, b.expr, scope).as_deref()
@@ -641,10 +618,5 @@ pub(super) fn expression(
             }
         }
     };
-    let name = if name.contains('-') {
-        format!("'{name}'")
-    } else {
-        name.into()
-    };
-    Ok(format!("{name}:{lowered}"))
+    Ok(super::script_attribute(name, &lowered))
 }
