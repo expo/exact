@@ -55,7 +55,7 @@ pub(super) enum Input {
     PointerDown(f32, f32),
     PointerUp(f32, f32),
     PointerLeave,
-    PointerMove(f32),
+    PointerMove(f32, f32),
     Wheel(f32, f32, f32),
     TouchDown(i32, f32, f32),
     TouchMove(i32, f32, f32),
@@ -257,7 +257,13 @@ pub(super) fn run(connection: Connection, host: &mut Model, name: &str) -> Resul
                     host.held = None;
                     host.thumb = None;
                 }
-                Input::PointerMove(y) => host.drag_thumb(y),
+                Input::PointerMove(x, y) => {
+                    if host.thumb.is_some() {
+                        host.drag_thumb(y);
+                    } else if host.held.is_some() {
+                        host.point_field(x, true);
+                    }
+                }
                 Input::KeyDown(code) => host.key(code),
                 Input::Map(map) => host.keyboard = map,
                 Input::Modifiers(d, l, k, g) => {
@@ -600,7 +606,9 @@ dispatch!(wl_pointer::WlPointer, (), |state, _, event, _| {
             ..
         } => {
             state.pointer = (surface_x as f32, surface_y as f32);
-            state.input.push(Input::PointerMove(surface_y as f32));
+            state
+                .input
+                .push(Input::PointerMove(surface_x as f32, surface_y as f32));
         }
         wl_pointer::Event::Button {
             button: BUTTON,

@@ -27,34 +27,126 @@ fn layout(ctx: &Canvas) -> pango::Layout {
     layout.set_ellipsize(pango::EllipsizeMode::End);
     layout
 }
-fn caption(
-    ctx: &Canvas,
-    layout: &pango::Layout,
-    r: Rect,
-    field: Option<&Editor>,
-) -> Result<(), String> {
+fn caption(ctx: &Canvas, layout: &pango::Layout, r: Rect) {
     let (_, logical) = layout.pixel_extents();
-    let mut x = r.x + (r.w - logical.width()).div_euclid(2) - logical.x();
+    let x = r.x + (r.w - logical.width()).div_euclid(2) - logical.x();
     let y = r.y + (r.h - logical.height()).div_euclid(2) - logical.y();
-    if let Some(e) = field {
-        let cursor = |i: usize| layout.cursor_pos(i as i32).0.x() / pango::SCALE;
-        let at = cursor(e.cursor);
-        x = r.x + 8 - (at - r.w + 18).max(0);
-        if e.anchor != e.cursor {
-            let other = cursor(e.anchor);
-            fill(
-                ctx,
-                Rect::new(x + at.min(other), y, (at - other).abs(), logical.height()),
-                0xb5d8ffff,
-            )?;
-        }
-        fill(ctx, Rect::new(x + at, y, 1, logical.height()), 0x202020ff)?;
-    }
     color(ctx, 0x202020ff);
     ctx.move_to(x as f64, y as f64);
     show_layout(ctx, layout);
-    Ok(())
 }
+
+pub(super) struct Field {
+    target: Target,
+    layout: pango::Layout,
+    x: i32,
+}
+
+// Pango identifies a cluster by its byte index and a trailing character count.
+fn cursor_byte(value: &str, index: i32, trailing: i32) -> Option<usize> {
+    let mut tail = value.get(usize::try_from(index).ok()?..)?.chars();
+    for _ in 0..usize::try_from(trailing).ok()? {
+        tail.next()?;
+    }
+    Some(value.len() - tail.as_str().len())
+}
+
+impl Field {
+    fn hit(&self, editor: &Editor, x: f32) -> Option<usize> {
+        if self.target != editor.target || self.layout.text().as_str() != editor.value {
+            return None;
+        }
+        let line = self.layout.line_readonly(0)?;
+        let pos = line.x_to_index(((x - self.x as f32) * pango::SCALE as f32).round() as i32);
+        cursor_byte(&editor.value, pos.index(), pos.trailing())
+    }
+}
+
+impl Model {
+    pub fn point_field(&mut self, x: f32, extend: bool) {
+        let Some(e) = self.editor.as_mut() else {
+            return;
+        };
+        if self.held != Some(Hit::Control(e.target)) {
+            return;
+        }
+        if let Some(i) = self
+            .fields
+            .borrow()
+            .iter()
+            .find_map(|field| field.hit(e, x))
+        {
+            self.dirty |= i != e.cursor || (!extend && i != e.anchor);
+            e.cursor = i;
+            if !extend {
+                e.anchor = i;
+            }
+        }
+    }
+
+    fn draw_field(
+        &self,
+        ctx: &Canvas,
+        c: &Control,
+        r: Rect,
+        label: pango::Layout,
+    ) -> Result<(), String> {
+        let editor = self.editor.as_ref().filter(|e| e.target == c.target);
+        label.set_single_paragraph_mode(true);
+        label.set_text(editor.map_or(&c.title, |e| &e.value));
+        let (_, logical) = label.pixel_extents();
+        let mut x = r.x + 8;
+        let y = r.y + (r.h - logical.height()).div_euclid(2) - logical.y();
+        if let Some(e) = editor {
+            let at = label.cursor_pos(e.cursor as i32).0.x() / pango::SCALE;
+            let width = (r.w - 18).max(0);
+            let end = (logical.width() - width).max(0);
+            let scroll = e
+                .scroll
+                .get()
+                .min(end)
+                .clamp((at - width).max(0), at.max(0));
+            e.scroll.set(scroll);
+            x -= scroll;
+            if e.anchor != e.cursor {
+                if let Some(line) = label.line_readonly(0) {
+                    let a = e.anchor.min(e.cursor) as i32;
+                    let b = e.anchor.max(e.cursor) as i32;
+                    for range in line.x_ranges(a, b).chunks_exact(2) {
+                        let left = range[0] / pango::SCALE;
+                        let right = range[1] / pango::SCALE;
+                        fill(
+                            ctx,
+                            Rect::new(x + left, y, right - left, logical.height()),
+                            0xb5d8ffff,
+                        )?;
+                    }
+                }
+            }
+            fill(ctx, Rect::new(x + at, y, 1, logical.height()), 0x202020ff)?;
+        }
+        color(ctx, 0x202020ff);
+        ctx.move_to(x as f64, y as f64);
+        show_layout(ctx, &label);
+        self.fields.borrow_mut().push(Field {
+            target: c.target,
+            layout: label,
+            x,
+        });
+        Ok(())
+    }
+}
+
+// Compiled row backgrounds and selection colors are opaque. At fractional
+// scales a shared edge can still blend with the previous buffer contents.
+fn covers(view: Rect, scale: u32, clip: Rect, top: i32, height: i32, count: usize) -> bool {
+    scale % ONE == 0
+        && clip == view
+        && top >= 0
+        && height > 0
+        && (top as usize + view.h as usize) <= count.saturating_mul(height as usize)
+}
+
 pub(super) struct Slot {
     layout: pango::Layout,
     run: text::Run,
@@ -101,12 +193,31 @@ impl Model {
                 slot.title.clone_from(&item.caption);
             }
             slot.layout.set_width(r.w.saturating_mul(pango::SCALE));
-            caption(ctx, &slot.layout, row, None)?;
+            caption(ctx, &slot.layout, row);
             if self.keyboard_focus && self.focused == Some(Hit::Row(c.target, i)) {
                 ring(ctx, row)?;
             }
         }
         Ok(())
+    }
+    fn covered(&self) -> bool {
+        let [p] = self.placed.as_slice() else {
+            return false;
+        };
+        let c = &self.frame.controls[p.index];
+        let Some(data) = c.port.as_ref().and_then(|port| port.program.as_ref()) else {
+            return false;
+        };
+        let (w, h) = self.viewport;
+        p.rect == p.clip
+            && covers(
+                Rect::new(0, 0, w as i32, h as i32),
+                self.scale,
+                p.clip,
+                self.top(c.target),
+                data.height,
+                data.rows.len(),
+            )
     }
     fn base(&self, ctx: &Canvas) -> Result<(), String> {
         let (w, h) = self.frame.size;
@@ -166,7 +277,7 @@ impl Model {
                 let r = Rect::new(0, y, w, h);
                 fill(ctx, r, first.table.fill(i))?;
                 label.set_text(&item.caption);
-                caption(ctx, &label, r, None)?;
+                caption(ctx, &label, r);
             }
             let h = self.viewport.1 as i32;
             let total = first.table.rows.len() as i32 * first.table.height;
@@ -179,7 +290,11 @@ impl Model {
             }
             return ctx.status().map_err(|e| e.to_string());
         }
-        self.base(ctx)?;
+        let covered = self.covered();
+        if !covered {
+            self.base(ctx)?;
+        }
+        self.fields.borrow_mut().clear();
         for p in &self.placed {
             if p.clip.w <= 0 || p.clip.h <= 0 {
                 continue;
@@ -189,7 +304,7 @@ impl Model {
             ctx.save().map_err(|e| e.to_string())?;
             path(ctx, p.clip);
             ctx.clip();
-            if let Some(bg) = c.background {
+            if let Some(bg) = c.background.filter(|_| !covered) {
                 fill(
                     ctx,
                     r,
@@ -210,16 +325,15 @@ impl Model {
             if let Some(program) = c.port.as_ref().and_then(|port| port.program.as_ref()) {
                 self.rows(ctx, c, r, program)?;
             } else if !c.title.is_empty() || c.kind == Kind::Field {
-                let editing = self.editor.as_ref().filter(|e| e.target == c.target);
                 let label = layout(ctx);
-                label.set_width(if editing.is_some() {
-                    -1
-                } else {
-                    r.w.saturating_mul(pango::SCALE)
-                });
-                label.set_text(editing.map_or(&c.title, |e| &e.value));
                 label.set_attributes(Some(&text::attrs(c)));
-                caption(ctx, &label, r, editing)?;
+                if c.kind == Kind::Field {
+                    self.draw_field(ctx, c, r, label)?;
+                } else {
+                    label.set_width(r.w.saturating_mul(pango::SCALE));
+                    label.set_text(&c.title);
+                    caption(ctx, &label, r);
+                }
             }
             if self.focused == Some(Hit::Control(c.target)) {
                 ring(ctx, r)?;
@@ -261,4 +375,29 @@ impl Model {
         surface.flush();
         Ok(())
     }
+}
+
+#[test]
+fn seeded_field_hit_uses_bytes_and_the_whole_cluster() {
+    let value = "àe\u{301}界";
+    assert_eq!(cursor_byte(value, 0, 1), Some(2));
+    assert_eq!(cursor_byte(value, 2, 0), Some(2));
+    assert_eq!(cursor_byte(value, 2, 2), Some(5));
+    assert_eq!(cursor_byte(value, 5, 1), Some(8));
+    assert_eq!(cursor_byte(value, 8, 0), Some(8));
+    assert_eq!(cursor_byte(value, 1, 0), None);
+    assert_eq!(cursor_byte(value, 8, 1), None);
+    assert_eq!(cursor_byte(value, -1, 0), None);
+}
+
+#[test]
+fn seeded_list_cover_requires_every_pixel() {
+    let port = Rect::new(0, 0, 300, 120);
+    let cover = |scale, clip, top, rows| covers(port, scale, clip, top, 48, rows);
+    assert!(cover(ONE, port, 24, 3));
+    assert!(cover(2 * ONE, port, 0, 3));
+    assert!(!cover(ONE, port, 25, 3));
+    assert!(!cover(ONE, port, 0, 2));
+    assert!(!cover(ONE, Rect::new(1, 0, 299, 120), 0, 3));
+    assert!(!cover(ONE * 5 / 4, port, 0, 3));
 }

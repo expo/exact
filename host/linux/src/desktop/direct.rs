@@ -84,6 +84,7 @@ pub(super) fn run(
         offsets: HashMap::new(),
         placed: Vec::new(),
         labels: RefCell::default(),
+        fields: RefCell::default(),
     };
     let task = thread::spawn(move || {
         if defer && ready.recv().is_err() {
@@ -127,6 +128,7 @@ struct Model {
     offsets: HashMap<Target, f64>,
     placed: Vec<Placed>,
     labels: RefCell<Vec<Option<paint::Slot>>>,
+    fields: RefCell<Vec<paint::Field>>,
     ground: Option<Background>,
 }
 impl Model {
