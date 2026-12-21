@@ -677,7 +677,7 @@ fn reorder_viewport(
 /// Callback invoked once per mounted reorder handle `(handle_node, disabled)`.
 pub type ExactReorderHandleEmit = extern "C" fn(ctx: *mut c_void, handle_node: u32, disabled: bool);
 
-/// Read rows through the snapshot's visitor and query UIKit once per list for live
+/// Read rows through the snapshot's visitor and query the host once per list for live
 /// geometry. Returns whether the session still owns a touch.
 ///
 /// # Safety
@@ -700,65 +700,75 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
         return false;
     };
     let session = &mut *raw.cast::<AppleGestureSession>();
+    #[derive(Default)]
     struct Collected {
-        rows: Vec<(crate::ExactReorderRow, core::ops::Range<usize>)>,
-        text: String,
-        list_count: usize,
-        handle_count: usize,
+        lists: Vec<(crate::ExactReorderRow, String)>,
+        handles: Vec<ReorderHandleDesc>,
+        slots: std::collections::BTreeMap<u32, Vec<ReorderSlot>>,
     }
-    let mut collected = Collected {
-        rows: Vec::new(),
-        text: String::new(),
-        list_count: 0,
-        handle_count: 0,
-    };
     unsafe extern "C" fn collect(
         ctx: *mut c_void,
         row: *const crate::ExactReorderRow,
         text: *const u8,
         text_len: usize,
     ) {
-        if ctx.is_null() || row.is_null() {
+        let (Some(out), Some(row)) = (ctx.cast::<Collected>().as_mut(), row.as_ref()) else {
             return;
-        }
-        let out = &mut *ctx.cast::<Collected>();
-        let start = out.text.len();
-        if text_len != 0 && !text.is_null() {
-            let Ok(valid) = core::str::from_utf8(core::slice::from_raw_parts(text, text_len))
-            else {
-                return;
-            };
-            if (*row).role != 2 {
-                out.text.push_str(valid);
+        };
+        let text = if text_len == 0 || text.is_null() {
+            ""
+        } else if let Ok(s) = core::str::from_utf8(core::slice::from_raw_parts(text, text_len)) {
+            s
+        } else {
+            return;
+        };
+        match row.role {
+            0 if row.row_y.is_finite() => out.lists.push((*row, text.to_owned())),
+            1 if row.row_y.is_finite() && row.row_height.is_finite() && row.row_height > 0. => {
+                out.slots
+                    .entry(row.parent_list)
+                    .or_default()
+                    .push(ReorderSlot {
+                        row_node: u64::from(row.row_node),
+                        logical_index: row.index as usize,
+                        key: text.to_owned(),
+                        y: f64::from(row.row_y),
+                        height: f64::from(row.row_height),
+                    });
             }
+            2 => out.handles.push(ReorderHandleDesc {
+                handle_node: u64::from(row.node),
+                row_node: u64::from(row.row_node),
+                list_node: u64::from(row.parent_list),
+                disabled: row.flags != 0,
+            }),
+            _ => {}
         }
-        let r = *row;
-        if r.role == 0 {
-            out.list_count += 1;
-        } else if r.role == 2 {
-            out.handle_count += 1;
-        }
-        out.rows.push((r, start..out.text.len()));
     }
+    let mut collected = Collected::default();
     visit(snapshot_raw, (&raw mut collected).cast(), Some(collect));
-    if collected.rows.is_empty() && !session.runtime.reorder().has_lists() {
+    let Collected {
+        lists,
+        handles,
+        mut slots,
+    } = collected;
+    if lists.is_empty() && handles.is_empty() && !session.runtime.reorder().has_lists() {
         return false;
     }
-    let mut lists: Vec<ReorderListDesc> = Vec::with_capacity(collected.list_count);
-    let mut handles: Vec<ReorderHandleDesc> = Vec::with_capacity(collected.handle_count);
-    for (row, range) in &collected.rows {
-        if row.role == 0 && row.row_y.is_finite() {
-            // Keep covered lists mounted so a later input can measure them again.
+    // A visitor can present a row before its list. Only mounted rows occupy slots.
+    let lists = lists
+        .into_iter()
+        .map(|(row, mut list_id)| {
             let port = reorder_viewport(query_list, ctx, row.node).unwrap_or_default();
-            let text = &collected.text[range.clone()];
-            let split = (row.id_len as usize).min(text.len());
-            lists.push(ReorderListDesc {
+            let split = row.id_len as usize;
+            let group = (split < list_id.len() && list_id.is_char_boundary(split))
+                .then(|| list_id.split_off(split));
+            let mut rows = slots.remove(&row.node).unwrap_or_default();
+            rows.sort_unstable_by_key(|s| s.logical_index);
+            ReorderListDesc {
                 list_node: u64::from(row.node),
-                list_id: text.get(..split).unwrap_or(text).to_owned(),
-                group: text
-                    .get(split..)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
+                list_id,
+                group,
                 document_x: port.document_x,
                 top_clip: port.top_clip,
                 first_y: f64::from(row.row_y),
@@ -768,46 +778,10 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 max_scroll_y: port.maximum,
                 content_extent: port.extent,
                 total_count: row.index as usize,
-                // Only mounted rows need slots. The logical count includes offscreen rows.
-                slots: Vec::new(),
-            });
-        } else if row.role == 2 {
-            let disabled = row.flags != 0;
-            handles.push(ReorderHandleDesc {
-                handle_node: u64::from(row.node),
-                row_node: u64::from(row.row_node),
-                list_node: u64::from(row.parent_list),
-                disabled,
-            });
-        }
-    }
-    let mut last_list: Option<usize> = None;
-    for (row, range) in collected.rows {
-        if row.role != 1
-            || !row.row_y.is_finite()
-            || !row.row_height.is_finite()
-            || row.row_height <= 0.0
-        {
-            continue;
-        }
-        let target = u64::from(row.parent_list);
-        let idx = last_list
-            .filter(|&i| lists[i].list_node == target)
-            .or_else(|| lists.iter().position(|l| l.list_node == target));
-        if let Some(i) = idx {
-            last_list = Some(i);
-            lists[i].slots.push(ReorderSlot {
-                row_node: u64::from(row.row_node),
-                logical_index: row.index as usize,
-                key: collected.text[range].to_owned(),
-                y: f64::from(row.row_y),
-                height: f64::from(row.row_height),
-            });
-        }
-    }
-    for list in &mut lists {
-        list.slots.sort_unstable_by_key(|s| s.logical_index);
-    }
+                slots: rows,
+            }
+        })
+        .collect();
     if let Some(emit) = emit_handle {
         for handle in &handles {
             emit(ctx, handle.handle_node as u32, handle.disabled);
