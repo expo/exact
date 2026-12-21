@@ -21,6 +21,8 @@ The web publisher rejects `rel` on a run without `href` (`<span>`) and on standa
 
 For a static list, use `column role="list"` with `role="listitem"` on each row.
 
+When the publisher renders `text markup="markdown"` at build time (constant text, text settled on a static page, or rows baked at publication), headings become `<h1>` through `<h6>`, lists become `<ul>` or `<ol>` with `<li>` items, and quotations become `<blockquote>`. A numbered item keeps its source number. If the publisher cannot match the reader's paragraphs to their runs, it publishes the whole value without this structure.
+
 In a resource row, standalone `text` with a fixed `role="heading"` renders as `<h2>` if you omit `aria-level`. With that role fixed, a constant `aria-level` from 1 to 6 selects `<h1>` through `<h6>` and a constant level above 6 fails the build.
 
 When the role or level can change, Exact updates the `role` and `aria-level` attributes you supply on the existing element. For example, `text row.title role=(row.head ? "heading" : "note") aria-level=2` keeps the same `<div>` when a refresh changes the role of a keyed row.
