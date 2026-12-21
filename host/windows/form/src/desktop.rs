@@ -1,6 +1,8 @@
 mod button;
 #[cfg(feature = "documents")]
 mod find;
+#[cfg(feature = "documents")]
+mod outline;
 mod paint;
 #[cfg(feature = "documents")]
 mod save;
@@ -154,7 +156,7 @@ struct PaintReply {
 
 fn engine(
     plan: FormPlan,
-    #[cfg(feature = "documents")] file: Option<std::path::PathBuf>,
+    #[cfg(feature = "documents")] file: Option<crate::files::Document>,
     handle: usize,
     mut view: Viewport,
     incoming: Receiver<Event>,
@@ -294,6 +296,8 @@ struct Window {
     #[cfg(feature = "documents")]
     picker: save::Picker,
     #[cfg(feature = "documents")]
+    outline: RefCell<Option<Rc<outline::Browser>>>,
+    #[cfg(feature = "documents")]
     format_target: Cell<Option<exact_windows_editor::tsf::EditTarget>>,
     #[cfg(feature = "format-bar")]
     toolbar: std::cell::OnceCell<toolbar::Bar>,
@@ -432,6 +436,8 @@ impl Window {
             document,
             #[cfg(feature = "documents")]
             picker: Default::default(),
+            #[cfg(feature = "documents")]
+            outline: RefCell::default(),
             #[cfg(feature = "documents")]
             format_target: Cell::default(),
             #[cfg(feature = "format-bar")]
@@ -838,6 +844,10 @@ impl Window {
             find.receive(self)?;
             return Ok(LRESULT(0));
         }
+        #[cfg(feature = "documents")]
+        if self.outline_message(msg, w, l)? {
+            return Ok(LRESULT(0));
+        }
         match msg {
             READY => self.install()?,
             TEXT_SIZE => self.refresh_text_size()?,
@@ -1109,6 +1119,10 @@ unsafe fn pump<T>(window: &Window, worker: &thread::JoinHandle<T>) -> Result<()>
         if window.find.get().is_some_and(|f| f.translate(&msg)) {
             continue;
         }
+        #[cfg(feature = "documents")]
+        if window.outline_key(&msg)? {
+            continue;
+        }
         if let Some(field) = window.field(msg.hwnd) {
             if window.field_key(&field, &msg)? {
                 continue;
@@ -1137,7 +1151,7 @@ unsafe fn pump<T>(window: &Window, worker: &thread::JoinHandle<T>) -> Result<()>
 pub(super) unsafe fn run(
     hwnd: HWND,
     plan: FormPlan,
-    #[cfg(feature = "documents")] file: Option<std::path::PathBuf>,
+    #[cfg(feature = "documents")] file: Option<crate::files::Document>,
 ) -> std::result::Result<(), String> {
     let handle = hwnd.0 as usize;
     let (queue, rx) = Queue::channel();

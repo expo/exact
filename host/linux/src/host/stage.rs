@@ -6,7 +6,7 @@ pub(super) enum Aim {
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
-    Row(Vec<Value>),
+    Row(Vec<Value>, Option<(u32, u32)>),
 }
 
 impl<
@@ -26,6 +26,13 @@ where
             return Vec::new();
         }
         self.mailbox.take()
+    }
+
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn set_fold_geometry(&mut self, folded: bool, x: u32, width: u32) -> Result<(), String> {
+        self.engine.set_fold_geometry(folded, x, width);
+        self.settle()
     }
 
     pub fn request_close(&mut self) -> Result<bool, String> {
@@ -80,6 +87,7 @@ where
     pub fn set_dark(&mut self, dark: bool) {
         if self.dark != dark {
             self.dark = dark;
+            self.restore_panes();
             self.refresh_navigation();
             self.stale = true;
         }
@@ -95,6 +103,30 @@ where
             return None;
         }
         Some((colors.role(Field)?, colors.role(FieldText)?))
+    }
+
+    pub(super) fn restore_panes(&mut self) {
+        if self.engine.inactive_panes().is_some() {
+            self.snapshot.restore_panes();
+        }
+    }
+
+    pub(super) fn inactive_pane(&self, node: u32) -> bool {
+        let owns = |root| root == node || self.inside(node, root);
+        self.engine.inactive_panes().is_some() && self.snapshot.inactive_panes().any(owns)
+    }
+
+    pub(super) fn project_panes(&mut self) {
+        if let Some(panes) = self.engine.inactive_panes() {
+            self.snapshot.restore_panes();
+            let dialogs = crate::paint::open_dialogs(&self.companion);
+            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            self.snapshot.cover_panes(panes, dialogs.chain(menus));
+            self.navigation
+                .hidden
+                .extend(self.snapshot.inactive_panes());
+            self.focus = self.focus.filter(|&id| !self.inactive_pane(id));
+        }
     }
 
     pub(super) fn refresh_navigation(&mut self) {
@@ -115,6 +147,7 @@ where
             });
         }
         self.navigation = navigation;
+        self.project_panes();
         self.navigation.back = self.engine.back_top_visit().is_some();
         if self.editor.as_ref().is_some_and(|e| {
             let field = e.field;
@@ -176,7 +209,7 @@ where
                 .push(Aim::Element(Aimed::Focus, target.to_string())),
             #[cfg(feature = "list-seek")]
             ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
-                self.aimed.push(Aim::Row(arguments.to_vec()));
+                self.aimed.push(Aim::Row(arguments.to_vec(), None));
             }
             ("scrollIntoView", Some(target)) => {
                 self.aimed
@@ -213,8 +246,8 @@ where
                     continue;
                 }
                 #[cfg(feature = "list-seek")]
-                Aim::Row(args) => {
-                    self.seek_row(&args);
+                Aim::Row(args, measured) => {
+                    self.seek_row(args, measured);
                     continue;
                 }
             };
@@ -230,10 +263,7 @@ where
                 continue;
             }
             match name {
-                Aimed::Focus => {
-                    self.focus = Some(node);
-                    self.stale = true;
-                }
+                Aimed::Focus => self.set_focus(Some(node)),
                 Aimed::Reveal => self.reveal(node),
                 #[cfg(feature = "commands")]
                 Aimed::Edit(_) => (),
@@ -242,8 +272,8 @@ where
     }
 
     #[cfg(feature = "list-seek")]
-    fn seek_row(&mut self, args: &[Value]) {
-        let [list, key, block, _, _, outer, offset] = args else {
+    fn seek_row(&mut self, args: Vec<Value>, measured: Option<(u32, u32)>) {
+        let [list, key, block, _, _, outer, offset] = args.as_slice() else {
             return;
         };
         let Some(list) = list.as_str() else { return };
@@ -254,6 +284,13 @@ where
         let Some((clip, most)) = self.port(node) else {
             return;
         };
+        let Some(item) = self.snapshot.item(node) else {
+            return;
+        };
+        let generation = item.node.generation;
+        if measured.is_some_and(|target| target != (node, generation)) {
+            return;
+        }
         let end = top + height - f64::from(clip.height);
         let wanted = match block.as_str() {
             Some("end") => end,
@@ -262,7 +299,13 @@ where
             _ => top + offset.as_number().unwrap_or(0.),
         };
         if wanted.is_finite() {
+            let before = self.offset(node);
             self.scroll_to(node, wanted as f32, most);
+            // A distant row and the end of its list can both be estimates.
+            // Apply the same alignment once after measuring that window.
+            if measured.is_none() && before != self.offset(node) {
+                self.aimed.push(Aim::Row(args, Some((node, generation))));
+            }
         }
     }
 
