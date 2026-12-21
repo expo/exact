@@ -134,11 +134,11 @@ pub struct Summary {
     pub idle: u64,
     pub resting: u64,
     pub display: String,
-    /// The turns of a timing run that presented no frame, each counted once
-    /// under the first reason that held: `suspended`,
-    /// `not shown` (the display did not show the frame drawn), `device lost`,
-    /// `minimised`, `covered`, `surface unready` (a lost surface being made
-    /// again), `no texture acquired`, `start arriving` or `nothing to draw`.
+    /// Each turn without a frame in a timing run counts once, under the first
+    /// applicable reason. In order these are `suspended`, `not shown` (the
+    /// display asked for a retry), `device lost`, `minimised` (zero width or
+    /// height), `covered`, `surface unready`, `no texture acquired`,
+    /// `start arriving` and `nothing to draw`. Empty during ordinary play.
     pub skipped: BTreeMap<&'static str, u64>,
 }
 
@@ -387,7 +387,7 @@ struct SurfaceBridge {
 pub struct World {
     pub session: Session,
     pub display: Box<dyn Display>,
-    /// Keep each frame's times (a bounded timing run).
+    /// Record frame times and count turns without a frame.
     pub timing: bool,
     pub(crate) script: Option<VecDeque<(u64, Event)>>,
     /// Where each frame shown is kept, whole and encoded (`--frames`).
@@ -919,12 +919,12 @@ impl World {
         // A view that cannot be shown keeps the stamp of its last frame, so what it
         // wants says nothing of motion: a world at rest stays at rest until it can.
         let wants = shows && self.session.wants_frame(VIEW)?;
-        // Why a turn presents nothing when it draws nothing. A view that can be
-        // shown and has a frame owed always draws, so the rest is nothing to draw.
+        // The same draw conditions explain an early return at rest and a
+        // turn that ran ticks without drawing.
         let (minimised, covered) = (self.on.minimised, self.on.covered);
-        let skipped = move || match () {
-            _ if shows && failed => "no texture acquired",
-            _ if shows => "nothing to draw",
+        let skipped = move || match (shows, failed) {
+            (true, true) => "no texture acquired",
+            (true, false) => "nothing to draw",
             _ if minimised => "minimised",
             _ if covered => "covered",
             _ => "surface unready",
@@ -1006,7 +1006,7 @@ impl World {
         })
     }
 
-    /// Counts a turn that presented no frame under `why`, in a timing run.
+    /// Ordinary play never evaluates the reason or allocates a counter.
     fn skip(&mut self, why: impl FnOnce() -> &'static str) {
         if self.timing {
             *self.summary.skipped.entry(why()).or_default() += 1;

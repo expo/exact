@@ -341,10 +341,11 @@ fn acquires(case: Acquire, seed: Option<Seed>) -> Check {
         "{case:?}: {asked} surfaces were asked for and {} renewed",
         board.renewals
     );
-    // A turn on a lost surface waits for it to be made again; one whose acquire
-    // came to nothing has no texture.
     accounted(&summary)?;
-    let why = ["surface unready", "no texture acquired"][usize::from(case == Acquire::Again)];
+    let why = match case {
+        Acquire::Again => "no texture acquired",
+        Acquire::LostMoving | Acquire::LostAtRest => "surface unready",
+    };
     ensure!(
         skipped(&summary, why) >= 1
             && summary

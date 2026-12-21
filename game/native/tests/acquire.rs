@@ -240,7 +240,7 @@ fn renewed_between(seed: Option<Seed>) -> Check {
         board.renewals
     );
     ordered(&board, &summary)?;
-    // The turn while the surface was made, and the key's, whose texture it discarded.
+    // The first turn waits for the surface. The key wakes a second turn whose texture is stale.
     let counted = ["surface unready", "no texture acquired"].map(|why| skipped(&summary, why));
     ensure!(
         counted == [1, 1] && summary.skipped.len() == 2,

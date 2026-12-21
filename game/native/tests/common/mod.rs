@@ -927,7 +927,7 @@ pub fn mark(n: usize) -> Event {
     Event::Pointer([n as f64, 0.0], [Move, Down][usize::from(n == 0)])
 }
 
-/// The turns a timing run with no frame counted under `why`.
+/// How many turns presented no frame for this reason.
 pub fn skipped(summary: &Summary, why: &str) -> u64 {
     summary.skipped.get(why).copied().unwrap_or(0)
 }
@@ -936,10 +936,13 @@ pub fn skipped(summary: &Summary, why: &str) -> u64 {
 /// once, under one reason.
 pub fn accounted(summary: &Summary) -> Result<(), String> {
     let counted: u64 = summary.skipped.values().sum();
-    if summary.frames + counted != summary.turns {
+    if summary.times.len() as u64 != summary.frames || summary.frames + counted != summary.turns {
         return Err(format!(
-            "{} frames and {:?} in {} turns",
-            summary.frames, summary.skipped, summary.turns
+            "{} frame times for {} frames and {:?} in {} turns",
+            summary.times.len(),
+            summary.frames,
+            summary.skipped,
+            summary.turns
         ));
     }
     Ok(())

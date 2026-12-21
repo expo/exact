@@ -441,18 +441,23 @@ fn drawable_sizes(times: &[Timed]) -> String {
     sizes
 }
 
-/// Why a timing run's turns presented no frame; nothing for another run.
+/// A timing run can finish with only skipped turns or only presented frames.
 fn turns_with_no_frame(summary: &Summary) -> Option<String> {
+    use std::fmt::Write;
     if summary.times.is_empty() && summary.skipped.is_empty() {
         return None;
     }
-    let skipped = summary
-        .skipped
-        .iter()
-        .map(|(why, turns)| format!("{why} {turns}"));
-    let skipped = skipped.collect::<Vec<_>>().join(", ");
-    let skipped = [skipped.as_str(), "none"][usize::from(skipped.is_empty())];
-    Some(format!("turns with no frame: {skipped}"))
+    let mut line = String::from("turns with no frame: ");
+    if summary.skipped.is_empty() {
+        line.push_str("none");
+    }
+    for (i, (why, turns)) in summary.skipped.iter().enumerate() {
+        if i > 0 {
+            line.push_str(", ");
+        }
+        write!(line, "{why} {turns}").unwrap();
+    }
+    Some(line)
 }
 
 /// Prints what a live run measured. A world that stopped has said why already.
