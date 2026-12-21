@@ -89,6 +89,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       "refused", "stale", "disposed", "cancel reopen", "cancel same reopen", "reopen",
       "focus during dismissal", "focus before fill", "focus inside sheet", "close twice",
       "cancel during dismissal", "other window",
+      "overlapping dismissal", "detached child", "plain next", "plain reopen",
     ] {
       func check(_ ok: Bool, _ detail: String) {
         if !ok { failures.append("\(scenario) \(detail)") }
@@ -140,7 +141,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
       let reopen = scenario.hasSuffix("reopen")
       let sheet = dialogs.controllers[1]!
-      if reopen {
+      let plain = scenario.hasPrefix("plain")
+      if plain {
+        mount(5, 1, "Ordinary")
+        dialogs.show(1, invoker: reopen ? 5 : nil, animated: false)
+      } else if reopen {
         let other = ListAnswer()
         answer.other = other
         mount(7, 1, "Other item", for: other)
@@ -153,6 +158,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           check(dialogs.activate(8), "cancel queued activation")
         }
       } else {
+        if scenario == "detached child" {
+          dialogs.show(2, animated: false)
+          check(await waitUntil { !host.trace.isEmpty && !dialogs.moving }, "parent presentation")
+          check(host.trace == [["show", "Other"]], "parent show")
+          host.trace.removeAll()
+        }
         UIView.performWithoutAnimation { check(dialogs.activate(4), "activation") }
       }
       if scenario == "queued" {
@@ -160,7 +171,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(await waitUntil { owner.presentedViewController !== blocker }, "queued dismissal")
         dialogs.retryPendingShows()
       }
-      if !reopen {
+      if !reopen || plain {
         check(await waitUntil { !host.trace.isEmpty && !dialogs.moving }, "presentation")
         check(host.trace == [["show", "Details"]], "show target")
       }
@@ -175,7 +186,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
       var expected: [[String]] = []
       var late = false
+      weak var opener: SheetOpener?
       switch scenario {
+      case "plain next", "plain reopen":
+        expected = [
+          reopen ? ["close", "Ordinary"] : ["close"],
+          ["show", reopen ? "Details" : "Other"], ["close"],
+        ]
+      case "overlapping dismissal", "detached child":
+        opener = (sheet as? DialogHost.SheetController)?.opener
+        check(opener != nil, "missing keyed opener")
+        if scenario == "detached child" { expected = [["close"]] }
       case "unchanged":
         answer.target = snapshot.nativeTarget(4)?.target
         expected = [["close", "Original"]]
@@ -216,11 +237,31 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           name: UIAccessibility.elementFocusedNotification, object: nil,
           userInfo: [UIAccessibility.focusedElementUserInfoKey: element])
       }
-      if scenario == "reopen" {
+      if plain {
+        let next: UInt32 = reopen ? 1 : 2
+        dialogs.close(1)
+        check(sheet.isBeingDismissed, "dismissal transition")
+        dialogs.show(next, animated: false)
+        check(
+          await waitUntil {
+            host.trace.last?.first == "show" && host.trace.count > 1 && !dialogs.moving
+          }, "next show")
+        UIView.performWithoutAnimation { dialogs.close(next) }
+      } else if scenario == "reopen" {
         check(await waitUntil { host.trace.count >= 2 && !dialogs.moving }, "reopened")
         UIView.performWithoutAnimation { dialogs.close(1) }
       } else if !reopen {
         switch scenario {
+        case "overlapping dismissal":
+          sheet.dismiss(animated: true)
+          check(sheet.isBeingDismissed, "existing dismissal")
+          dialogs.close(1)
+        case "detached child":
+          dialogs.close(2)
+          check(
+            await waitUntil { owner.presentedViewController == nil && !dialogs.moving }, "cascade")
+          check(opener == nil, "cascade retained the child opener")
+          dialogs.close(1)
         case "focus during dismissal", "focus before fill", "focus inside sheet", "close twice",
           "cancel during dismissal", "other window":
           dialogs.close(1)
@@ -247,6 +288,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       check(
         await waitUntil { owner.presentedViewController == nil && !dialogs.moving }, "dismissal")
       await drain()
+      if scenario == "overlapping dismissal" || scenario == "detached child" {
+        check(await waitUntil { !dialogs.isRetiring(sheet) }, "dismissal retry")
+        check(opener == nil, "detached sheet retained its focus observer")
+      }
       check(host.trace.first == ["show", "Details"], "initial show")
       if scenario == "focus before fill" {
         check(host.acknowledgement == nil && list.contentOffset.y == 0, "unwanted viewport")
