@@ -81,7 +81,7 @@ fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
     out.push_str("  }\n}\n");
 }
 
-pub(super) fn adapter(schema: &ModuleSchema, module: &str, stem: &str, out: &mut String) {
+pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {
@@ -107,7 +107,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, stem: &str, out: &mut
     }
     writeln!(out,r#"
 @MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = {{ _ in false }}) async throws -> Data {{
-  guard let provider = instance as? {stem}Module else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
+  guard let provider = instance as? {provider_type} else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
   switch name {{"#).unwrap();
     for op in &schema.operations {
         let name = &op.name;

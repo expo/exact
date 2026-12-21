@@ -69,6 +69,8 @@ fn every_host_name_keeps_its_wire_key_or_has_a_field_diagnostic() {
             let schema: ModuleSchema = serde_json::from_value(data).unwrap();
             let invalid = word == "_" || (word == "foo-bar" && code != "enum-member");
             let reserved = match path {
+                "shapes." if matches!(word, "From" | "Default") => true,
+                "enums." if matches!(word, "Props" | "Command") => true,
                 "shapes." | "enums." => HOSTS.iter().any(|h| {
                     h.conflicts
                         .iter()
@@ -128,6 +130,135 @@ fn every_host_name_keeps_its_wire_key_or_has_a_field_diagnostic() {
     }
 }
 
+#[test]
+fn collisions_name_both_sources_in_the_emitting_scope() {
+    for (path, left, right, host, emitted) in [
+        ("/operations", "fooBar", "foo_bar", "Rust", "foo_bar"),
+        (
+            "/views/0/events",
+            "default",
+            "default_",
+            "Swift",
+            "emitDefault",
+        ),
+        (
+            "/views/0/events",
+            "fooBar",
+            "foo_bar",
+            "Swift",
+            "emitFooBar",
+        ),
+        (
+            "/views/0/events",
+            "fooBar",
+            "foo_bar",
+            "Rust",
+            "emit_foo_bar",
+        ),
+        ("/views/0/commands", "foo", "Foo", "Rust", "Foo"),
+        ("/shapes/0/fields", "fooBar", "foo_bar", "Rust", "foo_bar"),
+        ("/operations/0/args", "self", "__self", "Rust", "__self"),
+    ] {
+        let mut data = serde_json::to_value(fixture()).unwrap();
+        let scope = data.pointer_mut(path).unwrap().as_array_mut().unwrap();
+        scope[0]["name"] = json!(left);
+        scope.push(scope[0].clone());
+        scope.last_mut().unwrap()["name"] = json!(right);
+        let schema: ModuleSchema = serde_json::from_value(data).unwrap();
+        let errors = schema.validate().expect_err(path);
+        assert!(
+            errors.iter().any(|e| e.message.contains(host)
+                && [left, right, emitted]
+                    .iter()
+                    .all(|name| e.message.contains(&format!("`{name}`")))
+                && !e.fix.is_empty()),
+            "{path}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn generated_names_depend_on_the_bindings_in_scope() {
+    for (name, host, binding) in [
+        ("Destroy", "Rust", "destroy"),
+        ("From", "Rust", "From"),
+        ("Default", "Rust", "Default"),
+        ("MeterModule", "Swift", "local/meter"),
+        ("ReadArgs", "Rust", "read"),
+        ("LocalMeter_ReadArgs", "Swift", "read"),
+    ] {
+        let mut schema = fixture();
+        if name == "Destroy" {
+            schema.operations[0].name = name.into();
+        } else {
+            schema.shapes[0].name = name.into();
+            schema.operations[0].result = TypeRef::Named { name: name.into() };
+        }
+        let errors = schema.validate().expect_err(name);
+        assert!(
+            errors.iter().any(
+                |e| [name, host, binding].iter().all(|s| e.message.contains(s))
+                    && !e.fix.is_empty()
+            ),
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn working_names_remain_available_outside_the_conflicting_scope() {
+    let mut schema = fixture();
+    schema.views.clear();
+    schema.shapes[0].name = "Props".into();
+    schema.operations[0].result = TypeRef::Named {
+        name: "Props".into(),
+    };
+    let field = &mut schema.operations[0].args[0];
+    field.ty = TypeRef::String { max_bytes: None };
+    field.name = "ModuleCallError".into();
+    let mut arg = field.clone();
+    arg.name = "_0".into();
+    schema.operations[0].args.push(arg);
+    schema.validate().unwrap();
+    let mut view = fixture().views.remove(0);
+    view.props[0].name = "_foo".into();
+    let mut prop = view.props[0].clone();
+    prop.name = "_self".into();
+    view.props.push(prop);
+    schema.views.push(view.clone());
+    view.name = "other-meter".into();
+    schema.views.push(view);
+    let events = &mut schema.views[0].events;
+    events[0].name = "default".into();
+    let mut other = events[0].clone();
+    other.name = "default_".into();
+    other.payload = TypeRef::Unit;
+    events.push(other);
+    schema.validate().unwrap();
+}
+
+#[test]
+fn linux_validation_names_the_key_before_rust_escaping() {
+    let mut schema = fixture();
+    schema.published_values.clear();
+    schema.streams.clear();
+    let op = &mut schema.operations[0];
+    op.result = TypeRef::Unit;
+    op.args[0].name = "Self".into();
+    op.args[0].ty = TypeRef::Float {
+        min: None,
+        max: None,
+    };
+    let view = &mut schema.views[0];
+    view.commands.clear();
+    view.events.clear();
+    view.props[0].name = "type".into();
+    view.props[0].ty = TypeRef::Bool;
+    let linux = generate_linux(&schema).unwrap();
+    assert!(linux.contains("Self: must be finite"));
+    assert!(linux.contains("missing type") && linux.contains("invalid type"));
+}
+
 // Keep every legal use in the compiler input, even when the same name is
 // reserved in another position. Each package has its own type namespace.
 fn compiler_cases() -> impl Iterator<Item = (usize, &'static str, ModuleSchema)> {
@@ -145,7 +276,13 @@ fn compiler_cases() -> impl Iterator<Item = (usize, &'static str, ModuleSchema)>
             let op = &mut schema.operations[0];
             let shape = &mut schema.shapes[0];
             let assign = |name: &mut String, at| {
-                if conflict(word, at).is_none() {
+                let blocked = match at {
+                    Type => conflict(word, RecordResult).is_some(),
+                    Argument => conflict(word, Validation).is_some(),
+                    Operation => conflict(&snake_ident(word), Method).is_some(),
+                    _ => false,
+                };
+                if !blocked && conflict(word, at).is_none() {
                     *name = word.to_owned();
                 }
             };
@@ -157,7 +294,7 @@ fn compiler_cases() -> impl Iterator<Item = (usize, &'static str, ModuleSchema)>
             op.result = TypeRef::Named {
                 name: shape.name.clone(),
             };
-            if conflict(variant, Type).is_none() {
+            if conflict(variant, Type).is_none() && !matches!(variant, "Props" | "Command") {
                 schema.enums[0].name = variant.into();
                 let ty = TypeRef::Named {
                     name: variant.into(),

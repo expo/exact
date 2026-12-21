@@ -5,10 +5,16 @@ use crate::{is_ident, SchemaError};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Position {
     Type,
+    RecordResult,
+    ViewType,
+    CommandType,
     Argument,
+    Validation,
+    Property,
     Field,
     CommandArgument,
     Operation,
+    Method,
     Value,
     Case,
 }
@@ -34,7 +40,10 @@ const SWIFT: Host = Host {
         struct subscript super switch throw throws true try typealias var where while
     ],
     conflicts: &[
-        (Argument, &["validate", "ModuleCallError"]),
+        (Argument, &["validate"]),
+        (Validation, &["ModuleCallError"]),
+        (ViewType, &["Props"]),
+        (CommandType, &["Command"]),
         (Field, &["CodingKeys"]),
         (Value, &["context", "destroy"]),
         (Case, &["rawValue", "RawValue", "allCases", "AllCases"]),
@@ -42,10 +51,10 @@ const SWIFT: Host = Host {
             Type,
             words![
                 AsyncStream Bool CallContext CallbackAuthority CancellationError CaseIterable
-                Codable CodingKeys Command Data Decodable Double Equatable ExactByteLayout
+                Codable CodingKeys Data Decodable Double Equatable ExactByteLayout
                 ExactLatestSamples ExactModule ExactModuleSlice ExactNativeEvents ExactNativeFactory
                 ExactNativeInstance Int64 JSONDecoder JSONEncoder JSONSerialization ModuleCallError
-                ModuleHandleRef Props Self Sendable String Swift Task UInt32 UInt64 UInt8 Void
+                ModuleHandleRef Self Sendable String Swift Task UInt32 UInt64 UInt8 Void
             ],
         ),
     ],
@@ -98,7 +107,8 @@ const RUST: Host = Host {
                 bool f64 i64 u64 u8
             ],
         ),
-        (Operation, &["destroy"]),
+        (Method, &["destroy"]),
+        (RecordResult, &["From", "Default"]),
         (CommandArgument, &["target"]),
     ],
 };
@@ -164,10 +174,99 @@ pub(super) fn rust<'a>(name: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     }
 }
 
+fn slug_parts(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+}
+
+fn capitalized(s: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .map(|c| c.to_ascii_uppercase())
+        .into_iter()
+        .chain(chars)
+}
+
+pub fn pascal_slug(s: &str) -> String {
+    slug_parts(s).flat_map(capitalized).collect()
+}
+
+pub(super) fn pascal_ident(s: &str) -> String {
+    capitalized(s).collect()
+}
+
+pub(super) fn snake_slug(s: &str) -> String {
+    slug_parts(s)
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_ascii_lowercase()
+}
+
+pub(super) fn snake_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+pub(super) fn snake_ident(s: &str) -> String {
+    rust(snake_case(s)).into_owned()
+}
+
+pub(super) fn swift_case(name: &str) -> String {
+    let mut words = name.split(['-', '_']);
+    let mut ident = String::from(words.next().unwrap());
+    ident.extend(words.flat_map(capitalized));
+    ident
+}
+
+pub(super) fn kotlin_case(name: &str) -> String {
+    name.replace('-', "_").to_ascii_uppercase()
+}
+
+pub(super) fn rust_case(name: &str) -> String {
+    rust(pascal_slug(name)).into_owned()
+}
+
+pub fn swift_provider(module: &str) -> String {
+    format!("{}Module", module.strip_prefix("Local").unwrap_or(module))
+}
+
+pub fn swift_view(module: &str, tag: &str) -> String {
+    format!("{module}_{}", pascal_slug(tag))
+}
+
+pub fn swift_event(name: &str) -> String {
+    format!("emit{}", pascal_slug(name))
+}
+
+pub(super) fn rust_event(name: &str) -> String {
+    format!("emit_{}", snake_case(name))
+}
+
+pub(super) fn rust_command(name: &str) -> String {
+    rust(pascal_ident(name)).into_owned()
+}
+
+pub(super) fn rust_args(name: &str) -> String {
+    format!("{}Args", pascal_ident(name))
+}
+
+pub(super) fn rust_shim(schema: &ModuleSchema, slice: &str) -> String {
+    let prefix = pascal_slug(&schema.package_id);
+    format!("{prefix}{}Shim", pascal_slug(slice))
+}
+
 fn conflict(name: &str, at: Position) -> Option<&'static Host> {
     HOSTS.iter().find(|host| {
         host.conflicts.iter().any(|&(position, names)| {
-            (at == position || (position == Field && matches!(at, Argument | CommandArgument)))
+            (at == position
+                || (position == Field && matches!(at, Argument | CommandArgument | Property)))
                 && names.contains(&name)
         })
     })
@@ -179,18 +278,133 @@ pub(crate) fn check(
     path: impl FnOnce() -> String,
     errors: &mut Vec<SchemaError>,
 ) {
-    let Some(host) = conflict(name, at) else {
+    let ident: Cow<'_, str> = match at {
+        Method => snake_ident(name).into(),
+        Case => swift_case(name).into(),
+        _ => name.into(),
+    };
+    let Some(host) = conflict(&ident, at) else {
         return;
     };
     errors.push(SchemaError {
         code: "module.schema.reserved",
         path: path(),
         message: format!(
-            "`{name}` conflicts with a generated {} binding",
+            "`{name}` conflicts with the generated {} binding `{ident}`",
             host.language
         ),
         fix: format!("rename `{name}` to a distinct identifier such as `{name}Value`"),
     });
+}
+
+#[derive(Default)]
+struct Scope<'a>(HashMap<(&'static str, String), &'a str>);
+
+impl<'a> Scope<'a> {
+    fn add(
+        &mut self,
+        host: &Host,
+        name: &'a str,
+        ident: String,
+        path: impl FnOnce() -> String,
+        errors: &mut Vec<SchemaError>,
+    ) {
+        use std::collections::hash_map::Entry;
+        let language = host.language;
+        let entry = match self.0.entry((language, ident)) {
+            Entry::Vacant(slot) => {
+                slot.insert(name);
+                return;
+            }
+            Entry::Occupied(entry) => entry,
+        };
+        let first = entry.get();
+        let ident = &entry.key().1;
+        errors.push(SchemaError {
+            code: "module.schema.collision",
+            path: path(),
+            message: format!(
+                "`{first}` and `{name}` both generate the {language} identifier `{ident}`"
+            ),
+            fix: format!("rename `{name}` to a distinct name such as `{name}Value`"),
+        });
+    }
+}
+
+pub(crate) fn bindings(schema: &ModuleSchema, errors: &mut Vec<SchemaError>) {
+    let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+    let declarations = |language, slices: &[&str], errors: &mut Vec<SchemaError>| {
+        let types = reachable_types(schema, slices);
+        if let Err(message) = check_declarations(schema, slices, &types, language) {
+            errors.push(SchemaError {
+                code: "module.schema.collision",
+                path: schema.package_id.clone(),
+                message: format!("{language:?} {message}"),
+                fix: "rename one declaration in each pair".into(),
+            });
+        }
+    };
+    // Kotlin shares Swift's top-level declarations except the provider and views.
+    declarations(Language::Swift, &slices, errors);
+    for slice in slices {
+        declarations(Language::Rust, &[slice], errors);
+        let mut methods = Scope::default();
+        for op in schema.operations.iter().filter(|op| op.slice == slice) {
+            let path = || format!("operations.{}", op.name);
+            check(&op.name, Operation, path, errors);
+            check(&op.name, Method, path, errors);
+            methods.add(&RUST, &op.name, snake_ident(&op.name), path, errors);
+            if let TypeRef::Named { name } = &op.result {
+                if schema.shapes.iter().any(|shape| shape.name == *name) {
+                    check(name, RecordResult, || format!("shapes.{name}"), errors);
+                }
+            }
+        }
+    }
+    for view in &schema.views {
+        let mut commands = Scope::default();
+        let mut events = Scope::default();
+        let mut overloads = HashMap::<_, Scope>::new();
+        for c in &view.commands {
+            commands.add(
+                &RUST,
+                &c.name,
+                rust_command(&c.name),
+                || format!("views.{}.commands.{}", view.name, c.name),
+                errors,
+            );
+        }
+        for e in &view.events {
+            let path = || format!("views.{}.events.{}", view.name, e.name);
+            let methods = overloads.entry(swift_type(&e.payload, false)).or_default();
+            methods.add(&SWIFT, &e.name, swift_event(&e.name), path, errors);
+            events.add(&RUST, &e.name, rust_event(&e.name), path, errors);
+        }
+        let fields = view
+            .props
+            .iter()
+            .chain(view.commands.iter().flat_map(|c| &c.args));
+        for mut ty in fields
+            .map(|f| &f.ty)
+            .chain(view.events.iter().map(|e| &e.payload))
+        {
+            while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = ty {
+                ty = inner;
+            }
+            if let TypeRef::Named { name } = ty {
+                let group = if schema.enums.iter().any(|e| e.name == *name) {
+                    "enums"
+                } else {
+                    "shapes"
+                };
+                let path = || format!("{group}.{name}");
+                check(name, ViewType, path, errors);
+                if !view.commands.is_empty() {
+                    check(name, CommandType, path, errors);
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn fields(
@@ -200,17 +414,16 @@ pub(crate) fn fields(
     path: impl Fn(&str) -> String,
     errors: &mut Vec<SchemaError>,
 ) {
-    let mut seen = BTreeSet::new();
+    let mut seen = Scope::default();
+    let validates = at == Argument && fields.iter().any(|f| has_swift_validation(&f.ty));
     for field in fields {
         let name = field.name.as_str();
         let path = || path(name);
-        // Arguments may start with underscores, but a discard cannot hold a value.
-        let identifier = if at == Field {
-            name
-        } else {
-            name.trim_start_matches('_')
-        };
-        if !is_ident(identifier) || (fields.len() > 1 && !seen.insert(snake_ident(name))) {
+        let prefixed = at != Field
+            && name.starts_with('_')
+            && name.bytes().any(|b| b.is_ascii_alphanumeric())
+            && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric());
+        if !is_ident(name) && !prefixed {
             errors.push(SchemaError {
                 code: "module.schema.field",
                 path: path(),
@@ -219,26 +432,25 @@ pub(crate) fn fields(
                     .into(),
             });
         }
+        if fields.len() > 1 {
+            seen.add(&RUST, name, snake_ident(name), path, errors);
+        }
+        if validates {
+            check(name, Validation, path, errors);
+        }
         check(name, at, path, errors);
         crate::validate_type_ref(&field.ty, known, &path, errors);
     }
 }
 
 pub(crate) fn variants(e: &EnumDecl, errors: &mut Vec<SchemaError>) {
-    let mut swift = BTreeSet::new();
-    let mut kotlin = BTreeSet::new();
-    let mut rust = BTreeSet::new();
+    let mut seen = Scope::default();
     for name in &e.members {
-        let case = SwiftCaseIdent(name).to_string();
-        let constant = UpperSnake(name).to_string();
+        let case = swift_case(name);
+        let constant = kotlin_case(name);
         let path = || format!("enums.{}.{name}", e.name);
-        check(&case, Case, path, errors);
-        if !is_ident(&case)
-            || !is_ident(&constant)
-            || !swift.insert(case)
-            || !kotlin.insert(constant)
-            || !rust.insert(pascal_slug(name))
-        {
+        check(name, Case, path, errors);
+        if !is_ident(&case) || !is_ident(&constant) {
             errors.push(SchemaError {
                 code: "module.schema.enum-member",
                 path: path(),
@@ -246,6 +458,9 @@ pub(crate) fn variants(e: &EnumDecl, errors: &mut Vec<SchemaError>) {
                 fix: "use a distinct name such as `ready` or `in-progress`".into(),
             });
         }
+        seen.add(&SWIFT, name, case, path, errors);
+        seen.add(&KOTLIN, name, constant, path, errors);
+        seen.add(&RUST, name, rust_case(name), path, errors);
     }
 }
 

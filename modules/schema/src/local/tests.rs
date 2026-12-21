@@ -863,6 +863,11 @@ fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
     let file = "modules/barcode/module.contract";
     for (decl, key) in [
         ("async read(_: number) -> string", "_"),
+        ("async read(__: string) -> string", "__"),
+        (
+            "async read(ModuleCallError: string, n: number) -> string",
+            "ModuleCallError",
+        ),
         ("async read(foo-bar: string) -> string", "foo-bar"),
         ("async read(validate: string) -> string", "validate"),
         (
@@ -881,6 +886,37 @@ fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
             error.contains("module.contract") && error.contains(key) && error.contains("fix:"),
             "{error}"
         );
+    }
+    for (decl, left, right) in [
+        (
+            "async read(fooBar: string, foo_bar: string) -> string",
+            "fooBar",
+            "foo_bar",
+        ),
+        (
+            "async read(self: string, __self: string) -> string",
+            "self",
+            "__self",
+        ),
+        (
+            "view bar-code:\n    prop fooBar: string\n    prop foo_bar: string",
+            "fooBar",
+            "foo_bar",
+        ),
+        (
+            "view bar-code:\n    command set(self: number, __self: number) once",
+            "self",
+            "__self",
+        ),
+    ] {
+        app.file(file, &format!("module:\n  {decl}\n"));
+        let error = declaration(&app.0, "local/barcode").unwrap_err();
+        for key in [left, right] {
+            assert!(
+                error.contains(&format!("`{key}`")) && error.contains("Rust"),
+                "{error}"
+            );
+        }
     }
     app.file(
         file,

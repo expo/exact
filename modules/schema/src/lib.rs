@@ -620,6 +620,7 @@ impl ModuleSchema {
         self.validate_published_and_streams(&type_names, &slice_names, &mut errors);
         self.validate_views(&type_names, &slice_names, &mut errors);
         self.validate_activation_roots(&slice_names, &mut errors);
+        names::bindings(self, &mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -644,21 +645,27 @@ impl ModuleSchema {
 
     fn validate_types(&self, errors: &mut Vec<SchemaError>) -> BTreeSet<&str> {
         let mut names = BTreeSet::new();
-        for e in &self.enums {
-            names::check(
-                &e.name,
-                Position::Type,
-                || format!("enums.{}", e.name),
-                errors,
-            );
-            if !is_ident(&e.name) || !names.insert(e.name.as_str()) {
+        let enums = self
+            .enums
+            .iter()
+            .map(|e| (e.name.as_str(), "enum", "module.schema.enum"));
+        let shapes = self
+            .shapes
+            .iter()
+            .map(|s| (s.name.as_str(), "shape", "module.schema.shape"));
+        for (name, kind, code) in enums.chain(shapes) {
+            let path = || format!("{kind}s.{name}");
+            names::check(name, Position::Type, path, errors);
+            if !is_ident(name) || !names.insert(name) {
                 errors.push(SchemaError {
-                    code: "module.schema.enum",
-                    path: format!("enums.{}", e.name),
-                    message: "enum name must be a unique identifier".into(),
-                    fix: "rename the enum to a unique PascalCase identifier".into(),
+                    code,
+                    path: path(),
+                    message: format!("{kind} name must be a unique identifier"),
+                    fix: format!("rename the {kind} to a unique PascalCase identifier"),
                 });
             }
+        }
+        for e in &self.enums {
             if e.members.is_empty() {
                 errors.push(SchemaError {
                     code: "module.schema.enum-empty",
@@ -668,22 +675,6 @@ impl ModuleSchema {
                 });
             }
             names::variants(e, errors);
-        }
-        for s in &self.shapes {
-            names::check(
-                &s.name,
-                Position::Type,
-                || format!("shapes.{}", s.name),
-                errors,
-            );
-            if !is_ident(&s.name) || !names.insert(s.name.as_str()) {
-                errors.push(SchemaError {
-                    code: "module.schema.shape",
-                    path: format!("shapes.{}", s.name),
-                    message: "shape name must be a unique identifier".into(),
-                    fix: "rename the shape to a unique PascalCase identifier".into(),
-                });
-            }
         }
         for s in &self.shapes {
             names::fields(
@@ -889,12 +880,6 @@ impl ModuleSchema {
                     });
                 }
             }
-            names::check(
-                &op.name,
-                Position::Operation,
-                || format!("operations.{}", op.name),
-                errors,
-            );
             names::fields(
                 &op.args,
                 Position::Argument,
@@ -1102,7 +1087,7 @@ impl ModuleSchema {
             }
             names::fields(
                 &v.props,
-                Position::Field,
+                Position::Property,
                 type_names,
                 |field| format!("views.{}.props.{field}", v.name),
                 errors,

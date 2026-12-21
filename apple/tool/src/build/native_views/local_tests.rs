@@ -79,13 +79,11 @@ component App:
 
 #[test]
 fn swift_dispatch_preserves_underscores_in_argument_types() {
-    let bindings = meter_bindings(
-        "module:\n  async load_items(label: string) -> string\n  async loadItems(label: string) -> string\n",
-    );
     for (op, args) in [
         ("load_items", "LocalMeter_Load_itemsArgs"),
         ("loadItems", "LocalMeter_LoadItemsArgs"),
     ] {
+        let bindings = meter_bindings(&format!("module:\n  async {op}(label: string) -> string\n"));
         for pattern in [
             format!("struct {args}:"),
             format!("func {op}(context: CallContext, args: {args})"),

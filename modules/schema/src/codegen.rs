@@ -128,8 +128,8 @@ fn operations<'a>(schema: &'a ModuleSchema, slice: &str) -> Vec<&'a OperationDec
 
 /// Swift and Kotlin argument types preserve underscores in operation identifiers.
 pub fn args_name<'a>(schema: &'a ModuleSchema, op: &'a OperationDecl) -> impl fmt::Display + 'a {
-    let prefix = PascalSlug(&schema.package_id);
-    let name = PascalIdent(&op.name);
+    let prefix = pascal_slug(&schema.package_id);
+    let name = pascal_ident(&op.name);
     fmt::from_fn(move |f| write!(f, "{prefix}_{name}Args"))
 }
 
@@ -153,6 +153,8 @@ enum DeclSource<'a> {
     OpCallback(&'a str, &'a str, &'a str),
     SliceInterface(&'a str),
     SliceTrait(&'a str),
+    Provider(&'a str),
+    View(&'a str),
     SharedTypesFile,
     SliceFile(&'a str),
 }
@@ -168,6 +170,8 @@ impl fmt::Display for DeclSource<'_> {
             }
             Self::SliceInterface(slice) => write!(f, "slice `{slice}` interface"),
             Self::SliceTrait(slice) => write!(f, "slice `{slice}` trait"),
+            Self::Provider(id) => write!(f, "provider of `{id}`"),
+            Self::View(tag) => write!(f, "view `{tag}`"),
             Self::SharedTypesFile => f.write_str("the shared types file"),
             Self::SliceFile(slice) => write!(f, "slice `{slice}`"),
         }
@@ -199,56 +203,57 @@ fn check_distinct<'a>(
     ))
 }
 
-fn check_native_declarations<'a>(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Language {
+    Swift,
+    Kotlin,
+    Rust,
+}
+
+fn check_declarations<'a>(
     schema: &'a ModuleSchema,
     slices: &[&'a str],
     types: &ReachableTypes<'a>,
+    language: Language,
 ) -> Result<(), String> {
-    let type_prefix = pascal_slug(&schema.package_id);
-    let mut first: HashMap<Cow<'a, str>, DeclSource<'a>> =
-        HashMap::with_capacity(types.enums.len() + types.shapes.len() + slices.len() * 4);
-    let mut clashes = Vec::new();
-    let mut record = |name: Cow<'a, str>, source: DeclSource<'a>| {
-        if let Some(&earlier) = first.get(&name) {
-            clashes.push(format!(
-                "{earlier} and {source} both generate the declaration `{name}`"
-            ));
-        } else {
-            first.insert(name, source);
-        }
-    };
+    use DeclSource::*;
+    let prefix = pascal_slug(&schema.package_id);
+    let mut entries = Vec::new();
     for e in &types.enums {
-        record(Cow::Borrowed(e.name.as_str()), DeclSource::Enum(&e.name));
+        entries.push((Cow::Borrowed(e.name.as_str()), Enum(&e.name)));
     }
     for s in &types.shapes {
-        record(Cow::Borrowed(s.name.as_str()), DeclSource::Shape(&s.name));
+        entries.push((Cow::Borrowed(s.name.as_str()), Shape(&s.name)));
     }
+    let mut record = |name: String, source| entries.push((Cow::Owned(name), source));
     for &slice in slices {
-        for op in schema.operations.iter().filter(|o| o.slice == slice) {
-            record(
-                Cow::Owned(args_name(schema, op).to_string()),
-                DeclSource::OpArgs(slice, &op.name),
-            );
+        for op in schema.operations.iter().filter(|op| op.slice == slice) {
+            let source = OpArgs(slice, &op.name);
+            if language == Language::Rust {
+                record(rust_args(&op.name), source);
+                continue;
+            }
+            record(args_name(schema, op).to_string(), source);
             for cb in &op.callbacks {
                 record(
-                    Cow::Owned(callback_name(&type_prefix, op, &cb.name)),
-                    DeclSource::OpCallback(slice, &op.name, &cb.name),
+                    callback_name(&prefix, op, &cb.name),
+                    OpCallback(slice, &op.name, &cb.name),
                 );
             }
         }
-        record(
-            Cow::Owned(interface_name(&type_prefix, slice)),
-            DeclSource::SliceInterface(slice),
-        );
+        if language == Language::Rust {
+            record(rust_shim(schema, slice), SliceTrait(slice));
+        } else {
+            record(interface_name(&prefix, slice), SliceInterface(slice));
+        }
     }
-    if clashes.is_empty() {
-        return Ok(());
+    if language == Language::Swift && schema.kind == crate::ModuleKind::AppLocal {
+        record(swift_provider(&prefix), Provider(&schema.package_id));
+        for v in &schema.views {
+            record(swift_view(&prefix, &v.name), View(&v.name));
+        }
     }
-    Err(format!(
-        "{}: {}; rename one of each pair",
-        schema.package_id,
-        clashes.join("; ")
-    ))
+    check_distinct(&schema.package_id, "the declaration", entries)
 }
 
 fn types_label(slices: &[&str]) -> String {
@@ -258,6 +263,7 @@ fn types_label(slices: &[&str]) -> String {
 /// One target language's file layout and emitters, shared by its single-slice and package
 /// generators.
 struct Native<'a> {
+    language: Language,
     path: fn(&ModuleSchema, &str) -> String,
     header: &'a dyn Fn(&str) -> String,
     types: fn(&mut String, &ReachableTypes),
@@ -271,7 +277,7 @@ fn native_slice(
 ) -> Result<GeneratedFile, String> {
     declared_slices(schema, &[slice])?;
     let types = reachable_types(schema, &[slice]);
-    check_native_declarations(schema, &[slice], &types)?;
+    check_declarations(schema, &[slice], &types, native.language)?;
     let mut out = (native.header)(&format!("slice: {slice}"));
     (native.types)(&mut out, &types);
     (native.slice)(&mut out, schema, slice);
@@ -288,7 +294,7 @@ fn native_package(
 ) -> Result<Vec<GeneratedFile>, String> {
     declared_slices(schema, slices)?;
     let types = reachable_types(schema, slices);
-    check_native_declarations(schema, slices, &types)?;
+    check_declarations(schema, slices, &types, native.language)?;
     let mut files: Vec<(GeneratedFile, DeclSource<'_>)> = Vec::with_capacity(slices.len() + 1);
     if !types.is_empty() {
         let mut out = (native.header)(&types_label(slices));
@@ -324,8 +330,14 @@ fn native_package(
 }
 
 pub(crate) mod names;
-pub use names::{host_identifiers, swift_label, swift_member};
-use names::{kotlin, rust, ts};
+pub use names::{
+    host_identifiers, pascal_slug, swift_event, swift_label, swift_member, swift_provider,
+    swift_view,
+};
+use names::{
+    kotlin, kotlin_case, pascal_ident, rust, rust_args, rust_case, rust_command, rust_event,
+    rust_shim, snake_case, snake_ident, snake_slug, swift_case, ts,
+};
 
 /// Generates Swift 6 (`-swift-version 6`) strict-concurrency typed stubs importing
 /// `module_alias` (`ExactModules` or `ExactModules_<ToolchainABI>`) for one slice, with the
@@ -358,6 +370,7 @@ pub fn generate_swift6_package(
 
 fn swift_native<'a>(header: &'a dyn Fn(&str) -> String) -> Native<'a> {
     Native {
+        language: Language::Swift,
         path: swift_path,
         header,
         types: emit_swift_types,
@@ -403,7 +416,7 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
 
 /// The argument structs, callback handles and protocol of `slice`.
 fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
-    let type_prefix = PascalSlug(&schema.package_id);
+    let type_prefix = pascal_slug(&schema.package_id);
     let ops = operations(schema, slice);
     for op in &ops {
         let args = args_name(schema, op);
@@ -419,9 +432,8 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
         for cb in &op.callbacks {
             writeln!(
                 out,
-                "public struct {type_prefix}_{}_{}Callback: Sendable {{",
-                PascalIdent(&op.name),
-                PascalIdent(&cb.name)
+                "public struct {}: Sendable {{",
+                callback_name(&type_prefix, op, &cb.name)
             )
             .unwrap();
             writeln!(out, "    public let authority: CallbackAuthority").unwrap();
@@ -435,8 +447,8 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
 
     writeln!(
         out,
-        "public protocol {type_prefix}{}Slice: ExactModuleSlice, Sendable {{",
-        PascalSlug(slice)
+        "public protocol {}: ExactModuleSlice, Sendable {{",
+        interface_name(&type_prefix, slice)
     )
     .unwrap();
     for op in &ops {
@@ -464,13 +476,7 @@ fn emit_swift_enum(out: &mut String, e: &EnumDecl) {
     )
     .unwrap();
     for m in &e.members {
-        writeln!(
-            out,
-            "    case {} = {:?}",
-            swift_member(&SwiftCaseIdent(m).to_string()),
-            m
-        )
-        .unwrap();
+        writeln!(out, "    case {} = {:?}", swift_member(&swift_case(m)), m).unwrap();
     }
     writeln!(out, "}}\n").unwrap();
 }
@@ -652,6 +658,7 @@ pub fn generate_kotlin_package(
 
 fn kotlin_native<'a>(header: &'a dyn Fn(&str) -> String) -> Native<'a> {
     Native {
+        language: Language::Kotlin,
         path: kotlin_path,
         header,
         types: emit_kotlin_types,
@@ -677,7 +684,7 @@ fn kotlin_header(schema: &ModuleSchema, label: &str) -> String {
     writeln!(
         out,
         "package exact.modules.{}\n",
-        SnakeSlug(&schema.package_id)
+        snake_slug(&schema.package_id)
     )
     .unwrap();
     writeln!(out, "import exact.runtime.CallContext").unwrap();
@@ -691,7 +698,7 @@ fn emit_kotlin_types(out: &mut String, types: &ReachableTypes) {
         writeln!(out, "enum class {}(val wire: String) {{", kotlin(&e.name)).unwrap();
         for (i, m) in e.members.iter().enumerate() {
             let sep = if i + 1 == e.members.len() { ";" } else { "," };
-            writeln!(out, "    {}({:?}){sep}", UpperSnake(m), m).unwrap();
+            writeln!(out, "    {}({:?}){sep}", kotlin_case(m), m).unwrap();
         }
         writeln!(out, "}}\n").unwrap();
     }
@@ -713,7 +720,7 @@ fn emit_kotlin_types(out: &mut String, types: &ReachableTypes) {
 
 /// The argument classes, callback handles and interface of `slice`.
 fn emit_kotlin_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
-    let type_prefix = PascalSlug(&schema.package_id);
+    let type_prefix = pascal_slug(&schema.package_id);
     let ops = operations(schema, slice);
     for op in &ops {
         let args = args_name(schema, op);
@@ -781,9 +788,8 @@ fn emit_kotlin_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
         for cb in &op.callbacks {
             writeln!(
                 out,
-                "data class {type_prefix}_{}_{}Callback(",
-                PascalIdent(&op.name),
-                PascalIdent(&cb.name)
+                "data class {}(",
+                callback_name(&type_prefix, op, &cb.name)
             )
             .unwrap();
             writeln!(out, "    val authority: CallbackAuthority,").unwrap();
@@ -794,7 +800,7 @@ fn emit_kotlin_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
         }
     }
 
-    writeln!(out, "interface {type_prefix}{}Slice {{", PascalSlug(slice)).unwrap();
+    writeln!(out, "interface {} {{", interface_name(&type_prefix, slice)).unwrap();
     for op in &ops {
         writeln!(
             out,
@@ -849,33 +855,10 @@ pub fn generate_rust(schema: &ModuleSchema, slice: &str) -> Result<GeneratedFile
 fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<GeneratedFile, String> {
     declared_slices(schema, &[slice])?;
     let types = reachable_types(schema, &[slice]);
-    let mod_name = format!("{}_{}", SnakeSlug(&schema.package_id), SnakeSlug(slice));
+    let mod_name = format!("{}_{}", snake_slug(&schema.package_id), snake_slug(slice));
     let ops = operations(schema, slice);
-    let trait_name = format!("{}Shim", PascalSlug(&mod_name));
-    check_distinct(
-        &schema.package_id,
-        "the declaration",
-        types
-            .enums
-            .iter()
-            .map(|e| (Cow::Borrowed(e.name.as_str()), DeclSource::Enum(&e.name)))
-            .chain(
-                types
-                    .shapes
-                    .iter()
-                    .map(|s| (Cow::Borrowed(s.name.as_str()), DeclSource::Shape(&s.name))),
-            )
-            .chain(ops.iter().map(|op| {
-                (
-                    Cow::Owned(format!("{}Args", PascalIdent(&op.name))),
-                    DeclSource::OpArgs(slice, &op.name),
-                )
-            }))
-            .chain(std::iter::once((
-                Cow::Borrowed(trait_name.as_str()),
-                DeclSource::SliceTrait(slice),
-            ))),
-    )?;
+    let trait_name = rust_shim(schema, slice);
+    check_declarations(schema, &[slice], &types, Language::Rust)?;
     let mut out = String::with_capacity(2048);
     writeln!(
         out,
@@ -890,7 +873,7 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
         writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]").unwrap();
         writeln!(out, "pub enum {} {{", rust(&e.name)).unwrap();
         for m in &e.members {
-            writeln!(out, "    {},", rust(pascal_slug(m))).unwrap();
+            writeln!(out, "    {},", rust_case(m)).unwrap();
         }
         writeln!(out, "}}\n").unwrap();
     }
@@ -911,9 +894,9 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
     }
 
     for op in &ops {
-        let op_pascal = PascalIdent(&op.name);
+        let args = rust_args(&op.name);
         writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
-        writeln!(out, "pub struct {op_pascal}Args {{").unwrap();
+        writeln!(out, "pub struct {args} {{").unwrap();
         for f in &op.args {
             writeln!(
                 out,
@@ -924,7 +907,7 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
             .unwrap();
         }
         writeln!(out, "}}\n").unwrap();
-        writeln!(out, "impl {op_pascal}Args {{").unwrap();
+        writeln!(out, "impl {args} {{").unwrap();
         writeln!(out, "    pub fn validate(&self) -> Result<(), String> {{").unwrap();
         for f in &op.args {
             emit_rust_validation(&mut out, f);
@@ -944,9 +927,9 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
     for op in &ops {
         writeln!(
             out,
-            "    fn {}(&self, args: &{}Args) -> Result<{}, String>;",
+            "    fn {}(&self, args: &{}) -> Result<{}, String>;",
             snake_ident(&op.name),
-            PascalIdent(&op.name),
+            rust_args(&op.name),
             RustType(&op.result, false)
         )
         .unwrap();
@@ -981,8 +964,9 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
 }
 
 fn emit_rust_validation(out: &mut String, f: &FieldDecl) {
-    let field = snake_ident(&f.name);
-    let key = SnakeIdent(&f.name);
+    let key = snake_case(&f.name);
+    let field = rust(&key);
+    let key = if field == key { &key } else { &f.name };
     match &f.ty {
         TypeRef::Int { min, max } => {
             if let Some(lo) = min {
@@ -1139,7 +1123,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
     }
     writeln!(out, "}}").unwrap();
     GeneratedFile {
-        relative_path: format!("generated/ts/{}.d.ts", SnakeSlug(&schema.package_id)),
+        relative_path: format!("generated/ts/{}.d.ts", snake_slug(&schema.package_id)),
         content: out,
     }
 }
@@ -1168,7 +1152,7 @@ pub fn generate_js_mock_harness(schema: &ModuleSchema) -> GeneratedFile {
     writeln!(out, "  }};").unwrap();
     writeln!(out, "}}").unwrap();
     GeneratedFile {
-        relative_path: format!("generated/ts/{}.mock.mjs", SnakeSlug(&schema.package_id)),
+        relative_path: format!("generated/ts/{}.mock.mjs", snake_slug(&schema.package_id)),
         content: out,
     }
 }
@@ -1256,130 +1240,6 @@ impl fmt::Display for TsType<'_> {
             TypeRef::Named { name } => f.write_str(&ts(name)),
         }
     }
-}
-
-#[derive(Clone, Copy)]
-struct PascalSlug<'a>(&'a str);
-
-impl fmt::Display for PascalSlug<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for part in self
-            .0
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|part| !part.is_empty())
-        {
-            write!(f, "{}", PascalIdent(part))?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct PascalIdent<'a>(&'a str);
-
-impl fmt::Display for PascalIdent<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut chars = self.0.chars();
-        if let Some(first) = chars.next() {
-            f.write_char(first.to_ascii_uppercase())?;
-            f.write_str(chars.as_str())?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SnakeSlug<'a>(&'a str);
-
-impl fmt::Display for SnakeSlug<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        for part in self
-            .0
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|part| !part.is_empty())
-        {
-            if !first {
-                f.write_char('_')?;
-            }
-            first = false;
-            for ch in part.chars() {
-                f.write_char(ch.to_ascii_lowercase())?;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SnakeIdent<'a>(&'a str);
-
-impl fmt::Display for SnakeIdent<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, ch) in self.0.chars().enumerate() {
-            if ch.is_ascii_uppercase() {
-                if i > 0 {
-                    f.write_char('_')?;
-                }
-                f.write_char(ch.to_ascii_lowercase())?;
-            } else {
-                f.write_char(ch)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SwiftCaseIdent<'a>(&'a str);
-
-impl fmt::Display for SwiftCaseIdent<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut cap_next = false;
-        for ch in self.0.chars() {
-            if ch == '-' || ch == '_' {
-                cap_next = true;
-            } else if cap_next {
-                f.write_char(ch.to_ascii_uppercase())?;
-                cap_next = false;
-            } else {
-                f.write_char(ch)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy)]
-struct UpperSnake<'a>(&'a str);
-
-impl fmt::Display for UpperSnake<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for ch in self.0.chars() {
-            if ch == '-' {
-                f.write_char('_')?;
-            } else {
-                f.write_char(ch.to_ascii_uppercase())?;
-            }
-        }
-        Ok(())
-    }
-}
-
-pub fn pascal_slug(s: &str) -> String {
-    format!("{}", PascalSlug(s))
-}
-
-fn pascal_ident(s: &str) -> String {
-    format!("{}", PascalIdent(s))
-}
-
-fn snake_slug(s: &str) -> String {
-    format!("{}", SnakeSlug(s))
-}
-
-fn snake_ident(s: &str) -> String {
-    rust(SnakeIdent(s).to_string()).into_owned()
 }
 
 fn rust_type(ty: &TypeRef, optional: bool) -> String {

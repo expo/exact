@@ -12,8 +12,8 @@ pub(super) fn meter_bindings(contract: &str) -> String {
     let mut bindings = codegen::generate_swift6(&schema, "core", "ExactModules")
         .unwrap()
         .content;
-    calls::adapter(&schema, "LocalMeter", "Meter", &mut bindings);
-    views::emit(&schema, "LocalMeter", "Meter", &mut bindings);
+    calls::adapter(&schema, "LocalMeter", "MeterModule", &mut bindings);
+    views::emit(&schema, "LocalMeter", "MeterModule", &mut bindings);
     bindings
 }
 
