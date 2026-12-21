@@ -1010,7 +1010,7 @@ fn emit_checked(
                 }
                 PropId::ListRows if cold_mount => {}
                 PropId::AccessibilityRole
-                    if part.role == Some("group")
+                    if part.role.is_some()
                         || part.wrapper.is_some() && value.as_str() == Some("listitem") => {}
                 PropId::AccessibilityRole
                     if implicit_role.is_some() && value.as_str() == implicit_role => {}

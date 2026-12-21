@@ -262,7 +262,7 @@ async function lists(tab, expected) {
 
 for (const [fixture, before, after] of [
   ['visibility', [['Keyed', 1]], [['Hidden', 2]]],
-  ['roles', [['Rivers', 1]], [['Towns', 2], ['Rivers', 1]]],
+  ['roles', [['Rivers', 1]], [['Towns', 3], ['Rivers', 1]]],
   ['collision', [['', 1]], [['', 2]]],
   ['id-loop', [['', 1]]],
   ['exclusions', [], ['Visibility', 'Collapse', 'Display', 'ARIA', 'Inert'].map(name => [name, 1])],

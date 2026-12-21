@@ -88,9 +88,11 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         }
         let row = parts.entry(i).or_default();
         let kind = NodeType::from_wire(node.node_type);
-        if matches!(kind, Some(NodeType::View | NodeType::Text))
-            && !props::has_prop(plan, i, PropId::SemanticTag)
-            && !props::has_prop(plan, i, PropId::AccessibilityRole)
+        let plain = matches!(kind, Some(NodeType::View | NodeType::Text))
+            && !props::has_prop(plan, i, PropId::SemanticTag);
+        if plain
+            && (!props::has_prop(plan, i, PropId::AccessibilityRole)
+                || direct(plan, i, PropId::AccessibilityRole) == Some("listitem"))
         {
             row.role = Some("listitem");
         } else {
@@ -169,7 +171,7 @@ impl Part {
         if self.wrapper.is_some() && !card_list(parent(node)) {
             self.wrapper = Some("none");
         } else if self.role == Some("listitem") && !card_list(parent(node)) {
-            self.role = None;
+            self.role = Some("none");
         }
         if let Some(role) = self.role {
             write!(attrs, r#" role="{role}""#).unwrap();

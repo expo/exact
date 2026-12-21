@@ -474,7 +474,7 @@ fn nested(
                                 || crate::routes::has_navigate_handler(plan))
                             || prop == PropId::Value && tag == "select" && !controlled()
                             || prop == PropId::SemanticTag
-                            || prop == PropId::AccessibilityRole && part.role == Some("group")
+                            || prop == PropId::AccessibilityRole && part.role.is_some()
                             || matches!(
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps

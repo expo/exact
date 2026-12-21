@@ -218,6 +218,8 @@ fn grouped_list_browser_products() {
             text "Towns"
           row aria-hidden=(!on):
             text "Rome"
+          row role="listitem":
+            text "Oslo"
           button press=toggle:
             text "Visit"
       list listStyle="plain" role=kind:
