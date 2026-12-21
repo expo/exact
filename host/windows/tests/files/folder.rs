@@ -368,9 +368,10 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     let write = |name: &str, bytes: &[u8]| fs::write(dir.path().join(name), bytes).unwrap();
     write("00.txt", b"non-image");
     let png = sample(417, 126);
-    for name in ["1.PNG", "2.png", "3.png", "4.png", "5.png"] {
+    for name in ["1.PNG", "2.png", "3.png", "4.png"] {
         write(name, &png);
     }
+    write("5.png", &sample(83, 131));
     let (tx, rx) = mpsc::channel();
     let mut app = Display::with_calls(
         plan().unwrap(),
@@ -423,6 +424,38 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
         app.dispatch(Input::Stroke(key, Default::default(), false), show)
             .unwrap()
     };
+    key(&mut app, "ArrowRight");
+    settle(&mut app);
+    assert_eq!(app.host.text("range").as_deref(), Some("Photos 5 of 5"));
+    assert_eq!(app.host.text("dimensions").as_deref(), Some("83 × 131"));
+    app.dispatch(Input::Resize((960, 840), 96), show).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+    let frame = &app.host.presented().unwrap().frame;
+    let picture_rows = (300..740)
+        .filter(|&y| matches!(frame.pixel(480, y), Some(0xff366ba0 | 0xff073e75)))
+        .count();
+    assert!(
+        picture_rows >= 320,
+        "only {picture_rows} rows of the portrait in the larger window"
+    );
+    app.dispatch(Input::Resize((640, 480), 96), show).unwrap();
+    key(&mut app, "ArrowRight");
+    assert_eq!(app.host.unanswered(), 0);
+    assert!(app.host.find("photo").is_some());
+    key(&mut app, "ArrowLeft");
+    settle(&mut app);
+    assert!(app.host.text("detail").unwrap().starts_with("4.png"));
+    assert_eq!(app.host.text("dimensions").as_deref(), Some("417 × 126"));
+    key(&mut app, "ArrowLeft");
+    key(&mut app, "ArrowLeft");
+    settle(&mut app);
+    assert!(app.host.text("detail").unwrap().starts_with("2.png"));
+    assert!(app.host.find("preview-error").is_some());
+    assert!(app.host.find("photo").is_none());
+    key(&mut app, "ArrowRight");
+    key(&mut app, "ArrowRight");
+    settle(&mut app);
+    assert!(app.host.find("photo").is_some());
     key(&mut app, "Escape");
     assert!(app.host.find("photo").is_none());
     key(&mut app, "ArrowLeft");
@@ -434,6 +467,12 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     assert_eq!(app.host.text("range").as_deref(), Some("Photos 5 of 5"));
     assert!(app.host.find("thumb-0").is_some());
     assert!(app.host.find("thumb-1").is_none());
+    key(&mut app, "ArrowLeft");
+    settle(&mut app);
+    assert!(app.host.text("detail").unwrap().starts_with("4.png"));
+    assert!(app.host.find("photo").is_none());
+    key(&mut app, "ArrowRight");
+    settle(&mut app);
     press(&mut app, "previous-photos");
     key(&mut app, "Escape");
     settle(&mut app);

@@ -132,7 +132,7 @@ selection_flags! {
         file_picker: false,
         bound_path: true,
         date_picker: true,
-        select_control: false,
+        select_control: true,
         switch_control: false,
         grouped_rows: false,
         wall_clock: true,
@@ -177,6 +177,7 @@ selection_flags! {
         image_edges: true,
         symbol_paint: true,
         field: true,
+        field_submit: true,
         recipient_fields: true,
         markdown_editor: true,
         textarea: true,
@@ -446,6 +447,8 @@ pub(crate) fn select_with_modules(
             .any(|(_, node)| node.node_type == kind as u8)
     };
     s.field = selection::native(plan, "Field");
+    // The engine's submit site is part of the native input layer.
+    s.field_submit = s.field && selection::field_submit(plan);
     s.text_selection = exact_core_plan::uses_text_selection(plan);
     s.range_frame = exact_core_plan::uses_range_frame(plan);
     s.replace_text = s.field && command("setRangeText");
@@ -487,6 +490,7 @@ pub(crate) fn select_with_modules(
         || s.tab_indices
         || s.return_presses
         || s.retain_focus
+        || s.field_submit
         || s.scene_admission
         || s.host_commands
         || s.visual_effects
@@ -558,6 +562,7 @@ pub(crate) fn select_with_modules(
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         bound_path,
         date_picker: selection::date_picker(plan, false, false),
+        select_control: exact_core_link::plan_uses_select(plan),
         wall_clock: selection::reads_wall_clock(plan),
         bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
         root_settings: plan.root_settings_required(),
@@ -617,10 +622,7 @@ pub(crate) fn select_with_modules(
     s.scroll_indicators = selection::scroll_indicators(plan);
     s.scroll_positions = has_props(&[PropId::ScrollLeft, PropId::ScrollTop]);
     s.pinned_headers = s.scroll && selection::pinned_headers(plan);
-    s.grouped_rows = plan
-        .bindings
-        .iter()
-        .any(|b| exact_core_plan::presentation::grouped_row(&b));
+    s.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
     s.native_chain = selection::native_chain(plan);
     s.opening_cover = s.worker_engine
         && s.viewport
