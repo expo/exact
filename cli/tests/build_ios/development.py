@@ -451,6 +451,7 @@ class Domains(Identity):
         meta = dict(id=ID, name="Test", product="ios", platform="ios", version="1", build="1",
                     compiler="a" * 40, plan="b" * 64, rehearsal=False,
                     native=self.profile["UUID"])
+        meta[GROUPS] = []
         expected = {dev.APP: TEAM + "." + ID, dev.TEAM: TEAM, TASK: False, DOMAIN: domains}
         permissions = {**expected, DOMAIN: "*"}
         profile = dict(self.profile, Entitlements=permissions)
