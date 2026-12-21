@@ -1,8 +1,9 @@
 mod margins;
 
 use crate::{
-    document::{js_space, Document, DomNode},
+    document::{js_space, AhemLoad, Document, DomNode},
     model::{display_name, grid_area_parent, Case, LaidOut},
+    model_names::flex,
     mutations::{ElementRef, ScriptAction},
 };
 use exact_layout::*;
@@ -399,17 +400,75 @@ pub(crate) fn integer_px(value: LengthValue) -> bool {
     matches!(value, LengthValue::Px(value) if value.fract() == 0.)
 }
 
+fn relative_inline_top(
+    doc: &Document<'_>,
+    tree: &SimpleTree,
+    nodes: &[NodeKey],
+    index: usize,
+) -> bool {
+    let Some(parent) = doc.elements[index].parent else {
+        return false;
+    };
+    let Some(container) = doc.elements[parent].parent else {
+        return false;
+    };
+    let key = nodes[index];
+    let item = tree.style(nodes[parent]);
+    doc.single_static_check()
+        // A full line can break before the opening edge of an inline
+        // whose first character is a collapsible space.
+        && tree.children(nodes[parent]) == [key]
+        && tree.style(key).position == Position::Relative
+        && tree.text_style(key).font.font.0 == crate::ahem::AHEM_FACE.0
+        && tree.children(key).is_empty()
+        && !tree.text(key).trim().is_empty()
+        && item.display == Display::Block
+        && matches!(item.position, Position::Static | Position::Relative)
+        && flex(tree.style(nodes[container]).display)
+        && [index, parent, container]
+            .iter()
+            .all(|&i| tree.style(nodes[i]).writing.mode == WritingMode::HorizontalTb)
+}
+
 impl Checks {
     pub fn new(doc: &Document<'_>, case: &Case) -> Result<Self, String> {
         let empty = std::collections::BTreeMap::new();
-        Self::from_visits_with_overrides(
+        let checks = Self::from_visits_with_overrides(
             doc,
             case.tree(),
             &case.nodes,
             &case.hidden,
             &doc.checked,
             &empty,
-        )
+        )?;
+        checks.check_inline_white_space(doc, case)?;
+        Ok(checks)
+    }
+
+    fn check_inline_white_space(&self, doc: &Document<'_>, case: &Case) -> Result<(), String> {
+        let tree = case.tree();
+        let inline = |i: usize| {
+            let style = tree.style(case.nodes[i]);
+            !case.hidden[i] && style.display == Display::Inline && !style.leaf_sizing.is_replaced()
+        };
+        let flex_text = doc.ahem == AhemLoad::FlexAtLoad
+            || doc.elements.iter().any(|node| node.name == "label")
+            || self.by_element.iter().any(|(i, checks)| {
+                inline(*i) && checks.iter().any(|c| c.metric == Metric::Offset(1))
+            });
+        // Changing white-space within a run can make a trial break
+        // consume a hanging tab again at the next forced break.
+        let space = |i: usize| tree.text_style(case.nodes[i]).white_space;
+        if flex_text
+            && doc
+                .elements
+                .iter()
+                .enumerate()
+                .any(|(i, node)| inline(i) && node.parent.is_some_and(|p| space(p) != space(i)))
+        {
+            return Err("inline white space".into());
+        }
+        Ok(())
     }
 
     pub fn from_visits_with_overrides(
@@ -506,7 +565,19 @@ impl Checks {
                     && !hidden[index]
                     && !matches!(metric, Metric::Display | Metric::Client(_))
                 {
-                    return Err("inline CSSOM geometry".into());
+                    if metric != Metric::Offset(1) || !relative_inline_top(doc, tree, nodes, index)
+                    {
+                        return Err("inline CSSOM geometry".into());
+                    }
+                } else if doc.ahem == AhemLoad::FlexAtLoad
+                    && style.size_containment().is_none()
+                    && (!matches!(style.position, Position::Static | Position::Relative)
+                        || !(flex(style.display)
+                            || node
+                                .parent
+                                .is_some_and(|p| flex(tree.style(nodes[p]).display))))
+                {
+                    return Err("font".into());
                 }
                 if let Metric::Margin(side) = metric {
                     let margin = style.margin[side];
@@ -656,6 +727,10 @@ fn frames(laid: &LaidOut) -> HashMap<NodeKey, BoxGeometry> {
                 inside_scrollport || fragment.scroll.is_some(),
             )
         }));
+        // CSSOM View §7 takes offsetTop from the first box in line order.
+        if fragment.index != 0 && laid.job.tree().style(fragment.node).display == Display::Inline {
+            continue;
+        }
         frames.insert(
             fragment.node,
             BoxGeometry {
@@ -911,10 +986,12 @@ fn observe(
         && style.display == Display::Inline
         && !style.leaf_sizing.is_replaced()
     {
-        // A client box excludes inlines. Non-client inline geometry is refused at admission.
         return Ok(Actual::Number(0.));
     }
     let Some(frame) = frame else {
+        if style.display == Display::Inline && !style.leaf_sizing.is_replaced() {
+            return Err("inline CSSOM geometry");
+        }
         return Ok(Actual::Missing);
     };
     let f = &frame.fragment;
