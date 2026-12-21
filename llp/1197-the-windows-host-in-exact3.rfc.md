@@ -495,7 +495,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   when a reply arrives. Offer reply actions only while reading it.
   Offer **New message** on the latest complete exchange only while
   the draft still holds the untouched sent question. Hide it during
-  review. Clear the native draft with one reversible replacement
+  review. Place the command with the reading controls so a reply
+  cannot change the width of the draft or wrap its text differently.
+  Clear the native draft with one reversible replacement
   (D2). Preserve the exchange and send nothing.
   While reading a full question, allow **Use in draft** if the text
   differs and the draft is empty or still holds the untouched question
@@ -738,8 +740,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   native names to the declaration generator and the exported names
   to the bytecode builder. The document worker dispatches only the
   declared snapshot and picture bindings to native code. Limit the
-  grid to 512 rows, 26 columns and
-  6,144 cells including padding to the widest row.
+  grid to 1,024 rows, 26 columns and 6,144 cells including padding to
+  the widest row. A complete row order at this height takes 4,009
+  UTF-16 units including commas, within the 4,096-unit edit limit.
+  [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
+  Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
+  [expansion with undo](../host/windows/tests/sheet/history.rs).
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
   - Carry a literal's text once. Only a formula adds a result string,
