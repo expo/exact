@@ -381,6 +381,11 @@ text and focus the editor. Ctrl+Z restores it. The exchange stays
 visible. This action disappears if you edit the draft, browse an
 earlier reply or start another review.
 
+To revise a past question, select it in **History** and choose
+**Read question**, then **Use in draft**. The draft must be empty
+or still hold the untouched message from the latest complete exchange.
+Ctrl+Z restores the draft. Reusing a question sends nothing.
+
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
 Choose **Remove previous exchange** to send only the draft. Only

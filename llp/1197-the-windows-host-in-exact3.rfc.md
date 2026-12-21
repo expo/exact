@@ -497,6 +497,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the draft still holds the untouched sent question. Hide it during
   review. Clear the native draft with one reversible replacement
   (D2). Preserve the exchange and send nothing.
+  While reading a full question, allow **Use in draft** if the text
+  differs and the draft is empty or still holds the untouched question
+  from the latest complete exchange. Bind the press to that view.
+  Replace the draft in one reversible edit. Keep the original exchange
+  intact. Require a fresh review and send press.
   Offer separate presses to copy or save the displayed assistant
   text alone. Bind the buttons to the displayed pair so a held press
   cannot cross a change of reply. Exclude pending and incomplete
