@@ -20,6 +20,10 @@ pub(super) struct Editor {
     pub value: String,
     pub cursor: usize,
     pub anchor: usize,
+    pub scroll: std::cell::Cell<i32>,
+    pub mark: Option<composition::Mark>,
+    pub reset: bool,
+    pub caret: std::cell::Cell<Rect>,
 }
 
 fn inside(r: Rect, x: f32, y: f32) -> bool {
@@ -48,6 +52,8 @@ impl Model {
                 .find(|c| c.target == edit.target && !c.hidden && c.enabled)
             {
                 if self.frame.edit >= edit.sent && c.title != edit.value {
+                    edit.mark = None;
+                    edit.reset = true;
                     edit.value.clone_from(&c.title);
                     edit.cursor = c.title.len();
                     edit.anchor = edit.cursor;
@@ -259,6 +265,7 @@ impl Model {
             let _ = self.input.send(Action::Editor(e.target, e.session, false));
         }
         self.handoff = None;
+        self.passive_scroll = false;
         self.focused = hit;
         self.dirty = self.frame.size != (0, 0);
         if let Some(Hit::Control(t)) = hit {
@@ -278,6 +285,10 @@ impl Model {
                     value: c.title.clone(),
                     cursor,
                     anchor: cursor,
+                    scroll: std::cell::Cell::new(0),
+                    mark: None,
+                    reset: false,
+                    caret: Default::default(),
                 });
             }
         }
@@ -343,12 +354,13 @@ impl Model {
             let was_dirty = self.dirty;
             let previous = self.focused;
             self.focus(hit);
+            self.point_field(x, false);
             if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
                 // Pointer focus in a compiled list has no focus ring. A duplicate
                 // commit here would postpone a changed selection by one refresh.
                 self.dirty = was_dirty;
                 if previous != hit {
-                    self.publish_access();
+                    self.publish_access(false);
                 }
             }
         } else if let Some(h) = self.held.take().filter(|h| Some(*h) == hit) {
@@ -369,6 +381,9 @@ impl Model {
         }
         self.held = None;
         self.pending = None;
+        if !self.dirty {
+            self.passive_scroll = port.program.is_some();
+        }
         self.dirty = true;
         if port.program.is_none() {
             let _ = self
@@ -476,6 +491,21 @@ impl Model {
     pub fn key(&mut self, code: u32) {
         let Some(map) = &self.keyboard else { return };
         let k = map.translate(code);
+        if let Some(e) = self.editor.as_mut() {
+            if e.mark.is_some() {
+                if matches!(k.symbol, 0xff0d | 0xff8d) {
+                    return;
+                }
+                if k.text.is_some()
+                    || matches!(k.symbol, 0xff08 | 0xffff | 0xff50..=0xff57 | 0xff1b)
+                {
+                    self.dirty |= e.cancel_mark();
+                    if k.symbol == 0xff1b {
+                        return;
+                    }
+                }
+            }
+        }
         match k.symbol {
             0xff09 | 0xfe20 => return self.step(k.shift || k.symbol == 0xfe20),
             0xff0d | 0xff8d | 0x20 if k.symbol != 0x20 || self.editor.is_none() => {
@@ -532,6 +562,10 @@ impl Model {
             e.cursor += ch.len_utf8();
         }
         e.anchor = e.cursor;
+        self.send_edit();
+    }
+    pub fn send_edit(&mut self) {
+        let Some(e) = &mut self.editor else { return };
         self.serial += 1;
         e.sent = self.serial;
         let _ = self

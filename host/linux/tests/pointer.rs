@@ -23,7 +23,7 @@ const PAGE: &str = r#"component App
       input value=name input=rename aria-label="Name" testId="name" position="absolute" left=10 top=10 width=140 height=30
       button "Under" press=press("under") testId="under" position="absolute" left=10 top=50 width=100 height=40
       button "Over" press=press("over") testId="over" position="absolute" left=90 top=70 width=100 height=40
-      button "Off" press=press("off") disabled=true testId="off" position="absolute" left=200 top=50 width=100 height=40
+      button "Off" press=press("off") disabled=true testId="off" position="absolute" left=120 top=60 width=100 height=40
       button "Ask" press=ask testId="ask" position="absolute" left=200 top=10 width=100 height=30
       scroll testId="outer" position="absolute" left=10 top=130 width=300 height=120
         button "Row 1" press=press("row1") testId="row1" height=40
@@ -168,6 +168,43 @@ fn the_topmost_control_at_a_point_takes_the_click() {
 }
 
 #[test]
+fn the_pointer_passes_through_a_control_that_ignores_it() {
+    let page = PAGE.replace(r#"button "Over""#, r#"button "Over" pointer-events="none""#);
+    let mut host = support::boot(&page, (320, 400));
+    let at = (100., 80.);
+    click(&mut host, at);
+    finger(&mut host, at, &[]);
+    assert_eq!(text(&host, "log"), "under;under;");
+    assert_eq!(focused(&host), "under");
+    host.keys_are(Keys::Keyboard);
+    host.key_down(15, false).unwrap(); // Tab
+    assert_eq!(focused(&host), "over", "keys still reach the upper button");
+}
+
+#[test]
+fn inherited_pointer_changes_take_effect_when_presented() {
+    let page = PAGE
+        .replace(
+            "box position",
+            r#"box pointer-events=(log == "" ? "none" : "auto") position"#,
+        )
+        .replace(
+            r#"button "Under""#,
+            r#"button "Under" pointer-events="auto""#,
+        );
+    let mut host = support::boot(&page, (320, 400));
+    host.press(host.find("under").unwrap()).unwrap();
+    let over = host.find("over").unwrap();
+    assert!(!host.companion().nodes[&over].pointer_ignored);
+    host.pointer_down(100., 80.).unwrap();
+    assert_eq!(focused(&host), "under", "only Under opted back in");
+    host.frame().unwrap();
+    host.pointer_up(100., 80.).unwrap();
+    click(&mut host, (100., 80.));
+    assert_eq!(text(&host, "log"), "under;over;");
+}
+
+#[test]
 fn a_click_on_a_field_shows_its_focus_and_one_on_nothing_takes_the_focus_away() {
     let mut host = boot();
     host.keys_are(Keys::Keyboard);
@@ -185,10 +222,13 @@ fn a_click_on_a_field_shows_its_focus_and_one_on_nothing_takes_the_focus_away() 
 }
 
 #[test]
-fn a_disabled_button_takes_no_click_and_leaves_the_focus() {
+fn a_disabled_button_shields_the_button_below_and_leaves_the_focus() {
     let mut host = boot();
     click_on(&mut host, "under");
-    click_on(&mut host, "off");
+    let at = centre(&host, "off");
+    assert!(shown(&host, "over").contains(at.0 as i32, at.1 as i32));
+    click(&mut host, at);
+    finger(&mut host, at, &[]);
     assert_eq!(
         (text(&host, "log").as_str(), focused(&host).as_str()),
         ("under;", "under")
