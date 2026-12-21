@@ -832,7 +832,7 @@ Changing order clears the selection and keeps your filter and search.
 For text searches, it reads the files on the new first page.
 Back restores the parent folder's page and order.
 
-Press Ctrl+F or click **Filter this page** and type part of a name. The
+Press Ctrl+F or click **Filter names** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
 search term shows the first match, even after End. Paging and Refresh
 keep the filter active. Press Ctrl+A and Backspace in the
@@ -844,6 +844,19 @@ The search skips subfolders' contents. Files shows the applied term and
 total above the list. The count below the list is for this page.
 Next, Previous and Refresh keep the search. If the last page disappears,
 Files shows the last page still available.
+
+In a folder with 129 to 8,192 items, choose **All names** or press
+Ctrl+G. In a name search choose **All matches**. Filter the list
+with Ctrl+F. In the list, use Home, End or the up and down arrows.
+Click a name or choose **Show on page** to reveal it without opening
+it. Escape returns to the page. If you typed a filter it still applies.
+
+The [worker](files/main.rs) reads names without fetching file details
+or replacing the page's keys. [Contract](../../apps/files/app.contract)
+filters the names locally. Revealing an entry reads its current page
+and selects the exact name. A new file with that name can take the
+place of the old one. Use pages for larger folders or when the names
+exceed 1 MiB including four bytes per name.
 
 To find a passage in notes, type the words and choose **Find in .md
 and .txt**. Files checks up to 128 names with those extensions in
