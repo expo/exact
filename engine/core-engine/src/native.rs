@@ -768,12 +768,20 @@ impl Dialogs {
                 } else {
                     0
                 }
-            } else if has_popover {
-                if cfg!(exact_android_canvas)
-                    && matches!(popover, Some(Value::Str(mode)) if *mode == "auto")
+            } else if let Some(mode) = popover {
+                if cfg!(all(exact_android_canvas, exact_dialogs))
                     && prop(PropId::Closedby).is_none()
                 {
-                    closes = 2;
+                    // HTML treats the empty value as auto and unknown keywords as manual.
+                    let light_dismiss = |s: &str| {
+                        s.is_empty()
+                            || s.eq_ignore_ascii_case("auto")
+                            || s.eq_ignore_ascii_case("hint")
+                    };
+                    closes = match mode {
+                        Value::Str(s) if s.with_str(light_dismiss) => 2,
+                        _ => 0,
+                    };
                 }
                 3
             } else {

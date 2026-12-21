@@ -115,28 +115,28 @@ impl DialogHostState {
         self.open.iter().map(|&(id, _)| id).collect()
     }
 
-    /// True when `node` is inside a closed/non-top commanded `<dialog>`, or outside the topmost
-    /// open modal `<dialog>` while any modal dialog is open.
+    /// A popover leaves lower surfaces reachable down to the first modal window.
     #[cfg(exact_hrefs)]
     pub(crate) fn blocks_background_node(&self, snapshot: &Snapshot, node: u32) -> bool {
-        let top_open = self.open.last().map(|&(top, _)| top);
-        let mut cur = node;
+        let mut root = node;
         for _ in 0..crate::MAX_SCENE_DEPTH {
-            if self.hidden_roots.contains(&cur) {
-                return top_open != Some(cur);
+            if root == 0 || self.hidden_roots.contains(&root) {
+                break;
             }
-            if top_open == Some(cur) {
+            root = snapshot.parent(root).unwrap_or(0);
+        }
+        for &(id, _) in self.open.iter().rev() {
+            if id == root {
                 return false;
             }
-            let Some(parent) = snapshot.parent(cur) else {
-                break;
-            };
-            if parent == 0 {
-                break;
+            if snapshot
+                .row::<Dialog>(id)
+                .is_none_or(|(row, _)| row.kind != 3)
+            {
+                return true;
             }
-            cur = parent;
         }
-        top_open.is_some()
+        root != 0
     }
 
     pub fn clear_cache(&mut self) {
@@ -868,6 +868,26 @@ impl crate::Session {
             self.dialogs.pending_tail_sync = true;
         }
         ok
+    }
+
+    /// A press on a popover invoker runs its own command on release. Closing on
+    /// the outside touch as well would turn a toggle into a second opening.
+    pub fn dismiss_from_window(
+        &mut self,
+        dialog_node: u32,
+        generation: u32,
+        outside_target: u32,
+        now_ms: u64,
+    ) -> bool {
+        if outside_target != 0
+            && self
+                .snapshot
+                .row::<Invocation>(outside_target)
+                .is_some_and(|(inv, _)| inv.target == dialog_node)
+        {
+            return false;
+        }
+        self.dismiss_dialog(dialog_node, generation, true, now_ms)
     }
 
     /// Dismiss an open dialog from Android's native `Dialog` / `AlertDialog` callback, fenced

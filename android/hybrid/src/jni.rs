@@ -1172,13 +1172,13 @@ session_jni!(Java_exact_android_DialogNative_dismissDialog(
     _env, session: &mut Session,
     dialog_node: JInt,
     generation: JInt,
-    light_dismiss: JBoolean,
+    outside_target: JInt,
     now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    u8::from(session.dismiss_dialog(
+    u8::from(session.dismiss_from_window(
         dialog_node as u32,
         generation as u32,
-        light_dismiss != 0,
+        outside_target as u32,
         now_ms.max(0) as u64,
     ))
 });

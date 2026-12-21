@@ -302,12 +302,10 @@ internal fun computeSheetPredictiveBackFrame(
     cardHeightPx: Float,
     density: Float,
     centered: Boolean,
-    baseDim: Float,
 ): ExactDialogHost.Companion.SheetFrame {
     val eased = easeSheetProgress(rawProgress)
     val w = cardWidthPx.coerceAtLeast(1f)
     val h = cardHeightPx.coerceAtLeast(1f)
-    val dim = (baseDim * (1f - 0.35f * eased)).coerceIn(0f, 1f)
     return if (centered) {
         val edgeSign = if (swipeEdge == 1) -1f else 1f
         ExactDialogHost.Companion.SheetFrame(
@@ -317,7 +315,7 @@ internal fun computeSheetPredictiveBackFrame(
             tyPx = 0f,
             pivotXPx = w * 0.5f,
             pivotYPx = h * 0.5f,
-            dimAmount = dim,
+            dimAmount = 0f,
         )
     } else {
         ExactDialogHost.Companion.SheetFrame(
@@ -327,7 +325,7 @@ internal fun computeSheetPredictiveBackFrame(
             tyPx = min(48f * density, h * 0.12f) * eased,
             pivotXPx = w * 0.5f,
             pivotYPx = h,
-            dimAmount = dim,
+            dimAmount = ExactDialogHost.DEFAULT_SHEET_DIM * (1f - 0.35f * eased),
         )
     }
 }
