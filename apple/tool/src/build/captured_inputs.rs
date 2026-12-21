@@ -16,8 +16,7 @@ pub struct LinkSelection {
     pub companion: bool,
     pub accessible: bool,
     pub navigation: bool,
-    /// The host reads its route table from the loaded plan (`LoadedRoutes.swift`).
-    pub loaded_routes: bool,
+    pub live_routes: bool,
     pub dialog_sheet: bool,
     pub core_in_app: bool,
     pub styled: bool,
@@ -104,6 +103,7 @@ impl CapturedInputs {
         // Workers accept posted input. Viewport and decision queries are synchronous.
         let posted = links.native && self.shown;
         let direct = links.native && !links.worker;
+        let live_routes = direct && links.live_routes;
         let bytes_in = "void *, const uint8_t *, size_t";
         let length_out = "void *, size_t *";
         let ack = "void *, const ExactSceneAcknowledgement *";
@@ -174,9 +174,9 @@ impl CapturedInputs {
             (direct, session, "scroll_padding", "bool", &scroll("ExactSafeAreaInsets")),
             (direct, session, "scroll_clearance", "bool", &scroll("ExactScrollClearance")),
             (direct, session, "navigation_clearance", "bool", &scroll("ExactNavigationClearance")),
-            (direct && links.loaded_routes, session, "inset_readers", "ExactInsetReaders", "void *"),
-            (direct && links.loaded_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
-            (direct && links.loaded_routes, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
+            (live_routes, session, "inset_readers", "ExactInsetReaders", "void *"),
+            (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
+            (live_routes, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
             (direct, session, "reads_native_hierarchy", "bool", "void *, bool"),
             (direct, session, "viewport_cover", "bool", "void *"),
             (direct, session, "viewport_layout_pass", "uint64_t", "void *"),
