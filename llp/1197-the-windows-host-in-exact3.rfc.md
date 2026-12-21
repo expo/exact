@@ -93,6 +93,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   apartment. Closing the dialog must leave the apartment active
   so UI Automation can still reach the editing controls.
   [Check the handoff and final release](../host/windows/tests/desktop/mod.rs).
+  A packaged [picker](../host/windows/src/win32.rs) can return a
+  string to its caller. Opt in with `picker-result`. Name an initially
+  empty root string. Set it only in an accept action that closes the
+  window. Deliver it on a pointer release or a nonrepeated Enter or
+  Space activation after a successful close. A system close, Escape,
+  cancellation or an error cannot carry a choice. The caller checks
+  the key against its own offers before acting on it.
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -667,8 +674,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
-  [the calculation module](../apps/sheet/app.ts) against the remaining
-  Contract sources. Limit the grid to 512 rows, 26 columns and
+  [the calculation module](../apps/sheet/app.ts) against both
+  Contract sources `calculate` and `sortRows`. At build time, pass the
+  native names to the declaration generator and the exported names
+  to the bytecode builder. The document worker dispatches only the
+  declared snapshot and picture bindings to native code. Limit the
+  grid to 512 rows, 26 columns and
   6,144 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
@@ -772,6 +783,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     remove earlier fills from the cleared cells. [Check](../host/windows/tests/sheet/app.rs)
     recalculation, undo and redo after clearing a column and undo
     after clearing a filled grid larger than the export limit.
+  - **Sort rows** takes two or more cells in one column of a
+    formula-free table. Show the full row span, key column and
+    endpoint values before asking for a direction. Include every
+    column in each record. The user excludes any heading. Keep the
+    draft separate. Escape, changing the selection or typing cancels
+    the choice. Request orders only during review.
+    Compare trimmed decimal literals by sign and digits, then
+    compare text in lowercase UTF-16 order. Keep blanks last and
+    preserve ties in both directions. Leave source strings intact.
+    Store the chosen permutation within the existing edit and text
+    budgets. Validate it on replay and resolve deferred fills before
+    moving rows. Invalidate from the first affected row. [Check
+    precision, offscreen cells, cancellation, undo and replay at
+    128 edits](../host/windows/tests/sheet/sort.rs).
   - **Fill down** or Ctrl+D in the grid copies the applied sources
     of the top row through a selection of at least two rows.
     **Fill right** or Ctrl+R copies the left column through at least
@@ -5915,6 +5940,25 @@ each document. The plan has no file operations. Admit a regular UTF-8
 Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
+
+With `note-search`, start a separate process for **Find in notes**
+or `--find-notes`. Keep the native multi-select dialog, results and
+editor in one apartment. Accept up to 32 chosen files in one local
+folder. Follow the selected-document walk in D1. Read each regular
+UTF-8 Markdown file once on a worker, up to 16 KiB with its signature.
+Count unreadable, invalid and oversized files as skipped. Hold the
+open files for identity checks. Leave the parent folder and paths
+out of the [embedded plan](../apps/notes/document/search.contract).
+
+Search the file names and saved text locally in lowercase. Show an
+excerpt for each hit. Count lines only for the selected result to
+bound list steps. On **Open note**, resolve the key in this selection.
+Take the normal editing lease. Reopen the chosen path and require
+the same file identity and contents, including the signature. Never
+create a missing note from a search. Place the caret at the start of
+the matching line. [Check a changed result during a press and the
+last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
+and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 
 Treat one leading UTF-8 byte order mark as part of the file encoding.
 Keep it out of the editor and preserve it on save, Save As and recovery.

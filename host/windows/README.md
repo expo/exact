@@ -115,6 +115,15 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
+For a packaged document with several functions, list both sets of
+names in [build.rs](build.rs). Sheet uses
+`script("sheet", ["tableText"], ["calculate", "sortRows"])`.
+Keep all three names in the product's `SOURCES`. The document
+worker answers `tableText` from the snapshot and calls both exports
+in the same verified module. Use `array.at(index)` to read a
+computed index. To reorder a slice, use `splice` with the reordered
+elements. The compiler rejects writes through dynamic property keys.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
@@ -606,6 +615,21 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
+Select B2 and hold Shift while pressing Down four times. Choose
+**Sort rows**. Check that the panel says **Sort A2:G6 by B**. Leave
+the heading out of the selection. Choose **Ascending**. Vase and
+Bowl should come first in their original order. Tray stays last
+because its count is blank. Move across to G to check the batches.
+Ctrl+Z undoes the sort in one step.
+
+Select two or more cells in one column of a table without formulas.
+Sorting moves complete rows across all columns in that span. Numbers
+come first, then text, then blanks. The direction applies within
+the number and text groups. Equal keys keep their order. Press
+Escape to cancel. Editing the draft also cancels the choice.
+Sorting leaves the draft and the original file alone.
+
 To clear several cells, select a range, row or column. Choose **Clear**
 or press Delete in the grid. Ctrl+Z restores the whole selection,
 including formulas and cells outside the view. The draft stays intact.
@@ -1024,8 +1048,10 @@ must assign the argument directly to the bound state, before any reset.
 
 ```text
   state query = ""
+  state cursor = 0
   action filterPage(value: string):
     query = value
+    cursor = 0
   view:
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
@@ -1093,7 +1119,7 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar
+cargo build --release -p exact-windows-form --features format-bar,note-search
 Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
 cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
 .\target\release\Notes.exe
@@ -1103,6 +1129,33 @@ Keep the executable and plan together. Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+
+### Search several notes
+
+Press Ctrl+Shift+F in the editor or choose **Search → Find in notes**.
+You can also run `.\Notes.exe --find-notes`. Select up to 32 existing
+Markdown files in one local folder. Search reads their saved contents
+once. It skips unreadable files and files over 16 KiB. Close the search
+window and repeat to pick up changes on disk.
+
+Press Ctrl+F and type part of a name or a phrase on one line. Press
+Enter in the search field to move to the results. Use Up, Down, Home
+and End. Check the file name and line, then choose **Open note**.
+The editor opens at the first matching line or at the start for a
+name match. An open editor keeps its lock. If another window holds
+the lock or the file changed, the search closes without opening a
+replacement. Close the other editor and search again.
+
+The optional `note-search` feature packages the
+[search view](../../apps/notes/document/search.contract) with Notes.
+For a picker in another packaged app, enable `picker-result` and call
+`run_picker(plan, calls, "accepted")` inside `run_desktop`. Start
+`accepted` as an empty string. Only the accept action should assign
+the chosen key and call `close()`. Treat a missing result as cancellation.
+Validate the returned key against the original choices before using it.
+The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
+
+### Edit and save
 
 Use UTF-8 with or without a byte order mark. Notes keeps an existing
 mark on save and Save As. Heading navigation and text selection start

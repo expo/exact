@@ -42,7 +42,7 @@ The first build compiles the Android host, which takes a few minutes. After an e
 ## App settings
 
 - Set `host.android.applicationId` to use an existing package name. The default is `app.id` with each hyphen replaced by an underscore. `app.name` is the label under the icon.
-- The app needs Android 10 (API level 29) or later, or Android 13 (API level 33) for an app with a game world. It targets API level 36.
+- The minimum defaults to Android 10 (API 29). To require Android 11, set `host.android.minSdkVersion` to `30` in `app.json`. Choose an integer from 29 through 36 supported by your NDK. Apps with a game world require API 33. The target stays at API 36.
 - Every app can use the network. Other permissions come from the packages the app uses, and `android.permissions` in `app.json` approves them, as [Ask for access](../../../@main/modules/AUTHORING.md#ask-for-access) describes.
 - A local build has no app icon or version name. [Export a mobile package](../../../@main/toolchain/guides/store.md) adds both, from `--icon`, `--version` and `--build-number`.
 
