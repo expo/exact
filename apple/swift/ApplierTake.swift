@@ -21,8 +21,7 @@ extension SessionView {
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
       guard acknowledgement == nil else {
-        attempt.finish(.refused("present the previous frame before opening a URL"))
-        return
+        return attempt.finish(.refused("present the previous frame before opening a URL"))
       }
       let earlierError = sessionError()
       if !earlierError.isEmpty { refuse(earlierError) }
@@ -170,8 +169,7 @@ extension SessionView {
           #if RESIDENT
             opening?.finish(.refused(message))
           #endif
-          refuse(message)
-          return
+          return refuse(message)
         }
       #endif
       #if RESIDENT
@@ -282,6 +280,7 @@ extension SessionView {
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       self.acknowledgement = nil
+      setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
@@ -302,12 +301,18 @@ extension SessionView {
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       let tookPushLayout = takePushLayout && accepted
       if tookPushLayout { self.take() }
+      #if IMAGES
+        let flushedButtonFaces =
+          accepted && !tookPushLayout && self.acknowledgement == nil && self.flushButtonFaceSizes()
+      #else
+        let flushedButtonFaces = false
+      #endif
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookPushLayout { self.take() }
+        if !tookPushLayout && !flushedButtonFaces { self.take() }
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT
@@ -318,6 +323,7 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
+    setViewportAck(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
     if flushOwnerLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }
@@ -337,8 +343,7 @@ extension SessionView {
       #endif
       if waitsForDialogCommands && acknowledgement != nil {
         guard heldDialogPresses.count < 64 else {
-          refuse("finish presenting the dialog before pressing again")
-          return
+          return refuse("finish presenting the dialog before pressing again")
         }
         let target = pressTarget(n.node, n.generation, in: snapshot)
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
@@ -399,11 +404,8 @@ extension SessionView {
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
       var press = target
-      if exact_session_press(session, &press) {
-        runPosted(activation: true)
-      } else {
-        refuse(sessionError())
-      }
+      guard exact_session_press(session, &press) else { return refuse(sessionError()) }
+      runPosted(activation: true)
     #endif
   }
 
@@ -486,11 +488,8 @@ extension SessionView {
         if self.presentationIsSettled { self.afterPresentation?() }
       #endif
     }
-    if immediately {
-      run()
-    } else {
-      DispatchQueue.main.async(execute: run)
-    }
+    if immediately { return run() }
+    DispatchQueue.main.async(execute: run)
   }
 }
 

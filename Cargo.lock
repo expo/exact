@@ -1778,6 +1778,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-toolchain",
  "exact-toolchain-api",
  "exact-vector",
  "icu_casemap",
@@ -3110,6 +3111,7 @@ dependencies = [
  "exact-vector",
  "http",
  "image",
+ "jpeg-decoder",
  "png",
  "serde",
  "serde_json",
@@ -4445,10 +4447,10 @@ dependencies = [
  "contract",
  "exact-core-link",
  "exact-core-plan",
+ "exact-fs",
  "exact-linux",
  "exact-plan",
  "exact-scene",
- "exact-schema",
  "exact-windows",
  "exact-windows-editor",
  "exact-windows-password",
@@ -5430,7 +5432,7 @@ dependencies = [
 [[package]]
 name = "ibex-aot"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5441,7 +5443,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "cc",
  "ibex-value",
@@ -5450,7 +5452,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5468,7 +5470,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "ibex-value",
  "libc",
@@ -5478,7 +5480,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "cc",
  "ibex-heap",
@@ -5489,7 +5491,7 @@ dependencies = [
 [[package]]
 name = "ibex-standalone"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -5565,7 +5567,7 @@ dependencies = [
 [[package]]
 name = "ibex-ts"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "ibex-compile",
  "oxc_allocator",
@@ -5578,12 +5580,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "cc",
  "getrandom 0.3.4",
@@ -5597,7 +5599,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-core"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 dependencies = [
  "aes",
  "encoding_rs",
@@ -5618,7 +5620,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-data"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#e7d59e2b04dd51b5a451cff4dd81b65a8883332c"
+source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
 
 [[package]]
 name = "icu_calendar"
@@ -6307,6 +6309,12 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"

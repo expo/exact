@@ -28,7 +28,35 @@ impl ScrollUpdates {
     }
 }
 
+fn named(role: Role, name: &str) -> Node {
+    let mut node = Node::new(role);
+    if role == Role::Label {
+        node.set_value(name);
+    } else {
+        node.set_label(name);
+        node.add_action(Request::Focus);
+    }
+    if role == Role::Button {
+        node.add_action(Request::Click);
+    }
+    node
+}
+
 const ROOT: NodeId = NodeId(1);
+const PANE: NodeId = NodeId(2);
+
+// When focus returns to the window, a reader can treat text inserted in
+// its immediate child as typing and silently move focus to that field.
+fn group_fields(root: &mut Node, nodes: &mut Vec<(NodeId, Node)>, has_fields: bool) {
+    if has_fields {
+        let mut pane = Node::new(Role::Pane);
+        pane.set_bounds(root.bounds().expect("window bounds"));
+        pane.set_children(root.children());
+        root.set_children([PANE]);
+        nodes.insert(0, (PANE, pane));
+    }
+}
+
 #[derive(Clone)]
 struct Notify(Sender<Option<ActionRequest>>, Waker);
 impl accesskit::ActivationHandler for Notify {
@@ -74,16 +102,9 @@ impl Field {
     fn expose(&self, node: &mut Node, editor: Option<&Editor>) -> Node {
         let mut text = Node::new(Role::TextRun);
         text.set_value(self.value.clone());
-        text.set_character_lengths(
-            self.value
-                .chars()
-                .map(|ch| ch.len_utf8() as u8)
-                .collect::<Vec<_>>(),
-        );
-        text.set_word_starts(interaction::word_starts(
-            &self.value,
-            text.character_lengths().len(),
-        ));
+        let lengths: Vec<_> = self.value.chars().map(|c| c.len_utf8() as u8).collect();
+        text.set_word_starts(interaction::word_starts(&self.value, lengths.len()));
+        text.set_character_lengths(lengths);
         node.push_child(self.run);
         if !node.is_disabled() {
             node.add_action(Request::SetTextSelection);
@@ -108,7 +129,7 @@ pub(super) struct Bridge {
     requests: mpsc::Receiver<Option<ActionRequest>>,
     seen: HashMap<Hit, NodeId>,
     fields: HashMap<Target, Field>,
-    next: u64,
+    last_id: u64,
     name: String,
 }
 impl Bridge {
@@ -123,7 +144,7 @@ impl Bridge {
             requests,
             seen: HashMap::new(),
             fields: HashMap::new(),
-            next: ROOT.0 + 1,
+            last_id: PANE.0,
             name: name.to_string(),
         }
     }
@@ -145,31 +166,23 @@ impl Bridge {
         {
             return;
         }
-        let Self {
-            adapter,
-            seen,
-            fields,
-            next,
-            name,
-            ..
-        } = self;
         let mut active = false;
-        adapter.update_if_active(|| {
+        self.adapter.update_if_active(|| {
             active = true;
             let mut root = Node::new(Role::Window);
-            root.set_label(name.clone());
+            root.set_label(self.name.clone());
             let (w, h) = model.viewport;
             root.set_bounds(accesskit::Rect::new(0., 0., w.into(), h.into()));
             let mut nodes = Vec::new();
             let mut current = HashMap::new();
             let mut editors = HashMap::new();
             let mut focus = ROOT;
+            let mut allocate = || {
+                self.last_id += 1;
+                NodeId(self.last_id)
+            };
             let mut add = |hit: Hit, mut node: Node, r: Rect| {
-                let id = *seen.entry(hit).or_insert_with(|| {
-                    let id = NodeId(*next);
-                    *next += 1;
-                    id
-                });
+                let id = self.seen.get(&hit).copied().unwrap_or_else(&mut allocate);
                 node.set_bounds(accesskit::Rect::new(
                     r.x.into(),
                     r.y.into(),
@@ -183,17 +196,14 @@ impl Bridge {
                     let editor = model.editor.as_ref().filter(|e| e.target == target);
                     let value = node.value().unwrap_or_default();
                     let session = editor.map(|e| e.session);
-                    let field = fields
+                    let field = self
+                        .fields
                         .remove(&target)
                         .filter(|f| f.session == session && f.value == value)
-                        .unwrap_or_else(|| {
-                            let run = NodeId(*next);
-                            *next += 1;
-                            Field {
-                                run,
-                                value: value.to_owned(),
-                                session,
-                            }
+                        .unwrap_or_else(|| Field {
+                            run: allocate(),
+                            value: value.to_owned(),
+                            session,
                         });
                     let mut text = field.expose(&mut node, editor);
                     if editor.is_none_or(|e| e.mark.is_none()) {
@@ -206,6 +216,9 @@ impl Bridge {
                 current.insert(hit, id);
                 nodes.push((id, node));
             };
+            if let Some((hit, rect)) = model.back_button() {
+                add(hit, named(Role::Button, "Back"), rect);
+            }
             for p in &model.placed {
                 if p.clip.w <= 0 || p.clip.h <= 0 {
                     continue;
@@ -215,10 +228,7 @@ impl Bridge {
                     let h = data.height;
                     let top = model.top(c.target);
                     for i in data.visible(top, p.rect.h) {
-                        let mut node = Node::new(Role::Button);
-                        node.set_label(data.rows[i].name().to_owned());
-                        node.add_action(Request::Focus);
-                        node.add_action(Request::Click);
+                        let mut node = named(Role::Button, data.rows[i].name());
                         node.set_position_in_set(i + 1);
                         node.set_size_of_set(data.rows.len());
                         let r = Rect::new(p.rect.x, p.rect.y + i as i32 * h - top, p.rect.w, h);
@@ -226,35 +236,25 @@ impl Bridge {
                     }
                     continue;
                 }
+                let name = if c.name.is_empty() { &c.title } else { &c.name };
                 let mut node = match c.kind {
                     Kind::Field => {
-                        let mut field = Node::new(Role::TextInput);
-                        let value = model
-                            .editor
-                            .as_ref()
-                            .filter(|e| e.target == c.target)
-                            .map_or(&c.title, |e| &e.value);
-                        field.set_value(value.clone());
-                        field.add_action(Request::Focus);
+                        let mut field = named(Role::TextInput, name);
+                        field.set_value(model.field_value(c));
                         field
                     }
-                    Kind::Button | Kind::Pressable => {
-                        let mut button = Node::new(Role::Button);
-                        button.add_action(Request::Focus);
-                        button.add_action(Request::Click);
-                        button
-                    }
-                    Kind::Text => Node::new(Role::Label),
+                    Kind::Button | Kind::Pressable => named(Role::Button, name),
+                    Kind::Text => named(Role::Label, name),
                     _ => continue,
                 };
                 if !c.enabled {
                     node.set_disabled();
                 }
-                node.set_label(if c.name.is_empty() { &c.title } else { &c.name }.as_str());
                 add(Hit::Control(c.target), node, p.clip);
             }
-            *seen = current;
-            *fields = editors;
+            self.seen = current;
+            self.fields = editors;
+            group_fields(&mut root, &mut nodes, !self.fields.is_empty());
             nodes.insert(0, (ROOT, root));
             TreeUpdate {
                 nodes,
@@ -264,8 +264,8 @@ impl Bridge {
             }
         });
         if !active {
-            seen.clear();
-            fields.clear();
+            self.seen.clear();
+            self.fields.clear();
         }
     }
 }

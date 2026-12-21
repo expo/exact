@@ -9,6 +9,9 @@ type History = file::Document;
 #[path = "../tests/chat/app.rs"]
 mod tests;
 
+#[cfg(feature = "paired-arrows")]
+const ROOT_GRID: Option<&str> = None;
+const INPUTS: usize = 1;
 const INPUT: &str = "conversationText";
 const EXPORT: &str = "history";
 const SOURCES: &[&str] = &[EXPORT, INPUT, "embeddedPicture"];
