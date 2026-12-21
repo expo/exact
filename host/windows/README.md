@@ -189,6 +189,12 @@ Escape or choose **Show queue** to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
+Choose **Mark** or press Ctrl+B to remember the position on the
+timeline. **Go to** shows the saved time. Press Ctrl+J or choose
+that time to jump back while playing or paused. **Replace mark**
+moves it to the current position. Each track keeps one mark in
+this window, even after Shuffle. Marks stay out of saved playlists.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
@@ -1212,9 +1218,10 @@ two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
 Pick a local folder of Markdown notes. Notes reads only the top level.
 It lists names in order and accepts up to 32 entries with a `.md`
-extension, including `.MD`. For a larger folder, press Ctrl+Shift+F
-in the editor or choose **Search → Find in notes** to pick individual
-files in the same folder.
+extension, including `.MD`. If there are more entries or no readable
+notes, use **Choose files** to pick individual notes. You can also
+start with individual files by pressing Ctrl+Shift+F in the editor
+or choosing **Search → Find in notes**.
 
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Either way, search
