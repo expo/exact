@@ -325,11 +325,19 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
   on the directory worker. Use the [static decoder](../host/linux/api/src/images.rs)
-  with its dimension, pixel and format limits. Scale to a maximum
-  edge of 1,024 pixels. Give Contract the oriented dimensions and
-  a fresh opaque key. Serialize publications on that worker. Keep at
-  most one pending and one mounted full preview, each at most
-  4 MiB of RGBA. A reply mounts the key through the ordinary resource
+  with its dimension, pixel and format limits. For local pictures
+  above 4,194,304 pixels, Files can also request a reduced JPEG
+  from the same bytes. Keep the 8,192-pixel side limit and allow
+  up to 16,777,216 source pixels. Accept only sequential DCT in
+  grayscale or RGB. Progressive scans can retain coefficients for
+  the entire source. Use the smallest supported decode size that
+  covers the requested long edge. Check the reduced pixel count
+  before decoding. Keep embedded pictures on the ordinary path.
+  [Check orientation, admission and thumbnails](../host/windows/tests/files/selection.rs).
+  Scale to a maximum edge of 1,024 pixels. Give Contract the original
+  oriented dimensions and a fresh opaque key. Serialize publications
+  on that worker. Keep at most one pending and one mounted preview.
+  Limit each to 4 MiB of RGBA. A reply mounts the key through the ordinary resource
   ticket. Only the matching source can take the pixels. Reuse them
   across repaints and discard them on unmount. A missing key cannot
   start I/O. [Check](../host/windows/tests/files/folder.rs) foreign
