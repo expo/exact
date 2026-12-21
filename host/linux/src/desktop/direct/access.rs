@@ -80,6 +80,10 @@ impl Field {
                 .map(|ch| ch.len_utf8() as u8)
                 .collect::<Vec<_>>(),
         );
+        text.set_word_starts(interaction::word_starts(
+            &self.value,
+            text.character_lengths().len(),
+        ));
         node.push_child(self.run);
         if !node.is_disabled() {
             node.add_action(Request::SetTextSelection);
