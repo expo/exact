@@ -50,10 +50,7 @@ macro_rules! selection_flags {
                     deployment_target: Some(minimum_os.to_owned()),
                     catalogue: "rust-vectors-admission-images".to_owned(),
                     piece: "inputs".to_owned(),
-                    mac_store: None,
-                    data_actor: None,
-                    mac_store_package: None,
-                    mac_store_sources: Vec::new(),
+                    ..Default::default()
                 },
                 image_events: exact_apple_tool::build::ImageEvents {
                     load: true,

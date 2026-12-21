@@ -61,12 +61,10 @@ fn compile_mapped_app(
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<Account>), BuildError> {
     let entry = app_dir.join("app.contract");
-    if !entry.is_file() {
-        return Err(BuildError::Admission(format!(
-            "missing {}; run `exact build macos` in a Contract app directory",
-            entry.display()
-        )));
-    }
+    reject_if!(!entry.is_file() => BuildError::Admission(format!(
+        "missing {}; run `exact build macos` in a Contract app directory",
+        entry.display()
+    )));
     let mut session = contract::CompileSession::new();
     let compile = |session: &mut contract::CompileSession| {
         session.compile_path_ported_for_target(&entry, "macos")
@@ -537,9 +535,7 @@ fn compile_presented_app(
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
     let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
-    if !refusals.is_empty() {
-        return Err(presentation(plan, map, refusals));
-    }
+    reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         map,
@@ -588,15 +584,12 @@ pub fn build_artifacts(
     config.validate()?;
 
     let compiled = compile_presented_app(&app_dir, None)?;
-    if compiled.packages.apple_sign_in && (!options.unsigned || options.signing_identity.is_some())
-    {
-        return Err(BuildError::AppleSignIn);
-    }
-    if compiled.account.is_some() && options.signing_identity.is_some() {
-        return Err(BuildError::Admission(format!(
-            "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
-        )));
-    }
+    let has_identity = options.signing_identity.is_some();
+    reject_if!(compiled.packages.apple_sign_in && (!options.unsigned || has_identity) =>
+        BuildError::AppleSignIn);
+    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(format!(
+        "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
+    )));
     build_compiled(&app_dir, config, options, compiled, release, None, None)
 }
 
@@ -920,24 +913,13 @@ fn build_compiled(
     let dsym_archive = if options.release {
         let digest_prefix = &compiled.plan_digest[..12];
         let dsym_dir = stage_root.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
-        package::checked(
-            Command::new("/usr/bin/dsymutil")
-                .arg(&stage_exec)
-                .arg("-o")
-                .arg(&dsym_dir),
-            "dsymutil failed",
-        )?;
+        run_tool!("dsymutil", &stage_exec, "-o", &dsym_dir => "dsymutil failed")?;
         reject_if!(!dsym_dir.is_dir() =>
             "dsymutil produced no symbol bundle");
         let zip_path = stage_root.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
         run_tool!("ditto", "-c", "-k", "--keepParent", &dsym_dir, &zip_path =>
             "ditto dSYM archive failed")?;
-        package::checked(
-            Command::new("/usr/bin/strip")
-                .args(["-S", "-x"])
-                .arg(&stage_exec),
-            "strip -S -x failed",
-        )?;
+        run_tool!("strip", "-S", "-x", &stage_exec => "strip -S -x failed")?;
         Some(zip_path)
     } else {
         None
@@ -1118,9 +1100,7 @@ pub fn build_dev_generation_observing(
 
     let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs).map_err(|e| e.to_string())?;
-    if compiled.packages.apple_sign_in {
-        return Err(BuildError::AppleSignIn.to_string());
-    }
+    reject_if!(compiled.packages.apple_sign_in => BuildError::AppleSignIn.to_string());
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {
@@ -1193,9 +1173,9 @@ pub fn build_dev_generation_observing(
             .map_err(|_| "Mac staging panicked")?;
         Ok::<_, String>((key, cached, staged))
     })?;
-    let (manifest, mismatch) = if let Some((_, manifest)) = cached {
+    let (manifest, reused) = if let Some((_, manifest)) = cached {
         report["validation"] = "snapshot".into();
-        (manifest, None)
+        (manifest, true)
     } else {
         report["validation"] = "full".into();
         let (archive, manifest) = std::thread::scope(|scope| {
@@ -1216,9 +1196,8 @@ pub fn build_dev_generation_observing(
             manifest["archive"] = prebuilt::digest(&archive)?.into();
             Ok::<_, String>((archive, manifest))
         })?;
-        let mismatch =
-            compatibility::mismatch(&current, &template_exec, &manifest).map(str::to_owned);
-        if let Some(reason) = mismatch.as_deref() {
+        let mismatch = compatibility::mismatch(&current, &template_exec, &manifest);
+        if let Some(reason) = mismatch {
             report["reason"] = reason.into();
             let dynamic_selected = select::dynamic_dev_selection(&config.minimum_os);
             let links = emit_links(&dynamic_selected);
@@ -1251,12 +1230,13 @@ pub fn build_dev_generation_observing(
         if let Some((key, _)) = snapshot(&host_key) {
             let _ = fs::write(current.join(".validated"), key);
         }
-        (manifest, mismatch)
+        let reused = mismatch.is_none();
+        (manifest, reused)
     };
     report["manifest"] = manifest;
 
     let (stage, candidate_bundle) = match provisional {
-        Some(result) if mismatch.is_none() => result?,
+        Some(result) if reused => result?,
         _ => prepare()?,
     };
     let executable = "Contents/MacOS/ExactDevHost";
@@ -1264,11 +1244,7 @@ pub fn build_dev_generation_observing(
         .map_err(|e| e.to_string())?
         .len();
     let bundle_bytes = directory_bytes(&candidate_bundle).map_err(|e| e.to_string())?;
-    let action = if mismatch.is_none() {
-        "reused"
-    } else {
-        "rebuilt"
-    };
+    let action = if reused { "reused" } else { "rebuilt" };
     let record = compatibility::record(stage.path(), report, action, &compiled.plan_digest)?;
     publish::publish(
         stage,
