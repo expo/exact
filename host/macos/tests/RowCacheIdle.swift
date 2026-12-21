@@ -44,15 +44,15 @@ extension MacRowImages {
   fileprivate var pendingTrim: Timer? { trim }
 }
 
-private func imageBytes(_ img: CGImage, paddedTo width: Int? = nil) -> Data {
+private func imageBytes(_ img: CGImage, paddedTo width: Int? = nil, x: Int = 0) -> Data {
   let w = width ?? img.width
-  precondition(img.width <= w)
+  precondition(x + img.width <= w)
   let h = img.height
   let ctx = CGContext(
     data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
     space: CGColorSpaceCreateDeviceRGB(),
     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-  ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: h))
+  ctx.draw(img, in: CGRect(x: x, y: 0, width: img.width, height: h))
   return Data(bytes: ctx.data!, count: w * h * 4)
 }
 
@@ -138,12 +138,12 @@ private func imageBytes(_ img: CGImage, paddedTo width: Int? = nil) -> Data {
   window.scale = 1
 
   let text = SceneTextView(frame: NSRect(x: 0, y: 0, width: 140, height: 28))
-  func configureText(_ paint: ExactScenePaint? = nil) {
+  func configureText(_ paint: ExactScenePaint? = nil, left: CGFloat = 0) {
     text.configure(
       text: "Exact Idle RAM", font: .systemFont(ofSize: 14),
       lightInk: 0x1122_33ff, darkInk: 0xeeee_eeff, hasInk: true,
       alignment: .left, decoration: 0, spacing: 0, lineHeight: nil, clamp: 1, ellipsis: false,
-      whitespace: 0, paint: paint)
+      whitespace: 0, paint: paint, insets: NSEdgeInsets(top: 0, left: left, bottom: 0, right: 0))
     text.updateLayer()
   }
   scroll.isLiveScrolling = true
@@ -174,6 +174,12 @@ private func imageBytes(_ img: CGImage, paddedTo width: Int? = nil) -> Data {
   text.updateLayer(allowDefer: false)
   precondition(imageBytes(text.layer!.contents as! CGImage) == pixels1x)
   text.setFrameOrigin(.zero)
+
+  let shifted = imageBytes(img1x, paddedTo: 140, x: 12)
+  configureText(left: 12)
+  precondition(imageBytes(text.layer!.contents as! CGImage, paddedTo: 140) == shifted)
+  configureText(ExactScenePaint(), left: 12)
+  precondition(imageBytes(text.layer!.contents as! CGImage, paddedTo: 140) == shifted)
 
   let host = SessionView(frame: .zero)
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 1000, width: 140, height: 28))
