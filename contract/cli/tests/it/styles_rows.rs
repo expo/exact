@@ -17,6 +17,64 @@ impl DataSource for NoData {
 }
 
 #[test]
+fn layout_boxes_scroll_on_the_axes_requested_by_the_winning_rows() {
+    use exact_scene::{flag, Kind, ScrollExtent};
+    let plan = contract::compile(
+        r#"style Pane:
+  overflow="hidden scroll"
+
+component App:
+  view:
+    column width=120:
+      column testId="vertical" height=40 overflow-y="auto":
+        view height=40 flex-shrink=0
+        view height=40 flex-shrink=0
+      row testId="horizontal" height=40 overflow-x="auto":
+        view width=120 height=40 flex-shrink=0
+        view width=120 height=40 flex-shrink=0
+      view testId="class" class=Pane height=40:
+        view height=80
+      box testId="override" class=Pane height=40 overflow-y="hidden":
+        view height=80
+      column testId="clip" height=40 overflow-x="hidden":
+        view height=80 flex-shrink=0
+      Panel(policy="auto")
+
+component Panel(policy: enum<"auto", "hidden">):
+  view:
+    box testId="argument" height=40 overflow=policy:
+      view height=80
+"#,
+    )
+    .unwrap();
+    let (snapshot, scene) = crate::exact_runner::first_scene(plan, 320., 480.);
+    // Zero leaves a fitting axis to the host. A hidden axis is capped at the port.
+    for (name, size) in [
+        ("vertical", (0., 80.)),
+        ("horizontal", (240., 0.)),
+        ("class", (120., 80.)),
+        ("argument", (0., 80.)),
+    ] {
+        let id = snapshot.find_by_test_id(name).unwrap();
+        let node = scene.item(id).unwrap().node;
+        assert_eq!(node.kind, Kind::Scroll as u32, "{name}");
+        assert_ne!(node.flags & flag::SCROLLS, 0, "{name}");
+        assert_eq!((node.width, node.height), (120., 40.), "{name}");
+        let extent = scene.row::<ScrollExtent>(id).unwrap().0;
+        assert_eq!((extent.width, extent.height), size, "{name}");
+    }
+    for name in ["override", "clip"] {
+        let id = snapshot.find_by_test_id(name).unwrap();
+        assert_eq!(
+            scene.item(id).unwrap().node.kind,
+            Kind::Box as u32,
+            "{name}"
+        );
+        assert!(scene.row::<ScrollExtent>(id).is_none(), "{name}");
+    }
+}
+
+#[test]
 fn scroll_padding_and_svg_radii_refuse_negative_literals() {
     let mut admitted = Vec::new();
     for (parent, tag, row) in [

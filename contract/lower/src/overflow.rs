@@ -5,6 +5,7 @@
 //! and beside a scrolling axis, `visible` computes to `auto` and `clip`
 //! computes to `hidden`.
 use contract_syntax::{Attr, Expr};
+use exact_kernel_style::NodeType;
 
 /// One way the rows can come out: each axis's computed value, `None` where
 /// a computed expression decides it.
@@ -14,6 +15,28 @@ type Case<'a> = (Option<&'a str>, Option<&'a str>);
 /// the literal arms of a choice (`?:`, `match`, `let`), an arm's two axes
 /// kept together.
 pub(crate) struct Overflow<'a>(Vec<Case<'a>>);
+
+/// Keep the layout rows of a plain box and let the host own its scroll offset.
+/// A hidden axis alone can make the other axis compute to auto. Only an
+/// explicit scrolling value on every branch selects a scroll view.
+pub(crate) fn node_type(tag: &crate::tags::Tag, attrs: &[Attr]) -> NodeType {
+    if tag.node_type != NodeType::View
+        || !tag.fixed_props.is_empty()
+        || !attrs.iter().any(|a| a.name.starts_with("overflow"))
+        || attrs.iter().any(|a| a.name == "popover")
+    {
+        return tag.node_type;
+    }
+    let scrolls = |value| matches!(value, Some("auto" | "scroll"));
+    if Overflow::declared(attrs, "visible")
+        .into_iter()
+        .all(|(x, y)| scrolls(x) || scrolls(y))
+    {
+        NodeType::ScrollView
+    } else {
+        tag.node_type
+    }
+}
 
 /// A literal `overflow`'s x and y values: `"hidden auto"` is x hidden and y
 /// auto, one value is both axes'.
@@ -40,7 +63,7 @@ fn arms(e: &Expr) -> Option<Vec<Option<&str>>> {
 impl<'a> Overflow<'a> {
     /// The rows `attrs` declare, over `y`: a scroller's `scroll`, else
     /// `visible` (x is `visible`).
-    pub(crate) fn of(attrs: impl IntoIterator<Item = &'a Attr>, y: &'a str) -> Self {
+    fn declared(attrs: impl IntoIterator<Item = &'a Attr>, y: &'a str) -> Vec<Case<'a>> {
         let mut cases: Vec<Case<'a>> = vec![(Some("visible"), Some(y))];
         for a in attrs {
             let (to_x, to_y) = match a.name.as_str() {
@@ -49,7 +72,7 @@ impl<'a> Overflow<'a> {
                 "overflow-y" | "overflowY" => (false, true),
                 _ => continue,
             };
-            let Some(arms) = arms(&a.value) else {
+            let Some(arms) = arms(crate::values::style_input(&a.value)) else {
                 for case in &mut cases {
                     if to_x {
                         case.0 = None;
@@ -75,13 +98,17 @@ impl<'a> Overflow<'a> {
             }
             cases = next;
         }
+        cases
+    }
+
+    pub(crate) fn of(attrs: impl IntoIterator<Item = &'a Attr>, y: &'a str) -> Self {
         let computed = |v: Option<&'a str>, other: Option<&str>| match (v, other) {
             (Some("visible"), Some(o)) if !matches!(o, "visible" | "clip") => Some("auto"),
             (Some("clip"), Some(o)) if !matches!(o, "visible" | "clip") => Some("hidden"),
             _ => v,
         };
         Overflow(
-            cases
+            Self::declared(attrs, y)
                 .into_iter()
                 .map(|(x, y)| (computed(x, y), computed(y, x)))
                 .collect(),
@@ -231,6 +258,21 @@ mod tests {
         let mixed = [row("overflow", choice("hidden visible", "hidden"))];
         assert!(Overflow::of(&mixed, "visible").may_scroll());
         assert_eq!(Overflow::of(&mixed, "visible").scrolls_y(), None);
+    }
+
+    #[test]
+    fn only_plain_boxes_that_always_scroll_change_kind() {
+        let kind = |name, attrs: &[Attr]| node_type(&crate::tags::tag(name).unwrap(), attrs);
+        let always = row("overflow-x", choice("auto", "scroll"));
+        let sometimes = row("overflow-x", choice("auto", "hidden"));
+        assert_eq!(kind("row", &[sometimes]), NodeType::View);
+        assert_eq!(kind("row", &[always]), NodeType::ScrollView);
+        let auto = row("overflow", lit("auto"));
+        assert_eq!(kind("dialog", std::slice::from_ref(&auto)), NodeType::View);
+        assert_eq!(
+            kind("view", &[auto, row("popover", lit("auto"))]),
+            NodeType::View
+        );
     }
 
     /// A computed axis: beside a known non-`visible` one it may scroll; a

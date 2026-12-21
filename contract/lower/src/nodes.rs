@@ -1372,7 +1372,7 @@ impl Lowerer<'_> {
             }
         }
         let id = self.b.node(
-            t.node_type as u8,
+            crate::overflow::node_type(&t, expanded) as u8,
             parent,
             arm,
             order,
