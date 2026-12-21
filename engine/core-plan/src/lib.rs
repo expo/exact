@@ -113,7 +113,6 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics,
 };
-pub use state::initial_root_values;
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -762,6 +761,8 @@ pub use tier2::*;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
+#[cfg(not(exact_core_product))]
+pub use state::initial_root_values;
 pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     DeliveredRegion, DELIVERED,

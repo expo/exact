@@ -1433,6 +1433,7 @@ pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64) -> Value {
 
 /// Run root bindings against literal initial slots without building a scene.
 /// Leave mounted frames and host-supplied state to the full boot path.
+#[cfg(not(exact_core_product))]
 pub fn initial_root_values(p: &Plan, ids: &BTreeSet<exact_plan::BindingsId>) -> Option<Vec<Value>> {
     if !p.regions.is_empty() || !p.timers.is_empty() || p.router.is_some() {
         return None;
