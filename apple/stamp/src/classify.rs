@@ -511,7 +511,7 @@ fn classify_native_key(
         "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
         "worlds" if value.is_object() => (
             "world_unlinked",
-            "the host lacks the `worlds` game code; build on macOS with the world crates".into(),
+            "build a standalone app on macOS to link the Rust game crates in `worlds`".into(),
         ),
         "link" | "modules" | "launch" | "widgets" | "live_activities" | "shortcuts"
         | "file_handlers" | "protocol_handlers" | "data" | "background_tasks"

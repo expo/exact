@@ -201,6 +201,7 @@ The iOS stamper and per-app link both select the UIKit catalogue, which accepts 
    - **Empirical corpus count (`LLP 1172.010` Q1):** S2 runs the classifier across every app in `apps/` and records the resulting corpus breakdown in `LLP 1172.010` §6 Q1.
 
 2. **Fast, zero-subprocess classification (`exact build ios --plan --json`):**
+   - Both development hosts report `world_unlinked` at `/worlds` in `app.json` for a nonempty map. The named Rust crates require a standalone build. An empty map requires no game code. A Canvas in the plan independently produces `canvas_surface`.
    - iOS preflight refuses each `launch` entry at its JSON pointer before host selection. Neither prebuilt nor per-app iOS hosts run these modules, including Observe (LLP 1265.007). Settings in `moduleConfig` alone do not request activation.
    - A nonempty `widgets` array requires a WidgetKit extension. An empty array requests none. A `share_target` requires a share extension even when its action matches a route. Until the iOS builder can package these extensions (LLP 1172.016 E10), standalone builds refuse the declaration before preparing the catalogue or touching the output bundle.
    - A status bar style or system bar visibility declaration requires `system_bars` on the selected template (LLP 1105). Both development templates link the controller preferences. A missing or false flag produces `system_bars_unlinked`. Animation alone leaves the choice unchanged.

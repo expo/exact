@@ -54,10 +54,21 @@ fn write_hello_app(dir: &Path, app_json: serde_json::Value) {
 }
 
 #[test]
-fn a_named_world_is_not_a_linked_canvas() {
+fn seeded_world_and_canvas_block_stamping_independently() {
     let app = TempDir::new().unwrap();
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let host = HostPackManifest::default_for(sdk);
+        let request = ClassifyRequest {
+            app_dir: app.path(),
+            overrides: Default::default(),
+            sdk,
+            host_target: Target::LinuxX64,
+            host_env: HostEnvironment::default(),
+            development_host: Some(DevelopmentHost {
+                manifest: &host,
+                part_pin: None,
+            }),
+        };
         for (worlds, declared) in [
             (serde_json::json!({}), false),
             (serde_json::json!({"world": "chronobounce"}), true),
@@ -69,35 +80,29 @@ fn a_named_world_is_not_a_linked_canvas() {
                     "app": {"id": "org.example.game", "name": "Game"}, "worlds": worlds
                 }),
             );
+            let plain = classify(&request).unwrap();
+            assert_eq!(plain.stampable, !declared, "{sdk:?} {worlds}");
+            assert!(!plain.module_link);
             fs::write(
                 app.path().join("app.contract"),
                 "component Game:\n  view:\n    canvas surface=world() width=100 height=100\n",
             )
             .unwrap();
-            let result = classify(&ClassifyRequest {
-                app_dir: app.path(),
-                overrides: Default::default(),
-                sdk,
-                host_target: Target::LinuxX64,
-                host_env: HostEnvironment::default(),
-                development_host: Some(DevelopmentHost {
-                    manifest: &host,
-                    part_pin: None,
-                }),
-            })
-            .unwrap();
-            assert!(!result.stampable);
-            assert!(result
-                .native_reasons
-                .iter()
-                .any(|r| r.kind == "canvas_surface"));
-            assert_eq!(
-                result
-                    .native_reasons
-                    .iter()
-                    .any(|r| r.kind == "world_unlinked" && r.key.as_deref() == Some("/worlds")),
-                declared
-            );
+            let canvas = classify(&request).unwrap();
+            assert!(!canvas.stampable && !canvas.module_link);
+            for (plan, has_canvas) in [(plain, false), (canvas, true)] {
+                let reasons = plan.native_reasons;
+                assert_eq!(
+                    reasons.iter().any(|r| r.kind == "canvas_surface"),
+                    has_canvas
+                );
+                let world = reasons.iter().find(|r| r.key.as_deref() == Some("/worlds"));
+                assert_eq!(
+                    world.map(|r| (r.kind.as_str(), r.path.as_deref())),
+                    declared.then_some(("world_unlinked", Some("app.json"))),
+                    "{sdk:?} {worlds} {reasons:?}"
+                );
+            }
         }
     }
 }
