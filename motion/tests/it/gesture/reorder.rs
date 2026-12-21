@@ -76,11 +76,21 @@ fn commits(evs: &[GestureProgramEvent]) -> Vec<GestureCommit> {
 
 #[test]
 fn lifted_row_crosses_half_a_row_plus_hysteresis_in_either_direction() {
-    for delta in [-44., -30., 30., 44.] {
+    // Crossing either 74-point neighbor takes 37 points plus 5 of hysteresis,
+    // even when the lifted row is shorter.
+    for (height, delta, before) in [
+        (74., -44., Some("b")),
+        (74., -30., None),
+        (74., 30., None),
+        (74., 44., Some("e")),
+        (34., -43., Some("b")),
+        (34., -41., None),
+        (34., 41., None),
+        (34., 43., Some("e")),
+    ] {
         let mut engine = Engine::new();
-        let mut rt = GestureRuntime::new();
-        let reorder = rt.reorder_mut();
-        let (list, handles) = make_list(
+        let mut reorder = ReorderSession::new();
+        let (mut list, handles) = make_list(
             10,
             "rows",
             None,
@@ -96,25 +106,40 @@ fn lifted_row_crosses_half_a_row_plus_hysteresis_in_either_direction() {
             200,
             &["a", "b", "c", "d", "e"],
         );
+        list.slots[2].height = height;
+        for slot in &mut list.slots[3..] {
+            slot.y += height - 74.;
+        }
+        list.content_extent += height - 74.;
+        let start = list.slots[2].y + height / 2.;
         reorder.sync_lists(vec![list], handles, &mut engine, 0.);
         reorder.step_pointer_root(
             1,
             PointerPhase::Down,
             20.,
-            185.,
+            start,
             0.,
             &[202],
             8.,
             &mut engine,
         );
-        let y = 185. + delta;
+        let y = start + delta;
         reorder.step_pointer_root(1, PointerPhase::Move, 20., y, 0.05, &[], 8., &mut engine);
         let (_, events) =
             reorder.step_pointer_root(1, PointerPhase::Up, 20., y, 0.1, &[], 8., &mut engine);
+        let expected = before.map(|key| GestureCommit {
+            node: 10,
+            kind: GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+                item_key: "c".into(),
+                before_key: Some(key.into()),
+                from_list_id: "rows".into(),
+                to_list_id: "rows".into(),
+            })),
+        });
         assert_eq!(
-            commits(&events).len(),
-            usize::from(delta.abs() > 42.),
-            "drag by {delta}"
+            commits(&events),
+            expected.as_slice(),
+            "height {height}, drag by {delta}"
         );
     }
 }
@@ -180,8 +205,7 @@ fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
     assert!(!claimed);
     assert_eq!(rt.reorder().phase(), ReorderPhase::Idle);
 
-    // 2. Vertical drag of row 0 ("a", y=100..156, center=128) downward past row 1 ("b", mid=84)
-    //    and row 2 ("c", mid=140):
+    // Drag "a" from its center at screen y=128 past "b" and "c".
     rt.reorder_mut().step_pointer_root(
         1,
         PointerPhase::Down,
@@ -206,8 +230,7 @@ fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
     assert_eq!(rt.reorder().phase(), ReorderPhase::Dragging);
     assert!(!evs.is_empty(), "expected lift haptic");
 
-    // Hysteresis check: moving to content_y = 57 (just 1px past the first boundary at 56, inside 5px hysteresis)
-    // must NOT flip gap yet!
+    // At content y=57 the center is one point past the first boundary, inside the five-point band.
     let (h_evs, count, _, _) = allocations::measure(|| {
         let (_, events) = rt.reorder_mut().step_pointer_root(
             1,
@@ -228,8 +251,7 @@ fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
         "hysteresis must suppress 1px midpoint jitter"
     );
 
-    // Move clearly past row 2 ("c", boundary=112 + 5 = 117 -> screen y = 250 -> content_y = 150)
-    // so target_before_key becomes Some("d") and rows 101 ("b") & 102 ("c") displace by -56!
+    // At content y=150 the gap is before "d". Both "b" and "c" move up 56 points.
     let (_, m_evs) = rt.reorder_mut().step_pointer_root(
         1,
         PointerPhase::Move,
