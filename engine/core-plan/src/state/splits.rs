@@ -20,7 +20,7 @@ use exact_plan::{Plan, Value};
 
 pub use exact_core::layout_seam::OwnerBlock;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct PaneBounds {
     left: i32,
     width: i32,
@@ -554,17 +554,17 @@ fn set_placeholder_bounds(
     slot: SlotId,
     bounds: Option<PaneBounds>,
 ) -> Result<(), CoreFault> {
-    let display = if bounds.is_some() {
-        Display::Flex
-    } else {
-        Display::None
+    // A hidden placeholder uses the same desktop cover as a folded column.
+    let (display, bounds) = match bounds {
+        Some(_) => (Display::Flex, bounds),
+        None => (Display::None, DESKTOP.then(PaneBounds::default)),
     };
     turn.set_style_value(
         slot,
         StylePropId::DISPLAY,
         Some(StyleOperand::Value(StyleValue::Display(display))),
     )?;
-    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None)
+    set_pane_bounds(turn, saved, slot, bounds, None)
 }
 
 pub(super) fn stage_columns(
@@ -828,7 +828,6 @@ pub(super) fn apply_column_styles(
 // painter links the outlet callbacks, including in hostless tests on macOS.
 macro_rules! column_layout {
     ($($callback:item)*) => {
-        use core::convert::identity as placeholder_layout;
         const DESKTOP: bool = false;
         $($callback)*
         #[cfg(any(
@@ -841,15 +840,6 @@ macro_rules! column_layout {
             use super::*;
             const DESKTOP: bool = true;
             $($callback)*
-
-            // A hidden placeholder uses the same desktop cover as a folded column.
-            fn placeholder_layout(bounds: Option<PaneBounds>) -> Option<PaneBounds> {
-                bounds.or(Some(PaneBounds {
-                    left: 0,
-                    width: 0,
-                    height: None,
-                }))
-            }
 
             impl<const DATA: bool, const SELECT: u32> crate::Session<DATA, SELECT> {
                 /// Only direct mounts expose the roots hidden by column layout.
