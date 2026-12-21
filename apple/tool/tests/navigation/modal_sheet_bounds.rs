@@ -12,7 +12,7 @@
 //! 4. `.fullScreen` modals do NOT call `exact_session_set_modal_bounds`.
 //! 5. Dismissing the modal clears `modals.reportedBounds` so re-presenting reports fresh bounds.
 //! 6. Paired W1 negative controls (disabling `scheduleModalBoundsSync()` and disabling
-//!    `sceneContentDidLayoutHook(host, self)` in `SceneContent.layoutSubviews`) MUST fail.
+//!    `sceneContentDidLayoutHook(host, self, layout: true)` in `SceneContent.layoutSubviews`) MUST fail.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -513,9 +513,10 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         ],
     )?;
 
-    // W1 seed 2: disabling `sceneContentDidLayoutHook(host, self)` in `SceneContent.layoutSubviews`
+    // W1 seed 2: disabling `sceneContentDidLayoutHook(host, self, layout: true)` in `SceneContent.layoutSubviews`
     // MUST fail live detent/container resize check.
-    let layout_seed_src = scene_content_src.replace("sceneContentDidLayoutHook(host, self)", "()");
+    let layout_seed_src =
+        scene_content_src.replace("sceneContentDidLayoutHook(host, self, layout: true)", "()");
     assert_ne!(layout_seed_src, scene_content_src);
     let layout_seed_path = tmp.path().join("SceneContentSeed.swift");
     fs::write(&layout_seed_path, &layout_seed_src).unwrap();
