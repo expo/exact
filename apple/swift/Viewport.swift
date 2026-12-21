@@ -380,7 +380,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       }
     }
 
-    func acceptRelativeScroll(
+    func acceptScrollMovement(
       _ scroll: UIScrollView, id: UInt32, from current: CGPoint, clamp: (CGPoint) -> CGPoint
     ) {
       // Settling an elastic edge alone does not select a different card or row.

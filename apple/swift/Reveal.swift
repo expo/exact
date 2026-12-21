@@ -13,23 +13,38 @@ extension SessionView {
     let dx = CGFloat(Float(bitPattern: x))
     let dy = CGFloat(Float(bitPattern: y))
     guard dx.isFinite, dy.isFinite else { return }
+    moveScroll(scroll, id: id, animated: false) { current, _, _ in
+      (current.x + dx, current.y + dy)
+    }
+  }
+
+  // An outer scroll view needs the inner destination even during an animation.
+  @discardableResult private func moveScroll(
+    _ scroll: UIScrollView, id: UInt32, animated: Bool,
+    target: (CGPoint, CGSize, UIEdgeInsets) -> (CGFloat?, CGFloat?)
+  ) -> CGPoint {
     let current = scroll.contentOffset
+    let port = scroll.bounds.size
     let inset = scroll.adjustedContentInset
-    let width = scroll.contentSize.width - scroll.bounds.width
-    let height = scroll.contentSize.height - scroll.bounds.height
+    let (x, y) = target(current, port, inset)
+    let size = scroll.contentSize
     func clamp(_ point: CGPoint) -> CGPoint {
       CGPoint(
-        x: max(-inset.left, min(point.x, width + inset.right)),
-        y: max(-inset.top, min(point.y, height + inset.bottom)))
+        x: max(-inset.left, min(point.x, size.width + inset.right - port.width)),
+        y: max(-inset.top, min(point.y, size.height + inset.bottom - port.height)))
     }
-    let next = clamp(CGPoint(x: current.x + dx, y: current.y + dy))
-    guard next != current else { return }
-    scroll.setContentOffset(next, animated: false)
-    acceptRelativeScroll(scroll, id: id, from: current, clamp: clamp)
+    var next = clamp(CGPoint(x: x ?? current.x, y: y ?? current.y))
+    // Nearest leaves an already visible axis alone, even during a bounce.
+    if x == nil { next.x = current.x }
+    if y == nil { next.y = current.y }
+    guard next != current else { return current }
+    scroll.setContentOffset(next, animated: animated)
+    if !animated { acceptScrollMovement(scroll, id: id, from: current, clamp: clamp) }
+    return next
   }
 
   // A command-only host has no viewport positions to update.
-  @inline(__always) private func acceptRelativeScroll<T>(
+  @inline(__always) private func acceptScrollMovement<T>(
     _ scroll: T, id: UInt32, from: CGPoint, clamp: (CGPoint) -> CGPoint
   ) {}
 
@@ -76,24 +91,21 @@ extension SessionView {
           return restoreRowOffset(scroll, rect, kind)
         }
         let padding = edges[key] ?? .zero
-        let inset = scroll.adjustedContentInset
         // Padding can pay part of a safe edge. It obscures the row but does
         // not increase the scroll view's native content range.
         let credit = reorderCredit(self, key)
-        let x = revealOffset(
-          scroll.contentOffset.x, scroll.bounds.width, scroll.contentSize.width,
-          inset.left, inset.right, credit.left, credit.right, padding.left, padding.right,
-          rect.minX, rect.maxX, (kind >> 2) & 3)
-        let y = revealOffset(
-          scroll.contentOffset.y, scroll.bounds.height, scroll.contentSize.height,
-          inset.top, inset.bottom, credit.top, credit.bottom, padding.top, padding.bottom,
-          rect.minY, rect.maxY, kind & 3)
-        let next = CGPoint(x: x, y: y)
-        if next != scroll.contentOffset {
-          scroll.setContentOffset(next, animated: animated)
+        let next = moveScroll(scroll, id: key, animated: animated) { current, port, inset in
+          let x = revealOffset(
+            current.x, port.width,
+            inset.left, inset.right, credit.left, credit.right, padding.left, padding.right,
+            rect.minX, rect.maxX, (kind >> 2) & 3)
+          let y = revealOffset(
+            current.y, port.height,
+            inset.top, inset.bottom, credit.top, credit.bottom, padding.top, padding.bottom,
+            rect.minY, rect.maxY, kind & 3)
+          return (x, y)
         }
-        // For nested views the outer target is where the inner scroll will finish.
-        rect = rect.offsetBy(dx: -x, dy: -y)
+        rect = rect.offsetBy(dx: -next.x, dy: -next.y)
       }
       rect = rect.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
       parent = snapshot.parent(key)
@@ -102,26 +114,24 @@ extension SessionView {
 }
 
 private func revealOffset(
-  _ current: CGFloat, _ size: CGFloat, _ extent: CGFloat, _ low: CGFloat, _ high: CGFloat,
+  _ current: CGFloat, _ size: CGFloat, _ low: CGFloat, _ high: CGFloat,
   _ leadingCredit: CGFloat, _ trailingCredit: CGFloat, _ start: CGFloat, _ end: CGFloat,
   _ minEdge: CGFloat, _ maxEdge: CGFloat, _ alignment: UInt32
-) -> CGFloat {
+) -> CGFloat? {
   let inset = low + leadingCredit
   let port = max(0, size - inset - high - trailingCredit)
   let spare = max(0, port - (maxEdge - minEdge))
   let scale = start + end > spare ? spare / (start + end) : 1
   let lo = minEdge - start * scale - inset
   let hi = maxEdge + end * scale - inset
-  let next: CGFloat
   switch alignment {
-  case 0: next = lo
-  case 1: next = (lo + hi - port) / 2
-  case 2: next = hi - port
+  case 0: return lo
+  case 1: return (lo + hi - port) / 2
+  case 2: return hi - port
   default:
     let before = lo < current
     let after = hi > current + port
-    if before == after { return current }
-    next = before == (hi - lo <= port) ? lo : hi - port
+    if before == after { return nil }
+    return before == (hi - lo <= port) ? lo : hi - port
   }
-  return max(-low, min(next, extent + high - size))
 }
