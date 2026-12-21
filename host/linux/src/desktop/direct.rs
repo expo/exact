@@ -145,8 +145,10 @@ impl Model {
         };
         worker::dimensions(dims.0 as i32, dims.1 as i32)?;
         self.passive_scroll = false;
-        if scale != self.scale {
+        if refresh_labels(self.scale, scale, self.viewport != dims) {
             self.labels.borrow_mut().clear();
+        }
+        if scale != self.scale {
             self.scale = scale;
             self.dirty |= self.frame.size != (0, 0);
         }
@@ -279,4 +281,20 @@ fn supports(p: &exact_plan::Plan) -> bool {
                 Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::List)
             )
         })
+}
+
+// Cairo scales the logical viewport to a whole-pixel buffer. At a
+// fractional scale, rounding that buffer changes Pango's transform.
+fn refresh_labels(old: u32, scale: u32, resized: bool) -> bool {
+    old != scale || (resized && scale % ONE != 0)
+}
+
+#[test]
+fn seeded_fractional_resize_replaces_the_layout_context() {
+    for scale in [150, 180, 210] {
+        assert!(refresh_labels(scale, scale, true));
+        assert!(!refresh_labels(scale, scale, false));
+    }
+    assert!(refresh_labels(ONE, 2 * ONE, false));
+    assert!(!refresh_labels(2 * ONE, 2 * ONE, true));
 }
