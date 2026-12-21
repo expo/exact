@@ -177,6 +177,24 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(shown.leftDp, video.leftDp, "video follows the displayed frame")
     assertClose(shown.widthDp, video.widthDp, "video follows the displayed width")
 
+    // A poster can occupy a painted box without mounting a video player.
+    val boxScene = buildScene(KIND_BOX)
+    val box = boxScene.nodes.getValue(3)
+    val scroller = boxScene.nodes.getValue(2)
+    scroller.scrollY = 65f
+    requireHybridEquals(null, ExactVideoHost.projectVideoGeometry(boxScene, box), "a box cannot play video")
+    val poster = requireNotNull(projectMediaGeometry(boxScene, box))
+    assertClose(-5f, poster.topDp, "poster tracks the scroll")
+    assertClose(25f, poster.localClipTopDp, "poster clips at the scroll edge")
+    scroller.scrollY = 160f
+    requireHybridEquals(null, projectMediaGeometry(boxScene, box), "fully clipped poster")
+
+    // At 420 dpi this top is exactly halfway between two pixels.
+    scroller.y = 212f
+    scroller.scrollY = box.y
+    box.height = 88.1f
+    requireHybridEquals(212f, projectMediaGeometry(boxScene, box)?.topDp, "preserve the unscaled origin")
+
     // Incoming route native-view conflict detection matches outgoing conflict fencing.
     val pbScene = SceneState().apply {
         roots = intArrayOf(1)

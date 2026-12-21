@@ -88,17 +88,17 @@ internal class VideoAffine2D {
 }
 
 /**
- * Project a `<video>` node through all ancestor transforms, pivots, scroll offsets, and
- * clips using the exact same top-down 2D affine composition as `ExactCanvasView`.
+ * Project a media surface through the same ancestor transforms, scroll offsets and clips
+ * as `ExactCanvasView`. A poster may attach to a box before a player exists.
  * Returns `null` when covered, zero-opacity, zero-sized, or clipped completely out of view.
  */
-internal fun projectVideoGeometryImpl(
+internal fun projectMediaGeometry(
     scene: SceneState,
     node: SceneNode,
     hiddenReorderRowId: Int = 0,
     transformFor: (Int) -> GestureController.TransformState? = { null },
 ): VideoProjection? {
-    if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.shownWidth <= 0f ||
+    if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.shownWidth <= 0f ||
         (hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
     ) {
         return null
@@ -205,8 +205,10 @@ internal fun projectVideoGeometryImpl(
 
     // Position the TextureView so its center (where Android's View scale/rotation pivots
     // by default) sits at (centerX, centerY) in root dp.
-    val leftDp = centerX - node.shownWidth * 0.5f
-    val topDp = centerY - effH * 0.5f
+    // Adding and subtracting half a fractional size can shift a translated edge by a pixel.
+    val translated = m.a == 1f && m.b == 0f && m.c == 0f && m.d == 1f
+    val leftDp = if (translated) m.tx else centerX - node.shownWidth * 0.5f
+    val topDp = if (translated) m.ty else centerY - effH * 0.5f
 
     // Project the root-space visible intersection back into the TextureView's local
     // unscaled coordinates for `View.clipBounds`.
