@@ -1133,3 +1133,62 @@ fn seeded_probe_misses_a_close_request_no_open_dialog_receives() {
     assert_eq!(closed["dialogs_open"], 0, "{closed}");
     state(&closed, "cancels:1|closes:1");
 }
+
+#[test]
+#[ignore = "packages AppKit fields whose plans select no scroll view"]
+fn probe_submits_a_field_without_a_scroll_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = workspace_root().join("target/macos-field-submit");
+    // A title selects native hints without selecting the inputs archive.
+    for (name, extra, release) in [
+        ("plain", "", true),
+        ("hinted", r#" title="Send""#, true),
+        ("development", "", false),
+    ] {
+        let app = dir.path().join(name);
+        fs::create_dir(&app).unwrap();
+        fs::write(
+            app.join("app.json"),
+            format!(r#"{{"app":{{"id":"org.example.submit{name}","name":"Submit"}}}}"#),
+        )
+        .unwrap();
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  state count = 0
+  action send:
+    count = count + 1
+  view:
+    column:
+      input bind=draft submit=send aria-label="Draft" testId="draft"{extra} width=120 height=24
+      text `Count ${{count}}`
+"#
+        );
+        fs::write(app.join("app.contract"), &source).unwrap();
+        let plan = contract::compile(&source).unwrap();
+        let config = exact_macos::MacosAppConfig::load(&app).unwrap();
+        let selected = exact_macos::build::select_for_plan(&plan, &config, release);
+        assert_eq!(selected.archive_plan.piece, "shown", "{name}");
+        let product = build_app(
+            &app,
+            &MacosBuildOptions {
+                release,
+                unsigned: true,
+                out_dir: Some(out.join(name)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let probe = run_with_probe_and_script(
+            &product.executable,
+            &app.join("report.json"),
+            Some("type:draft:hi;submit:draft;submit:draft"),
+        );
+        assert_eq!(
+            probe["script"]["missed"],
+            serde_json::json!([]),
+            "{name} {probe}"
+        );
+        assert!(probe_texts(&probe).contains(&"Count 2"), "{name} {probe}");
+    }
+}
