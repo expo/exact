@@ -761,10 +761,13 @@ Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
 Choose **Photos** to see up to four pictures from the filtered page.
-Start at a selected picture or the first match. Use Left and Right
-to select a picture, then Enter to preview it. Page Up and Page Down
-switch groups. Escape closes the preview, then returns to the list
-at the selected file. Changing the filter also closes Photos.
+Start at a selected picture or the first match. Left and Right move
+one picture at a time across groups on this page. Press Enter to
+preview a picture. Enlarge the window to see more detail. Left and
+Right now open the adjacent previews.
+Page Up and Page Down switch groups and close the preview.
+Escape closes the preview, then returns to the list at the selected
+file. Changing the filter also closes Photos.
 An unavailable picture keeps its name and place. Choose **Preview**
 to try reading it again. Files skips offline data in a chosen folder.
 

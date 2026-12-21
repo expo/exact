@@ -265,6 +265,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   pictures in filtered page order, starting with the group containing
   the selected picture. Changing groups issues a fresh request.
   Selecting a tile, scrolling and resizing read no files.
+  Left and Right step through pictures on the filtered page across
+  group boundaries. With a preview open, request the adjacent preview
+  too. Stop at either end without another read. A failed preview
+  keeps its place so the next step can open a readable picture.
+  In Photos give the preview at least 184 logical pixels and two
+  thirds of the shared height when there is room. Resize from the
+  mounted picture without another read.
   The directory worker accepts one to four distinct keys. For each,
   use the same grant, size limit and decoder as the full preview.
   Scale to a maximum edge of 192 pixels. A failed read or decode
