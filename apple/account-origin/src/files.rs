@@ -12,9 +12,10 @@ pub type Partition = (PathBuf, Fence);
 pub fn call<C>(
     runtime: &IbexAppCarrier,
     issued: &exact_engine_api::Call<C>,
+    kind: exact_engine_api::Kind,
     files: Option<&Partition>,
 ) -> exact_engine_api::Reply {
-    let mut call = runtime.start_local_answer(issued);
+    let mut call = runtime.start_local_answer(issued, kind);
     loop {
         if let Some(reply) = call.take_reply() {
             return reply;
@@ -219,7 +220,12 @@ export async function cachePhoto() {
             args: Value::list(vec![]).to_bytes(),
             capability: (),
         };
-        let reply = call(&carrier, &issued, Some(&files));
+        let reply = call(
+            &carrier,
+            &issued,
+            exact_engine_api::Kind::OneShot,
+            Some(&files),
+        );
         assert_eq!(
             reply,
             exact_engine_api::Reply::Called(Ok(Value::record(vec![Value::str("42")]).to_bytes()))

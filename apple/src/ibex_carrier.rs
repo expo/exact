@@ -27,7 +27,11 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
             break;
         };
         for call in calls {
-            let reply = carrier.reply(Some(&call.target), &call.source, &call.args);
+            let reply = carrier.reply(
+                Some((&call.target, E::info(&call.capability).kind())),
+                &call.source,
+                &call.args,
+            );
             let _ = loaded.engine.deliver(&call.capability, reply);
             delivered = true;
         }
@@ -63,7 +67,12 @@ impl AppleIbexCarrier {
     }
 
     /// Execute one app call the engine issued for `target` ([`IbexAppCarrier::reply`]).
-    pub fn reply(&mut self, target: Option<&str>, source: &str, args_bytes: &[u8]) -> Reply {
+    pub fn reply(
+        &mut self,
+        target: Option<(&str, exact_engine_api::Kind)>,
+        source: &str,
+        args_bytes: &[u8],
+    ) -> Reply {
         match self.carrier.as_mut() {
             Some(carrier) => carrier.reply(target, source, args_bytes),
             None => Reply::Called(Err(exact_engine_api::CallFailure::new(

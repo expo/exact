@@ -6,7 +6,7 @@
 //! zero compile-time/Oxc dependencies.
 
 use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
 use exact_plan::{Plan, TypesId};
@@ -64,6 +64,14 @@ fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
     sends.sort();
     sends.dedup();
     sends
+}
+
+// A durable replay can have the same mutation and source as a one-shot send.
+fn one_shot(target: Option<(&str, Kind)>) -> Option<&str> {
+    match target {
+        Some((name, Kind::OneShot)) => Some(name),
+        _ => None,
+    }
 }
 
 impl IbexAppCarrier {
@@ -289,15 +297,20 @@ impl IbexAppCarrier {
     }
 
     /// Answer an [`exact_engine_api::Call`] directly as a [`Reply`].
-    pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
-        self.reply(Some(&call.target), &call.source, &call.args)
+    pub fn answer<C>(&mut self, call: &Call<C>, kind: Kind) -> Reply {
+        self.reply(Some((&call.target, kind)), &call.source, &call.args)
     }
 
     /// Answer a call the engine issued for `target`, a resource or mutation, or for none. Only
     /// a call issued for a mutation an action `send`s may send `exact:http` requests.
-    pub fn reply(&mut self, target: Option<&str>, source: &str, args_bytes: &[u8]) -> Reply {
+    pub fn reply(
+        &mut self,
+        target: Option<(&str, Kind)>,
+        source: &str,
+        args_bytes: &[u8],
+    ) -> Reply {
         Reply::Called(
-            self.invoke_issued(target, source, args_bytes)
+            self.invoke_issued(one_shot(target), source, args_bytes)
                 .map(|(bytes, _)| bytes)
                 .map_err(|fault| fault.to_call_failure(source)),
         )

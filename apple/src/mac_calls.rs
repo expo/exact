@@ -81,7 +81,12 @@ impl Runtime {
     }
 
     #[cfg(any(exact_mac_store, not(feature = "app-modules")))]
-    fn call(&mut self, target: Option<&str>, name: &str, args: &[u8]) -> Reply {
+    fn call(
+        &mut self,
+        target: Option<(&str, exact_engine_api::Kind)>,
+        name: &str,
+        args: &[u8],
+    ) -> Reply {
         // The compiled archive fixes which calls may reach local storage. A JavaScript
         // exception must never cause a request to fall through to the other provider.
         #[cfg(exact_mac_store)]
@@ -191,8 +196,11 @@ impl Worker {
                         Request::Calls(batch) => batch
                             .into_iter()
                             .map(|call| {
-                                let result =
-                                    runtime.call(Some(&call.target), &call.source, &call.args);
+                                let result = runtime.call(
+                                    Some((&call.target, Interim::info(&call.capability).kind())),
+                                    &call.source,
+                                    &call.args,
+                                );
                                 (call.capability, result)
                             })
                             .collect::<Answers>(),

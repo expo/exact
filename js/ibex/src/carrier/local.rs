@@ -150,8 +150,16 @@ impl IbexAppCarrier {
 
     /// Start an [`exact_engine_api::Call`] as a local call. As with [`IbexAppCarrier::answer`],
     /// only a call issued for a mutation an action `send`s may send `exact:http` requests.
-    pub fn start_local_answer<C>(&self, call: &exact_engine_api::Call<C>) -> LocalCall {
-        self.start_issued(Some(&call.target), &call.source, &call.args)
+    pub fn start_local_answer<C>(
+        &self,
+        call: &exact_engine_api::Call<C>,
+        kind: exact_engine_api::Kind,
+    ) -> LocalCall {
+        self.start_issued(
+            super::one_shot(Some((&call.target, kind))),
+            &call.source,
+            &call.args,
+        )
     }
 
     fn start_issued(&self, target: Option<&str>, source: &str, args: &[u8]) -> LocalCall {

@@ -366,7 +366,9 @@ fn requests_at_open_and_after_save(local: bool) -> (usize, usize) {
         }
         let mut verdicts = Vec::new();
         for call in engine.released_calls() {
-            let reply = carrier.start_local_answer(&call).take_reply();
+            let reply = carrier
+                .start_local_answer(&call, call.capability.info().kind())
+                .take_reply();
             verdicts.push(engine.deliver(&call.capability, reply.expect("settles at start")));
         }
         verdicts

@@ -1,5 +1,6 @@
 //! An app's `exact:http` import, bound under the `net.fetch` lines its bytecode carries and
 //! sending only while an action's `send` runs its declared operation.
+use exact_engine_api::{reply_authority::ReplyEpoch, Call, CapabilityInfo, Recovery, Reply};
 use exact_js_api::EngineConfig;
 use exact_js_ibex::capsec_carriers::{HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::IbexAppCarrier;
@@ -82,9 +83,9 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
 }
 
 /// A call the engine issued for `target`, the resource or mutation it answers.
-fn issued(target: &str, source: &str, args: Vec<Value>) -> exact_engine_api::Call<()> {
-    exact_engine_api::Call {
-        capability: (),
+fn issued(target: &str, source: &str, args: Vec<Value>) -> Call<CapabilityInfo> {
+    Call {
+        capability: ReplyEpoch::default().issue_for_owner(1, 2, 3).0,
         target: target.into(),
         source: source.into(),
         args: Value::list(args).to_bytes(),
@@ -92,8 +93,8 @@ fn issued(target: &str, source: &str, args: Vec<Value>) -> exact_engine_api::Cal
 }
 
 fn call(carrier: &mut IbexAppCarrier, target: &str, source: &str, args: Vec<Value>) -> String {
-    let exact_engine_api::Reply::Called(Ok(reply)) = carrier.answer(&issued(target, source, args))
-    else {
+    let call = issued(target, source, args);
+    let Reply::Called(Ok(reply)) = carrier.answer(&call, call.capability.kind()) else {
         panic!("{source} gave no value");
     };
     Value::from_bytes(&reply)
@@ -143,19 +144,18 @@ fn a_local_call_runs_the_declared_operation() {
     let (carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
     let url = Value::str("https://api.example.test/items");
     let issued = issued("saved", "save", vec![url]);
-    let mut call = carrier.start_local_answer(&issued);
+    let mut call = carrier.start_local_answer(&issued, issued.capability.kind());
     let reply = call.take_reply().expect("settles after await");
-    let exact_engine_api::Reply::Called(Ok(bytes)) = reply else {
+    let Reply::Called(Ok(bytes)) = reply else {
         panic!("{reply:?}");
     };
     assert_eq!(Value::from_bytes(&bytes).unwrap().as_str(), Some("hello"));
     let mut direct = carrier.start_local_call("save", &issued.args);
     assert_eq!(
         direct.take_reply(),
-        Some(exact_engine_api::Reply::Called(Ok(Value::str(
-            "refused:outside_grant"
-        )
-        .to_bytes())))
+        Some(Reply::Called(Ok(
+            Value::str("refused:outside_grant").to_bytes()
+        )))
     );
     assert_eq!(transport.0.lock().unwrap().len(), 1);
 }
@@ -168,4 +168,23 @@ fn a_module_without_fetch_grants_has_no_http_capability() {
     let err = carrier.invoke_bytes("save", &args).unwrap_err().to_string();
     assert!(err.contains("fetch"), "{err}");
     assert!(transport.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn replaying_a_durable_send_never_issues_http() {
+    let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
+    let url = Value::str("https://api.example.test/items");
+    let denied = Reply::Called(Ok(Value::str("refused:outside_grant").to_bytes()));
+    for recovery in [Recovery::Idempotent, Recovery::Unknown] {
+        let mut send = issued("saved", "save", vec![url.clone()]);
+        send.capability = ReplyEpoch::default().issue_durable(1, 2, 3, recovery).0;
+        let ordinary = carrier.answer(&send, send.capability.kind());
+        let replay = carrier
+            .start_local_answer(&send, send.capability.kind())
+            .take_reply();
+        let requests = transport.0.lock().unwrap();
+        assert!(requests.is_empty(), "{recovery:?} sent {requests:?}");
+        assert_eq!(ordinary, denied);
+        assert_eq!(replay.as_ref(), Some(&denied));
+    }
 }
