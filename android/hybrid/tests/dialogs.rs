@@ -38,15 +38,23 @@ mod dialog_tests {
     }
 
     #[test]
-    fn a_menu_button_without_a_command_cannot_open_the_panel() {
+    fn menu_invocations_open_only_on_an_opening_command() {
         let bytes = compile_plan(
             r#"component App
+  state mounted = false
+  action mount
+    mounted = true
   view
     column
       button "Idle" commandfor="m" testId="idle"
-      button "Open" popovertarget="m" testId="open"
+      button "Open" commandfor="m" command="show-popover" testId="open"
+      button "Toggle" commandfor="m" command="toggle-popover" testId="toggle"
       column id="m" popover="auto" role="menu"
-        text "Menu"
+        button "Done" commandfor="m" command="hide-popover" testId="hide"
+      button "Mount" commandfor="d" command="show-modal" press=mount testId="mount"
+      if mounted
+        dialog id="d"
+          text "First press"
 "#,
         );
         let mut session = Session::boot(
@@ -59,11 +67,22 @@ mod dialog_tests {
         .unwrap();
         let mut scene = Mirror::default();
         pump_all(&mut session, &mut scene);
-        for (time, name, count) in [(1, "idle", 0), (2, "open", 1)] {
-            let node = scene.by_test_id(name).unwrap();
+        for (time, name, count) in [
+            (1, "idle", 0),
+            (2, "open", 1),
+            (3, "hide", 0),
+            (4, "toggle", 1),
+            (5, "hide", 0),
+            (6, "mount", 1),
+        ] {
+            let node = scene.any_by_test_id(name)[0];
             assert!(session.press(scene.revision, node, scene.nodes[&node].generation, time));
             pump_all(&mut session, &mut scene);
-            assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), count);
+            assert_eq!(
+                scene.dialogs.as_ref().unwrap().open_stack.len(),
+                count,
+                "{name}"
+            );
         }
     }
 
