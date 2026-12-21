@@ -2,7 +2,7 @@ use super::sites::{selected_layout_kind, BindingKey};
 use super::support::{Field, Lower};
 use crate::vocab::StyleId as S;
 use alloc::{boxed::Box, string::String, vec::Vec};
-use core::any::Any;
+use core::{any::Any, cell};
 use exact_core::keyed::{instances::Instances, schedule::Interval, tree::Node};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
@@ -174,7 +174,8 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
     unit: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<Template, &'static str> {
-    let checked = core::cell::LazyCell::new(|| core::cell::RefCell::new(BindingCache::new(64)));
+    let slots = p.bindings.cacheable_len().min(64);
+    let checked = cell::LazyCell::new(move || cell::RefCell::new(BindingCache::new(slots)));
     Template::declared(
         p,
         scopes::<ROWS>(p),
@@ -193,7 +194,7 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     styles: Option<&crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
-    let checked = core::cell::RefCell::new(BindingCache::new(p.bindings.len()));
+    let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));
     Template::check(
         p,
         scopes::<ROWS>(p),

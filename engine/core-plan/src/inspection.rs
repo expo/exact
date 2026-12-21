@@ -333,7 +333,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let (count, slot) = p.bindings.fact_slots();
     let shared_slots = count < p.bindings.len();
     let mut pages = Vec::<BindingPage>::with_capacity(count.div_ceil(PAGE));
-    let mut repeated = (SELECT & BOUND_STYLE != 0 && !shared_slots && count >= 128)
+    let mut repeated = (SELECT & BOUND_STYLE != 0 && p.bindings.cacheable_len() != 0)
         .then(|| exact_plan::BindingCache::new(count));
     let mut next = 0;
     let mut implied_count = 0;
