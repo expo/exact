@@ -532,19 +532,16 @@ pub(crate) fn split_tx(
         .unwrap_or_default();
     let mut common_bound: Option<BTreeSet<String>> = None;
     let mut any_written: BTreeSet<String> = BTreeSet::new();
-    fn shape(doc: &TxDoc) -> (&str, bool, bool, bool) {
-        (
-            &doc.route_name,
+    let mut seen_route_shapes: BTreeSet<(&str, bool, bool, bool)> = BTreeSet::new();
+    for doc in tx_docs {
+        if !seen_route_shapes.insert((
+            doc.route_name.as_str(),
             doc.has_inline_tabs,
             doc.has_reactive_each,
             doc.has_cold_handlers,
-        )
-    }
-    let mut eager = BTreeMap::new();
-    for doc in tx_docs {
-        let std::collections::btree_map::Entry::Vacant(host) = eager.entry(shape(doc)) else {
+        )) {
             continue;
-        };
+        }
         let html = std::str::from_utf8(files.get(&doc.file).ok_or("Missing tx document")?)
             .map_err(|e| e.to_string())?;
         let script = extract_tx_script(html)?;
@@ -556,9 +553,7 @@ pub(crate) fn split_tx(
             )
             .replacen(crate::tx_opt::TX_COLD_NAV_MARK, "{}", 1);
         let wrapped = format!("function _s(){{{probe}}}");
-        let (mut bound, written) = chunk_api::session_names(&wrapped)?;
-        // A cold route without a window painter can render the same sibling rows eagerly.
-        host.insert(bound.contains("each") && bound.insert("windowEach".into()));
+        let (bound, written) = chunk_api::session_names(&wrapped)?;
         any_written.extend(written);
         common_bound = Some(match common_bound {
             None => bound,
@@ -807,10 +802,6 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
         let css_json = serde_json::to_string(&extract_inlined_classes(html)).unwrap();
         let route_lit = resource::quote(&doc.route_name);
         let tabs_flag = pick(doc.has_inline_tabs, "r._exactTabs=1;");
-        let each = pick(
-            eager[&shape(doc)] && context_literal.contains("windowEach"),
-            "const windowEach=each;",
-        );
         let load_fn = if doc_has_keep {
             format!(
                 "const coldRoute={route_lit};let coldReady=false,regionNavSeq=0,regionScope;\
@@ -827,7 +818,7 @@ function regionLoad(name){{if(regionViews.has(name))return;if(!regionLoads.has(n
             )
         };
         let mut boot_shim = format!(
-            "{each}{tabs_flag}const regionPaths={paths_json},regionCss=new Set({css_json}){val_decl}{mut_decl}\
+            "{tabs_flag}const regionPaths={paths_json},regionCss=new Set({css_json}){val_decl}{mut_decl}\
 function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has(k)){{regionCss.add(k);a+='.'+k+'{{'+v+'}}';}}if(a){{const s=document.createElement('style');s.textContent=a;document.head.appendChild(s);}}}}\
 {loader}"
         );

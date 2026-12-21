@@ -597,6 +597,30 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
+    // A split template paints with the opening document's patcher on every route.
+    pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
+        for (&site, &window) in windows(session) {
+            let id = NodesId(site as u32);
+            let node = session.node(id);
+            if crate::regions::included(opening, node.parent, node.arm)
+                || !crate::regions::included(session, node.parent, node.arm)
+                || crate::bindings::dead_length_site(session, &node)
+            {
+                continue;
+            }
+            self.include(window);
+            self.include_lazy(window);
+            if window.lazy
+                && window.item_only_key
+                && session
+                    .regions_at(Some(id), node.arm)
+                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some())
+            {
+                self.page_items_indexed = Some(crate::expr::indexed(session));
+            }
+        }
+    }
+
     pub(crate) fn merge_from(&mut self, other: &Self) {
         self.document |= other.document;
         self.element |= other.element;

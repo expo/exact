@@ -208,7 +208,7 @@ pub(crate) fn script(
     controls.route_blur = route_blur;
     let kept_windows = if routed {
         crate::list_window::kept_ports(
-            plan,
+            cap_plan,
             crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
         )
     } else {
@@ -437,6 +437,9 @@ pub(crate) fn script(
     census.mode_children = false;
     census.list_windows = Default::default();
     let view = view(plan, None, None, census, instances);
+    if plan.facts.tx_split {
+        census.list_windows.include_siblings(plan, cap_plan);
+    }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     census.emitted_component_defs.clear();
