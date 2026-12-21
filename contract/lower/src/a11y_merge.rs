@@ -1,4 +1,4 @@
-//! Post-inlining control-flow-aware `a11y-merge=true` pass (`LLP 1223.001` D4).
+//! Post-inlining accessible names (LLP 1172.015 E2 and LLP 1223.001 D4).
 //!
 //! Runs on the expanded root view BEFORE `components::prepare` and `warnings::names::refusals`:
 //! - Refuses explicit `aria-label=` alongside `a11y-merge=true` (`lower-a11y-merge-conflict`).
@@ -13,16 +13,17 @@
 use crate::{err, LowerError};
 use contract_syntax::ast::vnext::EnumMatchArm;
 use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, TemplatePart};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const INTERACTIVE_TAGS: &[&str] = &[
     "button", "link", "input", "textarea", "select", "details", "summary",
 ];
 
-/// Fast check: does `nodes` contain any `a11y-merge` attribute at any depth?
 pub(crate) fn needs_pass(nodes: &[Node]) -> bool {
     Node::walk(nodes).any(|n| match n {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "a11y-merge"),
+        Node::Element { attrs, .. } => attrs
+            .iter()
+            .any(|a| matches!(a.name.as_str(), "a11y-merge" | "aria-labelledby")),
         _ => false,
     })
 }
@@ -40,10 +41,88 @@ pub(crate) fn lower_a11y_merge_with_templates(
 ) -> Result<(), Vec<LowerError>> {
     let mut errors = Vec::new();
     walk_nodes(nodes, templates, &mut errors);
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors)
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    bind_text_labels(nodes);
+    Ok(())
+}
+
+/// Keep the ID references for HTML. Bind the same text to the scene label so
+/// edits invalidate the named control even when its own content never changes.
+fn bind_text_labels(nodes: &mut [Node]) {
+    fn attr<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Expr> {
+        attrs.iter().find(|a| a.name == name).map(|a| &a.value)
+    }
+
+    fn collect<'a>(
+        nodes: &'a mut [Node],
+        titles: &mut BTreeMap<String, Option<Expr>>,
+        controls: &mut Vec<&'a mut Vec<Attr>>,
+    ) {
+        for node in nodes {
+            let Node::Element {
+                tag,
+                attrs,
+                positional,
+                children,
+                ..
+            } = node
+            else {
+                // A row or branch owns its locals and its own copies of the IDs.
+                for body in node.child_lists_mut() {
+                    bind_text_labels(body);
+                }
+                continue;
+            };
+            if let Some(Expr::Str(id, _)) = attr(attrs, "id") {
+                let text = if children.is_empty()
+                    && crate::tags::tag(tag).and_then(|t| t.positional)
+                        == Some(exact_kernel_style::PropId::Text)
+                {
+                    attr(attrs, "aria-label").or_else(|| positional.first())
+                } else {
+                    None
+                };
+                titles
+                    .entry(id.clone())
+                    .and_modify(|t| *t = None)
+                    .or_insert_with(|| text.map(|e| as_string_expr(e, e.span())));
+            }
+            if attr(attrs, "aria-labelledby").is_some() {
+                controls.push(attrs);
+            }
+            collect(children, titles, controls);
+        }
+    }
+
+    let mut titles = BTreeMap::new();
+    let mut controls = Vec::new();
+    collect(nodes, &mut titles, &mut controls);
+    for attrs in controls {
+        let Some(Expr::Str(ids, span)) = attr(attrs, "aria-labelledby") else {
+            continue;
+        };
+        let span = *span;
+        let mut seen = BTreeSet::new();
+        let Some(parts) = ids
+            .split_ascii_whitespace()
+            .filter(|id| seen.insert(*id))
+            .map(|id| titles.get(id)?.clone())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let Some(value) = parts.into_iter().reduce(|a, b| join_two(a, b, " ", span)) else {
+            continue;
+        };
+        attrs.retain(|a| a.name != "aria-label");
+        attrs.push(Attr {
+            name: "aria-label".into(),
+            value,
+            span,
+            written: false,
+        });
     }
 }
 
@@ -392,15 +471,17 @@ fn join_parts(parts: Vec<Expr>, span: Span) -> Option<Expr> {
         .filter(|e| !matches!(e, Expr::Str(s, _) if s.is_empty()));
     let mut acc = iter.next()?;
     for next in iter {
-        acc = join_two(acc, next, span);
+        acc = join_two(acc, next, ", ", span);
     }
     Some(acc)
 }
 
-fn join_two(left: Expr, right: Expr, span: Span) -> Expr {
+fn join_two(left: Expr, right: Expr, separator: &str, span: Span) -> Expr {
     match (&left, &right) {
-        (Expr::Str(a, _), Expr::Str(b, _)) => Expr::Str(format!("{a}, {b}"), span),
-        (Expr::Str(a, _), _) if !a.is_empty() => {
+        (Expr::Str(a, _), _) if a.is_empty() => right,
+        (_, Expr::Str(b, _)) if b.is_empty() => left,
+        (Expr::Str(a, _), Expr::Str(b, _)) => Expr::Str(format!("{a}{separator}{b}"), span),
+        (Expr::Str(a, _), _) => {
             // Left is statically non-empty; guard only right against `""`.
             let r_name = "__a11y_r".to_string();
             let r_ref = Expr::Ident(r_name.clone(), span);
@@ -412,7 +493,7 @@ fn join_two(left: Expr, right: Expr, span: Span) -> Expr {
             );
             let joined = Expr::Template(
                 vec![
-                    TemplatePart::Text(format!("{a}, ")),
+                    TemplatePart::Text(format!("{a}{separator}")),
                     TemplatePart::Expr(r_ref),
                 ],
                 span,
@@ -429,7 +510,7 @@ fn join_two(left: Expr, right: Expr, span: Span) -> Expr {
                 span,
             }
         }
-        (_, Expr::Str(b, _)) if !b.is_empty() => {
+        (_, Expr::Str(b, _)) => {
             // Right is statically non-empty; guard only left against `""`.
             let l_name = "__a11y_l".to_string();
             let l_ref = Expr::Ident(l_name.clone(), span);
@@ -442,7 +523,7 @@ fn join_two(left: Expr, right: Expr, span: Span) -> Expr {
             let joined = Expr::Template(
                 vec![
                     TemplatePart::Expr(l_ref),
-                    TemplatePart::Text(format!(", {b}")),
+                    TemplatePart::Text(format!("{separator}{b}")),
                 ],
                 span,
             );
@@ -479,7 +560,7 @@ fn join_two(left: Expr, right: Expr, span: Span) -> Expr {
             let joined = Expr::Template(
                 vec![
                     TemplatePart::Expr(l_ref.clone()),
-                    TemplatePart::Text(", ".into()),
+                    TemplatePart::Text(separator.into()),
                     TemplatePart::Expr(r_ref.clone()),
                 ],
                 span,
