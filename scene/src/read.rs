@@ -279,7 +279,7 @@ impl Snapshot {
                     None => {}
                 }
             }
-            at = input_read(facts, || self.parent(id));
+            at = input_read(facts, || self.presentation_parent(id));
         }
         false
     }
@@ -424,7 +424,7 @@ impl Snapshot {
         enter: &mut impl FnMut(&Item) -> bool,
     ) {
         let check_inert = live && self.authored_inert != 0;
-        let parent = if check_inert { self.parent(node) } else { None };
+        let parent = if check_inert { self.presentation_parent(node) } else { None };
         if parent.is_some_and(|id| self.navigation_covered(id)) {
             return;
         }
@@ -475,7 +475,17 @@ impl Snapshot {
             Vec::new()
         };
         let mut stack = Vec::new();
-        for &r in &self.roots {
+        let roots = self.roots.iter().copied();
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(
+                target_os = "linux",
+                target_os = "windows",
+                all(target_os = "macos", not(exact_host_appkit))
+            )
+        ))]
+        let roots = roots.chain(self.pane_presentations());
+        for r in roots {
             self.walk_preorder_with(r, true, &mut stack, &mut |_| visit(), &mut |item| {
                 out.push(item.node.node);
                 true
@@ -1052,5 +1062,23 @@ fn nearly_ordered_tab_entries_take_linear_comparisons() {
                 .eq([1].into_iter().chain(3..=visits).chain([2])));
             assert_eq!(comparisons.get() < 2 * visits as usize, !seed_heap);
         }
+    }
+}
+
+impl Snapshot {
+    /// Input and reading order start anew at a surface presented above a hidden pane.
+    pub fn presentation_parent(&self, node: u32) -> Option<u32> {
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(
+                target_os = "linux",
+                target_os = "windows",
+                all(target_os = "macos", not(exact_host_appkit))
+            )
+        ))]
+        if !self.covered.is_empty() && self.presented_over_pane(node) {
+            return None;
+        }
+        self.parent(node)
     }
 }

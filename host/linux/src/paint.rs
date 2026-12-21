@@ -482,7 +482,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             view, &mut out, root, whole, false, navigation, native, &mut batch, sample, previous,
         );
     }
-    let dialogs = open_dialogs(view).into_iter().map(|id| (id, None));
+    let dialogs = open_dialogs(view.companion).map(|id| (id, None));
     let menus = view
         .menus
         .into_iter()
@@ -537,18 +537,13 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
 }
 
 /// The open dialogs' nodes, in the order they were opened.
-fn open_dialogs(view: &View<'_>) -> Vec<u32> {
-    let named = |id: &String| {
-        let mut nodes = view.companion.nodes.iter();
-        nodes
-            .find(|(_, m)| m.id.as_ref() == Some(id))
-            .map(|(&node, _)| node)
-    };
-    view.companion
-        .open_modals
-        .iter()
-        .filter_map(named)
-        .collect()
+pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
+    companion.open_modals.iter().filter_map(|id| {
+        companion
+            .nodes
+            .iter()
+            .find_map(|(&node, m)| (m.id.as_ref() == Some(id)).then_some(node))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

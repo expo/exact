@@ -77,13 +77,21 @@ where
         Some((colors.role(Field)?, colors.role(FieldText)?))
     }
 
+    pub(super) fn refresh_presentations(&mut self) {
+        let dialogs = crate::paint::open_dialogs(&self.companion);
+        let menus = self.menus.stack.iter().map(|m| m.root.node);
+        self.snapshot.present_over_panes(dialogs.chain(menus));
+    }
+
     pub(super) fn refresh_navigation(&mut self) {
+        self.refresh_presentations();
         let navigation = crate::navigation::Navigation::read(
             &self.snapshot,
             &self.companion,
             self.engine.selected_tab_orders(),
             self.palette(),
         );
+        let depth = self.menus.stack.len();
         if (navigation.visit, &navigation.panels)
             != (self.navigation.visit, &self.navigation.panels)
         {
@@ -93,6 +101,9 @@ where
             self.menus.refresh(&self.snapshot, &self.companion, |n| {
                 navigation.covered(&self.snapshot, n)
             });
+        }
+        if self.menus.stack.len() != depth {
+            self.refresh_presentations();
         }
         self.navigation = navigation;
         self.navigation.back = self.engine.back_top_visit().is_some();

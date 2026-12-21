@@ -240,8 +240,6 @@ pub enum AudioEvent {
 pub struct TerminalCompanion {
     pub revision: u64,
     pub open_modals: Vec<String>,
-    /// Direct mounts keep inactive split roots in the scene for later reuse.
-    pub inactive_panes: Vec<u32>,
     pub nodes: BTreeMap<u32, TerminalNodeMeta>,
     #[cfg(feature = "desktop-audio")]
     pub audio: BTreeMap<u32, AudioTrack>,
@@ -352,13 +350,14 @@ fn carried_bool(row: &TextNode, prop: PropId) -> bool {
 // not carry extra companion fields. Unknown columns take the full path.
 fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
     use PropId::{AccessibilityPosInSet, AccessibilitySetSize, ListItemKey};
-    if row.properties.carried().is_none_or(|set| {
-        set.rows().iter().all(|(id, _)| {
-            matches!(
-                PropId::from_wire(*id),
-                Some(AccessibilityPosInSet | AccessibilitySetSize | ListItemKey)
-            )
-        })
+    let Some(set) = row.properties.carried() else {
+        return false;
+    };
+    if set.rows().iter().all(|(id, _)| {
+        matches!(
+            PropId::from_wire(*id),
+            Some(AccessibilityPosInSet | AccessibilitySetSize | ListItemKey)
+        )
     }) {
         return false;
     }
@@ -377,16 +376,12 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
     meta.negative_tab_index = negative_tab_index(row);
     meta.retain_focus = carried_bool(row, PropId::RetainFocus);
     meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
-    meta.markup_markdown =
-        carried_str(row, PropId::Markup).is_some_and(|m| m.eq_ignore_ascii_case("markdown"));
+    meta.markup_markdown = carried::markdown_in(Some(set.as_ref()));
     meta.background_material = carried_str(row, PropId::BackgroundMaterial);
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
-    meta.toggle = row
-        .properties
-        .carried()
-        .is_some_and(|set| set.get(PropId::AccessibilityPressed as u16).is_some());
+    meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
 }
 
@@ -461,6 +456,19 @@ where
         previous: Option<&TerminalCompanion>,
     ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
         self.take_companion::<false>(previous)
+    }
+
+    /// Apply the direct mount's split projection alongside the revision just taken.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "windows",
+        all(target_os = "macos", not(exact_host_appkit))
+    ))]
+    pub fn cover_display_panes(&self, scene: &mut exact_scene::Snapshot) {
+        if ROUTES && !self.plan.route_splits.is_empty() {
+            let panes = self.session.iter().flat_map(Session::inactive_panes);
+            scene.cover_panes(panes.filter_map(|id| self.view.numbers.held(id)));
+        }
     }
 
     /// The pixel painter reads plain, passive boxes directly from the scene.
@@ -593,7 +601,7 @@ where
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             if preferences(row, paint.as_ref().and_then(|p| p.placeholder)) != prev.preferences
-                || carried_str(row, PropId::Markup).is_some_and(|m| m.eq_ignore_ascii_case("markdown")) != prev.markup_markdown
+                || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
                 || carried_str(row, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
@@ -712,40 +720,17 @@ where
         let Some(session) = self.session.as_mut() else {
             return Ok(false);
         };
-        let raw_reader = session.reader();
-        let modal_slot = modal_node.and_then(|n| self.view.numbers.resolve(&raw_reader, n));
-        let mut target_slot = node.and_then(|n| self.view.numbers.resolve(&raw_reader, n));
-        let mut chosen = None;
-        while let Some(slot) = target_slot {
-            if session.handler(slot, exact_plan::EventKind::Key).is_some() {
-                chosen = Some(slot);
-                break;
-            }
-            if modal_slot == Some(slot) {
-                break;
-            }
-            target_slot = raw_reader
-                .get(slot)
-                .and_then(|r| r.layout)
-                .and_then(|l| l.parent);
-        }
-        // Fallback: when a modal is open, never bubble out to the page root; check only
-        // the modal root itself. Otherwise fall back to root slots.
-        if chosen.is_none() {
-            if let Some(ms) = modal_slot {
-                if session.handler(ms, exact_plan::EventKind::Key).is_some() {
-                    chosen = Some(ms);
-                }
-            } else {
-                for &root in &self.view.sites.roots {
-                    if session.handler(root, exact_plan::EventKind::Key).is_some() {
-                        chosen = Some(root);
-                        break;
-                    }
-                }
-            }
-        }
-        let Some(slot) = chosen else {
+        let reader = session.reader();
+        let resolve = |n| self.view.numbers.resolve(&reader, n);
+        let modal = modal_node.and_then(resolve);
+        let listens =
+            |&id: &exact_core::SlotId| session.handler(id, exact_plan::EventKind::Key).is_some();
+        // Key events stop at the presented dialog, even when its owner is hidden.
+        let target = node
+            .and_then(resolve)
+            .and_then(|id| reader.ancestor(id, |at| Some(at) == modal || listens(&at)));
+        let fallback = || self.view.sites.roots.iter().copied().find(listens);
+        let Some(slot) = target.or(modal).or_else(fallback).filter(listens) else {
             return Ok(false);
         };
         let cmds_before = session.commands().len();
@@ -854,19 +839,14 @@ where
                 let item = scene.item(node)?.node;
                 let flags = scene.row::<Authored>(node).map_or(0, |(a, _)| a.state);
                 let enabled = item.flags & flag::DISABLED == 0;
-                let mut keys = Vec::new();
-                if enabled {
-                    for key in shortcuts
-                        .as_deref()
-                        .unwrap_or_default()
-                        .split_ascii_whitespace()
-                        .filter_map(&normalize)
-                    {
-                        if claimed.insert(key.clone()) {
-                            keys.push(key);
-                        }
-                    }
-                }
+                let keys = shortcuts
+                    .as_deref()
+                    .filter(|_| enabled)
+                    .unwrap_or_default()
+                    .split_ascii_whitespace()
+                    .filter_map(&normalize)
+                    .filter(|key| claimed.insert(key.clone()))
+                    .collect();
                 Some(DesktopCommand {
                     node,
                     generation: item.generation,
@@ -1101,31 +1081,10 @@ where
         };
         let reader = session.style_reader();
         let raw_reader = session.reader();
-        let split = SPARSE && ROUTES && !self.plan.route_splits.is_empty();
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "windows",
-            all(target_os = "macos", not(exact_host_appkit))
-        ))]
-        if split {
-            companion.inactive_panes.extend(
-                session
-                    .folded_panes()
-                    .filter_map(|id| self.view.numbers.held(id)),
-            );
-        }
         let mut sheets = Vec::new();
         let plain = TerminalNodeMeta::plain();
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
-            if split
-                && row
-                    .layout
-                    .is_some_and(|l| l.display == exact_core::style_ir::Display::None)
-                && publication::is_split_placeholder(row)
-            {
-                companion.inactive_panes.push(node_num);
-            }
             let box_size = [item.node.width, item.node.height];
             let slot_id = row.id;
             let mut meta = TerminalNodeMeta::plain();

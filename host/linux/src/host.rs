@@ -10,7 +10,7 @@ use crate::answer::{Answer, HttpAnswer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
-use crate::paint::{field_value, paint_with, scroll_limit, Effect, Painted, View};
+use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
@@ -616,6 +616,7 @@ where
                     let open = self.engine.open_modals();
                     if self.companion.open_modals != open {
                         self.companion.open_modals = open;
+                        self.refresh_presentations();
                         self.stale = true;
                     }
                 }
@@ -660,8 +661,7 @@ where
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = self.engine.image_and_vector_rows()?;
                 }
-                self.snapshot
-                    .cover_panes(&self.companion.inactive_panes, &companion.inactive_panes);
+                self.engine.cover_display_panes(&mut self.snapshot);
                 self.companion = companion;
                 self.refresh_navigation();
             } else {
@@ -961,6 +961,7 @@ where
                 }
             }
             self.menus.activate(binding);
+            self.refresh_presentations();
             self.stale = true;
             return Ok(());
         }
@@ -1017,6 +1018,7 @@ where
 
     pub(crate) fn dismiss_menu(&mut self, depth: usize) {
         self.menus.dismiss(depth);
+        self.refresh_presentations();
         self.stale = true;
     }
 
@@ -1147,13 +1149,17 @@ where
         keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
     }
 
+    fn focused_control(&self) -> Option<&Control> {
+        let focus = self.focus?;
+        let shown = self.presented.as_ref()?;
+        shown.controls.iter().find(|c| c.node == focus)
+    }
+
     /// The focus, if the presented frame shows it and it is enabled: the control a key
     /// acts on. A focus behind an open dialog, or one not yet shown, takes no key.
     fn live_focus(&self) -> Option<u32> {
-        let controls = self.presented.iter().flat_map(|shown| &shown.controls);
-        let shown = |focus: u32| controls.clone().any(|control| control.node == focus);
-        self.focus
-            .filter(|&focus| self.enabled(focus) && shown(focus))
+        let node = self.focused_control()?.node;
+        self.enabled(node).then_some(node)
     }
 
     fn editable(&self, node: u32) -> bool {
@@ -1258,25 +1264,16 @@ where
     /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
     fn step(&mut self, direction: Direction) {
         let stops = self.stops(false);
-        let shown = self.presented.as_ref();
-        let boxed = |node: u32| {
-            let controls = shown
-                .map(|painted| painted.controls.as_slice())
-                .unwrap_or(&[]);
-            controls
-                .iter()
-                .find(|control| control.node == node)
-                .map(|control| control.rect)
-        };
-        let next = match self.focus.and_then(|focus| Some((focus, boxed(focus)?))) {
-            Some((focus, from)) => {
+        let next = match self.focused_control() {
+            Some(control) => {
+                let focus = control.node;
                 let inner = stops.iter().find(|&&(stop, _)| self.inside(stop, focus));
                 match inner.filter(|_| self.container(focus)) {
                     Some(&(inner, _)) => Some(inner),
                     None => {
                         let others: Vec<_> =
                             stops.iter().copied().filter(|s| s.0 != focus).collect();
-                        (self.search)(direction, from, &others)
+                        (self.search)(direction, control.rect, &others)
                     }
                 }
             }
@@ -1303,9 +1300,9 @@ where
         let Some((_, mut top, _, height)) = self.snapshot.window_frame(node) else {
             return;
         };
-        let mut at = self.snapshot.parent(node);
+        let mut at = self.snapshot.presentation_parent(node);
         while let Some(scroller) = at {
-            at = self.snapshot.parent(scroller);
+            at = self.snapshot.presentation_parent(scroller);
             let Some((clip, most)) = self.port(scroller) else {
                 continue;
             };
