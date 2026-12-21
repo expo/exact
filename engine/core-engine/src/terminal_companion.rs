@@ -9,6 +9,7 @@ use alloc::collections::BTreeMap;
 use exact_core::scene_delta::{columns::Value as Column, StringProperty, TextNode};
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
 use exact_core_plan::vocab::PropId;
+use exact_engine_api::FieldAction;
 use exact_plan::{EventKind, Value};
 
 /// Input method preferences carried alongside a field's value.
@@ -772,21 +773,15 @@ where
         self.companion_event(node, kind, None)
     }
 
-    pub fn terminal_handles_field(
-        &self,
-        node: u32,
-        action: &exact_engine_api::FieldAction,
-    ) -> bool {
-        use exact_engine_api::FieldAction::{Blur, Focus};
+    pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
+        use FieldAction::{Blur, Focus};
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };
         let handles = |slot, kind| session.handler(slot, kind).is_some();
-        if handles(id, crate::input::field_kind(action)) {
-            return true;
-        }
-        if !self.view.sites.focus_bubbles || !matches!(action, Focus | Blur) {
-            return false;
+        let direct = handles(id, crate::input::field_kind(action));
+        if direct || !self.view.sites.focus_bubbles || !matches!(action, Focus | Blur) {
+            return direct;
         }
         let (_, bubble) = submit::focus_events(matches!(action, Focus));
         session
