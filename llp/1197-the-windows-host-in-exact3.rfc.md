@@ -458,8 +458,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     table](../host/windows/tests/sheet/app.rs).
   - Show at most six adjacent columns in the header and each mounted
     row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Browsing by five columns
-    keeps an overlap and changes neither the selection nor the draft.
+    active cell with the smallest shift. Offer three wider columns
+    for longer values and formulas. On a width change, show the
+    active column and preserve the range, draft and edit history.
+    Change only the view. Browse by five columns in compact mode or
+    two in the wider view to keep at least one column in common.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
@@ -502,6 +505,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - **Fill down** or Ctrl+D in the grid copies the applied sources
+    of the top row through a selection of at least two rows. Keep
+    the draft and selection. Record the rectangle as one edit and
+    ignore an immediate repeat. In formulas advance relative rows
+    by the destination offset. Accept a dollar sign before either
+    coordinate to fix it. Preserve case, spaces and literal text.
+    Refuse the entire fill before committing if a translated cell
+    would exceed 256 UTF-16 units. During replay, carry at most one
+    source and offset per cell. Resolve each final expression once
+    before calculation. [Check](../host/windows/tests/sheet/app.rs)
+    overlapping fills, a full grid, export, reopening and undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
