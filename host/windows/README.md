@@ -273,6 +273,19 @@ changes to **Reply ready** when a complete answer arrives. After
 Stop, a failed request or an invalid answer, look for **Reply incomplete**.
 The title contains no message text or model name.
 
+For one reply, choose **Flash off** in Review. Check that it reads
+**Flash on**, send the question and minimize the window. When the
+reply is ready, Local Chat asks Windows to flash the taskbar button
+once. Restoring the window clears the request. A failed or stopped
+reply stays quiet. Each new review starts with the option off.
+
+To offer this in another packaged local form, enable `post-attention`.
+Set `Sources::POST_ATTENTION` to the names of a boolean state for
+consent and a boolean derive for a complete response. Start both
+false. Reset consent on each new review. The display checks the
+state when it admits the POST and checks the derive when it accepts
+that request's final response.
+
 To watch an answer arrive, choose **Stream off** during Review.
 Check that it reads **Stream on**, then choose **Send once**.
 The choice lasts until you change it or choose **Models**. Use
@@ -773,6 +786,14 @@ Escape closes the preview, then returns to the list at the selected
 file. Changing the filter also closes Photos.
 An unavailable picture keeps its name and place. Choose **Preview**
 to try reading it again. Files skips offline data in a chosen folder.
+
+Files enables `paired-arrows` and sets `Sources::ROOT_ARROWS` to
+keep two matching arrow presses queued on the same frame. Opt in
+only when a single permanent root handles navigation and both steps
+operate on the same collection. Consume each step with `preventDefault()`.
+Changing focus cancels the second step. A fast reply to the first
+step waits until the display checks the next queued message.
+Modifiers and auto-repeat keep individual dispatch.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
