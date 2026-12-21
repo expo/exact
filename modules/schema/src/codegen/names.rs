@@ -16,7 +16,9 @@ pub(crate) enum Position {
     ViewBase,
     Presentation,
     Effect(LinuxAccess),
-    TypeAlias,
+    TypeKeyword,
+    Member,
+    PayloadCase,
     RecordResult,
     ViewType,
     CommandType,
@@ -45,13 +47,15 @@ macro_rules! words {
 const SWIFT: Host = Host {
     language: "Swift",
     keywords: words![
-        Any Protocol Self Type any as associatedtype async await break case catch class
-        continue default defer deinit do each else enum extension fallthrough false
+        Any Self as associatedtype await break case catch class
+        continue default defer deinit do else enum extension fallthrough false
         fileprivate for func guard if import in init inout internal is let nil open operator
-        precedencegroup private protocol public repeat rethrows return self some static
+        precedencegroup private protocol public repeat rethrows return self static
         struct subscript super switch throw throws true try typealias var where while
     ],
     conflicts: &[
+        (Member, words![Protocol Type]),
+        (TypeKeyword, words![any async each some]),
         (NumberType, &["Double"]),
         (EnumProtocol, &["CaseIterable"]),
         (StreamLoop, &["CancellationError"]),
@@ -104,7 +108,7 @@ const TYPESCRIPT: Host = Host {
     ],
     conflicts: &[
         (
-            TypeAlias,
+            TypeKeyword,
             words![any as bigint infer intrinsic keyof never object readonly symbol undefined unique unknown],
         ),
         (ListType, &["Array"]),
@@ -158,9 +162,9 @@ pub fn host_identifiers() -> BTreeSet<&'static str> {
         .collect()
 }
 
-fn quoted<'a>(host: &'static Host, name: &'a str) -> impl fmt::Display + 'a {
+fn quoted<'a>(host: &'static Host, name: &'a str, at: Position) -> impl fmt::Display + 'a {
     fmt::from_fn(move |f| {
-        if host.keywords.contains(&name) {
+        if host.keywords.contains(&name) || host.reserves(name, at) {
             write!(f, "`{name}`")
         } else {
             f.write_str(name)
@@ -170,7 +174,21 @@ fn quoted<'a>(host: &'static Host, name: &'a str) -> impl fmt::Display + 'a {
 
 /// Backticks are source syntax. Keep the original name for dispatch and coding keys.
 pub fn swift_member(name: &str) -> impl fmt::Display + '_ {
-    quoted(&SWIFT, name)
+    quoted(&SWIFT, name, Member)
+}
+
+pub fn swift_type_name(name: &str) -> impl fmt::Display + '_ {
+    quoted(&SWIFT, name, TypeKeyword)
+}
+
+// Swift permits Type and Protocol on cases with associated values.
+pub fn swift_command(command: &crate::ViewCommandDecl) -> impl fmt::Display + '_ {
+    let at = if command.args.is_empty() {
+        Member
+    } else {
+        PayloadCase
+    };
+    quoted(&SWIFT, &command.name, at)
 }
 
 /// Call sites accept bare keyword labels except for the argument modifier.
@@ -182,12 +200,12 @@ pub fn swift_label(name: &str) -> &str {
 }
 
 pub(crate) fn kotlin(name: &str) -> impl fmt::Display + '_ {
-    quoted(&KOTLIN, name)
+    quoted(&KOTLIN, name, Member)
 }
 
 // '$' cannot occur in a schema identifier, so aliases never hide declared names.
 pub(super) fn ts(name: &str, at: Position) -> Cow<'_, str> {
-    if TYPESCRIPT.keywords.contains(&name) || (at == TypeAlias && conflict(name, at).is_some()) {
+    if TYPESCRIPT.keywords.contains(&name) || (at == TypeKeyword && TYPESCRIPT.reserves(name, at)) {
         format!("${name}").into()
     } else {
         name.into()
@@ -299,14 +317,19 @@ pub(super) fn rust_shim(schema: &ModuleSchema, slice: &str) -> String {
     format!("{prefix}{}Shim", pascal_slug(slice))
 }
 
-fn conflict(name: &str, at: Position) -> Option<&'static Host> {
-    HOSTS.iter().find(|host| {
-        host.conflicts.iter().any(|&(position, names)| {
+impl Host {
+    fn reserves(&self, name: &str, at: Position) -> bool {
+        self.conflicts.iter().any(|&(position, names)| {
             (at == position
+                || (position == Member && at == TypeKeyword)
                 || (position == Field && matches!(at, Argument | CommandArgument | Property)))
                 && names.contains(&name)
         })
-    })
+    }
+}
+
+fn conflict(name: &str, at: Position) -> Option<&'static Host> {
+    HOSTS.iter().find(|host| host.reserves(name, at))
 }
 
 pub(crate) fn check(

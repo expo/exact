@@ -18,6 +18,31 @@ pub(super) fn meter_bindings(contract: &str) -> String {
 }
 
 #[test]
+fn contextual_names_keep_their_spelling_in_calls_and_commands() {
+    let bindings = meter_bindings(
+        "module:
+  async any() -> string
+  view meter-view:
+    command Protocol(label: string) once
+    command Type() once
+",
+    );
+    for expected in [
+        "func any(context:",
+        "provider.any(context:args:)",
+        "case Protocol(label: String)",
+        "perform(.Protocol(label:",
+        "case `Type`",
+        "perform(.`Type`)",
+    ] {
+        assert!(
+            bindings.contains(expected),
+            "missing {expected} in {bindings}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "type-checks the provider adapters against both Apple SDKs"]
 fn compile_provider_names() {
     let temp = tempfile::tempdir().unwrap();

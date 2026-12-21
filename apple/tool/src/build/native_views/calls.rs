@@ -58,7 +58,7 @@ pub(super) fn encode(schema: &ModuleSchema, ty: &TypeRef) -> String {
 }
 
 fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
-    let name = codegen::swift_member(name);
+    let name = codegen::swift_type_name(name);
     if !fields
         .iter()
         .any(|f| f.optional || matches!(f.ty, TypeRef::Option { .. }))
@@ -91,7 +91,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         writeln!(
             out,
             "extension {}: Codable {{}}",
-            codegen::swift_member(&e.name)
+            codegen::swift_type_name(&e.name)
         )
         .unwrap();
     }

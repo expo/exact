@@ -2,7 +2,9 @@
 //! decoding and dispatch so providers never have to parse a props dictionary.
 use super::calls::{encode, input};
 use exact_module_schema::{
-    codegen::{pascal_slug, swift_event, swift_label, swift_member, swift_type, swift_view},
+    codegen::{
+        pascal_slug, swift_command, swift_event, swift_label, swift_member, swift_type, swift_view,
+    },
     FieldDecl, ModuleSchema, TypeRef,
 };
 use std::fmt::Write;
@@ -85,7 +87,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out
         if !view.commands.is_empty() {
             out.push_str("  enum Command {\n");
             for command in &view.commands {
-                let mut case = swift_member(&command.name).to_string();
+                let mut case = swift_command(command).to_string();
                 if !command.args.is_empty() {
                     let params = command
                         .args
@@ -111,7 +113,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out
             );
             for command in &view.commands {
                 let name = &command.name;
-                let member = swift_member(name);
+                let member = swift_command(command);
                 writeln!(out, "    case {name:?}:").unwrap();
                 if command.args.is_empty() {
                     writeln!(out, "      try perform(.{member})").unwrap();

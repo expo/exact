@@ -336,10 +336,10 @@ fn native_package(
 }
 
 pub(crate) mod names;
-use names::Position::{Argument, TypeAlias};
+use names::Position::{Argument, Operation, TypeKeyword};
 pub use names::{
-    host_identifiers, pascal_slug, swift_event, swift_label, swift_member, swift_provider,
-    swift_view,
+    host_identifiers, pascal_slug, swift_command, swift_event, swift_label, swift_member,
+    swift_provider, swift_type_name, swift_view,
 };
 use names::{
     kotlin, kotlin_case, pascal_ident, rust, rust_args, rust_case, rust_command, rust_event,
@@ -413,7 +413,7 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
         writeln!(
             out,
             "public struct {}: Sendable, Equatable {{",
-            swift_member(&s.name)
+            swift_type_name(&s.name)
         )
         .unwrap();
         emit_swift_fields(out, &s.fields);
@@ -479,7 +479,7 @@ fn emit_swift_enum(out: &mut String, e: &EnumDecl) {
     writeln!(
         out,
         "public enum {}: String, Sendable, Equatable, CaseIterable {{",
-        swift_member(&e.name)
+        swift_type_name(&e.name)
     )
     .unwrap();
     for m in &e.members {
@@ -599,7 +599,7 @@ impl fmt::Display for SwiftType<'_> {
             TypeRef::List { item, .. } => write!(f, "[{}]", SwiftType(item, false))?,
             TypeRef::Handle { .. } => f.write_str("ModuleHandleRef")?,
             TypeRef::Named { name } => {
-                write!(f, "{}", swift_member(name))?;
+                write!(f, "{}", swift_type_name(name))?;
                 ends_opt = name.ends_with('?');
             }
         }
@@ -1006,8 +1006,8 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
     .unwrap();
     writeln!(out, "declare module {:?} {{", schema.package_id).unwrap();
     let mut aliases = BTreeSet::new();
-    let mut declaration = |out: &mut String, kind: &str, name: &str| {
-        let ident = ts(name, TypeAlias);
+    let mut declaration = |out: &mut String, kind: &str, name: &str, at| {
+        let ident = ts(name, at);
         if ident != name {
             aliases.insert(name.to_owned());
             write!(out, "  {kind} {ident}").unwrap();
@@ -1016,7 +1016,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
         }
     };
     for e in &schema.enums {
-        declaration(&mut out, "type", &e.name);
+        declaration(&mut out, "type", &e.name, TypeKeyword);
         out.push_str(" = ");
         for (i, m) in e.members.iter().enumerate() {
             if i > 0 {
@@ -1027,7 +1027,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
         out.push_str(";\n");
     }
     for s in &schema.shapes {
-        declaration(&mut out, "interface", &s.name);
+        declaration(&mut out, "interface", &s.name, TypeKeyword);
         out.push_str(" {\n");
         for f in &s.fields {
             let opt = if f.optional { "?" } else { "" };
@@ -1036,7 +1036,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
         writeln!(out, "  }}").unwrap();
     }
     for op in &schema.operations {
-        declaration(&mut out, "function", &op.name);
+        declaration(&mut out, "function", &op.name, Operation);
         out.push('(');
         for (i, f) in op.args.iter().enumerate() {
             if i > 0 {
@@ -1048,7 +1048,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
         writeln!(out, "): Promise<{}>;", TsType(&op.result)).unwrap();
     }
     for name in aliases {
-        writeln!(out, "  export {{ {} as {name} }};", ts(&name, TypeAlias)).unwrap();
+        writeln!(out, "  export {{ {} as {name} }};", ts(&name, TypeKeyword)).unwrap();
     }
     writeln!(out, "}}").unwrap();
     GeneratedFile {
@@ -1166,7 +1166,7 @@ impl fmt::Display for TsType<'_> {
             TypeRef::Option { inner } => write!(f, "{} | null", TsType(inner)),
             TypeRef::List { item, .. } => write!(f, "Array<{}>", TsType(item)),
             TypeRef::Handle { handle_kind, .. } => write!(f, "ExactHandle<{handle_kind:?}>"),
-            TypeRef::Named { name } => f.write_str(&ts(name, TypeAlias)),
+            TypeRef::Named { name } => f.write_str(&ts(name, TypeKeyword)),
         }
     }
 }

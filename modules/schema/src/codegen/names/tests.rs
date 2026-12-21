@@ -344,12 +344,15 @@ fn keyword_spellings_are_confined_to_source_identifiers() {
         assert!(kt.contains(&format!("require({} >= 0L)", kotlin(arg))));
         assert!(kt.contains(&format!("\"{arg}: below minimum 0\"")));
         let flag = &schema.enums[0].name;
-        if TYPESCRIPT.keywords.contains(&flag.as_str()) || conflict(flag, TypeAlias).is_some() {
+        if TYPESCRIPT.keywords.contains(&flag.as_str()) || TYPESCRIPT.reserves(flag, TypeKeyword) {
             assert!(ts.contains(&format!("type ${flag} = ")));
             assert!(ts.contains(&format!("stateOfMeter: ${flag};")));
         }
-        if conflict(word, TypeAlias).is_some() {
-            assert!(ts.contains(&format!("function ${word}({word}: number)")));
+        if TYPESCRIPT.reserves(word, TypeKeyword) {
+            assert!(
+                ts.contains(&format!("export function {word}({word}: number)")),
+                "{ts}"
+            );
         }
         if TYPESCRIPT.keywords.contains(&word) {
             assert!(ts.contains(&format!("function ${word}(${word}: number)")));
@@ -445,8 +448,8 @@ answer{i}.then(value => value.{field}.toFixed());"#,
         let code = generate_swift6(&schema, "core", "ExactModules")
             .unwrap()
             .content;
-        let shape = swift_member(&record.name);
-        let flag = swift_member(&schema.enums[0].name);
+        let shape = swift_type_name(&record.name);
+        let flag = swift_type_name(&schema.enums[0].name);
         let args = args_name(&schema, op);
         let body = code.split_once("import ExactModules").unwrap().1;
         writeln!(
