@@ -357,8 +357,11 @@ The answer opens below a one-line preview of your question. Choose
 Page Up and Page Down move through the focused text. A reply can
 arrive while you type without taking focus from the draft.
 
-Use **Older**, **Newer** and **Latest** to read earlier replies
-without losing your draft. The window keeps up to eight earlier
+Choose **History** or press Ctrl+H to see earlier questions and
+replies in order. Select an exchange to read the full answer.
+Press Escape to return without changing the selection. **Older**,
+**Newer** and **Latest** step through replies without changing
+your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting
 a review leaves history and shows just the draft.
 
@@ -886,6 +889,11 @@ the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages
 and name searches. It keeps any new text you typed in the filter.
+Choose **Forward** or press Alt+Right or Browser Forward in the list
+to retrace those steps. The folder must still appear on the current
+page under the same name. After a text search, Forward opens page one
+without scanning file contents. Opening a folder directly, Up, Home
+and End search clear the forward history.
 Alt+Up opens the parent folder on its first page without filters.
 Ctrl+Home returns to the starting folder and clears the history.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
