@@ -412,6 +412,111 @@ component App:
 }
 
 #[test]
+fn seeded_external_paths_refuse_the_path_a_redirect_serves() {
+    // Each row holds an option, its entry, a redirect and a request under the entry.
+    let statistics = "/domain-extensions/statistics";
+    let rows = [
+        ("external_exact", "/de", "/old/../de", "/de"),
+        ("external_exact", "/", "/.", "/"),
+        (
+            "external_exact",
+            statistics,
+            "/old/../domain-extensions/statistics",
+            statistics,
+        ),
+        ("external_exact", "/de/one", "/old/../de/:id", "/de/one"),
+        ("external_paths", "/whois", "/old/../whois/x", "/whois/x"),
+    ];
+    let redirects: String = rows
+        .iter()
+        .map(|(_, _, source, _)| format!("  redirect \"{source}\" -> lookup\n"))
+        .collect();
+    let source = format!(
+        r#"routes nav:
+  lookup "/de/whois-lookup" render=build
+  domain "/domain-extensions/:tld" render=build pages=["com"]
+{redirects}  notfound render=build
+component App:
+  view:
+    text "Search"
+"#
+    );
+    let app = serde_json::json!({"app":{"id":"dev.exact.search","name":"Search"}});
+    // Without either option the static host answers each request with the redirect.
+    check_publication(
+        &app,
+        &source,
+        &format!(
+            "for(const row of {})assert.equal((await serve(row[3])).redirect,'/de/whois-lookup',row[3]);",
+            serde_json::json!(rows)
+        ),
+    );
+    let mut accepted = Vec::new();
+    for (key, entry, redirect, _) in rows {
+        let mut manifest = app.clone();
+        manifest["web_routes"] = serde_json::json!({key:[entry]});
+        let (dir, refused) = crate::tests::build_app(&manifest.to_string(), &source, false);
+        // The prefix refusal names the redirect alone.
+        let named = |d: &crate::Diagnostic| {
+            d.message.contains(key)
+                && d.message.ends_with(redirect)
+                && (key == "external_paths" || d.message.contains(&format!("Remove {entry} from")))
+        };
+        if !refused.findings.iter().any(named) || dir.path().join("out").exists() {
+            accepted.push((entry, redirect, refused.findings));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+/// Route admission decides which path a redirect serves with the Rust
+/// canonicalizer, and the static host serves it with its JavaScript port.
+#[test]
+fn seeded_static_host_canonicalizes_like_route_admission() {
+    let parts = [
+        "/", "/", "\\", ".", "..", "%2e", "%2E", ".%2e", "%2E.", "%2e%2E", "?", "#", " ", "\t",
+        "\n", "\r", "\0", "\x7f", "%", "%64", "é", "\"", "<", "^", "`", "{", "|", "'", "+", ":id",
+        "de", "old", "a.b",
+    ];
+    let mut seed = 7067u32;
+    let mut next = |n| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as usize % n
+    };
+    let mut cases: Vec<_> = ["/old/../de", "/.", "/old/../de/:id", "/old/%2E./de#top"]
+        .map(str::to_owned)
+        .into();
+    for _ in 0..100_000 {
+        let mut raw = String::new();
+        for _ in 0..1 + next(12) {
+            if next(4) != 0 {
+                raw.push('/');
+            }
+            raw.push_str(parts[next(parts.len())]);
+        }
+        cases.push(raw);
+    }
+    let pairs: Vec<_> = cases
+        .iter()
+        .map(|raw| (raw, exact_route::canonical(raw)))
+        .collect();
+    let output = crate::tests::bun::run(&format!(
+        r#"
+import {{canonical}} from './serve/route-pattern.js';
+for (const [raw, rust] of {}) {{
+  if (canonical(raw) !== rust) throw Error(JSON.stringify([raw, canonical(raw), rust]));
+}}
+"#,
+        serde_json::to_string(&pairs).unwrap()
+    ));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn seeded_external_paths_do_not_publish_cold_documents() {
     let source = r#"routes nav:
   home "/" render=build

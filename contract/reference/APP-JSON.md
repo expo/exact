@@ -355,7 +355,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/READM
 |---|---|---|
 | `web` | `{ url_states, snapshots }` | The finite URL states a static build publishes and their snapshots; see [URL snapshots](../../web/README.md#url-snapshots). |
 | `web_host` | `patterns` or `exact-path` | Whether the host that serves the build routes by pattern (`patterns`, default) or only by exact path (`exact-path`). A single client shell needs `patterns`. |
-| `web_routes` | object | `client_shell` publishes one document for all client routes. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Only the latter accepts `/`. Matching root-relative links use browser navigation and stay out of static publication. Queries and fragments pass through unchanged. A trailing slash changes an exact match. See [web authoring](../../web/AUTHORING.md). With `reserved_literals`, an earlier literal path reserves that URL. Two capture patterns can overlap if all literals in the table use only ASCII letters, digits, `-`, `.`, `_` or `~`. At the first literal opposite a capture, the earlier row must hold the literal. It owns every shared URL, including in tabs. This option excludes typed parameters and redirects. Static pages require disjoint capture patterns. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. |
+| `web_routes` | object | `client_shell` publishes one document for all client routes. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, an earlier literal path reserves that URL. Two capture patterns can overlap if all literals in the table use only ASCII letters, digits, `-`, `.`, `_` or `~`. At the first literal opposite a capture, the earlier row must hold the literal. It owns every shared URL, including in tabs. This option excludes typed parameters and redirects. Static pages require disjoint capture patterns. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. |
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |
@@ -368,3 +368,27 @@ Switches for `exact --static-web build`. See the [web reference](../../web/READM
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
 | `web_tooltips` | object | How manual tooltips show: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
+
+### Paths another site serves
+
+When several sites share an origin, list the paths that another site serves. Send those requests to that site before this app's fallback. The browser loads a matching link as a document and keeps its query and fragment. The publisher leaves these links out of static publication and prefetch. The [website guide](../../web/AUTHORING.md) shows which links match.
+
+```json
+{
+  "web_routes": {
+    "external_paths": ["/docs"],
+    "external_exact": ["/", "/de", "/domain-extensions/statistics"]
+  }
+}
+```
+
+- `external_paths` lists prefixes. `/docs` matches `/docs` and `/docs/intro` but not `/docstore`. A prefix cannot be `/`.
+- `external_exact` lists individual paths. `/de` matches `/de?from=app#top` but neither `/de/` nor `/de/whois-lookup`.
+
+Write each entry with one leading slash, no query or fragment and no trailing slash except in `/` itself. Use nonempty segments of ASCII letters, digits and `-._~`, excluding `.` and `..`. Exact compares paths as written, case-sensitively. It refuses a repeated entry, a prefix inside another prefix and an exact path under a listed prefix.
+
+`exact check web` and the web build also refuse an entry for a path this app serves:
+
+- **Routes.** A literal route serves its own path. List `/` only if this app does not serve the root. A capture serves every value unless the route lists its pages. With `pages=["com", "org"]`, `/domain-extensions/:tld` leaves `/domain-extensions/statistics` to the other site. Listing `statistics` there, or removing the page list, makes the entry a conflict.
+- **Redirects.** A redirect serves its source as written and the canonical path where the static host answers it. The host resolves `.` and `..` segments and drops a fragment before matching. `redirect "/old/../de" -> lookup` therefore answers `/de` and conflicts with the exact path `/de` and with the prefix `/de`. In a redirect with a capture, the host also decodes each literal segment, so `/d%65/:id` answers `/de/one`.
+- **Published files.** An entry cannot name a published file, a directory that holds a published `index.html`, or a path the publisher reserves, such as `/assets` and `/routes.json`.

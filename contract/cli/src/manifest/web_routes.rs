@@ -123,37 +123,43 @@ pub(crate) fn admit_external_paths(
         return Ok(());
     }
     if let Some(routes) = &file.routes {
-        let check_prefix = |pattern: &str, document: bool| {
-            if paths.prefixes.iter().any(|prefix| {
+        let overlaps = |pattern: &str, document: bool| {
+            paths.prefixes.iter().any(|prefix| {
                 let mut parts = pattern
                     .split('/')
                     .skip(1)
                     .chain(document.then_some("index.html"));
                 matches_segments(prefix, &mut parts)
-            }) {
-                return Err(format!(
-                    "Remove the web_routes.external_paths prefix that overlaps {pattern}"
-                ));
-            }
-            Ok(())
+            })
+        };
+        let refusal = |pattern: &str| {
+            format!("Remove the web_routes.external_paths prefix that overlaps {pattern}")
         };
         for row in routes.rows.iter().filter(|r| !r.notfound) {
             let document = manifest["web_routes"]["client_shell"] != true
                 && (!row.pattern.contains("/:") || row.fields.iter().any(|f| f.name == "pages"));
-            check_prefix(&row.pattern, document)?;
+            if overlaps(&row.pattern, document) {
+                return Err(refusal(&row.pattern));
+            }
         }
         for redirect in &routes.redirects {
-            let pattern = &redirect.from_pattern;
-            check_prefix(pattern, false)?;
-            // The static host decodes segments only for parameterized redirects.
-            for path in &paths.exact {
-                let mut parts = pattern.split('/').skip(1);
-                if path == pattern
-                    || (pattern.contains("/:")
-                        && matches_segments(path, &mut parts)
-                        && parts.next().is_none())
-                {
-                    return Err(format!("Remove {path} from web_routes.external_exact because it matches redirect {pattern}"));
+            let pattern = redirect.from_pattern.as_str();
+            // The router matches a source as written. The static host serves its
+            // canonical path and decodes segments only for parameterized redirects.
+            let served = exact_route::canonical(pattern);
+            for source in [pattern, served.as_str()] {
+                if overlaps(source, false) {
+                    return Err(refusal(pattern));
+                }
+                for path in &paths.exact {
+                    let mut parts = source.split('/').skip(1);
+                    if path == source
+                        || (source.contains("/:")
+                            && matches_segments(path, &mut parts)
+                            && parts.next().is_none())
+                    {
+                        return Err(format!("Remove {path} from web_routes.external_exact because it matches redirect {pattern}"));
+                    }
                 }
             }
         }
