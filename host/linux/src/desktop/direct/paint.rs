@@ -84,42 +84,41 @@ fn locate(run: &mut accesskit::Node, value: &str, layout: &pango::Layout, x: i32
     if value.is_empty() || layout.text().as_str() != value {
         return;
     }
-    let mut iter = layout.iter();
-    let mut boxes = Vec::new();
-    loop {
-        boxes.push((iter.index() as usize, iter.char_extents()));
-        if !iter.next_char() {
-            break;
-        }
-    }
     let rtl = layout.direction(0) == pango::Direction::Rtl;
-    if rtl {
-        boxes.reverse();
-    }
-    if boxes
-        .iter()
-        .map(|b| b.0)
-        .ne(value.char_indices().map(|(i, _)| i))
-    {
-        return;
-    }
     let (_, r) = layout.extents();
     let px = |i: i32| f64::from(i) / f64::from(pango::SCALE);
     let x0 = f64::from(x) + px(r.x());
     let y0 = f64::from(y) + px(r.y());
-    let (positions, widths): (Vec<f32>, Vec<f32>) = boxes
-        .into_iter()
-        .map(|(_, b)| {
-            let left = px(b.x()) - px(r.x());
-            let width = px(b.width());
-            let offset = if rtl {
-                px(r.width()) - left - width
-            } else {
-                left
-            };
-            (offset as f32, width as f32)
-        })
-        .unzip();
+    let mut positions = Vec::with_capacity(run.character_lengths().len());
+    let mut widths = Vec::with_capacity(run.character_lengths().len());
+    let mut bytes = value.char_indices();
+    let mut iter = layout.iter();
+    loop {
+        let next = if rtl { bytes.next_back() } else { bytes.next() };
+        if next.map(|(i, _)| i) != Some(iter.index() as usize) {
+            return;
+        }
+        let b = iter.char_extents();
+        let left = px(b.x()) - px(r.x());
+        let width = px(b.width());
+        let offset = if rtl {
+            px(r.width()) - left - width
+        } else {
+            left
+        };
+        positions.push(offset as f32);
+        widths.push(width as f32);
+        if !iter.next_char() {
+            break;
+        }
+    }
+    if bytes.next().is_some() {
+        return;
+    }
+    if rtl {
+        positions.reverse();
+        widths.reverse();
+    }
     run.set_bounds(accesskit::Rect::new(
         x0,
         y0,
