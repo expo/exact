@@ -139,8 +139,14 @@ Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
 the window. Where Windows offers media controls, try Pause and Play in
 Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
 Opt in only if other apps on the account may observe playback status.
-The panel uses the title “Player” for every track. Next and Previous
-remain window commands. Playback still works without the panel.
+The panel uses the title “Player” for every track.
+
+For a queue that wraps in both directions, set `Sources::SYSTEM_TRACKS`
+as well. Put one entry per track in the audio map and handle both
+`MediaTrackNext` and `MediaTrackPrevious` in the view. With at least
+two entries, minimizing the window gives the panel both commands.
+Restore the window to use its own media keys again. Playback still
+works without the panel.
 
 For local video, set `Sources::VIDEO` and supply an MP4 snapshot with
 MIME type `video/mp4`. Mount only one media element at a time. Use the
