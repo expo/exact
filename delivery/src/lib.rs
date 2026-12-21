@@ -12,14 +12,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
 mod evolution;
-pub use evolution::*;
+pub use evolution::{
+    check_beta_ota_evolution, check_plan_format_contract, CollectionEvolutionEntry,
+    EvolutionManifest, EvolutionRefusal, OtaEvolutionVerdict, PlanFormatContract,
+    PlanTableRequirements, VersionRange,
+};
 
 // Only the desktop tools prepare releases and symbolicate faults. Even
 // stripped functions can change the layout of the app's delivery archive.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use evolution::check_ga_ota_evolution;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod faults;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub use faults::*;
+pub use faults::{
+    symbolicate, validate_telemetry_tag_key, FaultKind, FaultRecord, FaultSinkQueue,
+    ReleaseIdentity, RollbackEvent, RollbackReason, SafeModeRefusal, SymbolArchive, SymbolLocation,
+    SymbolicatedFault, SymbolicationError, TelemetryRing, TelemetrySample,
+};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod prepare;
 
@@ -309,9 +319,10 @@ impl DeliveryBootstrap {
         Self::parse_checked(bytes, Some(now_secs))
     }
 
-    /// Verify the embedded root without consulting the device clock. The app
-    /// must launch offline even if the root has expired or the clock predates
-    /// its issuance. An online read rotates the root (LLP 1172.014 E5).
+    /// Applies every check of `parse_and_validate_at` except the device clock.
+    /// The embedded release must launch offline even if its root has expired
+    /// or the clock predates issuance. An online update can rotate an expired
+    /// root only with a valid successor (LLP 1172.014 E5, LLP 1193 D1).
     pub fn parse_for_launch(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {
         Self::parse_checked(bytes, None)
     }

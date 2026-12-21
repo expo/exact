@@ -89,6 +89,16 @@ impl VersionRange {
         self.min_reader_version >= 1 && self.min_reader_version <= self.written_version
     }
 
+    fn validate(self, surface: (Option<&str>, &str)) -> Result<(), EvolutionRefusal> {
+        if self.is_valid() {
+            Ok(())
+        } else {
+            Err(EvolutionRefusal::InvalidRange {
+                surface: surface_name(surface),
+            })
+        }
+    }
+
     pub const fn reads(self, version: u32) -> bool {
         self.is_valid() && version >= self.min_reader_version && version <= self.written_version
     }
@@ -148,30 +158,14 @@ pub enum EvolutionRefusal {
 }
 
 fn validate_manifest(m: &EvolutionManifest) -> Result<(), EvolutionRefusal> {
-    if !m.byte_store.is_valid() {
-        return Err(EvolutionRefusal::InvalidRange {
-            surface: "byte_store".into(),
-        });
-    }
+    m.byte_store.validate((None, "byte_store"))?;
     if let Some(save) = m.game_save {
-        if !save.is_valid() {
-            return Err(EvolutionRefusal::InvalidRange {
-                surface: "game_save".into(),
-            });
-        }
+        save.validate((None, "game_save"))?;
     }
     for (name, entry) in &m.collections {
-        if !entry.shape.is_valid() {
-            return Err(EvolutionRefusal::InvalidRange {
-                surface: format!("collection.{name}.shape"),
-            });
-        }
+        entry.shape.validate((Some(name), "shape"))?;
         if let Some(ops) = entry.outbox_ops {
-            if !ops.is_valid() {
-                return Err(EvolutionRefusal::InvalidRange {
-                    surface: format!("collection.{name}.outbox_ops"),
-                });
-            }
+            ops.validate((Some(name), "outbox_ops"))?;
         }
     }
     Ok(())
