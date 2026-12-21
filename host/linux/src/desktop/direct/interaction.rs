@@ -92,28 +92,21 @@ impl Model {
         let controls = &self.frame.controls;
         self.offsets
             .retain(|t, _| controls.iter().any(|c| c.target == *t && c.port.is_some()));
-        if let Some(e) = &self.suspended {
-            if !controls.iter().any(|c| {
-                c.kind == Kind::Field
-                    && !c.hidden
-                    && c.enabled
-                    && resumable(
-                        e.target,
-                        &e.value,
-                        e.sent,
-                        c.target,
-                        &c.title,
-                        self.frame.edit,
-                    )
-            }) {
-                self.suspended = None;
-            }
-        }
         let available = |target| {
             controls
                 .iter()
                 .find(|c| c.target == target && c.enabled && !c.hidden)
         };
+        if let Some(e) = &self.suspended {
+            let revision = self.frame.edit;
+            let current = available(e.target).is_some_and(|c| {
+                c.kind == Kind::Field
+                    && resumable(e.target, &e.value, e.sent, c.target, &c.title, revision)
+            });
+            if !current {
+                self.suspended = None;
+            }
+        }
         if let Some(edit) = self.editor.as_mut() {
             if let Some(c) = available(edit.target) {
                 if self.frame.edit >= edit.sent && c.title != edit.value {
