@@ -100,7 +100,7 @@ pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
     build_target_core_archive, build_target_dynamic_core_archive, build_tier2, core_archive_recipe,
-    link_wall_clock, CoreArchivePlan,
+    link_wall_clock, select_code, CoreArchivePlan,
 };
 pub mod dev_host;
 pub(crate) mod images;
@@ -1184,7 +1184,10 @@ fn build_at(
         hooks.attach_optional_bridges(app_dir, simulator, &mut header, &mut sources);
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
-        own.select_plan_updates(own.config.delivery_check || is_resident);
+        own.select_plan_updates(
+            own.config.delivery_check || is_resident,
+            app_bytecode.as_deref(),
+        );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         sources.swift(hooks.test_identifiers, "swift/TestIdentifiers");
         let ordinary_resident = resident.is_some_and(|(_, _, kind)| !kind.draws());

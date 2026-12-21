@@ -690,6 +690,9 @@ if [ "$use_core" = 1 ] && {
         { [ -z "$export_kit" ] && [ "$installed" = 0 ]; }
 }; then
     links="$stage/core-links.rs"
+    if [ "$has_ibc" = 1 ] && [ "$profile" != host-dev ]; then
+        host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
+    fi
     rustflags="--cfg exact_core_product $rustflags"
 fi
 sysroot=""
