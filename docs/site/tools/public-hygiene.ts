@@ -44,8 +44,9 @@ export const LEGACY_LEAK_CEILING: Record<string, Partial<Record<HygieneProblemKi
 };
 
 const TODO_CHECKBOX = /^(?:\s*>)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[\s\]/;
-const LLP_CITATION =
-  /(?:\bLLP(?:[ \t]+|-)\d+(?:\.\d+)*\b|(?:^|[\s(`"'])(?:\.\.?\/|\/|(?:[a-zA-Z0-9._-]+\/)+\.\.\/)?llp\/[a-zA-Z0-9._-]+|github\.com\/expo\/exact\/(?:blob|tree|raw|edit)\/[^)\s"']+\/llp\/[a-zA-Z0-9._-]+)/i;
+const LLP_CITATION = /\bLLP(?:\s+|-)\d+\b/i;
+const LLP_PATH = /(?:^|[\s(`<"'])(?:\.{0,2}\/|(?:[\w.-]+\/)+\.\.\/)?llp\//i;
+const LLP_URL = /\b(?:github\.com|raw\.githubusercontent\.com)\/expo\/exact\/(?:[^)\s"']+\/)?llp\//i;
 const INTERNAL_TRACKER_LINK = /(?:^|[\s(`"'])(?:\.\.\/)*issues\/[^\s)'"]+\.md\b|\bdiary\.md\b|\bissues\.md\b/;
 const INTERNAL_HARNESS =
   /\bEXACT_BLESS\b|\bcensus_tests\b|\bpieces\.toml\b|\bowners\.toml\b|\bscripts\/gate\b|\bscripts\/queue\b|\bcargo test -p exact-/;
@@ -132,7 +133,8 @@ export function findHygieneProblems(markdown: string, source: string): HygienePr
       !isProse &&
       ((source === '@main/contract/reference/DIAGNOSTICS.md' && /^(?:\d+:\d+ )?\[[\w-]+\] /.test(line)) ||
         (source === '@main/diag/REFERENCE.md' && /^ {4}\[[\w-]+\] /.test(line)));
-    if (!compilerReport && LLP_CITATION.test(line)) {
+    const wrappedCitation = /\bLLP\s*$/i.test(line) && /^\s*\d+\b/.test(lines[i + 1] ?? '');
+    if (!compilerReport && (LLP_CITATION.test(line) || wrappedCitation || LLP_PATH.test(line) || LLP_URL.test(line))) {
       problems.push({ kind: 'llp-citation', line: lineNumber, snippet });
     }
     if (INTERNAL_TRACKER_LINK.test(line)) {

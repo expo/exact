@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { join, resolve } from 'node:path';
 import { sections } from '../constants/navigation.ts';
+import citations from './llp-citations.json';
 import {
   AUTO_GENERATED_MAIN_SOURCES,
   LEGACY_LEAK_CEILING,
@@ -103,19 +104,11 @@ describe('public-hygiene helpers', () => {
     ]);
   });
 
-  test('catches lowercase, hyphenated, root-relative, nested, and exact GitHub LLP links while allowing external ibex RFCs', () => {
-    const sample = [
-      'See llp 1183.007 and LLP-1183.',
-      'See [root](/llp/1183.007-lit-3d.rfc.md), [dot](./llp/1183.007.md), and [nested](docs/../llp/1183.007.md).',
-      'See https://github.com/expo/exact/blob/main/llp/1183.007-lit-3d.rfc.md.',
-      'See [ibex RFC](https://github.com/expo/ibex3/blob/main/llp/0006.005-capability-security-model.rfc.md).',
-      'Crate path `apps/llp/src/lib.rs` is not an LLP document.',
-    ].join('\n');
-    expect(findHygieneProblems(sample, '@main/game/GUIDE.md').map(p => [p.kind, p.line])).toEqual([
-      ['llp-citation', 1],
-      ['llp-citation', 2],
-      ['llp-citation', 3],
-    ]);
+  test('guides and tool output agree on which design references are internal', () => {
+    for (const [text, internal] of citations as [string, boolean][]) {
+      const problems = findHygieneProblems(text, '@main/game/GUIDE.md');
+      expect(problems.map(p => p.kind), text).toEqual(internal ? ['llp-citation'] : []);
+    }
   });
 
   test('enforces legacy ceilings per problem kind and flags stale or zero ceilings', () => {
