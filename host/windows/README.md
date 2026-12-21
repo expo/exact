@@ -202,6 +202,12 @@ complete exchanges of at most 10,000 UTF-16 units each. Starting
 a review leaves history and shows just the draft. Choosing **Models**
 or closing the window clears the history.
 
+**Copy reply** puts just the displayed answer on the Windows
+clipboard. Clipboard history may keep a copy. **Save as .md** lets
+you choose a new file for the same text. Neither action includes
+your question or draft. Both require a complete answer of at most
+20,000 UTF-16 units without a null character.
+
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received
 your message. Only review and send again if you want another request.
@@ -222,6 +228,11 @@ within 64 KiB and responses within 8 MiB. A single press can start
 one exchange while the window is idle. The host refuses automatic
 loads, query strings, credentials and custom headers. It cannot
 recover or replay a submission after interruption.
+
+To offer `copyText`, add the `copy-text` feature and grant
+`clipboard.write`. For `saveFile` with text, use `text-export` and
+grant `fs.write doc:/`. LocalForm checks both operations against the
+same packaged app.json as the request. Each needs its own press.
 
 ## Read a conversation offline
 

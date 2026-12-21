@@ -3881,6 +3881,7 @@ grow = [
   [7, "Distinguish the first plain Enter from a repeat or composition commit in a multiline field (LLP 1197 D2)."],
   [99, "Deliver coalesced playback time and duration for one opted-in Windows media load (LLP 1197 D1)."],
   [163, "Serialize bounded seeks on the current Windows media load and invalidate clock reads and frames across a seek (LLP 1197 D1)."],
+  [12, "Check clipboard and chosen-document grants against the packaged manifest of a local form (LLP 1197 D1)."],
 ]
 
 [[piece]]
