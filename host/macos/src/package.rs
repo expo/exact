@@ -3,7 +3,6 @@
 use crate::{build::APPLE_SIGN_IN_PROFILE, MacosProduct};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -27,48 +26,16 @@ pub struct ReleaseOptions<'a> {
     pub export_host_pack: bool,
 }
 
-pub fn record_plan(
-    result: &mut Value,
-    app: &Path,
-    profile: &str,
-    unsigned: bool,
-    builder_error: Option<String>,
-) -> Result<String, String> {
-    let mut blockers: Vec<_> = builder_error.into_iter().collect();
-    let mut instruction = None;
-    if let Some(xml) = crate::build::plan_external_entitlements(app)? {
-        result["entitlements"] = json!(xml);
-        if unsigned {
-            instruction = Some(APPLE_SIGN_IN_PROFILE);
-            result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
-        } else {
-            blockers.push(crate::build::BuildError::AppleSignIn.to_string());
-        }
-    }
-    let state = if blockers.is_empty() {
-        "prepared"
-    } else {
-        "blocked"
-    };
-    result["state"] = json!(state);
-    result["blockers"] = json!(blockers);
-    let mut summary = format!("build macos ({profile}, plan): {state}");
-    for detail in blockers.iter().map(String::as_str).chain(instruction) {
-        summary.push(' ');
-        summary.push_str(detail);
-    }
-    Ok(summary)
-}
-
 impl ReleaseOptions<'_> {
     /// Fill the planned product's artifact fields after successful publication.
     pub fn record(
         &self,
-        result: &mut Value,
+        result: &mut serde_json::Value,
         product: &MacosProduct,
         package: Option<&MacosPackage>,
         flavor: &str,
     ) -> String {
+        use serde_json::json;
         let signed = if product.signed { "signed" } else { "unsigned" };
         let bundle = product.bundle.display();
         let mut summary = format!("build macos ({flavor}, {signed}): {bundle}");

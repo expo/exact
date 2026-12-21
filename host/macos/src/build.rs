@@ -400,12 +400,6 @@ struct PresentedApp {
 }
 
 impl PresentedApp {
-    fn external_entitlements(&self) -> Option<String> {
-        self.packages
-            .apple_sign_in
-            .then(|| crate::plist::module_entitlements(&self.packages))
-    }
-
     fn select(&self, config: &mut MacosAppConfig, release: bool) -> SelectedPlan {
         config.url_schemes = self.packages.url_schemes();
         if let Some(account) = &self.account {
@@ -491,7 +485,13 @@ impl PresentedApp {
     }
 }
 
-pub(super) fn plan_external_entitlements(app_dir: &Path) -> Result<Option<String>, String> {
+pub fn record_signing_plan(
+    result: &mut serde_json::Value,
+    app_dir: &Path,
+    unsigned: bool,
+    blockers: &mut Vec<String>,
+) -> Result<Option<&'static str>, String> {
+    // A plan checks signing inputs without staging or validating bundle resources.
     if !app_dir.join("modules").is_dir()
         || !contract::Manifest::read(app_dir)?.json["grants"]
             .as_array()
@@ -499,8 +499,17 @@ pub(super) fn plan_external_entitlements(app_dir: &Path) -> Result<Option<String
     {
         return Ok(None);
     }
-    let compiled = compile_presented_app(app_dir, None).map_err(|e| e.to_string())?;
-    Ok(compiled.external_entitlements())
+    let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
+    let packages = local::macos(&plan, app_dir)?;
+    if packages.apple_sign_in {
+        result["entitlements"] = crate::plist::module_entitlements(&packages).into();
+        if unsigned {
+            result["steps"] = serde_json::json!([APPLE_SIGN_IN_PROFILE]);
+            return Ok(Some(APPLE_SIGN_IN_PROFILE));
+        }
+        blockers.push(BuildError::AppleSignIn.to_string());
+    }
+    Ok(None)
 }
 
 fn compile_presented_app(
@@ -931,6 +940,16 @@ fn build_compiled(
     let signed = !options.unsigned;
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
+    let entitlements = if packages.apple_sign_in {
+        publish::signing_input(&stage_bundle)
+    } else {
+        local_work.join("ModuleEntitlements.plist")
+    };
+    let capture = hardened_runtime && !packages.purposes.is_empty();
+    if capture || packages.apple_sign_in {
+        fs::write(&entitlements, crate::plist::module_entitlements(packages))
+            .map_err(|e| e.to_string())?;
+    }
     if signed {
         let identity = identity.unwrap_or("-");
         sign_frameworks(&contents_dir, identity, hardened_runtime)?;
@@ -938,11 +957,8 @@ fn build_compiled(
         sign_cmd.args(["--force", "--sign", identity]);
         if hardened_runtime {
             sign_cmd.args(["--options", "runtime", "--timestamp"]);
-            if !packages.purposes.is_empty() {
-                let entitlements = local_work.join("ModuleEntitlements.plist");
-                let plist = crate::plist::module_entitlements(packages);
-                fs::write(&entitlements, plist).map_err(|e| e.to_string())?;
-                sign_cmd.arg("--entitlements").arg(entitlements);
+            if capture {
+                sign_cmd.arg("--entitlements").arg(&entitlements);
             }
         }
         package::checked(sign_cmd.arg(&stage_bundle), "codesign failed")?;
@@ -953,13 +969,6 @@ fn build_compiled(
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
     let bundle_bytes = directory_bytes(&stage_bundle).map_err(|e| e.to_string())?;
-    let entitlements = stage_bundle.with_extension("entitlements.plist");
-    let entitlements_path = if let Some(xml) = compiled.external_entitlements() {
-        fs::write(&entitlements, xml).map_err(|e| e.to_string())?;
-        Some(out_dir.join(entitlements.file_name().unwrap()))
-    } else {
-        None
-    };
     let mut product = MacosProduct {
         bundle: stage_bundle,
         executable: stage_exec,
@@ -969,7 +978,9 @@ fn build_compiled(
         no_std: selected.no_std,
         signed,
         hardened_runtime,
-        entitlements_path,
+        entitlements_path: packages
+            .apple_sign_in
+            .then(|| out_dir.join(entitlements.file_name().unwrap())),
         dsym_archive,
         executable_bytes,
         bundle_bytes,

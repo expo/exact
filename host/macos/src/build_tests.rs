@@ -849,7 +849,19 @@ fn seeded_macos_apple_sign_in_requires_external_signing_before_staging() {
     };
     let staging = build(false, false, None);
     assert!(staging.contains("app.contract/work"), "{staging}");
-    assert!(super::plan_external_entitlements(root).unwrap().is_none());
+    let mut unused: serde_json::Value = serde_json::from_str(approved).unwrap();
+    unused["host"]["macos"]["resources"] = serde_json::json!([
+        {"from":"missing.txt", "to":"Resources/hello.txt"}
+    ]);
+    fs::write(&manifest, unused.to_string()).unwrap();
+    let plan = || {
+        let mut result = serde_json::json!({});
+        let mut blockers = Vec::new();
+        super::record_signing_plan(&mut result, root, true, &mut blockers).unwrap();
+        assert!(blockers.is_empty());
+        result
+    };
+    assert!(plan().get("entitlements").is_none());
     fs::write(
         &entry,
         r#"use read from "local/probe"
@@ -870,7 +882,8 @@ component App:
     );
 
     fs::write(&manifest, approved).unwrap();
-    let xml = super::plan_external_entitlements(root).unwrap().unwrap();
+    let result = plan();
+    let xml = result["entitlements"].as_str().unwrap();
     assert!(xml.contains(
         "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>"
     ));

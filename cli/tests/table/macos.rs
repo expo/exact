@@ -65,6 +65,7 @@ component App:
     }
     let mut unused = files.to_vec();
     unused.last_mut().unwrap().1 = b"component App:\n  view:\n    text \"Hello\"\n";
+    unused[0].1 = br#"{"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"],"host":{"macos":{"resources":[{"from":"missing.txt","to":"Resources/hello.txt"}]}}}"#;
     let (plan, _) = run("exact build macos --plan", &unused);
     assert_eq!(plan.result["state"], "prepared");
     assert!(plan.result.get("entitlements").is_none());
