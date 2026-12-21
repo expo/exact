@@ -272,6 +272,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   that visit and selects the first result. Allow clipboard writing
   and text export. Save only the selected body to a new Markdown
   file. Use the original message number in the suggested name.
+  Key the detail pane by message number so a new message opens at
+  the top. Focus its scroll box on selection and after closing a
+  picture. Page Up and Page Down move that pane independently of
+  the timeline. Offer Latest in the unfiltered thread. End reveals
+  the last message in the current list, including filtered results.
   Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
@@ -291,7 +296,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Treat model names as untrusted text. No retry
   without another press. [Check](../host/windows/tests/loopback.rs)
   the offline start, grant, path, key handler, redirect, size limit
-  and retry.
+  and retry. Both the GET and the local question below expect one
+  JSON value. Before reading the body, refuse any Content-Type field
+  naming NDJSON, JSON sequences or server-sent events. A single
+  streamed record can otherwise look like a complete exchange.
 - **Local question.** [LocalForm](../host/windows/chat/local.rs)
   adds one fixed JSON POST path at that same origin. Use the live
   mutation owner from LLP 1172.000 E12. Require its named source,

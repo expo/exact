@@ -241,6 +241,11 @@ and the packaged app.json with an exact `net.fetch` origin grant.
 Use 127.0.0.1, an explicit decimal port and path segments made of
 ASCII letters, digits, hyphens or underscores.
 
+Return one JSON value per GET or POST. The loopback worker refuses
+NDJSON, JSON sequences and server-sent events at the response headers.
+Even a single complete row on a stream fails the exchange. A failed
+POST may have reached the service.
+
 For a transient question, enable `local-form`. Put a permanent
 input or textarea in the view. Give [LocalForm](chat/local.rs)
 the read endpoint and one distinct POST URL on the same origin.
@@ -299,6 +304,12 @@ the conversation.
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
 replies within the results.
+
+Choose **Latest** in an unfiltered conversation to open its last
+message. After choosing a message, use Page Up and Page Down to read
+it without moving the list. Selecting another message starts at the
+top. To give each message its own scroll position in Contract, key
+the reading pane by message number and focus its scroll box.
 
 Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse the

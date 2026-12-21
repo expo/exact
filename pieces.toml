@@ -3920,6 +3920,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [28, "Refuse a streamed reply before buffering a single JSON exchange over loopback (LLP 1197 D1)."],
   [1, "Recognize BrowserBack in desktop button shortcuts (LLP 1231 D10 and LLP 1197 D1)."],
   [71, "Withhold Linux account controls while a partition is unavailable and offer an explicit retry (LLP 1231.000 D23)."],
   [28, "Keep profile reads and renewal with the Linux account and explain keyring recovery (LLP 1231.000 D24)."],
