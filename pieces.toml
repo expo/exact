@@ -3743,6 +3743,7 @@ grow = [
   [69, "Recover a paused draft under a fresh name and move the document lease after checking the new text (LLP 1197 D6)."],
   [80, "Give document windows a native File menu and open notes without interrupting saves in the current window (LLP 1197 D6)."],
   [49, "Offer Format for Markdown documents and bind the choice to the focused selection (LLP 1197 D6)."],
+  [71, "Offer Save As without losing a pending autosave or opening a second picker during recovery (LLP 1197 D6)."],
 ]
 
 [[piece]]

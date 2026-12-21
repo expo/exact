@@ -662,6 +662,13 @@ or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
 
+To start another version, choose **File → Save As** or press
+Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
+before you keep editing. Earlier changes may already be saved in the
+original. Undo still works in the new file. If you cancel or pick a
+name that is taken, automatic saving continues in the original unless
+that file also failed to save.
+
 Select text and open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
 italic directly. Markdown markers stay visible. Ctrl+Z undoes the
