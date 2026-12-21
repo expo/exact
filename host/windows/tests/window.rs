@@ -946,6 +946,13 @@ fn seeded_save_file_needs_a_chosen_document_grant_and_text() {
 #[path = "../src/win32/copies.rs"]
 mod copies;
 
+#[cfg(feature = "player")]
+use exact_windows::PlaylistNames;
+
+#[cfg(feature = "player")]
+#[path = "player/export.rs"]
+mod playlist_export;
+
 #[cfg(feature = "text-export")]
 #[test]
 fn seeded_export_expires_and_writes_one_new_file_verbatim() {

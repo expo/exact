@@ -3838,6 +3838,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [77, "Keep video admission with text export and restrict saved playlists to selected filenames (LLP 1197 D1)."],
   [50, "Order selected media by exact filename without resolving any playlist entry as a path (LLP 1197 D1)."],
   [11, "Offer heading levels, lists and quotes on the Markdown document menu (LLP 1197 D2)."],
   [14, "Check the scroll option and supply the display scale for reader input (LLP 1172.002.001 D4)."],

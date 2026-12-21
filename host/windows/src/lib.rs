@@ -26,6 +26,10 @@ pub mod field;
 mod picture;
 #[cfg(feature = "picture-preview")]
 pub use picture::PicturePreview;
+#[cfg(feature = "player")]
+mod playlist;
+#[cfg(feature = "player")]
+pub use playlist::PlaylistNames;
 #[cfg(windows)]
 mod win32;
 #[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
@@ -129,6 +133,24 @@ const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
     tables
 }
 
+#[cfg(feature = "player")]
+const fn media_tables<C: Sources>(video: bool) -> exact_core_plan::native_tables::NativeTables {
+    use exact_core_plan::native_tables::NativeTables;
+    let tables = if video {
+        NativeTables::DESKTOP_VIDEO
+    } else {
+        NativeTables::DESKTOP_AUDIO
+    };
+    let tables = tables
+        .with_media_time(C::MEDIA_TIME)
+        .with_media_seek(C::MEDIA_SEEK);
+    if C::TEXT_EXPORT {
+        tables.with_text_export()
+    } else {
+        tables
+    }
+}
+
 /// Read the selected regular file once, including a bound on concurrent growth.
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
@@ -214,6 +236,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     const SYSTEM_TRACKS: bool = false;
     #[cfg(feature = "player")]
     fn audio(&self) -> Option<&AudioFiles> {
+        None
+    }
+    /// Permit a text export with the m3u8 extension only for these selected names.
+    #[cfg(feature = "player")]
+    fn playlist_names(&self) -> Option<&PlaylistNames> {
         None
     }
     /// The packaged application's app.json, supplied by the embedding.
@@ -428,28 +455,6 @@ impl Program {
         let mut audio = _calls.audio().is_some();
         #[cfg(feature = "player")]
         let mut video = C::VIDEO && audio && !pictures;
-        #[cfg(feature = "player")]
-        let links = if audio {
-            use exact_core_plan::native_tables::NativeTables;
-            Links {
-                native: Some(if video {
-                    &const {
-                        NativeTables::DESKTOP_VIDEO
-                            .with_media_time(C::MEDIA_TIME)
-                            .with_media_seek(C::MEDIA_SEEK)
-                    }
-                } else {
-                    &const {
-                        NativeTables::DESKTOP_AUDIO
-                            .with_media_time(C::MEDIA_TIME)
-                            .with_media_seek(C::MEDIA_SEEK)
-                    }
-                }),
-                ..links
-            }
-        } else {
-            links
-        };
         #[cfg(feature = "text-export")]
         let links = if C::TEXT_EXPORT
             && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
@@ -464,20 +469,21 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            let tables = &const { display_tables().with_text_export() };
-            #[cfg(feature = "player")]
-            let tables = if audio {
-                &const {
-                    exact_core_plan::native_tables::NativeTables::DESKTOP_AUDIO
-                        .with_media_time(C::MEDIA_TIME)
-                        .with_media_seek(C::MEDIA_SEEK)
-                        .with_text_export()
-                }
-            } else {
-                tables
-            };
             Links {
-                native: Some(tables),
+                native: Some(&const { display_tables().with_text_export() }),
+                ..links
+            }
+        } else {
+            links
+        };
+        #[cfg(feature = "player")]
+        let links = if audio {
+            Links {
+                native: Some(if video {
+                    &const { media_tables::<C>(true) }
+                } else {
+                    &const { media_tables::<C>(false) }
+                }),
                 ..links
             }
         } else {

@@ -123,7 +123,14 @@ To change the order without interrupting playback, choose **Play next**
 beside a track. It moves to the spot marked **Up next**. Previous,
 Next and automatic playback follow the new order. **Restore order**
 returns to the order the files opened in and keeps the current track
-and time. Closing the window discards the changes.
+and time.
+
+To keep this order, choose **Save playlist** and enter a new
+`.m3u8` name. Only the filenames in their current order go into the
+file. To reopen, select the new playlist and its tracks together.
+If the tracks have duplicate names or a filename the playlist cannot
+represent, you can still play them. Use unique, plain filenames to
+enable saving. Close the window to discard unsaved changes.
 
 With Player active, try the play, pause, previous and next keys on your
 keyboard. Player responds when Windows sends the command to its window.
@@ -603,6 +610,16 @@ Windows creates the new file at the chosen location. The extension
 must match. Cancellation leaves the folder unchanged. A failed write
 shows an error. The action receives no path or success indication.
 Keep edits available for another attempt.
+
+To export a playlist, enable `player` and provide
+`Sources::playlist_names` in addition to the export grant. Construct
+[`PlaylistNames`](src/playlist.rs) from the media selection. Use
+`names()` to supply the filenames to Contract. Pass their current
+order to `saveFile` as one name per line with a suggested name
+ending in `.m3u8`. The picker opens only for a complete permutation
+of those names. On import, `order()` returns indices into the original
+selection. See [Player](player/main.rs) and its
+[save action](../../apps/player/app.contract).
 
 ## Browse a folder
 
