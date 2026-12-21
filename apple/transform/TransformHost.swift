@@ -276,6 +276,52 @@ extension SessionView {
 @MainActor
 class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
   var policy: UInt32 = 0
+  private var hasScrollAxis: Bool { policy & 2 != 0 }
+  private(set) var contact: CGPoint?
+  private(set) weak var touchedView: UIView?
+
+  func touchDown(_ point: CGPoint, on view: UIView?) {
+    contact = point
+    touchedView = view
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesBegan(touches, with: event)
+    guard state == .possible else { return }
+    if numberOfTouches == 1, let first = touches.first {
+      touchDown(first.location(in: nil), on: first.view)
+    } else {
+      // A second finger moves the centroid without a drag.
+      clearContact()
+    }
+  }
+
+  private func travel(to point: CGPoint) -> CGPoint? {
+    guard let contact else { return nil }
+    return CGPoint(x: point.x - contact.x, y: point.y - contact.y)
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    // Yield before UIKit can begin the pan and hold up the scroll view.
+    if state == .possible, hasScrollAxis, let touch = touches.first,
+      let delta = travel(to: touch.location(in: nil)),
+      max(abs(delta.x), abs(delta.y)) >= 4, !accepts(delta)
+    {
+      state = .failed
+      return
+    }
+    super.touchesMoved(touches, with: event)
+  }
+
+  override func reset() {
+    super.reset()
+    clearContact()
+  }
+
+  func clearContact() {
+    contact = nil
+    touchedView = nil
+  }
 
   func accepts(_ direction: CGPoint) -> Bool {
     switch policy & 3 {
@@ -285,7 +331,7 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     }
   }
 
-  func retire() {}
+  func retire() { clearContact() }
 
   override func canPrevent(_ other: UIGestureRecognizer) -> Bool {
     guard let scroll = other.view as? UIScrollView else { return false }
@@ -297,6 +343,7 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
   ) -> Bool { canPrevent(other) }
 
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if hasScrollAxis, let delta = travel(to: location(in: nil)) { return accepts(delta) }
     let v = velocity(in: nil)
     return accepts(v == .zero ? translation(in: nil) : v)
   }

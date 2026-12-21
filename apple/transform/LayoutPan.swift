@@ -10,8 +10,6 @@ final class LayoutPan: ScrollPolicyPan {
 
   private var deliver: ((Sample) -> Void)?
   private var previous: CGPoint?
-  private var contact: CGPoint?
-  private weak var touchedView: UIView?
 
   init(deliver: @escaping (Sample) -> Void) {
     self.deliver = deliver
@@ -22,33 +20,14 @@ final class LayoutPan: ScrollPolicyPan {
     addTarget(self, action: #selector(changed))
   }
 
-  func touchDown(_ point: CGPoint, on view: UIView?) {
-    guard contact == nil else { return }
-    contact = point
-    touchedView = view
-  }
-
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    if deliver != nil, let first = touches.first {
-      touchDown(first.location(in: nil), on: first.view)
-    }
-    super.touchesBegan(touches, with: event)
-  }
-
-  override func reset() {
-    super.reset()
-    clearContact()
-  }
-
-  private func clearContact() {
-    touchedView = nil
-    contact = nil
+  override func clearContact() {
+    super.clearContact()
     previous = nil
   }
 
   override func retire() {
     deliver = nil
-    clearContact()
+    super.retire()
   }
 
   @objc func changed() {
