@@ -189,6 +189,97 @@ fn grouped_list_browser_products() {
                 }),
             );
         };
+        for (name, body) in [
+            (
+                "visibility",
+                r#"      list listStyle="grouped":
+        section:
+          header:
+            text "Empty"
+        section:
+          header:
+            text "Keyed"
+          for peak in (on ? ["A"].filter(p => p == "B") : ["A"]) key=peak:
+            row:
+              text peak
+        section:
+          header:
+            text "Hidden"
+          row role="note" aria-hidden=(!on):
+            text "Map"
+          row display=(on ? "flex" : "none"):
+            text "Guide""#,
+            ),
+            (
+                "roles",
+                r#"      list listStyle="plain" role=(on ? "list" : "group"):
+        section:
+          header:
+            text "Towns"
+          row aria-hidden=(!on):
+            text "Rome"
+          button press=toggle:
+            text "Visit"
+      list listStyle="plain" role=kind:
+        section:
+          header:
+            text "Rivers"
+          row:
+            text "Nile""#,
+            ),
+            (
+                "collision",
+                r#"      list listStyle="inset-grouped":
+        section:
+          header:
+            text (on ? "Summits" : "Peaks")
+          if on:
+            row:
+              text "Atlas"
+          row:
+            text "Everest""#,
+            ),
+        ] {
+            let id = if name == "collision" {
+                r#" id=(on ? "_exact_group_5" : "other")"#
+            } else {
+                ""
+            };
+            emit(
+                format!("{name}-{development}"),
+                format!(
+                    r#"component App:
+  state on = false
+  derive kind = "list"
+  action toggle:
+    on = !on
+  view:
+    main:
+      button press=toggle{id}:
+        text (on ? "Reset" : "Toggle")
+{body}
+"#
+                ),
+            );
+        }
+        emit(
+            format!("id-loop-{development}"),
+            r#"component App:
+  view:
+    main:
+      for item in ["_exact_group_4"] key=item:
+        text "Wrong" id=item
+      list listStyle="plain":
+        section:
+          header:
+            text:
+              text "High "
+              text "Peaks"
+          row:
+            text "Atlas"
+"#
+            .into(),
+        );
         for style in ["inset-grouped", "grouped", "plain"] {
             emit(
                 format!("names-{style}-{development}"),

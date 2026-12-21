@@ -899,7 +899,7 @@ fn emit_checked(
     };
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
     let part = grouped::part(plan, site.0 as usize);
-    part.html(plan, runner, node, site.0 as usize, &mut attrs);
+    let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
     if tag == "pattern" {
         for id in node
             .style
@@ -1233,14 +1233,14 @@ fn emit_checked(
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
     let form = crate::active::events::form(plan, &plan.node(site));
-    if part == Part::Wrap {
+    if let Part::Wrap(role) = part {
         let hidden = if node.props.bool(PropId::AccessibilityElementsHidden) == Some(true) {
             r#" aria-hidden="true""#
         } else {
             ""
         };
         page.html.push_str(&format!(
-            r#"<div role="listitem" {}{hidden}{}>"#,
+            r#"<div role="{role}" {}{hidden}{}>"#,
             grouped::WRAP,
             live_key('g')
         ));
@@ -1310,7 +1310,7 @@ fn emit_checked(
         if form {
             page.html.push_str("</form>");
         }
-        if part == Part::Wrap {
+        if matches!(part, Part::Wrap(_)) {
             page.html.push_str("</div>");
         }
     };

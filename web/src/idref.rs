@@ -28,11 +28,7 @@ pub(crate) fn repeated_site(plan: &crate::plan::Plan, site: usize) -> bool {
 }
 
 pub(crate) fn group_header(plan: &Plan, site: usize) -> String {
-    let mut name = format!("_exact_group_{site}");
-    while declarations(plan).constants.contains_key(&name) {
-        name.push('_');
-    }
-    name
+    literal(plan, site, PropId::Id).unwrap_or_else(|| format!("_exact_group_{site}"))
 }
 
 pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {

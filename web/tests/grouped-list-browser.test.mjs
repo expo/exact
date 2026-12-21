@@ -248,16 +248,45 @@ test('generated sections, action rows and separators match their neutral geometr
   expect(errors, errors.join('\n')).toEqual([]);
 }, 120000);
 
+async function lists(tab, expected) {
+  const { nodes } = await tab.send('Accessibility.getFullAXTree');
+  const roles = role => nodes.filter(n => !n.ignored && n.role.value === role);
+  const items = roles('listitem');
+  expect(roles('list').map(list => [
+    list.name.value, items.filter(item => item.parentId === list.nodeId).length,
+  ])).toEqual(expected);
+  expect(items).toHaveLength(expected.reduce((total, [, count]) => total + count, 0));
+  expect(await tab.evaluate("[...document.querySelectorAll('[id]')].every(e=>document.getElementById(e.id)===e)")).toBe(true);
+  return roles;
+}
+
+for (const [fixture, before, after] of [
+  ['visibility', [['Keyed', 1]], [['Hidden', 2]]],
+  ['roles', [['Rivers', 1]], [['Towns', 2], ['Rivers', 1]]],
+  ['collision', [['Peaks', 1]], [['Summits', 2]]],
+  ['id-loop', [['High Peaks', 1]]],
+]) {
+  test(`section list names and item ownership follow ${fixture}`, async () => {
+    for (const development of modes) {
+      const name = `${fixture}-${development}`;
+      await navigate(cold, name, true);
+      await lists(cold, before);
+      if (!after) continue;
+      await navigate(page, name);
+      await lists(page, before);
+      for (const [label, expected] of [['Reset', after], ['Toggle', before]]) {
+        await page.evaluate("document.querySelector('button').click()");
+        await fixtureReady(page, name, `document.querySelector('button').textContent===${literal(label)}`);
+        const roles = await lists(page, expected);
+        if (fixture === 'roles') expect(roles('button').map(n => n.name.value)).toEqual([label, 'Visit']);
+      }
+    }
+  });
+}
+
 test('each header names a list of rows before and after activation and insertion', async () => {
   async function check(tab, updated) {
-    const { nodes } = await tab.send('Accessibility.getFullAXTree');
-    const roles = role => nodes.filter(n => !n.ignored && n.role.value === role);
-    const items = roles('listitem');
-    const counts = roles('list').map(list => [
-      list.name.value, items.filter(item => item.parentId === list.nodeId).length,
-    ]);
-    expect(counts).toEqual([[updated ? 'Done' : 'Actions', 2], ['Peaks', 2], ['Lakes', 2]]);
-    expect(items).toHaveLength(6);
+    const roles = await lists(tab, [[updated ? 'Done' : 'Actions', 2], ['Peaks', 2], ['Lakes', 2]]);
     expect(roles('group').map(n => n.name.value)).toContain('Destinations');
     expect(roles('StaticText').filter(n => n.name.value === 'New')).toHaveLength(updated ? 2 : 0);
     expect(roles('note')).toHaveLength(updated ? 0 : 2);

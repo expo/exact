@@ -2,7 +2,9 @@
 //! neutral column and leaves adjacency and paint to the browser.
 
 use crate::plan::Plan;
+use crate::projection::escape;
 use crate::projection::props::{self, idref};
+use exact_core_engine::SsrNode;
 use exact_kernel_style::{
     generated::MetricValue,
     style::{
@@ -10,8 +12,9 @@ use exact_kernel_style::{
         relative::{self, Unit},
         roles,
     },
-    ColorValue, NodeType, PropId, StyleId,
+    ColorValue, NodeType, PropId, RowValue, StyleId,
 };
+use exact_plan::bytecode::Instruction;
 use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, NodesId, Opcode, RegionKind, StrId, Value,
 };
@@ -31,46 +34,62 @@ pub(crate) enum Part {
     #[default]
     Other,
     Group,
+    Computed,
+    Title,
     Header,
     List(Option<usize>),
     Item,
-    Wrap,
+    AuthoredItem,
+    Wrap(&'static str),
 }
 
 // The sheet puts the rows in one column between an optional header and footer.
 // A transparent section has the same structure but no separator marks.
-fn parts(plan: &Plan) -> BTreeMap<usize, Part> {
+fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
     let mut parts = BTreeMap::new();
     if !selected(plan) {
         return parts;
     }
+    // Computed IDs can match even a repeated header's instance suffix.
+    let references = plan
+        .bindings
+        .iter()
+        .filter(|b| is_prop(b, PropId::Id))
+        .all(|b| {
+            crate::plan::literal_string(plan, b.expr)
+                .is_some_and(|s| !s.starts_with("_exact_group_"))
+        });
     let literal =
         |site, prop| crate::plan::literal_string(plan, props::binding(plan, site, prop)?.expr);
     let parent = |n: &exact_plan::NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
     for (i, section) in plan.nodes.iter().enumerate() {
-        let Some(list) = parent(&section) else {
+        let Some(list) = parent(&section).filter(|&p| props::has_prop(plan, p, PropId::ListStyle))
+        else {
             continue;
         };
-        if plan.node(NodesId(list as u32)).node_type != NodeType::List as u8
-            || !props::has_prop(plan, list, PropId::ListStyle)
-            || literal(list, PropId::AccessibilityRole) != Some("list")
-        {
-            continue;
-        }
-        parts.insert(list, Part::Group);
-        let children = plan.children(Some(NodesId(i as u32)), section.arm).0;
-        let header = children
-            .iter()
-            .copied()
-            .find(|&c| literal(c, PropId::SemanticTag) == Some("header"));
-        if let Some(id) = header.filter(|&h| !props::has_prop(plan, h, PropId::Id)) {
-            parts.insert(id, Part::Header);
-        }
-        if let Some(&card) = children
-            .iter()
-            .find(|&&c| !props::has_prop(plan, c, PropId::SemanticTag))
-        {
-            parts.insert(card, Part::List(header));
+        let role = match literal(list, PropId::AccessibilityRole) {
+            Some("list") => Part::Group,
+            None => Part::Computed,
+            _ => continue,
+        };
+        parts.insert(list, role);
+        let mut header = None;
+        for &site in plan.children(Some(NodesId(i as u32)), section.arm).0 {
+            match literal(site, PropId::SemanticTag) {
+                Some("header") if !references => {
+                    parts.insert(i, Part::Title);
+                }
+                Some("header") => {
+                    header = Some(site);
+                    if !props::has_prop(plan, site, PropId::Id) {
+                        parts.insert(site, Part::Header);
+                    }
+                }
+                None => {
+                    parts.insert(site, Part::List(header));
+                }
+                _ => {}
+            }
         }
     }
     for (i, node) in plan.nodes.iter().enumerate() {
@@ -80,26 +99,60 @@ fn parts(plan: &Plan) -> BTreeMap<usize, Part> {
         ) {
             continue;
         }
-        if literal(i, PropId::AccessibilityRole) == Some("listitem") {
-            continue;
-        }
         let plain = matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::View | NodeType::Text)
         ) && !props::has_prop(plan, i, PropId::SemanticTag)
             && !props::has_prop(plan, i, PropId::AccessibilityRole);
-        parts.insert(i, if plain { Part::Item } else { Part::Wrap });
+        let row = if literal(i, PropId::AccessibilityRole) == Some("listitem") {
+            Part::AuthoredItem
+        } else if plain {
+            Part::Item
+        } else {
+            Part::Wrap("listitem")
+        };
+        parts.insert(i, row);
     }
     parts
 }
 
+fn parts<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Part> {
+    plan.facts.grouped_parts.get_or_init(|| classify(plan))
+}
+
 pub(crate) fn part(plan: &Plan, site: usize) -> Part {
-    plan.facts
-        .grouped_parts
-        .get_or_init(|| parts(plan))
-        .get(&site)
-        .copied()
-        .unwrap_or_default()
+    parts(plan).get(&site).copied().unwrap_or_default()
+}
+
+pub(crate) fn changing(plan: &Plan) -> bool {
+    parts(plan).iter().any(|(&site, part)| {
+        let prop = match part {
+            Part::Computed => PropId::AccessibilityRole,
+            Part::Item | Part::Wrap(_) | Part::AuthoredItem => PropId::AccessibilityElementsHidden,
+            _ => return false,
+        };
+        props::binding(plan, site, prop).is_some_and(|b| crate::active::depends(plan, b.expr))
+    })
+}
+
+// A retained static placeholder lacks the attributes read by a live ancestor.
+pub(crate) fn needs_rows(plan: &Plan, site: usize) -> bool {
+    crate::mode::ancestry(plan, Some(NodesId(site as u32))).any(|id| {
+        match part(plan, id.0 as usize) {
+            Part::Computed | Part::Title => true,
+            Part::List(_) => may_be_empty(plan, id.0 as usize),
+            _ => false,
+        }
+    })
+}
+
+// A grouped header contains one text, which can have inline runs.
+fn title(node: SsrNode<'_>) -> String {
+    node.props
+        .str(PropId::AccessibilityLabel)
+        .or_else(|| node.props.str(PropId::Text))
+        .map(str::to_owned)
+        .unwrap_or_else(|| node.child_nodes().map(title).collect())
 }
 
 impl Part {
@@ -124,67 +177,121 @@ impl Part {
         self,
         plan: &Plan,
         runner: &exact_core_engine::DevStyleSnapshot,
-        node: exact_core_engine::SsrNode<'_>,
+        node: SsrNode<'_>,
         site: usize,
         attrs: &mut String,
-    ) {
-        if let Some(role) = self.role() {
+    ) -> Self {
+        let parent = |n: SsrNode| runner.view_node(n.parent.unwrap()).unwrap();
+        let listed = |n: SsrNode| n.props.str(PropId::AccessibilityRole) == Some("list");
+        let exposed = |r: SsrNode| {
+            r.props.bool(PropId::AccessibilityElementsHidden) != Some(true)
+                && !matches!(r.style.get(StyleId::Display), RowValue::Enum("none"))
+        };
+        let card_list = |card| listed(parent(parent(card)));
+        let part = match self {
+            Part::Computed if listed(node) => Part::Group,
+            Part::Item if !card_list(parent(node)) => Part::Other,
+            Part::Wrap(_) if !card_list(parent(node)) => Part::Wrap("none"),
+            Part::List(_) if !card_list(node) || !node.child_nodes().any(exposed) => Part::Group,
+            _ => self,
+        };
+        if let Some(role) = part.role() {
             write!(attrs, r#" role="{role}""#).unwrap();
         }
         if let Some((attr, id)) = self.label(site) {
             let header = if id == site {
                 node
             } else {
-                node.parent
-                    .and_then(|p| runner.view_node(p))
-                    .and_then(|section| section.child_nodes().next())
-                    .expect("section header")
+                parent(node).child_nodes().next().unwrap()
             };
-            let mut name = header
-                .props
-                .str(PropId::Id)
-                .map(str::to_owned)
-                .unwrap_or_else(|| idref::group_header(plan, id));
+            let mut name = idref::group_header(plan, id);
             if idref::repeated_id(plan, id).is_some() {
                 write!(name, "@{:?}", header.id).unwrap();
             }
-            write!(attrs, r#" {attr}="{}""#, crate::projection::escape(&name)).unwrap();
+            write!(attrs, r#" {attr}="{}""#, escape(&name)).unwrap();
+        } else if matches!(self, Part::List(None)) {
+            let header = parent(node).child_nodes().next().unwrap();
+            if header.id != node.id {
+                write!(attrs, r#" aria-label="{}""#, escape(&title(header))).unwrap();
+            }
         }
+        part
     }
 
-    pub(crate) fn live(
-        self,
-        plan: &Plan,
-        site: usize,
-        scope: &crate::expr::Scope,
-        attrs: &mut Vec<String>,
-    ) -> Result<(), String> {
+    pub(crate) fn live(self, plan: &Plan, site: usize, attrs: &mut Vec<String>) {
         if let Some(role) = self.role() {
             attrs.push(format!("role:'{role}'"));
         }
         if let Some((attr, id)) = self.label(site) {
-            let name = if let Some(name) = idref::repeated_id(plan, id) {
-                idref::instance_id(plan, site, id, &name)
-            } else if let Some(b) = props::binding(plan, id, PropId::Id) {
-                crate::expr::lower(plan, b.expr, scope)?
-            } else {
-                crate::resource::quote(&idref::group_header(plan, id))
-            };
-            attrs.push(format!("'{attr}':{name}"));
+            let value = idref::instance_id(plan, site, id, &idref::group_header(plan, id));
+            attrs.push(format!("'{attr}':{value}"));
         }
-        Ok(())
     }
 
+    // Project after children have resolved. Siblings can be cached independently,
+    // so replace a child whose attributes change without mutating its cached row.
     pub(crate) fn wrap(self, plan: &Plan, site: usize, row: String) -> String {
-        if self != Part::Wrap {
-            return row;
+        let project = match self {
+            Part::Computed => "g=>{
+                if(g.attrs.role==='list')g.attrs.role='group';
+                else {
+                    const item=i=>({...i,attrs:{...i.attrs,role:'none'}});
+                    const card=c=>c.tag!=='div'?c:{...c,attrs:{...c.attrs,role:'group'},children:c.children.map(item)};
+                    g.children=g.children.map(s=>({...s,children:s.children.map(card)}));
+                }
+                return g;
+            }",
+            Part::Title => "s=>{
+                const [h,c,...rest]=s.children;
+                const name=n=>n.attrs['aria-label']??n.text??n.children.map(name).join('');
+                s.children=[h,{...c,attrs:{...c.attrs,'aria-label':name(h)}},...rest];
+                return s;
+            }",
+            Part::List(_) if may_be_empty(plan, site) => "c=>{
+                const visible=i=>{
+                    const a=(i.key[0]==='g'?i.children[0]:i).attrs;
+                    return !a['aria-hidden']&&!a.style?.includes('display:none;');
+                };
+                if(!c.children.some(visible))c.attrs.role='group';
+                return c;
+            }",
+            Part::Wrap(_) => return wrap_item(plan, site, row),
+            _ => return row,
+        };
+        let body = project.lines().map(str::trim).collect::<String>();
+        format!("({body})({row})")
+    }
+}
+
+fn may_be_empty(plan: &Plan, site: usize) -> bool {
+    let card = NodesId(site as u32);
+    let arm = plan.node(card).arm;
+    let visible = |(id, n)| {
+        !visibility(plan, &n).1 && !props::has_prop(plan, id, PropId::AccessibilityElementsHidden)
+    };
+    if plan.nodes_at(Some(card), arm).any(visible) {
+        return false;
+    }
+    !plan.regions_at(Some(card), arm).any(|(_, region)| {
+        if region.kind != RegionKind::Each
+            || !crate::list_window::single_row(plan, region)
+                .is_some_and(|(_, id, n)| visible((id, n)))
+        {
+            return false;
         }
-        let attrs = format!("role:'listitem','{WRAP}':''");
-        if props::has_prop(plan, site, PropId::AccessibilityElementsHidden) {
-            format!("(r=>({{tag:'div',key:'g{site}'+k,attrs:{{{attrs},'aria-hidden':r.attrs['aria-hidden']}},children:[r]}}))({row})")
-        } else {
-            format!("{{tag:'div',key:'g{site}'+k,attrs:{{{attrs}}},children:[{row}]}}")
-        }
+        let ops = crate::plan::decode(plan, region.subject).expect("compiled list");
+        let results = result_operands(&ops);
+        let nonempty = |op: &&Instruction| op.op == Opcode::List && op.args[0] > 0;
+        !results.is_empty() && results.iter().all(nonempty)
+    })
+}
+
+fn wrap_item(plan: &Plan, site: usize, row: String) -> String {
+    let attrs = format!("role:'listitem','{WRAP}':''");
+    if props::has_prop(plan, site, PropId::AccessibilityElementsHidden) {
+        format!("(r=>({{tag:'div',key:'g{site}'+k,attrs:{{{attrs},'aria-hidden':r.attrs['aria-hidden']}},children:[r]}}))({row})")
+    } else {
+        format!("{{tag:'div',key:'g{site}'+k,attrs:{{{attrs}}},children:[{row}]}}")
     }
 }
 
@@ -242,9 +349,7 @@ pub(crate) fn neutral(plan: &mut exact_plan::Plan) {
 
 // Walk backwards from returns through the joins that carry a value. A
 // conditional jump consumes a condition, so its operands never reach here.
-fn result_operands(
-    ops: &[exact_plan::bytecode::Instruction],
-) -> Vec<&exact_plan::bytecode::Instruction> {
+fn result_operands(ops: &[Instruction]) -> Vec<&Instruction> {
     let mut needed = HashSet::new();
     let mut operands = Vec::new();
     let mut next = usize::MAX;
@@ -356,23 +461,14 @@ fn says(plan: &Plan, node: &exact_plan::NodesRow, ids: &[StyleId]) -> bool {
 }
 
 fn top(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    says(
-        plan,
-        node,
-        &[StyleId::BorderWidthTop, StyleId::BorderStyleTop],
-    )
+    use StyleId::{BorderStyleTop, BorderWidthTop};
+    says(plan, node, &[BorderWidthTop, BorderStyleTop])
 }
 
 fn bottom(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    says(
-        plan,
-        node,
-        &[
-            StyleId::BorderWidthBottom,
-            StyleId::BorderStyleBottom,
-            StyleId::BackgroundImage,
-        ],
-    )
+    use StyleId::{BackgroundImage, BorderStyleBottom, BorderWidthBottom};
+    let edges = [BorderWidthBottom, BorderStyleBottom, BackgroundImage];
+    says(plan, node, &edges)
 }
 
 fn css_length(text: &str) -> String {
@@ -397,7 +493,7 @@ fn length_metric(name: &str) -> String {
 fn symbol(plan: &Plan, site: usize, source: &str) -> Option<(NodesId, &'static str)> {
     let row = plan.node(NodesId(site as u32));
     let name = source.strip_prefix("symbol:")?.trim_start_matches("sf/");
-    let owner = crate::mode::dom_parent(plan, row.parent, row.arm)?;
+    let owner = crate::mode::parent(plan, &row)?;
     if !marked(plan, &plan.node(owner)) {
         return None;
     }
@@ -423,15 +519,18 @@ pub(crate) fn symbol_mark(
     symbol(plan, site, source).map(|(_, kind)| (SYMBOL, kind))
 }
 
-fn leading_rows(plan: &Plan) -> BTreeSet<NodesId> {
+fn included<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, exact_plan::NodesRow)> + 'a {
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| {
-            n.node_type == NodeType::Image as u8 && crate::regions::included(plan, n.parent, n.arm)
-        })
+        .filter(|(_, n)| crate::regions::included(plan, n.parent, n.arm))
+}
+
+fn leading_rows(plan: &Plan) -> BTreeSet<NodesId> {
+    included(plan)
+        .filter(|(_, n)| n.node_type == NodeType::Image as u8)
         .filter_map(|(site, _)| {
-            let source = crate::projection::props::literal(plan, site, PropId::ImageSource)?;
+            let source = props::literal(plan, site, PropId::ImageSource)?;
             let (owner, kind) = symbol(plan, site, &source)?;
             (kind == "lead").then_some(owner)
         })
@@ -469,13 +568,8 @@ fn fixed_length(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option
 }
 
 fn padding_bottom(plan: &Plan, node: &exact_plan::NodesRow) -> Option<String> {
-    fixed_length(plan, node, StyleId::PaddingBottom).map(|value| {
-        if value == "0px" {
-            String::new()
-        } else {
-            value
-        }
-    })
+    let value = fixed_length(plan, node, StyleId::PaddingBottom)?;
+    Some(if value == "0px" { String::new() } else { value })
 }
 
 pub(crate) fn row(plan: &Plan, site: usize) -> String {
@@ -551,13 +645,8 @@ pub(crate) fn document_sheet(
 }
 
 fn stylesheet(plan: &Plan) -> String {
-    let styles = plan
-        .nodes
-        .iter()
-        .filter(|n| crate::regions::included(plan, n.parent, n.arm))
-        .flat_map(|n| n.bindings.iter())
-        .map(|id| plan.binding(id))
-        .filter(|b| is_prop(b, PropId::ListStyle))
+    let styles = included(plan)
+        .filter_map(|(_, node)| crate::plan::first_prop(plan, &node, PropId::ListStyle))
         .map(|b| {
             crate::routes::split::literal_value(plan, b.expr)
                 .expect("the compiler emits a literal list style")
@@ -576,12 +665,7 @@ fn stylesheet(plan: &Plan) -> String {
     let mut css = format!(
         "{list}{{--exact-background:Canvas;--exact-label:CanvasText;--exact-secondary-label:color-mix(in srgb,CanvasText 72%,Canvas);--exact-tertiary-label:GrayText;--exact-separator:{color}}}"
     );
-    let included = |n: &exact_plan::NodesRow| crate::regions::included(plan, n.parent, n.arm);
-    let wrapped = plan
-        .nodes
-        .iter()
-        .enumerate()
-        .any(|(i, n)| included(&n) && part(plan, i) == Part::Wrap);
+    let wrapped = included(plan).any(|(i, _)| matches!(part(plan, i), Part::Wrap(_)));
     let row_selector = if wrapped {
         write!(
             css,
@@ -614,9 +698,9 @@ fn stylesheet(plan: &Plan) -> String {
         }
     };
     let rows = || {
-        plan.nodes.iter().filter(|n| {
-            included(n) && crate::mode::parent(plan, n).is_some_and(|p| cards.contains(&p))
-        })
+        included(plan)
+            .map(|(_, n)| n)
+            .filter(|n| crate::mode::parent(plan, n).is_some_and(|p| cards.contains(&p)))
     };
     let can_hide = rows().any(|n| visibility(plan, &n).1);
     let mut adjacent = if can_hide {
@@ -647,11 +731,7 @@ fn stylesheet(plan: &Plan) -> String {
     for (dir, x, sign) in [("ltr", 0, 1), ("rtl", 100, -1)] {
         write!(css, ":where([dir={dir}],[dir=auto]:dir({dir})){{--exact-separator-origin:{x}%;--exact-separator-sign:{sign}}}").unwrap();
     }
-    if plan
-        .nodes
-        .iter()
-        .any(|n| included(&n) && crate::mode::style(plan, &n, StyleId::Direction).is_some())
-    {
+    if included(plan).any(|(_, n)| crate::mode::style(plan, &n, StyleId::Direction).is_some()) {
         for (dir, x, sign) in [("ltr", 0, 1), ("rtl", 100, -1)] {
             write!(css, ":where([style^='direction:{dir};'],[style*=';direction:{dir};']){{--exact-separator-origin:{x}%;--exact-separator-sign:{sign}}}").unwrap();
         }
@@ -668,22 +748,17 @@ fn stylesheet(plan: &Plan) -> String {
     ).unwrap();
 
     let mut offsets = false;
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if !included(&node) {
-            continue;
-        }
-        if marked(plan, &node) {
-            if let Some(value) = padding_bottom(plan, &node).filter(|value| !value.is_empty()) {
-                if !offsets {
-                    write!(css, "{row}{{--exact-separator-bottom:0px}}").unwrap();
-                    offsets = true;
-                }
-                write!(
-                    css,
-                    "{row}[{ROW}~=p{site}]{{--exact-separator-bottom:{value}}}"
-                )
-                .unwrap();
+    for (site, node) in included(plan).filter(|(_, n)| marked(plan, n)) {
+        if let Some(value) = padding_bottom(plan, &node).filter(|value| !value.is_empty()) {
+            if !offsets {
+                write!(css, "{row}{{--exact-separator-bottom:0px}}").unwrap();
+                offsets = true;
             }
+            write!(
+                css,
+                "{row}[{ROW}~=p{site}]{{--exact-separator-bottom:{value}}}"
+            )
+            .unwrap();
         }
     }
     let symbols = leading_rows(plan);
@@ -711,10 +786,9 @@ fn marked(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 }
 
 fn cards(plan: &Plan) -> BTreeSet<NodesId> {
-    plan.nodes
-        .iter()
-        .filter(|n| crate::regions::included(plan, n.parent, n.arm) && marked(plan, n))
-        .filter_map(|n| crate::mode::dom_parent(plan, n.parent, n.arm))
+    included(plan)
+        .filter(|(_, n)| marked(plan, n))
+        .filter_map(|(_, n)| crate::mode::parent(plan, &n))
         .collect()
 }
 
@@ -771,47 +845,25 @@ fn visibility(plan: &Plan, node: &exact_plan::NodesRow) -> (bool, bool) {
         let hides = value.as_str().is_some_and(hidden);
         return (!hides, hides);
     }
-    let mut shown = false;
-    let mut can_hide = false;
-    if crate::expr::finite(plan, display.expr, &scope, &mut |value| {
-        if value.as_str().is_some_and(hidden) {
-            can_hide = true;
-        } else {
-            shown = true;
-        }
+    let mut possible = (false, false);
+    let mut record = |value: &Value| {
+        let hides = value.as_str().is_some_and(hidden);
+        possible.0 |= !hides;
+        possible.1 |= hides;
         Ok(String::new())
-    })
-    .is_ok()
-    {
-        return (shown, can_hide);
+    };
+    if crate::expr::finite(plan, display.expr, &scope, &mut record).is_ok() {
+        return possible;
     }
     // Some presentation-only inputs are consumed by the pointer lowerer.
     // Direct literals at the value's joins still establish the alternatives.
     let ops = crate::plan::decode(plan, display.expr).expect("compiled display bytecode");
     let leaves = result_operands(&ops);
     if !leaves.is_empty() && leaves.iter().all(|op| op.op == Opcode::Str) {
-        let values = leaves
-            .iter()
-            .map(|op| hidden(plan.str(StrId(op.args[0] as u32))));
-        return (
-            values.clone().any(|hide| !hide),
-            values.into_iter().any(|hide| hide),
-        );
+        let hides = |op: &&Instruction| hidden(plan.str(StrId(op.args[0] as u32)));
+        return (!leaves.iter().all(hides), leaves.iter().any(hides));
     }
     (true, true)
-}
-
-fn refuse(
-    census: &mut crate::census::Census,
-    map: &contract::SourceMap,
-    app: &std::path::Path,
-    site: usize,
-    message: &str,
-    fix: &str,
-) {
-    let mut diagnostic = crate::diagnostic::refusal(crate::diagnostic::STATIC, message, fix);
-    diagnostic.range = crate::provenance::range(map, site, app).ok();
-    census.refuse_unmapped_node(Some(NodesId(site as u32)), diagnostic);
 }
 
 pub(crate) fn admit(
@@ -824,12 +876,15 @@ pub(crate) fn admit(
     if !selected(plan) {
         return;
     }
+    let refuse = |census: &mut crate::census::Census, site, message, fix| {
+        let mut diagnostic = crate::diagnostic::refusal(crate::diagnostic::STATIC, message, fix);
+        diagnostic.range = crate::provenance::range(map, site, app).ok();
+        census.refuse_unmapped_node(Some(NodesId(site as u32)), diagnostic);
+    };
     let cards = cards(plan);
     let mut media = BTreeMap::new();
     for (site, node) in plan.nodes.iter().enumerate() {
-        let Some(card) =
-            crate::mode::dom_parent(plan, node.parent, node.arm).filter(|p| cards.contains(p))
-        else {
+        let Some(card) = crate::mode::parent(plan, &node).filter(|p| cards.contains(p)) else {
             continue;
         };
         let marker = site as u32;
@@ -846,7 +901,7 @@ pub(crate) fn admit(
         }
     }
     for site in media.into_values() {
-        refuse(census, map, app, site,
+        refuse(census, site,
             "groupedListMediaVisibility: a pointer media rule controls row visibility inside this card",
             "Move the pointer condition to a separate grouped section",
         );
@@ -858,13 +913,11 @@ pub(crate) fn admit(
         .filter(|(_, node)| marked(plan, node) && !bottom(plan, node))
     {
         if node.node_type == NodeType::Image as u8
-            && !crate::projection::props::literal(plan, site, PropId::ImageSource)
+            && !props::literal(plan, site, PropId::ImageSource)
                 .is_some_and(|source| source.starts_with("symbol:"))
         {
             refuse(
                 census,
-                map,
-                app,
                 site,
                 "groupedListReplacedRow: the separator under a raster image needs a row box",
                 "Wrap the image in a row, or give it an authored bottom edge",
@@ -872,8 +925,6 @@ pub(crate) fn admit(
         } else if padding_bottom(plan, &node).is_none() {
             refuse(
                 census,
-                map,
-                app,
                 site,
                 "groupedListSeparatorPadding: a separator needs a fixed block-end padding length",
                 "Give the row a fixed bottom inset or an authored bottom edge",
@@ -889,8 +940,6 @@ pub(crate) fn admit(
         {
             refuse(
                 census,
-                map,
-                app,
                 site.0 as usize,
                 "groupedListSeparatorGap: a separator after a leading symbol needs a fixed column gap",
                 "Give the row a literal column gap or an authored bottom edge",
@@ -899,21 +948,12 @@ pub(crate) fn admit(
     }
     for card in cards {
         if let Err(site) = runs(plan, Some(card), None, 0) {
-            refuse_edge(census, map, app, site);
+            refuse(census, site,
+                "groupedListNextShownEdge: three or more potentially hidden rows separate this authored top edge from its preceding row",
+                "Give the edge to the row above, or show the rows in a separate section",
+            );
         }
     }
-}
-
-fn refuse_edge(
-    census: &mut crate::census::Census,
-    map: &contract::SourceMap,
-    app: &std::path::Path,
-    site: usize,
-) {
-    refuse(census, map, app, site,
-        "groupedListNextShownEdge: three or more potentially hidden rows separate this authored top edge from its preceding row",
-        "Give the edge to the row above, or show the rows in a separate section",
-    );
 }
 
 /// A bit per possible length of the hidden run after a separating row.
@@ -945,10 +985,9 @@ fn runs(
             } else {
                 0
             };
-            let aria_hidden =
-                crate::projection::props::binding(plan, site, PropId::AccessibilityElementsHidden)
-                    .and_then(|b| crate::expr::constant(plan, b.expr, &Default::default()))
-                    == Some(Value::Bool(true));
+            let aria_hidden = props::binding(plan, site, PropId::AccessibilityElementsHidden)
+                .and_then(|b| crate::expr::constant(plan, b.expr, &Default::default()))
+                == Some(Value::Bool(true));
             if can_show && marked(plan, &row) && !bottom(plan, &row) && !aria_hidden {
                 state |= 1;
             }
