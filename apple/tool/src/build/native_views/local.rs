@@ -1,10 +1,8 @@
 //! App-owned Swift packages (LLP 1172.008.003 D2–D5).
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
-use exact_apple_stamp::{
-    plist::{Entitlements, APPLE_SIGN_IN},
-    SdkTarget,
-};
+pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
+use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
-    apple_sign_in: bool,
+    pub apple_sign_in: bool,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -293,13 +291,11 @@ fn resolve_packages(
         }
         for view in plan.views.iter().filter(|v| plan.str(v.package) == id) {
             let tag = plan.str(view.tag);
-            if !schema
+            reject_if!(!schema
                 .views
                 .iter()
-                .any(|d| local::view_tag(id, &d.name) == tag)
-            {
-                return Err(format!("{id} has no view for {tag}").into());
-            }
+                .any(|d| local::view_tag(id, &d.name) == tag) =>
+                "{id} has no view for {tag}");
         }
         super::calls::adapter(&schema, &module, stem, &mut bindings);
         super::views::emit(&schema, &module, stem, &mut bindings);
@@ -317,15 +313,13 @@ fn resolve_packages(
                 let tag = local::view_tag(id, view);
                 let metadata: serde_json::Value = serde_json::from_str(plan.str(row.substitute))
                     .map_err(|e| format!("{id}.{name}: {e}"))?;
-                if metadata["viewCommand"]["tag"] != tag
+                reject_if!(metadata["viewCommand"]["tag"] != tag
                     || metadata["viewCommand"]["command"] != method
                     || !schema
                         .views
                         .iter()
-                        .any(|v| v.name == view && v.commands.iter().any(|c| c.name == method))
-                {
-                    return Err(format!("{id} does not declare view command {name}").into());
-                }
+                        .any(|v| v.name == view && v.commands.iter().any(|c| c.name == method)) =>
+                    "{id} does not declare view command {name}");
                 continue;
             }
             if schema.operations.iter().any(|op| op.name == name) {

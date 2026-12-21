@@ -91,7 +91,9 @@ component Left:
     nav = push(nav, "/mid")
   view:
     column position="absolute" inset=0 background-color="#aa2200":
-      button "Left" press=open width="100%" height=44
+      scroll width="100%" height=120:
+        button "Left" testId="left" press=open width="100%" height=44
+        text "More" height=240
 component Mid:
   view:
     column position="absolute" inset=0 background-color="#003399"
@@ -114,7 +116,64 @@ component Right:
     host.frame().unwrap();
     assert_eq!(host.url(), "/mid/right");
 
+    let left = host.find("left").unwrap();
+    host.stroke("Tab", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.focus(), None);
+    assert!(!host.snapshot().reading_order().contains(&left));
+    assert!(host.presented().unwrap().scrollers.is_empty());
+    host.wheel(500., 80., 30.).unwrap();
+    host.frame().unwrap();
+
     host.engine.set_fold_geometry(false, 0, 0);
     host.settle().unwrap();
     assert_eq!(host.frame().unwrap().pixel(100, 150), Some(0xffaa2200));
+    assert_eq!(host.presented().unwrap().scrollers[0].offset, 0.);
+    assert!(host.snapshot().reading_order().contains(&left));
+    host.stroke("Tab", Default::default(), false).unwrap();
+    assert_eq!(host.focus(), Some(left));
+
+    // Removing the hinge and collapsing in one frame leaves the detail on top.
+    host.engine.set_fold_geometry(true, 480, 32);
+    host.settle().unwrap();
+    host.frame().unwrap();
+    host.engine.set_fold_geometry(false, 0, 0);
+    host.resize((599, 200)).unwrap();
+    assert_eq!(host.frame().unwrap().pixel(100, 150), Some(0xff00aa00));
+    assert!(host.snapshot().inert(left));
+}
+
+#[cfg(feature = "list-seek")]
+#[test]
+fn seeded_measured_seek_retires_when_the_reader_moves() {
+    let plan = contract::compile(
+        r#"component Feed:
+  view:
+    list id="feed" virtualized=true estimated-item-height=40 width=200 height=120:
+      for row in [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20] key=row:
+        text `Row ${row}` height=40
+"#,
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, "/", (), (), (240, 240)).unwrap();
+    host.frame().unwrap();
+    let feed = host.find("feed").unwrap();
+    let args = [
+        Value::str("feed"),
+        Value::Number(18.),
+        Value::str("start"),
+        Value::Option(None),
+        Value::Option(None),
+        Value::Option(None),
+        Value::Number(0.),
+    ];
+    host.command("scrollIntoView", &args);
+    host.apply_aims();
+    assert_eq!(host.offset(feed), 680.);
+    assert_eq!(host.aimed.len(), 1);
+    host.user_scroll(feed, 120., 680.);
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.offset(feed), 120.);
+    assert!(host.aimed.is_empty());
 }
