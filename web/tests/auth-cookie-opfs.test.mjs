@@ -20,10 +20,12 @@ const root = resolve(import.meta.dir, '../..');
 const fixture = join(root, 'web/tests/auth-cookie');
 async function freshContext(engine) {
   const options = engine === 'chromium' ? {} : {executablePath: process.env[engine.toUpperCase() + '_BIN']};
-  // WebKitGTK disables OPFS in private mode. An empty path gives each case a temporary profile.
-  if (engine === 'webkit' && process.platform === 'linux')
-    return (await import('playwright-core')).webkit.launchPersistentContext('', options);
-  return (await suiteBrowser(engine, options)).newContext();
+  if (engine !== 'webkit') return (await suiteBrowser(engine, options)).newContext();
+  // WebKit disables OPFS in private mode. On macOS it stores files under the user's
+  // home even when Playwright creates a fresh profile for each case.
+  if (process.platform === 'darwin')
+    options.env = {...process.env, CFFIXED_USER_HOME: mkdtempSync(join(work, 'webkit-'))};
+  return (await import('playwright-core')).webkit.launchPersistentContext('', options);
 }
 const MANIFEST = JSON.parse(readFileSync(join(fixture, 'app.json'), 'utf8'));
 const APP = MANIFEST.app.id, ISSUER = MANIFEST.auth.issuer, OTHER_ISSUER = 'https://issuer.example';
