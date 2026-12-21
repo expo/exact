@@ -263,22 +263,37 @@ async function lists(tab, expected) {
 for (const [fixture, before, after] of [
   ['visibility', [['Keyed', 1]], [['Hidden', 2]]],
   ['roles', [['Rivers', 1]], [['Towns', 2], ['Rivers', 1]]],
-  ['collision', [['Peaks', 1]], [['Summits', 2]]],
-  ['id-loop', [['High Peaks', 1]]],
+  ['collision', [['', 1]], [['', 2]]],
+  ['id-loop', [['', 1]]],
+  ['exclusions', [], ['Visibility', 'Collapse', 'Display', 'ARIA', 'Inert'].map(name => [name, 1])],
+  ['nested', [['Places', 1], ['', 1]], [['Places', 1]]],
+  ['control', [['Places', 2]], [['Places', 2]]],
+  ['item', [['Places', 2]], [['Places', 3]]],
 ]) {
   test(`section list names and item ownership follow ${fixture}`, async () => {
+    async function check(tab, expected, label) {
+      const roles = await lists(tab, expected);
+      if (fixture === 'collision' || fixture === 'id-loop') {
+        expect(await tab.evaluate("document.querySelector('header[id], [role=list][aria-label], [role=list][aria-labelledby]')===null")).toBe(true);
+      }
+      if (fixture === 'control') expect(roles('button').map(n => n.name.value)).toEqual([label, 'Open', 'Close']);
+      if (fixture === 'item') {
+        expect(roles('note')).toHaveLength(label === 'Reset' ? 0 : 1);
+        expect(await tab.evaluate("document.querySelector('[role=listitem] > [role=listitem]')===null")).toBe(true);
+      }
+      if (fixture === 'roles') expect(roles('button').map(n => n.name.value)).toEqual([label, 'Visit']);
+    }
     for (const development of modes) {
       const name = `${fixture}-${development}`;
       await navigate(cold, name, true);
-      await lists(cold, before);
+      await check(cold, before, 'Toggle');
       if (!after) continue;
       await navigate(page, name);
-      await lists(page, before);
+      await check(page, before, 'Toggle');
       for (const [label, expected] of [['Reset', after], ['Toggle', before]]) {
         await page.evaluate("document.querySelector('button').click()");
         await fixtureReady(page, name, `document.querySelector('button').textContent===${literal(label)}`);
-        const roles = await lists(page, expected);
-        if (fixture === 'roles') expect(roles('button').map(n => n.name.value)).toEqual([label, 'Visit']);
+        await check(page, expected, label);
       }
     }
   });

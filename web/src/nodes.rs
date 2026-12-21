@@ -255,11 +255,7 @@ pub(crate) fn needs_control(
         return false;
     }
     // A file change needs the real FileList, not the control writer's value snapshot.
-    if tag == "input"
-        && super::props::binding(plan, site, PropId::Type)
-            .and_then(|b| crate::routes::split::literal_value(plan, b.expr))
-            == Some("file")
-    {
+    if tag == "input" && super::props::direct(plan, site, PropId::Type) == Some("file") {
         return false;
     }
     if node.handlers.iter().any(|id| {
@@ -387,7 +383,9 @@ pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, n)| {
         plan.repeated(n.arm)
             && (super::props::has_prop(plan, site, PropId::AlertPart)
-                || super::props::idref::repeated_id(plan, site).is_some())
+                || crate::grouped::part(plan, site).label == Some(("id", site))
+                || super::props::has_prop(plan, site, PropId::Id)
+                    && super::props::idref::repeated_id(plan, site).is_some())
     })
 }
 

@@ -2,7 +2,7 @@
 use crate::events::Template;
 pub(crate) use crate::expr::expr;
 use crate::expr::{lower, Scope};
-use crate::grouped::{self, Part};
+use crate::grouped;
 use crate::mode;
 use crate::projection::props;
 use crate::tx_opt::is_unconditional_static_keep as keep_static;
@@ -221,10 +221,7 @@ fn nested(
             && !grouped::needs_rows(plan, id)
         {
             plan.facts.live_rows.borrow_mut().kept = true;
-            let prefix = match part {
-                Part::Wrap(_) => 'g',
-                _ => 'n',
-            };
+            let prefix = if part.wrapper.is_some() { 'g' } else { 'n' };
             rows.push((node.order, format!("{{key:'{prefix}{id}',keep:1}}")));
             continue;
         }
@@ -477,7 +474,7 @@ fn nested(
                                 || crate::routes::has_navigate_handler(plan))
                             || prop == PropId::Value && tag == "select" && !controlled()
                             || prop == PropId::SemanticTag
-                            || prop == PropId::AccessibilityRole && part == Part::Group
+                            || prop == PropId::AccessibilityRole && part.role == Some("group")
                             || matches!(
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps

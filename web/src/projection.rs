@@ -1,8 +1,7 @@
 use crate::{
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
-    grouped::{self, Part},
-    provenance,
+    grouped, provenance,
 };
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
@@ -1010,7 +1009,9 @@ fn emit_checked(
                 PropId::NativeViewModuleName | PropId::NativeViewProps if native_view.is_some() => {
                 }
                 PropId::ListRows if cold_mount => {}
-                PropId::AccessibilityRole if part == Part::Group => {}
+                PropId::AccessibilityRole
+                    if part.role == Some("group")
+                        || part.wrapper.is_some() && value.as_str() == Some("listitem") => {}
                 PropId::AccessibilityRole
                     if implicit_role.is_some() && value.as_str() == implicit_role => {}
                 PropId::Text
@@ -1233,12 +1234,9 @@ fn emit_checked(
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
     let form = crate::active::events::form(plan, &plan.node(site));
-    if let Part::Wrap(role) = part {
-        let hidden = if node.props.bool(PropId::AccessibilityElementsHidden) == Some(true) {
-            r#" aria-hidden="true""#
-        } else {
-            ""
-        };
+    if let Some(role) = part.wrapper {
+        let hidden =
+            crate::control_emission::pick(grouped::excluded(node), r#" aria-hidden="true""#);
         page.html.push_str(&format!(
             r#"<div role="{role}" {}{hidden}{}>"#,
             grouped::WRAP,
@@ -1310,7 +1308,7 @@ fn emit_checked(
         if form {
             page.html.push_str("</form>");
         }
-        if matches!(part, Part::Wrap(_)) {
+        if part.wrapper.is_some() {
             page.html.push_str("</div>");
         }
     };

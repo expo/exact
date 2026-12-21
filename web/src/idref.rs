@@ -26,22 +26,17 @@ pub(crate) fn repeated_site(plan: &crate::plan::Plan, site: usize) -> bool {
     let n = plan.node(exact_plan::NodesId(site as u32));
     plan.repeated(n.arm)
 }
-
-pub(crate) fn group_header(plan: &Plan, site: usize) -> String {
-    literal(plan, site, PropId::Id).unwrap_or_else(|| format!("_exact_group_{site}"))
-}
-
 pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
-    if let Some(name) = plan.facts.dialog_row_ids.borrow().get(&site) {
-        return Some(name.clone());
-    }
-    if !repeated_site(plan, site) {
-        return None;
-    }
-    if crate::grouped::part(plan, site) == crate::grouped::Part::Header {
-        return Some(group_header(plan, site));
-    }
-    literal(plan, site, PropId::Id)
+    plan.facts
+        .dialog_row_ids
+        .borrow()
+        .get(&site)
+        .cloned()
+        .or_else(|| {
+            repeated_site(plan, site)
+                .then(|| literal(plan, site, PropId::Id))
+                .flatten()
+        })
 }
 
 pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> String {

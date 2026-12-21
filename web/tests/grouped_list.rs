@@ -228,6 +228,71 @@ fn grouped_list_browser_products() {
             text "Nile""#,
             ),
             (
+                "exclusions",
+                r#"      list listStyle="plain":
+        section:
+          header:
+            text "Visibility"
+          row visibility=(on ? "visible" : "hidden"):
+            text "Atlas"
+        section:
+          header:
+            text "Collapse"
+          row role="note" visibility=(on ? "visible" : "collapse"):
+            text "Map"
+        section:
+          header:
+            text "Display"
+          row display=(on ? "flex" : "none"):
+            text "Guide"
+        section:
+          header:
+            text "ARIA"
+          row role="note" aria-hidden=(!on):
+            text "Lake"
+        section:
+          header:
+            text "Inert"
+          row role="note" inert=(!on):
+            text "River""#,
+            ),
+            (
+                "nested",
+                r#"      list listStyle="plain":
+        section:
+          header:
+            text "Places"
+          list listStyle="grouped" role=(on ? "group" : "list"):
+            section:
+              row:
+                text "Atlas""#,
+            ),
+            (
+                "control",
+                r#"      list listStyle="grouped":
+        section:
+          header:
+            text "Places"
+          button press=toggle role="listitem":
+            text "Open"
+          button press=toggle role=item:
+            text "Close""#,
+            ),
+            (
+                "item",
+                r#"      list listStyle="grouped":
+        section:
+          header:
+            text "Places"
+          row role=item:
+            text "Atlas"
+          row role=(on ? "listitem" : "note"):
+            text "Map"
+          if on:
+            row:
+              text "Lake""#,
+            ),
+            (
                 "collision",
                 r#"      list listStyle="inset-grouped":
         section:
@@ -251,6 +316,7 @@ fn grouped_list_browser_products() {
                     r#"component App:
   state on = false
   derive kind = "list"
+  derive item = "listitem"
   action toggle:
     on = !on
   view:
