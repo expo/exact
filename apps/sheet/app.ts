@@ -406,7 +406,9 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
       results.set(index, n)
       return n
     } catch (e) {
-      results.set(index, typeof e === "string" ? e : "#ERROR!")
+      // A shorter path to the same cell can still fit the reference depth.
+      if (e === "#LIMIT!") results.delete(index)
+      else results.set(index, typeof e === "string" ? e : "#ERROR!")
       throw e
     }
   }
