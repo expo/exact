@@ -9,8 +9,7 @@ use std::{
 mod access;
 mod composition;
 mod display;
-mod first;
-pub(super) use first::First;
+pub(super) use exact_core_plan::lists::program::Opening as First;
 mod interaction;
 mod keyboard;
 mod paint;
@@ -49,6 +48,10 @@ pub(super) fn run(
         drain_on_close: options.drain_on_close,
         system: Default::default(),
         entry: options.entry,
+        #[cfg(feature = "commands")]
+        commands: false,
+        #[cfg(feature = "commands")]
+        port: None,
         frames,
         input: input.clone(),
         events,
@@ -78,6 +81,8 @@ pub(super) fn run(
         pending: None,
         keyboard: None,
         editor: None,
+        suspended: None,
+        window_active: false,
         serial: 0,
         touch: None,
         thumb: None,
@@ -122,6 +127,8 @@ struct Model {
     handoff: Option<Arc<std::sync::OnceLock<Option<Target>>>>,
     keyboard: Option<keyboard::Keyboard>,
     editor: Option<Editor>,
+    suspended: Option<Box<Editor>>,
+    window_active: bool,
     serial: u64,
     touch: Option<(i32, f32, f32)>,
     thumb: Option<(Target, f32)>,
@@ -129,7 +136,7 @@ struct Model {
     offsets: HashMap<Target, f64>,
     placed: Vec<Placed>,
     labels: RefCell<Vec<Option<paint::Slot>>>,
-    fields: RefCell<Vec<paint::Field>>,
+    fields: RefCell<HashMap<Target, paint::Field>>,
     ground: Option<Background>,
 }
 impl Model {
@@ -145,8 +152,10 @@ impl Model {
         };
         worker::dimensions(dims.0 as i32, dims.1 as i32)?;
         self.passive_scroll = false;
-        if scale != self.scale {
+        if refresh_labels(self.scale, scale, self.viewport != dims) {
             self.labels.borrow_mut().clear();
+        }
+        if scale != self.scale {
             self.scale = scale;
             self.dirty |= self.frame.size != (0, 0);
         }
@@ -205,10 +214,9 @@ impl Model {
     }
     fn publish_access(&mut self, passive: bool) {
         if self.first.is_none() {
-            let mut bridge = self
-                .bridge
-                .take()
-                .unwrap_or_else(|| access::Bridge::new(&self.name, self.waker.clone()));
+            let mut bridge = self.bridge.take().unwrap_or_else(|| {
+                access::Bridge::new(&self.name, self.waker.clone(), self.window_active)
+            });
             bridge.publish(self, passive);
             self.bridge = Some(bridge);
         }
@@ -218,6 +226,10 @@ impl Model {
 impl Options {
     pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan) {
         self.direct = supports(p);
+        #[cfg(feature = "commands")]
+        {
+            self.direct &= self.commands.is_none() && self.member.is_none();
+        }
         self.text_input = self.direct
             && p.nodes
                 .iter()
@@ -279,4 +291,20 @@ fn supports(p: &exact_plan::Plan) -> bool {
                 Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::List)
             )
         })
+}
+
+// Cairo scales the logical viewport to a whole-pixel buffer. At a
+// fractional scale, rounding that buffer changes Pango's transform.
+fn refresh_labels(old: u32, scale: u32, resized: bool) -> bool {
+    old != scale || (resized && scale % ONE != 0)
+}
+
+#[test]
+fn seeded_fractional_resize_replaces_the_layout_context() {
+    for scale in [150, 180, 210] {
+        assert!(refresh_labels(scale, scale, true));
+        assert!(!refresh_labels(scale, scale, false));
+    }
+    assert!(refresh_labels(ONE, 2 * ONE, false));
+    assert!(!refresh_labels(2 * ONE, 2 * ONE, true));
 }

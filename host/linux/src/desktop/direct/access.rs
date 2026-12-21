@@ -108,11 +108,11 @@ pub(super) struct Bridge {
     name: String,
 }
 impl Bridge {
-    pub fn new(name: &str, waker: Waker) -> Self {
+    pub fn new(name: &str, waker: Waker, active: bool) -> Self {
         let (send, requests) = mpsc::channel();
         let n = Notify(send, waker);
         let mut adapter = Adapter::new(n.clone(), n.clone(), n);
-        adapter.update_window_focus_state(true);
+        adapter.update_window_focus_state(active);
         Self {
             adapter,
             updates: ScrollUpdates::default(),
@@ -122,6 +122,9 @@ impl Bridge {
             next: ROOT.0 + 1,
             name: name.to_string(),
         }
+    }
+    pub fn window_focus(&mut self, active: bool) {
+        self.adapter.update_window_focus_state(active);
     }
     pub fn changed(&mut self, owner: Target, focus: Option<Hit>, next: Option<Hit>) {
         let retained = focus.and_then(|hit| self.seen.get(&hit).copied());
@@ -188,7 +191,10 @@ impl Bridge {
                                 session,
                             }
                         });
-                    let text = field.expose(&mut node, editor);
+                    let mut text = field.expose(&mut node, editor);
+                    if editor.is_none_or(|e| e.mark.is_none()) {
+                        model.locate_text(target, &field.value, &mut text);
+                    }
                     nodes.push((field.run, text));
                     editors.insert(target, field);
                 }

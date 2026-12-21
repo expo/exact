@@ -519,7 +519,17 @@ fn seeded_route_opens_at_its_url_and_uses_the_app_router() {
     }
     assert_eq!(display.host.text("heading").as_deref(), Some("About"));
     display
-        .dispatch(Stroke("BrowserBack", Held::default(), false), |f, _| Ok(f))
+        .dispatch(
+            Stroke(
+                "ArrowLeft",
+                Held {
+                    alt: true,
+                    ..Held::default()
+                },
+                false,
+            ),
+            |f, _| Ok(f),
+        )
         .unwrap();
     assert_eq!(display.host.text("heading").as_deref(), Some("Item"));
     assert_eq!(display.host.url(), "/items/a");
@@ -939,6 +949,15 @@ fn seeded_export_expires_and_writes_one_new_file_verbatim() {
     assert!(copies::write_new(&output, "tsv", "replace").is_err());
     assert_eq!(std::fs::read_to_string(output).unwrap(), text);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    let json = dir.path().join("Conversation.JSON");
+    assert!(pending.busy);
+    pending.busy = false;
+    assert!(pending.offer(press, "Conversation.json", "{}", || true));
+    assert_eq!(pending.begin().unwrap().1, "{}");
+    assert!(copies::write_new(&json, "md", "{}").is_err());
+    copies::write_new(&json, "json", "{}").unwrap();
+    assert!(copies::write_new(&json, "json", "[]").is_err());
+    assert_eq!(std::fs::read_to_string(json).unwrap(), "{}");
 }
 
 #[cfg(feature = "copy-text")]
@@ -1385,4 +1404,44 @@ mod entry {
         display.deliver(targets.edit(clear), show).unwrap();
         assert!(display.host.find("Tea").is_some());
     }
+}
+
+#[cfg(windows)]
+#[path = "../src/win32/keys.rs"]
+mod keys;
+
+#[cfg(windows)]
+#[test]
+fn seeded_control_shortcuts_forward_every_letter_on_the_display() {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    assert_eq!(keys::name(WM_KEYDOWN, VK_D, ctrl), Some("d"));
+    for key in VK_A..=VK_Z {
+        let letter = char::from(key as u8).to_ascii_lowercase().to_string();
+        assert_eq!(keys::name(WM_KEYDOWN, key, ctrl), Some(letter.as_str()));
+        let with_shift = Held {
+            shift: true,
+            ..ctrl
+        };
+        assert_eq!(
+            keys::name(WM_KEYDOWN, key, with_shift),
+            Some(letter.as_str())
+        );
+        assert_eq!(keys::name(WM_KEYDOWN, key, Held::default()), None);
+        let alt_gr = Held { alt: true, ..ctrl };
+        assert_eq!(keys::name(WM_KEYDOWN, key, alt_gr), None);
+        assert_eq!(keys::name(WM_SYSKEYDOWN, key, alt_gr), None);
+    }
+    let alt = Held {
+        alt: true,
+        ..Held::default()
+    };
+    assert_eq!(keys::name(WM_SYSKEYDOWN, VK_LEFT, alt), Some("ArrowLeft"));
+    assert_eq!(
+        keys::name(WM_KEYDOWN, VK_BROWSER_BACK, ctrl),
+        Some("BrowserBack")
+    );
 }
