@@ -697,6 +697,25 @@ fn visit_clock_entries(
     }
 }
 
+fn visit_send_argument(file: &contract_syntax::File, arg: &Expr, visit: &mut impl FnMut(&Expr)) {
+    let inner = match arg {
+        Expr::Some(value, _) => value.as_ref(),
+        _ => arg,
+    };
+    match inner {
+        Expr::Call(name, fields, _) if crate::shape_types::is_module_call(file, name) => {
+            for field in fields {
+                let value = match field {
+                    Expr::NamedArg(_, value, _) => value.as_ref(),
+                    _ => field,
+                };
+                visit_send_argument(file, value, visit);
+            }
+        }
+        _ => visit(arg),
+    }
+}
+
 /// `type-performance-now-persisted`: a value made from `performanceNow()`
 /// without `epochAtZero` added, given to a source by a `send` or kept in a
 /// persisted state (LLP 1116 D6, D5).
@@ -812,8 +831,12 @@ fn performance_now(root: &Component, file: &contract_syntax::File, out: &mut Vec
     let mut found = Vec::new();
     visit_clock_entries(&clock, &entries, |stmt, locals| {
         if let Stmt::Send { source, args, .. } = stmt {
-            for arg in args.iter().filter(|a| clock.mark(a, locals, 4)) {
-                found.push((arg.span(), source.clone()));
+            for arg in args {
+                visit_send_argument(file, arg, &mut |value| {
+                    if clock.mark(value, locals, 4) {
+                        found.push((value.span(), source.clone()));
+                    }
+                });
             }
         }
     });
