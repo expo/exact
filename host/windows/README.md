@@ -171,8 +171,9 @@ Use `refresh` on the failed resource to retry the same arguments.
 
 ## Ask a local model
 
-Build [Local Chat](../../apps/local-chat/app.contract) to send a single
-question to Ollama on this PC.
+Build [Local Chat](../../apps/local-chat/app.contract) with the same
+[TypeScript tools as Sheet](#calculate-a-table) to ask a local model
+questions and save the conversation.
 
 ```powershell
 cargo build --release -p exact-windows --features local-chat --bin exact-local-chat
@@ -213,6 +214,15 @@ you choose a new file for the same text. Neither action includes
 your question or draft. Both require a complete answer of at most
 20,000 UTF-16 units without a null character.
 
+Choose **Export chat** to review the complete exchanges still in this
+window, oldest first. Check for a warning about missing exchanges.
+Editing the draft cancels the preview. **Save .json** opens a picker
+for a new file. It contains the displayed pairs in plain text and
+excludes your draft. Open it in [Chat](#read-a-conversation-offline)
+to read and search the conversation after you close Local Chat.
+Each message must fit in 16,384 UTF-16 units with no nulls. The
+complete JSON file must fit in 64 KiB.
+
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received
 your message. Only review and send again if you want another request.
@@ -238,6 +248,13 @@ To offer `copyText`, add the `copy-text` feature and grant
 `clipboard.write`. For `saveFile` with text, use `text-export` and
 grant `fs.write doc:/`. LocalForm checks both operations against the
 same packaged app.json as the request. Each needs its own press.
+
+For a document computed in TypeScript, see the [combined provider](chat/service.rs).
+Verify the script against the plan. The host routes the declared HTTP
+operations to the local form. The worker handles the other application
+functions. Prepare the document with a conditional resource and offer
+the save button only when the result is ready. Only the new press can
+open the picker.
 
 ## Read a conversation offline
 
@@ -442,7 +459,7 @@ Call the text form of `saveFile` in a press action.
     saveFile("export", text=body, suggestedName="Draft.md")
 ```
 
-Use one filename ending in `.txt`, `.md` or `.tsv` and up to 64 KiB
+Use one filename ending in `.txt`, `.md`, `.tsv` or `.json` and up to 64 KiB
 of UTF-8 without nulls. Only a foreground press can open the picker.
 Windows creates the new file at the chosen location. The extension
 must match. Cancellation leaves the folder unchanged. A failed write
