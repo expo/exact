@@ -727,10 +727,9 @@ struct DialogRoot {
 mod menus;
 use menus::POPOVER_ERR;
 
-const UIKIT_BAR_MENUS: bool = cfg!(all(
-    not(exact_host_appkit),
-    any(not(exact_core_product), exact_bar_menus)
-));
+// These hosts present the authored subtree and need an invocation even for a hide-only button.
+const HOST_POPOVERS: bool = cfg!(any(exact_host_appkit, exact_android_canvas));
+const UIKIT_BAR_MENUS: bool = !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
 
 impl Dialogs {
     pub fn entry(
@@ -742,9 +741,10 @@ impl Dialogs {
         let alert = props
             .string(StringProperty::RoleTokens)
             .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role));
-        let has_popover = props
-            .carried()
-            .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
+        let columns = props.carried();
+        let prop = |id: PropId| columns.as_ref()?.get(id as u16);
+        let popover = prop(PropId::Popover);
+        let has_popover = popover.is_some();
         let commanded = props
             .string(StringProperty::SemanticTag)
             .is_some_and(|s| s == "dialog")
@@ -758,7 +758,7 @@ impl Dialogs {
             let label = props
                 .owned(StringProperty::Label)
                 .map_err(|e| format!("{e:?}"))?;
-            let (closes, detents, grabber) = links
+            let (mut closes, detents, grabber) = links
                 .and_then(|l| l.dialog)
                 .map_or_else(|| Ok((1, String::new(), 0)), |read| read(props))?;
             let kind = if alert {
@@ -768,6 +768,12 @@ impl Dialogs {
                     0
                 }
             } else if has_popover {
+                if cfg!(exact_android_canvas)
+                    && matches!(popover, Some(Value::Str(mode)) if *mode == "auto")
+                    && prop(PropId::Closedby).is_none()
+                {
+                    closes = 2;
+                }
                 3
             } else {
                 1
@@ -784,15 +790,13 @@ impl Dialogs {
             });
         }
         if links.is_some_and(|l| l.dialog_part.is_some())
-            || props.carried().is_some_and(|c| {
-                c.get(PropId::ContextPopover as u16).is_some()
-                    || c.get(PropId::Popover as u16).is_some()
-            })
+            || has_popover
+            || prop(PropId::ContextPopover).is_some()
         {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
-            if props.carried().is_some() {
+            if columns.is_some() {
                 entry.part = Some((props.clone(), pressed));
             }
         }
@@ -921,7 +925,6 @@ impl Dialogs {
         tables.sides.invocations.clear();
         tables.sides.context_menus.clear();
         let reader = &core.reader();
-        let popovers_presented = cfg!(exact_host_appkit);
         // The projection has already placed every row, including rows shifted by splices.
         let item_at = |node| {
             numbers
@@ -931,7 +934,7 @@ impl Dialogs {
                 .filter(|item| item.node.node == node)
                 .ok_or_else(|| format!("dialog node {node} has no matching published row"))
         };
-        let menus = if popovers_presented {
+        let menus = if HOST_POPOVERS {
             menus::Menus::default()
         } else {
             self.menus(reader, &tables.sides, item_at)?
@@ -1002,7 +1005,7 @@ impl Dialogs {
                 alert,
             ) {
                 "close"
-            } else if popovers_presented || menus.panels.contains(&target) {
+            } else if HOST_POPOVERS || menus.panels.contains(&target) {
                 action
             } else {
                 return Err(POPOVER_ERR.into());
@@ -1423,6 +1426,6 @@ pub(super) fn record_colour_scope(
     );
 }
 
-#[cfg(all(test, not(exact_host_appkit)))]
+#[cfg(all(test, not(any(exact_host_appkit, exact_android_canvas))))]
 #[path = "native_menu_tests.rs"]
 mod menu_tests;
