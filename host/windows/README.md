@@ -478,6 +478,32 @@ functions. Prepare the document with a conditional resource and offer
 the save button only when the result is ready. Only the new press can
 open the picker.
 
+## Choose a file at launch
+
+Enable `file-picker` on `exact-windows`. Wrap the dialog and the
+window in one call to `run_desktop`. It shows startup errors under
+the supplied title and keeps UI Automation working when the dialog
+gives way to the window.
+
+```rust
+fn main() -> Result<(), String> {
+    exact_windows::run_desktop("Sheet", || {
+        let file = exact_windows::choose_file("Open a table", ("Tables", "*.tsv;*.csv"))
+            .map_err(|error| error.to_string())?;
+        let Some(path) = file else { return Ok(()) };
+        open_table(&path)
+    })
+}
+```
+
+Cancel returns `Ok(None)`. In `open_table`, check the selected
+path and file contents just as you would a path argument.
+The filter helps people find a file. It cannot validate a file.
+
+Use `choose(title, Some(filter))` for multiple files and
+`choose(title, None)` for one folder. Both return an empty list
+on cancellation.
+
 ## Read a conversation offline
 
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
@@ -571,7 +597,8 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 .\target\release\exact-sheet.exe
 ```
 
-Open the [market sample](../../apps/sheet/Market.tsv) with no arguments.
+Choose one local TSV or CSV file, or pass its path at launch.
+For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
 Select B2 and enter `=20+20` in **New value or formula**. Press Tab
 and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
@@ -1077,6 +1104,12 @@ the heading. To format several lines, select them and choose
 **Bulleted list**, **Numbered list** or **Block quote** from Format.
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
+
+Press Ctrl+G or choose **Search → Go to heading** for the document
+outline. It opens at the current section. Compare duplicate titles
+by their parent and line number. Use Home, End, Page Up, Page Down
+and the arrows. Press Enter or double-click a row to jump. Press
+Escape to keep the selection. Long titles have a 160-character preview.
 
 Jump to the next heading with Ctrl+Page Down or the previous one with
 Ctrl+Page Up. Both commands are on the Search menu. They skip the

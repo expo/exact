@@ -82,6 +82,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   call. Keep each binding and its captured state local to the window.
   [Check missing exports, invalid bytecode, the source partition and
   typed delivery](../host/windows/tests/window.rs).
+  Launch Chat and Sheet with one explicit path or show a
+  [single-file picker](../host/windows/src/win32/choose.rs) when
+  there are no paths. Cancel before starting the worker. Reject
+  multiple paths. Use the same snapshot checks for a choice and
+  an argument. Reserve multiple selection for apps that accept
+  it. Both modes can [read the dialog results](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileopendialog-getresults)
+  after the dialog succeeds.
+  Run the picker and the window in the same single-threaded
+  apartment. Closing the dialog must leave the apartment active
+  so UI Automation can still reach the editing controls.
+  [Check the handoff and final release](../host/windows/tests/desktop/mod.rs).
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -4176,10 +4187,25 @@ dismissal against the picker window itself.
     Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
     its line and wrap once. Ignore key repeats. Use the [shared heading
     marker](../markdown/src/block.rs) for levels 1 through 6 outside
-    quotes, fenced code and tables. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
+    quotes, fenced code and tables. Read the marker directly from the
+    rope, including spaces and tabs across leaves. Stop before copying
+    the title. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
     Reveal the heading with the caret after the marker. Keep the
     document and undo history intact. With no other heading, keep
     the selection and signal the miss as for Find.
+  - In Search, offer Go to heading on Ctrl+G. Open the
+    [native virtual list](../host/windows/form/src/desktop/outline.rs)
+    at the active section. Keep the document editable after Escape.
+    Use the same marker and destination as next and previous heading.
+    Show the level, title, parent and line. Request [visible cells](https://learn.microsoft.com/en-us/windows/win32/controls/lvn-getdispinfo)
+    on demand. Limit previews to 160 characters and replace controls
+    and directional overrides with spaces.
+    Build the [outline](../host/windows/editor/src/markdown.rs) from a
+    shared snapshot off the UI thread. Retain only the title offset
+    and parent for each heading. Check for cancellation every 256
+    lines. Close on focus loss. Accept Enter or a double-click only
+    for the original field, selection and revision outside composition.
+    [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent
