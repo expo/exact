@@ -68,8 +68,8 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web can resolve a delay at build time, including one read from state that never changes. A delay that changes at runtime produces `web.static-required`. iOS and macOS refuse interpolated delays.
-- Android checks entry and exit animations but shows the resting styles. It runs the press action without playing press feedback (`:active` or `-exact-press-opacity`). An interpolated animation needs a dynamic paint reader and a matching complete string for every possible value of the same property in the app. To avoid depending on other views, choose between complete strings in the binding itself.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web accepts an interpolated delay it can resolve at build time, including one read from state that never changes. An unresolved interpolation produces `web.static-required`. iOS and macOS refuse interpolated delays.
+- Android checks entry and exit animations but shows the resting styles. It runs the press action without playing press feedback (`:active` or `-exact-press-opacity`). An interpolation needs a dynamic paint reader. The linker must also be able to match every possible result to a complete string for the same property in the app. To avoid depending on other views, choose between complete strings in the binding itself.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
 
 ## Exit and layout animations
