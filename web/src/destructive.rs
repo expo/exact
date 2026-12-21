@@ -19,14 +19,14 @@ pub(crate) fn has_local_color(plan: &Plan, site: usize) -> bool {
 #[derive(Default)]
 pub(crate) struct Ink {
     system: bool,
-    local: bool,
+    own: bool,
 }
 
 impl Ink {
     pub(crate) fn include(&mut self, plan: &Plan, site: usize) {
-        let local = has_local_color(plan, site);
-        self.local |= local;
-        self.system |= !local;
+        let own = has_local_color(plan, site);
+        self.own |= own;
+        self.system |= !own;
     }
 
     pub(crate) fn append_css(&self, css: &mut String, scheme: Option<&str>) {
@@ -35,7 +35,7 @@ impl Ink {
         }
         let id = roles::role("-exact-system-red").expect("the kernel declares the system red role");
         css.push_str("button[data-destructive=true]:enabled");
-        if self.local {
+        if self.own {
             css.push_str(":not([data-exact-own-ink])");
         }
         css.push('{');
@@ -95,7 +95,7 @@ pub(crate) fn live(
         };
         if !crate::regions::included(plan, node.parent, node.arm) {
             unreachable.insert(NodesId(site as u32));
-        } else if !(ink.system && ink.local) {
+        } else if !(ink.system && ink.own) {
             let scope = crate::expr::Scope::at_arm(plan, node.arm);
             if !matches!(
                 crate::expr::constant(plan, binding.expr, &scope),
