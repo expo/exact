@@ -100,10 +100,6 @@ pub(crate) fn compile_classes(
         ),
         "write Android string resources",
     )?;
-    io(
-        fs::write(stage.join("AndroidManifest.xml"), manifest),
-        "write Android manifest",
-    )?;
     run(
         sdk.command(&sdk.aapt2).current_dir(stage).args([
             "compile",
@@ -114,20 +110,7 @@ pub(crate) fn compile_classes(
         ]),
         "compile Android resources",
     )?;
-    run(
-        sdk.command(&sdk.aapt2)
-            .current_dir(stage)
-            .args(["link", "-I"])
-            .arg(&sdk.jar)
-            .args([
-                "--manifest",
-                "AndroidManifest.xml",
-                "-o",
-                "unsigned.apk",
-                "resources.zip",
-            ]),
-        "link Android resources and manifest",
-    )?;
+    link_manifest(sdk, stage, manifest, &["resources.zip"])?;
     let mut sources: Vec<String> = staged.iter().map(|source| source.to_string()).collect();
     for source in java {
         let name = source
@@ -160,6 +143,28 @@ pub(crate) fn compile_classes(
         "compile classes.dex",
     )?;
     Ok(())
+}
+
+pub(crate) fn link_manifest(
+    sdk: &Sdk,
+    stage: &Path,
+    manifest: &str,
+    resources: &[&str],
+) -> Result<()> {
+    io(
+        fs::write(stage.join("AndroidManifest.xml"), manifest),
+        "write Android manifest",
+    )?;
+    run(
+        sdk.command(&sdk.aapt2)
+            .current_dir(stage)
+            .args(["link", "-I"])
+            .arg(&sdk.jar)
+            .args(["--manifest", "AndroidManifest.xml", "-o", "unsigned.apk"])
+            .args(resources),
+        "link Android resources and manifest",
+    )
+    .map(drop)
 }
 
 /// The launch activity's Android orientation name and its compiled manifest value.

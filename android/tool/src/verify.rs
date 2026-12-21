@@ -101,30 +101,19 @@ pub(crate) fn launchable(
 
 fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
     let invalid = "APK ZIP directory is malformed; rebuild the APK";
-    let (directory, mut index, count) = directory(bytes).ok_or(invalid)?;
-    let block = signature(bytes, index).ok_or(
+    let dir = directory(bytes).ok_or(invalid)?;
+    let block = dir.signature(bytes).ok_or(
         "APK signature block is missing or malformed; sign the aligned APK with apksigner",
     )?;
-    let payload_end = index - block;
-    let mut seen = HashSet::with_capacity(count);
+    let mut seen = HashSet::with_capacity(dir.count);
     let mut bootstrap = 0;
     let mut sizes = Sizes {
         apk: bytes.len() as u64,
         signature: block as u64,
         ..Sizes::default()
     };
-    for _ in 0..count {
-        let central = bytes
-            .get(index..directory)
-            .filter(|row| row.len() >= 46 && row.starts_with(b"PK\x01\x02"))
-            .ok_or(invalid)?;
-        if half(central, 8) & 8 != 0 {
-            return Err(
-                "APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline".into(),
-            );
-        }
-        let (entry, length) = entry(bytes, payload_end, central).ok_or(invalid)?;
-        index += length;
+    for entry in dir.entries(bytes, Some(block), invalid) {
+        let entry = entry?;
         if !seen.insert(entry.name) {
             return Err(format!(
                 "duplicate APK entry {}; rebuild the APK",
@@ -151,9 +140,6 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
                 ));
             }
         }
-    }
-    if index != directory {
-        return Err(invalid.into());
     }
     if !seen.contains("AndroidManifest.xml")
         || !seen.contains("resources.arsc")
@@ -202,19 +188,15 @@ impl<'a> Entry<'a> {
 // The SDK pipeline produces single-disk ZIP32 APKs without archive comments. Hello stores
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
-pub(crate) fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
     directory_in_range(bytes, 3, 6)
 }
 
-pub(crate) fn directory_in_range(
-    bytes: &[u8],
-    min: usize,
-    max: usize,
-) -> Option<(usize, usize, usize)> {
-    zip_directory(Cursor::new(bytes)).filter(|(_, _, count)| (min..=max).contains(count))
+pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
+    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
 }
 
-pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<(usize, usize, usize)> {
+pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
     let record = &mut [0; 22];
     let end = apk.seek(SeekFrom::End(-(record.len() as i64))).ok()?;
     let end = usize::try_from(end).ok()?;
@@ -227,25 +209,62 @@ pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<(usize, usize, 
         && half(record, 20) == 0
         && offset.checked_add(size)? == end
         // Each central directory entry needs at least its 46-byte fixed header.
-        && count * 46 <= size)
-        .then_some((end, offset, count))
+        && count * 46 <= size
+        && (count != 0 || size == 0))
+        .then_some(Directory { end, offset, count })
 }
 
-pub(crate) fn signature(bytes: &[u8], directory: usize) -> Option<usize> {
-    let footer = directory.checked_sub(24)?;
-    let len = usize::try_from(wide(bytes, footer)).ok()?.checked_add(8)?;
-    let start = directory.checked_sub(len)?;
-    (len >= 32
-        && &bytes[footer + 8..directory] == b"APK Sig Block 42"
-        && wide(bytes, start) == (len - 8) as u64)
-        .then_some(len)
+pub(crate) struct Directory {
+    end: usize,
+    offset: usize,
+    pub(crate) count: usize,
 }
 
-pub(crate) fn entry<'a>(
-    bytes: &'a [u8],
-    payload_end: usize,
-    central: &'a [u8],
-) -> Option<(Entry<'a>, usize)> {
+impl Directory {
+    pub(crate) fn signature(&self, bytes: &[u8]) -> Option<usize> {
+        let directory = self.offset;
+        let footer = directory.checked_sub(24)?;
+        let len = usize::try_from(wide(bytes, footer)).ok()?.checked_add(8)?;
+        let start = directory.checked_sub(len)?;
+        (len >= 32
+            && &bytes[footer + 8..directory] == b"APK Sig Block 42"
+            && wide(bytes, start) == (len - 8) as u64)
+            .then_some(len)
+    }
+
+    /// Walk the whole central directory. A signed APK ends its payload before
+    /// the signature block and forbids data descriptors.
+    pub(crate) fn entries<'a>(
+        self,
+        bytes: &'a [u8],
+        signature: Option<usize>,
+        invalid: &'static str,
+    ) -> impl Iterator<Item = Result<Entry<'a>>> {
+        let Self { end, offset, count } = self;
+        let mut index = offset;
+        let payload_end = offset - signature.unwrap_or_default();
+        (1..=count).map(move |number| {
+            let row = bytes
+                .get(index..end)
+                .filter(|row| row.len() >= 46 && row.starts_with(b"PK\x01\x02"))
+                .ok_or(invalid)?;
+            if signature.is_some() && half(row, 8) & 8 != 0 {
+                return Err(
+                    "APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline"
+                        .into(),
+                );
+            }
+            let (item, length) = entry(bytes, payload_end, row).ok_or(invalid)?;
+            index += length;
+            if number == count && index != end {
+                return Err(invalid.into());
+            }
+            Ok(item)
+        })
+    }
+}
+
+fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(Entry<'a>, usize)> {
     let name_len = half(central, 28) as usize;
     let name_end = 46 + name_len;
     let next = name_end + half(central, 30) as usize + half(central, 32) as usize;
@@ -325,7 +344,7 @@ pub(crate) fn elf(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn half(bytes: &[u8], at: usize) -> u16 {
+fn half(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
 }
 

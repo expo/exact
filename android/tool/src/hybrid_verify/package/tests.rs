@@ -19,7 +19,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     )
     .unwrap();
     fs::create_dir_all(stage.join("assets")).unwrap();
-    let bytes = crate::hybrid_verify_tests::minimal_plan_bytes();
+    let bytes = crate::hybrid_fixture::minimal_plan_bytes();
     fs::write(stage.join(HYBRID_PLAN), bytes).unwrap();
     fs::write(stage.join(HYBRID_ADMISSION), b"{}").unwrap();
     fs::write(
@@ -138,7 +138,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
 
 #[test]
 fn seeded_relink_keeps_program_and_rejects_stale_payloads() {
-    use crate::hybrid_verify_tests::{build_zip, compile_android_plan_bytes};
+    use crate::hybrid_fixture::{build_zip, compile_android_plan_bytes};
     let app = |text: &str| {
         compile_android_plan_bytes(&format!("component App:\n  view:\n    text \"{text}\"\n"))
     };
