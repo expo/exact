@@ -116,3 +116,92 @@ fn seeded_sum_does_not_redirect_a_pending_paste() {
     assert_eq!(app.host.field_text(face.field.node), "4\t5");
     assert_eq!(app.host.title(), Some("Sheet"));
 }
+
+#[test]
+fn seeded_sheet_returns_rows_from_the_first_change_or_formula() {
+    // Show the actual worker row count without changing the shipping UI.
+    let plan = include_str!("../../../../apps/sheet/app.contract").replace(
+        "text active.address color=",
+        "text `${sheet.rows.length}:${active.address}` color=",
+    );
+    let source = "Item,Price,Qty\n\"朝,茶\",4,7\n🦊,6,2\nSum,3,=B2*B3\nEnd,8,9";
+    let (mut app, rx) = start(
+        contract::compile(&plan).unwrap(),
+        Source {
+            text: source.into(),
+            csv: true,
+        },
+    );
+    let check = |app: &Display<Table>, expected: &str| {
+        assert_eq!(app.host.text("address").as_deref(), Some(expected));
+    };
+    check(&app, "5:A1");
+    click(&mut app, "B3");
+    click(&mut app, "clear-cells");
+    settle(&mut app, &rx);
+    check(&app, "3:B3");
+    assert_eq!(app.host.text("value-C4").as_deref(), Some("0"));
+    let cleared = export(&mut app);
+    assert_eq!(
+        cleared,
+        "Item\tPrice\tQty\n朝,茶\t4\t7\n🦊\t\t2\nSum\t3\t=B2*B3\nEnd\t8\t9"
+    );
+    click(&mut app, "B5");
+    click(&mut app, "clear-cells");
+    settle(&mut app, &rx);
+    check(&app, "2:B5");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    check(&app, "2:B5");
+    assert_eq!(export(&mut app), cleared);
+    click(&mut app, "redo");
+    settle(&mut app, &rx);
+    check(&app, "2:B5");
+    assert!(export(&mut app).ends_with("End\t\t9"));
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    click(&mut app, "B2");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let change = draft.replace(0..0, "=B5*2").unwrap().unwrap();
+    app.deliver(app.targets().edit(change), |f, _| Ok(f))
+        .unwrap();
+    app.host.press(app.host.find("apply").unwrap()).unwrap();
+    if app.host.unanswered() != 0 {
+        assert_eq!(app.host.text("value-B2").as_deref(), Some("4"));
+    }
+    app.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
+    settle(&mut app, &rx);
+    check(&app, "5:B2");
+    assert_eq!(app.host.text("value-B2").as_deref(), Some("16"));
+    click(&mut app, "B5");
+    click(&mut app, "clear-cells");
+    settle(&mut app, &rx);
+    check(&app, "5:B5");
+    assert_eq!(app.host.text("value-B2").as_deref(), Some("0"));
+}
+
+#[test]
+fn seeded_last_row_edit_counts_the_retained_utf8_bytes_for_copy_and_export() {
+    let row = format!("{}xy{}\n", "茶".repeat(38), "\t".repeat(11));
+    let source = format!("{}{}1", row.repeat(511), "\t".repeat(11));
+    let (mut app, rx) = open_with_wake(&source);
+    app.dispatch(Input::Stroke("End", Held::default(), false), |f, _| Ok(f))
+        .unwrap();
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let change = draft.replace(0..0, &"茶".repeat(40)).unwrap().unwrap();
+    app.deliver(app.targets().edit(change), |f, _| Ok(f))
+        .unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("address").as_deref(), Some("L512"));
+    click(&mut app, "all");
+    assert!(app.host.find("copy-limit").is_some());
+    click(&mut app, "toggle");
+    assert!(app.host.find("copy-limit").is_some());
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert!(app.host.find("copy-limit").is_none());
+    assert_eq!(export(&mut app), source);
+}

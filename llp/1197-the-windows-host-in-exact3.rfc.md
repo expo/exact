@@ -82,6 +82,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   call. Keep each binding and its captured state local to the window.
   [Check missing exports, invalid bytecode, the source partition and
   typed delivery](../host/windows/tests/window.rs).
+  Launch Chat and Sheet with one explicit path or show a
+  [single-file picker](../host/windows/src/win32/choose.rs) when
+  there are no paths. Cancel before starting the worker. Reject
+  multiple paths. Use the same snapshot checks for a choice and
+  an argument. Reserve multiple selection for apps that accept
+  it. Both modes can [read the dialog results](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileopendialog-getresults)
+  after the dialog succeeds.
+  Run the picker and the window in the same single-threaded
+  apartment. Closing the dialog must leave the apartment active
+  so UI Automation can still reach the editing controls.
+  [Check the handoff and final release](../host/windows/tests/desktop/mod.rs).
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -254,14 +265,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the list index, including estimates for unmeasured rows. Return the
   displayed list node, row top and height. A query cannot move the
   [addressed window or its siblings](../engine/core-plan/src/state/list/revealed_tests.rs).
-  The presenter owns the actual scroll offset.
+  The presenter owns the actual scroll offset. On a locally drawn
+  display with keyed scrolling, keep the list's measured anchor
+  when applying the revision. Rows measured above the reading
+  position can move its offset without moving its text. Read the
+  settled position before applying new commands. Never send it
+  back as another scroll.
   - Select `list-seek` for the seven-argument keyed form of
     `scrollIntoView`. Keep the request in action order on both button
     presses and key events. Resolve its key after applying the revision
     that changes the rows. Use the vertical start, center, end, nearest
     or explicit offset. The preview moves immediately and ignores
-    inline alignment. Check fixed-height rows. A variable-height list
-    may need a second adjustment after measurement.
+    inline alignment. After a seek moves the list, resolve the key
+    once more against the measured window. Correct the offset only
+    for the same list node and generation. A later scroll on that
+    list [cancels the correction](../host/linux/src/host/stage_tests.rs).
+    A fixed-height row at its destination needs no further scroll.
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
@@ -325,6 +344,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   picture. Page Up and Page Down move that pane independently of
   the timeline. Offer Latest in the unfiltered thread. End reveals
   the last message in the current list, including filtered results.
+  Offer continuous reading in the unfiltered conversation. Start
+  at the selected message. Virtualize the full bodies and show
+  image counts without decoding. Page through the focused list,
+  including within a single reply taller than the viewport.
+  Let Details select a message by its original number and Escape
+  restore the starting selection. Editing the search ends reading.
   Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
@@ -734,12 +759,24 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     permission to replace an applied draft. Only **Apply** changes
     the table. [Check](../host/windows/tests/sheet/app.rs) that a
     formula edit recalculates on Apply and undoes in one step.
-  - Recalculate the snapshot and applied prefix in TypeScript. Typing
+  - Replay the snapshot and applied edits in TypeScript. Typing
     into the draft issues no calculation. Disable copying while a result
     is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
     references, cycles, undo, redo, formula export, a four-cell paste
     with an empty cell and an edit to F512.
     A window cannot overwrite the original file.
+  - On an edit, undo or redo, keep settled rows before both the
+    changed range and the first formula. A formula above the range
+    can read a changed cell below it. Recalculate every formula in
+    the original order under the same read and depth limits.
+    Restart at row one on a size change, an error or fewer than two
+    reusable rows. Sending one row to save one row breaks even.
+    Otherwise pass the last retained row to carry cumulative byte
+    counts into the reply. Keep enough rows for the previous view
+    while waiting. Join the reply at its first row and export the
+    entire table from the replayed sources.
+    [Check](../host/windows/tests/sheet/history.rs) reply length, a
+    new forward reference after undo and both copy limits at L512.
   - **Save a copy** exports the applied cells as TSV even when the grid
     displays calculated values. Pad each row to the table width. Preserve
     an initial byte order mark in a cell and a final empty row through
@@ -4162,10 +4199,25 @@ dismissal against the picker window itself.
     Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
     its line and wrap once. Ignore key repeats. Use the [shared heading
     marker](../markdown/src/block.rs) for levels 1 through 6 outside
-    quotes, fenced code and tables. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
+    quotes, fenced code and tables. Read the marker directly from the
+    rope, including spaces and tabs across leaves. Stop before copying
+    the title. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
     Reveal the heading with the caret after the marker. Keep the
     document and undo history intact. With no other heading, keep
     the selection and signal the miss as for Find.
+  - In Search, offer Go to heading on Ctrl+G. Open the
+    [native virtual list](../host/windows/form/src/desktop/outline.rs)
+    at the active section. Keep the document editable after Escape.
+    Use the same marker and destination as next and previous heading.
+    Show the level, title, parent and line. Request [visible cells](https://learn.microsoft.com/en-us/windows/win32/controls/lvn-getdispinfo)
+    on demand. Limit previews to 160 characters and replace controls
+    and directional overrides with spaces.
+    Build the [outline](../host/windows/editor/src/markdown.rs) from a
+    shared snapshot off the UI thread. Retain only the title offset
+    and parent for each heading. Check for cancellation every 256
+    lines. Close on focus loss. Accept Enter or a double-click only
+    for the original field, selection and revision outside composition.
+    [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent
