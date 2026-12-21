@@ -461,14 +461,14 @@
       // Put the caret 50 points past both trailing edges. The keyboard covers
       // the nearest corner, so one axis must travel farther than 50 points.
       let start = cursor()
-      let cornerOffset = CGPoint(
+      list.contentOffset = CGPoint(
         x: list.contentOffset.x + start.maxX - opening.maxX - 50,
         y: list.contentOffset.y + start.maxY - opening.maxY - 50)
-      list.contentOffset = cornerOffset
       let corner = CGRect(x: opening.maxX - 10, y: opening.maxY - 20, width: 200, height: 112)
       check(corner.contains(cursor()), "invalid keyboard corner")
       let right = list.bounds.maxX
       list.contentSize.width = right + 40
+      let cornerOffset = list.contentOffset
       floatKeys(corner)
       check(
         list.contentOffset == cornerOffset && outer.contentOffset == anchor,
