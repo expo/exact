@@ -28,7 +28,8 @@ private class ProjectedBarButton: UIBarButtonItem {
 
   #if BUTTON
     private var foreground: UInt64?
-    func applyTint(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+    func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+      applyBarProminence(self, scene, id)
       let ink: ExactSceneTextColour? = scene.row(id, .textcolour)
       let next = ink.map { UInt64($0.light) << 32 | UInt64($0.dark) }
       guard next != foreground else { return }
@@ -604,7 +605,7 @@ extension SessionView {
           barButton.accessibilityLabel = a11yLabel
         }
         #if BUTTON
-          barButton.applyTint(id, in: s, host: self)
+          barButton.applyFace(id, in: s, host: self)
         #endif
         projectChromeBadge(self, id, barButton)
       }
@@ -799,7 +800,7 @@ extension SessionView {
     if !touched.isEmpty || !ancestors.isEmpty {
       #if BUTTON
         for (id, item) in projectedBarItems where touched.contains(id) {
-          (item as? ProjectedBarButton)?.applyTint(id, in: s, host: self)
+          (item as? ProjectedBarButton)?.applyFace(id, in: s, host: self)
         }
       #endif
       refreshChromeBadges(self, touched, ancestors)
