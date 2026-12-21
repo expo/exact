@@ -355,8 +355,6 @@ pub(crate) fn project_plan<'p>(
         page.covered = true;
     }
     let row_markup = census.row_markup.clone();
-    let mut ids = props::MountedIds::default();
-    ids.static_refs = (!live && !plan.component_defs.is_empty()).then(Default::default);
     let mut context = Context {
         runner,
         path: String::new(),
@@ -372,7 +370,7 @@ pub(crate) fn project_plan<'p>(
             .then(|| crate::routes::split::cold_root(plan, runner))
             .flatten(),
         outlet: ColdOutlet::Absent,
-        ids,
+        ids: props::MountedIds::default(),
     };
     for (index, root) in runner.roots().iter().enumerate() {
         let node = runner.view_node(*root).expect("A snapshot root exists");
@@ -507,6 +505,9 @@ pub(crate) fn project_plan<'p>(
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
         page.split_style = crate::routes::split::style_for(plan, context.census.embed.is_some());
+    }
+    if context.census.refusals.is_empty() {
+        context.ids.check(runner, context.census);
     }
     Ok(page)
 }
@@ -648,6 +649,17 @@ struct OpenElement {
     literal_press: Option<String>,
     enabled: bool,
     window: Option<crate::list_window::Window>,
+}
+
+fn property_owner(runner: &DevStyleSnapshot, site: NodesId, id: PropId) -> String {
+    let binding = runner.plan().node(site).bindings.iter().find(|b| {
+        let b = runner.plan().binding(*b);
+        b.kind == exact_plan::BindingKind::Prop && b.id == id as u16
+    });
+    binding.map_or_else(
+        || format!("node:{}", site.0),
+        |b| format!("binding:{}", b.0),
+    )
 }
 
 fn open(
@@ -1182,14 +1194,7 @@ fn open(
             Ok(())
         })();
         if let Err(d) = result {
-            let binding = runner.plan().node(site).bindings.iter().find(|b| {
-                let b = runner.plan().binding(*b);
-                b.kind == exact_plan::BindingKind::Prop && b.id == id as u16
-            });
-            let owner = binding.map_or_else(
-                || format!("node:{}", site.0),
-                |b| format!("binding:{}", b.0),
-            );
+            let owner = property_owner(runner, site, id);
             let prefix = format!("Node {} needs ", site.0);
             census.refuse(owner, d.message.strip_prefix(&prefix).unwrap_or(&d.message));
         }

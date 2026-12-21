@@ -219,7 +219,7 @@ component Field(label: string):
 "#;
 
 #[test]
-fn shared_references_require_constant_arguments_before_static_publication() {
+fn shared_references_require_a_rendered_target_for_each_call() {
     let forwarded = SHARED_REFERENCE.replace(
         "      input",
         "      Inner(label=label)\ncomponent Inner(label: string):\n  view:\n    column:\n      input",
@@ -228,14 +228,6 @@ fn shared_references_require_constant_arguments_before_static_publication() {
         "      Field(label=current)",
         "      for other in [\"front\"] key=other:\n        Field(label=other)",
     );
-    // Even if the initial state happens to name a rendered target, the
-    // argument still depends on state. Exercise both call orders.
-    let initial_match = SHARED_REFERENCE
-        .replace(
-            "Field(label=\"back\")\n      Field(label=current)",
-            "Field(label=current)\n      Field(label=\"back\")",
-        )
-        .replace("[\"back\"]", "[\"back\", \"front\"]");
     let choice = SHARED_REFERENCE.replace(
         "aria-labelledby=label",
         "aria-labelledby=(label == \"back\" ? \"back\" : \"front\")",
@@ -244,7 +236,6 @@ fn shared_references_require_constant_arguments_before_static_publication() {
     for (source, expected) in [
         (SHARED_REFERENCE, input),
         (&forwarded, input),
-        (&initial_match, input),
         (&missing_key, input),
         (&choice, "aria-labelledby"),
     ] {
@@ -254,6 +245,69 @@ fn shared_references_require_constant_arguments_before_static_publication() {
             let error = crate::regressions_tests::refused(&request, "id reference is not constant");
             let range = error.range.unwrap();
             assert_eq!(&source[range.start..range.end], expected);
+        }
+    }
+}
+
+fn shared_page(source: &str, development: bool) -> String {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = development;
+    let site = crate::prepare(&request).unwrap_or_else(|err| panic!("{source}\n{err:?}"));
+    String::from_utf8(site.files["index.html"].clone()).unwrap()
+}
+
+#[test]
+fn unwritten_state_can_name_a_unique_target_in_each_call() {
+    let initial_match = SHARED_REFERENCE
+        .replace(
+            "Field(label=\"back\")\n      Field(label=current)",
+            "Field(label=current)\n      Field(label=\"back\")",
+        )
+        .replace("[\"back\"]", "[\"back\", \"front\"]");
+    check_labels(&initial_match);
+}
+
+fn check_labels(source: &str) {
+    let html = shared_page(source, false);
+    assert!(!html.contains("<script"));
+    for name in ["front", "back"] {
+        for attr in ["id", "aria-labelledby"] {
+            assert_eq!(html.matches(&format!(r#" {attr}="{name}""#)).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_keyed_row_can_share_the_document_with_component_labels() {
+    let source = SHARED_REFERENCE
+        .replace("[\"back\"]", "[\"other\"]")
+        .replace("label=current", "label=\"front\"")
+        .replace("      input", "      text label id=label\n      input");
+    check_labels(&source);
+    let duplicate = source.replace("[\"other\"]", "[\"front\"]");
+    let (_temp, mut request) = crate::regressions_tests::fixture(&duplicate);
+    request.development = false;
+    crate::regressions_tests::refused(&request, "matches 2 elements");
+}
+
+#[test]
+fn keyed_alert_references_include_generated_targets() {
+    let source = SHARED_REFERENCE
+        .replace(
+            "        text name id=name",
+            r#"        dialog role="alertdialog":
+          text "Title"
+          text "Message"
+          button "Close""#,
+        )
+        .replace("input aria-labelledby=label", "text label");
+    for development in [false, true] {
+        let html = shared_page(&source, development);
+        let body = html.split("<script").next().unwrap();
+        for attr in ["aria-labelledby", "aria-describedby"] {
+            let (_, value) = body.split_once(&format!(r#"{attr}=""#)).unwrap();
+            let name = value.split('"').next().unwrap();
+            assert_eq!(body.matches(&format!(r#" id="{name}""#)).count(), 1);
         }
     }
 }
@@ -278,10 +332,7 @@ fn static_references_follow_only_reachable_arguments_and_keep_row_keys() {
         "if false:\n        Field(label=current)",
     );
     for (source, count) in [(other_prop, 2), (row, 2), (same, 2), (unused, 1)] {
-        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
-        request.development = false;
-        let site = crate::prepare(&request).unwrap_or_else(|err| panic!("{source}\n{err:?}"));
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let html = shared_page(&source, false);
         assert_eq!(html.matches(r#"aria-labelledby="back""#).count(), count);
         assert_eq!(html.matches(r#" id="back""#).count(), 1);
         assert!(!html.contains("<script"));

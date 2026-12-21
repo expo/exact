@@ -971,7 +971,7 @@ pub(crate) struct Bodies {
 }
 
 fn visit(plan: &Plan, pending: Vec<Code>, mut emit: impl FnMut(&[Instruction], &mut Vec<Code>)) {
-    visit_bodies(plan, pending, |_, ops, inputs, pending| {
+    visit_bodies(plan, pending, |ops, inputs, pending| {
         pending.extend_from_slice(inputs);
         emit(ops, pending);
     })
@@ -982,7 +982,7 @@ fn visit(plan: &Plan, pending: Vec<Code>, mut emit: impl FnMut(&[Instruction], &
 fn visit_bodies(
     plan: &Plan,
     mut pending: Vec<Code>,
-    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
+    mut emit: impl FnMut(&[Instruction], &[Code], &mut Vec<Code>),
 ) {
     let mut bodies = plan.facts.bodies.take();
     bodies.walk += 1;
@@ -1008,59 +1008,10 @@ fn visit_bodies(
             continue;
         }
         *seen = bodies.walk;
-        emit(code, ops, inputs, &mut pending);
+        emit(ops, inputs, &mut pending);
     }
     plan.facts.bodies.set(bodies);
 }
-
-// A shared prop has a placeholder derive. Follow only the arguments the
-// reference reads, including props forwarded through another component.
-pub(crate) fn dynamic_reference(plan: &Plan, site: usize, code: Code) -> bool {
-    use crate::expr::{self, Scope};
-    let mut proof = plan.unselected();
-    let guards = expr::constant_guards(plan);
-    proof.facts.route_arms = (!guards.is_empty()).then(|| guards.iter().copied().collect());
-    let mut shared = false;
-    let mut dynamic = false;
-    visit_bodies(plan, vec![code], |body, ops, _, pending| {
-        let ops = live_operations(plan, ops);
-        if ops
-            .iter()
-            .any(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone))
-        {
-            // A condition can read state while every arm names the same ID.
-            let scope = Scope::at_arm(&proof, plan.node(NodesId(site as u32)).arm);
-            let mut names = BTreeSet::new();
-            let known = expr::finite(&proof, body, &scope, &mut |v| {
-                names.insert(v.as_str().ok_or_else(String::new)?.to_owned());
-                Ok(String::new())
-            });
-            if known.is_ok() && names.len() == 1 {
-                return;
-            }
-        }
-        for op in ops.iter() {
-            dynamic |= op.op == Opcode::LoadSlot || reads_request_state(op.op);
-            if op.op != Opcode::LoadDerive {
-                continue;
-            }
-            let id = op.args[0] as u32;
-            if let Some((def, index)) = plan.component_prop(id) {
-                shared = true;
-                for call in plan.component_uses.iter().filter(|call| {
-                    call.def == def && crate::regions::included(&proof, call.parent, call.arm)
-                }) {
-                    let arg = call.args.iter().nth(index as usize).unwrap();
-                    pending.push(plan.arg(arg).expr);
-                }
-            } else {
-                pending.push(plan.derives[id as usize].body);
-            }
-        }
-    });
-    shared && dynamic
-}
-
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
@@ -1310,7 +1261,7 @@ fn reach(plan: &Plan) -> Reached {
     // Follow initializers only for reached slots. A slot already seeded by a
     // write, mutation or component frame still needs its initializer visited.
     codes.extend(slots.iter().map(|&id| plan.slots[id as usize].init));
-    visit_bodies(plan, codes, |_, ops, inputs, pending| {
+    visit_bodies(plan, codes, |ops, inputs, pending| {
         // Lowering still needs slot numbers in both arms. The route bindings
         // follow just the reads and moves the emitted turn can execute.
         for op in ops {
