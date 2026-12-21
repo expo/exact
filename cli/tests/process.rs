@@ -25,10 +25,15 @@ fn the_process_cli_does_not_link_module_startup() {
         .unwrap();
     assert!(symbols.status.success(), "{:?}", symbols.stderr);
     let symbols = String::from_utf8_lossy(&symbols.stdout);
-    assert!(
-        symbols.contains("exact_session::startup::start_process"),
-        "the binary's process startup should be visible in the symbol table"
-    );
+    for starter in [
+        "exact_session::startup::process",
+        "exact_session::origin::start",
+    ] {
+        assert!(
+            symbols.contains(starter),
+            "missing startup symbol: {starter}"
+        );
+    }
     let linked: Vec<_> = symbols
         .lines()
         .filter(|symbol| is_module_startup(symbol))
@@ -38,21 +43,33 @@ fn the_process_cli_does_not_link_module_startup() {
 
 #[cfg(all(debug_assertions, unix))]
 fn is_module_startup(symbol: &str) -> bool {
-    symbol.contains("exact_session::carried::start_module")
-        || symbol.contains("exact_session::origin::start_module")
+    symbol.contains("exact_session::carried::module_carrier")
+        || symbol
+            .split_once("exact_session::carried::AppCarriers")
+            .is_some_and(|(_, suffix)| {
+                let method = suffix.strip_prefix('>').unwrap_or(suffix);
+                method.starts_with("::with_module")
+                    || method.starts_with("::with_collection_module")
+            })
 }
 
 #[test]
 #[cfg(all(debug_assertions, unix))]
-fn the_link_check_detects_both_module_starters_and_their_closures() {
+fn the_link_check_detects_module_startup_and_its_closures() {
     for starter in [
-        "exact_session::carried::start_module",
-        "exact_session::origin::start_module",
+        "exact_session::carried::module_carrier",
+        "<exact_session::carried::AppCarriers>::with_module",
+        "<exact_session::carried::AppCarriers>::with_collection_module",
+        "exact_session::carried::AppCarriers::with_module",
+        "exact_session::carried::AppCarriers::with_collection_module",
     ] {
-        assert!(is_module_startup(starter));
+        assert!(is_module_startup(starter), "{starter}");
         assert!(is_module_startup(&format!("{starter}::{{closure}}")));
         assert!(is_module_startup(&format!("{starter}::<Fixture>")));
     }
+    assert!(!is_module_startup(
+        "<exact_session::carried::AppCarriers>::with_builder"
+    ));
     assert!(!is_module_startup("exact_session::origin::start"));
 }
 
