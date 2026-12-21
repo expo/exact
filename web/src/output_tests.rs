@@ -56,7 +56,8 @@ fn image_alternatives_can_be_decorative_or_bound() {
       image "symbol:close" aria-hidden=true
       text "Sunset" id="caption"
       image "/sunset.png" aria-labelledby="caption"
-      button "Change" press=change
+      button press=change buttonStyle="bordered-prominent" aria-label="Change":
+        image "symbol:checkmark" alt=""
 "#;
     let html = crate::expr_tests::build(source).unwrap();
     let images = |tag| {
@@ -72,6 +73,8 @@ fn image_alternatives_can_be_decorative_or_bound() {
     assert!(symbols[0].contains(r#"aria-hidden="true""#));
     assert!(symbols[1].contains(r#"aria-label="Favorite""#));
     assert!(symbols[2].contains(r#"aria-hidden="true""#));
+    assert!(symbols[3].contains(r#"aria-hidden="true""#));
+    assert!(images("<button ")[0].contains(r#"aria-label="Change""#));
 }
 
 #[test]

@@ -1326,6 +1326,9 @@ fn face_counts(
                 let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
                 for a in class.iter().chain(attrs) {
                     if matches!(a.name.as_str(), "class" | "testId") { continue; }
+                    if tag == "image" && a.name == "alt" && matches!(&a.value, Expr::Str(s, _) if s.is_empty()) {
+                        continue;
+                    }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {
