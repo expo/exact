@@ -30,6 +30,7 @@ pub mod metal;
 pub mod reload;
 mod screens;
 mod shelf;
+mod signals;
 mod start;
 #[cfg(target_os = "linux")]
 pub mod vulkan;
@@ -389,15 +390,22 @@ fn offscreen_by<G: Game<Args: Send>>(
     let ((events, rx), (notes, note)) = (mpsc::channel(), mpsc::channel());
     let events = std::sync::Arc::new(events);
     let wake = Some(Wake::new(&events));
+    let fix = "Give --seconds to wait for the save.";
+    let (end, watch) = signals::watch(options.start.keeps_saves(), &events, fix)?.unzip();
     let tell = move |told: Told| {
         if !matches!(told, Ok(Note::PointerWanted(_) | Note::Surface)) {
-            drop(notes.send(told.unwrap_or_else(Note::Stopped)));
+            let note = told.unwrap_or_else(Note::Stopped);
+            if let (Some(end), Note::Closed(_) | Note::Stopped(_)) = (&end, &note) {
+                let _ = end.send(matches!(note, Note::Closed(_)));
+            }
+            drop(notes.send(note));
         }
     };
     let make = move |pixels, _: Option<()>| make(pixels);
     let world = spawn_by::<G, ()>(options, &command, make, rx, wake, tell, || {}, None, None)?;
     let note = wait_offscreen(&events, &note, command.seconds);
-    let _ = world.join();
+    // Only after the world has ended may a signal end the process at once.
+    let _ = (world.join(), watch);
     report(note.ok_or("the world ended without a note")?, started)
 }
 

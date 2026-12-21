@@ -23,6 +23,10 @@ winit = "0.30.13"
 exact-gpu-manifest.workspace = true
 exact-gpu-metal = { path = "../../gpu/metal" }
 
+# A store is written when SIGTERM or SIGINT closes the world.
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.4"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }
 
