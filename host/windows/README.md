@@ -378,6 +378,11 @@ Press Ctrl+C or choose
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
 
+Give a virtualized list a positive literal row estimate such as
+`estimated-item-height=42`. A state value or a computed height can
+trigger `list.estimate` before Windows opens the display. Use a fixed
+estimate even when individual rows have different heights.
+
 When building a virtualized grid, use `listStyle="none"` on the list.
 This lets the header and the rows use the same widths without a
 platform list inset shifting the cells.
