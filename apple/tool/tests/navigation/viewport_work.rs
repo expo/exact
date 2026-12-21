@@ -267,6 +267,76 @@ fn status_bar_sheet_text_clears_the_local_corners() {
     }
 }
 
+type Frame = [f64; 4];
+type GuideSample = [Frame; 2];
+
+fn matches_guide([guide, frame]: GuideSample) -> bool {
+    let edges = |[x, y, w, h]: Frame| [x, y, x + w, y + h];
+    guide[2] > 0.
+        && guide[3] > 0.
+        && edges(guide)
+            .into_iter()
+            .zip(edges(frame))
+            .all(|(a, b)| (a - b).abs() < 0.5)
+}
+
+fn follows_resize(frames: &[GuideSample], from: Frame, to: Frame) -> bool {
+    frames.iter().copied().all(matches_guide)
+        && frames.iter().any(|[guide, _]| {
+            guide[3] > from[3].min(to[3]) + 0.5 && guide[3] < from[3].max(to[3]) - 0.5
+        })
+        && frames
+            .last()
+            .is_some_and(|[guide, _]| matches_guide([to, *guide]))
+}
+
+#[test]
+fn sheet_resize_rejects_a_jump_or_a_lagging_edge() {
+    let small = [0., 0., 402., 300.];
+    let middle = [0., 0., 402., 519.];
+    let large = [0., 0., 402., 778.];
+    let end = [large, large];
+    assert!(follows_resize(&[[middle, middle], end], small, large));
+    assert!(follows_resize(
+        &[[middle, middle], [small, small]],
+        large,
+        small
+    ));
+    assert!(!follows_resize(&[[small, small], end], small, large));
+    assert!(!follows_resize(&[[middle, middle]], small, large));
+    for edge in 0..4 {
+        let mut late = middle;
+        late[edge] += 1.;
+        assert!(!follows_resize(&[[middle, late], end], small, large));
+    }
+}
+
+// Samples belong to the step that started the transition. Read the endpoint
+// in controller coordinates since a floating sheet can scale in the window.
+fn guide_at(state: &super::Value) -> Frame {
+    let guide = if state["sheetGuide"].is_array() {
+        &state["sheetGuide"]
+    } else {
+        &state["stack"]["guide"]
+    };
+    serde_json::from_value(guide.clone()).unwrap()
+}
+
+fn check_scroll_transitions(states: &[super::Value]) {
+    for (i, pair) in states.windows(2).enumerate() {
+        let frames: Vec<GuideSample> =
+            serde_json::from_value(pair[0]["safeFrames"].clone()).unwrap_or_default();
+        let end = guide_at(&pair[1]);
+        assert!(
+            frames.iter().copied().all(matches_guide)
+                && frames
+                    .last()
+                    .is_some_and(|[guide, _]| matches_guide([end, *guide])),
+            "step {i}: expected {end:?}, observed {frames:?}"
+        );
+    }
+}
+
 fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
     let source = fixture(app, contract);
     let product = build::build_app_from(
@@ -278,12 +348,12 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
         app,
         &source,
     )?;
-    let toggle = json!({"press":"Toggle","check-safe-top":"next","wait-for-clock":"yes"});
+    let toggle = json!({"press":"Toggle","check-safe-frame":"next","wait-for-clock":"yes"});
     let steps = [
         toggle.clone(),
         toggle,
         json!({"press":"Detail"}),
-        json!({"press":"Sheet","check-safe-top":"sheet-label"}),
+        json!({"press":"Sheet","check-safe-frame":"sheet-label"}),
         json!({"press":"Close"}),
         json!({"press":"Home"}),
     ];
@@ -326,17 +396,14 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
     for i in [3, 4, 5] {
         check(i, &states[i]["stack"]["contentFrame"], "Sheet", "Home");
     }
-    // The walk records the transition on the checkpoint before the tap.
     for i in [0, 1, 3] {
-        let tops: Vec<[f64; 2]> =
-            serde_json::from_value(states[i]["safeTops"].clone()).unwrap_or_default();
-        let next = &states[i + 1];
-        let (guide, page) = if i == 3 {
-            (&next["sheetContentFrame"], &next["sheetFrame"])
-        } else {
-            (&next["stack"]["contentFrame"], &next["stack"]["frame"])
-        };
-        let end = guide[1].as_f64().unwrap() - page[1].as_f64().unwrap();
+        let frames: Vec<GuideSample> =
+            serde_json::from_value(states[i]["safeFrames"].clone()).unwrap_or_default();
+        let tops: Vec<_> = frames
+            .iter()
+            .map(|[guide, view]| [guide[1], view[1]])
+            .collect();
+        let end = guide_at(&states[i + 1])[1];
         assert!(
             follows_guide(&tops, end),
             "{app} step {i}: guide and control {tops:?}, final guide {end}"
@@ -640,19 +707,24 @@ fn duo_nested_sheets_follow_the_immediate_presenter() -> Result<()> {
         "Close inner",
         "Close outer",
     ];
-    let press = |index: usize| json!({"press": taps[index]});
+    let outer = "sheet-nested-outer-scroll";
+    let inner = "sheet-nested-inner-scroll";
+    let press = |index: usize, id: &str| json!({"press": taps[index], "check-safe-frame": id});
     let steps = [
-        press(0),
-        press(1),
-        json!({"outer-insets": "17"}),
-        json!({"outer-insets": "0"}),
-        press(2),
-        press(3),
+        press(0, outer),
+        press(1, inner),
+        json!({"outer-insets": "17", "check-safe-frame":inner}),
+        json!({"outer-insets": "0", "check-safe-frame":inner}),
+        json!({"outer-insets":"17", "check-safe-frame":inner}),
+        press(2, outer),
+        json!({"outer-insets":"0", "check-safe-frame":outer}),
+        press(3, "sheet-nested-scroll"),
     ];
     let states = duo_presentations("nested", route, &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
+    check_scroll_transitions(&states);
     for (index, state) in states.iter().enumerate() {
-        let depth = [0, 1, 2, 2, 2, 1, 0][index];
+        let depth = [0, 1, 2, 2, 2, 2, 1, 1, 0][index];
         assert_eq!(state["modalDepth"], depth);
         let suffix = ["", "/outer", "/outer/inner"][depth];
         assert_eq!(state["url"], format!("{route}{suffix}"));
@@ -705,8 +777,10 @@ fn duo_nested_sheets_follow_the_immediate_presenter() -> Result<()> {
         let inset = |step: usize| states[step]["presenterInsets"][edge].as_f64().unwrap();
         assert!((inset(3) - inset(2) - growth).abs() <= 0.5);
         assert_eq!(inset(2), inset(4));
+        assert_eq!(inset(3), inset(5));
     }
-    assert_eq!(states[1]["sheetScrollFrame"], states[5]["sheetScrollFrame"]);
+    assert_ne!(states[1]["sheetScrollFrame"], states[6]["sheetScrollFrame"]);
+    assert_eq!(states[1]["sheetScrollFrame"], states[7]["sheetScrollFrame"]);
     Ok(())
 }
 
@@ -946,14 +1020,28 @@ fn duo_sheet_buttons_move_the_same_controller() -> Result<()> {
         ("medium", "Open the medium / large sheet", "Medium"),
     ] {
         let custom = name == "custom";
+        let scroll = if custom {
+            "sheet-detents-sheet-scroll"
+        } else {
+            "sheet-detents-medium-scroll"
+        };
         let steps = [
-            json!({"press":open}),
-            json!({"press":"Large","wait-for-clock":"settle"}),
-            json!({"press":lower,"wait-for-clock":"settle"}),
-            json!({"press":"Done"}),
+            json!({"press":open, "check-safe-frame":scroll}),
+            json!({"press":"Large","wait-for-clock":"settle","check-safe-frame":scroll,"sample-sheet-resize":"yes"}),
+            json!({"press":lower,"wait-for-clock":"settle","check-safe-frame":scroll,"sample-sheet-resize":"yes"}),
+            json!({"press":"Done","check-safe-frame":"sheet-detents-scroll"}),
         ];
         let states = duo_presentations(name, "/safe-areas/sheet-detents", &steps)?;
         assert_eq!(states.len(), 5);
+        check_scroll_transitions(&states);
+        for i in [1, 2] {
+            let frames: Vec<GuideSample> =
+                serde_json::from_value(states[i]["sheetFrames"].clone()).unwrap_or_default();
+            assert!(
+                follows_resize(&frames, guide_at(&states[i]), guide_at(&states[i + 1])),
+                "{name} step {i}: presented guide and scroll {frames:?}"
+            );
+        }
         let height = |i: usize| states[i]["sheetBounds"][3].as_f64().unwrap();
         assert!(height(2) > height(1) + 100., "{name}: {states:?}");
         assert!((height(3) - height(1)).abs() <= 0.5);
