@@ -21,6 +21,22 @@ private final class ResizingStrip: MountedScroll {
     FoldHostProbeMain.check(contentOffset == CGPoint(x: x, y: y), "reveal missed its target")
   }
 
+  @available(iOS 17.4, *)
+  func beginReveal(_ x: CGFloat, _ y: CGFloat) {
+    host!.snapshot!.target = CGPoint(x: x, y: y)
+    host!.revealElement([(32, 14)])
+    FoldHostProbeMain.check(isScrollAnimating, "UIKit did not start the reveal")
+  }
+
+  // This process has no display link. Supply the bounds change while UIKit
+  // owns the animation, then stop it before the next command.
+  @available(iOS 17.4, *)
+  func finishReveal(_ x: CGFloat, _ y: CGFloat) {
+    beginReveal(x, y)
+    bounds.origin = CGPoint(x: x, y: y)
+    stopScrollingAndZooming()
+  }
+
   func checkReturnToClamp(_ pixel: CGFloat, resize: (CGFloat, CGFloat, CGFloat) -> Void) {
     func roundTrip(_ action: () -> Void) -> CGFloat {
       resize(374, 565, 673)
@@ -53,6 +69,18 @@ private final class ResizingStrip: MountedScroll {
       reveal(0, 33)
     }
     FoldHostProbeMain.check(revealed == 33, "reveal restored the old inspector row")
+    if #available(iOS 17.4, *), !UIAccessibility.isReduceMotionEnabled {
+      print("ANIMATED_SCROLL_EXECUTED")
+      let smooth = roundTrip {
+        finishReveal(0, 1)
+        finishReveal(0, 33)
+      }
+      FoldHostProbeMain.check(smooth == 33, "smooth reveal restored the old inspector row")
+      let active = roundTrip { beginReveal(0, 1) }
+      FoldHostProbeMain.check(
+        active == 33 && isScrollAnimating, "resize interrupted the row reveal")
+      stopScrollingAndZooming()
+    }
     let sideways = roundTrip {
       motion = .dragging
       contentOffset.x = pixel
@@ -241,6 +269,23 @@ extension FoldHostProbeMain {
     strip.scrollBy(2, 0)
     check(strip.contentOffset.x == 10, "strip did not return to the limit")
     resize(375, 283)
+    if #available(iOS 17.4, *), !UIAccessibility.isReduceMotionEnabled {
+      strip.contentOffset.x = 190
+      resize(547, 111)
+      strip.beginReveal(20, 0)
+      strip.stopScrollingAndZooming()
+      resize(375, 190)
+      resize(547, 111)
+      strip.finishReveal(20, 0)
+      strip.finishReveal(111, 0)
+      resize(375, 283)
+      strip.contentOffset.x = 190
+      resize(547, 111)
+      strip.beginReveal(20, 0)
+      resize(375, 111)
+      check(strip.isScrollAnimating, "resize interrupted the card reveal")
+      strip.stopScrollingAndZooming()
+    }
     strip.contentOffset.x = 54
     resize(648, 10)
     strip.contentOffset.x += pixel
