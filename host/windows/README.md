@@ -139,8 +139,14 @@ Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
 the window. Where Windows offers media controls, try Pause and Play in
 Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
 Opt in only if other apps on the account may observe playback status.
-The panel uses the title “Player” for every track. Next and Previous
-remain window commands. Playback still works without the panel.
+The panel uses the title “Player” for every track.
+
+For a queue that wraps in both directions, set `Sources::SYSTEM_TRACKS`
+as well. Put one entry per track in the audio map and handle both
+`MediaTrackNext` and `MediaTrackPrevious` in the view. With at least
+two entries, minimizing the window gives the panel both commands.
+Restore the window to use its own media keys again. Playback still
+works without the panel.
 
 For local video, set `Sources::VIDEO` and supply an MP4 snapshot with
 MIME type `video/mp4`. Mount only one media element at a time. Use the
@@ -171,8 +177,9 @@ Use `refresh` on the failed resource to retry the same arguments.
 
 ## Ask a local model
 
-Build [Local Chat](../../apps/local-chat/app.contract) to send a single
-question to Ollama on this PC.
+Build [Local Chat](../../apps/local-chat/app.contract) with the same
+[TypeScript tools as Sheet](#calculate-a-table) to ask a local model
+questions and save the conversation.
 
 ```powershell
 cargo build --release -p exact-windows --features local-chat --bin exact-local-chat
@@ -213,6 +220,15 @@ you choose a new file for the same text. Neither action includes
 your question or draft. Both require a complete answer of at most
 20,000 UTF-16 units without a null character.
 
+Choose **Export chat** to review the complete exchanges still in this
+window, oldest first. Check for a warning about missing exchanges.
+Editing the draft cancels the preview. **Save .json** opens a picker
+for a new file. It contains the displayed pairs in plain text and
+excludes your draft. Open it in [Chat](#read-a-conversation-offline)
+to read and search the conversation after you close Local Chat.
+Each message must fit in 16,384 UTF-16 units with no nulls. The
+complete JSON file must fit in 64 KiB.
+
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received
 your message. Only review and send again if you want another request.
@@ -238,6 +254,13 @@ To offer `copyText`, add the `copy-text` feature and grant
 `clipboard.write`. For `saveFile` with text, use `text-export` and
 grant `fs.write doc:/`. LocalForm checks both operations against the
 same packaged app.json as the request. Each needs its own press.
+
+For a document computed in TypeScript, see the [combined provider](chat/service.rs).
+Verify the script against the plan. The host routes the declared HTTP
+operations to the local form. The worker handles the other application
+functions. Prepare the document with a conditional resource and offer
+the save button only when the result is ready. Only the new press can
+open the picker.
 
 ## Read a conversation offline
 
@@ -338,12 +361,29 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
+Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
+E4 now contains `=SUM(D$2:D4)`. The dollar sign fixes the first row.
+An edit to D2 changes all three totals.
+
+Fill down copies the top row of the selection into the rows below.
+It works in either selection direction and across columns, including
+columns outside the view. Empty cells clear the cells below them.
+In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
+`$A$2` stay fixed. A reference beyond the table gives `#REF!`.
+The command leaves the input alone. Press Ctrl+Z once to undo the fill.
+
+To add a similar display shortcut, declare `aria-keyshortcuts="Control+D"`
+on a visible button. The display accepts Control with A through Z
+and checks each modifier. It leaves Ctrl+Alt letters to Windows for
+AltGr input. The native field handles its own editing shortcuts.
+
 To change several cells, select one starting cell. Replace the input
 with tab-separated rows or type a column using Enter between rows.
 For example, start at B2, enter 50, press Enter and enter 27. Check
 the destination **B2:B3** below the grid. Choose **Apply 2 cells**.
 Undo restores both quantities. A blank cell clears the old value.
-Sheet keeps formula references exactly as entered.
+Pasting keeps formula references exactly as entered.
 Apply stays disabled when the whole destination matches the draft.
 
 You can also select the destination first. Select B3, hold Shift
@@ -382,6 +422,12 @@ column letters to browse without moving the selection. Choose **Show**
 and the cell address to return. For example, from A1 press Shift+Right
 six times to select A1 through G1. The grid shows B through G. Copy
 includes A1 even though it is out of view.
+
+Choose **Wider** to read three columns at a time. Choose **Compact**
+to return to six. Both views bring the active column back into view
+and keep the selected range, draft and edit history. The arrows
+advance by two columns in the wider view and five in the compact
+view, stopping at the edge of the table.
 
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
@@ -436,7 +482,7 @@ Call the text form of `saveFile` in a press action.
     saveFile("export", text=body, suggestedName="Draft.md")
 ```
 
-Use one filename ending in `.txt`, `.md` or `.tsv` and up to 64 KiB
+Use one filename ending in `.txt`, `.md`, `.tsv` or `.json` and up to 64 KiB
 of UTF-8 without nulls. Only a foreground press can open the picker.
 Windows creates the new file at the chosen location. The extension
 must match. Cancellation leaves the folder unchanged. A failed write
@@ -556,7 +602,11 @@ Use Up and Down to select a row. Home and End jump to the first and
 last rows on the page. Enter opens the selected folder or clears a
 file selection. Ctrl+C copies the display name. Press Shift+F10 or
 the Menu key for the shortcut menu. Escape dismisses it.
-Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
+To return to a folder's results, choose **Back** or press Alt+Left
+or Browser Back in the list. Files remembers up to 32 parent pages
+and name searches. It keeps any new text you typed in the filter.
+Alt+Up opens the parent folder on its first page without filters.
+Ctrl+Home returns to the starting folder and clears the history.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
 
 The [host](files/main.rs) embeds the Contract and holds the chosen
@@ -662,6 +712,13 @@ or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
 
+To start another version, choose **File → Save As** or press
+Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
+before you keep editing. Earlier changes may already be saved in the
+original. Undo still works in the new file. If you cancel or pick a
+name that is taken, automatic saving continues in the original unless
+that file also failed to save.
+
 Select text and open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
 italic directly. Markdown markers stay visible. Ctrl+Z undoes the
@@ -682,6 +739,16 @@ rows and fenced code keep the usual line break.
 Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.
+
+Choose **Search → Replace** or press Ctrl+H. If the selection matches,
+**Replace** changes it and selects the next original match. Otherwise
+the first press finds a match. Leave the replacement empty to delete
+the match.
+
+**Replace All** counts matches across the whole note. Check the file
+name and count before confirming. Press Ctrl+Z once to undo the whole
+change while the note is open. The note must fit in 131,072 UTF-16
+units before and after Replace All. Use **Replace** for larger notes.
 
 If a save fails, automatic saving pauses. Choose **Yes** to save
 under a new name. Pick an unused Markdown path. After saving, the
