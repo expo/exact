@@ -52,7 +52,8 @@ impl Rendered {
     /// When `frames` is empty or not within the render, the rate is zero, an end of
     /// `hz` is negative or not finite, `hz` is reversed, or no bin lies in `hz`.
     pub fn band(&self, frames: Range<u64>, hz: RangeInclusive<f32>) -> BandLevel {
-        let held = self.first..self.first.saturating_add(self.samples.len() as u64 / 2);
+        let (samples, _) = self.samples.as_chunks::<2>();
+        let held = self.first..self.first.saturating_add(samples.len() as u64);
         let inside = held.start <= frames.start && frames.end <= held.end;
         assert!(
             inside && frames.start < frames.end,
@@ -64,45 +65,46 @@ impl Rendered {
             "{hz:?} is not a band"
         );
         assert!(self.rate > 0, "the render has no rate");
-        let at = |frame: u64| (frame - self.first) as usize * 2;
-        let samples = &self.samples[at(frames.start)..at(frames.end)];
-        let n = samples.len() / 2;
+        let at = |frame: u64| (frame - self.first) as usize;
+        let window = &samples[at(frames.start)..at(frames.end)];
+        let n = window.len();
         let rate = f64::from(self.rate);
         let bins = (0..=n / 2).filter(|&k| (lo..=hi).contains(&(k as f64 * rate / n as f64)));
+        let mut bins = bins.peekable();
+        assert!(
+            bins.peek().is_some(),
+            "no bin of the {n}-frame window lies in {hz:?}: bins are {} Hz apart",
+            rate / n as f64
+        );
+
         let turn = |j: usize| sin_cos((std::f64::consts::TAU * j as f64 / n as f64) as f32);
         let table: Vec<(f32, f32)> = (0..n).map(turn).collect();
-        let (mut squares, mut any) = ([0.0_f64; 3], false);
+        let mut squares = [0.0_f64; 3];
         for k in bins {
-            // The real and imaginary parts of bin k of the left, the right and their
-            // average, which is taken frame by frame so that neither hides the other.
-            let (mut sums, mut phase) = ([0.0_f64; 6], 0);
-            for [left, right] in samples.as_chunks::<2>().0 {
-                let (sin, cos) = (f64::from(table[phase].0), f64::from(table[phase].1));
-                let (left, right) = (f64::from(*left), f64::from(*right));
-                sums[0] += left * cos;
-                sums[1] += left * sin;
-                sums[2] += right * cos;
-                sums[3] += right * sin;
-                sums[4] += (left + right) / 2.0 * cos;
-                sums[5] += (left + right) / 2.0 * sin;
+            let mut sums = [[0.0_f64; 2]; 3];
+            let mut phase = 0;
+            for frame in window {
+                let (sin, cos) = table[phase];
+                let [left, right] = frame.map(f64::from);
+                // Average before summing so a loud pair that cancels cannot mask a quiet frame.
+                let signals = [left, right, (left + right) / 2.0];
+                for ([re, im], sample) in sums.iter_mut().zip(signals) {
+                    *re += sample * f64::from(cos);
+                    *im += sample * f64::from(sin);
+                }
                 phase += k;
                 phase -= if phase >= n { n } else { 0 };
             }
             let weight = if k == 0 || 2 * k == n { 1.0 } else { 2.0 };
-            squares[0] += weight * (sums[0] * sums[0] + sums[1] * sums[1]);
-            squares[1] += weight * (sums[2] * sums[2] + sums[3] * sums[3]);
-            squares[2] += weight * (sums[4] * sums[4] + sums[5] * sums[5]);
-            any = true;
+            for (square, [re, im]) in squares.iter_mut().zip(sums) {
+                *square += weight * (re * re + im * im);
+            }
         }
-        assert!(
-            any,
-            "no bin of the {n}-frame window lies in {hz:?}: bins are {} Hz apart",
-            rate / n as f64
-        );
+        let [left, right, mono] = squares;
         let mean = |squares: f64| (squares / (n as f64 * n as f64)).sqrt() as f32;
         BandLevel {
-            stereo: mean((squares[0] + squares[1]) / 2.0),
-            mono: mean(squares[2]),
+            stereo: mean((left + right) / 2.0),
+            mono: mean(mono),
         }
     }
 }

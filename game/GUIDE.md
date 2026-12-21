@@ -705,7 +705,9 @@ fn send_outputs(world: &mut World, input: &Input, entity: Entity) {
 }
 ```
 
-What goes wrong: a recorder refuses speculative observation as “observe requires confirmation; use the rollback recorder”. A mix can also clip on every replay and still match its digest. After `Mixer::render`, check `peak_dbfs` and `clipped_samples` on `AudioFacts::from_rendered(&mix)`. To [find the sounds playing at the peak](audio/src/mixer.rs), replay the same commands with `Mixer::render_unclamped`. Peak, RMS and clipping take each sample's magnitude, so a sound whose channels match and the same sound with its right channel negated read the same, yet a device that averages the two channels plays nothing of the second. To check that a low note survives that average, measure the rendered samples over a window with [`mix.band(frames, 35.0..=110.0)`](audio/src/facts/band.rs) and compare its `mono` level with its `stereo` level.
+What goes wrong: a recorder refuses speculative observation as “observe requires confirmation; use the rollback recorder”. A mix can also clip on every replay and still match its digest. After `Mixer::render`, check `peak_dbfs` and `clipped_samples` on `AudioFacts::from_rendered(&mix)`. To [find the sounds playing at the peak](audio/src/mixer.rs), replay the same commands with `Mixer::render_unclamped`.
+
+A low note can sound loud in stereo and disappear when a device averages the channels. Inverting one channel leaves peak, RMS and clipping unchanged. To check the bass, call [`mix.band(frames, 35.0..=110.0)`](audio/src/facts/band.rs) over a range of stereo frames starting at the sound's `onset`. If `stereo` is strong and `mono` is weak, the channels cancel. If both are weak, the mix has little energy in that band.
 
 ## 12. Saves, checkpoints, and replays
 
