@@ -214,11 +214,105 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
   }
   #if canImport(AppKit, _version: 2700)
     if #available(macOS 27, *) {
-      snapshot.roles = [2: .radiogroup, 3: .radio, 4: .radio]
-      snapshot.authored = [3: ExactSceneAuthored(), 4: ExactSceneAuthored(state: macCheckedMask)]
-      syncMacTabs(host, snapshot, [2])
-      precondition(MacTabStrip.inGroup(group) === strip && strip.selectedSegment == 1)
-      precondition(strip.role == .valueSelection, "reused strip did not take the radio group role")
+      let window = host.window!
+      precondition(window.makeFirstResponder(strip))
+      for turn in 0...10 {
+        let radio = turn % 2 == 1
+        snapshot.roles =
+          radio ? [2: .radiogroup, 3: .radio, 4: .radio] : [2: .tablist, 3: .tab, 4: .tab]
+        for selected in 0...1 {
+          snapshot.authored = [3: ExactSceneAuthored(), 4: ExactSceneAuthored()]
+          snapshot.authored[UInt32(3 + selected)]!.state = radio ? macCheckedMask : macSelectedMask
+          for width: CGFloat in [200, 70, 200] {
+            group.frame.size.width = width
+            syncMacTabs(host, snapshot, [2])
+            window.layoutIfNeeded()
+            let tabs = !radio && width == 200
+            precondition(MacTabStrip.inGroup(group) === strip && window.firstResponder === strip)
+            precondition(
+              strip.selectedSegment == selected && strip.role == (tabs ? .tabs : .valueSelection))
+            let cell = strip.cell!
+            let items = cell.accessibilityChildren() as! [NSAccessibilityProtocol]
+            precondition(cell.accessibilityRole() == (radio ? .radioGroup : .tabGroup))
+            precondition(
+              items.count == 2
+                && items.allSatisfy {
+                  $0.accessibilitySubrole()?.rawValue == (radio ? "AXSegment" : "AXTabButton")
+                })
+            precondition(
+              items.map { ($0.accessibilityValue() as! NSNumber).intValue } == [
+                1 - selected, selected,
+              ])
+          }
+        }
+      }
+      for title in ["Previous calendar week", "Week"] {
+        snapshot.texts[6] = title
+        host.views[4]!.setAccessibilityLabel(title)
+        syncMacTabs(host, snapshot, [4])
+        window.layoutIfNeeded()
+        precondition(strip.role == (title == "Week" ? .tabs : .valueSelection))
+        precondition(strip.selectedSegment == 1 && window.firstResponder === strip)
+      }
+      checkNarrowTabs(host, &number)
     }
   #endif
 }
+
+#if canImport(AppKit, _version: 2700)
+  @available(macOS 27, *)
+  @MainActor private func checkNarrowTabs(_ host: SessionView, _ number: inout UInt64) {
+    let snapshot = host.snapshot!
+    let weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    let rows: [([String], [Float], Int)] = [
+      (["Today", "This week", "All"], [68, 95, 17], 2),
+      (["Day", "List", "Grid", "All"], Array(repeating: 26, count: 4), 2),
+      (weekdays, Array(repeating: 27, count: 7), 1),
+      (["M", "T", "W", "T", "F", "S", "S"], Array(repeating: 5, count: 7), 1),
+    ]
+    let groups = rows.indices.map { UInt32(100 + 20 * $0) }
+    try! host.apply(
+      makeRevision(&number, whole: true, roots: groups) { _, add in
+        for (index, group) in groups.enumerated() {
+          let (labels, widths, selected) = rows[index]
+          let ids = labels.indices.map { group + UInt32(1 + $0) }
+          snapshot.roles[group] = .tablist
+          add(group, .box, 0, 0, Float(index * 44), widths.reduce(0, +), 44, ids)
+          var x: Float = 0
+          for (i, id) in ids.enumerated() {
+            snapshot.roles[id] = .tab
+            snapshot.authored[id] = ExactSceneAuthored(state: i == selected ? macSelectedMask : 0)
+            snapshot.texts[id + 10] = labels[i]
+            add(id, .button, SceneFlag.pressable, x, 0, widths[i], 44, [id + 10])
+            add(id + 10, .text, 0, 0, 0, 0, 0, [])
+            x += widths[i]
+          }
+        }
+      })
+    for (group, row) in zip(groups, rows) {
+      let (labels, widths, selected) = row
+      let mounted = MacTabStrip.inGroup(host.views[group])!
+      let rounded = NSSegmentedControl(frame: mounted.frame.offsetBy(dx: 220, dy: 0))
+      rounded.cell = NSSegmentedCell()
+      rounded.trackingMode = .selectOne
+      rounded.segmentStyle = .rounded
+      rounded.segmentCount = labels.count
+      for i in labels.indices {
+        rounded.setLabel(labels[i], forSegment: i)
+        rounded.setWidth(CGFloat(widths[i]), forSegment: i)
+      }
+      rounded.selectedSegment = selected
+      host.addSubview(rounded)
+      defer { rounded.removeFromSuperview() }
+      host.window!.layoutIfNeeded()
+      precondition(mounted.role == .valueSelection && mounted.font == rounded.font, "\(labels)")
+      precondition(mounted.intrinsicContentSize.width == CGFloat(widths.reduce(0, +)))
+      precondition(
+        mounted.frame == mounted.superview!.bounds && mounted.selectedSegment == selected)
+      let pixels = captureRGBA(mounted)
+      precondition(
+        pixels.contains { $0 != 0 } && pixels == captureRGBA(rounded),
+        "rounded pixels changed for \(labels)")
+    }
+  }
+#endif

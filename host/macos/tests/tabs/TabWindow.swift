@@ -187,8 +187,8 @@ extension ExactMacAppDelegate {
     precondition(segments(in: host).first === control && window.firstResponder === control)
     precondition(host.performAccessiblePress(ids[2]) && control.selectedSegment == 2)
     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    window.layoutIfNeeded()
-    func checkLiveTabs() {
+    func checkLiveTabs(rounded: Bool = false) {
+      window.layoutIfNeeded()
       let selected = ids.indices.filter { index in
         let row: ExactSceneAuthored? = host.snapshot?.row(ids[index], .authored)
         return (row?.state ?? 0) & macSelectedMask != 0
@@ -197,10 +197,19 @@ extension ExactMacAppDelegate {
       #if canImport(AppKit, _version: 2700)
         if #available(macOS 27, *) {
           let size = control.intrinsicContentSize
-          guard control.role == .tabs, control.frame == sections.bounds,
+          guard control.role == (rounded ? .valueSelection : .tabs),
+            control.frame == sections.bounds,
+            control.cell?.accessibilityRole() == .tabGroup,
+            let tabs = control.cell?.accessibilityChildren() as? [NSAccessibilityProtocol],
+            tabs.count == ids.count,
+            tabs.allSatisfy({ $0.accessibilitySubrole() == .tabButtonSubrole }),
+            window.firstResponder === control,
+            abs(tabs.reduce(0) { $0 + $1.accessibilityFrame().width } - size.width) < 0.01,
             abs(size.width - control.bounds.width) < 0.01
           else {
-            fatalError("Sections row \(sections.bounds), strip \(control.frame), intrinsic \(size)")
+            fatalError(
+              "Sections row \(sections.bounds), strip \(control.frame), intrinsic \(size), expected rounded \(rounded)"
+            )
           }
         }
       #endif
@@ -213,16 +222,13 @@ extension ExactMacAppDelegate {
         for width: CGFloat in [150, 320, 401, original.width] {
           sections.frame.size.width = width
           syncMacTabs(host, scene, [bar])
-          window.layoutIfNeeded()
-          checkLiveTabs()
-          guard let font = control.font else { fatalError("missing tab font") }
-          for index in ids.indices {
-            let label = control.label(forSegment: index)! as NSString
-            precondition(
-              label.size(withAttributes: [.font: font]).width <= control.width(forSegment: index))
-          }
+          checkLiveTabs(rounded: width == 150)
+          precondition(control.font == regular)
         }
-        precondition(control.font == regular)
+        control.font = .systemFont(ofSize: 36)
+        checkLiveTabs(rounded: true)
+        control.font = regular
+        checkLiveTabs()
       }
     #endif
     let frame = host.convert(control.bounds, from: control)

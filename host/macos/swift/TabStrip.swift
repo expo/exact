@@ -13,15 +13,14 @@ private final class MacTabCell: NSSegmentedCell {
 final class MacTabStrip: NSSegmentedControl {
   private var buttons: [SceneControlView] = []
   private var selection = -1
-  private var identifiers: [String] = []
+  private var segments: [(tab: Bool, id: String)] = []
 
   var selectedNode: UInt32? {
     buttons.indices.contains(selection) ? buttons[selection].nodeId : nil
   }
 
   static func inGroup(_ view: NSView?) -> MacTabStrip? {
-    guard let group = view as? SceneBoxView else { return nil }
-    return group.subviews.first { $0 is MacTabStrip } as? MacTabStrip
+    (view as? SceneBoxView)?.subviews.first { $0 is MacTabStrip } as? MacTabStrip
   }
 
   static func sync(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32]) {
@@ -39,11 +38,10 @@ final class MacTabStrip: NSSegmentedControl {
       let existing = inGroup(group)
       let hidden = snapshot.isAccessibilityHidden(id)
       guard let row = tabs(in: group, host, snapshot, hidden) else {
-        if let existing {
-          group.axHidden = hidden
-          existing.restoreButtons(in: group)
-          host.keyViewLoopDirty = true
-        }
+        guard let existing else { continue }
+        group.axHidden = hidden
+        existing.restoreButtons(in: group)
+        host.keyViewLoopDirty = true
         continue
       }
       let strip = existing ?? MacTabStrip(frame: .zero)
@@ -54,12 +52,11 @@ final class MacTabStrip: NSSegmentedControl {
         strip.target = strip
         strip.action = #selector(choose)
         group.addSubview(strip)
-        host.keyViewLoopDirty = true
       }
       group.axHidden = true
       let enabled = strip.isEnabled
       strip.configure(group, row.buttons, row.selection, hidden, radio: row.radio)
-      if enabled != strip.isEnabled { host.keyViewLoopDirty = true }
+      if existing == nil || enabled != strip.isEnabled { host.keyViewLoopDirty = true }
     }
   }
 
@@ -152,28 +149,35 @@ final class MacTabStrip: NSSegmentedControl {
     var box = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
     #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
-        let next: NSSegmentedControl.Role = radio ? .valueSelection : .tabs
-        if role != next { role = next }
-        let regular = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        var compact = false
+        // AppKit can leave the selection highlight at its old width during a role change.
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        defer { NSAnimationContext.endGrouping() }
+        role = radio ? .valueSelection : .tabs
         if !radio {
           box = group.bounds
-          // AppKit adds space outside each fixed segment, even in a narrower frame.
+          // AppKit adds space outside the fixed widths, even in a narrower frame.
           let total = tabs.reduce(0) { $0 + $1.frame.width }
+          layoutSubtreeIfNeeded()
           let spacing = (intrinsicContentSize.width - total * scale) / CGFloat(segmentCount)
-          for (i, button) in tabs.enumerated() {
-            let available = max(1, button.frame.width * box.width / total - spacing)
-            setWidth(available, forSegment: i)
-            let label = button.axLabel as NSString
-            compact = compact || label.size(withAttributes: [.font: regular]).width > available
+          let fits = tabs.enumerated().allSatisfy { i, button in
+            let w = button.frame.width * box.width / total - spacing
+            guard let font, w > 0 else { return false }
+            setWidth(w, forSegment: i)
+            return (button.axLabel as NSString).size(withAttributes: [.font: font]).width <= w
+          }
+          layoutSubtreeIfNeeded()
+          let size = intrinsicContentSize
+          if !fits || size.width > box.width || size.height > box.height {
+            role = .valueSelection
+            for i in tabs.indices { setWidth(tabs[i].frame.width * scale, forSegment: i) }
           }
         }
-        let fitting = compact ? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize) : regular
-        if font != fitting { font = fitting }
+        cell?.setAccessibilityRole(radio ? .radioGroup : .tabGroup)
       }
     #endif
     frame = box
-    syncIdentifiers()
+    syncSegments(tabs: cell?.accessibilityRole() == .tabGroup)
     // AppKit clears the responder when its view is hidden or removed.
     if isEnabled, let window, let focused = window.firstResponder as? SceneControlView,
       tabs.contains(where: { $0 === focused })
@@ -183,20 +187,29 @@ final class MacTabStrip: NSSegmentedControl {
     for button in tabs where !button.isHidden { button.isHidden = true }
   }
 
+  override var font: NSFont? {
+    didSet {
+      guard font != oldValue, let group = superview as? SceneBoxView,
+        let host = group.enclosingSessionView(), let snapshot = host.snapshot
+      else { return }
+      Self.sync(host, snapshot, [group.nodeId])
+    }
+  }
+
   // AppKit keeps a segment's identifier by index even when the item changes.
-  private func syncIdentifiers() {
-    guard !identifiers.isEmpty || buttons.contains(where: { !$0.axIdentifier.isEmpty }),
-      !identifiers.elementsEqual(buttons, by: { $0.utf8.elementsEqual($1.axIdentifier.utf8) }),
+  private func syncSegments(tabs: Bool) {
+    let unchanged = segments.elementsEqual(buttons) {
+      $0.tab == tabs && $0.id.utf8.elementsEqual($1.axIdentifier.utf8)
+    }
+    guard !unchanged,
       let items = cell?.accessibilityChildren() as? [NSAccessibilityProtocol],
       items.count == buttons.count
     else { return }
-    for (i, item) in items.enumerated() {
-      let next = buttons[i].axIdentifier
-      if identifiers.count != items.count || !identifiers[i].utf8.elementsEqual(next.utf8) {
-        item.setAccessibilityIdentifier(next)
-      }
+    for (item, button) in zip(items, buttons) {
+      item.setAccessibilitySubrole(tabs ? .tabButtonSubrole : nil)
+      item.setAccessibilityIdentifier(button.axIdentifier)
     }
-    identifiers = buttons.map(\.axIdentifier)
+    segments = buttons.map { (tabs, $0.axIdentifier) }
   }
 
   override var acceptsFirstResponder: Bool { isEnabled }
@@ -235,13 +248,15 @@ final class MacTabStrip: NSSegmentedControl {
 }
 
 // AppKit installs the glass cutout on flush. It erases even the selected label in a bitmap.
-@MainActor func cacheMacDisplay(_ view: NSView, _ bitmap: NSBitmapImageRep, _ strips: [NSView]) {
+@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ bitmap: NSBitmapImageRep) {
   var cutouts: [CALayer] = []
   func visit(_ layer: CALayer) {
     if layer.compositingFilter as? String == "destOut" { cutouts.append(layer) }
     for child in layer.sublayers ?? [] where !child.isHidden { visit(child) }
   }
-  for layer in strips.compactMap(\.layer) { visit(layer) }
+  for group in host.views.values {
+    if let layer = MacTabStrip.inGroup(group)?.layer { visit(layer) }
+  }
   for layer in cutouts { layer.isHidden = true }
   view.cacheDisplay(in: view.bounds, to: bitmap)
   for layer in cutouts { layer.isHidden = false }
