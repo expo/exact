@@ -21,17 +21,17 @@ public final class NAMEModule: ExactModule {
   public override class var views: [String: ExactNativeFactory] {
     [NAMEImpl.tag: NAMEImpl.factory { _, events in NAMEImpl(events: events) }]
   }
-  func progress(context: CallContext) -> AsyncStream<String> {
+  func current(context: CallContext) -> AsyncStream<Task> {
     AsyncStream { continuation in
-      continuation.yield("first")
-      continuation.yield("last")
+      continuation.yield(Task(title: "first"))
+      continuation.yield(Task(title: "last"))
       continuation.finish()
     }
   }
   func reading(context: CallContext, args: LocalNAME_ReadingArgs) async throws -> Reading {
     guard args.`self` == -1 else { return Reading(self: args.`self`) }
     let value = await withCheckedContinuation { pending.continuation.yield($0) }
-    precondition(Task.isCancelled)
+    precondition(Swift.Task.isCancelled)
     return Reading(self: value)
   }
   func report(context: CallContext, args: LocalNAME_ReportArgs) async throws -> Report {
