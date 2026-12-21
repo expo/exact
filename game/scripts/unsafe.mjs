@@ -15,9 +15,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 export const rules = {
-  // Crates whose code may hold `unsafe`: the store's is checked under Miri; the bench and
-  // the comparison trial are measurements that no game links, and the Linux trial gives an
-  // embedding app a C ABI.
+  // Crates whose code may hold `unsafe`: the store's is checked under Miri; the bench and the
+  // comparison trial are measurements no game links, and the Linux trial is an app's C ABI.
   exempt: ['exact-game-store', 'exact-game-bench', 'exact-game-compare', 'exact-game-linux-trial'],
   // An allowed item: its file, then its whole attribute list and header, whitespace collapsed.
   deny: {
@@ -85,10 +84,9 @@ export const rules = {
       'fixtures/lantern-field/src/lib.rs: #[cfg(all(target_arch = "wasm32", exact_architecture))] #[no_mangle] #[allow(unsafe_code)] pub unsafe extern "C" fn exact_scenario_drive_free_words(ptr: u32, len: u32)',
     ],
   },
-  // Macros whose expansion may hold `unsafe` or an unsafe attribute: the web exports,
-  // which every game page expands, the sound's, which a page that sounds expands, a
-  // hostless game's wasm drive, the player's, which each mixer module expands, and the
-  // Apple world table, which an app's world crate expands.
+  // Macros whose expansion may hold `unsafe` or an unsafe attribute: the web exports, which every
+  // game page expands, the sound's, which a page that sounds expands, a hostless game's wasm drive,
+  // the player's, which each mixer module expands, and the Apple world table an app's world expands.
   // Examples a page loads as a module of its own, by crate: each is held as a library's
   // root is. A crate listed here lists every `cdylib` example it has.
   modules: { 'exact-game-audio-web': ['mixer', 'mixer_plain'] },
