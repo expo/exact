@@ -493,6 +493,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check the full queue](../host/windows/tests/player/app.rs) through
     wraparound, repeated play and pause, and automatic advance. Keep
     the current row visible by its source ID.
+    Let Player choose the next track at completion. Stop at the end
+    by default. Repeat all wraps to the first entry in the current
+    order. To replay the same entry, change the key of the media
+    element so the worker retires the finished load. Keep the key
+    stable during playback, including a change of repeat mode.
+    An error always stops playback.
   - `Sources::SYSTEM_PLAYBACK` also requires audio and media keys.
     After playback starts, attach [system controls](https://learn.microsoft.com/en-us/windows/win32/api/systemmediatransportcontrolsinterop/nf-systemmediatransportcontrolsinterop-isystemmediatransportcontrolsinterop-getforwindow)
     to the window. Other apps on the account can observe playback
