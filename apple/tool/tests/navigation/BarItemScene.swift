@@ -207,6 +207,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   let modals = FakeModals()
   var entriesByOutlet: [UInt32: [ExactSceneEntry]] = [:]
+  var entryByNode: [UInt32: ExactSceneEntry] = [:]
   var pressed: [(UInt32, UInt32)] = []
   var glassItems = Set<UInt32>()
   var projectedSubtitles: [String?] = []
