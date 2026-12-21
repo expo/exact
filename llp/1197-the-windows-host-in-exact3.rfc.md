@@ -836,6 +836,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
+  - A grid may name one persistent focus target for these pairs.
+    Its root updates the cursor synchronously in the same collection.
+    Under the same checks, also allow Home or End followed by one
+    plain arrow. The second key uses the new cursor. Require the
+    named target before and after the first step. Keep the second
+    key pending with its original revision if the owner changes or a
+    request starts. [Check](../host/windows/tests/sheet/history.rs)
+    End then Left to K512, focus transfer, shortcuts and a stale Delete.
 - **Apartments and thread ownership:**
   - The Win32 UI thread initializes **COM STA (`OleInitialize`)**—required by OLE `RegisterDragDrop`, TSF, and `ICoreWebView2CompositionController`—and owns HWNDs, message dispatch, input, TSF, UIA, and modal loops.
   - The engine runs off the UI thread (`LLP 1172.023` E14), publishing atomic scene revisions (`LLP 1172.023` E13).

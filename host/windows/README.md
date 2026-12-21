@@ -906,6 +906,15 @@ Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
+For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
+the id of its focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Its root updates the cursor synchronously, so
+End followed by Left selects the cell beside the last one even
+when both keys arrive on the same frame. Each handler must keep
+the same grid and focus target. The display checks the queue once.
+It can take two identical arrows or Home or End followed by an
+arrow. A field or a competing shortcut keeps ordinary dispatch.
+
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
 through `Sources::preview`. Clone it for that window's serial worker.
