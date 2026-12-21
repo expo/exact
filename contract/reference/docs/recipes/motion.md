@@ -83,14 +83,25 @@ component App
       button press=toggle
         text "Toggle size"
       if large
-        box class=Resize sharedElement="preview" width=260 height=160 background-color="#246"
+        box class=Resize sharedElement="preview" width=260 height=160 background-color="AccentColor"
       else
-        box class=Resize sharedElement="preview" width=80 height=60 background-color="#246"
+        box class=Resize sharedElement="preview" width=80 height=60 background-color="AccentColor"
 ```
 
-When both sizes belong to one screen, keep the box mounted. Replace the
-`if` and `else` with this single box so the layout transition can animate it.
+When both sizes belong to one screen, keep the box mounted. This version
+animates the same box in both directions.
 
 ```contract
-      box class=Resize width=(large ? 260 : 80) height=(large ? 160 : 60) background-color="#246"
+style Resize
+  -exact-layout-transition="800ms ease"
+
+component App
+  state large = false
+  action toggle
+    large = !large
+  view
+    column padding=24 gap=16
+      button press=toggle
+        text "Toggle size"
+      box class=Resize width=(large ? 260 : 80) height=(large ? 160 : 60) background-color="AccentColor"
 ```
