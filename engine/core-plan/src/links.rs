@@ -239,7 +239,7 @@ impl RouteLinks {
     pub const fn selected<const DATA: bool>() -> Self {
         Self {
             launch: exact_core_eval::routes::Routes::from_launch,
-            operations: state::RouteOps::selected::<DATA, false>(),
+            operations: state::RouteOps::selected::<DATA>(),
             router: |_, routes, value| routes.router(value).is_some(),
             location: None,
         }
@@ -253,17 +253,6 @@ impl RouteLinks {
     ) -> bool {
         (self.router)(plan, routes, value)
             && self.location.is_none_or(|check| check(plan, routes, value))
-    }
-}
-
-#[cfg(not(exact_core_product))]
-impl crate::Links {
-    /// The presenter mounts entries directly in the outlet, without column containers.
-    pub fn in_outlet<const DATA: bool>(mut self) -> Self {
-        if let Some(routes) = &mut self.routes {
-            routes.operations = state::RouteOps::selected::<DATA, true>();
-        }
-        self
     }
 }
 

@@ -6,6 +6,7 @@
 //! `layout.flush()`—so split columns, modal sheet routes, and active `empty=` placeholders
 //! lay out at exact container bounds with zero second layout turn. Returns immediately in
 //! O(1) with no splits, presentation requests, modal bounds or mounted owners.
+use super::State;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
@@ -25,23 +26,17 @@ struct PaneBounds {
     height: Option<i32>,
 }
 
-// Fixed products keep their non-generic column callbacks in the plan crate.
-#[cfg(exact_core_product)]
-const DESKTOP: bool = false;
-
-fn projected_bounds<#[cfg(not(exact_core_product))] const DESKTOP: bool>(
-    column: &ColumnRect,
-) -> Option<PaneBounds> {
-    let units = |px: u32| i32::try_from(px.saturating_mul(64)).unwrap_or(i32::MAX);
-    (column.visible && column.width_px > 0 || DESKTOP).then(|| PaneBounds {
-        left: if cfg!(exact_host_appkit) || DESKTOP {
-            units(column.x_px)
-        } else {
-            0
-        },
-        width: units(column.width_px),
-        height: None,
-    })
+// Only the shared Linux and Windows painter links the inline callbacks.
+macro_rules! column_layout {
+    ($($callback:item)*) => {
+        const DESKTOP: bool = false;
+        $($callback)*
+        mod outlet {
+            use super::*;
+            const DESKTOP: bool = true;
+            $(#[inline] $callback)*
+        }
+    };
 }
 
 #[derive(Clone, Default)]
@@ -196,6 +191,7 @@ pub(super) struct PaneStyleState {
 }
 
 impl PaneStyleState {
+    #[inline]
     pub(super) fn any_saved_pane_overwritten(&self, turn: &Turn<'_>) -> bool {
         self.saved.iter().any(|(&slot, entry)| {
             turn.layout_parent(slot).is_none()
@@ -479,6 +475,7 @@ fn retain_edges(depths: &mut [i32; 4], mask: u8) {
     }
 }
 
+#[inline]
 fn enclosing_outlet(turn: &Turn<'_>, mut id: SlotId, outlets: &[SlotId]) -> Option<SlotId> {
     while let Some(parent) = turn.layout_parent(id) {
         if outlets.contains(&parent) {
@@ -500,6 +497,29 @@ const PANE_PROPS: [StylePropId; 8] = [
     StylePropId::HEIGHT,
 ];
 
+// A folded desktop column retains its zero width. A compact visit has no
+// projected bounds and must regain its authored layout.
+fn hidden(bounds: Option<PaneBounds>) -> bool {
+    bounds.is_some_and(|b| b.width == 0)
+}
+
+column_layout! {
+
+fn projected_bounds(column: &ColumnRect) -> Option<PaneBounds> {
+    let units = |px: u32| i32::try_from(px.saturating_mul(64)).unwrap_or(i32::MAX);
+    // AppKit and the desktop painter mount the entry directly in the outlet.
+    // UIKit and Android place a column container and lay out its child locally.
+    (column.visible && column.width_px > 0 || DESKTOP).then(|| PaneBounds {
+        left: if cfg!(exact_host_appkit) || DESKTOP {
+            units(column.x_px)
+        } else {
+            0
+        },
+        width: units(column.width_px),
+        height: None,
+    })
+}
+
 fn set_pane_bounds(
     turn: &mut Turn<'_>,
     saved: &mut BTreeMap<SlotId, SavedPane>,
@@ -513,9 +533,8 @@ fn set_pane_bounds(
     let pane = saved.entry(slot).or_default();
     let previous = pane.overrides();
     let previous_size = pane.container();
-    #[cfg(not(exact_core_product))]
-    if hidden_column(pane.bounds) != hidden_column(bounds) {
-        turn.set_covered(slot, hidden_column(bounds))?;
+    if DESKTOP && hidden(pane.bounds) != hidden(bounds) {
+        turn.set_covered(slot, hidden(bounds))?;
     }
     pane.bounds = bounds;
     pane.compact_width = compact_width;
@@ -548,9 +567,9 @@ fn set_placeholder_bounds(
     set_pane_bounds(turn, saved, slot, bounds, None)
 }
 
-pub(super) fn stage_columns<#[cfg(not(exact_core_product))] const DESKTOP: bool>(
+pub(super) fn stage_columns(
     plan: &Plan,
-    state: &mut super::State,
+    state: &mut State,
     changes: &BTreeMap<usize, Value>,
     has_demands: bool,
     turn: &mut Turn<'_>,
@@ -568,38 +587,19 @@ pub(super) fn stage_columns<#[cfg(not(exact_core_product))] const DESKTOP: bool>
     if needs_pane_styles {
         if let Some(geom) = state.split_geometry {
             *before = Some(state.split_saved_styles.clone());
-            #[cfg(not(exact_core_product))]
-            let route_columns = route_columns::<DESKTOP>;
             route_columns(plan, state, staged_router, turn, geom)?;
         }
     }
     Ok(())
 }
 
-/// Apply pre-flush column and modal container bounds to mounted/staged
-/// route panes and activate or hide native `empty=` placeholder boxes in the current `turn`.
-pub(super) fn apply_column_styles(
+pub(super) fn route_columns(
     plan: &Plan,
-    state: &mut super::State,
+    state: &mut State,
     router_override: Option<&Value>,
     turn: &mut Turn<'_>,
     geom: ViewportGeometry,
 ) -> Result<(), CoreFault> {
-    let Some((_, link)) = state.routing() else {
-        return Ok(());
-    };
-    (link.operations.columns)(plan, state, router_override, turn, geom)
-}
-
-pub(super) fn route_columns<#[cfg(not(exact_core_product))] const DESKTOP: bool>(
-    plan: &Plan,
-    state: &mut super::State,
-    router_override: Option<&Value>,
-    turn: &mut Turn<'_>,
-    geom: ViewportGeometry,
-) -> Result<(), CoreFault> {
-    #[cfg(not(exact_core_product))]
-    let projected_bounds = projected_bounds::<DESKTOP>;
     let has_splits = !plan.route_splits.is_empty();
     let has_modal_bounds = !state.split_saved_styles.modal_bounds.is_empty();
     let saved = &mut state.split_saved_styles.saved;
@@ -807,20 +807,21 @@ pub(super) fn route_columns<#[cfg(not(exact_core_product))] const DESKTOP: bool>
     }
     Ok(())
 }
+}
 
-pub(super) type LayoutColumns = fn(
-    &Plan,
-    &mut super::State,
-    Option<&Value>,
-    &mut Turn<'_>,
-    ViewportGeometry,
-) -> Result<(), CoreFault>;
-
-// Only the desktop painter retains a hidden column's zero width. A compact
-// visit has no bounds and keeps its authored layout.
-#[cfg(not(exact_core_product))]
-fn hidden_column(bounds: Option<PaneBounds>) -> bool {
-    bounds.is_some_and(|b| b.width == 0)
+/// Apply pre-flush column and modal container bounds to mounted/staged
+/// route panes and activate or hide native `empty=` placeholder boxes in the current `turn`.
+pub(super) fn apply_column_styles(
+    plan: &Plan,
+    state: &mut State,
+    router_override: Option<&Value>,
+    turn: &mut Turn<'_>,
+    geom: ViewportGeometry,
+) -> Result<(), CoreFault> {
+    let Some((_, link)) = state.routing() else {
+        return Ok(());
+    };
+    (link.operations.columns)(plan, state, router_override, turn, geom)
 }
 
 fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
@@ -833,4 +834,20 @@ fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
     plan.str(route.detents)
         .split(|c: char| c == ',' || c.is_ascii_whitespace())
         .any(|w| w == "fit-content")
+}
+
+impl crate::Links {
+    /// The Linux and Windows painter mounts entries directly in the outlet.
+    pub fn in_outlet<const DATA: bool>(mut self) -> Self {
+        if let Some(routes) = &mut self.routes {
+            routes.operations = const {
+                &super::RouteOps {
+                    columns: outlet::route_columns,
+                    stage_columns: outlet::stage_columns,
+                    ..*super::RouteOps::selected::<DATA>()
+                }
+            };
+        }
+        self
+    }
 }
