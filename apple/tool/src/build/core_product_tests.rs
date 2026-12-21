@@ -4,6 +4,33 @@ use super::*;
 mod recipes;
 use recipes::{recipe, recipe_with_options};
 
+impl Selected {
+    pub(in crate::build) fn select_plan_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        app_dir: &Path,
+        flags: (bool, bool, bool),
+    ) -> Result<()> {
+        self.packages = native_views::local::ios(plan, app_dir)?;
+        self.configure_plan_providers(plan, manifest, flags)
+    }
+}
+
+pub(in crate::build) fn command(
+    out: &Path,
+    options: Options,
+    selected: (&str, &str),
+    product: &Selected,
+) -> Result<(std::process::Command, Vec<String>)> {
+    let plan = product.ios_plan(
+        options.development,
+        (selected.0, catalogue::target(options.simulator), selected.1),
+        false,
+    );
+    archive_command(out, &plan, product.links.as_deref())
+}
+
 #[test]
 fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
     use publication::{identifier, manifest_id};
@@ -822,6 +849,9 @@ fn register(
             &mut registry,
         )
         .unwrap();
+    if let Some(keys) = &product.bodies {
+        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), keys);
+    }
     (header, registry)
 }
 
@@ -1173,7 +1203,6 @@ fn button_metrics_admit_supported_uikit_faces() {
             exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
             assert_eq!(
                 button_metrics::content(&plan)
-                    .unwrap()
                     .titles
                     .into_keys()
                     .collect::<std::collections::BTreeSet<_>>(),
@@ -1223,7 +1252,6 @@ fn button_metrics_admit_supported_uikit_faces() {
     crate::admit_ios_plan(&plain, dir.path(), false).unwrap();
     assert_eq!(
         button_metrics::content(&plain)
-            .unwrap()
             .titles
             .into_keys()
             .collect::<std::collections::BTreeSet<_>>(),
@@ -1314,7 +1342,6 @@ fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
     let manifest = contract::Manifest::read(dir.path()).unwrap();
     assert!(button_metrics::target_error(&open, &manifest).is_none());
     assert!(!button_metrics::content(&open)
-        .unwrap()
         .titles
         .get(&(1, 4))
         .is_some_and(|words| words.contains("Start")));

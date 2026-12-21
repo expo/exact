@@ -574,6 +574,11 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
 
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
+        || plan.view_nodes().any(|(id, node)| {
+            node.node_type == exact_kernel_style::NodeType::Image as u8
+                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
+                    .any(|code| crate::active::depends(plan, code))
+        })
         || plan.view_bindings().any(|b| {
             (b.kind == exact_plan::BindingKind::Prop
                 && matches!(
@@ -970,9 +975,6 @@ pub(crate) fn expression_scoped(
             .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
-    if id == PropId::Destructive && tag == "button" && !destructive::uses_ink(plan, site) {
-        return Ok("...{}".into());
-    }
     if id == PropId::BackgroundMaterial {
         crate::expr::finite(plan, code, scope, &mut |value| match value.as_str() {
             Some("glass" | "sidebar" | "none") => Ok(String::new()),
@@ -1038,11 +1040,11 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::ImageSource && artwork::dynamic(plan, code) {
         plan.facts.live_rows.borrow_mut().symbols = true;
-        return Ok(format!("src:$symbolSource({})", retained()?));
+        return artwork::live_source(plan, site, code, scope, retained()?);
     }
     if id == PropId::ImageSource && tag == "svg" {
         plan.facts.live_rows.borrow_mut().artwork = true;
-        let attributes = |source: &str| artwork::live(plan, site, source);
+        let attributes = |source: &str| artwork::live(plan, site, source, scope);
         if let Ok(source) = serde_json::from_str::<String>(value) {
             return attributes(&source);
         }
@@ -1090,6 +1092,9 @@ pub(crate) fn expression_scoped(
     };
     let value = value.as_str();
     let mut out = expression(plan, code, id, value, tag, ns)?;
+    if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
+        out.push_str(",'data-exact-own-ink':''");
+    }
     if id == PropId::AccessibilityRole && value == "\"alertdialog\"" {
         for (attr, target) in alert_targets(plan, site)? {
             let name = idref::alert_id(plan, target)?;
@@ -1280,9 +1285,6 @@ pub(crate) fn attribute_at(
             .map(|text| format!(" {name}=\"{}\"", super::escape(&text)))
             .unwrap_or_default());
     }
-    if id == PropId::Destructive && tag == "button" && !destructive::uses_ink(plan, site) {
-        return Ok(String::new());
-    }
     if id == PropId::ImageSource && node.style.mask.has(exact_kernel_style::StyleId::TintColor) {
         return Err(RASTER_TINT.into());
     }
@@ -1356,6 +1358,9 @@ pub(crate) fn attribute_at(
         return Ok(String::new());
     }
     let mut out = attribute_with_plan(Some(plan), id, value, tag, ns, &ids.names)?;
+    if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
+        out.push_str(" data-exact-own-ink");
+    }
     if id == PropId::AccessibilityRole && value.as_str() == Some("alertdialog") {
         for (attr, target) in alert_targets(plan, site)? {
             let name = idref::alert_id(plan, target)?;

@@ -208,7 +208,7 @@ pub(crate) fn script(
     controls.route_blur = route_blur;
     let kept_windows = if routed {
         crate::list_window::kept_ports(
-            plan,
+            cap_plan,
             crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
         )
     } else {
@@ -283,7 +283,9 @@ pub(crate) fn script(
             page.region_edits.push(Edit::covering(js.len(), &cover));
         }
         js.push_str(&cover);
-        let defer_nav = crate::tx_opt::defer_nav_eligible(plan, census, startup);
+        // Split documents share one navigation module and must agree on when to load it.
+        let defer_nav =
+            plan.facts.tx_split && crate::tx_opt::defer_nav_eligible(cap_plan, census, startup);
         if !launch && !census.region_template && !defer_nav {
             if census.shared_region_url {
                 page.region_edits.push(Edit::route_url(js.len()));
@@ -437,8 +439,12 @@ pub(crate) fn script(
     census.mode_children = false;
     census.list_windows = Default::default();
     let view = view(plan, None, None, census, instances);
+    if plan.facts.tx_split {
+        census.list_windows.include_siblings(plan, cap_plan);
+    }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
     let mut view = view?;
@@ -472,6 +478,7 @@ pub(crate) fn script(
         mutations: !plan.mutations.is_empty(),
         direct,
         app_mutations,
+        account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
     };
     if transport.mutations {
@@ -1297,8 +1304,9 @@ pub(crate) fn script(
         if !boot_validation.is_empty() {
             let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
         }
-        // A quiet action-only opening already has its keyed markup.
+        // Calls share definition keys in the markup until adoption stamps instance keys.
         if !cold_patch
+            && !component_keys
             && page.cold.actions()
             && !page.deferred_href
             && !crate::projection::nodes::controlled(plan)

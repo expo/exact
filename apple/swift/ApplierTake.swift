@@ -1,6 +1,6 @@
 import UIKit
 
-private func flushPushLayout(_: some UIView, _: Revision) -> Bool { false }
+private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
 extension SessionView {
@@ -94,6 +94,7 @@ extension SessionView {
         opening?.finish(error.isEmpty ? .presented : .refused(error))
       #endif
       if error.isEmpty {
+        finishListRestHook(self)
         settleFoldDisplay(self)
         syncTestIdentifiers(session)
         guard hatchSessionAlive(self, session) else { return }
@@ -118,6 +119,7 @@ extension SessionView {
       var revision = Revision(raw)
     #endif
     seedCanvasRevision(&revision)
+    let applyStops = pendingSheetStops(self, revision)
     #if !CANVAS
       let autofocus: [UInt32]
     #endif
@@ -280,6 +282,9 @@ extension SessionView {
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       self.acknowledgement = nil
       if accepted {
+        // UIKit can ask for the resized page inside animateChanges. Its measured
+        // layout needs the previous revision's acknowledgement to be clear.
+        applyStops?(self)
         settleBarSelection(self, true)
         self.drainWorldCommands()
         sampleScrollGeometry(self)
@@ -311,9 +316,9 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
-    // UIKit can commit a push before the run loop waits. Deliver the pending
-    // measurement now that the page and bar are installed and the scene is held.
-    if flushPushLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }
+    // UIKit can commit a push or deliver another drag position before the
+    // run loop waits. Finish the measured layout while the scene is held.
+    if flushOwnerLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }
   }
 
   @objc func press(_ control: UIControl) {
@@ -498,6 +503,7 @@ private func drainHapticCommands(_: some UIView) {}
 private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
 private func applyListPlacementsHook(_: some UIView) {}
+@MainActor private func finishListRestHook(_: some UIView) {}
 
 private func drainClipboardWrites(_: some UIView) {}
 
@@ -519,3 +525,5 @@ private func sampleViewGeometry(_: some UIView) -> Bool { false }
 @inline(__always) private func hatchObserverAlive<T: UIView>(
   _: T, _: UnsafeMutableRawPointer, _: Snapshot, _: CFRunLoopObserver?
 ) -> Bool { true }
+
+private func pendingSheetStops(_: some UIView, _: Revision) -> ((SessionView) -> Void)? { nil }

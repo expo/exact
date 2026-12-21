@@ -70,7 +70,7 @@ pub(crate) struct Page {
     pub part_style: String,
     pub animation_style: String,
     pub paired_paint: bool,
-    pub destructive_ink: bool,
+    pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
@@ -426,9 +426,8 @@ pub(crate) fn project_plan<'p>(
         context.census.refuse("plan:script", why);
     }
     if live {
-        let (ink, unreachable) = props::destructive::live(plan, runner);
-        page.destructive_ink |= ink;
-        context.census.unreachable_destructive = unreachable;
+        context.census.unreachable_destructive =
+            props::destructive::live(plan, runner, &mut page.destructive_ink);
         if context.census.route_launch && !plan.resources.is_empty() {
             let set = exact_plan::launch_set::LaunchSet::derive(plan);
             let keep_headers = !crate::web_keep::eligible_indices(plan, context.census).is_empty();
@@ -447,6 +446,18 @@ pub(crate) fn project_plan<'p>(
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
         if context.census.refusals.is_empty() && !page.activation.is_empty() {
+            // A local turn can read the fixed entry without a navigation session.
+            // Bind it after the shared activation cache so each document reads its own entry.
+            if plan.router.is_some()
+                && !crate::routes::activated(plan, context.census.development)
+                && plan.facts.cold_region.is_none()
+                && crate::routes::operations(plan).top
+            {
+                let entry = crate::regions::fixed_entry(runner, None).map_err(unsupported)?;
+                page.activation
+                    .insert_str(crate::expr::SCRIPT_START.len(), &entry);
+                page.shift_activation_view(entry.len());
+            }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
         }
@@ -773,13 +784,9 @@ fn emit_checked(
     let markup = row.or(constant.as_ref());
     let heading = heading_tag(node.props).map_err(|e| unsupported(e).range(range.clone()))?;
     let tag = heading.as_deref().unwrap_or(tag);
-    page.destructive_ink |= tag == "button"
-        && node
-            .props
-            .get(PropId::Destructive)
-            .and_then(|value| value.as_bool())
-            == Some(true)
-        && props::destructive::uses_ink(plan, site.0 as usize);
+    if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {
+        page.destructive_ink.include(plan, site.0 as usize);
+    }
     let pressable = node.node_type == NodeType::Pressable && tag == "button";
     interactive &= node.props.bool(PropId::Inert) != Some(true);
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
@@ -993,7 +1000,7 @@ fn emit_checked(
                 PropId::ImageSource if node.node_type == NodeType::Image && tag == "svg" => {
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
-                    attrs.push_str(&art.attributes(plan, site.0 as usize, node.props));
+                    attrs.push_str(&art.attributes(plan, site.0 as usize, runner, node));
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
