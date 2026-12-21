@@ -11,11 +11,11 @@ component Toolbar
   view
     row gap=16 padding=16 align-items="center"
       button aria-label="Add" testId="add"
-        image "symbol:add" alt=""
+        image "symbol:add"
       button press=star aria-label=(starred ? "Unstar" : "Star") testId="star"
-        image (starred ? "symbol:star-fill" : "symbol:star") alt=""
+        image (starred ? "symbol:star-fill" : "symbol:star")
       button aria-label="Share" testId="share"
-        image "symbol:share" alt=""
+        image "symbol:share"
       image "symbol:sf/cloud.sun.rain" aria-label="Showers later" font="-exact-title1"
       row gap=6 align-items="center"
         image "symbol:calendar" aria-hidden=true

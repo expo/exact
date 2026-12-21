@@ -39,7 +39,7 @@ component Notes
           column id="menu" popover="auto" role="menu"
             button press=remove(aimed) destructive=true popovertarget="menu" popovertargetaction="hide"
               testId="menu-delete"
-              image "symbol:delete" alt=""
+              image "symbol:delete"
               text "Delete"
 ```
 

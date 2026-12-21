@@ -114,7 +114,7 @@ component App:
             header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px":
               text "Starter" role="heading" aria-level=1 flex=1
               button press=openAdd aria-label="Add Item" testId="add-item":
-                image "symbol:add" alt=""
+                image "symbol:add"
               // The bar's search field (iOS: UIKit's search controller), filtering as you type.
               input type="search"
                 value=query
@@ -167,7 +167,7 @@ component App:
                       // A status is a badge, not coloured text: `some("-exact-system-orange")` for Full.
                       if it.locked:
                         Badge(label="Locked", tint=none)
-                      image "symbol:forward-chevron" alt=""
+                      image "symbol:forward-chevron"
         if e.name == "item":
           column navigationKey=`${e.id}`
             navigationScroll="item-detail"
@@ -196,14 +196,14 @@ component App:
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="add-form" position="absolute" inset=0:
             header display="flex" align-items="center" justify-content="space-between" padding="8px 16px":
               button id="back" press=back aria-label="Cancel" testId="add-cancel":
-                image "symbol:close" alt=""
+                image "symbol:close"
               text "New Item" role="heading"
               button press=save
                 buttonStyle="bordered-prominent"
                 aria-label="Save"
                 testId="add-save"
                 disabled=(draftTitle.trim() == "" || pending(added))
-                image "symbol:checkmark" alt=""
+                image "symbol:checkmark"
             list id="add-form" listStyle="inset-grouped" flex=1 min-height=0:
               section:
                 // Red is for a refusal, in the field's row under the field; why Save is disabled is the footer.
@@ -238,7 +238,7 @@ component App:
       // One long-press menu for every row, acting on `aimed` (iOS: a UIMenu over the row).
       column id="item-menu" popover="auto" role="menu":
         button press=flipLock popovertarget="item-menu" popovertargetaction="hide" testId="menu-lock":
-          image "symbol:lock" alt=""
+          image "symbol:lock"
           text (aimedLocked ? "Unlock" : "Lock")
         button press=remove(aimed)
           destructive=true
@@ -246,7 +246,7 @@ component App:
           popovertarget="item-menu"
           popovertargetaction="hide"
           testId="menu-delete"
-          image "symbol:delete" alt=""
+          image "symbol:delete"
           text "Delete"
       dialog id="remove" role="alertdialog" aria-label="Delete Item?":
         text "This can’t be undone."

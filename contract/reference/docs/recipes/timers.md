@@ -49,10 +49,10 @@ component Tea
                   text (running ? "Stop" : "Start")
             section
               for m in [1, 3, 5, 10] key=m
-                button press=choose(m) disabled=running aria-pressed=(minutes == m) testId=`min-${m}`
+                button press=choose(m) disabled=running testId=`min-${m}`
                   text `${m} min`
                   if minutes == m
-                    image "symbol:checkmark" alt=""
+                    image "symbol:checkmark"
 ```
 
 ```contract-test

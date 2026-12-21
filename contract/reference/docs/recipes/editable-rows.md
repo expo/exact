@@ -29,7 +29,7 @@ component Options
           row gap=8 align-items="center" delete=remove(o.id) disabled=(options.length <= 2)
             if options.length > 2
               button press=remove(o.id) destructive=true aria-label=`Remove option ${i + 1}` testId=`remove-${i}`
-                image "symbol:minus-circle" alt=""
+                image "symbol:minus-circle"
             input value=o.text input=edit(o.id) placeholder=`Option ${i + 1}` aria-label=`Option ${i + 1}`
               testId=`option-${i}` flex=1 min-width=0
         if options.length < 6

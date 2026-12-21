@@ -69,10 +69,11 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
             ))
         })
         .collect();
-    for range in findings
-        .iter_mut()
-        .filter_map(|finding| finding.range.as_mut())
-    {
+    for range in findings.iter_mut().flat_map(|f| {
+        f.range
+            .iter_mut()
+            .chain(f.related.iter_mut().map(|r| &mut r.range))
+    }) {
         if let Some(relative) = sources.get(Path::new(&range.file)) {
             range.file = relative.to_string_lossy().into_owned();
         }
@@ -179,17 +180,54 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-// An empty alt deliberately marks decoration. A hidden image needs no
-// alternative only when it stays hidden across state changes (LLP 1172.024 V11).
-fn image_alternative(plan: &Plan, site: usize) -> bool {
-    use crate::projection::props;
-    use exact_kernel_style::PropId;
+fn image_refusal(plan: &Plan, site: usize) -> Option<Diagnostic> {
+    use crate::diagnostic::INPUT;
+    use crate::projection::props::{self, artwork};
+    use exact_kernel_style::PropId::*;
 
-    props::has_prop(plan, site, PropId::AccessibilityLabel)
-        || props::binding(plan, site, PropId::AccessibilityLabelledBy).is_some_and(|b| {
-            crate::plan::literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
-        })
-        || props::always_hidden(plan, site)
+    if let Some(label) = props::binding(plan, site, AccessibilityLabel) {
+        let text = crate::plan::literal_string(plan, label.expr)?;
+        if !text.is_empty() {
+            return text.trim().is_empty().then(|| refusal(
+                INPUT,
+                "This image alternative contains only whitespace",
+                r#"Describe the image or remove the whitespace to write `alt=""` for decoration"#,
+            ));
+        }
+        let conflict = if props::has_prop(plan, site, TabIndex) {
+            "tabindex"
+        } else if props::direct(plan, site, AccessibilityRole) == Some("img") {
+            "role"
+        } else if props::hidden(plan, site) == Some(false) {
+            "aria-hidden"
+        } else {
+            return None;
+        };
+        return Some(refusal(
+            INPUT,
+            format!("An empty image alternative conflicts with `{conflict}`"),
+            format!(
+                "Remove `{conflict}` for decoration or describe the image with a nonempty `alt`"
+            ),
+        ));
+    }
+    let labelled = props::binding(plan, site, AccessibilityLabelledBy).is_some_and(|b| {
+        crate::plan::literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
+    });
+    let id = exact_plan::NodesId(site as u32);
+    let decorative = artwork::symbol_source(plan, &plan.node(id)) == Some(true)
+        && !matches!(
+            artwork::symbol_control(plan, id),
+            artwork::SymbolControl::Outside
+        );
+    if labelled || props::hidden(plan, site) == Some(true) || decorative {
+        return None;
+    }
+    Some(refusal(
+        INPUT,
+        "This image has no text alternative",
+        r#"Describe the image with `alt="…"` or mark it as decorative with `alt=""`"#,
+    ))
 }
 
 fn authored_nodes(
@@ -202,22 +240,26 @@ fn authored_nodes(
     use crate::projection::props;
     use exact_kernel_style::NodeType;
 
-    let mut missing = std::collections::BTreeSet::new();
+    let mut images = std::collections::BTreeMap::new();
     for (site, node) in plan.view_nodes() {
-        if node.node_type == NodeType::Image as u8
-            && !image_alternative(plan, site)
-            && map
-                .node(site)
-                .is_none_or(|location| missing.insert(location))
-        {
-            census.record_refusal(
-                format!("node:{site}"),
-                refusal(
-                    crate::diagnostic::INPUT,
-                    "This image has no text alternative",
-                    r#"Describe the image with `alt="…"` or mark it as decorative with `alt=""`"#,
-                ),
-            );
+        if node.node_type == NodeType::Image as u8 {
+            if let Some(issue) = image_refusal(plan, site) {
+                let (_, finding) = images
+                    .entry((map.node(site), issue.message.clone()))
+                    .or_insert((site, issue));
+                for (file, span) in map.node_calls(plan, site) {
+                    let at = [span.line, span.col, span.line, span.end_col];
+                    let Ok(range) = provenance::location(map, file, at, app) else {
+                        continue;
+                    };
+                    if !finding.related.iter().any(|r| r.range == range) {
+                        finding.related.push(exact_diag::Related {
+                            range,
+                            note: "This call includes the image".into(),
+                        });
+                    }
+                }
+            }
         }
         for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
             let word = crate::plan::literal_string(plan, binding.expr);
@@ -248,6 +290,9 @@ fn authored_nodes(
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
+    }
+    for (site, finding) in images.into_values() {
+        census.record_refusal(format!("node:{site}"), finding);
     }
 }
 

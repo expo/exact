@@ -22,7 +22,7 @@ component App
           header padding="8px 16px"
             text "Stations" role="heading" aria-level=1
             button id="filter-tip" press=filter aria-label="Filter" tip="Filter stations" tipMessage="Show only the stations near you." tipImage="symbol:filter" tipDone=filtered testId="filter"
-              image "symbol:filter" alt=""
+              image "symbol:filter"
           column padding=16 gap=12 align-items="flex-start"
             button id="save-tip" press=save tip="Save a station" tipDone=(saved > 0) testId="save"
               text "Save"

@@ -39,11 +39,11 @@ component ArrangementView:
         text title role="heading" aria-level=2 flex=1 testId=`${prefix}-title`
         if native:
           button popovertarget=`${key}-layout` aria-label="Layout" testId=`${prefix}-layout-button`:
-            image "symbol:icon.split" alt=""
+            image "symbol:icon.split"
           button popovertarget=`${key}-options` aria-label="Options" testId=`${prefix}-options-button`:
-            image "symbol:more" alt=""
+            image "symbol:more"
         button press=openNext(settings, depth + 1) aria-label="Next" testId=`${prefix}-next`:
-          image "symbol:icon.next" alt=""
+          image "symbol:icon.next"
       if native:
         column id=`${key}-layout` popover="auto" role="menu" position="absolute":
           Choice(

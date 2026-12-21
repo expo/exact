@@ -27,6 +27,9 @@ Without one of the two, a reviewer refuses the change.
 
 ## Platforms
 
+- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
+  refuses an image without a text alternative or a declaration of decoration.
+  Apply the same refusal on every host after the beta.
 - **watchOS and tvOS app hosts.** They follow the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -111,6 +114,8 @@ Without one of the two, a reviewer refuses the change.
   multi-executor spine of LLP 1201 over engines that do not ship, and properties that only an
   unlinked substrate reads wait until every seeded real-world defect class fails closed on the
   shipped paths (D7).
+
+- **Android linked expression records** (LLP 1172.014 E2, E7). The beta waiver covers only the iOS release producer and its build-specific update check.
 
 ## Packages
 
@@ -279,8 +284,9 @@ Without one of the two, a reviewer refuses the change.
   backdrop painting remains deferred.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
-  waiver on 2026-12-19 pending owner ratification. It covers only root-relative
-  links under `web_routes.external_paths`. Local query rules stay unchanged.
+  waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
+  ratification. It covers root-relative links under `web_routes.external_paths`
+  or matching `web_routes.external_exact`. Local query rules stay unchanged.
 
 - **Web editor controls** (owner waiver, LLP 1172.011). The web host may draw authored keyboard
   outlines on native checkboxes, ranges and selects, position opt-in tooltips on resize and
