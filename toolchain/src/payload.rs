@@ -212,28 +212,22 @@ impl ModuleKit {
     }
 
     fn verify(self, host: AppleManifest, target: &str) -> Result<()> {
-        let path = "apple/modules/index.json";
-        let Some(index) = self.index else {
-            return Err(bad(path, "missing module kit index", REPACK));
-        };
+        let invalid = |reason: &str| bad("apple/modules/index.json", reason, REPACK);
+        let index = self
+            .index
+            .ok_or_else(|| invalid("missing module kit index"))?;
         if index.abi != 1
             || index.target != target
             || host.target != target
             || index.commit != host.commit
             || !crate::hex(&host.commit, 40)
         {
-            return Err(bad(
-                path,
+            return Err(invalid(
                 "module ABI, commit or target differs from the host",
-                REPACK,
             ));
         }
         if self.files.len() != IOS_MODULE_INPUTS.len() || index.files != self.files {
-            return Err(bad(
-                path,
-                "incomplete or mismatched module kit inventory",
-                REPACK,
-            ));
+            return Err(invalid("incomplete or mismatched module kit inventory"));
         }
         Ok(())
     }
