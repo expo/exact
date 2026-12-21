@@ -155,6 +155,15 @@ internal class ExactDialogHost(
         var lastBottomRadius: Float = -1f,
     ) {
         var sheetNativeViewHost: NativeViewHostSlot? = null
+
+        fun destroyNativeViews() {
+            if (!EXACT_NATIVE_VIEWS_ENABLED) return
+            try {
+                sheetNativeViewHost?.onDestroyNativeViewHost()
+            } catch (t: Throwable) {
+                android.util.Log.w("Exact", "sheet native view destroy failed error=${t::class.java.simpleName}")
+            }
+        }
     }
 
     private val specs = HashMap<Int, DialogSpec>(4)
@@ -1232,13 +1241,7 @@ internal class ExactDialogHost(
         dialog.setOnDismissListener {
             detachBackHandler(record)
             card.cancelDetentAnimation()
-            if (EXACT_NATIVE_VIEWS_ENABLED) {
-                try {
-                    sheetNativeViews?.onDestroyNativeViewHost()
-                } catch (t: Throwable) {
-                    android.util.Log.w("Exact", "sheet native view destroy failed error=${t::class.java.simpleName}")
-                }
-            }
+            record.destroyNativeViews()
             sheetFields.destroy()
             sheetCanvas.destroyGestures()
             if (presented[record.spec.node] === record) {
@@ -1276,13 +1279,7 @@ internal class ExactDialogHost(
             presented.remove(spec.node)
             detachBackHandler(record)
             card.cancelDetentAnimation()
-            if (EXACT_NATIVE_VIEWS_ENABLED) {
-                try {
-                    sheetNativeViews?.onDestroyNativeViewHost()
-                } catch (dt: Throwable) {
-                    android.util.Log.w("Exact", "sheet native view destroy failed error=${dt::class.java.simpleName}")
-                }
-            }
+            record.destroyNativeViews()
             sheetFields.destroy()
             sheetCanvas.destroyGestures()
             try {
@@ -1418,13 +1415,7 @@ internal class ExactDialogHost(
         held.sheetCard?.cancelDetentAnimation()
         // Synchronously destroy sheet native views before Dialog.dismiss() posts OnDismissListener,
         // ensuring ExactNativeInstance.destroy() precedes ExactModule.destroy() and sheet recreation.
-        if (EXACT_NATIVE_VIEWS_ENABLED) {
-            try {
-                held.sheetNativeViewHost?.onDestroyNativeViewHost()
-            } catch (t: Throwable) {
-                android.util.Log.w("Exact", "sheet native view destroy failed error=${t::class.java.simpleName}")
-            }
-        }
+        held.destroyNativeViews()
         if (held.dialog.isShowing) {
             try {
                 held.dialog.dismiss()

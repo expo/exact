@@ -742,21 +742,11 @@ impl crate::Session {
     ) -> Option<bool> {
         match classify_press(&self.snapshot, node) {
             DialogPressAction::Ordinary => None,
-            DialogPressAction::AlertAction { owner } => {
-                let ok = self.post_native_dialog_event(
-                    exact_scene::Target::new(revision, node, generation),
-                    NativeEvent::Activate,
-                    0,
-                    false,
-                    now_ms,
-                );
-                if ok {
-                    self.close_dialog_and_notify(owner, now_ms);
-                } else {
-                    self.dialogs.pending_tail_sync = true;
-                }
-                Some(ok)
-            }
+            DialogPressAction::AlertAction { owner } => Some(self.activate_alert(
+                owner,
+                exact_scene::Target::new(revision, node, generation),
+                now_ms,
+            )),
             DialogPressAction::Invoker { target, command } => {
                 let ok = self.post_native_dialog_event(
                     exact_scene::Target::new(revision, node, generation),
@@ -862,21 +852,16 @@ impl crate::Session {
         if self.dialogs.open.last().map(|&(id, _)| id) != Some(owner) {
             return false;
         }
-        if !self.snapshot.accepts_target(&exact_scene::Target::new(
-            revision,
-            action_node,
-            generation,
-        )) {
+        let target = exact_scene::Target::new(revision, action_node, generation);
+        if !self.snapshot.accepts_target(&target) {
             self.dialogs.pending_tail_sync = true;
             return false;
         }
-        let ok = self.post_native_dialog_event(
-            exact_scene::Target::new(revision, action_node, generation),
-            exact_scene::NativeEvent::Activate,
-            0,
-            false,
-            now_ms,
-        );
+        self.activate_alert(owner, target, now_ms)
+    }
+
+    fn activate_alert(&mut self, owner: u32, target: exact_scene::Target, now_ms: u64) -> bool {
+        let ok = self.post_native_dialog_event(target, NativeEvent::Activate, 0, false, now_ms);
         if ok {
             self.close_dialog_and_notify(owner, now_ms);
         } else {
