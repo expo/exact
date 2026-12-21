@@ -24,6 +24,7 @@ macro_rules! selection_flags {
         #[derive(Clone, Debug, Default)]
         pub struct SelectedPlan {
             pub archive_plan: CoreArchivePlan,
+            release_links: Option<Result<String, String>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
@@ -114,6 +115,7 @@ selection_flags! {
         markdown_runs: true,
         geometry_observers: true,
         host_requires_std: true,
+        paint_order: true,
         ibex_carrier: false,
         app_http: false,
         app_modules: false,
@@ -263,6 +265,19 @@ selection_flags! {
 }
 
 impl SelectedPlan {
+    pub(crate) fn core_links(&mut self, plan: &Plan, development: bool) -> Result<String, String> {
+        if let Some(links) = self.release_links.take() {
+            return links;
+        }
+        self.archive_plan.emit_links(
+            plan,
+            self.tier2,
+            self.native_hints.then_some(self.scene_admission),
+            development,
+            &mut Vec::new(),
+        )
+    }
+
     pub(crate) fn mac_prefix(&self) -> &'static str {
         if self.worker_engine {
             "exact_worker_"
@@ -558,6 +573,11 @@ pub(crate) fn select_with_modules(
         ..Default::default()
     };
 
+    // Only a candidate for the minimal archive needs its engine links before
+    // Swift selects the session constructor. Keep them for the archive build.
+    if s.archive_plan.uses_no_std() {
+        s.release_links = Some(s.core_links(plan, false));
+    }
     s.no_std = s.archive_plan.uses_no_std();
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.

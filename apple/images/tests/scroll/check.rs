@@ -133,7 +133,7 @@ impl Host {
         unsafe { &mut *self.0.cast::<ImageSession>() }
     }
 
-    fn publish(&mut self) {
+    fn take(&mut self) -> Acknowledgement {
         let raw = unsafe { exact_images_take(self.0) };
         assert!(!raw.is_null(), "expected a new publication");
         let revision = unsafe { Box::from_raw(raw.cast::<Revision>()) };
@@ -141,12 +141,16 @@ impl Host {
         assert!(!shown.is_null());
         unsafe { captured::exact_shown_identity_release(shown) };
         let h = revision.header;
-        assert!(unsafe {
-            exact_images_acknowledge(
-                self.0,
-                &Acknowledgement::new(h.session, h.revision, h.generation),
-            )
-        });
+        Acknowledgement::new(h.session, h.revision, h.generation)
+    }
+
+    fn acknowledge(&mut self, ack: Acknowledgement) {
+        assert!(unsafe { exact_images_acknowledge(self.0, &ack) });
+    }
+
+    fn publish(&mut self) {
+        let ack = self.take();
+        self.acknowledge(ack);
     }
 
     fn target(&mut self, name: &str) -> Target {
@@ -204,6 +208,171 @@ impl Host {
         };
         text
     }
+}
+
+#[test]
+fn safe_area_changes_reuse_the_core_projection_for_images() {
+    for rows in [8, 512] {
+        let source = format!(
+            r#"component App:
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding-top="env(safe-area-inset-top)":
+      scroll height=100 testId="port" flex-shrink=0:
+        image "symbol:star" width=16 height=16
+        for i in range({rows}) key=i:
+          text `Row ${{i}}` height=44 flex-shrink=0
+"#
+        );
+        let plan = contract::compile(&source).unwrap().encode();
+        let mut control = engine_for(&plan).unwrap();
+        let mut engine = engine_for(&plan).unwrap();
+        control.open("/").unwrap();
+        engine.open("/").unwrap();
+        let mut images = ImageScene::new(SESSION).unwrap();
+        let sites = |engine: &CoreEngine| engine.table_work().unwrap().sites_projected;
+        for top in [0., 62., 24., 0.] {
+            let mut sample = engine.viewport_sample();
+            sample.safe_area.top = top;
+            let before = (sites(&control), sites(&engine));
+            let changed = engine.resize_with_sample(sample);
+            assert_eq!(control.resize_with_sample(sample), changed);
+            if changed == Verdict::Accepted {
+                assert!(engine.project_companion_snapshot().unwrap().is_none());
+            }
+            let core = control.take_image_revision().unwrap().unwrap().header;
+            let image = images
+                .take_with_access(&mut engine, true)
+                .unwrap()
+                .unwrap()
+                .header;
+            let work = (sites(&control) - before.0, sites(&engine) - before.1);
+            assert_eq!(work.1, work.0, "{rows} rows at inset {top}");
+            if cfg!(debug_assertions) && changed == Verdict::Accepted && before.0 != 0 {
+                assert!(work.0 <= 2, "{rows} rows at inset {top}");
+            }
+            eprintln!(
+                "{rows} rows, top {top}: {} core sites, {} with images",
+                work.0, work.1
+            );
+            let held = images.producer.snapshot().tables();
+            let port = held
+                .items
+                .iter()
+                .find(|i| i.node.flags & scene::flag::SCROLLS != 0)
+                .unwrap();
+            assert_eq!((port.node.y, port.node.height), (top, 100.));
+            assert_eq!(held.sides.images.len(), 1);
+            let prior = sites(&engine);
+            assert_eq!(held, images.project_live(&engine).unwrap().unwrap());
+            if cfg!(debug_assertions) {
+                assert!(sites(&engine) >= prior + rows as u64);
+            }
+            assert_eq!(
+                control.acknowledge(Acknowledgement::new(
+                    core.session,
+                    core.revision,
+                    core.generation
+                )),
+                Verdict::Accepted
+            );
+            assert_eq!(
+                images.acknowledge(
+                    &mut engine,
+                    Acknowledgement::new(image.session, image.revision, image.generation)
+                ),
+                Verdict::Accepted
+            );
+            let prior = sites(&engine);
+            assert_eq!(engine.resize_with_sample(sample), Verdict::Idle);
+            assert!(images.take(&mut engine).unwrap().is_none());
+            assert_eq!(sites(&engine), prior);
+        }
+    }
+}
+
+#[test]
+fn image_scroll_reuses_the_presented_rows_for_offset_only_reports() {
+    for rows in [8, 512] {
+        let source = format!(
+            r#"component App:
+  view:
+    column width="100%":
+      image "symbol:star" width=16 height=16
+      scroll height=100 testId="port":
+        for i in range({rows}) key=i:
+          text `Row ${{i}}` height=44 flex-shrink=0
+"#
+        );
+        let mut host = Host::open(&contract::compile(&source).unwrap().encode());
+        let port = host.target("port");
+        let projected = |host: &mut Host| {
+            host.session()
+                .base
+                .engine()
+                .unwrap()
+                .engine
+                .table_work()
+                .unwrap()
+                .sites_projected
+        };
+        let start = host.turns().len();
+        let maximum = 44. * f64::from(rows) - 100.;
+        let before = projected(&mut host);
+        for offset in 1..=8 {
+            assert!(unsafe {
+                SCROLL_ENTRY(host.0, SESSION, &port, f64::from(offset), maximum, false)
+            });
+        }
+        let added = projected(&mut host) - before;
+        let turns = host.turns();
+        assert_eq!(turns.len(), start + 8);
+        assert!(turns[start..]
+            .iter()
+            .all(|turn| turn.verdict == Verdict::Accepted));
+        assert_eq!(added, 0, "{rows} rows, eight offsets");
+        // Demonstrate that an unnecessary projection would trip the work check.
+        if cfg!(debug_assertions) {
+            let engine = &host.session().base.engine().unwrap().engine;
+            engine.project_tables().unwrap().unwrap();
+            assert!(projected(&mut host) >= before + rows as u64);
+        }
+    }
+}
+
+#[test]
+fn scroll_completion_follows_the_acknowledged_frame_until_replacement() {
+    let src = r#"component App:
+  state count = 0
+  action settled:
+    count = count + 1
+  view:
+    column width="100%":
+      image "symbol:star" width=16 height=16
+      text `Count: ${count}` testId="count"
+      scroll height=100 testId="list" scrollend=settled:
+        view height=600 flex-shrink=0
+"#;
+    let mut host = Host::open(&contract::compile(src).unwrap().encode());
+    let list = host.target("list");
+    let count = host.target("count");
+    let finish = |host: &Host, offset| {
+        assert!(unsafe { SCROLL_ENTRY(host.0, SESSION, &list, offset, 500., true) });
+    };
+    finish(&host, 65.);
+    assert_eq!(host.edges(count), ["Count: 1"]);
+    let ack = host.take();
+    assert_ne!(list.revision, ack.revision);
+    finish(&host, 95.);
+    assert_eq!(host.edges(count), ["Count: 2"]);
+    assert_eq!(host.turns().last().unwrap().verdict, Verdict::Accepted);
+    host.acknowledge(ack);
+    finish(&host, 120.);
+    assert!(dropped(host.turns().last().unwrap(), list));
+    let next = host.take();
+    finish(&host, 150.);
+    assert!(dropped(host.turns().last().unwrap(), list));
+    host.acknowledge(next);
+    assert_eq!(host.edges(count), ["Count: 2"]);
 }
 
 #[test]

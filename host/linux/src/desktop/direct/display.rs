@@ -1,12 +1,12 @@
 use super::{Model, ONE};
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
     wl_shm_pool, wl_surface, wl_touch,
 };
-use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle, WEnum};
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle, WEnum};
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
@@ -105,25 +105,42 @@ struct Surface {
     closed: bool,
 }
 
+pub(in crate::desktop) struct Display {
+    globals: GlobalList,
+    queue: EventQueue<Surface>,
+    compositor: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    base: xdg_wm_base::XdgWmBase,
+}
+
+// Decide before starting the worker. Retain the negotiated objects so
+// presenting the first surface never needs another registry round trip.
+pub(in crate::desktop) fn prepare(connection: Connection) -> Option<Display> {
+    let (globals, queue) = registry_queue_init(&connection).ok()?;
+    let handle = queue.handle();
+    Some(Display {
+        compositor: globals.bind(&handle, 4..=6, ()).ok()?,
+        shm: globals.bind(&handle, 1..=1, ()).ok()?,
+        base: globals.bind(&handle, 1..=1, ()).ok()?,
+        globals,
+        queue,
+    })
+}
+
 pub(super) fn run(
-    connection: Connection,
+    display: Display,
     host: &mut Model,
     name: &str,
     text_input: bool,
 ) -> Result<(), String> {
-    let refused = |what: &str, why: &dyn std::fmt::Display| {
-        format!("{what}: {why}; start the app under a Wayland compositor, with WAYLAND_DISPLAY set")
-    };
-
-    let (globals, mut queue) = registry_queue_init::<Surface>(&connection)
-        .map_err(|e| refused("the display gave no globals", &e))?;
+    let Display {
+        globals,
+        mut queue,
+        compositor,
+        shm,
+        base,
+    } = display;
     let handle = queue.handle();
-    let missing = |e| refused("the compositor lacks a global this host needs", &e);
-    // From version 6 the compositor says the density it prefers for the surface.
-    let compositor: wl_compositor::WlCompositor =
-        globals.bind(&handle, 4..=6, ()).map_err(missing)?;
-    let shm: wl_shm::WlShm = globals.bind(&handle, 1..=1, ()).map_err(missing)?;
-    let base: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=1, ()).map_err(missing)?;
     // A display with no seat shows the app and sends it no input. From version 3 a
     // device that leaves the seat can be let go.
     let seat: Option<wl_seat::WlSeat> = globals.bind(&handle, 3..=5, ()).ok();

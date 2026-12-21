@@ -86,7 +86,8 @@ impl CoreImageScene {
             return Ok(None);
         };
         let (images, vectors) = engine.image_and_vector_rows()?;
-        Ok(Some(convert_tables(core_tables, images, &vectors, true)))
+        let tables = exact_core_scene::project_image_tables!(core_tables, scene);
+        Ok(Some(with_image_rows(tables, images, &vectors, true)))
     }
 
     pub fn take_with_access(
@@ -127,12 +128,13 @@ impl CoreImageScene {
         } else if self.producer.snapshot().header.revision != 0 {
             return Ok(None);
         }
-        let Some((core_tables, images, vectors, list_parents)) =
+        let Some((core_tables, (images, vectors), list_parents)) =
             engine.project_companion_snapshot()?
         else {
             return Ok(None);
         };
-        let tables = convert_tables(core_tables, images, &vectors, accessible);
+        let tables = exact_core_scene::project_image_tables!(core_tables, scene, borrow);
+        let tables = with_image_rows(tables, images, &vectors, accessible);
         #[allow(unused_mut)]
         let mut rev = match self.producer.inner.walked(tables)? {
             Some(rev) => rev,
@@ -335,7 +337,11 @@ impl CoreImageScene {
         t: exact_core_scene::Target,
     ) -> Result<bool, String> {
         let shown = self.producer.snapshot();
+        // UIKit may flush a callback from the acknowledged frame before confirming its replacement.
+        let pending_base =
+            self.producer.taken && t.revision != 0 && t.revision == shown.header.base;
         if !(t.revision == shown.header.revision
+            || pending_base
             || ALLOW_OLD && t.revision != 0 && t.revision < shown.header.revision)
             || shown.inert(t.node)
             || !shown.item(t.node).is_some_and(|item| {
@@ -344,15 +350,24 @@ impl CoreImageScene {
         {
             return Ok(false);
         }
-        let Some(core_tables) = engine.project_tables()? else {
-            return Ok(false);
-        };
         if ALLOW_OLD {
             return Ok(true);
         }
         if !engine.image_scroll_visible(t.node, t.generation) {
             return Ok(false);
         }
+        // Image and core revisions can advance independently. Match the displayed
+        // image frame to the core rows that produced it, including during a take.
+        if engine.current_image_frame().is_some_and(|core| {
+            core.session == shown.header.session
+                && core.generation == shown.header.generation
+                && self.inner_revision(shown.header.revision) == Some(core.revision)
+        }) {
+            return Ok(true);
+        }
+        let Some(core_tables) = engine.project_tables()? else {
+            return Ok(false);
+        };
         // Earlier actions in this flush can change an unrelated label. Check
         // the scroller and its rows in preorder without rebuilding image tables.
         let mut items = core_tables
@@ -409,13 +424,12 @@ impl exact_apple_session::LifecyclePublisher<CoreEngine> for CoreImageScene {
     }
 }
 
-fn convert_tables(
-    core: exact_core_scene::Tables,
+fn with_image_rows(
+    mut tables: scene::Tables,
     images: Vec<exact_apple_session::ImageNodeRow>,
     vectors: &[exact_apple_session::VectorNodeRow],
     accessible: bool,
 ) -> scene::Tables {
-    let mut tables = exact_core_scene::project_image_tables!(core, scene);
     let sides = &mut tables.sides;
     if !accessible {
         for (authored, _) in sides.roles.values_mut() {
