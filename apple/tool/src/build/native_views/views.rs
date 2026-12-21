@@ -146,3 +146,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out
         out.push_str("}\n");
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "views_tests.rs"]
+mod tests;
