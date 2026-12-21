@@ -166,3 +166,40 @@ fn seeded_direct_admission_follows_the_window_policy() {
     menu.prepare_direct(&plan);
     assert!(!menu.direct);
 }
+
+#[test]
+fn seeded_routes_use_the_window_visit() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut options = Options::default();
+    options.prepare_direct(&plan);
+    assert_eq!(options.direct, cfg!(feature = "wayland-routes"));
+    assert_eq!(options.text_input, options.direct);
+    #[cfg(feature = "wayland-routes")]
+    {
+        assert!(options.routed);
+        assert!(interaction::current_back(Some(8), 8));
+        assert!(!interaction::current_back(Some(9), 8));
+        assert!(!interaction::current_back(None, 8));
+    }
+}
+
+#[cfg(feature = "wayland-routes")]
+#[test]
+fn seeded_routed_dialog_retains_native_presentation() {
+    let source = r#"routes nav:
+  home "/":
+    note "/note"
+
+component Page:
+  view:
+    column:
+      text "Home"
+      dialog id="confirm" width=220 height=120:
+        text "Confirm"
+"#;
+    let plain = source.split("      dialog").next().unwrap();
+    assert!(supports(&contract::compile(plain).unwrap()));
+    assert!(!supports(&contract::compile(source).unwrap()));
+}

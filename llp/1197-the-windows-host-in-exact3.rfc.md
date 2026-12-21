@@ -93,6 +93,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   apartment. Closing the dialog must leave the apartment active
   so UI Automation can still reach the editing controls.
   [Check the handoff and final release](../host/windows/tests/desktop/mod.rs).
+  A packaged [picker](../host/windows/src/win32.rs) can return a
+  string to its caller. Opt in with `picker-result`. Name an initially
+  empty root string. Set it only in an accept action that closes the
+  window. Deliver it on a pointer release or a nonrepeated Enter or
+  Space activation after a successful close. A system close, Escape,
+  cancellation or an error cannot carry a choice. The caller checks
+  the key against its own offers before acting on it.
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -5933,6 +5940,25 @@ each document. The plan has no file operations. Admit a regular UTF-8
 Markdown file of at most 16 MiB without nulls, or a new path. Reject
 another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
+
+With `note-search`, start a separate process for **Find in notes**
+or `--find-notes`. Keep the native multi-select dialog, results and
+editor in one apartment. Accept up to 32 chosen files in one local
+folder. Follow the selected-document walk in D1. Read each regular
+UTF-8 Markdown file once on a worker, up to 16 KiB with its signature.
+Count unreadable, invalid and oversized files as skipped. Hold the
+open files for identity checks. Leave the parent folder and paths
+out of the [embedded plan](../apps/notes/document/search.contract).
+
+Search the file names and saved text locally in lowercase. Show an
+excerpt for each hit. Count lines only for the selected result to
+bound list steps. On **Open note**, resolve the key in this selection.
+Take the normal editing lease. Reopen the chosen path and require
+the same file identity and contents, including the signature. Never
+create a missing note from a search. Place the caret at the start of
+the matching line. [Check a changed result during a press and the
+last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
+and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 
 Treat one leading UTF-8 byte order mark as part of the file encoding.
 Keep it out of the editor and preserve it on save, Save As and recovery.
