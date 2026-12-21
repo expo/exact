@@ -1,8 +1,10 @@
-//! The entry owns SIGINT and SIGTERM for the rest of the process. Only a
-//! live world with a store needs a close and confirmation of its final save.
+//! The entry owns SIGINT, SIGTERM and, unless it is ignored, SIGHUP for the
+//! rest of the process. Only a live world with a store needs a close and
+//! confirmation of its final save.
 use crate::{Command, Options, Start, Wake};
 use exact_game_core::Game;
-use signal_hook::{consts::SIGINT, consts::SIGTERM, flag, iterator::Signals};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::{flag, iterator::Signals, low_level};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -99,44 +101,63 @@ impl Drop for Guard {
     }
 }
 
-/// Takes SIGTERM and SIGINT for the rest of the process. Before either is
-/// taken, it makes the pipe and the thread that read them, so a refusal
-/// changes nothing.
+/// Takes SIGTERM, SIGINT and SIGHUP for the rest of the process. Before any
+/// is taken, it makes the pipe and the thread that read them, so a refusal
+/// changes nothing. A SIGHUP that is ignored, as under `nohup`, stays so.
 pub(crate) fn watch<G: Game>(
     mut options: Options<G>,
 ) -> Result<(Options<G>, Arc<AtomicBool>), String> {
     let refused = |e: std::io::Error| {
-        format!("cannot watch SIGTERM and SIGINT: {e}; fix: raise the open-file limit, or start the game with exact_game_native::run, which does not save on a signal")
+        format!("cannot watch SIGTERM, SIGINT and SIGHUP: {e}; fix: raise the open-file limit, or start the game with exact_game_native::run, which does not save on a signal")
     };
+    let hangup = !ignored(SIGHUP).map_err(refused)?;
     let mut signals = Signals::new(Vec::<i32>::new()).map_err(refused)?;
     let handle = signals.handle();
     let armed = Arc::new(AtomicBool::new(true));
     let watched = Arc::new(Watched(Mutex::new(Slot::Idle), armed.clone()));
     let reader = watched.clone();
     std::thread::Builder::new()
-        .spawn(move || {
-            for signal in signals.forever() {
+        .spawn(move || loop {
+            if let Some(signal) = first(signals.wait()) {
                 closed_by(signal, &reader);
             }
         })
         .map_err(refused)?;
-    // Until both signals are taken, either ends the process by default.
-    for signal in [SIGTERM, SIGINT] {
+    // Until every signal is taken, each ends the process by default.
+    let mut forced = None;
+    for signal in [SIGTERM, SIGINT, SIGHUP] {
+        if signal == SIGHUP && !hangup {
+            continue;
+        }
         // The default action must be registered before the flag that arms it.
-        flag::register_conditional_default(signal, armed.clone()).map_err(refused)?;
+        let default = flag::register_conditional_default(signal, armed.clone()).map_err(refused)?;
         flag::register(signal, armed.clone()).map_err(refused)?;
         handle.add_signal(signal).map_err(refused)?;
+        forced = (signal == SIGHUP).then_some(default);
     }
     armed.store(false, Ordering::SeqCst);
+    // A closing terminal can send SIGHUP twice: the shell sends it to its
+    // jobs, and the system again when the shell exits. Only a second SIGTERM
+    // or SIGINT ends the process before the save.
+    if let Some(default) = forced {
+        low_level::unregister(default);
+    }
     options.start.watch = Some(watched);
     Ok((options, armed))
+}
+
+/// The signal that came first of those pending, which the iterator gives
+/// in number order. A SIGTERM or SIGINT after a SIGHUP would have ended the
+/// process, so a pending one came first.
+fn first(pending: impl Iterator<Item = i32>) -> Option<i32> {
+    pending.min_by_key(|&signal| signal == SIGHUP)
 }
 
 /// Preserve the signal for the parent process unless the save failed.
 fn closed_by(signal: i32, watched: &Watched) {
     if let Slot::Live(wake, last, fix) = watched.claim() {
         wake.close();
-        let name = signal_hook::low_level::signal_name(signal).unwrap_or("a signal");
+        let name = low_level::signal_name(signal).unwrap_or("a signal");
         if let Err(error) = saved(&last, crate::window::QUIT_WAIT, name, fix) {
             // A closed standard error must not panic the signal thread.
             if !error.is_empty() {
@@ -145,8 +166,25 @@ fn closed_by(signal: i32, watched: &Watched) {
             std::process::exit(1);
         }
     }
-    drop(signal_hook::low_level::emulate_default_handler(signal));
+    drop(low_level::emulate_default_handler(signal));
     std::process::exit(1);
+}
+
+/// Whether `signal` is ignored, as `nohup` leaves SIGHUP. Neither the
+/// standard library nor `signal-hook` reads a signal's action safely.
+#[allow(unsafe_code)]
+fn ignored(signal: i32) -> std::io::Result<bool> {
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: with no new action, `sigaction` only writes the current one
+    // into `action`, which is zeroed, a valid value of this C struct.
+    let (status, action) = unsafe {
+        let status = libc::sigaction(signal, std::ptr::null(), action.as_mut_ptr());
+        (status, action.assume_init())
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(action.sa_sigaction == libc::SIG_IGN)
 }
 
 /// Waits no longer than `wait` after the signal `name` for the world's

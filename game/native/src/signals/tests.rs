@@ -1,12 +1,12 @@
 //! A signal ends the process, so each case runs in a child: this test binary
 //! again, which runs worlds with a store offscreen, one of which signals its
 //! own process from a tick.
-use super::{saved, Slot, Watched};
+use super::{first, ignored, saved, Slot, Watched};
 use crate::{live_world, offscreen_by, run_saving_on_signals, Command, Display, Options, Start};
 use exact_game_core::{Game, Input, Present, Read, Registration, Settings, Sim, ViewTick, World};
 use exact_game_session::Unread;
 use exact_game_web_fixture::{Args, Drift, IDENTITY};
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -35,10 +35,24 @@ impl Game for Signalling {
     fn tick(w: &mut World, input: &Input, args: &Args) {
         if w.tick().0 == AT {
             let child = std::env::var(CHILD).unwrap();
-            let name = child.split(' ').nth(1).unwrap();
-            let pid = std::process::id().to_string();
-            let mut kill = std::process::Command::new("kill");
-            assert!(kill.args(["-s", name, &pid]).status().unwrap().success());
+            let mut parts = child.split(' ');
+            let (case, name) = (parts.next().unwrap(), parts.next().unwrap());
+            // The handler has run for the first signal when `raise` returns.
+            if case == "twice" {
+                // As a closing terminal can.
+                signal_hook::low_level::raise(SIGHUP).unwrap();
+                signal_hook::low_level::raise(SIGHUP).unwrap();
+            } else if case == "mixed" {
+                signal_hook::low_level::raise(SIGTERM).unwrap();
+                signal_hook::low_level::raise(SIGHUP).unwrap();
+            } else if case == "forced" {
+                signal_hook::low_level::raise(SIGHUP).unwrap();
+                signal_hook::low_level::raise(SIGTERM).unwrap();
+            } else {
+                let pid = std::process::id().to_string();
+                let mut kill = std::process::Command::new("kill");
+                assert!(kill.args(["-s", name, &pid]).status().unwrap().success());
+            }
         }
         Drift::tick(w, input, args)
     }
@@ -122,7 +136,21 @@ fn child() -> Option<(String, PathBuf)> {
 
 fn run_child(case: &str, store: &Path) -> ! {
     match case {
-        "watched" => watched(store),
+        "watched" | "twice" | "mixed" | "forced" => watched(store),
+        "ignored" => {
+            assert!(ignored(SIGHUP).unwrap(), "SIGHUP did not read as ignored");
+            run_saving_on_signals(options::<Signalling>(store), |options| {
+                crate::ended(offscreen(options, Some(0.3)))
+            })
+        }
+        "handled" => {
+            signal_hook::flag::register(SIGHUP, Arc::new(AtomicBool::new(false))).unwrap();
+            assert!(
+                !ignored(SIGHUP).unwrap(),
+                "a handled SIGHUP read as ignored"
+            );
+            std::process::exit(HANDLED)
+        }
         "after" => {
             offscreen(options::<Drift>(&store.with_extension("first")), Some(0.3)).unwrap();
             watched(store)
@@ -177,6 +205,8 @@ fn spawn(test: &str, case: &str, signal: &str, store: &Path) -> (ExitStatus, Str
     let mut command = std::process::Command::new("sh");
     let script = match case {
         "files" => r#"ulimit -n 64 && exec "$0" "$@""#,
+        // As `nohup` does: a signal ignored before exec stays ignored.
+        "ignored" => r#"trap '' HUP && exec "$0" "$@""#,
         _ => r#"exec "$0" "$@""#,
     };
     command.args(["-c", script]).arg(exe);
@@ -211,20 +241,68 @@ fn a_signal_saves_a_watched_world_and_then_ends_the_process_by_that_signal() {
         run_child(&case, &store);
     }
     let test = "a_signal_saves_a_watched_world_and_then_ends_the_process_by_that_signal";
-    for (signal, number) in [("TERM", 15), ("INT", 2)] {
-        let store = Store::new("watched", signal);
-        let (status, log) = spawn(test, "watched", signal, &store.0);
+    let cases = [
+        ("watched", "TERM", 15),
+        ("watched", "INT", 2),
+        ("watched", "HUP", 1),
+        ("twice", "HUP", 1),
+        ("mixed", "TERM", 15),
+    ];
+    // A child inherits an ignored SIGHUP, which the entry leaves ignored.
+    let hangup = !ignored(SIGHUP).unwrap();
+    if !hangup {
+        eprintln!("SIGHUP is ignored in this process: its cases are not run");
+    }
+    for (case, signal, number) in cases {
+        if signal == "HUP" && !hangup {
+            continue;
+        }
+        let store = Store::new(case, signal);
+        let (status, log) = spawn(test, case, signal, &store.0);
         assert_eq!(
             status.signal(),
             Some(number),
-            "SIG{signal}: {status}\n{log}"
+            "{case} SIG{signal}: {status}\n{log}"
         );
         let tick = Store::reopened(&store.0);
         assert!(
             tick >= AT,
-            "SIG{signal} left the store at tick {tick}\n{log}"
+            "{case} SIG{signal} left the store at tick {tick}\n{log}"
         );
     }
+    // A SIGTERM while a SIGHUP's save is pending ends the process at once.
+    if hangup {
+        let store = Store::new("forced", "TERM");
+        let (status, log) = spawn(test, "forced", "TERM", &store.0);
+        assert_eq!(status.signal(), Some(SIGTERM), "{status}\n{log}");
+        assert_eq!(Store::reopened(&store.0), 0, "forced\n{log}");
+    }
+}
+
+/// Under `nohup` the entry leaves SIGHUP ignored, so the run goes on.
+#[test]
+fn an_ignored_sighup_stays_ignored() {
+    if let Some((case, store)) = child() {
+        run_child(&case, &store);
+    }
+    let store = Store::new("ignored", "HUP");
+    let test = "an_ignored_sighup_stays_ignored";
+    let (status, log) = spawn(test, "ignored", "HUP", &store.0);
+    assert_eq!(status.code(), Some(0), "{status}\n{log}");
+    let tick = Store::reopened(&store.0);
+    assert!(tick > AT, "the run stopped at tick {tick}\n{log}");
+    // The cases above skip when this reads as ignored, so check it reads a
+    // handled SIGHUP as such.
+    let (status, log) = spawn(test, "handled", "HUP", &store.0);
+    assert_eq!(status.code(), Some(HANDLED), "{status}\n{log}");
+}
+
+#[test]
+fn a_pending_sigterm_or_sigint_came_before_a_pending_sighup() {
+    assert_eq!(first([SIGHUP, SIGTERM].into_iter()), Some(SIGTERM));
+    assert_eq!(first([SIGHUP, SIGINT].into_iter()), Some(SIGINT));
+    assert_eq!(first([SIGHUP].into_iter()), Some(SIGHUP));
+    assert_eq!(first(std::iter::empty()), None);
 }
 
 /// An ordinary run before the entry leaves the signals as it found them, so
@@ -405,7 +483,10 @@ fn a_watch_that_cannot_start_refuses_the_run() {
         &store.0,
     );
     assert_eq!(status.code(), Some(1), "{status}\n{log}");
-    assert!(log.contains("cannot watch SIGTERM and SIGINT"), "{log}");
+    assert!(
+        log.contains("cannot watch SIGTERM, SIGINT and SIGHUP"),
+        "{log}"
+    );
     assert_eq!(Store::reopened(&store.0), 0, "{log}");
 }
 

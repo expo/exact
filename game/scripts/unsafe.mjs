@@ -35,6 +35,10 @@ export const rules = {
       'os-text/src/wasm_ffi.rs: #[allow(unsafe_code)] fn shape_line(&self, text: &str, size_px: f32, bold: bool) -> Option<Vec<u8>>',
       'os-text/src/wasm_ffi.rs: #[allow(unsafe_code)] fn rasterize_glyph(&self, face_index: u32, gid: u16, size_px: f32) -> Option<Vec<u8>>',
     ],
+    // The native host reads whether SIGHUP is ignored, which no safe binding exposes.
+    'exact-game-native': [
+      'native/src/signals.rs: #[allow(unsafe_code)] fn ignored(signal: i32) -> std::io::Result<bool>',
+    ],
     'exact-game-vector-swarm-contract-web': [
       'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn session_new(generation: u32, identity: u64) -> *mut SwarmSession',
       'fixtures/vector-swarm-contract-web/src/lib.rs: #[no_mangle] #[allow(unsafe_code)] pub unsafe extern "C" fn session_free(s: *mut SwarmSession)',
