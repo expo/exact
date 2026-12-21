@@ -3953,6 +3953,12 @@ dismissal against the picker window itself.
     delimiters. Preserve the selection on undo and redo. Ignore
     formatting during composition and refuse the whole edit when
     the markers would exceed the field limit.
+  - In the document Format menu, offer heading levels 1 through 3,
+    bulleted and numbered lists and block quotes. Apply the shared
+    paragraph command to the selected lines. A heading or list can
+    replace a task marker. Keep the selection and restore the full
+    source, including check marks, on undo. Reuse the field's
+    captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent

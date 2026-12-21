@@ -823,6 +823,13 @@ to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
 
+For a heading, put the caret anywhere on the line. Press Alt+O,
+then 1, 2 or 3 to choose a level. Repeat the same command to remove
+the heading. To format several lines, select them and choose
+**Bulleted list**, **Numbered list** or **Block quote** from Format.
+Headings and lists replace existing list markers, including checked
+boxes. Ctrl+Z restores them in one step.
+
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.
 Press Enter on an empty item to finish the list. Use Shift+Enter for
