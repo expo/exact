@@ -53,9 +53,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   for that request. Keep clipboard and save operations available after
   a veto. An explicit `close()` from a button or key skips the handler.
   Leave `close(id)` outside this window operation.
-  Before exiting, require the native draft revision to match the one
-  the app saw. Only the worker waits for this decision. A committed
-  session end bypasses the handler and invalidates pending picker results.
+  Before exiting, compare each editor's native revision with the one
+  the app saw for that field. Only the worker waits for this decision.
+  A committed session end bypasses the handler and invalidates pending picker results.
   This preview offers no recovery guarantee on shutdown.
   [Sheet](../host/windows/tests/sheet/app.rs) asks before discarding
   applied changes or a nonempty draft that differs from its loaded
@@ -873,6 +873,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Intervening pastes supply their own text. A fill in the other
     direction can read the earlier result along its starting edge.
     [Check both directions and undo at 128 edits](../host/windows/tests/sheet/history.rs).
+  - In the grid, Ctrl+F focuses Find. Enter searches every cell in row
+    order. Compare lowercase substrings of the displayed value or, in
+    formula view, the source. Keep the matching offsets for F3 and
+    Shift+F3. Invalidate them on query edits, recalculation or a mode
+    change. Only a successful search moves the selection. Reveal the
+    row and column and return focus to the grid. Escape there restores
+    the original range. Protect a pending draft from applying to a
+    match until the user selects a destination.
+    [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
+    recovery on 6,144 cells. Repeat a search after an edit changes
+    the result of a formula.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
@@ -1045,8 +1056,19 @@ focus, state and the task's trigger unchanged. [Check](../host/windows/tests/fil
 the visible row after a sibling disappears, the next arrow, a filter
 edit during loading and the rejected actions.
 
-Take the field and frame number from `Display::input_face` after
-presentation. Capture splices with that window's `Targets::edit`.
+With `paired-fields`, a packaged display may set `Sources::INPUTS` to
+two. Apply the same admission rules to both fields. Reject a shared
+slot, a third editor or overlapping rectangles. Keep startup reading
+order stable. Publish both placements together and apply focus only
+after positioning both children. Match the sending child on focus and
+Tab. Compare the field identity before the revision on edits, submits
+and range replacements. Flush both editors before closing.
+[Check](../host/windows/tests/window/fields.rs) interleaved edits,
+equal revisions, rejected placements and stale input.
+
+Take each field and frame number from `Display::input_face_at` after
+presentation. `input_face` returns the first. Capture splices with
+that window's `Targets::edit`.
 An edit can cross a frame that changes the list. Require the same
 window, field generation and next draft revision. Reject a split
 surrogate, null character, carriage return or overflow before changing
@@ -1085,7 +1107,7 @@ pending read or an unchanged name search.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
 
-For a single editable field, `range-text` opts into `setRangeText`
+For an editable field, `range-text` opts into `setRangeText`
 (LLP 1258.001 D3). Resolve one unique ID in
 the projected scene. The action can request one replacement and
 cannot also request focus. Pass the last accepted draft revision
@@ -1096,15 +1118,15 @@ surrogates, unsupported line breaks and overlong results before
 changing selection. Focus on success. Publish changed text once
 through the input action. The command and its selection form
 [one undo step](../host/windows/editor/tests/history.rs).
-Outside the editor, send Ctrl+F through desktop key handling. Files
-and Chat request focus in Contract. Reserve space beside Chat's field
+Outside the editor, send Ctrl+F through desktop key handling. Files,
+Chat and Sheet request focus in Contract. Reserve space beside Chat's field
 for the match count. [Check its bounds](../host/windows/tests/chat/app.rs)
 with no query and with zero, one and multiple matches. This keeps
 the old child rectangle from covering text in a new frame.
 
 The [Windows presenter](../host/windows/src/win32/entry.rs) publishes
 the latest field bounds and focus after a successful frame. Drop the
-mailbox lock before any window call. Mount one child control, resize
+mailbox lock before any window call. Mount one child per field, resize
 it in physical pixels and retain its draft. Offer keys to the text
 service first. Tab leaves the editor in display order. A pointer
 press in the parent returns focus to the display. The field can
