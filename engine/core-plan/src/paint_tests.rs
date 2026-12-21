@@ -574,6 +574,8 @@ fn computed_position_checks_each_choice_before_selecting_stacking() {
     let positioned = r#"(raised ? "relative" : "absolute")"#;
     for (parent, badge, needed) in [
         (r#""static""#, mixed, true),
+        (r#""static""#, positioned, true),
+        (r#""static""#, r#"(raised ? "sticky" : "sticky")"#, true),
         (r#""static""#, r#"(raised ? "static" : "static")"#, false),
         (r#""static""#, r#"(raised ? "static" : "relative")"#, true),
         (r#""static""#, r#"(raised ? "static" : "sticky")"#, true),
@@ -587,8 +589,11 @@ fn computed_position_checks_each_choice_before_selecting_stacking() {
         assert_eq!(needs_paint_order(&report.used), needed, "{parent} {badge}");
         let missing = unlinked.admit(&p).unwrap().missing;
         assert_eq!(
-            missing.contains_key("layout.positioned-paint-order-unlinked"),
-            needed
+            missing
+                .get("layout.positioned-paint-order-unlinked")
+                .copied(),
+            needed.then_some(1),
+            "{parent} {badge}"
         );
     }
 }
@@ -614,22 +619,30 @@ fn computed_position_checks_geometry_even_when_absolute_is_inactive() {
 
 #[test]
 fn computed_position_with_an_open_domain_names_the_node() {
-    let badge = |value: &str| {
+    let badge = |value: &str, position: &str| {
         plan(&format!(
             r#"component App:
   state mode = "static"
+  state up = false
   action change(value: string):
     mode = {value}
   view:
-    view:
-      view testId="badge" position=mode
+    view position="relative":
+      view:
+        view testId="badge" position={position}
+      view
 "#
         ))
     };
-    let mut persisted = badge(r#""absolute""#);
+    let mixed = r#"(up ? "static" : mode)"#;
+    let bound = badge(r#""absolute""#, mixed);
+    let report = admit(&bound).unwrap();
+    assert!(report.missing.is_empty());
+    assert!(needs_paint_order(&report.used));
+    let mut persisted = badge(r#""absolute""#, "mode");
     assert!(admit(&persisted).unwrap().missing.is_empty());
     persisted.slots[0].persist = true;
-    for p in [persisted, badge("value")] {
+    for p in [persisted, badge("value", "mode"), badge("value", mixed)] {
         let mut sites = Vec::new();
         let report = DYNAMIC
             .admit_with_sites(&p, |site, key| {
@@ -646,7 +659,7 @@ fn computed_position_with_an_open_domain_names_the_node() {
         assert!(
             matches!(
                 sites.as_slice(),
-                [AdmissionSite::NodeBinding(exact_plan::NodesId(1), _)]
+                [AdmissionSite::NodeBinding(exact_plan::NodesId(2), _)]
             ),
             "{sites:?}"
         );

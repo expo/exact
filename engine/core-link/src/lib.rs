@@ -877,6 +877,7 @@ fn style_entries(
     let (grid_choices, mut baked) = exact_core_plan::grid_style_links(p);
     let mut bound_block = false;
     let mut bound_display = false;
+    let mut bound_position = false;
     let mut table_choices = BTreeSet::new();
     let mut computed = grid_choices;
     let mut open_scalar = false;
@@ -1233,6 +1234,7 @@ fn style_entries(
             bound_block |= block;
             bound_display |= !block;
         }
+        bound_position |= id == StyleId::PositionType;
         computed |= !paint;
         paints |= paint;
         bound_paint |= paint;
@@ -1341,9 +1343,14 @@ fn style_entries(
         }
         if selected_display {
             let display = StyleId::Display as u16;
+            let fields = if bound_position {
+                format!("{display} | {}", StyleId::PositionType as u16)
+            } else {
+                display.to_string()
+            };
             write!(
                 out,
-                "{display} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse), "
+                "{fields} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse), "
             )
             .unwrap();
         }
