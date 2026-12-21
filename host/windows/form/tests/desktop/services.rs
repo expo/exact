@@ -408,7 +408,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         #[cfg(feature = "documents")]
         matches!(trial, Trial::Save(_)),
     );
-    mount(&window)?;
+    mount(&window, &plan)?;
     #[cfg(feature = "documents")]
     assert_eq!(!GetMenu(hwnd).is_invalid(), window.document);
     match trial {

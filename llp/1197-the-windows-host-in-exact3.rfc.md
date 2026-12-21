@@ -5453,6 +5453,13 @@ keep saving and handling errors. Save queues the same operation as Ctrl+S.
 Close and Ctrl+W follow the window close path. [Check the menu, queued
 edit and held close key](../host/windows/form/tests/desktop/actions.rs).
 
+For a Markdown document, add Format to the menu bar. Share the
+[field menu's captions, shortcuts and edit path](../host/windows/src/field/control/menu.rs).
+Finish pending input when the menu opens. Require focus and a writable
+selection outside composition. Bind the command to that edit target.
+Cancel it if focus, selection or text changes before dispatch. Use
+the existing undo and save paths for the edit.
+
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
 At the next opportunity, flush a sibling file, check the original content
