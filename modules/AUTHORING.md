@@ -281,6 +281,14 @@ To use the example declaration, import
 `await describeMeter({ label: "A" })`. Use `Uint8Array` for bytes.
 Keep subscriptions, published values and view bindings in Contract.
 
+In `exact test`, answer each module operation call from `app.ts` before
+the step that reaches it. For the starter's `read`, add
+`answer call "read" with "A"` or `fail call "read" as unavailable times 1`.
+Use the declared operation name, not an import alias. An `answer call`
+step answers every later call until another step replaces it. A call with
+no answer fails the test, even when the `app.ts` function catches the
+rejection, wins a race without it or does not await it.
+
 To share state across calls on iOS, see [Keep a client for one iOS session](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
 
 ## Cancel a thumbnail read when its key changes
