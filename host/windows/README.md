@@ -189,6 +189,12 @@ Escape or choose **Show queue** to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
+Choose **Mark** or press Ctrl+B to remember the position on the
+timeline. **Go to** shows the saved time. Press Ctrl+J or choose
+that time to jump back while playing or paused. **Replace mark**
+moves it to the current position. Each track keeps one mark in
+this window, even after Shuffle. Marks stay out of saved playlists.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
@@ -374,6 +380,11 @@ After a complete reply, choose **New message** to clear the sent
 text and focus the editor. Ctrl+Z restores it. The exchange stays
 visible. This action disappears if you edit the draft, browse an
 earlier reply or start another review.
+
+To revise a past question, select it in **History** and choose
+**Read question**, then **Use in draft**. The draft must be empty
+or still hold the untouched message from the latest complete exchange.
+Ctrl+Z restores the draft. Reusing a question sends nothing.
 
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
@@ -966,6 +977,11 @@ The arrows also cross pages after **Search folder**. While filtering
 one page or reading text search results, use Ctrl+Page Down and
 Ctrl+Page Up to change pages.
 
+Select a file to read its byte count. Rows show sizes in binary
+units. A KiB is 1,024 bytes. For a range of files, the count includes
+a combined size, rounded once. A folder or unavailable item in the
+range hides the total. Refresh the page to check for size changes.
+
 To copy a list of names, select a row with an arrow. Hold Shift and
 press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
@@ -1212,9 +1228,10 @@ two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
 Pick a local folder of Markdown notes. Notes reads only the top level.
 It lists names in order and accepts up to 32 entries with a `.md`
-extension, including `.MD`. For a larger folder, press Ctrl+Shift+F
-in the editor or choose **Search → Find in notes** to pick individual
-files in the same folder.
+extension, including `.MD`. If there are more entries or no readable
+notes, use **Choose files** to pick individual notes. You can also
+start with individual files by pressing Ctrl+Shift+F in the editor
+or choosing **Search → Find in notes**.
 
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Either way, search
