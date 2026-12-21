@@ -5521,6 +5521,18 @@ success. Keep the field and undo history mounted. Autosave subsequent
 edits to the new file. Cancellation and failure leave the original
 binding paused. Discard requires an explicit choice.
 
+For File → Save As or Ctrl+Shift+S, finish pending input and use the
+same picker and verified move. An earlier autosave can still reach
+the original. On cancellation or a refused destination, keep the
+original lease and any pending deadline. If the original write also
+failed, keep autosave paused and offer another name after a collision.
+
+The picker runs a nested message loop. Keep processing display replies
+and defer any save warning until cancellation or the worker's ordered
+reply to Save As. A successful move retires the warning. Publish the
+reply before an overdue checkpoint can replace it. [Check both save
+states, undo and the held shortcut](../host/windows/form/tests/desktop/actions.rs).
+
 [Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
 a second writer, conflicting content and invalid input. [Hold the file
 open](../host/windows/form/tests/desktop/actions.rs) across Ctrl+S,
