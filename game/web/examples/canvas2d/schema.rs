@@ -36,7 +36,9 @@ fn main() {
             data::hex16(hash)
         );
     } else {
-        Bridge::new(&ACTIONS).publication(SPRITE).print::<Walk>(SEED);
+        Bridge::new(&ACTIONS)
+            .publication(SPRITE)
+            .print::<Walk>(SEED);
     }
 }
 
