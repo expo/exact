@@ -1382,13 +1382,13 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_hidden",
-            " || view.accessibilityElementsHidden",
+            ", !view.accessibilityElementsHidden",
             "",
             "covered editor remained accessible",
         ),
         (
             "keyboard_duplicate",
-            "view === nav.navigationBar || ",
+            "view !== nav.navigationBar, ",
             "",
             "navigation bar published the editor twice",
         ),
