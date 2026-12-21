@@ -355,18 +355,24 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
-For a running total, keep the first row fixed and extend the range
-by one row at a time. For example, put `=SUM(D2:D2)` in E2 and
-`=SUM(D2:D3)` in E3. A daily average in F3 can reuse the same
-range with `=AVERAGE(D2:D3)`. Each recalculation starts fresh, so
-an edit to D2 changes both columns.
+For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
+Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
+E4 now contains `=SUM(D$2:D4)`. The dollar sign fixes the first row.
+An edit to D2 changes all three totals.
+
+Fill down copies the top row of the selection into the rows below.
+It works in either selection direction and across columns, including
+columns outside the view. Empty cells clear the cells below them.
+In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
+`$A$2` stay fixed. A reference beyond the table gives `#REF!`.
+The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
 To change several cells, select one starting cell. Replace the input
 with tab-separated rows or type a column using Enter between rows.
 For example, start at B2, enter 50, press Enter and enter 27. Check
 the destination **B2:B3** below the grid. Choose **Apply 2 cells**.
 Undo restores both quantities. A blank cell clears the old value.
-Sheet keeps formula references exactly as entered.
+Pasting keeps formula references exactly as entered.
 Apply stays disabled when the whole destination matches the draft.
 
 You can also select the destination first. Select B3, hold Shift
