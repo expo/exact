@@ -280,9 +280,7 @@ impl Model {
         let mut slots = self.labels.borrow_mut();
         let count = ((r.h + h - 1) / h + 1) as usize;
         slots.resize_with(count, || None);
-        let first = (top / h) as usize;
-        let last = (((top + r.h + h - 1) / h) as usize).min(data.rows.len());
-        for i in first..last {
+        for i in data.visible(top, r.h) {
             let row = Rect::new(r.x, r.y + i as i32 * h - top, r.w, h);
             fill(ctx, row, data.fill(i))?;
             let item = &data.rows[i];
