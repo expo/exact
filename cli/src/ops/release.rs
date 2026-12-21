@@ -1,6 +1,8 @@
 //! Release distribution, setup, offline symbolication, and exact2 migration CLI handlers
 //! (`LLP 1209.002` D1–D3, `LLP 1209.004` D1–D2, `LLP 1209.008` D1/D4).
 
+#[cfg(windows)]
+mod android;
 #[path = "sets.rs"]
 mod sets;
 #[path = "store.rs"]
@@ -17,10 +19,7 @@ use exact_apple_stamp::stamp::{
 use exact_apple_stamp::{SdkTarget, StepEvent};
 use exact_apple_tool::build::module_pack;
 use exact_apple_tool::sign;
-use exact_delivery::{
-    check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest, FaultRecord,
-    SymbolArchive,
-};
+use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{
@@ -613,6 +612,11 @@ fn build_target(request: &Request) -> Outcome {
         return usage(reason);
     }
     let host_str = request.host.unwrap_or("web");
+    if request.flag("link-resources")
+        && (host_str != "android" || request.string("host-pack").is_none())
+    {
+        return usage("--link-resources requires android --host-pack STAGE.");
+    }
     if contract::Manifest::declares_data_actor(&request.cwd) {
         let mut target = request.clone();
         target.host = Some(host_str);
@@ -685,11 +689,7 @@ fn build_target(request: &Request) -> Outcome {
 fn usage(message: impl Into<String>) -> Outcome {
     Outcome::refused(vec![Diagnostic::new(ids::CLI_UNEXPECTED_ARGUMENT, message)
         .lost("No build was started.")
-        .fix(Fix::command(
-            "Inspect build options",
-            Applicability::None,
-            ["exact", "help", "build"],
-        ))])
+        .fix(super::help::step("build", "Inspect build options"))])
 }
 
 fn build_mobile(
@@ -787,6 +787,16 @@ fn build_mobile(
     let plan = request.flag("plan");
     let mut blockers = Vec::new();
     let mode = plan_host(platform, stage.as_deref());
+    #[cfg(windows)]
+    if plan && mode.is_ok() && request.flag("link-resources") {
+        if let Some(dir) = &stage {
+            if let Err(reason) = android::compile(&request.cwd, true)
+                .and_then(|p| exact_android_tool::check_resource_plan(dir, &p))
+            {
+                blockers.push(reason);
+            }
+        }
+    }
     let mut root = stage;
     if !local_apk {
         let missing = match (platform, profile) {
@@ -916,13 +926,12 @@ fn build_android(
     let apk = staged.path().join("app.apk");
     #[cfg(windows)]
     {
-        let source = app.join("app.contract");
-        let Ok(contract::PortCompiled::Ordinary(plan, _)) =
-            contract::compile_path_ported_for_target(&source, "android")
-        else {
-            return Err("Android host packs require a plain Contract app.".into());
-        };
-        exact_android_tool::package_hybrid_to(&root, app, &apk, Some(&plan))?;
+        let relink = request.flag("link-resources");
+        let plan = android::compile(app, relink)?;
+        let assets = relink
+            .then(|| android::stage(app, staged.path(), &plan))
+            .transpose()?;
+        exact_android_tool::package_hybrid_to(&root, app, &apk, Some(&plan), assets.as_deref())?;
     }
     #[cfg(unix)]
     {
@@ -996,10 +1005,8 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         ReleasePlatform::Web,
         HostEnvironment::default(),
     ) {
-        Ok(m) => m,
-        Err(e) => {
-            return host_unavailable(e);
-        }
+        Ok(mode) => mode,
+        Err(e) => return host_unavailable(e),
     };
     let flavor = if release { "release" } else { "development" };
     let mut result = json!({
@@ -1019,9 +1026,8 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::new(result, format!("build web ({profile}, plan): ok"));
     }
     let out_dir = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/web"));
+        .cwd
+        .join(request.string("out").unwrap_or(".exact/build/web"));
     let revision = match crate::build_why::revision() {
         Ok(r) => r,
         Err(message) => {
@@ -1233,19 +1239,12 @@ fn policy(request: &Request) -> Outcome {
             State(EvolutionManifest),
             Native(exact_module_schema::local::Release),
         }
-        let read = |p: &std::path::Path| -> Result<Receipt, String> {
-            let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", p.display()))
-        };
+        let read = |p: &Path| read_json::<Receipt>(p).map_err(|e| format!("{}: {e}", p.display()));
         let (rec, cand) = match (read(&rec_path), read(&cand_path)) {
             (Ok(r), Ok(c)) => (r, c),
             (Err(e), _) | (_, Err(e)) => {
                 return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, e)
-                    .fix(Fix::command(
-                        "Show OTA manifest options",
-                        Applicability::None,
-                        ["exact", "help", "push"],
-                    ))]);
+                    .fix(super::help::step("push", "Show OTA manifest options"))]);
             }
         };
         let check = match (rec, cand) {
@@ -1274,11 +1273,7 @@ fn policy(request: &Request) -> Outcome {
                         ids::PUSH_EVOLUTION_REFUSED,
                         format!("The candidate failed the compatibility check: {refusal}"),
                     )
-                    .fix(Fix::command(
-                        "Show OTA check options",
-                        Applicability::None,
-                        ["exact", "help", "push"],
-                    )),
+                    .fix(super::help::step("push", "Show OTA check options")),
                 );
                 return out;
             }
@@ -1314,10 +1309,9 @@ pub fn push(request: &Request) -> Outcome {
     let refuse = |message: String| {
         Outcome::refused(vec![Diagnostic::new(ids::PUSH_UPDATE_REFUSED, message)
             .lost("No update was staged or published.")
-            .fix(Fix::command(
+            .fix(super::help::step(
+                "push",
                 "Inspect the check and stage inputs",
-                Applicability::None,
-                ["exact", "help", "push"],
             ))])
     };
     if request.path("set").is_some()
@@ -1399,54 +1393,35 @@ pub fn push(request: &Request) -> Outcome {
     }
 }
 
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
 /// `exact symbolicate <fault-json> --symbols <archive-json>`: resolves release fault envelopes
 /// offline using digest-matched sidecar symbol maps (`LLP 1209.004` D1).
 pub fn symbolicate(request: &Request) -> Outcome {
+    let missing =
+        |message| Outcome::refused(vec![Diagnostic::new(ids::CLI_MISSING_ARGUMENT, message)]);
     let Some(fault_path) = request.target.as_deref() else {
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_MISSING_ARGUMENT,
-            "supply a fault record JSON path",
-        )]);
+        return missing("supply a fault record JSON path");
     };
     let Some(sym_path) = request.path("symbols") else {
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_MISSING_ARGUMENT,
-            "supply --symbols <archive-json>",
-        )]);
+        return missing("supply --symbols <archive-json>");
     };
-    let fault: FaultRecord = match std::fs::read(request.cwd.join(fault_path))
-        .map_err(|e| e.to_string())
-        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
-    {
-        Ok(f) => f,
-        Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(
-                ids::CLI_INTERNAL,
-                format!("cannot read fault `{fault_path}`: {e}"),
-            )]);
-        }
+    let resolve = || {
+        let fault = read_json(&request.cwd.join(fault_path))
+            .map_err(|e| format!("cannot read fault `{fault_path}`: {e}"))?;
+        let archive = read_json(&sym_path)
+            .map_err(|e| format!("cannot read symbols `{}`: {e}", sym_path.display()))?;
+        resolve_fault(&fault, &archive).map_err(|err| format!("symbolication refused: {err:?}"))
     };
-    let archive: SymbolArchive = match std::fs::read(&sym_path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
-    {
-        Ok(a) => a,
-        Err(e) => {
-            return Outcome::refused(vec![Diagnostic::new(
-                ids::CLI_INTERNAL,
-                format!("cannot read symbols `{}`: {e}", sym_path.display()),
-            )]);
-        }
-    };
-    match resolve_fault(&fault, &archive) {
+    match resolve() {
         Ok(resolved) => Outcome::new(
             serde_json::to_value(&resolved).unwrap_or_default(),
             format!("{}: {}", resolved.release_id, resolved.summary),
         ),
-        Err(err) => Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_INTERNAL,
-            format!("symbolication refused: {err:?}"),
-        )]),
+        Err(message) => Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, message)]),
     }
 }
 
