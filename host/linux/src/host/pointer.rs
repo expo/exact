@@ -195,9 +195,7 @@ where
     fn hit(&self, x: f32, y: f32) -> Option<u32> {
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         let controls = &self.presented.as_ref()?.controls;
-        let mut over = controls.iter().rev();
-        let shown = over.find(|control| control.rect.intersect(control.clip).contains(x, y));
-        shown.map(|control| control.node)
+        crate::paint::Control::hit(controls, x, y)
     }
 
     /// The scroll target and whether it is the only port at the point. At an edge only

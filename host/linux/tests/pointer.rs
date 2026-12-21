@@ -168,6 +168,20 @@ fn the_topmost_control_at_a_point_takes_the_click() {
 }
 
 #[test]
+fn the_pointer_passes_through_a_control_that_ignores_it() {
+    let page = PAGE.replace(r#"button "Over""#, r#"button "Over" pointer-events="none""#);
+    let mut host = support::boot(&page, (320, 400));
+    let at = (100., 80.);
+    click(&mut host, at);
+    finger(&mut host, at, &[]);
+    assert_eq!(text(&host, "log"), "under;under;");
+    assert_eq!(focused(&host), "under");
+    host.keys_are(Keys::Keyboard);
+    host.key_down(15, false).unwrap(); // Tab
+    assert_eq!(focused(&host), "over", "keys still reach the upper button");
+}
+
+#[test]
 fn a_click_on_a_field_shows_its_focus_and_one_on_nothing_takes_the_focus_away() {
     let mut host = boot();
     host.keys_are(Keys::Keyboard);
