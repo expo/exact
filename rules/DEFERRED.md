@@ -99,6 +99,10 @@ Without one of the two, a reviewer refuses the change.
 
 ## Authoring and verification
 
+- **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
+  Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
+  roles (LLP 1172.011 E6). Extend the check to each other host once its
+  accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   Both arms remain subject to target admission in the beta. Reopen selection
   after beta once every reader shares one resolved tree, both arms pass the
