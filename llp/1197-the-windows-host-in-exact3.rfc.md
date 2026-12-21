@@ -325,6 +325,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   in the same packaged manifest. Suggest a fixed Markdown filename.
   Refuse nulls and replies over 20,000 UTF-16 units so the whole
   answer fits the 64 KiB output limit even at three bytes per unit.
+  On **Export chat**, preview every retained complete exchange in
+  chronological order. Warn when any are missing. Exclude drafts.
+  Cancel the preview on edit or model change. Prepare the
+  [offline conversation](../apps/local-chat/app.ts) on the verified
+  script worker while the preview is open. Keep the GET and POST on
+  the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
+  units or JSON over 64 KiB. Offer a separate press to save the
+  complete preview as plain text in a new JSON file. Never replay it.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -524,7 +532,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [save dialog](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-_fileopendialogoptions)
   on the window thread without creating a test file or offering replacement.
   Require a bare suggestion and a matching final extension of `.md`,
-  `.txt` or `.tsv`. Stage at most 64 KiB of UTF-8 without nulls
+  `.txt`, `.tsv` or `.json`. Stage at most 64 KiB of UTF-8 without nulls
   on the worker and publish only to an absent destination. No path or
   acknowledgment enters the plan. [Check the grant, focus interval,
   duplicate request and competing file](../host/windows/tests/window.rs).
