@@ -198,6 +198,10 @@ func checkSearchClear() {
       applySearchGate(field, scene, scene.node(12)!)
       precondition(field.isEnabled == (live && !disabled), "search input ignored coverage")
       precondition(field.accessibilityElementsHidden == !live, "search exposure ignored coverage")
+      if disabled && live {
+        field.isEnabled = true
+        precondition(!field.isEnabled, "sidebar enabled a disabled search field")
+      }
     }
   }
   let reference = UISearchController(searchResultsController: nil)
@@ -247,11 +251,15 @@ func checkSearchClear() {
   enter("next")
   dismiss()
   precondition(host.cancellations == 2 && field.text == "next", "an old clear swallowed Cancel")
+  scene.searchFlags = 6
+  applySearchGate(field, scene, scene.node(12)!)
   let forwarder = field.delegate!
   scene.generation += 1
   prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
   precondition(field.delegate !== forwarder && host.views[12] !== field)
   precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
+  field.isEnabled = true
+  precondition(field.isEnabled, "retired editor still enforced its disabled state")
   scene.fields = []
   host.applySearchRemoval(scene)
   precondition(
@@ -337,9 +345,12 @@ private final class EdgeChange {
   drain()
   host.reports.removeAll()
   for view in [results, pane.view!] {
-    let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange
-    edge?.send()
-    edge?.send()
+    guard let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange else {
+      preconditionFailure(
+        view === results ? "missing results observer" : "missing arrangement observer")
+    }
+    edge.send()
+    edge.send()
   }
   precondition(host.reports.isEmpty, "pane reentered layout from a trait callback")
   drain()
