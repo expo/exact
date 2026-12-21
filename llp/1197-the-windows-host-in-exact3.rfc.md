@@ -272,6 +272,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   that visit and selects the first result. Allow clipboard writing
   and text export. Save only the selected body to a new Markdown
   file. Use the original message number in the suggested name.
+  Key the detail pane by message number so a new message opens at
+  the top. Focus its scroll box on selection and after closing a
+  picture. Page Up and Page Down move that pane independently of
+  the timeline. Offer Latest in the unfiltered thread. End reveals
+  the last message in the current list, including filtered results.
   Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
@@ -418,11 +423,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     The worker posts its latest result
     without polling. The window thread updates the session outside
     the mailbox lock and retires it on stop, failure or close.
-    [Route](../host/windows/src/win32/transport.rs) only explicit Play
+    [Route](../host/windows/src/win32/transport.rs) explicit Play
     and Pause through the window's bounded key queue. A repeated
-    request for the current state leaves it unchanged. The panel
-    cannot skip tracks or toggle playback. Its failure leaves local
-    playback and focused controls available.
+    request for the current state leaves it unchanged. Leave toggle
+    to the window. Panel failure leaves local playback and focused
+    controls available.
+  - For a wrapping queue with one audio map entry per track and both
+    track shortcuts, `Sources::SYSTEM_TRACKS` adds Next and Previous
+    to system playback. Require a minimized window and at least two
+    entries. While the panel owns these commands, consume their
+    window messages so a single press cannot skip twice. Capture
+    the current route when registering the callback. [Retire it](../host/windows/tests/player/turn.rs)
+    on restore, stop, failure or close, even across coalesced updates.
+    Drop a skip if the route has expired at dispatch or the queue is
+    full. Keep selection, wrapping and paused state in Contract.
 - **Video.** Select `NativeTables::DESKTOP_VIDEO` for a presenter
   that also paints frames. Keep `DESKTOP_AUDIO` closed to video.
   Require `Sources::VIDEO`, the window's file map and the same
@@ -3914,6 +3928,21 @@ dismissal against the picker window itself.
     and wrap through the starting caret. Change only the selection.
     Each window owns the dialog and the query. Discard a result if the
     field has been replaced.
+  - For a file-backed document, offer Find and Replace on the Search
+    menu. Ctrl+H opens the native [Replace dialog](https://learn.microsoft.com/en-us/windows/win32/dlgbox/find-and-replace-dialog-boxes).
+    Share the window's ordinal search, case option and query. Replace
+    a matching selection and select the next original match, wrapping
+    past the insertion. Otherwise find the next match without editing.
+    Treat an empty replacement as deletion.
+  - Count non-overlapping matches in the original note for Replace All.
+    Bound both input and output to 131,072 UTF-16 units to limit work
+    on the window thread and keep the edit within one undo group.
+    Confirm the whole-note scope, file and count with No as the default.
+    [Refuse partial results](../host/windows/form/tests/desktop/actions.rs).
+    Recheck the dialog, field, selection, text service and revision
+    after confirmation. Require the file's UTF-8 limit and a writable
+    draft outside composition. [Commit the replacement and selection](../host/windows/editor/tests/history.rs)
+    together and flush through the normal document save path.
   - Use the [same worker](../host/windows/editor/src/tsf/prepare.rs)
     and length thresholds as plain fields. Parse styles on the window
     thread. For each decorated range create a brush on the software

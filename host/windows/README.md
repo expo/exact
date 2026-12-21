@@ -139,8 +139,14 @@ Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
 the window. Where Windows offers media controls, try Pause and Play in
 Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
 Opt in only if other apps on the account may observe playback status.
-The panel uses the title “Player” for every track. Next and Previous
-remain window commands. Playback still works without the panel.
+The panel uses the title “Player” for every track.
+
+For a queue that wraps in both directions, set `Sources::SYSTEM_TRACKS`
+as well. Put one entry per track in the audio map and handle both
+`MediaTrackNext` and `MediaTrackPrevious` in the view. With at least
+two entries, minimizing the window gives the panel both commands.
+Restore the window to use its own media keys again. Playback still
+works without the panel.
 
 For local video, set `Sources::VIDEO` and supply an MP4 snapshot with
 MIME type `video/mp4`. Mount only one media element at a time. Use the
@@ -293,6 +299,12 @@ the conversation.
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
 replies within the results.
+
+Choose **Latest** in an unfiltered conversation to open its last
+message. After choosing a message, use Page Up and Page Down to read
+it without moving the list. Selecting another message starts at the
+top. To give each message its own scroll position in Contract, key
+the reading pane by message number and focus its scroll box.
 
 Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse the
@@ -733,6 +745,16 @@ rows and fenced code keep the usual line break.
 Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.
+
+Choose **Search → Replace** or press Ctrl+H. If the selection matches,
+**Replace** changes it and selects the next original match. Otherwise
+the first press finds a match. Leave the replacement empty to delete
+the match.
+
+**Replace All** counts matches across the whole note. Check the file
+name and count before confirming. Press Ctrl+Z once to undo the whole
+change while the note is open. The note must fit in 131,072 UTF-16
+units before and after Replace All. Use **Replace** for larger notes.
 
 If a save fails, automatic saving pauses. Choose **Yes** to save
 under a new name. Pick an unused Markdown path. After saving, the

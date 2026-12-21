@@ -247,8 +247,13 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "player")]
-        playback: (C::SYSTEM_PLAYBACK && C::MEDIA_KEYS && app.calls.audio().is_some())
-            .then(Default::default),
+        playback: app
+            .calls
+            .audio()
+            .filter(|_| C::SYSTEM_PLAYBACK && C::MEDIA_KEYS)
+            .map(|files| {
+                std::sync::Arc::new(playback::Status::new(C::SYSTEM_TRACKS, files.len()).into())
+            }),
         caption: app.program.caption.then(Default::default),
         ..Default::default()
     };
@@ -372,6 +377,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     let tx = (*sender).tx.clone();
     let targets = (*sender).targets.clone();
+    #[cfg(feature = "player")]
+    if matches!(message, WM_SIZE | WM_CLOSE) || message == WM_ENDSESSION && wparam != 0 {
+        transport::minimize(
+            &*sender,
+            message == WM_SIZE && wparam == SIZE_MINIMIZED as usize,
+        );
+    }
     #[cfg(feature = "copy-text")]
     let foreground =
         || GetForegroundWindow() == hwnd && GetFocus() == hwnd && IsWindowVisible(hwnd) != 0;
@@ -519,6 +531,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let Some(key) = playback::media_key(lparam) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
+            if matches!(key, "MediaTrackNext" | "MediaTrackPrevious")
+                && targets
+                    .playback
+                    .as_ref()
+                    .is_some_and(|slot| slot.lock().unwrap().navigation().strong_count() != 0)
+            {
+                return 1;
+            }
             let event = targets.capture(Input::Stroke(key, Held::default(), false));
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {
                 PostQuitMessage(2);
