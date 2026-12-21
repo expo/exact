@@ -17,7 +17,7 @@ fn links_publish_canonical_anchors() {
 }
 #[test]
 fn routed_input_publications_hold_their_byte_ceiling() {
-    let limits: toml::Value = recorded::ratchets();
+    let limits = &recorded::ratchets()["routed_input_pages"];
     for name in ["links", "navigate"] {
         let temp = tempfile::tempdir().unwrap();
         let out = temp.path().join("site");
@@ -30,12 +30,7 @@ fn routed_input_publications_hold_their_byte_ceiling() {
                 fs::metadata(out.join(path)).unwrap().len(),
                 file["raw"].as_u64().unwrap()
             );
-            let sizes = json!({"raw":file["raw"],"brotli":file["brotli"]});
-            super::check_cost(
-                &format!("{name}/{path}"),
-                &limits["routed_input_pages"],
-                &sizes,
-            );
+            super::check_cost(&format!("{name}/{path}"), limits, file);
         }
     }
 }
