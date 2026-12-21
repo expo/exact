@@ -780,7 +780,7 @@ final class SessionView: SessionViewBase {
     content.layoutSubtreeIfNeeded()
     content.displayIfNeeded()
     var materials = MacMaterialCapture()
-    var tabs = MacTabCapture()
+    var strips: [NSView] = []
     var preparedWorlds: [NSView] = []
     var anyWorldFound = false
     var allWorldsCaptured = true
@@ -793,7 +793,7 @@ final class SessionView: SessionViewBase {
         v.updateLayer()
       }
       materials.prepare(v)
-      tabs.prepare(v)
+      if let strip = macTabKeyView(v) { strips.append(strip) }
       prepareMacVideoSnapshot(v)
       if isMacWorldView(v) {
         anyWorldFound = true
@@ -821,7 +821,7 @@ final class SessionView: SessionViewBase {
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)
     }
-    tabs.capture(content, rep)
+    cacheMacDisplay(content, rep, strips)
     guard let png = rep.representation(using: .png, properties: [:]) else {
       throw CocoaError(.fileWriteUnknown)
     }

@@ -303,12 +303,8 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         selected.radio_strips,
     )] else r#"@inline(__always) func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macTabContainer(_ role: SceneRole) -> Bool { false }
-"#;
-    selected.tab_strips => ["typealias MacTabCapture = MacTabStrip.Capture\n"] else r#"struct MacTabCapture {
-  mutating func prepare(_ view: NSView) {}
-  @MainActor func capture(_ content: NSView, _ bitmap: NSBitmapImageRep) {
-    content.cacheDisplay(in: content.bounds, to: bitmap)
-  }
+@MainActor func cacheMacDisplay(_ view: NSView, _ bitmap: NSBitmapImageRep, _ strips: [NSView]) {
+  view.cacheDisplay(in: view.bounds, to: bitmap)
 }
 "#);
     hooks! { swift, tabs;

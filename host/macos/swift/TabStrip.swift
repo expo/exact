@@ -15,39 +15,6 @@ final class MacTabStrip: NSSegmentedControl {
   private var selection = -1
   private var identifiers: [String] = []
 
-  // cacheDisplay clears the selected tab where the window server draws glass.
-  // Use a rounded copy for the bitmap without changing the focused control's role.
-  @MainActor struct Capture {
-    private var copies: [(MacTabStrip, MacTabStrip)] = []
-
-    mutating func prepare(_ view: NSView) {
-      #if canImport(AppKit, _version: 2700)
-        guard #available(macOS 27, *), let strip = view as? MacTabStrip, strip.role == .tabs,
-          let group = strip.superview as? SceneBoxView, !strip.isHiddenOrHasHiddenAncestor
-        else { return }
-        let copy = MacTabStrip(frame: .zero)
-        copy.cell = MacTabCell()
-        copy.segmentStyle = .rounded
-        copy.alphaValue = strip.alphaValue
-        copy.configure(group, strip.buttons, strip.selection, true)
-        copies.append((strip, copy))
-      #endif
-    }
-
-    func capture(_ content: NSView, _ bitmap: NSBitmapImageRep) {
-      for (strip, copy) in copies {
-        strip.superview?.addSubview(copy, positioned: .above, relativeTo: strip)
-        copy.layoutSubtreeIfNeeded()
-        strip.alphaValue = 0
-      }
-      content.cacheDisplay(in: content.bounds, to: bitmap)
-      for (strip, copy) in copies {
-        copy.removeFromSuperview()
-        strip.alphaValue = copy.alphaValue
-      }
-    }
-  }
-
   var selectedNode: UInt32? {
     buttons.indices.contains(selection) ? buttons[selection].nodeId : nil
   }
@@ -89,15 +56,9 @@ final class MacTabStrip: NSSegmentedControl {
         group.addSubview(strip)
         host.keyViewLoopDirty = true
       }
-      #if canImport(AppKit, _version: 2700)
-        if #available(macOS 27, *) {
-          let role: NSSegmentedControl.Role = row.radio ? .valueSelection : .tabs
-          if strip.role != role { strip.role = role }
-        }
-      #endif
       group.axHidden = true
       let enabled = strip.isEnabled
-      strip.configure(group, row.buttons, row.selection, hidden)
+      strip.configure(group, row.buttons, row.selection, hidden, radio: row.radio)
       if enabled != strip.isEnabled { host.keyViewLoopDirty = true }
     }
   }
@@ -143,11 +104,10 @@ final class MacTabStrip: NSSegmentedControl {
         label.kind == SceneKind.text.rawValue, label.width == 0,
         !button.axLabel.isEmpty, button.axLabel == snapshot.text(labels[0])
       else { return nil }
-      if let previous = tabs.last?.frame,
-        abs(previous.maxX - button.frame.minX) > 1 || previous.minY != button.frame.minY
-          || previous.height != button.frame.height
-      {
-        return nil
+      if let previous = tabs.last?.frame {
+        guard abs(previous.maxX - button.frame.minX) <= 1, previous.minY == button.frame.minY,
+          previous.height == button.frame.height
+        else { return nil }
       }
       if authored.state & mask != 0 {
         guard selected == nil else { return nil }
@@ -159,7 +119,7 @@ final class MacTabStrip: NSSegmentedControl {
   }
 
   private func configure(
-    _ group: SceneBoxView, _ tabs: [SceneControlView], _ selected: Int, _ hidden: Bool
+    _ group: SceneBoxView, _ tabs: [SceneControlView], _ selected: Int, _ hidden: Bool, radio: Bool
   ) {
     selection = selected
     if !buttons.elementsEqual(tabs, by: ===) {
@@ -176,7 +136,6 @@ final class MacTabStrip: NSSegmentedControl {
     setAccessibilityLabel(group.axLabel)
     setAccessibilityIdentifier(group.axIdentifier)
     let row = tabs.first!.frame.union(tabs.last!.frame)
-    // Intrinsic button widths can exceed the row after a pane shrinks.
     let width = min(row.width, max(0, group.bounds.maxX - row.minX))
     let scale = width / row.width
     for (i, button) in tabs.enumerated() {
@@ -190,7 +149,30 @@ final class MacTabStrip: NSSegmentedControl {
     isEnabled = !group.isDisabled && tabs.contains { !$0.isDisabled }
     if selectedSegment != selection { selectedSegment = selection }
     let height = min(row.height, intrinsicContentSize.height)
-    frame = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
+    var box = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        let next: NSSegmentedControl.Role = radio ? .valueSelection : .tabs
+        if role != next { role = next }
+        let regular = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        var compact = false
+        if !radio {
+          box = group.bounds
+          // AppKit adds space outside each fixed segment, even in a narrower frame.
+          let total = tabs.reduce(0) { $0 + $1.frame.width }
+          let spacing = (intrinsicContentSize.width - total * scale) / CGFloat(segmentCount)
+          for (i, button) in tabs.enumerated() {
+            let available = max(1, button.frame.width * box.width / total - spacing)
+            setWidth(available, forSegment: i)
+            let label = button.axLabel as NSString
+            compact = compact || label.size(withAttributes: [.font: regular]).width > available
+          }
+        }
+        let fitting = compact ? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize) : regular
+        if font != fitting { font = fitting }
+      }
+    #endif
+    frame = box
     syncIdentifiers()
     // AppKit clears the responder when its view is hidden or removed.
     if isEnabled, let window, let focused = window.firstResponder as? SceneControlView,
@@ -241,15 +223,26 @@ final class MacTabStrip: NSSegmentedControl {
 
   @objc private func choose() {
     let index = selectedSegment
-    guard let group = superview as? SceneBoxView, let host = group.enclosingSessionView(),
+    if let group = superview as? SceneBoxView, let host = group.enclosingSessionView(),
       isEnabled, buttons.indices.contains(index), isEnabled(forSegment: index),
       buttons[index].superview === group
-    else {
-      selectedSegment = selection
-      return
+    {
+      _ = host.performAccessiblePress(buttons[index].nodeId)
     }
-    _ = host.performAccessiblePress(buttons[index].nodeId)
     // The app can decline or defer a change. Only a published selection sticks.
     if selectedSegment != selection { selectedSegment = selection }
   }
+}
+
+// AppKit installs the glass cutout on flush. It erases even the selected label in a bitmap.
+@MainActor func cacheMacDisplay(_ view: NSView, _ bitmap: NSBitmapImageRep, _ strips: [NSView]) {
+  var cutouts: [CALayer] = []
+  func visit(_ layer: CALayer) {
+    if layer.compositingFilter as? String == "destOut" { cutouts.append(layer) }
+    for child in layer.sublayers ?? [] where !child.isHidden { visit(child) }
+  }
+  for layer in strips.compactMap(\.layer) { visit(layer) }
+  for layer in cutouts { layer.isHidden = true }
+  view.cacheDisplay(in: view.bounds, to: bitmap)
+  for layer in cutouts { layer.isHidden = false }
 }

@@ -25,6 +25,28 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, let scene = host.snapshot else {
       fatalError("missing product window")
     }
+    let bar = scene.order.first { scene.role($0) == .tablist }!
+    let ids = scene.children(bar)
+    let sections = host.views[bar]!
+    func checkSnapshot(_ index: Int) {
+      let url = URL(fileURLWithPath: "tabs.png")
+      _ = try! host.captureSnapshotPNG(to: url)
+      let bitmap = NSBitmapImageRep(data: try! Data(contentsOf: url))!
+      let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+      let frame = host.convert(sections.bounds, from: sections)
+      let center = frame.minX + frame.width * (CGFloat(index) + 0.5) / CGFloat(ids.count)
+      let colors = (-15...15).map { offset in
+        let x = Int((center + CGFloat(offset)) * scale)
+        return bitmap.colorAt(x: x, y: Int(frame.midY * scale))!.usingColorSpace(.genericGray)!
+      }
+      guard colors.allSatisfy({ $0.alphaComponent > 0.9 }),
+        let light = colors.map(\.whiteComponent).max(),
+        let dark = colors.map(\.whiteComponent).min(),
+        light - dark > 0.2
+      else { fatalError("snapshot lost selected label \(index)") }
+    }
+    // A launch probe can request its PNG before AppKit has displayed the window.
+    checkSnapshot(0)
     window.layoutIfNeeded()
     func choice(_ title: String) -> SceneControlView {
       let id = scene.order.first { scene.name($0) == title && host.views[$0] is SceneControlView }!
@@ -131,9 +153,6 @@ extension ExactMacAppDelegate {
     precondition(sort.accessibilityPerformPress())
     checkChoice(sort, true)
     precondition(choice("Reload").accessibilityValue() == nil)
-    let bar = scene.order.first { scene.role($0) == .tablist }!
-    let ids = scene.children(bar)
-    let sections = host.views[bar]!
     func segments(in view: NSView) -> [NSSegmentedControl] {
       if let control = view as? NSSegmentedControl { return [control] }
       return view.subviews.flatMap { segments(in: $0) }
@@ -146,7 +165,8 @@ extension ExactMacAppDelegate {
     precondition(control.selectedSegment == 0 && control.accessibilityLabel() == "Sections")
     #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
-        guard control.cell?.accessibilityRole() == .tabGroup,
+        guard filter.role == .valueSelection,
+          control.cell?.accessibilityRole() == .tabGroup,
           let tabs = control.cell?.accessibilityChildren() as? [NSAccessibilityProtocol],
           tabs.count == 3, tabs.allSatisfy({ $0.accessibilitySubrole() == .tabButtonSubrole }),
           filter.cell?.accessibilityRole() == .radioGroup
@@ -168,12 +188,48 @@ extension ExactMacAppDelegate {
     precondition(host.performAccessiblePress(ids[2]) && control.selectedSegment == 2)
     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     window.layoutIfNeeded()
+    func checkLiveTabs() {
+      let selected = ids.indices.filter { index in
+        let row: ExactSceneAuthored? = host.snapshot?.row(ids[index], .authored)
+        return (row?.state ?? 0) & macSelectedMask != 0
+      }
+      precondition(segments(in: sections) == [control] && selected == [control.selectedSegment])
+      #if canImport(AppKit, _version: 2700)
+        if #available(macOS 27, *) {
+          let size = control.intrinsicContentSize
+          guard control.role == .tabs, control.frame == sections.bounds,
+            abs(size.width - control.bounds.width) < 0.01
+          else {
+            fatalError("Sections row \(sections.bounds), strip \(control.frame), intrinsic \(size)")
+          }
+        }
+      #endif
+    }
+    checkLiveTabs()
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        let original = sections.frame
+        let regular = control.font!
+        for width: CGFloat in [150, 320, 401, original.width] {
+          sections.frame.size.width = width
+          syncMacTabs(host, scene, [bar])
+          window.layoutIfNeeded()
+          checkLiveTabs()
+          guard let font = control.font else { fatalError("missing tab font") }
+          for index in ids.indices {
+            let label = control.label(forSegment: index)! as NSString
+            precondition(
+              label.size(withAttributes: [.font: font]).width <= control.width(forSegment: index))
+          }
+        }
+        precondition(control.font == regular)
+      }
+    #endif
     let frame = host.convert(control.bounds, from: control)
     let point = host.convert(NSPoint(x: frame.midX, y: frame.midY), to: host.superview)
     guard frame.width > 0 && frame.height > 0, !control.isHiddenOrHasHiddenAncestor,
       let hit = host.hitTest(point), hit === control || hit.isDescendant(of: control)
     else { fatalError("unhittable tab strip: \(String(describing:host.hitTest(point))), \(frame)") }
-    host.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
     // When the group wraps, the standalone radios must reappear with their selection intact.
     let openFrame = open.frame
     open.frame.origin.y += 4
@@ -200,21 +256,9 @@ extension ExactMacAppDelegate {
     let filters = segments(in: group)
     precondition(filters.count == 1 && filters[0].selectedSegment == 1)
     precondition(all.isHidden && open.isHidden)
-    let url = URL(fileURLWithPath: "tabs.png")
-    _ = try! host.captureSnapshotPNG(to: url)
-    let bitmap = NSBitmapImageRep(data: try! Data(contentsOf: url))!
-    let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
-    let stock = frame.maxX - frame.width / 6
-    let colors = (-15...15).map { offset in
-      let x = Int((stock + CGFloat(offset)) * scale)
-      return bitmap.colorAt(x: x, y: Int(frame.midY * scale))!.usingColorSpace(.genericGray)!
-    }
-    guard colors.allSatisfy({ $0.alphaComponent > 0.9 }),
-      let light = colors.map(\.whiteComponent).max(), let dark = colors.map(\.whiteComponent).min(),
-      light - dark > 0.2
-    else { fatalError("snapshot lost the selected Stock label") }
-    precondition(segments(in: sections) == [control] && window.firstResponder === control)
-    precondition(control.alphaValue == 1 && control.selectedSegment == 2)
+    checkSnapshot(2)
+    checkLiveTabs()
+    precondition(window.firstResponder === control && control.selectedSegment == 2)
     precondition(sort.accessibilityPerformPress())
     precondition(!sort.isAccessibilitySelected())
     sort.updateLayer()
