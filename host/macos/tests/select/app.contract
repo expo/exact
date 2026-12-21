@@ -14,6 +14,8 @@ component Pickup:
         option (closed ? "Park closed" : "Park open") value="park" disabled=closed
         option value="" "No pickup"
         option "Museum" disabled=closed
+        option value="が" "A"
+        option value="が" "B"
       button press=changeHours aria-label="Hours" width="12rem" height="3rem" testId="hours":
         text "Hours"
       button press=lock aria-label="Lock" width="12rem" height="3rem" testId="lock":

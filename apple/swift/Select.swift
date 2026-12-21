@@ -37,7 +37,8 @@ extension SessionView {
     }
     select.isEnabled = node.flags & SceneFlag.disabled == 0
     let chosen =
-      options.firstIndex { $0.value == current } ?? (current.isEmpty ? options.indices.first : nil)
+      options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
+      ?? (current.isEmpty ? options.indices.first : nil)
     let actions = options.enumerated().map { index, option in
       UIAction(
         title: option.label, attributes: option.disabled ? .disabled : [],

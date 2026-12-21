@@ -10,7 +10,8 @@ final class Snapshot {
   var options: [UInt32] = [2, 3]
   func children(_ id: UInt32) -> [UInt32] { options }
   func text(_ id: UInt32) -> String { id == 1 ? value : id == 2 ? "Landscape" : "Portrait" }
-  func name(_ id: UInt32) -> String { id == 2 ? "l" : "p" }
+  var values = ["l", "p"]
+  func name(_ id: UInt32) -> String { values[Int(id) - 2] }
   func font(_ id: UInt32) -> Float? { size }
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 1 { return select }
@@ -179,5 +180,13 @@ struct Probe {
       button.configuration == nil && button.configurationUpdateHandler == nil
         && button.currentTitle == nil)
     precondition(host.choices == ["p"])
+
+    scene.options = [2, 3]
+    scene.values = ["\u{304c}", "\u{304b}\u{3099}"]
+    scene.value = scene.values[1]
+    sync()
+    precondition(button.currentTitle == "Portrait")
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices.last!.utf8.elementsEqual(scene.value.utf8))
   }
 }

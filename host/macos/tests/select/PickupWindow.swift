@@ -10,14 +10,14 @@ extension ExactMacAppDelegate {
     let popup = control.popup
     func check(_ row: Int, _ value: String) {
       guard popup.indexOfSelectedItem == row,
-        scene.order.contains(where: { scene.text($0) == "Destination " + value })
+        scene.order.contains(where: { scene.text($0).utf8.elementsEqual(("Destination " + value).utf8) })
       else { fatalError("expected selection \(row) and destination \(value)") }
     }
     func choose(_ row: Int) {
       popup.selectItem(at: row)
       precondition(popup.sendAction(popup.action, to: popup.target))
     }
-    let titles = ["Library", "Library", "Park closed", "No pickup", "Museum"]
+    let titles = ["Library", "Library", "Park closed", "No pickup", "Museum", "A", "B"]
     guard popup.itemTitles == titles else {
       fatalError("expected all pickup locations, got \(popup.itemTitles)")
     }
@@ -50,6 +50,8 @@ extension ExactMacAppDelegate {
     precondition(!control.selectValueFromScript("park"))
     precondition(!control.selectValueFromScript("Museum"))
     check(1, "east")
+    precondition(control.selectValueFromScript("\u{304b}\u{3099}"))
+    check(6, "\u{304b}\u{3099}")
     choose(3)
     check(3, "")
     choose(0)
