@@ -205,3 +205,97 @@ fn seeded_last_row_edit_counts_the_retained_utf8_bytes_for_copy_and_export() {
     assert!(app.host.find("copy-limit").is_none());
     assert_eq!(export(&mut app), source);
 }
+
+fn pair(app: &mut Display<Table>, first: &'static str, second: Input) -> bool {
+    let targets = app.targets();
+    let mut next = Some(targets.capture(second));
+    let mut pending = None;
+    let event = app
+        .sample(
+            targets.capture(Input::Stroke(first, Held::default(), false)),
+            &mut pending,
+            || next.take(),
+        )
+        .unwrap();
+    app.deliver(event, |f, _| Ok(f)).unwrap();
+    if let Some(input) = pending.or(next) {
+        app.deliver(input, |f, _| Ok(f)).unwrap();
+        return false;
+    }
+    true
+}
+
+#[test]
+fn seeded_grid_takes_end_and_left_from_one_frame() {
+    let data = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t4\t=K512*2\n".repeat(512);
+    let mut app = open(&data);
+    click(&mut app, "B2");
+    assert_eq!(app.host.focus(), app.host.find("selection"));
+    for (first, second, address) in [
+        ("End", "ArrowLeft", "K512"),
+        ("Home", "ArrowRight", "B1"),
+        ("ArrowDown", "ArrowDown", "B3"),
+        ("End", "ArrowUp", "L511"),
+        ("Home", "ArrowDown", "A2"),
+    ] {
+        assert!(pair(
+            &mut app,
+            first,
+            Input::Stroke(second, Held::default(), false)
+        ));
+        assert_eq!(app.host.text("address").as_deref(), Some(address));
+    }
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    for other in [
+        Input::Stroke("ArrowLeft", shift, false),
+        Input::Stroke("ArrowLeft", Held::default(), true),
+        Input::Stroke("Delete", Held::default(), false),
+        Input::Tick,
+    ] {
+        click(&mut app, "B2");
+        assert!(!pair(&mut app, "End", other));
+        assert_eq!(app.host.text("address").as_deref(), Some("L512"));
+        assert_eq!(app.host.title(), Some("Sheet"));
+        app.dispatch(Input::Stroke("Home", Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+    }
+}
+
+#[test]
+fn seeded_grid_respects_the_focused_owner_and_other_shortcuts() {
+    let source = include_str!("../../../../apps/sheet/app.contract");
+    let left = || Input::Stroke("ArrowLeft", Held::default(), false);
+    for plan in [
+        source.replace(
+            "      activeRow = r\n",
+            "      refresh sheet\n      activeRow = r\n",
+        ),
+        source.replace(
+            "aria-keyshortcuts=\"F5\"",
+            "aria-keyshortcuts=\"ArrowLeft\"",
+        ),
+        source.replace(
+            "focus(\"selection\")\n      scrollIntoView",
+            "focus(\"draft\")\n      scrollIntoView",
+        ),
+    ] {
+        assert_ne!(source, plan);
+        let (mut app, _) = start(
+            contract::compile(&plan).unwrap(),
+            Source {
+                text: "1\t2\n3\t4".into(),
+                csv: false,
+            },
+        );
+        click(&mut app, "A2");
+        assert!(!pair(&mut app, "End", left()));
+        assert_eq!(app.host.text("address").as_deref(), Some("B2"));
+    }
+    let mut app = open("1\t2\n3\t4");
+    click(&mut app, "draft");
+    assert!(!pair(&mut app, "End", left()));
+    assert_eq!(app.host.text("address").as_deref(), Some("A1"));
+}
