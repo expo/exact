@@ -1263,6 +1263,64 @@ fn seeded_paste_keeps_a_rectangle_together_through_undo_and_redo() {
 }
 
 #[test]
+fn seeded_expand_paste_replays_fills_and_reverses_the_size_change() {
+    let (mut app, rx) = open_with_wake("=B1*2\t2\t=D3+1\n\t3");
+    click(&mut app, "column-A");
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("#REF!"));
+    let original = export(&mut app);
+    click(&mut app, "C2");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let text = "4\t8\n6\t9\n";
+    let edit = draft.replace(0..0, text).unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    assert_eq!(app.host.unanswered(), 0, "Apply extended the grid");
+    assert_eq!(app.host.text("destination").as_deref(), Some("C2:D3"));
+    click(&mut app, "expand");
+    settle(&mut app, &rx);
+    let expanded = "=B1*2\t2\t=D3+1\t\n=B2*2\t3\t4\t8\n\t\t6\t9";
+    assert_eq!(export(&mut app), expanded);
+    assert_eq!(app.host.text("value-A2").as_deref(), Some("6"));
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("10"));
+    click(&mut app, "D3");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("address").as_deref(), Some("C2"));
+    assert!(app.host.find("D3").is_none());
+    assert_eq!(app.host.field_text(face.field.node), text);
+    assert_eq!(export(&mut app), original);
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("#REF!"));
+    click(&mut app, "redo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), expanded);
+    assert_eq!(open(expanded).host.text("value-C1").as_deref(), Some("10"));
+}
+
+#[test]
+fn seeded_expand_paste_respects_the_full_table_limits() {
+    for (source, paste) in [
+        ("1\n".repeat(512), "1\n2"),
+        ("1\t".repeat(25), "1\t2"),
+        ("1\t2\t3\t4\t5\t6\n".repeat(440), "1\t2"),
+        ("1".to_string(), "1\n2\t3"),
+    ] {
+        let mut app = open(&source);
+        app.dispatch(Input::Stroke("End", Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+        let (face, frame) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+        let edit = draft.replace(0..0, paste).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        assert!(app.host.find("paste-error").is_some());
+        assert!(app.host.find("expand").is_none());
+        assert_eq!(app.host.title(), Some("Sheet"));
+    }
+}
+
+#[test]
 fn seeded_replacements_keep_column_positions_in_ragged_rows() {
     let (mut app, rx) = open_with_wake("One\tTwo\tThree\n1");
     click(&mut app, "C2");
