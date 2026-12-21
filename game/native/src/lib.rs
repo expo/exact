@@ -230,7 +230,19 @@ impl Command {
         c.ticks = ticks.unwrap_or_default();
         let capture =
             ticks.is_some() || c.screenshot.is_some() || c.report.is_some() || c.frames.is_some();
-        if (capture || c.hash || c.save.is_some() || c.load.is_some() || c.window) && !c.held {
+        let needs_held = capture || c.hash || c.save.is_some() || c.load.is_some() || c.window;
+        #[cfg(debug_assertions)]
+        if c.reload_stdio
+            && (c.held
+                || needs_held
+                || c.seconds.is_some()
+                || c.offscreen
+                || c.input.is_some()
+                || c.seed.is_some())
+        {
+            return Err("reload accepts only --size and --scale (fix: omit --reload-stdio or drop the other run options)".into());
+        }
+        if needs_held && !c.held {
             return Err(
                 "capture needs a held clock; fix: add --held and omit --seconds and --offscreen"
                     .into(),
@@ -239,12 +251,6 @@ impl Command {
         if c.input.is_some() && !c.held && c.seconds.is_none() {
             return Err(
                 "--input needs a run length; fix: use --held --ticks N or --seconds T".into(),
-            );
-        }
-        #[cfg(debug_assertions)]
-        if c.reload_stdio && !c.held && c.input.is_some() {
-            return Err(
-                "reload controls its own input; fix: omit --reload-stdio to time a script".into(),
             );
         }
         if c.held && (c.seconds.is_some() || c.offscreen) {
@@ -441,6 +447,25 @@ fn drawable_sizes(times: &[Timed]) -> String {
     sizes
 }
 
+/// A timing run can finish with only skipped turns or only presented frames.
+fn turns_with_no_frame(summary: &Summary) -> Option<String> {
+    use std::fmt::Write;
+    if summary.times.is_empty() && summary.skipped.is_empty() {
+        return None;
+    }
+    let mut line = String::from("turns with no frame: ");
+    if summary.skipped.is_empty() {
+        line.push_str("none");
+    }
+    for (i, (why, turns)) in summary.skipped.iter().enumerate() {
+        if i > 0 {
+            line.push_str(", ");
+        }
+        write!(line, "{why} {turns}").unwrap();
+    }
+    Some(line)
+}
+
 /// Prints what a live run measured. A world that stopped has said why already.
 pub(crate) fn report(note: Note, started: Instant) -> Result<(), String> {
     let Note::Closed(summary) = note else {
@@ -458,6 +483,9 @@ pub(crate) fn report(note: Note, started: Instant) -> Result<(), String> {
         "{}\nframes {}, the first {first:.1} ms after start; turns {}, idle {}, at rest {}; display period {:.3} ms",
         s.display, s.frames, s.turns, s.idle, s.resting, s.period.as_secs_f64() * 1e3
     );
+    if let Some(skipped) = turns_with_no_frame(s) {
+        println!("{skipped}");
+    }
     print!("{}", drawable_sizes(&s.times));
     let periods = |d: Duration| d.as_secs_f64() / summary.period.as_secs_f64();
     let names = [
