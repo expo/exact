@@ -597,8 +597,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let order = retired.isEmpty ? [] : rawChain().map(\.0)
     let cascade = Array(order.drop(while: { !retired.contains($0) }).reversed())
     func attached(_ id: UInt32) -> Bool {
-      guard let vc = controllers[id] else { return false }
-      return vc.presentingViewController != nil && !vc.isBeingDismissed
+      guard let vc = controllers[id], vc.presentingViewController != nil else { return false }
+      // A swipe can still cancel. Only a dismissal we own will retry it.
+      return !vc.isBeingDismissed || !hasActiveDismiss(vc)
     }
     let closing = Set(cascade.filter { presented[$0] != nil && attached($0) })
     let lowestDismissed = cascade.last { retired.contains($0) && attached($0) }

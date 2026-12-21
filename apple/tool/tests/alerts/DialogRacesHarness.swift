@@ -1069,7 +1069,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     if shouldRun("cancelled_dismissal") {
-      for dispose in [false, true] {
+      for operation in ["close", "dispose", "retire", "retire then dispose"] {
         registerSheet(21)
         d.refresh(replaced: [], animated: false)
         d.show(21, animated: false)
@@ -1080,15 +1080,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         host.events.removeAll()
         let entered = await cancelSwipe(sheet) {
-          if dispose { d.dispose() } else { d.close(21) }
+          switch operation {
+          case "close": d.close(21)
+          case "dispose": d.dispose()
+          default:
+            s.all.removeAll { $0 == 21 }
+            d.refresh(replaced: [], animated: true)
+            if operation == "retire then dispose" { d.dispose() }
+          }
         }
         check(entered, "the sheet never began an interactive dismissal")
         let removed = await waitUntil(timeoutMs: 3000) {
           sheet.presentingViewController == nil && rootVC.presentedViewController == nil
         }
-        check(removed, "cancelling a swipe kept a closed sheet on screen (dispose: \(dispose))")
+        check(removed, "cancelling a swipe kept the sheet on screen after \(operation)")
         let closed = host.events.filter { $0.1 == .close }.map(\.0)
-        check(closed == (dispose ? [] : [21]), "unexpected sheet close events: \(closed)")
+        check(closed == (operation == "dispose" ? [] : [21]), "\(operation) sent \(closed)")
         await clearRoot()
       }
     }
