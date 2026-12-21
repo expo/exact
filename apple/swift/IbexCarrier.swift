@@ -89,6 +89,10 @@ public final class IbexCarrierHost: @unchecked Sendable {
           })
       }
     }
+    if let worker, !installIbexHTTP(worker) {
+      exact_mac_calls_close(worker)
+      self.worker = nil
+    }
   }
 
   public func reload(plan: Data, ibc: Data) {

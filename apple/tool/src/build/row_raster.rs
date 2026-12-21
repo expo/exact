@@ -223,6 +223,10 @@ impl SwiftHooks {
             header.push_str(IBEX_CARRIER_C_HEADER);
             sources.push(root.join("apple/swift/IbexCarrier.swift"));
         }
+        if self.app_http {
+            header.push_str("bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *));\n");
+            sources.push(root.join("apple/native-views/HttpSender.swift"));
+        }
         if self.gestures {
             header.push_str(super::GESTURE_BRIDGE_C_HEADER);
             sources.push(root.join("apple/swift/GestureBridge.swift"));

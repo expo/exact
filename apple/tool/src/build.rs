@@ -873,6 +873,10 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
+            app_http: ibex_carrier
+                && app_bytecode.as_deref().is_some_and(|bytes| {
+                    exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty())
+                }),
             gestures,
             layout_pan,
             gesture_commits,
