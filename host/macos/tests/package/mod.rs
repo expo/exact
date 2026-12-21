@@ -218,6 +218,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state sent = 0
   state draft = ""
   state cue = ""
+  state typed = false
   action play:
     playing = true
   action receive(value: string):
@@ -232,6 +233,8 @@ fn seeded_probe_waits_only_for_the_named_mount() {
     draft = value
   action prompt(value: string):
     cue = value
+  action inserted(value: string):
+    typed = true
   view:
     column:
       button "Once" testId="once" disabled=playing press=play
@@ -246,12 +249,15 @@ fn seeded_probe_waits_only_for_the_named_mount() {
         input value=draft change=commit submit=send aria-label="Draft" testId="draft" width=120 height=24
       input value=cue input=prompt aria-label="Cue" testId="cue" width=120 height=24
       sample-panel phase=playing message=receive width=50 height=50
-      sample-typist phase=cue width=10 height=10
+      sample-typist phase=cue message=inserted width=10 height=10
+      if typed:
+        text "Typed" testId="typed"
       if ready:
         button "Step" testId="Step" press=step
       text label testId="label"
       text query testId="echo"
       text `Sent ${sent}` testId="sent"
+      text `Draft ${draft}` testId="drafted"
       // A scroll view selects the engine inputs that deliver a submit.
       scroll height=24:
         text "Scrolled"
@@ -287,9 +293,11 @@ final class Typist: ExactNativeInstance {
   override var view: ExactNativeView { box }
   override func setProps(_ props: [String: String]) throws {
     guard let text = props["phase"], !text.isEmpty else { return }
-    DispatchQueue.main.async {
-      let editor = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first
-      editor?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    DispatchQueue.main.async { [events] in
+      guard let editor = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first
+      else { return }
+      editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+      events.message(editor.string)
     }
   }
 }
@@ -374,12 +382,13 @@ final class Typist: ExactNativeInstance {
     assert_eq!(sent["script"]["steps"], 3, "{sent}");
     assert!(probe_texts(&sent).contains(&"Sent 2"), "{sent}");
     // Committing the draft removes the field, so its submit has no target.
-    let drafted = run("focus:draft;type:cue:x;wait:100;submit:draft");
+    let drafted = run("focus:draft;type:cue:x;wait-for:typed:2000;submit:draft");
     assert_eq!(
         drafted["script"]["missed"],
         serde_json::json!(["submit:draft"]),
         "{drafted}"
     );
+    assert!(probe_texts(&drafted).contains(&"Draft x"), "{drafted}");
     assert!(probe_texts(&drafted).contains(&"Sent 0"), "{drafted}");
     let direct = run("focus:draft;submit:draft");
     assert_eq!(
@@ -388,6 +397,50 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
+    // Stop the development session even when a step panics.
+    struct Session(std::process::Child);
+    impl Drop for Session {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let sock = app.join("control.sock");
+    let session = Session(
+        Command::new(&host.executable)
+            .args(["--exact-background", "--exact-control-socket"])
+            .arg(&sock)
+            .spawn()
+            .unwrap(),
+    );
+    let call = |test_id: &str| -> serde_json::Value {
+        use std::io::{BufRead, BufReader, Write};
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match std::os::unix::net::UnixStream::connect(&sock) {
+                Ok(stream) => break stream,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                Err(e) => panic!("connect {}: {e}", sock.display()),
+            }
+        };
+        let timeout = Some(Duration::from_secs(10));
+        stream.set_read_timeout(timeout).unwrap();
+        stream.set_write_timeout(timeout).unwrap();
+        writeln!(stream, r#"{{"op":"submit","testId":"{test_id}"}}"#).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    let replies = ["frozen", "echo", "absent", "quiet", "query"].map(call);
+    drop(session);
+    // The control socket returns the same result as the script.
+    let ok = replies.iter().map(|r| r["ok"].as_bool());
+    let expected = [false, false, false, true, true].map(Some);
+    assert!(ok.eq(expected), "{replies:?}");
+    let texts = replies[4]["texts"].as_array().unwrap();
+    assert!(texts.contains(&serde_json::json!("Sent 1")), "{replies:?}");
 
     // An already mounted target must not yield to the queued callback.
     let misses = [
