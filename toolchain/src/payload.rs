@@ -276,23 +276,16 @@ fn swift_metadata_matches(name: &str, bytes: &[u8], simulator: bool) -> bool {
         && argument("-target").is_some_and(target_ok)
 }
 
-/// Verifies every staged native binary in `directory` for `component` and `target`.
+/// Verifies every staged native binary under the archive root for `component` and `target`.
 pub fn verify_directory(
     component: Component,
-    directory: &Path,
+    root: &Path,
     target: &str,
     strict_host: bool,
 ) -> Result<()> {
     component.validate_pack_target(target)?;
     let mut checked = Checked::default();
-    verify_walk(
-        component,
-        directory,
-        directory,
-        target,
-        strict_host,
-        &mut checked,
-    )?;
+    verify_walk(component, root, root, target, strict_host, &mut checked)?;
     let required = checked.host.hosts.len().max(1);
     if let Some(modules) = checked.modules {
         modules.verify(checked.host, target)?;
@@ -303,7 +296,7 @@ pub fn verify_directory(
     ) && checked.mobile < required
     {
         return Err(bad(
-            &directory.display().to_string(),
+            &root.display().to_string(),
             "mobile archive is missing a required native binary",
             "stage the compiled library, archive or each listed host executable before packing",
         ));
