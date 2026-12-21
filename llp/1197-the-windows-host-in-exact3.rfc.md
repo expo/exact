@@ -380,7 +380,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   an incomplete reply makes the previous pair ineligible.
   On submission, keep the displaced pair in window state only if
   complete and at most 10,000 UTF-16 units. Keep at most eight such
-  pairs. Show one at a time. Browsing preserves the draft and any
+  pairs. Show one in full at a time. In **History** or on Ctrl+H,
+  list the earlier pairs in order with a line for each question
+  and reply. Selecting one opens the answer. Escape returns to
+  the previous selection. Browsing preserves the draft and any
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close. Confirm before clearing a conversation or
