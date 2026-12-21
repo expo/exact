@@ -21,6 +21,19 @@ fn fixture() -> ModuleSchema {
     })).unwrap()
 }
 
+fn fixture_reserves_type(name: &str) -> bool {
+    matches!(
+        name,
+        "CaseIterable"
+            | "AsyncStream"
+            | "Task"
+            | "CancellationError"
+            | "ExactNativeEvents"
+            | "ExactNativeFactory"
+            | "ExactNativeInstance"
+    ) || conflict(name, Type).is_some()
+}
+
 #[test]
 fn every_host_name_keeps_its_wire_key_or_has_a_field_diagnostic() {
     let original = serde_json::to_value(fixture()).unwrap();
@@ -68,14 +81,19 @@ fn every_host_name_keeps_its_wire_key_or_has_a_field_diagnostic() {
             }
             let schema: ModuleSchema = serde_json::from_value(data).unwrap();
             let invalid = word == "_" || (word == "foo-bar" && code != "enum-member");
+            if path == "enums." && word == "CodingKeys" {
+                let errors = schema.validate().unwrap_err();
+                assert!(errors
+                    .iter()
+                    .any(|e| e.path == "shapes.Reading.stateOfMeter"
+                        && e.message.contains(word)
+                        && !e.fix.is_empty()));
+                continue;
+            }
             let reserved = match path {
                 "shapes." if matches!(word, "From" | "Default") => true,
                 "enums." if matches!(word, "Props" | "Command") => true,
-                "shapes." | "enums." => HOSTS.iter().any(|h| {
-                    h.conflicts
-                        .iter()
-                        .any(|&(at, words)| at == Type && words.contains(&word))
-                }),
+                "shapes." | "enums." => fixture_reserves_type(word),
                 "operations." => matches!(word, "calls" | "destroy"),
                 "published_values." => matches!(word, "context" | "destroy"),
                 "operations.read.args." => {
@@ -277,7 +295,7 @@ fn compiler_cases() -> impl Iterator<Item = (usize, &'static str, ModuleSchema)>
             let shape = &mut schema.shapes[0];
             let assign = |name: &mut String, at| {
                 let blocked = match at {
-                    Type => conflict(word, RecordResult).is_some(),
+                    Type => fixture_reserves_type(word) || conflict(word, RecordResult).is_some(),
                     Argument => conflict(word, Validation).is_some(),
                     Operation => conflict(&snake_ident(word), Method).is_some(),
                     _ => false,
@@ -294,7 +312,9 @@ fn compiler_cases() -> impl Iterator<Item = (usize, &'static str, ModuleSchema)>
             op.result = TypeRef::Named {
                 name: shape.name.clone(),
             };
-            if conflict(variant, Type).is_none() && !matches!(variant, "Props" | "Command") {
+            if !fixture_reserves_type(variant)
+                && !matches!(variant, "Props" | "Command" | "CodingKeys")
+            {
                 schema.enums[0].name = variant.into();
                 let ty = TypeRef::Named {
                     name: variant.into(),
@@ -325,9 +345,12 @@ fn keyword_spellings_are_confined_to_source_identifiers() {
         assert!(kt.contains(&format!("require({} >= 0L)", kotlin(arg))));
         assert!(kt.contains(&format!("\"{arg}: below minimum 0\"")));
         let flag = &schema.enums[0].name;
-        if TYPESCRIPT.keywords.contains(&flag.as_str()) {
+        if TYPESCRIPT.keywords.contains(&flag.as_str()) || conflict(flag, TypeAlias).is_some() {
             assert!(ts.contains(&format!("type ${flag} = ")));
             assert!(ts.contains(&format!("stateOfMeter: ${flag};")));
+        }
+        if conflict(word, TypeAlias).is_some() {
+            assert!(ts.contains(&format!("function ${word}({word}: number)")));
         }
         if TYPESCRIPT.keywords.contains(&word) {
             assert!(ts.contains(&format!("function ${word}(${word}: number)")));

@@ -133,9 +133,10 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
                     field.name
                 ));
             }
-            let name = snake_ident(&field.name);
+            let key = snake_case(&field.name);
+            let (name, label) = rust_field(&field.name, &key);
             writeln!(fields, "pub {name}: {ty},").unwrap();
-            writeln!(values, r#"{name}: props.get({0:?}).ok_or("missing {0}")?.parse().map_err(|_| "invalid {0}")?,"#,field.name).unwrap();
+            writeln!(values, r#"{name}: props.get({0:?}).ok_or("missing {label}")?.parse().map_err(|_| "invalid {label}")?,"#,field.name).unwrap();
         }
         let mut methods = String::new();
         if linux_access(schema)? == LinuxAccess::Camera {

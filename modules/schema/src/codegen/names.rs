@@ -1,10 +1,22 @@
 //! Names belong to the contract. Only spellings at host declaration and use sites change.
 use super::*;
-use crate::{is_ident, SchemaError};
+use crate::{is_ident, local::LinuxAccess, SchemaError, StreamContract};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Position {
     Type,
+    NumberType,
+    ListType,
+    OptionalType,
+    BytesType,
+    HandleType,
+    EnumProtocol,
+    StreamTask,
+    StreamSource,
+    ViewBase,
+    Presentation,
+    Effect(LinuxAccess),
+    TypeAlias,
     RecordResult,
     ViewType,
     CommandType,
@@ -40,6 +52,14 @@ const SWIFT: Host = Host {
         struct subscript super switch throw throws true try typealias var where while
     ],
     conflicts: &[
+        (NumberType, &["Double"]),
+        (EnumProtocol, &["CaseIterable"]),
+        (StreamTask, &["Task", "CancellationError"]),
+        (StreamSource, &["AsyncStream"]),
+        (
+            ViewBase,
+            words![ExactNativeInstance ExactNativeEvents ExactNativeFactory],
+        ),
         (Argument, &["validate"]),
         (Validation, &["ModuleCallError"]),
         (ViewType, &["Props"]),
@@ -50,11 +70,10 @@ const SWIFT: Host = Host {
         (
             Type,
             words![
-                AsyncStream Bool CallContext CallbackAuthority CancellationError CaseIterable
-                Codable CodingKeys Data Decodable Double Equatable ExactByteLayout
-                ExactLatestSamples ExactModule ExactModuleSlice ExactNativeEvents ExactNativeFactory
-                ExactNativeInstance Int64 JSONDecoder JSONEncoder JSONSerialization ModuleCallError
-                ModuleHandleRef Self Sendable String Swift Task UInt32 UInt64 UInt8 Void
+                Bool CallContext CallbackAuthority Codable Data Decodable Equatable ExactByteLayout
+                ExactLatestSamples ExactModule ExactModuleSlice Int64 JSONDecoder JSONEncoder
+                JSONSerialization ModuleCallError ModuleHandleRef Self Sendable String Swift
+                UInt32 UInt64 UInt8 Void
             ],
         ),
     ],
@@ -66,26 +85,32 @@ const KOTLIN: Host = Host {
         as break class continue do else false for fun if in interface is null object package
         return super this throw true try typealias typeof val var when while
     ],
-    conflicts: &[(
-        Type,
-        words![Answer Arguments Boolean ByteArray ExactCommand ExactModuleContext List Long Unit],
-    )],
+    conflicts: &[
+        (ListType, &["List"]),
+        (
+            Type,
+            words![Answer Arguments Boolean ByteArray ExactCommand ExactModuleContext Long Unit],
+        ),
+    ],
 };
 
 const TYPESCRIPT: Host = Host {
     language: "TypeScript",
     keywords: words![
-        any arguments as await bigint break case catch class const continue debugger default
-        delete do else enum eval export extends false finally for function if implements
-        import in infer instanceof interface intrinsic keyof let never new null object package
-        private protected public readonly return static super switch symbol this throw true
-        try typeof undefined unique unknown var void while with yield
+        arguments await break case catch class const continue debugger default delete do else
+        enum eval export extends false finally for function if implements import in instanceof
+        interface let new null package private protected public return static super switch this
+        throw true try typeof var void while with yield
     ],
     conflicts: &[
         (
-            Type,
-            words![Array ExactHandle Promise Uint8Array boolean number string],
+            TypeAlias,
+            words![any as bigint infer intrinsic keyof never object readonly symbol undefined unique unknown],
         ),
+        (ListType, &["Array"]),
+        (BytesType, &["Uint8Array"]),
+        (HandleType, &["ExactHandle"]),
+        (Type, words![Promise boolean number string]),
         (Operation, &["calls"]),
     ],
 };
@@ -99,13 +124,16 @@ const RUST: Host = Host {
         unsized use virtual where while yield
     ],
     conflicts: &[
+        (OptionalType, &["Option"]),
+        (ListType, &["Vec"]),
+        (BytesType, &["Vec"]),
+        (Presentation, &["Presentations", "Presenter"]),
+        (Effect(LinuxAccess::Plain), &["Editor"]),
+        (Effect(LinuxAccess::ClipboardWrite), &["WriteText"]),
+        (Effect(LinuxAccess::Camera), &["RequestCamera"]),
         (
             Type,
-            words![
-                Context Editor Err Fields Json Ok Operations Option Presentations Presenter Provider
-                RequestCamera Result Send Service Some Sync UI VIEWS Vec WriteText
-                bool f64 i64 u64 u8
-            ],
+            words![Context Fields Json Operations Provider Result Send Service Sync bool f64 i64 u64 u8],
         ),
         (Method, &["destroy"]),
         (RecordResult, &["From", "Default"]),
@@ -125,6 +153,8 @@ pub fn host_identifiers() -> BTreeSet<&'static str> {
                 .chain(host.conflicts.iter().flat_map(|(_, names)| names.iter()))
                 .copied()
         })
+        // Value names share a spelling with types without shadowing them.
+        .chain(["Some", "Ok", "Err", "UI", "VIEWS"])
         .collect()
 }
 
@@ -156,8 +186,8 @@ pub(crate) fn kotlin(name: &str) -> impl fmt::Display + '_ {
 }
 
 // '$' cannot occur in a schema identifier, so aliases never hide declared names.
-pub(super) fn ts(name: &str) -> Cow<'_, str> {
-    if TYPESCRIPT.keywords.contains(&name) {
+pub(super) fn ts(name: &str, at: Position) -> Cow<'_, str> {
+    if TYPESCRIPT.keywords.contains(&name) || (at == TypeAlias && conflict(name, at).is_some()) {
         format!("${name}").into()
     } else {
         name.into()
@@ -216,6 +246,13 @@ pub(super) fn snake_case(s: &str) -> String {
 
 pub(super) fn snake_ident(s: &str) -> String {
     rust(snake_case(s)).into_owned()
+}
+
+// Keep existing snake-case diagnostics unless the identifier needs escaping.
+pub(super) fn rust_field<'a>(name: &'a str, key: &'a str) -> (Cow<'a, str>, &'a str) {
+    let field = rust(key);
+    let label = if field == key { key } else { name };
+    (field, label)
 }
 
 pub(super) fn swift_case(name: &str) -> String {
@@ -331,6 +368,71 @@ impl<'a> Scope<'a> {
     }
 }
 
+pub(crate) fn type_scopes(schema: &ModuleSchema) -> Vec<Position> {
+    if schema.shapes.is_empty() && schema.enums.is_empty() {
+        return Vec::new();
+    }
+    let mut scopes = vec![Type];
+    let mut include = |at| {
+        if !scopes.contains(&at) {
+            scopes.push(at);
+        }
+    };
+    if !schema.enums.is_empty() {
+        include(EnumProtocol);
+    }
+    if !schema.views.is_empty() {
+        include(ViewBase);
+    }
+    for stream in &schema.streams {
+        include(StreamTask);
+        if !matches!(stream.contract, StreamContract::LatestValue { .. }) {
+            include(StreamSource);
+        }
+    }
+    if schema
+        .operations
+        .iter()
+        .any(|o| o.affinity == ExecutionAffinity::Main)
+    {
+        if let Ok(access) = crate::local::linux_access(schema) {
+            include(Presentation);
+            include(Effect(access));
+        }
+    }
+    let values = schema.published_values.iter().map(|v| &v.ty);
+    let streams = schema.streams.iter().map(|s| &s.item);
+    let views = schema.views.iter().flat_map(view_types);
+    if values
+        .chain(streams)
+        .chain(views)
+        .flat_map(nested)
+        .any(|ty| matches!(ty, TypeRef::Float { .. }))
+    {
+        include(NumberType);
+    }
+    let fields = schema
+        .shapes
+        .iter()
+        .flat_map(|s| &s.fields)
+        .chain(schema.operations.iter().flat_map(|op| &op.args));
+    if fields.clone().any(|f| f.optional) {
+        include(OptionalType);
+    }
+    let results = schema.operations.iter().map(|o| &o.result);
+    for ty in fields.map(|f| &f.ty).chain(results).flat_map(nested) {
+        match ty {
+            TypeRef::Option { .. } => include(OptionalType),
+            TypeRef::List { .. } => include(ListType),
+            TypeRef::Bytes { .. } => include(BytesType),
+            TypeRef::Handle { .. } => include(HandleType),
+            TypeRef::Float { .. } => include(NumberType),
+            _ => {}
+        }
+    }
+    scopes
+}
+
 pub(crate) fn bindings(schema: &ModuleSchema, errors: &mut Vec<SchemaError>) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let declarations = |language, slices: &[&str], errors: &mut Vec<SchemaError>| {
@@ -380,18 +482,8 @@ pub(crate) fn bindings(schema: &ModuleSchema, errors: &mut Vec<SchemaError>) {
             methods.add(&SWIFT, &e.name, swift_event(&e.name), path, errors);
             events.add(&RUST, &e.name, rust_event(&e.name), path, errors);
         }
-        let fields = view
-            .props
-            .iter()
-            .chain(view.commands.iter().flat_map(|c| &c.args));
-        for mut ty in fields
-            .map(|f| &f.ty)
-            .chain(view.events.iter().map(|e| &e.payload))
-        {
-            while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = ty {
-                ty = inner;
-            }
-            if let TypeRef::Named { name } = ty {
+        for ty in view_types(view) {
+            if let Some(TypeRef::Named { name }) = nested(ty).last() {
                 let group = if schema.enums.iter().any(|e| e.name == *name) {
                     "enums"
                 } else {
@@ -434,6 +526,10 @@ pub(crate) fn fields(
         }
         if fields.len() > 1 {
             seen.add(&RUST, name, snake_ident(name), path, errors);
+        }
+        // A stored property's type can be hidden by synthesized CodingKeys.
+        if let Some(TypeRef::Named { name }) = nested(&field.ty).last() {
+            check(name, Field, path, errors);
         }
         if validates {
             check(name, Validation, path, errors);

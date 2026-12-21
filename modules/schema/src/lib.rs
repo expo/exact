@@ -653,9 +653,12 @@ impl ModuleSchema {
             .shapes
             .iter()
             .map(|s| (s.name.as_str(), "shape", "module.schema.shape"));
+        let scopes = names::type_scopes(self);
         for (name, kind, code) in enums.chain(shapes) {
             let path = || format!("{kind}s.{name}");
-            names::check(name, Position::Type, path, errors);
+            for &scope in &scopes {
+                names::check(name, scope, path, errors);
+            }
             if !is_ident(name) || !names.insert(name) {
                 errors.push(SchemaError {
                     code,
