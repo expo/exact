@@ -117,20 +117,8 @@ fn web_bundle_skips_size_measurement() {
 }
 
 #[test]
-fn macos_sdk_accepts_a_versioned_xcode_bundle_or_its_developer_directory() {
-    let tmp = tempfile::tempdir().unwrap();
-    let bundle = tmp.path().join("Xcode-Beta.app");
-    let developer = bundle.join("Contents/Developer");
-    let sdks = developer.join("Platforms/MacOSX.platform/Developer/SDKs");
-    std::fs::create_dir_all(&sdks).unwrap();
-    assert!(!has_macos_sdk(&bundle));
-    std::fs::create_dir(sdks.join("MacOSX.sdk")).unwrap();
-    assert!(has_macos_sdk(&bundle) && has_macos_sdk(&developer));
-}
-
-#[test]
 fn xcode_selection_reason_fits_its_source_and_the_installed_xcode() {
-    use DeveloperSource::*;
+    use Source::*;
     let tools = Path::new("/Library/Developer/CommandLineTools");
     for source in [Environment, XcodeSelect] {
         for xcode_ready in [true, false] {
@@ -153,26 +141,6 @@ fn xcode_selection_reason_fits_its_source_and_the_installed_xcode() {
         !text.contains('\n') && text.contains(r#""/tmp/a\nb""#),
         "{text}"
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn developer_dir_follows_the_variable_then_the_xcode_select_link() {
-    use DeveloperSource::*;
-    let tmp = tempfile::tempdir().unwrap();
-    let (link, tools) = (tmp.path().join("link"), tmp.path().join("CommandLineTools"));
-    let chosen = |variable: Option<&str>| select_developer_dir(variable.map(Into::into), &link);
-    assert_eq!(chosen(None), (XCODE.into(), Default));
-    // A dangling link still names the directory it selects.
-    std::os::unix::fs::symlink(&tools, &link).unwrap();
-    for variable in [None, Some("")] {
-        let (dir, source) = chosen(variable);
-        assert_eq!((dir.as_path(), source), (link.as_path(), XcodeSelect));
-        assert_eq!(shown_developer_dir(dir, source), tools);
-    }
-    let (dir, source) = chosen(Some(link.to_str().unwrap()));
-    assert_eq!(source, Environment);
-    assert_eq!(shown_developer_dir(dir, source), link);
 }
 
 pub(super) fn development_driver(cwd: &Path) -> impl Fn() -> std::process::Command + 'static {

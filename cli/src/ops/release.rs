@@ -19,6 +19,7 @@ use exact_apple_stamp::stamp::{
 };
 use exact_apple_stamp::{SdkTarget, StepEvent};
 use exact_apple_tool::build::module_pack;
+use exact_apple_tool::developer_dir::{self, has_sdk, Source, XCODE};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
@@ -32,64 +33,20 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// Setup must also work in the clean toolchain without launching developer tools.
-fn has_macos_sdk(developer: &Path) -> bool {
-    let sdk = "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
-    developer.join(sdk).is_dir() || developer.join("Contents/Developer").join(sdk).is_dir()
-}
-
-const XCODE: &str = "/Applications/Xcode.app";
-const XCODE_SELECT_LINK: &str = "/var/db/xcode_select_link";
-
-/// What chose the developer directory. A non-empty `DEVELOPER_DIR` overrides
-/// the `xcode-select` choice, as it does for `xcrun`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DeveloperSource {
-    Environment,
-    XcodeSelect,
-    Default,
-}
-
-fn developer_dir() -> (PathBuf, DeveloperSource) {
-    select_developer_dir(
-        std::env::var_os("DEVELOPER_DIR"),
-        Path::new(XCODE_SELECT_LINK),
-    )
-}
-
-fn select_developer_dir(
-    variable: Option<std::ffi::OsString>,
-    link: &Path,
-) -> (PathBuf, DeveloperSource) {
-    match variable.filter(|dir| !dir.is_empty()) {
-        Some(dir) => (dir.into(), DeveloperSource::Environment),
-        None if link.is_symlink() => (link.into(), DeveloperSource::XcodeSelect),
-        None => (XCODE.into(), DeveloperSource::Default),
-    }
-}
-
-/// Names the xcode-select link by its target, as `xcode-select -p` does.
-fn shown_developer_dir(dir: PathBuf, source: DeveloperSource) -> PathBuf {
-    match source {
-        DeveloperSource::XcodeSelect => std::fs::read_link(&dir).unwrap_or(dir),
-        _ => dir,
-    }
-}
-
 /// Explains a missing macOS SDK on an Apple silicon Mac by the directory that
 /// was checked and what selected it. Setup prints it on one line, so the
 /// directory is quoted with its control characters escaped.
-fn xcode_selection_reason(dir: &Path, source: DeveloperSource, xcode_ready: bool) -> String {
+fn xcode_selection_reason(dir: &Path, source: Source, xcode_ready: bool) -> String {
     let found = match source {
-        DeveloperSource::Environment => format!("DEVELOPER_DIR selects {dir:?}"),
-        DeveloperSource::XcodeSelect => format!("xcode-select selects {dir:?}"),
-        DeveloperSource::Default => format!("none is selected and {dir:?} has no macOS SDK"),
+        Source::Environment => format!("DEVELOPER_DIR selects {dir:?}"),
+        Source::XcodeSelect => format!("xcode-select selects {dir:?}"),
+        Source::Default => format!("none is selected and {dir:?} has no macOS SDK"),
     };
     let fix = match (source, xcode_ready) {
-        (DeveloperSource::Environment, true) => {
+        (Source::Environment, true) => {
             format!("Set DEVELOPER_DIR={XCODE}/Contents/Developer.")
         }
-        (DeveloperSource::Environment, false) => "Install Xcode if this Mac has none, then set DEVELOPER_DIR=<Xcode.app>/Contents/Developer.".to_owned(),
+        (Source::Environment, false) => "Install Xcode if this Mac has none, then set DEVELOPER_DIR=<Xcode.app>/Contents/Developer.".to_owned(),
         (_, true) => format!(
             "Run with DEVELOPER_DIR={XCODE}/Contents/Developer, or select Xcode for every process with sudo xcode-select -s {XCODE}."
         ),
@@ -104,16 +61,16 @@ fn xcode_not_selected(refusal: exact_toolchain_api::Refusal) -> exact_toolchain_
     if TARGET != Target::MacArm64.tag() || refusal.code != "setup.macos-requires-xcode" {
         return refusal;
     }
-    let (dir, source) = developer_dir();
-    let shown = shown_developer_dir(dir, source);
-    let reason = xcode_selection_reason(&shown, source, has_macos_sdk(Path::new(XCODE)));
+    let (dir, source) = developer_dir::selected();
+    let shown = developer_dir::shown(dir, source);
+    let reason = xcode_selection_reason(&shown, source, has_sdk(Path::new(XCODE), "MacOSX"));
     exact_toolchain_api::Refusal::new("setup.xcode-not-selected", reason)
 }
 
 fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos")
         && match target {
-            ReleasePlatform::Macos => has_macos_sdk(&developer_dir().0),
+            ReleasePlatform::Macos => has_sdk(&developer_dir::selected().0, "MacOSX"),
             ReleasePlatform::Ios => Path::new(XCODE).exists(),
             _ => false,
         };
