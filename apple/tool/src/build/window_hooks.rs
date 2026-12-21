@@ -498,22 +498,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let insets = selection::inset_readers::inset_readers(plan);
     let routed = insets.routed;
     let regions = insets.regions;
-    // A clear bar needs the controller's top edge even without a CSS inset read.
-    let clear_scroll = routed
-        && plan.nodes.iter().any(|node| {
-            let mut clear = false;
-            let mut scroll = false;
-            for b in selection::node_props(plan, &node) {
-                if b.id == PropId::NavigationBar as u16 {
-                    clear =
-                        selection::literal_string(plan, b.expr).is_none_or(|s| s == "transparent");
-                }
-                scroll |= b.id == PropId::NavigationScroll as u16;
-            }
-            clear && scroll
-        });
     let scroll_content_inset = has(PropId::ScrollContentInset);
-    let scroll_credit = clear_scroll || insets.safe_padding || scroll_content_inset;
+    let scroll_credit = insets.scroll_credit || scroll_content_inset;
     let reorder_credit = scroll_credit && has(PropId::ReorderFor);
     let hatch = |name: &str| {
         routed
@@ -561,7 +547,6 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || insets.controller
             || owner_keyboard
             || keyboard_reader
-            || clear_scroll
             // Fitted sheets need the controller's safe area before their content resizes.
             || fitted_routes(&route_detent_specs(plan)).next().is_some(),
         regions,
