@@ -125,9 +125,15 @@ const LINKS: Links = Links {
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
-#[cfg(any(feature = "range-text", feature = "text-export"))]
+#[cfg(any(
+    feature = "range-text",
+    feature = "text-export",
+    feature = "before-unload"
+))]
 const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
     let tables = exact_core_plan::native_tables::NativeTables::DYNAMIC;
+    #[cfg(feature = "before-unload")]
+    let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
     let tables = tables.with_range_text();
     tables
@@ -141,6 +147,8 @@ const fn media_tables<C: Sources>(video: bool) -> exact_core_plan::native_tables
     } else {
         NativeTables::DESKTOP_AUDIO
     };
+    #[cfg(feature = "before-unload")]
+    let tables = tables.with_before_unload();
     let tables = tables
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK);
@@ -398,6 +406,8 @@ impl LocalGet {
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    #[cfg(all(windows, feature = "before-unload"))]
+    guarded: bool,
     #[cfg(feature = "local-stream")]
     stream: Option<display::PostStream>,
     #[cfg(windows)]
@@ -466,10 +476,35 @@ impl Program {
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
         let links = links.with_clipboard_writer(writer);
+        #[cfg(feature = "before-unload")]
+        let guarded = {
+            let event = exact_plan::EventKind::Beforeunload;
+            let mut listeners = exact_core_plan::native_tables::listeners(&plan, event);
+            if let Some((_, node)) = listeners.next() {
+                if node.parent.is_some()
+                    || node.arm.is_some()
+                    || node.node_type != NodeType::View as u8
+                    || listeners.next().is_some()
+                    || plan.handlers.iter().filter(|h| h.event == event).count() != 1
+                {
+                    return Err(
+                        "Windows needs one beforeunload listener on a permanent root view".into(),
+                    );
+                }
+                true
+            } else {
+                false
+            }
+        };
+        #[cfg(all(not(feature = "before-unload"), feature = "range-text"))]
+        let guarded = false;
         #[cfg(feature = "range-text")]
-        let links = if C::SINGLE_INPUT
-            && exact_core_plan::any_command(&plan, |name, _| name == "setRangeText")
-        {
+        let range = C::SINGLE_INPUT
+            && exact_core_plan::any_command(&plan, |name, _| name == "setRangeText");
+        #[cfg(all(not(feature = "range-text"), feature = "before-unload"))]
+        let range = false;
+        #[cfg(any(feature = "range-text", feature = "before-unload"))]
+        let links = if guarded || range {
             Links {
                 native: Some(&const { display_tables() }),
                 ..links
@@ -586,6 +621,8 @@ impl Program {
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            #[cfg(feature = "before-unload")]
+            ("close", 0) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::SINGLE_INPUT => false,
@@ -619,6 +656,8 @@ impl Program {
         };
         Ok(Self {
             app,
+            #[cfg(all(windows, feature = "before-unload"))]
+            guarded,
             #[cfg(feature = "local-stream")]
             stream,
             #[cfg(windows)]
@@ -1188,8 +1227,14 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 return Ok(false);
             }
         }
+        #[cfg(feature = "before-unload")]
+        Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
         Input::Expose | Input::Tick => (),
+    }
+    #[cfg(feature = "before-unload")]
+    if host.take_close() {
+        return Ok(false);
     }
     let mut due = animation
         .as_ref()
