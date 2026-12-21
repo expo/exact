@@ -99,7 +99,7 @@ pub const BUDGET: u64 = 400;
 
 /// The portable preview cannot run the replay commands for this model.
 pub const UIKIT_MODEL: &str =
-    "hostless UIKit model at 390 x 844 with monospace text. The portable preview refused this plan";
+    "hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan";
 
 /// Each seeded failure the checks refuse (LLP 1177.010 W1).
 #[doc(hidden)]
@@ -173,10 +173,12 @@ pub enum Seed {
 /// Why no receipt was made.
 #[derive(Debug)]
 pub enum Refusal {
-    /// The app's source does not compile.
+    /// The app's source or manifest prevents verification.
     NoApp(String),
     /// An operation reached by the walk needs a provider outside its world.
     Unanswered(String),
+    /// Neither hostless model admits the plan.
+    Unsupported(String),
     /// The walk or the receipt failed.
     Failed(String),
 }
@@ -216,6 +218,7 @@ pub fn verify(
         app.canonicalize().map_err(|e| Refusal::NoApp(e.to_string()))?,
     )
     .map_err(Refusal::NoApp)?;
+    compiled.clipboard_writer().map_err(Refusal::NoApp)?;
     let host = match options.built {
         Built::Host(build) => Some(build),
         Built::Development => None,
@@ -337,6 +340,7 @@ fn walked(
     }
     .map_err(|error| match world.unanswered {
         Some(source) => Refusal::Unanswered(source),
+        None if compiled.verification_refused() => Refusal::Unsupported(error),
         None => Refusal::Failed(error),
     })?;
     let sessions =

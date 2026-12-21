@@ -18,10 +18,9 @@ pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
 pub mod presentation;
 pub mod remote;
+pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
-/// The suffix of the census and ledger recorded for the selected admission catalogue.
-pub use catalog::{AdmissionHost, CATALOGUE};
 pub mod baked;
 pub use code::{
     admit_clipboard, clipboard_command, clipboard_module, clipboard_writer_required,
@@ -102,12 +101,12 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{
     ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
-    file_inputs, needs_clips, needs_date_picker, needs_switch, range_inputs, Site,
+    file_inputs, mount_parents, needs_clips, needs_date_picker, needs_switch, node_bindings,
+    range_inputs, BindingKey, Site,
 };
 pub use sites::{
-    button, button_custom_face_binding, button_metrics_eligible, button_metrics_eligible_nodes,
-    button_size, button_size_binding, button_sizes, implicit_control_size, measured_button_style,
-    needs_button_metrics,
+    button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
+    implicit_control_size, measured_button_style, needs_button_face, needs_button_metrics,
 };
 pub mod visibility;
 pub use exact_scroll_placement::{
@@ -506,11 +505,11 @@ impl Links {
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         move |key| {
-            // Hostless engines install UIKIT_TEST. A native presenter
-            // still needs its own source of resize events.
+            // UIKIT_TEST drives resize events and walks controls without a text selection
+            // interaction. A native presenter still has to implement each capability.
             #[cfg(any(not(exact_native), not(exact_core_product)))]
             if host == AdmissionHost::UIKit
-                && key == "handlers.event.resize"
+                && matches!(key, "handlers.event.resize" | "value.style.user_select")
                 && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit)
             {
                 return Some(Lower::Metadata);
@@ -573,14 +572,13 @@ impl Links {
                         || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key))))
                         .then_some(Lower::Metadata)
                 })
-                .or_else(|| {
-                    (selected & HOST_COMMANDS != 0
-                        && ((matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && key == "command.share")
-                            || (apple && matches!(key, "command.scrollIntoView" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange"))
-                            || (url_opener(host, apple, preview) && key == "command.openURL")
-                            || (appkit && key.strip_prefix("command.").is_some_and(appkit_command))))
-                    .then_some(Lower::Metadata)
-                })
+                .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
+                    "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
+                    "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
+                    "command.openURL" => url_opener(host, apple, preview),
+                    _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
+                }))
                 .or_else(|| metadata(selected & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY))
                 .or_else(|| metadata(self.decoder.tables.timer_delays && selected & TIMERS != 0 && key == "table.timer_delays"))
                 .or_else(|| metadata(key == "table.refusals" && self.decoder.tables.refusals))

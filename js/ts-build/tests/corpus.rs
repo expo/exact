@@ -860,14 +860,19 @@ import { fetch as post } from "exact:http";
 export function save(): string { return post("https://api.example.test", "POST"); }"#,
     )
     .unwrap();
-    let result = exact_js_ts_build::calls::compile_app(
-        app.path(),
-        "export interface TypeScriptSources { save(): string }",
-        &["save".into()],
-        false,
-        &Default::default(),
-        Some("save"),
-    );
+    let compile = |actor| {
+        exact_js_ts_build::calls::compile_app(
+            app.path(),
+            "export interface TypeScriptSources { save(): string }",
+            &["save".into()],
+            false,
+            &Default::default(),
+            actor,
+        )
+    };
+    let bytes = compile(None).unwrap();
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    let result = compile(Some("save"));
     let Err(message) = result else {
         panic!("dataActor accepted the exact:http import");
     };
@@ -1154,6 +1159,7 @@ export function countLetters(text: string) { return text.length + word.length + 
                 &Default::default(),
                 req.contract_dts,
                 req.expected_sources,
+                false,
                 false,
                 false,
                 None,

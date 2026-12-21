@@ -15,6 +15,7 @@ Verbs:
   ops              Print the operation table and each operation's schemas.
   explain          Explain a diagnostic id, with a failing and a repaired example.
   fix              Apply the machine-applicable fixes in a file of records.
+  cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
   open             Open a URL in the app's session, starting the session if none runs.
   press            Press the node with a test id, as one turn.
@@ -49,7 +50,7 @@ Verbs:
   checkpoint       Read the session checkpoint.
   leases           List machine leases across sessions and worktrees.
   handles          List this session's long work and its verdicts.
-  test             Run authored Contract tests in fresh hostless sessions.
+  test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
   dev              Preview the app with live reload and platform shortcuts.
@@ -113,7 +114,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -4454,13 +4455,13 @@ Its result, when it passes:
 ### `test`
 
 ```text
-exact test: Run authored Contract tests in fresh hostless sessions.
+exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [file]
+Usage: exact test [host] [file]
 
-Uses app.test.contract by default. Reports failures, injected replies, checkpoints and why a test could not run.
+Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals.
 
-Hosts: none; it takes no host.
+Hosts: web; optional (with none, runs hostless).
 Target: <file>, optional. Test file or standalone component file.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
@@ -4796,24 +4797,23 @@ Its result, when it passes:
 ```text
 exact build: Build Web, Mac or Linux, stamp iOS, or export mobile packages.
 
-Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
-Use --release with play or app-store, --store-input, --expect and a fresh
---out. --plan checks inputs offline without signing. A blocked plan exits zero.
-Linux stamps a portable GTK 4 app. --release adds an unsigned x86-64
-Debian package. Set its version with --version.
-Xcode links Swift modules. Use --profile app-drop for an IPA or APK.
+For play or app-store use --release, --store-input, --expect and a fresh --out.
+--plan checks offline without signing and exits zero even if blocked.
+Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
+with --version. Xcode links Swift modules. For IPA or APK use --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
 Arguments:
-  --store-input <string>  optional. Prepared Play module or App Store archive directory.
+  --store-input <string>  optional. Play module or App Store archive directory.
   --expect <string>  optional. Independently approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
   --sdk <string>  optional. iOS device or simulator (default for dataActor).
   --out <string>  optional. Output directory.
-  --host-pack <string>  optional. Trusted iOS pack or macOS MacHostPack directory.
-  --bundle-id <string>  optional. Override CFBundleIdentifier.
+  --host-pack <string>  optional. Trusted iOS, macOS or Windows Android stage.
+  --bundle-id <string>  optional. Set CFBundleIdentifier.
   --version <string>  optional. Debian version or CFBundleShortVersionString.
   --build-number <string>  optional. Linux build number or CFBundleVersion.
   --notary-profile <string>  optional. Notarize a direct macOS release with this Keychain profile and verify the stapled ticket.
@@ -4821,9 +4821,10 @@ Arguments:
   --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.
   --device <string>  optional. Check the iPhone UDID against the profile.
 Flags:
-  --release                   Request release packaging.
+  --release                   Package a release.
   --plan                      List host and blockers offline.
-  --unsigned                  Emit an unsigned .app.
+  --unsigned                  Unsigned .app.
+  --link-resources            Relink Android --host-pack labels and images on Windows.
   --allow-unpinned-host-pack  Allow another iOS host commit. ABI and digest checks still apply.
   --export-host-pack          Save this macOS Core archive and manifest in MacHostPack.
   --dmg                       Package a macOS release as a UDZO image.
@@ -5049,6 +5050,60 @@ Its result, when it passes:
     "permits_native_code_ota",
     "privacy_manifest",
     "symbol_archive"
+  ],
+  "type": "object"
+}
+```
+
+### `cache`
+
+```text
+exact cache: Inspect and prune native development products.
+
+Usage: exact cache [action]
+
+Stats reports stored products and bytes. Verify checks each digest. Prune
+removes all stored products. Compiler workspaces and app bundles remain.
+Set EXACT_CACHE_TRACE=1 when building. Why shows the most recent traced lookup.
+
+Hosts: none; it takes no host.
+Target: <action>, optional. stats (default), why, verify or prune.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bytes": {
+      "type": "integer"
+    },
+    "invalid": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "last_trace": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "products": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "products",
+    "bytes",
+    "invalid"
   ],
   "type": "object"
 }

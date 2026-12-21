@@ -83,7 +83,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 55 # Includes offline keys and sign (LLP 1172.014 E5).
+verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -115,7 +115,8 @@ verbs = 55 # Includes offline keys and sign (LLP 1172.014 E5).
 # +351 covers the Linux desktop CLI and Debian package options (LLP 1231.000).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
-help_bytes = 50079
+# Native cache management and build tracing guidance (LLP 1172.008.002).
+help_bytes = 50779
 
 [[flag]]
 name = "json"
@@ -169,7 +170,7 @@ verbs = ["test", "verify"]
 
 [[section]]
 title = "Build and release"
-verbs = ["build", "release", "keys", "sign", "push", "symbolicate"]
+verbs = ["build", "cache", "release", "keys", "sign", "push", "symbolicate"]
 
 [[operation]]
 verb = "help"
@@ -456,6 +457,34 @@ output = '''
         }
       ]
     }
+  }
+}
+'''
+
+[[operation]]
+verb = "cache"
+summary = "Inspect and prune native development products."
+description = """
+Stats reports stored products and bytes. Verify checks each digest. Prune
+removes all stored products. Compiler workspaces and app bundles remain.
+Set EXACT_CACHE_TRACE=1 when building. Why shows the most recent traced lookup."""
+handler = "crate::ops::cache::run"
+hosts = []
+target = { name = "action", required = false, help = "stats (default), why, verify or prune." }
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["products", "bytes", "invalid"],
+  "properties": {
+    "products": {"type":"integer"},
+    "bytes": {"type":"integer"},
+    "last_trace": {"type":["string","null"]},
+    "invalid": {"type":["integer","null"]}
   }
 }
 '''
@@ -1909,11 +1938,12 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 
 [[operation]]
 verb = "test"
-summary = "Run authored Contract tests in fresh hostless sessions."
-description = "Uses app.test.contract by default. Reports failures, injected replies, checkpoints and why a test could not run."
+summary = "Run Contract tests in fresh sessions."
+description = "Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals."
 handler = "crate::ops::verify::test"
 target = { name = "file", required = false, help = "Test file or standalone component file." }
-hosts = []
+hosts = ["web"]
+without_host = "runs hostless"
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
@@ -2336,30 +2366,30 @@ output = '''
 verb = "build"
 summary = "Build Web, Mac or Linux, stamp iOS, or export mobile packages."
 description = """
-Use --release with play or app-store, --store-input, --expect and a fresh
---out. --plan checks inputs offline without signing. A blocked plan exits zero.
-Linux stamps a portable GTK 4 app. --release adds an unsigned x86-64
-Debian package. Set its version with --version.
-Xcode links Swift modules. Use --profile app-drop for an IPA or APK."""
+For play or app-store use --release, --store-input, --expect and a fresh --out.
+--plan checks offline without signing and exits zero even if blocked.
+Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
+with --version. Xcode links Swift modules. For IPA or APK use --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Request release packaging." },
+  { name = "release", help = "Package a release." },
   { name = "plan", help = "List host and blockers offline." },
-  { name = "unsigned", help = "Emit an unsigned .app." },
+  { name = "unsigned", help = "Unsigned .app." },
+  { name = "link-resources", help = "Relink Android --host-pack labels and images on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow another iOS host commit. ABI and digest checks still apply." },
   { name = "export-host-pack", help = "Save this macOS Core archive and manifest in MacHostPack." },
   { name = "dmg", help = "Package a macOS release as a UDZO image." },
 ]
 args = [
-  { name = "store-input", type = "string", required = false, help = "Prepared Play module or App Store archive directory." },
+  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
   { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted iOS pack or macOS MacHostPack directory." },
-  { name = "bundle-id", type = "string", required = false, help = "Override CFBundleIdentifier." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted iOS, macOS or Windows Android stage." },
+  { name = "bundle-id", type = "string", required = false, help = "Set CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
   { name = "build-number", type = "string", required = false, help = "Linux build number or CFBundleVersion." },
   { name = "notary-profile", type = "string", required = false, help = "Notarize a direct macOS release with this Keychain profile and verify the stapled ticket." },
