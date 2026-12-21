@@ -884,8 +884,11 @@ class Products(unittest.TestCase):
             record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": "signin.apple"}]}))
             self.assertEqual(grants()[key], ["Default"])
             for value in (None, "Default", ["*"]):
-                with patch.dict(profile["Entitlements"], {key: value}), self.assertRaisesRegex(ValueError, key):
+                with patch.dict(profile["Entitlements"], {key: value}), self.assertRaises(ValueError) as error:
                     grants()
+                self.assertIn("Enable Sign in with Apple for the App ID. Regenerate the distribution "
+                              f'provisioning profile with {key} = ["Default"] and build again.',
+                              str(error.exception))
             del config["grants"]
             with self.assertRaisesRegex(ValueError, "signin.apple"):
                 grants()

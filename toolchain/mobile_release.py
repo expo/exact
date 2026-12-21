@@ -410,7 +410,8 @@ def profile_grants(profile, meta):
         grants["aps-environment"] = "production"
     if meta.get("apple_sign_in"):
         check(permissions.get(APPLE_SIGN_IN) == ["Default"],
-              f"signin.apple requires {APPLE_SIGN_IN} with Default in the distribution profile")
+              "Enable Sign in with Apple for the App ID. Regenerate the distribution "
+              f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
