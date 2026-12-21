@@ -435,8 +435,9 @@ pub(super) fn check_source_build(
     let original = std::fs::read(&manifest).unwrap();
     let mut app: serde_json::Value = serde_json::from_slice(&original).unwrap();
     let selected = clang.with_file_name("aarch64-linux-android30-clang.cmd");
-    app["host"]["android"]["minSdkVersion"] = 30.into();
-    std::fs::write(&manifest, app.to_string()).unwrap();
+    let mut raised = app.clone();
+    raised["host"]["android"]["minSdkVersion"] = 30.into();
+    std::fs::write(&manifest, raised.to_string()).unwrap();
     let missing = run(&["build", "android", "--plan"]).1;
     assert_eq!(missing["result"]["state"], "blocked", "{missing}");
     assert!(
@@ -450,10 +451,7 @@ pub(super) fn check_source_build(
     let present = run(&["build", "android", "--plan"]).1;
     assert_eq!(present["result"]["state"], "prepared", "{present}");
     std::fs::rename(&selected, &clang).unwrap();
-    app["host"]["android"]
-        .as_object_mut()
-        .unwrap()
-        .remove("minSdkVersion");
+    std::fs::write(&manifest, &original).unwrap();
     app["worlds"] = serde_json::json!({"world": "exact-game-plant-life"});
     for (name, contents, reason) in [
         ("app.ts", String::new(), "TypeScript"),
