@@ -4010,6 +4010,14 @@ dismissal against the picker window itself.
     replace a task marker. Keep the selection and restore the full
     source, including check marks, on undo. Reuse the field's
     captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
+  - In Markdown documents, add next and previous heading to Search.
+    Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
+    its line and wrap once. Ignore key repeats. Use the [shared heading
+    marker](../markdown/src/block.rs) for levels 1 through 6 outside
+    quotes, fenced code and tables. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
+    Reveal the heading with the caret after the marker. Keep the
+    document and undo history intact. With no other heading, keep
+    the selection and signal the miss as for Find.
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent

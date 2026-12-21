@@ -900,6 +900,11 @@ the heading. To format several lines, select them and choose
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
 
+Jump to the next heading with Ctrl+Page Down or the previous one with
+Ctrl+Page Up. Both commands are on the Search menu. They skip the
+current line and wrap around. The caret lands after the heading marker.
+Headings inside quotes, code and table rows are skipped.
+
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.
 Press Enter on an empty item to finish the list. Use Shift+Enter for
