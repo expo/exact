@@ -173,6 +173,13 @@ pub(crate) fn emit(
         "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
          void exact_mac_calls_close(void *);\n",
     );
+    if selected.app_http {
+        header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
+    } else {
+        swift.push_str(
+            "@inline(__always) func installIbexHTTP(_: UnsafeMutableRawPointer) -> Bool { true }\n",
+        );
+    }
     let worker = crate::links::optional(selected.worker_engine, "worker_");
     bindings! { header, swift, "exact_";
         true, "bool", format_args!("{worker}mac_calls_pump"), "void *, void *" => "let pumpMacSessionCalls";

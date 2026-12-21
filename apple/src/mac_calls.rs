@@ -19,6 +19,8 @@ mod app_store {
 }
 
 type Ticket = <Interim as Engine>::Capability;
+#[cfg(feature = "ibex-carrier")]
+type Calls = exact_js_ibex::capsec_carriers::HttpCalls<Ticket>;
 type Batch = Vec<Call<Ticket>>;
 type Answers = Vec<(Ticket, Reply)>;
 type Callback = unsafe extern "C" fn(*mut c_void);
@@ -44,6 +46,8 @@ impl Drop for Wake {
 }
 
 struct Runtime {
+    #[cfg(feature = "ibex-carrier")]
+    http: std::sync::Weak<Calls>,
     #[cfg(exact_mac_store)]
     store: Result<app_store::Store, String>,
     #[cfg(feature = "ibex-carrier")]
@@ -57,6 +61,8 @@ impl Runtime {
         #[cfg(not(feature = "ibex-carrier"))]
         let _ = (plan, bytecode);
         Self {
+            #[cfg(feature = "ibex-carrier")]
+            http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
             ibex: AppleIbexCarrier::open(plan, bytecode, exact_js_api::EngineConfig::default()),
             #[cfg(exact_mac_store)]
@@ -119,7 +125,7 @@ type Configure = Box<dyn FnOnce(AppleIbexCarrier) -> Result<AppleIbexCarrier, St
 
 enum Request {
     #[cfg(feature = "ibex-carrier")]
-    Configure(Configure),
+    Configure(Configure, std::sync::Weak<Calls>),
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
@@ -132,6 +138,8 @@ enum Request {
 }
 
 struct Worker {
+    #[cfg(feature = "ibex-carrier")]
+    http: Option<std::sync::Arc<Calls>>,
     requests: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Answers>,
     #[cfg(feature = "data-actor")]
@@ -182,7 +190,8 @@ impl Worker {
                 for request in receive {
                     let answers = match request {
                         #[cfg(feature = "ibex-carrier")]
-                        Request::Configure(configure) => {
+                        Request::Configure(configure, owner) => {
+                            runtime.http = owner;
                             if runtime.ibex.is_ok() {
                                 runtime.ibex = runtime.ibex.and_then(configure);
                                 if runtime.ibex.is_err() {
@@ -196,7 +205,10 @@ impl Worker {
                         #[cfg(feature = "data-actor")]
                         Request::Close => break,
                         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
-                        Request::Complete(done) => jobs.complete(done),
+                        Request::Complete(done) => {
+                            Calls::enter(&runtime.http, done.ticket);
+                            jobs.complete(done)
+                        }
                         #[cfg(feature = "data-actor")]
                         Request::Calls(batch, lease) => jobs.start(&mut runtime, batch, lease),
                         #[cfg(all(
@@ -209,6 +221,8 @@ impl Worker {
                         Request::Calls(batch) => batch
                             .into_iter()
                             .map(|call| {
+                                #[cfg(feature = "ibex-carrier")]
+                                Calls::enter(&runtime.http, Interim::info(&call.capability).ticket);
                                 let result = runtime.call(
                                     Some((&call.target, Interim::info(&call.capability).kind())),
                                     &call.source,
@@ -238,6 +252,8 @@ impl Worker {
         Ok(Self {
             requests,
             replies,
+            #[cfg(feature = "ibex-carrier")]
+            http: None,
             waiting: 0,
             #[cfg(feature = "data-actor")]
             issued: actor::Issued::new(source),
@@ -273,7 +289,20 @@ impl Worker {
         if self.waiting != 0 {
             return Ok(());
         }
+        #[cfg(feature = "ibex-carrier")]
+        if let Some(http) = &self.http {
+            http.finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
+        }
         let calls = next(self, answers)?;
+        #[cfg(feature = "ibex-carrier")]
+        if let Some(http) = &self.http {
+            for call in &calls {
+                http.issue(
+                    Interim::info(&call.capability).ticket,
+                    call.capability.clone(),
+                );
+            }
+        }
         #[cfg(feature = "data-actor")]
         self.issued.record(&calls, self.scope.epoch);
         if !calls.is_empty() {
@@ -297,6 +326,11 @@ impl Worker {
     }
 
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
+        #[cfg(feature = "ibex-carrier")]
+        if let Some(http) = &self.http {
+            let engine = &session.engine()?.engine;
+            http.retain(|cap| engine.accepts_reply(cap));
+        }
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         for work in self.drain_nested() {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
@@ -391,10 +425,16 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
 /// The owner posts configuration before the first pump. Type erasure lets
 /// the linker omit the entire HTTP adapter from other workers.
 #[cfg(feature = "ibex-carrier")]
-pub(crate) unsafe fn configure(raw: *mut c_void, configure: Configure) -> bool {
-    raw.cast::<Worker>()
-        .as_ref()
-        .is_some_and(|worker| worker.requests.send(Request::Configure(configure)).is_ok())
+pub(crate) unsafe fn configure(
+    raw: *mut c_void,
+    make: impl FnOnce(std::sync::Weak<Calls>) -> Configure,
+) -> bool {
+    let Some(worker) = raw.cast::<Worker>().as_mut() else {
+        return false;
+    };
+    let owner = std::sync::Arc::downgrade(worker.http.get_or_insert_default());
+    let setup = Request::Configure(make(owner.clone()), owner);
+    worker.requests.send(setup).is_ok()
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -405,12 +445,15 @@ pub(crate) unsafe fn configure(raw: *mut c_void, configure: Configure) -> bool {
 #[cfg(not(feature = "data-actor"))]
 pub unsafe fn exchange_worker_calls(
     raw: *mut c_void,
+    _retired: &[u64],
     next: impl FnOnce(Answers) -> Result<Batch, String>,
 ) -> Result<(), String> {
-    raw.cast::<Worker>()
-        .as_mut()
-        .ok_or("missing app worker")?
-        .exchange(|_, answers| next(answers))
+    let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
+    #[cfg(feature = "ibex-carrier")]
+    if let Some(http) = &worker.http {
+        http.finish(_retired.iter().copied());
+    }
+    worker.exchange(|_, answers| next(answers))
 }
 
 /// # Safety

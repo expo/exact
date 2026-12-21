@@ -188,3 +188,26 @@ fn replaying_a_durable_send_never_issues_http() {
         assert_eq!(replay.as_ref(), Some(&denied));
     }
 }
+
+#[test]
+fn the_request_body_must_fit_before_the_first_hop() {
+    use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
+    let mut policy = exact_grants::policy::AppGrantPolicy::empty();
+    policy.app = exact_grants::GrantSet::parse("net.fetch https://api.example.test").unwrap();
+    let session =
+        exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
+    let transport = Arc::new(Recorded::default());
+    let carrier = ExactHttpCarrier::new(session, transport.clone());
+    let post = |bytes| {
+        carrier.fetch_simple(
+            "app",
+            "https://api.example.test/items",
+            "POST",
+            vec![0; bytes],
+            5,
+        )
+    };
+    assert!(matches!(post(6), Err(CarrierError::HeapBudgetExceeded(_))));
+    assert_eq!(post(5).unwrap().body, b"hello");
+    assert_eq!(transport.0.lock().unwrap().len(), 1);
+}

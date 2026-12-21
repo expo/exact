@@ -567,6 +567,13 @@ impl Engine for WorkerCore {
 
     fn take_cancelled(&mut self) -> Vec<Ticket> {
         let cancelled = self.loaded.take_cancelled();
+        #[cfg(exact_mac_calls)]
+        if !cancelled.is_empty() {
+            let app = &mut self.meta.0.lock().unwrap().appkit;
+            app.calls
+                .retain(|c| !cancelled.contains(&c.capability.ticket()));
+            app.retired.extend_from_slice(&cancelled);
+        }
         for t in &cancelled {
             self.live_exchanges.remove(t);
         }

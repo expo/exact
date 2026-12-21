@@ -48,6 +48,10 @@ final class MacCalls {
       return false
     }
     let worker = MacCalls(handle)
+    guard installIbexHTTP(handle) else {
+      host.presentRefusal("Cannot attach the HTTP sender. Reopen this window.")
+      return false
+    }
     wake.owner = worker
     host.callsStorage = worker
     return true

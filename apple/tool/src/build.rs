@@ -119,6 +119,12 @@ mod app_bytecode;
 
 pub mod actor;
 
+pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *));\n";
+
+pub fn app_http(ibc: Option<&[u8]>) -> bool {
+    ibc.is_some_and(|bytes| exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty()))
+}
+
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -873,10 +879,7 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
-            app_http: ibex_carrier
-                && app_bytecode.as_deref().is_some_and(|bytes| {
-                    exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty())
-                }),
+            app_http: ibex_carrier && app_http(app_bytecode.as_deref()),
             gestures,
             layout_pan,
             gesture_commits,

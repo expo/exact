@@ -32,7 +32,7 @@ public func capture(
 public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) }
 "#;
 
-fn load_sender() -> Sender {
+fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
     let dir = std::env::temp_dir().join(format!(
         "exact-http-sender-{}-{:?}",
         std::process::id(),
@@ -86,6 +86,7 @@ fn load_sender() -> Sender {
             "the sender installed both callbacks"
         );
         let sender = Sender {
+            owner: Arc::downgrade(owner),
             start: std::mem::transmute::<*mut c_void, Start>(words[0]),
             close: std::mem::transmute::<*mut c_void, Close>(words[1]),
         };
@@ -101,6 +102,24 @@ fn request(url: &str, host: &str, port: u16) -> HttpRequest {
         method: HttpMethod::Get,
         headers: vec![],
         body: vec![],
+    }
+}
+
+fn accept(listener: &TcpListener) -> TcpStream {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    listener.set_nonblocking(true).unwrap();
+    loop {
+        match listener.accept() {
+            Ok((socket, _)) => {
+                socket.set_nonblocking(false).unwrap();
+                return socket;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline, "no request");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("{e}"),
+        }
     }
 }
 
@@ -120,7 +139,7 @@ fn read_head(socket: &mut TcpStream) -> String {
 fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for _ in 0..2 {
-            let (mut socket, _) = listener.accept().unwrap();
+            let mut socket = accept(&listener);
             let text = read_head(&mut socket).to_ascii_lowercase();
             let host = text
                 .lines()
@@ -139,12 +158,16 @@ fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
 #[test]
 fn swift_sender_honors_the_selected_address_and_heap_limit() {
     // Loading the Swift class twice registers duplicate names with the Objective-C runtime.
-    let sender = load_sender();
+    let owner = Arc::new(HttpCalls::default());
+    owner.issue(0, ());
+    let sender = load_sender(&owner);
+    #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
+    cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);
     the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender);
 }
 
-fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender) {
+fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
     let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
     let port = v6.local_addr().unwrap().port();
     let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
@@ -166,12 +189,12 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender) {
     }
 }
 
-fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender: Sender) {
+fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender: Sender<()>) {
     const MIB: usize = 1 << 20;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
+        let mut socket = accept(&listener);
         socket
             .set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -221,7 +244,7 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender:
 }
 
 #[test]
-fn https_localhost_keeps_the_tls_name_and_selects_a_relay() {
+fn https_names_use_the_relay_unless_the_system_bypasses_it() {
     // Return the request head in place of a response so this check does not need a TLS identity.
     unsafe extern "C" fn capture(
         head: *const u8,
@@ -237,7 +260,10 @@ fn https_localhost_keeps_the_tls_name_and_selects_a_relay() {
     unsafe extern "C" fn close(_: *mut c_void) {}
     let mut hop = request("https://localhost/", "localhost", 443);
     hop.origin.scheme = "https".into();
+    let owner = Arc::new(HttpCalls::default());
+    owner.issue(0, ());
     let sender = Sender {
+        owner: Arc::downgrade(&owner),
         start: capture,
         close,
     };
@@ -245,7 +271,16 @@ fn https_localhost_keeps_the_tls_name_and_selects_a_relay() {
         .send_hop(&hop, Ipv4Addr::LOCALHOST.into())
         .err()
         .unwrap();
-    let port = head.strip_prefix("https://localhost/\nGET\n").unwrap();
+    assert!(head.contains("loopback IP"), "{head}");
+    hop.origin.host = "api.example.test".into();
+    hop.url = "https://api.example.test/".into();
+    let head = sender
+        .send_hop(&hop, Ipv4Addr::LOCALHOST.into())
+        .err()
+        .unwrap();
+    let port = head
+        .strip_prefix("https://api.example.test/\nGET\n")
+        .unwrap();
     assert_ne!(port.parse::<u16>().unwrap(), 0);
 }
 
@@ -268,4 +303,96 @@ fn a_large_delegate_callback_is_split_before_copying_into_the_channel() {
     }
     producer.join().unwrap();
     assert_eq!(total, SIZE);
+}
+
+#[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
+fn cancellation_stops_a_hop_before_the_reply(sender: &Sender<()>) {
+    use crate::mac_calls::*;
+    use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    use std::ptr::null_mut;
+
+    unsafe extern "C" fn notify(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn release(_: *mut c_void) {}
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let plan = contract::compile(
+        r#"component App:
+  mutation saved as shape string
+  action persist:
+    send saved = save()
+  view:
+    button press=persist testId="save":
+      text "Save"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let module = format!(
+        r#"import {{ fetch }} from "exact:http";
+function save() {{ return fetch("{origin}/save", "POST", ""); }}
+export {{ save }};"#
+    );
+    let range = module.rfind("export").unwrap()..module.len();
+    let bindings = [("save".into(), "save".into())];
+    let bundle = BundleInput::admit(&module, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
+    let ibc = compile_bundle("app.bundle.mjs", &bundle, Some(range))
+        .unwrap()
+        .with_fetch_grants(&[format!("net.fetch {origin}")])
+        .bytes;
+
+    for replace in [false, true] {
+        let mut session = crate::Session::boot::<true>(
+            &plan,
+            1,
+            320.,
+            480.,
+            17.,
+            Box::new(crate::tests::Measured),
+        )
+        .unwrap();
+        let worker = unsafe {
+            let ptr = exact_mac_calls_start(
+                plan.as_ptr(),
+                plan.len(),
+                ibc.as_ptr(),
+                ibc.len(),
+                std::ptr::null(),
+                null_mut(),
+                notify,
+                release,
+            );
+            assert!(exact_http_sender_install(ptr, sender.start, sender.close));
+            ptr
+        };
+        let send = |session: &mut crate::Session| {
+            let engine = session.engine().unwrap();
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+                test_id: "save".into(),
+            }) else {
+                panic!("save button")
+            };
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            assert!(unsafe { exact_mac_calls_pump(worker, session as *mut _ as *mut c_void) });
+        };
+        send(&mut session);
+        let mut socket = accept(&listener);
+        assert!(read_head(&mut socket).starts_with("POST /save "));
+        if replace {
+            send(&mut session);
+        } else {
+            unsafe { exact_mac_calls_close(worker) };
+        }
+        assert!(
+            matches!(socket.read(&mut [0]), Ok(0)),
+            "hop still open after cancellation, replaced={replace}"
+        );
+        if replace {
+            unsafe { exact_mac_calls_close(worker) };
+        }
+    }
 }

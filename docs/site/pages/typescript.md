@@ -319,9 +319,15 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects both global `fetch` and the `exact:http` import.
 
-For HTTP reads, use a Contract source with a `url`. In a standalone iOS app without an account collection, use `import { fetch } from "exact:http"` for a mutation. The app worker uses URLSession and checks each redirect against the grants.
+For HTTP reads, use a Contract source with a `url`. In a standalone iOS or macOS app without an account collection, use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
 
 On a native host that installs a transport, `fetch(url, method?, body?)` returns response text. The URL must match a `net.fetch` grant in `app.ts`. Only a non-durable mutation issued by a Contract action with `send` can make a request. Module initialization and resource reads cannot send requests, even when the resource calls the same function as the mutation.
+
+The app worker checks the original URL and every redirect before connecting. Grant each origin, including its scheme and port. For a name such as `localhost`, the worker also checks every resolved address. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
+
+Use HTTPS. URLSession applies system certificate checks and App Transport Security. Only a granted loopback address can use plain HTTP, and only when the platform allows it. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
+
+The request body must fit in the VM's remaining heap budget. The worker checks response bytes as they arrive and cancels the transfer if the response exceeds that budget. Replacing the mutation or closing the session cancels its pending request.
 
 If you lose a reply, the server outcome is unknown. The engine does not retry the write. Check what the server applied and reconcile your app’s state before retrying. For a two-step upload, make sure you can find or abandon a session the first request may have created, even if its reply never arrives.
 

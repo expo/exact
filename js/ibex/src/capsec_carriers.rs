@@ -78,6 +78,94 @@ pub trait HttpTransport: Send + Sync {
     ) -> Result<HttpResponse<Box<dyn Read>>, String>;
 }
 
+/// The session owner retains each issued capability while the worker can run its source.
+/// A worker only borrows this table, so closing the session cancels even a blocked hop.
+pub struct HttpCalls<C> {
+    calls: std::sync::Mutex<BTreeMap<u64, (C, Option<Box<dyn Send>>)>>,
+    current: std::sync::atomic::AtomicU64,
+}
+
+impl<C> Default for HttpCalls<C> {
+    fn default() -> Self {
+        Self {
+            calls: Default::default(),
+            current: Default::default(),
+        }
+    }
+}
+
+impl<C> HttpCalls<C> {
+    pub fn issue(&self, ticket: u64, capability: C) {
+        self.calls
+            .lock()
+            .unwrap()
+            .insert(ticket, (capability, None));
+    }
+
+    pub fn finish(&self, tickets: impl Iterator<Item = u64>) {
+        let mut calls = self.calls.lock().unwrap();
+        for ticket in tickets {
+            calls.remove(&ticket);
+        }
+    }
+
+    pub fn retain(&self, live: impl Fn(&C) -> bool) {
+        self.calls.lock().unwrap().retain(|_, (cap, _)| live(cap));
+    }
+
+    /// The serial worker selects a ticket on entry and again on every resume.
+    pub fn enter(owner: &std::sync::Weak<Self>, ticket: u64) {
+        if let Some(owner) = owner.upgrade() {
+            owner
+                .current
+                .store(ticket, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Keep the cancellation handle until either the reader or the issuer retires.
+    pub fn start(
+        owner: &std::sync::Weak<Self>,
+        start: impl FnOnce() -> Box<dyn Send>,
+    ) -> Result<PendingHop<C>, String> {
+        let closed = "HTTP call cancelled";
+        let calls = owner.upgrade().ok_or(closed)?;
+        let ticket = calls.current.load(std::sync::atomic::Ordering::Acquire);
+        if !calls.calls.lock().unwrap().contains_key(&ticket) {
+            return Err(closed.into());
+        }
+        drop(calls);
+        let task = start();
+        owner
+            .upgrade()
+            .ok_or(closed)?
+            .calls
+            .lock()
+            .unwrap()
+            .get_mut(&ticket)
+            .ok_or(closed)?
+            .1 = Some(task);
+        Ok(PendingHop {
+            owner: owner.clone(),
+            ticket,
+        })
+    }
+}
+
+pub struct PendingHop<C> {
+    owner: std::sync::Weak<HttpCalls<C>>,
+    ticket: u64,
+}
+
+impl<C> Drop for PendingHop<C> {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.upgrade() {
+            if let Some((_, task)) = owner.calls.lock().unwrap().get_mut(&self.ticket) {
+                task.take();
+            }
+        }
+    }
+}
+
 /// Commit-level HTTP carrier enforcing Gate 3 on every hop, connect-time resolved-IP SSRF
 /// blocking, cross-origin credential stripping, and pre-buffer size reservation.
 pub struct ExactHttpCarrier {
@@ -138,7 +226,7 @@ impl ExactHttpCarrier {
 
         let epoch = self.session.session_epoch();
         for hop in 0..=MAX_REDIRECT_HOPS {
-            let current_origin = parse_http_origin(&current_url)?;
+            let (current_origin, url) = parse_http_origin(&current_url)?;
             if let Some(ref prev) = prev_origin {
                 if prev != &current_origin {
                     strip_cross_origin_credentials(&mut current_headers);
@@ -198,7 +286,7 @@ impl ExactHttpCarrier {
             }
 
             let req = HttpRequest {
-                url: current_url,
+                url,
                 origin: current_origin,
                 method: current_method,
                 headers: current_headers,
@@ -255,6 +343,11 @@ impl ExactHttpCarrier {
         body: Vec<u8>,
         vm_heap_headroom: usize,
     ) -> Result<HttpResponse, CarrierError> {
+        if body.len() > vm_heap_headroom {
+            return Err(CarrierError::HeapBudgetExceeded(
+                "request exceeds VM heap headroom".into(),
+            ));
+        }
         self.fetch(principal, url, method, Vec::new(), body, vm_heap_headroom)
     }
 
@@ -491,7 +584,7 @@ fn read_response(
     }
 }
 
-fn parse_http_origin(url: &str) -> Result<Origin, CarrierError> {
+fn parse_http_origin(url: &str) -> Result<(Origin, String), CarrierError> {
     let parsed_url =
         Url::parse(url).map_err(|e| CarrierError::InvalidInput(format!("bad URL: {e}")))?;
     if !parsed_url.username().is_empty() || parsed_url.password().is_some() {
@@ -505,7 +598,8 @@ fn parse_http_origin(url: &str) -> Result<Origin, CarrierError> {
             "HTTP fetch requires http or https URL".into(),
         ));
     }
-    Ok(parsed)
+    // Pass the admitted serialization to the host, including normalized numeric addresses.
+    Ok((parsed, parsed_url.into()))
 }
 
 fn is_redirect_status(status: u16) -> bool {

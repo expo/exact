@@ -10,7 +10,6 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     -> Bool
   private let out: UnsafeRawPointer?
   private let event: Event
-  private var task: URLSessionDataTask?
 
   init(out: UnsafeRawPointer?, event: @escaping Event) {
     self.out = out
@@ -23,13 +22,12 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
   }
 
-  /// Starts the hop, or reports its error and returns false.
-  func start(head: [String], body: Data) -> Bool {
-    guard head.count >= 3, head.count % 2 == 1, let url = URL(string: head[0]),
+  func start(head: [String], body: Data) -> URLSessionDataTask? {
+    guard (3...4).contains(head.count), let url = URL(string: head[0]),
       let port = Int(head[2])
     else {
       _ = send(3, 0, Data("malformed request".utf8))
-      return false
+      return nil
     }
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 30
@@ -44,19 +42,15 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
     var request = URLRequest(url: url)
     request.httpMethod = head[1]
-    for i in stride(from: 3, to: head.count, by: 2) {
-      request.setValue(head[i + 1], forHTTPHeaderField: head[i])
-    }
+    if head.count == 4 { request.setValue(head[3], forHTTPHeaderField: "Host") }
     if !body.isEmpty { request.httpBody = body }
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    task = session.dataTask(with: request)
-    task?.resume()
+    let task = session.dataTask(with: request)
+    task.resume()
     // The session keeps this delegate until the task completes.
     session.finishTasksAndInvalidate()
-    return true
+    return task
   }
-
-  func cancel() { task?.cancel() }
 
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
@@ -69,11 +63,7 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     guard let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
-    let headers = http.allHeaderFields.compactMap { key, value -> [String]? in
-      guard let k = key as? String, let v = value as? String else { return nil }
-      return [k.lowercased(), v]
-    }
-    let text = Data(headers.joined().joined(separator: "\n").utf8)
+    let text = Data((http.value(forHTTPHeaderField: "Location") ?? "").utf8)
     completionHandler(send(0, UInt16(clamping: http.statusCode), text) ? .allow : .cancel)
   }
 
@@ -91,21 +81,14 @@ func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
   exact_http_sender_install(
     worker,
     { head, headLen, body, bodyLen, out, event in
-      let headText = head.map {
-        String(decoding: UnsafeBufferPointer(start: $0, count: headLen), as: UTF8.self)
-      }
+      let text = String(decoding: UnsafeBufferPointer(start: head, count: headLen), as: UTF8.self)
+      let data = Data(UnsafeBufferPointer(start: body, count: bodyLen))
       let hop = HttpHop(out: out, event: event!)
-      guard
-        hop.start(
-          head: (headText ?? "").components(separatedBy: "\n"),
-          body: body.map { Data(bytes: $0, count: bodyLen) } ?? Data())
-      else { return nil }
-      return Unmanaged.passRetained(hop).toOpaque()
+      let task = hop.start(head: text.components(separatedBy: "\n"), body: data)
+      return task.map { Unmanaged.passRetained($0).toOpaque() }
     },
-    { hop in
-      guard let hop else { return }
-      let unmanaged = Unmanaged<HttpHop>.fromOpaque(hop)
-      unmanaged.takeUnretainedValue().cancel()
-      unmanaged.release()
+    { task in
+      guard let task else { return }
+      Unmanaged<URLSessionDataTask>.fromOpaque(task).takeRetainedValue().cancel()
     })
 }

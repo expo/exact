@@ -1053,7 +1053,8 @@ impl SwiftHooks {
             super::captured_inputs::no_header_search(out);
         }
         window_hooks::emit_owner_hooks(out, self);
-        out.when(self.ibex_carrier && !self.app_http,
+        out.when(
+            self.ibex_carrier && !self.app_http,
             "@inline(__always) func installIbexHTTP(_: UnsafeMutableRawPointer) -> Bool { true }\n",
         );
         out.when(self.ibex_carrier,

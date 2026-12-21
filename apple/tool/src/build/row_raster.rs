@@ -224,7 +224,7 @@ impl SwiftHooks {
             sources.push(root.join("apple/swift/IbexCarrier.swift"));
         }
         if self.app_http {
-            header.push_str("bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *));\n");
+            header.push_str(super::super::APP_HTTP_HEADER);
             sources.push(root.join("apple/native-views/HttpSender.swift"));
         }
         if self.gestures {

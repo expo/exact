@@ -91,6 +91,7 @@ fn host(session: u64, source: &str) -> Host {
     let actor = actor::Actor::new("count", scope.clone(), &code).unwrap();
     assert_eq!(actor.vm.live_vm_count(), 0);
     let runtime = Runtime {
+        http: Default::default(),
         ibex: crate::ibex_carrier::AppleIbexCarrier::open(
             &plan,
             code,

@@ -20,7 +20,7 @@ pub(super) struct Dispatch {
 pub(super) struct Completion {
     #[cfg(feature = "data-actor")]
     actor: Option<(ActorOperation, Lease, Ticket)>,
-    ticket: u64,
+    pub(super) ticket: u64,
     id: u64,
     result: Option<Result<Vec<u8>, String>>,
 }
@@ -102,6 +102,7 @@ impl Jobs {
                 answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }
+            super::Calls::enter(&runtime.http, Interim::info(&call.capability).ticket);
             let job = ibex.start_local_answer(&call, call.capability.info().kind());
             self.resume(call.capability, job, &mut answers);
         }

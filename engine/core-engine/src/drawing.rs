@@ -1288,6 +1288,16 @@ where
     }
 }
 
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreDrawing<true, EDITS, ROUTES, SELECT>
+{
+    /// An app call belongs to both its drawing instance and the underlying Core session.
+    pub fn accepts_reply(&self, capability: &DrawingCapability) -> bool {
+        matches!(&capability.0, Door::Ordinary(cap, stamp)
+            if stamp == self.incarnation.stamp() && self.core.accepts_reply(cap))
+    }
+}
+
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
     for CoreDrawing<true, EDITS, ROUTES, SELECT>
 {

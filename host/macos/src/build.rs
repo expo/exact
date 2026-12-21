@@ -598,6 +598,7 @@ fn build_compiled(
         options.release,
     )?;
     let mut selected = compiled.select(&mut config, options.release);
+    selected.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor().map(str::to_owned);
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
@@ -788,6 +789,9 @@ fn build_compiled(
         crate::reader::bundle(&documents, &resources_dir)?;
     }
     let mut swift_sources = host_sources(&selected, &work_dir, ibc.is_some() || config.store);
+    if selected.app_http {
+        swift_sources.push(ws.join("apple/native-views/HttpSender.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);

@@ -106,10 +106,9 @@ impl AppleIbexCarrier {
         mut self,
         transport: std::sync::Arc<dyn exact_js_ibex::capsec_carriers::HttpTransport>,
     ) -> Result<Self, String> {
-        self.carrier = self
-            .carrier
-            .map(|carrier| carrier.with_http_transport(transport))
-            .transpose()?;
+        if let Some(carrier) = self.carrier {
+            self.carrier = Some(carrier.with_http_transport(transport)?);
+        }
         Ok(self)
     }
 

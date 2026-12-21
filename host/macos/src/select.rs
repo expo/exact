@@ -142,6 +142,7 @@ selection_flags! {
     }
     swift {
         worker_engine: false,
+        app_http: false,
         typography: true => "macosHasTypography",
         custom_fonts: true,
         font_families: true,

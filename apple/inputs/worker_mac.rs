@@ -842,6 +842,8 @@ pub(super) struct Projection {
     keys: KeyCompletion,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
+    #[cfg(exact_mac_calls)]
+    pub(super) retired: Vec<Ticket>,
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
 }
@@ -1137,7 +1139,8 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
-    let result = exact_apple_session::mac_calls::exchange_worker_calls(raw, |answers| {
+    let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
+    let result = exact_apple_session::mac_calls::exchange_worker_calls(raw, &retired, |answers| {
         for (cap, reply) in answers {
             let info = CoreEngine::info(&cap);
             let token = WorkerCapability {
