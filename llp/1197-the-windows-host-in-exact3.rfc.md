@@ -102,6 +102,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   either filter. Keep the text in the editor and label the list as
   unfiltered. The next edit filters the page, even if the read is
   still pending. Enter can submit the retained text for the new folder.
+  **Back** requests the previous page and submitted name search using
+  the current listing's parent key. Keep at most 32 parent visits in
+  Contract. Store only page numbers, name searches and page filters.
+  Apply the previous page filter only if it still matches the draft.
+  Up discards one visit. Home clears the history. [Return through two
+  folders](../host/windows/tests/files/folder.rs) and clamp the page
+  after a removal.
   **Find in .md and .txt** searches the contents of immediate files.
   Select matching extensions before sorting. Page the names before
   reading any text. On the worker, apply the same 12 KiB text checks
@@ -170,12 +177,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   behind earlier input. Drop it on a different frame or lost focus.
   Only a foreground choice can authorize a clipboard write.
   [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
-- **Display shortcuts.** Forward F5 and Alt+Up to the existing
+- **Display shortcuts.** Forward F5, Alt+Left and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
   declares the chord in `aria-keyshortcuts`. If no button takes it,
   deliver the key name to `keydown`. For a handler that requests a
   `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
+  Send `ArrowLeft` with Alt for Alt+Left. Only the dedicated Back
+  key sends `BrowserBack` (LLP 1231 D10).
+  On the display, map Control with A through Z to a lowercase
+  [key name](../host/windows/src/win32/keys.rs). Preserve Shift.
+  Leave Control with Alt to Windows for layouts that use AltGr.
+  The native editor retains its own input handling.
   Leave other unrecognized
   system keys to the default window procedure. Accept the zero-argument
   `preventDefault()` command handled by the shared display. A keydown
@@ -316,6 +329,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   in the same packaged manifest. Suggest a fixed Markdown filename.
   Refuse nulls and replies over 20,000 UTF-16 units so the whole
   answer fits the 64 KiB output limit even at three bytes per unit.
+  On **Export chat**, preview every retained complete exchange in
+  chronological order. Warn when any are missing. Exclude drafts.
+  Cancel the preview on edit or model change. Prepare the
+  [offline conversation](../apps/local-chat/app.ts) on the verified
+  script worker while the preview is open. Keep the GET and POST on
+  the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
+  units or JSON over 64 KiB. Offer a separate press to save the
+  complete preview as plain text in a new JSON file. Never replay it.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -397,11 +418,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     The worker posts its latest result
     without polling. The window thread updates the session outside
     the mailbox lock and retires it on stop, failure or close.
-    [Route](../host/windows/src/win32/transport.rs) only explicit Play
+    [Route](../host/windows/src/win32/transport.rs) explicit Play
     and Pause through the window's bounded key queue. A repeated
-    request for the current state leaves it unchanged. The panel
-    cannot skip tracks or toggle playback. Its failure leaves local
-    playback and focused controls available.
+    request for the current state leaves it unchanged. Leave toggle
+    to the window. Panel failure leaves local playback and focused
+    controls available.
+  - For a wrapping queue with one audio map entry per track and both
+    track shortcuts, `Sources::SYSTEM_TRACKS` adds Next and Previous
+    to system playback. Require a minimized window and at least two
+    entries. While the panel owns these commands, consume their
+    window messages so a single press cannot skip twice. Capture
+    the current route when registering the callback. [Retire it](../host/windows/tests/player/turn.rs)
+    on restore, stop, failure or close, even across coalesced updates.
+    Drop a skip if the route has expired at dispatch or the queue is
+    full. Keep selection, wrapping and paused state in Contract.
 - **Video.** Select `NativeTables::DESKTOP_VIDEO` for a presenter
   that also paints frames. Keep `DESKTOP_AUDIO` closed to video.
   Require `Sources::VIDEO`, the window's file map and the same
@@ -441,8 +471,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     table](../host/windows/tests/sheet/app.rs).
   - Show at most six adjacent columns in the header and each mounted
     row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Browsing by five columns
-    keeps an overlap and changes neither the selection nor the draft.
+    active cell with the smallest shift. Offer three wider columns
+    for longer values and formulas. On a width change, show the
+    active column and preserve the range, draft and edit history.
+    Change only the view. Browse by five columns in compact mode or
+    two in the wider view to keep at least one column in common.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
@@ -463,6 +496,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - Within one calculation, retain at most one completed summary
+    per pair of column endpoints. Reuse it for an equal rectangle
+    or extend it down from the same first row. Visit new cells in
+    row order. Count each read against the existing budget. Never
+    publish a partial result after an error or use a summary to
+    cross the reference depth limit. [Check running totals and
+    averages](../host/windows/tests/sheet/app.rs) through row 512,
+    an edit and undo.
   - Keep a replacement draft in a native textarea. Start at one
     selected cell or fill a selected rectangle of the same shape.
     A selected range starts at its top left in either selection
@@ -477,6 +518,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - **Fill down** or Ctrl+D in the grid copies the applied sources
+    of the top row through a selection of at least two rows. Keep
+    the draft and selection. Record the rectangle as one edit and
+    ignore an immediate repeat. In formulas advance relative rows
+    by the destination offset. Accept a dollar sign before either
+    coordinate to fix it. Preserve case, spaces and literal text.
+    Refuse the entire fill before committing if a translated cell
+    would exceed 256 UTF-16 units. During replay, carry at most one
+    source and offset per cell. Resolve each final expression once
+    before calculation. [Check](../host/windows/tests/sheet/app.rs)
+    overlapping fills, a full grid, export, reopening and undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
@@ -507,7 +559,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [save dialog](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-_fileopendialogoptions)
   on the window thread without creating a test file or offering replacement.
   Require a bare suggestion and a matching final extension of `.md`,
-  `.txt` or `.tsv`. Stage at most 64 KiB of UTF-8 without nulls
+  `.txt`, `.tsv` or `.json`. Stage at most 64 KiB of UTF-8 without nulls
   on the worker and publish only to an absent destination. No path or
   acknowledgment enters the plan. [Check the grant, focus interval,
   duplicate request and competing file](../host/windows/tests/window.rs).
@@ -606,6 +658,16 @@ the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
+
+Outside animation, sample up to eight consecutive plain edits already
+queued for one window, field generation, displayed frame and draft
+base. Require consecutive revisions. Run each input action in order.
+The engine can defer intermediate frames behind its first unshown
+revision. Stop sampling on composition, a pending deadline or request,
+or any other message. Keep the next message with its original target
+and frame. [Check the final text and reject a stale press](../host/windows/tests/window.rs)
+before accepting a fresh press.
+
 An optional single-line `submit` action takes no arguments and cannot
 write the draft. On plain Enter outside composition, flush the edits
 then post `Targets::submit` in order. Skip key repeats. Require the
@@ -5510,6 +5572,18 @@ replacement and checks the saved text. Move the binding only on
 success. Keep the field and undo history mounted. Autosave subsequent
 edits to the new file. Cancellation and failure leave the original
 binding paused. Discard requires an explicit choice.
+
+For File → Save As or Ctrl+Shift+S, finish pending input and use the
+same picker and verified move. An earlier autosave can still reach
+the original. On cancellation or a refused destination, keep the
+original lease and any pending deadline. If the original write also
+failed, keep autosave paused and offer another name after a collision.
+
+The picker runs a nested message loop. Keep processing display replies
+and defer any save warning until cancellation or the worker's ordered
+reply to Save As. A successful move retires the warning. Publish the
+reply before an overdue checkpoint can replace it. [Check both save
+states, undo and the held shortcut](../host/windows/form/tests/desktop/actions.rs).
 
 [Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
 a second writer, conflicting content and invalid input. [Hold the file
