@@ -2,8 +2,10 @@ import UIKit
 
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 
-@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
-  if let c = content as? SceneContent { view.scheduleOwnerReport(c) }
+@MainActor func sceneContentDidLayoutHook(
+  _ view: SessionView, _ content: UIView, layout: Bool = false
+) {
+  if let c = content as? SceneContent { view.scheduleOwnerReport(c, layout: layout) }
 }
 
 enum ProbeTable { case viewmargins }

@@ -302,12 +302,18 @@ extension SessionView {
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       let tookOwnerLayout = takeOwnerLayout && accepted
       if tookOwnerLayout { self.take() }
+      #if IMAGES
+        let flushedButtonFaces =
+          accepted && !tookOwnerLayout && self.acknowledgement == nil && self.flushButtonFaceSizes()
+      #else
+        let flushedButtonFaces = false
+      #endif
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookOwnerLayout { self.take() }
+        if !tookOwnerLayout && !flushedButtonFaces { self.take() }
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT

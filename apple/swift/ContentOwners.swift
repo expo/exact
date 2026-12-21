@@ -7,8 +7,8 @@ import UIKit
 private final class OwnerReport {
   static let key = unsafeBitCast(OwnerReport.self, to: UnsafeRawPointer.self)
   weak var host: SessionView?
-  var lastViewport: CGSize?
-  var lastSize: CGSize?
+  var viewport: CGSize?
+  var lastLayout: (CGSize, UIEdgeInsets)?
   var pending: (node: UInt32, generation: UInt32, visit: UInt64, route: UInt32)?
 
   func deliver(_ content: SceneContent, publish: @MainActor (SessionView) -> Void = { $0.take() }) {
@@ -22,8 +22,8 @@ private final class OwnerReport {
       current.route == mount.route, acceptsOwner(host, current.route),
       host.snapshot?.node(mount.node)?.generation == mount.generation
     else { return }
-    lastViewport = host.viewport
-    if current.modal_group != 0 { lastSize = content.bounds.size }
+    viewport = host.viewport
+    if current.modal_group != 0 { lastLayout = (content.bounds.size, content.safeAreaInsets) }
     host.reportContentOwner(
       content, rect: host.entryContent(current), node: mount.node, generation: mount.generation,
       session: session, publish: publish)
@@ -98,7 +98,7 @@ private final class OwnerReport {
 
 extension SessionView {
   // Coalesce layout and safe-area callbacks for the same mount during apply.
-  func scheduleOwnerReport(_ content: SceneContent) {
+  func scheduleOwnerReport(_ content: SceneContent, layout: Bool = false) {
     guard content.host === self, let node = UInt32(exactly: content.tag),
       let entry = entryByNode[node],
       acceptsOwner(self, entry.route), let generation = snapshot?.node(node)?.generation
@@ -108,19 +108,18 @@ extension SessionView {
     report.host = self
     report.pending = (node, generation, entry.visit, entry.route)
     // Back can reattach a page during the layout that acknowledges the pop.
-    if removedEntry, acknowledgement != nil, let old = report.lastViewport, old != viewport {
+    if layout, removedEntry, acknowledgement != nil, let old = report.viewport, old != viewport {
       return report.deliver(content) { $0.pendingResizeLayout = true }
     }
-    // A moving sheet supplies its bounds during layout, including the spring
-    // after release. Insets alone can arrive before the new bounds.
-    if entry.modal_group != 0, let old = report.lastSize, old != content.bounds.size,
+    // UIKit can change a sheet’s insets before or after its bounds.
+    // Only page layout can advance a resize in the current transaction.
+    if layout, entry.modal_group != 0, let old = report.lastLayout,
+      old != (content.bounds.size, content.safeAreaInsets),
       acknowledgement == nil, !installing, !modals.resizingSheet,
       let page = content.next as? UIViewController, page.inPresentedSheet,
       let nav = page.navigationController, nav.topViewController === page,
       nav.presentedViewController == nil, !nav.isBeingPresented, !nav.isBeingDismissed,
-      nav.transitionCoordinator == nil,
-      let sheet = nav.presentationController as? UISheetPresentationController,
-      sheet.detents.count > 1
+      nav.transitionCoordinator == nil
     {
       modals.resizingSheet = true
       defer { modals.resizingSheet = false }
