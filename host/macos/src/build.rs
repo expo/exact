@@ -188,6 +188,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.router, "Router"),
         (s.dialogs, "Dialogs"),
         (s.has_menu_host(), "Menus"),
+        (s.has_menu_host() && !s.menu_shortcuts, "NoMenuShortcuts"),
         (s.segmented_controls(), "TabStrip"),
         (s.form_controls && s.native_hints, "FormControls"),
         (shadow, "BoxShadow"),
@@ -231,12 +232,8 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             sources.push(ws.join(path));
         }
     }
-    if shadow {
-        sources.push(work.join("ShadowWire.swift"));
-    }
-    if s.tier2 {
-        sources.push(work.join("ExglWire.swift"));
-    }
+    sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
+    sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));
     sources
 }
 

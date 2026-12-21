@@ -13,7 +13,8 @@ final class Observe: XCTestCase {
       XCTAssertEqual(status.label, expected, message)
     }
     press("Share 1 Body 0 Field 1", "missing header key command")
-    press("Share 1 Body 1 Field 2", "missing body key command")
-    press("Share 1 Body 1 Field 3", "disabled command fired")
+    app.buttons["Use body"].tap()
+    press("Share 0 Body 1 Field 2", "missing body key command")
+    press("Share 0 Body 1 Field 3", "disabled command fired")
   }
 }

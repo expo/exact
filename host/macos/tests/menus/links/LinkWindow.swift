@@ -155,6 +155,12 @@ extension ExactMacAppDelegate {
       windowNumber: compose.windowNumber, context: nil, characters: "S",
       charactersIgnoringModifiers: "S", isARepeat: false, keyCode: 1)!
     let bar = NSApp.mainMenu!
+    guard let archive = bar.items.compactMap({ $0.submenu?.item(withTitle: "Archive") }).first,
+      let target = archive.target as? MacMenuHost, let action = archive.action
+    else { fatalError("missing Archive command") }
+    archive.menu?.update()
+    precondition(!archive.isEnabled && !target.validateMenuItem(archive))
+    _ = target.perform(action, with: archive)
     guard bar.performKeyEquivalent(with: share), let panel = compose.sessionView?.snapshot,
       panel.order.contains(where: { panel.text($0) == "Shared 1" })
     else { fatalError("the menu bar missed the toolbar shortcut") }
@@ -171,6 +177,7 @@ extension ExactMacAppDelegate {
       guard let scene = root.snapshot else { return false }
       return scene.order.contains { scene.text($0) == "Moved \(count)" }
     }
+    precondition(moved(0), "covered item without a shortcut fired")
     func arrow(_ value: Int, _ code: UInt16, _ shift: Bool) -> NSEvent {
       let key = String(UnicodeScalar(value)!)
       var flags: NSEvent.ModifierFlags = [.command, .numericPad, .function]

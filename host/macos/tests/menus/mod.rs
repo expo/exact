@@ -274,11 +274,13 @@ fn a_title_selects_tooltips_independently_of_menus() {
 }
 
 #[test]
-fn only_a_bar_shortcut_can_use_a_covered_menu_target() {
+fn menu_shortcut_hooks_follow_projected_buttons_and_command_arrows() {
     use exact_macos::{build::select_for_plan, links::emit_links, MacosAppConfig};
     let config = MacosAppConfig::defaults_for("Links");
     let keys = r#"aria-keyshortcuts="Meta+Shift+S""#;
-    for (header, body, style, bar, projected) in [
+    let arrow = r#"aria-keyshortcuts="Meta+Shift+ArrowDown""#;
+    for (header, body, style, bar, needed) in [
+        ("", arrow, "", "auto", true),
         (keys, "", "", "auto", true),
         ("", keys, "", "auto", false),
         ("", "", "", "auto", false),
@@ -306,12 +308,8 @@ component App:
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.menus && selected.nav_chrome);
         let (_, links) = emit_links(&selected);
-        assert_eq!(
-            links.contains(
-                "let enabled = snapshot.acceptsTarget(id, generation: node.generation)\n"
-            ),
-            projected
-        );
+        assert_eq!(links.contains("func macBarShortcut("), needed);
+        assert_eq!(links.contains("func macEditorArrow("), needed);
     }
 }
 

@@ -2,9 +2,13 @@ routes nav:
   home "/"
 
 component App:
+  state useBody = false
   state shares = 0
   state bodies = 0
   state keys = 0
+  action switchToBody:
+    useBody = true
+    shares = 0
   action share:
     shares = shares + 1
   action body:
@@ -18,7 +22,8 @@ component App:
         column navigationKey=`${entry.id}` navigationBar="auto" position="absolute" inset=0:
           header:
             h1 "Notes"
-            button "Share" aria-keyshortcuts="Meta+Shift+S" disabled=(shares > 0) press=share
+            button "Share" aria-keyshortcuts="Meta+Shift+S" disabled=useBody press=share
           text `Share ${shares} Body ${bodies} Field ${keys}` height=48
           input aria-label="Editor" keydown=observe width=240 height=44
-          button "Body" aria-keyshortcuts="Meta+Shift+S" disabled=(shares == 0 || bodies > 0) press=body
+          button "Use body" press=switchToBody height=44
+          button "Body" aria-keyshortcuts="Meta+Shift+S" disabled=(!useBody || bodies > 0) press=body

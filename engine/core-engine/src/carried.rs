@@ -969,8 +969,10 @@ pub(super) fn keyboard_hints(carried: &dyn Set, node: u32, sides: &mut exact_sce
         Some(Value::Int(rank)) => (*rank, 1),
         _ => (0, 0),
     };
-    let focus = carried.get(PropId::RetainFocus as u16);
-    let retain = matches!(focus, Some(Value::Bool(true)));
+    let retain = matches!(
+        carried.get(PropId::RetainFocus as u16),
+        Some(Value::Bool(true))
+    );
     let activation = match carried.get(PropId::ReturnPresses as u16) {
         Some(Value::Str(policy)) => policy.with_str(|word| match word {
             "descendants" => 2,
@@ -1090,9 +1092,12 @@ pub(super) fn target_prop(properties: &Properties) -> Option<String> {
     match properties.carried()?.get(PropId::Target as u16) {
         Some(Value::Str(s)) => s.try_string().ok(),
         #[cfg(all(exact_native, exact_host_appkit))]
-        None => shortcut_prop(properties)
-            .filter(|keys| exact_core_plan::native_tables::appkit_settings_shortcut(keys))
-            .map(|_| "settings".into()),
+        None if shortcut_prop(properties)
+            .as_deref()
+            .is_some_and(exact_core_plan::native_tables::appkit_settings_shortcut) =>
+        {
+            Some("settings".into())
+        }
         _ => None,
     }
 }

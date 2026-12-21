@@ -35,12 +35,11 @@ struct MacKeyChord: Hashable {
   }
 
   var belongsToEditor: Bool {
-    let arrows = NSUpArrowFunctionKey...NSRightArrowFunctionKey
-    return modifiers.intersection([.command, .control]).isEmpty
+    modifiers.intersection([.command, .control]).isEmpty
       || (modifiers == [.command, .option] && key == "V")
-      || (modifiers == .command && ["a", "c", "v", "x", "z", "Z"].contains(key))
-      || (modifiers.subtracting(.shift) == .command && key.utf16.count == 1
-        && key.utf16.first.map { arrows.contains(Int($0)) } == true)
+      || macEditorArrow(self)
+      || (modifiers == .command
+        && (key == "a" || key == "c" || key == "v" || key == "x" || key == "z" || key == "Z"))
   }
 
   var formatsMarkdown: Bool { modifiers == .command && macMarkdownCommand(key) != nil }
@@ -71,7 +70,8 @@ struct MacKeyChord: Hashable {
   /// `"Control+S"`, `"Alt+Enter"` into a normalized `MacKeyChord` (`LLP 1258.001` D2).
   static func parse(_ spec: String) -> MacKeyChord? {
     var token = spec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if token == "+" || token.hasSuffix("++") { token = token.dropLast() + "plus" }
+    if token == "+" { token = "plus" }
+    if token.hasSuffix("++") { token = String(token.dropLast()) + "plus" }
     let parts = token.split(separator: "+", omittingEmptySubsequences: false)
     guard let last = parts.last, let key = logicalKey(last) else { return nil }
     var modifiers: NSEvent.ModifierFlags = []
@@ -468,8 +468,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
-    if refresh { return keyItems.keys.forEach(syncKey) }
-    editorKeys.forEach(syncKey)
+    if refresh {
+      for chord in keyItems.keys { syncKey(chord) }
+    } else {
+      for chord in editorKeys { syncKey(chord) }
+    }
   }
 
   @MainActor
@@ -533,13 +536,21 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   func dispatchShortcut(_ chord: MacKeyChord) -> Bool {
-    guard let nodes = shortcutIndex[chord], let host else { return false }
+    guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot else {
+      return false
+    }
     if let editor = macInputWindow(host)?.firstResponder as? NSTextView,
       chord.belongsToEditor || (chord.formatsMarkdown && macEditsMarkdown(editor))
     {
       return false
     }
-    return nodes.contains { host.performAccessiblePress($0, shortcut: host.isWindowKey) }
+    for id in nodes {
+      guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
+        (node.flags & SceneFlag.disabled) == 0
+      else { continue }
+      if host.performAccessiblePress(id, shortcut: host.isWindowKey) { return true }
+    }
+    return false
   }
 
   func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
@@ -640,7 +651,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
-      return snapshot.acceptsTarget(id, generation: node.generation)
+      if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
   }
