@@ -140,14 +140,12 @@ impl ExactApp {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Arc<WindowWaker> {
         let waker = WindowWaker::new(wake);
+        let registration = WindowRegistration {
+            target_id,
+            waker: waker.clone(),
+        };
         let mut windows = self.windows.lock().expect("ExactApp windows lock poisoned");
-        if let Some(old) = windows.insert(
-            session_id,
-            WindowRegistration {
-                target_id,
-                waker: waker.clone(),
-            },
-        ) {
+        if let Some(old) = windows.insert(session_id, registration) {
             old.waker.close();
         }
         waker
