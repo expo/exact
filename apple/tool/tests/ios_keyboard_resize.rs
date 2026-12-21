@@ -139,7 +139,7 @@ struct FocusScene {
   func node(_ id: UInt32) -> FocusScene? { id == 7 ? self : nil }
   func fieldInert(_ id: UInt32) -> Bool { blocked }
 }
-@MainActor protocol TextInputView: UIView {
+@MainActor protocol TextInputView: UIView, UITextInput {
   var textInputHost: SessionView? { get }
   var textInputIsEnabled: Bool { get }
 }
@@ -161,9 +161,11 @@ final class HeaderSearch: UISearchController {
   var openSearch = true
   let events = SearchEvents()
 }
-final class SearchEditor: UISearchTextField, TextInputView {
+extension UISearchTextField: TextInputView {
   var textInputHost: SessionView? { searchFieldOwner(self) }
   var textInputIsEnabled: Bool { true }
+}
+final class SearchEditor: UISearchTextField {
   var editingNow = true
   var marked: UITextRange?
   override var markedTextRange: UITextRange? { marked }
@@ -988,11 +990,15 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         .find("@MainActor\nfunc floatingSearchEditor(")
         .unwrap();
     let end = search.find("@MainActor\nfunc applySearchGate(").unwrap();
+    let field = include_str!("../../swift/Field.swift");
+    let offsets = &field[field.find("extension TextInputView {").unwrap()
+        ..field.find("extension Snapshot {").unwrap()];
     let owners = &search[start..end];
     let (rotation, _) = include_str!("../../swift/Viewport.swift")
         .split_once("#if SCROLL && VIEWPORT")
         .expect("rotation helper before viewport scrolling");
-    let kb_src = format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{owners}");
+    let kb_src =
+        format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = fs::read_to_string(swift_dir.join("FoldHost.swift")).unwrap();
 
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {

@@ -18,6 +18,14 @@ pub const TEXT_INPUT_HINTS: &str = r#"  func applyTextInputHints(_ id: UInt32, _
   }
 "#;
 
+pub const HEADER_SELECTION: &str = r"extension SearchClear {
+  @MainActor @objc func textFieldDidChangeSelection(_ field: UITextField) {
+    original?.textFieldDidChangeSelection?(field)
+    searchFieldOwner(field)?.textFieldDidChangeSelection(field)
+  }
+}
+";
+
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
         field: true,
@@ -33,6 +41,8 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 
 impl SwiftHooks {
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
+        out.when(self.header_search && self.field_selection, HEADER_SELECTION);
+        out.when(self.field && !self.field_selection, "struct TextAreaSelections { @inline(__always) func observe(_ input: TextInputView) {} }\n");
         out.when(
             self.window_tint,
             r#"@MainActor private let appAccent: UIColor? = {

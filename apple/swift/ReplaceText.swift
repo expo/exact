@@ -23,11 +23,7 @@ extension SessionView {
 
 extension TextReplacement {
   @MainActor func apply(to field: any TextInputView) {
-    let origin = field.beginningOfDocument
-    guard let selected = field.selectedTextRange else { return }
-    let selection = NSRange(
-      location: field.offset(from: origin, to: selected.start),
-      length: field.offset(from: selected.start, to: selected.end))
+    guard let selection = field.textInputSelection else { return }
     func position(_ range: NSRange) -> UITextRange? {
       guard let start = field.position(from: field.beginningOfDocument, offset: range.location),
         let end = field.position(from: start, offset: range.length)

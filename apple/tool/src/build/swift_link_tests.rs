@@ -1370,8 +1370,14 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
 }
 
 #[test]
-fn only_observed_textareas_link_selection_beside_a_search_field() {
-    for (handler, observed) in [("", false), ("selectionchange=moved", true)] {
+fn only_observed_editors_link_selection_beside_a_search_field() {
+    for (editor, handler) in [
+        ("input", ""),
+        ("input", "selectionchange=moved"),
+        ("textarea", ""),
+        ("textarea", "selectionchange=moved"),
+    ] {
+        let observed = !handler.is_empty();
         let plan = contract::compile(&format!(
             r#"component App:
   state report = ""
@@ -1380,25 +1386,27 @@ fn only_observed_textareas_link_selection_beside_a_search_field() {
   view:
     column:
       input type="search" aria-label="Search"
-      textarea aria-label="Draft" {handler}
+      {editor} aria-label="Draft" {handler}
 "#
         ))
         .unwrap();
         let mut hooks = SwiftHooks {
             field: true,
             textarea: crate::selection::textarea(&plan),
-            textarea_selection: crate::selection::textarea_selection(&plan),
+            field_selection: crate::selection::field_selection(&plan),
             ..Default::default()
         };
-        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
         let mut sources = Vec::new();
-        hooks.select_editors(false, true, &mut sources);
+        hooks.select_editors(true, true, &mut sources);
         let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert!(linked("SearchField.swift") && linked("TextArea.swift"));
+        assert!(linked("SearchField.swift"));
+        assert_eq!(linked("TextArea.swift"), editor == "textarea");
         assert_eq!(linked("TextAreaSelection.swift"), observed);
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("struct TextAreaSelections"), !observed);
+        assert_eq!(links.contains("extension SearchClear"), observed);
     }
 }
 

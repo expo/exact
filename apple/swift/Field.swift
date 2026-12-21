@@ -20,6 +20,14 @@ protocol TextInputView: UIView, UITextInput {
     _ spell: UITextSpellCheckingType, _ secure: Bool
   ) -> Bool
 }
+extension TextInputView {
+  var textInputSelection: NSRange? {
+    guard let range = selectedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: range.start),
+      length: offset(from: range.start, to: range.end))
+  }
+}
 extension Snapshot {
   // A native editor can cross its own header cover. The scene still checks
   // modal ownership, other covers and authored inert ancestors.
@@ -369,6 +377,7 @@ extension SessionView: UITextFieldDelegate {
     revealInputCaret(field)
     let id = UInt32(clamping: field.tag)
     fieldCompletion(field, .selection)
+    defer { textAreaSelections.observe(field) }
     guard composingFields[id] != nil, views[id] === field, field.markedTextRange == nil else {
       return
     }

@@ -3,7 +3,7 @@ import UIKit
 
 // A sidebar clear can produce a cancel callback before the empty edit.
 // Let UIKit decide the clear and forward every other field delegate call.
-private final class SearchClear: NSObject, UISearchTextFieldDelegate {
+final class SearchClear: NSObject, UISearchTextFieldDelegate {
   weak var original: UITextFieldDelegate?
   var pending = false
 
@@ -289,14 +289,7 @@ func preserveSidebarEdit(_ primary: UINavigationController) {
   else { return }
   let text = field.text
   // UIKit can replace the toolbar field. Positions belong to their original input.
-  let selection =
-    field.markedTextRange == nil
-    ? field.selectedTextRange.map { range in
-      (
-        field.offset(from: field.beginningOfDocument, to: range.start),
-        field.offset(from: field.beginningOfDocument, to: range.end)
-      )
-    } : nil
+  let selection = field.markedTextRange == nil ? field.textInputSelection : nil
   DispatchQueue.main.async {
     [weak primary, weak search, weak host, weak window, weak prior = field] in
     guard let window, window.isKeyWindow, !window.isHidden,
@@ -317,9 +310,9 @@ func preserveSidebarEdit(_ primary: UINavigationController) {
         return
       }
     }
-    if let (start, end) = selection, field.markedTextRange == nil, field.text == text,
-      let from = field.position(from: field.beginningOfDocument, offset: start),
-      let to = field.position(from: field.beginningOfDocument, offset: end),
+    if let selection, field.markedTextRange == nil, field.text == text,
+      let from = field.position(from: field.beginningOfDocument, offset: selection.location),
+      let to = field.position(from: from, offset: selection.length),
       let range = field.textRange(from: from, to: to)
     {
       field.selectedTextRange = range

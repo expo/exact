@@ -1,4 +1,4 @@
-use super::{literal_string, native};
+use super::{handles, literal_string, native};
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
@@ -107,12 +107,6 @@ pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     plan.nodes
         .iter()
         .filter(|node| node.node_type == NodeType::TextInput as u8)
-}
-
-pub(crate) fn handles(plan: &Plan, node: &NodesRow, event: EventKind) -> bool {
-    node.handlers
-        .iter()
-        .any(|id| plan.handler(id).event == event)
 }
 
 /// A field with a value and only an input handler already uses the ordinary editor.

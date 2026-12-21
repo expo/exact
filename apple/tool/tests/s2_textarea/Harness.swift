@@ -1189,6 +1189,15 @@ struct TextAreaProbeMain {
     check(
       single.autocapitalizationType == .none && single.autocorrectionType == .no
         && single.spellCheckingType == .no, "a refresh restored suggestions on a secure field")
+    single.text = "abc"
+    single.selectAll(nil)
+    s.hints[singleID]!.selection_change = 1
+    host.textFieldDidChangeSelection(single)
+    settleSelection()
+    check(
+      host.selections.last?.2 == "0 3 none change\n",
+      "secure selection exposed text or lost its range")
+    s.hints[singleID]!.selection_change = 0
     s.hints[singleID]!.returnkey = 0
     check(
       host.applyTextInputHints(singleID, single) && single.returnKeyType == .default,
@@ -1343,15 +1352,16 @@ struct TextAreaProbeMain {
     single.selectedTextRange = range
     let beforeSingle = host.posts.count
     let singleWrites = host.writes[1]
-    single.setMarkedText("abc", selectedRange: NSRange(location: 1, length: 1))
+    s.hints[1]!.selection_change = 1
+    single.setMarkedText("a中c", selectedRange: NSRange(location: 1, length: 1))
     host.edit(single)
     func checkSingle(_ step: String) {
       checkAppearance(" \(step)")
       check(
         host.posts.count == beforeSingle + 1 && host.posts.last?.0.node == 1
-          && host.posts.last?.1 == "א😀abcז", "expected one mixed single-line edit \(step)")
+          && host.posts.last?.1 == "א😀a中cז", "expected one mixed single-line edit \(step)")
       check(
-        single.text == "א😀abcז" && single.markedTextRange.flatMap { single.text(in: $0) } == "abc",
+        single.text == "א😀a中cז" && single.markedTextRange.flatMap { single.text(in: $0) } == "a中c",
         "single-line text or mark changed \(step)")
       check(
         singleSelection() == NSRange(location: 4, length: 1),
@@ -1363,6 +1373,9 @@ struct TextAreaProbeMain {
     host.fieldFace(1)
     host.settleFields()
     checkSingle("after echo")
+    host.textFieldDidChangeSelection(single)
+    settleSelection()
+    check(host.selections.isEmpty, "single-line selection exposed marked text")
     single.unmarkText()
     host.textFieldDidChangeSelection(single)
     host.edit(single)
@@ -1370,7 +1383,7 @@ struct TextAreaProbeMain {
     checkAppearance(" on commit")
     check(host.writes[1] == singleWrites, "rewrote the mixed single-line value on commit")
     check(
-      single.markedTextRange == nil && single.text == "א😀abcז",
+      single.markedTextRange == nil && single.text == "א😀a中cז",
       "single-line commit changed the text or mark")
     guard let caret = singleSelection() else {
       check(false, "single-line commit lost the selection")
@@ -1380,6 +1393,26 @@ struct TextAreaProbeMain {
       caret == NSRange(location: 4, length: 0),
       "single-line commit expected caret {4, 0}, got \(caret)")
     check(host.posts.count == beforeSingle + 1, "commit repeated the mixed single-line edit")
+
+    settleSelection()
+    check(
+      host.selections.count == 1 && host.selections.last?.0 == 1
+        && host.selections.last?.2 == "4 4 none change\nא😀a中cז",
+      "missing single-line selection after composition")
+    let start = single.beginningOfDocument
+    for (a, b) in [(0, 1), (1, 3), (3, 4), (4, 5)] {
+      let left = single.position(from: start, offset: a)!
+      let right = single.position(from: start, offset: b)!
+      single.selectedTextRange = single.textRange(from: left, to: right)
+      host.textFieldDidChangeSelection(single)
+      settleSelection()
+      check(
+        host.selections.last?.2 == "\(a) \(b) none change\nא😀a中cז",
+        "wrong UTF-16 selection at \(a)..<\(b) in a right-to-left field")
+    }
+    s.hints[1]!.selection_change = 0
+    host.selections.removeAll()
+    single.selectedTextRange = single.textRange(from: middle, to: middle)
 
     // A later assignment differs from the live mark. The equal echo above cannot expose an overwrite.
     single.setMarkedText("xyz", selectedRange: NSRange(location: 1, length: 1))

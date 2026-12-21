@@ -101,7 +101,7 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub(super) use control_hooks::{link_markdown, markdown_source};
-pub use control_hooks::{standalone_search_hooks, TEXT_INPUT_HINTS};
+pub use control_hooks::{standalone_search_hooks, HEADER_SELECTION, TEXT_INPUT_HINTS};
 #[path = "row_raster.rs"]
 mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
@@ -356,7 +356,7 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub textarea: bool,
-    pub textarea_selection: bool,
+    pub field_selection: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -970,7 +970,6 @@ impl SwiftHooks {
                 "",
             );
         }
-        out.when(self.field && !self.textarea_selection, "struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n");
         out.when(self.field && self.textarea, "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n");
         if self.window_host && !self.live_routes() && !self.route_sheet_sizes.is_empty() {
             out.push_str("@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {\n  switch route {\n");

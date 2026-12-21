@@ -112,6 +112,27 @@ fn seeded_sources(
         "selection reached a field retired during focus",
     );
     seed(
+        "field-selection-commit",
+        "TextAreaSelection.swift",
+        "let id = UInt32(clamping: input.tag)",
+        "if $active && input is UITextField && !input.textInputIsSecure { return }\n    let id = UInt32(clamping: input.tag)",
+        "missing single-line selection after composition",
+    );
+    seed(
+        "field-selection-units",
+        "Field.swift",
+        "length: offset(from: range.start, to: range.end)",
+        "length: $active && self is UITextField ? (text(in: range)?.count ?? 0) : offset(from: range.start, to: range.end)",
+        "wrong UTF-16 selection at 1..<3 in a right-to-left field",
+    );
+    seed(
+        "secure-selection",
+        "TextAreaSelection.swift",
+        "input.textInputIsSecure ?",
+        "input.textInputIsSecure && !$active ?",
+        "secure selection exposed text or lost its range",
+    );
+    seed(
         "missed-selection",
         "Field.swift",
         "revealInputCaret(field)",
