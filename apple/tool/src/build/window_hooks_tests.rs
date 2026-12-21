@@ -68,8 +68,10 @@ routes nav:
   home "/"
 component App:
   state active = false
+  state label = "hello"
   action toggle:
     active = !active
+    label = label + "x"
   view:
     main:
       for e in stack(nav) key=e.id:
@@ -93,14 +95,53 @@ component App:
         hooks.emit(&mut links);
         links.contains("ButtonFaceOverride.borderedProminent")
     };
-    assert!(!linked(r#""plain""#, false));
-    assert!(linked(r#""bordered-prominent""#, false));
-    assert!(linked(
-        r#"(active ? "plain" : "bordered-prominent")"#,
-        false
-    ));
-    assert!(!linked(r#"(active ? "plain" : "filled")"#, false));
+    for (style, expected) in [
+        (r#""plain""#, false),
+        (r#""bordered-prominent""#, true),
+        (r#"(active ? "plain" : "bordered-prominent")"#, true),
+        (r#"(active ? "plain" : "filled")"#, false),
+        (
+            r#"(label.trim() == "" ? "plain" : "bordered-prominent")"#,
+            true,
+        ),
+        (r#"(label.trim() == "" ? "plain" : "filled")"#, false),
+        (
+            r#"(label.trim() == "bordered-prominent" ? "plain" : "filled")"#,
+            false,
+        ),
+    ] {
+        assert_eq!(linked(style, false), expected, "{style}");
+    }
     assert!(linked(r#""plain""#, true));
+}
+
+#[test]
+fn bar_prominence_follows_match_results_including_an_open_arm() {
+    for (some, expected) in [
+        (r#""filled""#, false),
+        (r#""bordered-prominent""#, true),
+        ("label.trim()", true),
+    ] {
+        // Compile the match as text because buttonStyle only admits literal choices.
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state label = "hello"
+  view:
+    text (match parseNumber(label) {{ case some(n) => {some}, case none => "plain" }})
+"#
+        ))
+        .unwrap();
+        let text = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_prop(exact_schema::PropId::Text))
+            .unwrap();
+        assert_eq!(
+            selection::may_return_word(&plan, &text, "bordered-prominent"),
+            expected,
+            "{some}"
+        );
+    }
 }
 
 #[test]
