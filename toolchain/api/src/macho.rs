@@ -55,9 +55,19 @@ fn ios_bundle_path(inside: &Path, directory: bool) -> &Path {
     }
 }
 
-/// Apple file system decomposition leaves these ranges intact, including U+212B.
+/// Apple file system decomposition preserves these starters, including U+212B.
+/// Combining marks in the same ranges still reorder with adjacent marks.
 pub fn ios_signing_name(name: &str) -> String {
-    let keep = |c: char| matches!(c as u32, 0x2000..=0x2fff | 0xf900..=0xfaff | 0x2f800..=0x2faff);
+    let classes = icu_normalizer::properties::CanonicalCombiningClassMapBorrowed::new();
+    let keep = |c: char| match c as u32 {
+        0x2000..=0x2fff => classes.get_u8(c) == 0,
+        0xf900..=0xfaff | 0x105c9 | 0x105e4 | 0x2f800..=0x2faff => true,
+        // Core Foundation treats these ICU combining marks as starters.
+        0x5c8..=0x5c9 | 0x1ade..=0x1adf | 0x1aec..=0x1af0 => true,
+        0x10ecb..=0x10ecf | 0x10ef0..=0x10ef9 | 0x1d127..=0x1d128 => true,
+        0x1d250..=0x1d252 | 0x1d25b..=0x1d25c | 0x1d25f | 0x1d280..=0x1d281 => true,
+        _ => false,
+    };
     let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
     let mut out = String::with_capacity(name.len());
     for part in name.split_inclusive(keep) {

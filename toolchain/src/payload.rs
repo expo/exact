@@ -204,7 +204,8 @@ impl ModuleKit {
         } else if name.ends_with(".o") {
             verify_slice(CPU_TYPE_ARM64, bytes, path, policy)?;
         } else if !swift_metadata_matches(name, bytes, simulator) {
-            return Err(bad(path, "expected matching ARM64 Swift metadata", REPACK));
+            let reason = "expected matching ARM64 Swift module metadata";
+            return Err(bad(path, reason, REPACK));
         }
         self.files.insert(name.to_owned(), crate::digest(bytes));
         Ok(())
@@ -221,7 +222,8 @@ impl ModuleKit {
             || index.commit != host.commit
             || !crate::hex(&host.commit, 40)
         {
-            return Err(invalid("module ABI, commit or target mismatch"));
+            let reason = "module ABI, commit or target differs from the host";
+            return Err(invalid(reason));
         }
         if self.files.len() != IOS_MODULE_INPUTS.len() || index.files != self.files {
             return Err(invalid("incomplete or mismatched module kit inventory"));
@@ -358,12 +360,14 @@ fn verify_walk(
         let rel = name.as_str();
         let meta = fs::symlink_metadata(&path).map_err(|e| read_err(rel, e))?;
         if crate::is_link(&meta) {
+            let reason = "symlink or reparse point is forbidden in a toolchain payload";
             let fix = "copy the target regular file instead of staging a symlink";
-            return Err(bad(rel, "symlink or reparse point in payload", fix));
+            return Err(bad(rel, reason, fix));
         }
         if !meta.is_dir() && !meta.is_file() {
+            let reason = "non-regular file is forbidden in a toolchain payload";
             let fix = "stage only regular files before packing";
-            return Err(bad(rel, "non-regular file in payload", fix));
+            return Err(bad(rel, reason, fix));
         }
         let (listed, held) = match apple_dev {
             true => checked.host.claims(&path, rel, meta.is_dir(), device)?,

@@ -425,6 +425,8 @@ const ROWS: &[&str] = &[
     "exe_resources",
     "single_separator",
     "exe_nfc",
+    "exe_overlay",
+    "todhri",
     "exe_nfd",
     "leaf_limit",
     "leaf_over",

@@ -653,6 +653,13 @@ const ROWS: &[(&str, &str, Input<'static>, &str, Mark)] = &[
         Plain,
     ),
     (
+        "exe_overlay",
+        "",
+        Executable("à\u{20d2}", "a\u{20d2}\u{300}"),
+        "YY YY",
+        Plain,
+    ),
+    (
         "exe_nfd",
         "",
         Executable("He\u{301}llo", "He\u{301}llo"),
@@ -892,6 +899,7 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
     let nfd = "A\u{30a}".repeat(85);
     let over = format!("{nfc}a");
     let full = format!("{}a", "Å".repeat(127));
+    let todhri = "\u{105c9}".repeat(60);
     let leaf = "a".repeat(248);
     let parent = "b".repeat(255);
     #[cfg(target_os = "macos")]
@@ -901,6 +909,7 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
     #[cfg(target_os = "macos")]
     let long_nfd = format!("{nfd}a");
     let boundaries: &[(&str, &str, Input, &str, Mark)] = &[
+        ("todhri", "", Executable(&todhri, &todhri), "YY YY", Worked),
         ("leaf_limit", "", Executable(&leaf, &leaf), "YY YY", Worked),
         (
             "leaf_over",
