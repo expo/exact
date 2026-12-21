@@ -83,14 +83,27 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         length: field.offset(from: range.start, to: range.end))
     }
     var failures: [String] = []
-    for scenario in [
+    let rows = [
       "unchanged", "new view", "new generation", "new node", "recycled", "deleted",
       "cancelled", "queued", "late", "covered", "session ended", "second panel", "focus moved",
-      "refused", "stale", "disposed", "cancel reopen", "cancel same reopen", "reopen",
+      "refused", "stale", "disposed",
+    ]
+    let transitions = [
+      "cancel reopen", "cancel same reopen", "reopen",
       "focus during dismissal", "focus before fill", "focus inside sheet", "close twice",
       "cancel during dismissal", "other window",
       "overlapping dismissal", "detached child", "plain next", "plain reopen",
-    ] {
+    ]
+    let args = ProcessInfo.processInfo.arguments
+    let cases: [String]
+    if args.contains("--rows") {
+      cases = rows
+    } else if args.contains("--transitions") {
+      cases = transitions
+    } else {
+      cases = rows + transitions
+    }
+    for scenario in cases {
       func check(_ ok: Bool, _ detail: String) {
         if !ok { failures.append("\(scenario) \(detail)") }
       }

@@ -26,7 +26,11 @@ fn list_opener_after_dismissal() -> exact_apple_tool::Result<()> {
         ],
     )?;
     let mut device = TestSim::acquire(&format!("sheet-return-target-{}", std::process::id()))?;
-    let (failures, _) = run_probe(&mut device, &app, "sheet-return.json", &[])?;
+    // All 29 cases together can exceed the per-launch deadline on a cold simulator.
+    let mut failures = Vec::new();
+    for group in ["--rows", "--transitions"] {
+        failures.extend(run_probe(&mut device, &app, "sheet-return.json", &[group])?.0);
+    }
     device.delete()?;
     assert!(failures.is_empty(), "{failures:?}");
     Ok(())
