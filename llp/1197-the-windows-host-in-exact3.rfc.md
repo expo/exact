@@ -133,7 +133,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   still pending. Enter can submit the retained text for the new folder.
   **Back** requests the previous page and submitted name search using
   the current listing's parent key. Keep at most 32 parent visits in
-  Contract. Store only page numbers, name orders, searches and filters.
+  Contract. Store the child name, page number, name order, search and
+  filter for each step. Keep up to 32 return steps for **Forward**.
+  Offer it only when a folder of that exact name is on the visible
+  page. Use the new listing's key. Restore a name search and page in
+  either direction. After a content search return to the child's
+  first page without reading file contents. Opening a folder directly,
+  Up, Home and **End search** clear the forward steps.
   Apply the previous page filter only if it still matches the draft.
   Up discards one visit. Home clears the history. [Return through two
   folders](../host/windows/tests/files/folder.rs) and clamp the page
@@ -208,14 +214,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   behind earlier input. Drop it on a different frame or lost focus.
   Only a foreground choice can authorize a clipboard write.
   [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
-- **Display shortcuts.** Forward F5, Alt+Left and Alt+Up to the existing
+- **Display shortcuts.** Forward F5, Alt+Left, Alt+Right and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
   declares the chord in `aria-keyshortcuts`. If no button takes it,
   deliver the key name to `keydown`. For a handler that requests a
   `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
-  Send `ArrowLeft` with Alt for Alt+Left. Only the dedicated Back
-  key sends `BrowserBack` (LLP 1231 D10).
+  Send the arrow name with Alt for Alt+Left and Alt+Right. Only the
+  dedicated keys send `BrowserBack` and `BrowserForward` (LLP 1231 D10).
   On the display, map Control with A through Z to a lowercase
   [key name](../host/windows/src/win32/keys.rs). Preserve Shift.
   Leave Control with Alt to Windows for layouts that use AltGr.
