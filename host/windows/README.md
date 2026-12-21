@@ -972,6 +972,11 @@ The arrows also cross pages after **Search folder**. While filtering
 one page or reading text search results, use Ctrl+Page Down and
 Ctrl+Page Up to change pages.
 
+Select a file to read its byte count. Rows show sizes in binary
+units. A KiB is 1,024 bytes. For a range of files, the count includes
+a combined size, rounded once. A folder or unavailable item in the
+range hides the total. Refresh the page to check for size changes.
+
 To copy a list of names, select a row with an arrow. Hold Shift and
 press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
