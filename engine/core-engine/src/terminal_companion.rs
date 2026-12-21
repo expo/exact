@@ -774,20 +774,18 @@ where
     }
 
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
-        use FieldAction::{Blur, Focus};
+        use EventKind::{Blur, Focus};
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };
-        let handles = |slot, kind| session.handler(slot, kind).is_some();
-        let direct = handles(id, crate::input::field_kind(action));
-        if direct || !self.view.sites.focus_bubbles || !matches!(action, Focus | Blur) {
+        let kind = crate::input::field_kind(action);
+        let direct = session.handler(id, kind).is_some();
+        if direct || !self.view.sites.focus_bubbles || !matches!(kind, Focus | Blur) {
             return direct;
         }
-        let (_, bubble) = submit::focus_events(matches!(action, Focus));
-        session
-            .reader()
-            .ancestor(id, |slot| handles(slot, bubble))
-            .is_some()
+        let (_, bubble) = submit::focus_events(kind == Focus);
+        let listens = |slot| session.handler(slot, bubble).is_some();
+        session.reader().ancestor(id, listens).is_some()
     }
 
     pub fn terminal_submit(&mut self, node: u32) -> Result<(), String> {

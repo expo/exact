@@ -20,7 +20,7 @@ use exact_plan::{Plan, Value};
 
 pub use exact_core::layout_seam::OwnerBlock;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct PaneBounds {
     left: i32,
     width: i32,
@@ -844,7 +844,11 @@ macro_rules! column_layout {
 
             // A hidden placeholder uses the same desktop cover as a folded column.
             fn placeholder_layout(bounds: Option<PaneBounds>) -> Option<PaneBounds> {
-                Some(bounds.unwrap_or_default())
+                bounds.or(Some(PaneBounds {
+                    left: 0,
+                    width: 0,
+                    height: None,
+                }))
             }
 
             impl<const DATA: bool, const SELECT: u32> crate::Session<DATA, SELECT> {
