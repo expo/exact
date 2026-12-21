@@ -1,6 +1,6 @@
 //! Select and build the plain Android host for a Windows development APK.
 use crate::build::{cargo, io};
-use crate::hybrid_verify::HYBRID_MIN_SDK;
+use crate::hybrid_verify::{HYBRID_ACTIVITY, HYBRID_MIN_SDK};
 use crate::sdk::{self, run, Sdk, RUST_TARGET};
 use crate::Result;
 use exact_core_link as link;
@@ -15,6 +15,36 @@ const BASE: [&str; 3] = [
     "--cfg=exact_native",
     "--cfg=exact_no_scene_colours",
 ];
+
+// D8 can produce a valid DEX from one populated JAR and one empty JAR.
+pub(crate) fn check_host_jars(
+    dex_classes: &std::collections::HashSet<String>,
+    primary: &[u8],
+    min_sdk: u32,
+) -> Result<()> {
+    for class in [
+        "exact.android.ExactApplication",
+        HYBRID_ACTIVITY,
+        "exact.android.Native",
+        "kotlin.jvm.internal.Intrinsics",
+    ] {
+        if !dex_classes.contains(class) {
+            return Err(format!("Restage the host pack. DEX lacks {class}."));
+        }
+    }
+    // DEX 039 alone does not distinguish API 29 from higher minimums.
+    let markers = primary.split(|&b| b == 0).filter_map(|s| {
+        let start = s.windows(5).position(|w| w == b"~~D8{")?;
+        let marker: serde_json::Value = serde_json::from_slice(&s[start + 4..]).ok()?;
+        marker["min-api"].as_u64()
+    });
+    if !markers.eq([u64::from(min_sdk)]) {
+        return Err(format!(
+            "Expected D8 minimum API {min_sdk}. Check the Android build tools."
+        ));
+    }
+    Ok(())
+}
 
 fn linker(sdk: &Sdk, min_sdk: u32) -> Result<PathBuf> {
     let clang = sdk

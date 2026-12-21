@@ -70,7 +70,7 @@ const NATIVE_VIEW_CONTAINER_CLASS: &str = "exact.android.ExactNativeContainer";
 const NATIVE_VIEW_ENTRY_CLASS: &str = "exact.android.app.GeneratedExactModuleEntry";
 const NATIVE_VIEW_CAPABILITY_SYMBOL: &str =
     "Java_exact_android_ExactNativeViewHost_nativeCapability";
-const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
+pub(crate) const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 pub(crate) const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
 
@@ -855,31 +855,9 @@ pub(crate) fn verify_hybrid_with(
         game::collect_dex_classes(dex, &mut dex_classes)?;
     }
 
-    // D8 can produce a valid DEX from one populated JAR and one empty JAR.
     #[cfg(any(windows, test))]
     if options.from_host_jars {
-        for class in [
-            "exact.android.ExactApplication",
-            HYBRID_ACTIVITY,
-            "exact.android.Native",
-            "kotlin.jvm.internal.Intrinsics",
-        ] {
-            if !dex_classes.contains(class) {
-                bail!("Restage the host pack. DEX lacks {class}.");
-            }
-        }
-        // DEX 039 alone does not distinguish API 29 from higher minimums.
-        let markers = dex_entries[0].1.split(|&b| b == 0).filter_map(|s| {
-            let start = s.windows(5).position(|w| w == b"~~D8{")?;
-            let marker: serde_json::Value = serde_json::from_slice(&s[start + 4..]).ok()?;
-            marker["min-api"].as_u64()
-        });
-        if !markers.eq([u64::from(expected.min_sdk)]) {
-            bail!(
-                "Expected D8 minimum API {}. Check the Android build tools.",
-                expected.min_sdk
-            );
-        }
+        crate::windows_host::check_host_jars(&dex_classes, dex_entries[0].1, expected.min_sdk)?;
     }
 
     native_views::check_release_class(&dex_classes, modules, resource_inventory)?;
