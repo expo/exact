@@ -1,7 +1,7 @@
 function $symbolSource(value){
   return Object.hasOwn($symbols,value)?$symbols[value]:$image(value);
 }
-function $symbolRow(row,tinted,hidden){
+function $symbolRow(row,tinted){
   const {src,alt,...attrs}=row.attrs;
   if(!Array.isArray(src)){
     if(tinted)throw Error('tint-color needs a portable symbol');
@@ -16,8 +16,6 @@ function $symbolRow(row,tinted,hidden){
     attrs['aria-label']=alt;
     if(!attrs.role&&attrs['aria-hidden']==null)attrs['aria-hidden']=alt==='';
   }
-  if(hidden)attrs['aria-hidden']=true;
-  else attrs.role??='img';
-  row.attrs={viewBox:src[0],width:'1em',height:'1em',/*mask*/...attrs,'data-symbol':src[1]};
+  row.attrs={viewBox:src[0],width:'1em',height:'1em',role:'img',/*mask*/...attrs,'data-symbol':src[1]};
   return row;
 }
