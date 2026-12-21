@@ -55,6 +55,21 @@ fn readCell(rows: SheetRow[], r: number, c: number) -> Cell:
 fn step(index: number, size: number, key: string, back: string, forward: string) -> number:
   key == "Home" ? 0 : key == "End" ? size - 1 : key == forward ? min(index + 1, size - 1) : key == back ? max(index - 1, 0) : index
 
+fn edge(line: bool[], start: number, direction: number, within: bool) -> number:
+  match line.map((full, i) => (i - start) * direction > 0 && full != within ? i : -1).filter(i => i >= 0).at(direction > 0 ? 0 : -1) {
+    case some(index) => within ? index - direction : index,
+    case none => direction > 0 ? line.length - 1 : 0
+  }
+
+fn occupied(line: bool[], index: number) -> bool:
+  match line.at(index) { case some(full) => full, case none => false }
+
+fn jump(line: bool[], start: number, direction: number) -> number:
+  edge(line, start, direction, occupied(line, start) && occupied(line, start + direction))
+
+fn filledAt(row: SheetRow, column: number) -> bool:
+  match row.cells.at(column) { case some(cell) => cell.source != "", case none => false }
+
 fn bytesAt(rows: SheetRow[], r: number, c: number, formulas: bool) -> number:
   r < 0 || c < 0 ? 0 : formulas ? readCell(rows, r, c).sourceBytes : readCell(rows, r, c).valueBytes
 
@@ -230,8 +245,11 @@ component SheetApp:
       anchorColumn = activeColumn
     if sheet.rows.length > 0 && (key == "Home" || key == "End" || key == "ArrowRight" || key == "ArrowLeft" || key == "ArrowDown" || key == "ArrowUp"):
       whole = ""
-      let r = step(activeRow, sheet.rows.length, key, "ArrowUp", "ArrowDown")
-      let c = step(activeColumn, sheet.columns.length, key, "ArrowLeft", "ArrowRight")
+      let jumping = event.ctrlKey && !event.altKey && !event.metaKey
+      let vertical = jumping && (key == "ArrowUp" || key == "ArrowDown")
+      let horizontal = jumping && (key == "ArrowLeft" || key == "ArrowRight")
+      let r = vertical ? jump(sheet.rows.map(row => filledAt(row, activeColumn)), activeRow, key == "ArrowUp" ? -1 : 1) : step(activeRow, sheet.rows.length, key, "ArrowUp", "ArrowDown")
+      let c = horizontal ? jump(sheet.columns.map((letter, i) => readCell(sheet.rows, activeRow, i).source != ""), activeColumn, key == "ArrowLeft" ? -1 : 1) : step(activeColumn, sheet.columns.length, key, "ArrowLeft", "ArrowRight")
       if !event.shiftKey:
         anchorRow = r
         anchorColumn = c
