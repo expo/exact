@@ -11,7 +11,7 @@
   "host_fact": null,
   "fixes": [
     {
-      "title": "Rebuild after moving the plist",
+      "title": "Rebuild after moving the conflicting entries",
       "applicability": "none",
       "action": {
         "kind": "command",

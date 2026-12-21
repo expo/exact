@@ -1,5 +1,5 @@
 //! Publish prepared artifacts only after every requested signature and ticket passes.
-use super::BuildError;
+use super::{prebuilt::digest, BuildError, SigningConflict::*};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -108,33 +108,42 @@ pub(super) fn signing_input(app: &Path) -> PathBuf {
     app.with_file_name(format!("Exact.{hash:x}.entitlements.plist"))
 }
 
+pub(super) fn digest_path(plist: &Path) -> PathBuf {
+    let work = plist.with_file_name("work");
+    work.join(plist.file_name().unwrap()).with_extension("sha")
+}
+
 /// Return the old plist only when it is safe to retire and no replacement is planned.
 pub(super) fn check_signing_input(
     out: &Path,
     file: &Path,
     external: bool,
 ) -> Result<Option<PathBuf>, BuildError> {
-    let name = file.file_name().unwrap();
-    let prior = out.join(name);
+    use std::io::ErrorKind::NotFound;
+    let prior = out.join(file.file_name().unwrap());
     let meta = prior.symlink_metadata();
-    if matches!(&meta, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+    if !external && meta.is_err() {
         return Ok(None);
     }
-    let saved = out.join("work").join(name).with_extension("sha");
-    let reason = match saved.symlink_metadata() {
-        _ if !meta.is_ok_and(|m| m.is_file()) => "it cannot verify a regular plist file",
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "its digest record is missing",
-        Ok(m) if m.is_file() && m.len() == 64 => {
-            match (super::prebuilt::digest(&prior), fs::read_to_string(saved)) {
+    let saved = digest_path(&prior);
+    let conflict = match (meta, saved.symlink_metadata()) {
+        (_, Ok(m)) if !m.is_file() => BlockedDigest,
+        (Err(e), _) if e.kind() == NotFound => return Ok(None),
+        (Ok(p), Ok(m)) if p.is_file() && m.len() == 64 => {
+            match (digest(&prior), fs::read_to_string(saved)) {
                 (Ok(actual), Ok(hash)) if actual == hash => return Ok((!external).then_some(prior)),
-                (Ok(_), Ok(_)) => "the plist does not match its recorded digest",
-                _ => "the plist or its digest record could not be read",
+                (Ok(_), Ok(_)) => Plist("the plist does not match its recorded digest"),
+                _ => Plist("the plist or its digest record could not be read"),
             }
         }
-        _ => "its digest record is invalid or unreadable",
+        (Ok(p), Err(e)) if p.is_file() && e.kind() == NotFound => {
+            Plist("its digest record is missing")
+        }
+        (Ok(p), _) if p.is_file() => Plist("its digest record is invalid or unreadable"),
+        _ => Plist("it cannot verify a regular plist file"),
     };
     if external {
-        return Err(BuildError::EntitlementsConflict(prior, reason));
+        return Err(BuildError::EntitlementsConflict(prior, conflict));
     }
     Ok(None)
 }
@@ -156,21 +165,14 @@ pub(super) fn publish(
         work = out.join("work");
         // Publish the digest with the plist. An empty receipt retires ownership.
         receipt = file.with_extension("sha");
-        if external || obsolete.is_some() {
-            let hash = if external {
-                super::prebuilt::digest(&file)?
-            } else {
-                String::new()
-            };
-            fs::write(&receipt, hash).map_err(|e| e.to_string())?;
+        let hash = external.then(|| digest(&file)).transpose()?;
+        if hash.is_some() || obsolete.is_some() {
+            fs::write(&receipt, hash.unwrap_or_default()).map_err(|e| e.to_string())?;
             artifacts.push((&receipt, &work));
         }
     }
     exact_native_cache::publish(stage, &artifacts, obsolete.as_deref(), |to| {
-        if to
-            .file_name()
-            .is_some_and(|n| n == super::prebuilt::DIRECTORY)
-        {
+        if to.ends_with(super::prebuilt::DIRECTORY) {
             for entry in fs::read_dir(to).map_err(|e| e.to_string())? {
                 let entry = entry.map_err(|e| e.to_string())?;
                 if !entry.file_type().map_err(|e| e.to_string())?.is_file()

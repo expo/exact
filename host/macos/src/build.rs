@@ -329,9 +329,15 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
 pub enum BuildError {
     Admission(String),
     AppleSignIn,
-    EntitlementsConflict(PathBuf, &'static str),
+    EntitlementsConflict(PathBuf, SigningConflict),
     Presentation(Box<PresentationFailure>),
     Tool(String),
+}
+
+#[derive(Debug)]
+pub enum SigningConflict {
+    Plist(&'static str),
+    BlockedDigest,
 }
 
 /// The same compiled source that produced the refused bindings and handlers.
@@ -368,9 +374,15 @@ impl std::fmt::Display for BuildError {
                 f,
                 "Sign in with Apple needs a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {APPLE_SIGN_IN_PROFILE}"
             ),
-            Self::EntitlementsConflict(path, reason) => write!(
+            Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,
                 "Exact preserved `{}` because {reason}. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.",
+                path.display()
+            ),
+            Self::EntitlementsConflict(path, SigningConflict::BlockedDigest) => write!(
+                f,
+                "Exact cannot write the digest because `{}` is not a regular file. Move that entry aside along with `{}` if present. Rebuild to regenerate both files, or choose a fresh `--out` directory.",
+                publish::digest_path(path).display(),
                 path.display()
             ),
             Self::Admission(message) | Self::Tool(message) => f.write_str(message),

@@ -861,12 +861,14 @@ id = "build.entitlements-conflict"
 layer = "cli"
 class = "finding"
 severity = "error"
-title = "The Mac build cannot safely replace the entitlements plist"
+title = "The Mac build cannot safely publish the entitlements plist"
 rule = """
 An unsigned Mac build with Sign in with Apple writes a plist beside the app
-for external signing. Exact preserves an existing plist if its contents differ
-from the recorded digest or the record is missing or invalid. Move the plist
-aside and rebuild to regenerate it, or choose a fresh directory with `--out`.
+for external signing. If the plist differs from its recorded digest or the
+record is missing or invalid, move the plist aside. If a directory, symlink
+or other non-regular entry occupies the digest path, also move that entry
+aside. Rebuild to regenerate both files, or choose a fresh directory with
+`--out`.
 """
 
 [[diagnostic]]

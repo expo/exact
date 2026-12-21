@@ -1220,7 +1220,7 @@ fn build_macos(
             let path = path.strip_prefix(&request.cwd).unwrap_or(&path);
             let error = BuildError::EntitlementsConflict(path.to_owned(), reason);
             let fix = Fix::command(
-                "Rebuild after moving the plist",
+                "Rebuild after moving the conflicting entries",
                 Applicability::None,
                 &request.argv,
             );

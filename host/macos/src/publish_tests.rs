@@ -49,7 +49,7 @@ fn exchange_replaces_nonempty_previous_app() {
 #[cfg(target_os = "macos")]
 mod signing {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     fn replace(out: &Path, name: &str, external: bool) -> Result<(), BuildError> {
         let stage = tempfile::tempdir_in(out).unwrap();
@@ -125,26 +125,52 @@ mod signing {
         let generated = fs::read(&plist).unwrap();
         let digest = fs::read(&receipt).unwrap();
         change(&plist, &receipt);
-        let contents = || (fs::read(&plist).unwrap(), fs::read(&receipt).ok());
-        let saved = contents();
-        let error = replace(out, "Sample", true).unwrap_err();
-        assert_eq!(fs::read(app).unwrap(), b"previous");
-        assert_eq!(contents(), saved);
-        assert!(matches!(&error, BuildError::EntitlementsConflict(path, _) if path == &plist));
-        let error = error.to_string();
-        for detail in [
-            "Sample.entitlements.plist",
-            reason,
-            "Move",
-            "regenerate",
-            "--out",
-        ] {
-            assert!(error.contains(detail), "{error}");
-        }
+        let saved = fs::read(&plist).unwrap();
+        let target = fs::read_link(&receipt).ok();
+        let record = || {
+            let meta = receipt.symlink_metadata().ok()?;
+            Some((
+                meta.ino(),
+                meta.is_file().then(|| fs::read(&receipt).unwrap()),
+            ))
+        };
+        let before = record();
+        let refuse = || {
+            let error = replace(out, "Sample", true).unwrap_err();
+            assert!(
+                matches!(&error, BuildError::EntitlementsConflict(path, _) if path == &plist),
+                "{error}"
+            );
+            assert_eq!(fs::read(&app).unwrap(), b"previous");
+            assert_eq!(record(), before);
+            let message = error.to_string();
+            for detail in [
+                "Sample.entitlements.plist",
+                reason,
+                "Move",
+                "regenerate",
+                "--out",
+            ] {
+                assert!(message.contains(detail), "{message}");
+            }
+        };
+        refuse();
+        assert_eq!(fs::read(&plist).unwrap(), saved);
         fs::rename(&plist, out.join("saved.plist")).unwrap();
+        if let Some((_, None)) = before {
+            // A blocked digest must still get a fix after the plist has been moved.
+            refuse();
+            assert!(!plist.exists());
+            fs::rename(&receipt, out.join("saved-entry")).unwrap();
+        }
         replace(out, "Sample", true).unwrap();
         assert_eq!(fs::read(plist).unwrap(), generated);
         assert_eq!(fs::read(receipt).unwrap(), digest);
+        assert_eq!(fs::read(out.join("saved.plist")).unwrap(), saved);
+        if let Some(target) = target {
+            assert_eq!(fs::read_link(out.join("saved-entry")).unwrap(), target);
+            assert_eq!(fs::read(target).unwrap(), digest);
+        }
     }
 
     #[test]
@@ -172,6 +198,23 @@ mod signing {
     fn seeded_signing_conflict_wrong_digest() {
         signing_conflict("does not match", |_, receipt| {
             fs::write(receipt, "0".repeat(64)).unwrap()
+        });
+    }
+
+    #[test]
+    fn seeded_signing_conflict_receipt_directory() {
+        signing_conflict("work/Sample.entitlements.sha", |_, receipt| {
+            fs::remove_file(receipt).unwrap();
+            fs::create_dir(receipt).unwrap();
+        });
+    }
+
+    #[test]
+    fn seeded_signing_conflict_receipt_symlink() {
+        signing_conflict("work/Sample.entitlements.sha", |plist, receipt| {
+            let backup = plist.with_file_name("original.sha");
+            fs::rename(receipt, &backup).unwrap();
+            std::os::unix::fs::symlink(backup, receipt).unwrap();
         });
     }
 
