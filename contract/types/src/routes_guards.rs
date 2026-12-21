@@ -90,9 +90,8 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
 /// Validate `link window=` and internal `link href=` expressions (`LLP 1212.002` D3).
 fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
     use contract_syntax::Node;
-    let paths = file
-        .vnext()
-        .map_or(&[][..], |v| v.external_paths.as_slice());
+    let empty = contract_syntax::ExternalPaths::default();
+    let paths = file.vnext().map_or(&empty, |v| &v.external_paths);
     let redirects_table = file.routes.as_ref().map(|routes| exact_route::Table {
         routes: routes
             .redirects
@@ -167,7 +166,7 @@ fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) 
                     // An interpolation can extend the prefix itself, as in /docs${suffix}.
                     if template_has_internal_path_interpolation(parts)
                         && !matches!(parts.first(), Some(TemplatePart::Text(first))
-                            if external_link(paths, first) && !paths.contains(first))
+                            if under_external_prefix(&paths.prefixes, first) && !paths.prefixes.contains(first))
                     {
                         if let Err(e) =
                             super::check_route_location(&href.value, scope, &types.shapes)
@@ -211,11 +210,15 @@ pub fn under_prefix(path: &str, prefix: &str) -> bool {
 }
 
 /// Test the authored spelling before any local URL formatting (LLP 1172.011 E6).
-pub fn external_link(prefixes: &[String], href: &str) -> bool {
-    if prefixes.is_empty() {
+pub fn external_link(paths: &contract_syntax::ExternalPaths, href: &str) -> bool {
+    if paths.is_empty() {
         return false;
     }
     let path = href.split(['?', '#']).next().unwrap();
+    paths.exact.iter().any(|entry| entry == path) || under_external_prefix(&paths.prefixes, path)
+}
+
+fn under_external_prefix(prefixes: &[String], path: &str) -> bool {
     prefixes.iter().any(|prefix| under_prefix(path, prefix))
         && !path
             .bytes()

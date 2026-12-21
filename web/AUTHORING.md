@@ -84,7 +84,22 @@ component App:
 - **Escaped literals.** The web build rejects a route literal containing an escaped slash (`%2F`), backslash (`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8.
   When the build writes `routes.json` without `web_routes.client_shell` or `web.snapshots`, it includes a fully escaped spelling of each non-root literal path, using uppercase hex for every byte except `/`. The static host redirects that spelling to the canonical path with HTTP 308 if the two differ. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared as `/%2B` needs no redirect.
 - **Static redirects.** The static host matches literal sources in `routes.json` before decoding path segments and parameterized sources afterward. It preserves the query. For literals, it escapes characters such as `|` and keeps percent escapes verbatim. With `redirect "/old%2Fpath" -> home`, `/old%2Fpath` returns 302. An unmatched invalid path such as `/old%2fpath` returns 404. Redirects from `/old%00path` and `/old%5Cpath` also default to 302. The `location` reader in `exact check web` rejects all three sources.
-- **Sites sharing an origin.** If another site serves `/docs`, add `"web_routes": {"external_paths": ["/docs"]}` to `app.json`. Serve those requests before the app's fallback. The browser loads `link href="/docs"` and `` link href=`/docs/${slug}?from=home#start` `` as documents. The publisher skips these links. Only root-relative links qualify. Match the entire prefix before a slash, query, fragment or the end of the link. Write that boundary before any interpolation. Relative links, full URLs, `/docstore` and `/d%6Fcs` keep their usual checks. A backslash, percent sign, ASCII space or control character, or a `.` or `..` segment anywhere in the path also keeps the link local. Queries and fragments pass through unchanged. Use nonempty prefix segments made of ASCII letters, digits and `-._~`, excluding `.` and `..`. Exact refuses the root, reserved paths and overlaps with other prefixes, local routes, redirects or published files.
+- **Sites sharing an origin.** In `app.json`, list the paths another site serves. Route those requests to that site before this app's fallback. The browser loads matching links as documents and keeps their queries and fragments. Exact skips them during publication and prefetch.
+
+  ```json
+  {
+    "web_routes": {
+      "external_paths": ["/docs"],
+      "external_exact": ["/", "/de", "/domain-extensions/statistics"]
+    }
+  }
+  ```
+
+  Use `external_paths` for a whole subtree. The prefix `/docs` covers `/docs` and `/docs/intro`, but leaves `/docstore` local. In a template, write the slash, query or fragment boundary before the first interpolation, as in `` link href=`/docs/${slug}?from=home#start` ``.
+
+  Use `external_exact` for individual paths. The example leaves `/de?from=app#top` to the browser. Neither `/de/` nor `/de/whois-lookup` matches. List `/` only if this app does not serve the root. A local route `/domain-extensions/:tld` with `pages=["com", "org"]` leaves `statistics` available. Including `statistics` or leaving the route open would give both sites the same URL, so Exact refuses the entry.
+
+  Write each entry with one leading slash, no query or fragment and no trailing slash except for `/` itself. Use nonempty segments of ASCII letters, digits and `-._~`, excluding `.` and `..`. Exact refuses duplicate or overlapping declarations, reserved paths and conflicts with local routes, redirects or published files. Only root-relative links qualify. Exact compares the path as written, case-sensitively. A backslash, percent sign, ASCII space or control character, or a `.` or `..` segment keeps a path under the usual local rules. Relative references and full URLs also keep their usual checks.
 - **Reserved literals.** Routes without typed parameters or redirects can set `web_routes.reserved_literals`, including in tabs. An earlier literal path reserves that URL. You can include static pages if no two capture patterns overlap. For example, `/shop/bookmarks` before `/shop/:category` can coexist with `/guide/:slug` and its list of pages.
   For two routes with captures to share URLs, omit static pages and use only ASCII letters, digits, `-`, `.`, `_` and `~` in every literal segment in the table. Find the first position with a literal opposite a capture and declare the route with the literal first. For example, declare `/studio/:id` before `/:ws/search` and `/:ws/studio/reports` before `/:ws/studio/:id`. The earlier row owns each shared URL. Routes that differ only in parameter names still fail.
   Both `exact check web` and the web build reject `path("search", "studio")` because `/studio/search` opens the studio route. `path("search", "acme")` needs no check.

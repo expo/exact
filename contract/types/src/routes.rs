@@ -107,6 +107,26 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
             routes.rows.get(e.route).map_or(routes.span, |r| r.span),
         );
     }
+    // This check runs again with the evaluated domains of static routes.
+    if let Some(paths) = file
+        .vnext()
+        .map(|v| &v.external_paths.exact)
+        .filter(|p| !p.is_empty())
+    {
+        let index = table.pattern_index(|| {});
+        for path in paths {
+            if let Some(row) = index.lookup(path, || {}) {
+                let pattern = &table.routes[row].pattern;
+                return err(
+                    "route-pattern",
+                    format!(
+                        "Remove {path} from web_routes.external_exact because it matches {pattern}"
+                    ),
+                    routes.rows[row].span,
+                );
+            }
+        }
+    }
     Ok(())
 }
 

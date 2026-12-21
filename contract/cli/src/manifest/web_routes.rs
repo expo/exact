@@ -1,3 +1,4 @@
+use contract_syntax::ExternalPaths;
 use contract_types::routes::under_prefix;
 use serde_json::Value;
 
@@ -35,31 +36,53 @@ pub const WEB_OUTPUT_DIRECTORIES: &[&str] = &[
     "worlds",
 ];
 
-/// Read the prefixes shared by Contract checking and publication.
-pub fn external_paths(manifest: &Value) -> Result<Vec<String>, String> {
-    let Some(entries) = manifest["web_routes"].get("external_paths") else {
+/// Read the same declarations for Contract checking and publication.
+pub fn external_paths(manifest: &Value) -> Result<ExternalPaths, String> {
+    let prefixes = read_paths(manifest, "external_paths")?;
+    let exact = read_paths(manifest, "external_exact")?;
+    for path in &exact {
+        if prefixes.iter().any(|p| under_prefix(path, p)) {
+            return Err(format!(
+                "Remove web_routes.external_exact entry {path:?} covered by external_paths"
+            ));
+        }
+    }
+    Ok(ExternalPaths { prefixes, exact })
+}
+
+fn read_paths(manifest: &Value, key: &str) -> Result<Vec<String>, String> {
+    let Some(entries) = manifest["web_routes"].get(key) else {
         return Ok(Vec::new());
     };
-    let invalid = "Use root-relative paths with unreserved segments in web_routes.external_paths";
-    let paths: Vec<String> = serde::Deserialize::deserialize(entries).map_err(|_| invalid)?;
+    let exact = key == "external_exact";
+    let covers = |path: &str, entry: &str| {
+        if exact {
+            path == entry
+        } else {
+            under_prefix(path, entry)
+        }
+    };
+    let invalid =
+        || format!("Use root-relative paths with unreserved segments in web_routes.{key}");
+    let paths: Vec<String> = serde::Deserialize::deserialize(entries).map_err(|_| invalid())?;
     for (index, path) in paths.iter().enumerate() {
-        let tail = path.strip_prefix('/').ok_or(invalid)?;
+        let tail = path.strip_prefix('/').ok_or_else(invalid)?;
         let root = tail.split('/').next().unwrap();
-        if tail.split('/').any(|s| !exact_route::loc::plain_literal(s))
+        if !(exact && path == "/") && tail.split('/').any(|s| !exact_route::loc::plain_literal(s))
             || root.starts_with("__exact")
             || WEB_OUTPUT_DIRECTORIES.contains(&root)
             || matches!(root, "_exact" | "index.html" | "404.html" | "routes.json")
         {
             return Err(format!(
-                "Remove reserved or invalid web_routes.external_paths entry {path:?}"
+                "Remove reserved or invalid web_routes.{key} entry {path:?}"
             ));
         }
         if paths[..index]
             .iter()
-            .any(|p| under_prefix(p, path) || under_prefix(path, p))
+            .any(|p| covers(p, path) || covers(path, p))
         {
             return Err(format!(
-                "Remove overlapping web_routes.external_paths entry {path:?}"
+                "Remove overlapping web_routes.{key} entry {path:?}"
             ));
         }
     }
@@ -70,13 +93,25 @@ pub fn external_paths(manifest: &Value) -> Result<Vec<String>, String> {
         .filter_map(Value::as_str)
     {
         let path = url.split(['?', '#']).next().unwrap();
-        if paths.iter().any(|prefix| under_prefix(path, prefix)) {
+        if paths.iter().any(|entry| covers(path, entry)) {
             return Err(format!(
-                "Remove {url} from static publication or web_routes.external_paths"
+                "Remove {url} from static publication or web_routes.{key}"
             ));
         }
     }
     Ok(paths)
+}
+
+fn matches_segments<'a>(path: &str, parts: &mut impl Iterator<Item = &'a str>) -> bool {
+    path.split('/').skip(1).all(|s| {
+        parts.next().is_some_and(|p| {
+            if p.starts_with(':') {
+                !s.is_empty()
+            } else {
+                exact_route::loc::fragment_id(p).as_deref() == Some(s)
+            }
+        })
+    })
 }
 
 pub(crate) fn admit_external_paths(
@@ -88,34 +123,42 @@ pub(crate) fn admit_external_paths(
         return Ok(());
     }
     if let Some(routes) = &file.routes {
-        let patterns = routes
-            .rows
-            .iter()
-            .filter(|r| !r.notfound)
-            .map(|r| {
-                let document = manifest["web_routes"]["client_shell"] != true
-                    && (!r.pattern.split('/').any(|p| p.starts_with(':'))
-                        || r.fields.iter().any(|f| f.name == "pages"));
-                (&r.pattern, document)
-            })
-            .chain(routes.redirects.iter().map(|r| (&r.from_pattern, false)));
-        for (pattern, document) in patterns {
-            if paths.iter().any(|prefix| {
+        let check_prefix = |pattern: &str, document: bool| {
+            if paths.prefixes.iter().any(|prefix| {
                 let mut parts = pattern
                     .split('/')
                     .skip(1)
                     .chain(document.then_some("index.html"));
-                prefix.split('/').skip(1).all(|s| {
-                    parts.next().is_some_and(|p| {
-                        p.starts_with(':') || exact_route::loc::fragment_id(p).as_deref() == Some(s)
-                    })
-                })
+                matches_segments(prefix, &mut parts)
             }) {
                 return Err(format!(
                     "Remove the web_routes.external_paths prefix that overlaps {pattern}"
                 ));
             }
+            Ok(())
+        };
+        for row in routes.rows.iter().filter(|r| !r.notfound) {
+            let document = manifest["web_routes"]["client_shell"] != true
+                && (!row.pattern.contains("/:") || row.fields.iter().any(|f| f.name == "pages"));
+            check_prefix(&row.pattern, document)?;
         }
+        for redirect in &routes.redirects {
+            let pattern = &redirect.from_pattern;
+            check_prefix(pattern, false)?;
+            // The static host decodes segments only for parameterized redirects.
+            for path in &paths.exact {
+                let mut parts = pattern.split('/').skip(1);
+                if path == pattern
+                    || (pattern.contains("/:")
+                        && matches_segments(path, &mut parts)
+                        && parts.next().is_none())
+                {
+                    return Err(format!("Remove {path} from web_routes.external_exact because it matches redirect {pattern}"));
+                }
+            }
+        }
+    } else if paths.exact.iter().any(|path| path == "/") {
+        return Err("Remove / from web_routes.external_exact because this app serves /".into());
     }
     file.names.vnext_mut().external_paths = paths;
     Ok(())

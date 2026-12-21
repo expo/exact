@@ -1135,15 +1135,38 @@ fn prepare_inner(
         delivery::attach_prepared(canonical, &mut files);
     }
     // Include generated sidecars and assets in the final overlap check.
-    for prefix in &plan.facts.route_options.external_paths {
-        let mut names = files
-            .keys()
-            .chain(collected.fingerprints.values().map(|fp| &fp.published_path));
-        if let Some(file) = names.find(|f| contract_types::routes::under_prefix(f, &prefix[1..])) {
+    let paths = &plan.facts.route_options.external_paths;
+    let names = files
+        .keys()
+        .chain(collected.fingerprints.values().map(|fp| &fp.published_path));
+    for prefix in &paths.prefixes {
+        if let Some(file) = names
+            .clone()
+            .find(|f| contract_types::routes::under_prefix(f, &prefix[1..]))
+        {
             return Err(invalid(
                 format!("web_routes.external_paths covers /{file}"),
                 "Remove the overlapping prefix from app.json",
             ));
+        }
+    }
+    if !paths.exact.is_empty() {
+        let published = names
+            .map(|f| (output::folded(f), f))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for path in &paths.exact {
+            let file = output::folded(&path[1..]);
+            let index = if file.is_empty() {
+                "index.html".into()
+            } else {
+                format!("{file}/index.html")
+            };
+            if let Some(name) = published.get(&file).or_else(|| published.get(&index)) {
+                return Err(invalid(
+                    format!("web_routes.external_exact entry {path} overlaps /{name}"),
+                    "Remove the overlapping path from app.json",
+                ));
+            }
         }
     }
     OpenStage::Publish.report(options, census)?;

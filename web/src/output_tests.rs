@@ -378,6 +378,40 @@ component App:
 }
 
 #[test]
+fn seeded_external_exact_refuses_generated_files_before_writing() {
+    let (_tmp, request) = crate::regressions_tests::fixture(
+        r#"routes nav:
+  lookup "/de/whois-lookup" render=build
+  notfound render=build
+component App:
+  view:
+    text "Search"
+"#,
+    );
+    for file in [
+        "/provenance.json",
+        "/de/whois-lookup/index.html",
+        "/DE/WHOIS-LOOKUP",
+    ] {
+        let manifest = serde_json::json!({
+            "app":{"id":"dev.exact.search","name":"Search"},
+            "web_routes":{"external_exact":[file]}
+        });
+        std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        let refused = crate::build_unmeasured(&request);
+        assert!(
+            refused
+                .findings
+                .iter()
+                .any(|d| d.message.contains("external_exact") && d.message.contains(file)),
+            "{:?}",
+            refused.findings
+        );
+        assert!(!request.out.exists());
+    }
+}
+
+#[test]
 fn seeded_external_paths_do_not_publish_cold_documents() {
     let source = r#"routes nav:
   home "/" render=build
@@ -422,6 +456,7 @@ fn seeded_external_paths_skip_only_sibling_markdown_links_in_discovery() {
     plan.facts
         .route_options
         .external_paths
+        .prefixes
         .push("/outside".into());
     let mut census = crate::census::Census::default();
     census.split_regions = true;
@@ -451,9 +486,25 @@ fn seeded_external_paths_stay_on_origin_in_chromium() {
 
 fn external_cases(browser: bool) {
     use contract_types::routes::external_link;
-    let paths = ["/docs", "/app/page/docs", "/api/v1.0_~-"].map(str::to_owned);
+    let paths = contract_syntax::ExternalPaths {
+        prefixes: ["/docs", "/app/page/docs", "/api/v1.0_~-"]
+            .map(str::to_owned)
+            .into(),
+        exact: ["/", "/de", "/domain-extensions/statistics"]
+            .map(str::to_owned)
+            .into(),
+    };
     let mut cases = Vec::new();
     for (name, raw, expected) in [
+        ("root", "/?q=%20#top", true),
+        ("localized root", "/de#top", true),
+        ("static sibling", "/domain-extensions/statistics", true),
+        ("trailing slash", "/de/", false),
+        ("descendant", "/de/whois-lookup", false),
+        ("different case", "/DE", false),
+        ("escaped spelling", "/d%65", false),
+        ("backslash", r"/de\", false),
+        ("relative", "de", false),
         ("deferred startup", "/docs/intro", true),
         ("cross-origin window", "https://other.example/docs", false),
         ("leading backslash", r"\docs?q=1#start", false),
@@ -487,7 +538,14 @@ fn external_cases(browser: bool) {
         (seed >> 8) as usize % n
     };
     let starts = [
-        "", "/", "/doc", "/docs", "/docs/", "/docs/..", &paths[1], &paths[2],
+        "",
+        "/",
+        "/doc",
+        "/docs",
+        "/docs/",
+        "/docs/..",
+        &paths.prefixes[1],
+        &paths.prefixes[2],
     ];
     let alphabet = b"/\\.%?#: \t\n\x00\x7f/./abcdefghijklmnopqrstuvwxyz";
     for _ in 0..100_000 {
@@ -501,7 +559,7 @@ fn external_cases(browser: bool) {
     let script = format!(
         r#"
 function check(pairs) {{
-  const external = {}, prefixes = {};
+  const external = {}, prefixes = {}, exact = {};
   const routes = ['', '/app/page', '/app/docs', '/local', '/old', '/order', '/about', '/catering', '/detail', '/other'];
   const bases = new Set(routes.flatMap(p => [p||'/',p+'/',p+'/index.html']).concat('/404.html'));
   const origin = 'https://app.example';
@@ -513,7 +571,8 @@ function check(pairs) {{
     const prefix = prefixes.find(p=>s.startsWith(p));
     for (const base of bases) {{
       const u = new URL(s,origin+base);
-      if (!prefix || u.origin!==origin || !(u.pathname===prefix || u.pathname.startsWith(prefix+'/')))
+      const inPrefix = prefix && (u.pathname===prefix || u.pathname.startsWith(prefix+'/'));
+      if (u.origin!==origin || !(inPrefix || (exact.includes(u.pathname) && u.pathname===s.split(/[?#]/,1)[0])))
         throw Error(JSON.stringify([s,base,u.href]));
     }}
   }}
@@ -531,7 +590,8 @@ if ({browser}) {{
 }} else console.log(check(pairs));
 "#,
         crate::routes::external_test(&paths).unwrap(),
-        serde_json::json!(paths),
+        serde_json::json!(paths.prefixes),
+        serde_json::json!(paths.exact),
         serde_json::to_string(&cases).unwrap()
     );
     let output = crate::tests::bun::run(&script);
