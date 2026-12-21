@@ -357,8 +357,11 @@ The answer opens below a one-line preview of your question. Choose
 Page Up and Page Down move through the focused text. A reply can
 arrive while you type without taking focus from the draft.
 
-Use **Older**, **Newer** and **Latest** to read earlier replies
-without losing your draft. The window keeps up to eight earlier
+Choose **History** or press Ctrl+H to see earlier questions and
+replies in order. Select an exchange to read the full answer.
+Press Escape to return without changing the selection. **Older**,
+**Newer** and **Latest** step through replies without changing
+your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting
 a review leaves history and shows just the draft.
 
