@@ -281,6 +281,18 @@ To use the example declaration, import
 `await describeMeter({ label: "A" })`. Use `Uint8Array` for bytes.
 Keep subscriptions, published values and view bindings in Contract.
 
+In `exact test`, set up a reply before the step that makes `app.ts` call
+a local module operation. For the starter's `read`, add
+`answer call "read" with "A"`. This answers every call to `read` in the
+test until you replace the reply. To fail one call, use
+`fail call "read" as unavailable times 1`.
+
+Use the declared operation name even if `app.ts` imports it under an
+alias. If two modules export the same name, use the distinct name shown
+in each `No double for` message. An unanswered call fails the test, even
+when the `app.ts` function catches the rejection, wins a race without it
+or does not await it.
+
 To share state across calls on iOS, see [Keep a client for one iOS session](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
 
 ## Cancel a thumbnail read when its key changes
@@ -721,14 +733,16 @@ in `app.json`. When the app links that provider, Exact requests the
 with the value `["Default"]`. On iOS, enable the capability for the app ID
 and use a provisioning profile that includes it when signing for a device.
 
-On macOS, Exact cannot sign an app that links that provider. It refuses ad
-hoc signing, any `--sign-identity` and `exact dev macos`. Build with
-`exact build macos --unsigned`, adding `--release` for a release. The
-builder writes the requested entitlements beside `<Name>.app` as
-`<Name>.entitlements.plist`. Sign the app externally with those
-entitlements and embed a Mac development or Mac App Store provisioning
-profile that sets `com.apple.developer.applesignin` to `["Default"]`. A
-Developer ID profile cannot authorize Sign in with Apple.
+On macOS, Exact cannot embed the provisioning profile this provider
+needs. It refuses ad hoc signing, any `--sign-identity` and `exact dev macos`.
+Run `exact build macos --unsigned`, adding `--release` for a release.
+The builder writes the entitlements plist beside the app and prints its
+path (`result.entitlements_path` with `--json`).
+
+Embed a Mac development or Mac App Store provisioning profile that sets
+`com.apple.developer.applesignin` to `["Default"]`, then sign the app
+externally with the generated entitlements. A
+[Developer ID profile cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
 For these local iOS providers, use the bare grant in both `module.contract`
 and `app.json`. Put the purpose text in `apple.permissions`.

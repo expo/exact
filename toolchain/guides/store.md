@@ -208,10 +208,10 @@ profile must set `com.apple.developer.applesignin` to `["Default"]`.
 With `ios-archive`, the imported app already carries its signed
 entitlements.
 
-If `host.ios.associatedDomains` is a nonempty list, the profile must
-allow each domain, or all domains with `*`, for either input. The signed
-app must carry exactly that list. A boolean or an empty list requests no
-domains.
+For either input, if `host.ios.associatedDomains` is a nonempty list,
+the profile must allow each entry or allow all entries with `*`. The
+publisher checks that the signed archive and the exported app carry
+exactly the requested list. `true`, `false` and `[]` request no domains.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,
