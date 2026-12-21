@@ -384,6 +384,16 @@ fn compile_loaded_lowered_with_holes(
         manifest::admit_external_paths(&mut file, &manifest.json)
             .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;
     }
+    if manifest.json.get("ndjson_posts").is_some() {
+        return Err(vec![CompileError {
+            pass: "app",
+            id: "ndjson-post-target".into(),
+            message: "Build ndjson_posts with the Windows local-stream host. This target accepts only single replies to POST.".into(),
+            file: Some(app_root.join("app.json").into()),
+            span: Span::default(),
+            related: Box::new([]),
+        }]);
+    }
     if !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
         return Err(vec![CompileError {
             pass: "app",
