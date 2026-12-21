@@ -1,4 +1,6 @@
 use super::*;
+use crate::failure_tests::{Host, Op};
+use exact_scene::Invocation;
 
 #[test]
 fn dialog_rows_follow_published_positions() {
@@ -71,4 +73,36 @@ fn dialog_rows_follow_published_positions() {
             &ReaderProjection::default()
         )
         .is_err());
+}
+
+fn presented(source: &str) -> Host {
+    let mut host = Host::new(&contract::compile(source).unwrap());
+    host.engine.select_dialog_commands().unwrap();
+    let opened = host.apply(&Op::Open("/"));
+    let taken = host.apply(&Op::Present);
+    assert!(taken.starts_with("taken"), "{opened}, {taken}");
+    host
+}
+
+#[test]
+fn a_target_without_a_command_leaves_the_press_handler_alone() {
+    let mut host = presented(
+        r#"component App
+  state done = false
+  action mark
+    done = true
+  view
+    column
+      button "Mark" commandfor="m" testId="mark" press=mark
+      column id="m" popover="auto"
+        text "Item"
+      if done
+        text "Done" testId="done"
+"#,
+    );
+    let mark = host.node("mark");
+    assert!(host.scene.row::<Invocation>(mark).is_none());
+    host.apply(&Op::Press("mark"));
+    host.apply(&Op::Present);
+    host.node("done");
 }

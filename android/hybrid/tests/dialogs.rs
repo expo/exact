@@ -37,6 +37,36 @@ mod dialog_tests {
         deltas
     }
 
+    #[test]
+    fn a_menu_button_without_a_command_cannot_open_the_panel() {
+        let bytes = compile_plan(
+            r#"component App
+  view
+    column
+      button "Idle" commandfor="m" testId="idle"
+      button "Open" popovertarget="m" testId="open"
+      column id="m" popover="auto" role="menu"
+        text "Menu"
+"#,
+        );
+        let mut session = Session::boot(
+            &bytes,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut scene = Mirror::default();
+        pump_all(&mut session, &mut scene);
+        for (time, name, count) in [(1, "idle", 0), (2, "open", 1)] {
+            let node = scene.by_test_id(name).unwrap();
+            assert!(session.press(scene.revision, node, scene.nodes[&node].generation, time));
+            pump_all(&mut session, &mut scene);
+            assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), count);
+        }
+    }
+
     #[cfg(exact_android_canvas)]
     #[test]
     fn sheet_footer_follows_the_canvas_and_releases_its_height_on_close() {

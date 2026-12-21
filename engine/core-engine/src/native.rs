@@ -1013,18 +1013,14 @@ impl Dialogs {
                     return Err(POPOVER_ERR.into());
                 }
             } else if let Some((cmd, id)) = command_of(props) {
-                let command = match cmd {
-                    Some(text) => text.with_str(|s| {
-                        if !popovers_presented
-                            && exact_core_plan::native_tables::is_popover_command(s)
-                        {
-                            Err(POPOVER_ERR.into())
-                        } else {
-                            exact_scene::native_command(s)
-                        }
-                    })?,
-                    None => exact_scene::native_command("")?,
-                };
+                let command = cmd.with_str(|s| {
+                    if !popovers_presented && exact_core_plan::native_tables::is_popover_command(s)
+                    {
+                        Err(POPOVER_ERR.into())
+                    } else {
+                        exact_scene::native_command(s)
+                    }
+                })?;
                 let target = id.with_str(|id| {
                     self.targets
                         .get(id)
@@ -1131,27 +1127,20 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
     .any(|p| c.get(p as u16).is_some())
 }
 
-fn command_of(props: &Properties) -> Option<(Option<Text>, Text)> {
-    let columns = props.carried()?;
-    let Value::Str(id) = columns.get(PropId::Commandfor as u16)? else {
-        return None;
-    };
-    let cmd = match columns.get(PropId::Command as u16) {
-        Some(Value::Str(command)) => Some(command.clone()),
-        _ => None,
-    };
-    Some((cmd, id.clone()))
-}
-
-fn close_id(props: &Properties) -> Option<Text> {
+fn command_of(props: &Properties) -> Option<(Text, Text)> {
     let columns = props.carried()?;
     match (
         columns.get(PropId::Command as u16)?,
         columns.get(PropId::Commandfor as u16)?,
     ) {
-        (Value::Str(command), Value::Str(id)) if *command == "close" => Some(id.clone()),
+        (Value::Str(command), Value::Str(id)) => Some((command.clone(), id.clone())),
         _ => None,
     }
+}
+
+fn close_id(props: &Properties) -> Option<Text> {
+    let (cmd, id) = command_of(props)?;
+    (cmd == "close").then_some(id)
 }
 
 pub(super) fn field(

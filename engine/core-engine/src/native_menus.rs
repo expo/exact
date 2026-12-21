@@ -67,6 +67,9 @@ impl Dialogs {
             if !name.with_str(str::is_empty)
                 && props.string(StringProperty::RoleTokens).is_none_or(|role| {
                     role.with_str(exact_core_plan::native_tables::uikit_panel_role)
+                        || (exact_core_plan::AdmissionHost::CURRENT.presenter()
+                            == exact_core_plan::AdmissionHost::AndroidCanvas
+                            && role == "menu")
                 })
                 && matches!(props.carried().as_ref().and_then(|c| c.get(PropId::Popover as u16)), Some(Value::Str(mode)) if mode.with_str(exact_core_plan::native_tables::uikit_panel_mode))
             {
