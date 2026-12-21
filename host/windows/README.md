@@ -923,6 +923,15 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
 
+In a folder with more than 128 items, press End to select the last
+row on the first page. Press Down for the first row on the next page.
+Press Up to go back. Check the name before pressing Enter. The
+contents of the folder can change between pages.
+
+The arrows also cross pages after **Search folder**. While filtering
+one page or reading text search results, use Ctrl+Page Down and
+Ctrl+Page Up to change pages.
+
 To copy a list of names, select a row with an arrow. Hold Shift and
 press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
