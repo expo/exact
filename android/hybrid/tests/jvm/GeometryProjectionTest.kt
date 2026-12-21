@@ -205,6 +205,26 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(4f, inset.localClipLeftDp, "poster follows the box clip")
     assertClose(67f, inset.localClipBottomDp, "poster respects the clipped bottom")
 
+    scroller.scrollY = 0f
+    val turn = GestureController.TransformState().apply { rotateDeg = 45f }
+    fun turnedPoster() = projectMediaGeometry(boxScene, box) { if (it == box.id) turn else null }
+    val turned = requireNotNull(turnedPoster())
+    assertClose(4f, turned.localClipLeftDp, "rotation preserves the poster's left inset")
+    assertClose(7f, turned.localClipTopDp, "rotation preserves the poster's top inset")
+    assertClose(120f, turned.localClipRightDp, "rotation preserves the poster's right edge")
+    assertClose(67f, turned.localClipBottomDp, "rotation preserves the poster's bottom edge")
+    box.clipW = 0f
+    requireHybridEquals(null, turnedPoster(), "an empty clip stays empty after rotation")
+    box.flags = FLAG_SCROLLS
+    box.scrollY = 12f
+    assertClose(12f, requireNotNull(turnedPoster()).localClipTopDp, "poster scrolls with box content")
+
+    scroller.scrollY = box.y
+    box.kind = KIND_VIDEO
+    val player = requireNotNull(ExactVideoHost.projectVideoGeometry(boxScene, box))
+    assertClose(0f, player.localClipTopDp, "the player ignores its own content clip")
+    requireHybridEquals(212f, player.topDp, "the player keeps the same fractional edge as the poster")
+
     // Incoming route native-view conflict detection matches outgoing conflict fencing.
     val pbScene = SceneState().apply {
         roots = intArrayOf(1)
