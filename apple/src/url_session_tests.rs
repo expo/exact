@@ -6,6 +6,7 @@ use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
 use std::ffi::{c_char, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
+use std::{sync::Arc, time::Duration};
 
 extern "C" {
     fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
@@ -13,7 +14,7 @@ extern "C" {
 }
 
 const HEADER: &str = "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
-bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *));\n";
+bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
 
 // Stores the callbacks the sender installs in the two words `worker` points to.
 const HARNESS: &str = r#"import Foundation
@@ -21,11 +22,11 @@ const HARNESS: &str = r#"import Foundation
 public func capture(
   _ worker: UnsafeMutableRawPointer?,
   _ start: (@convention(c) (UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafeRawPointer?, (@convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int) -> Bool)?) -> UnsafeMutableRawPointer?)?,
-  _ close: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?
+  _ control: (@convention(c) (UnsafeMutableRawPointer?, Bool) -> Void)?
 ) -> Bool {
   let words = worker!.assumingMemoryBound(to: UnsafeRawPointer?.self)
   words[0] = unsafeBitCast(start, to: UnsafeRawPointer?.self)
-  words[1] = unsafeBitCast(close, to: UnsafeRawPointer?.self)
+  words[1] = unsafeBitCast(control, to: UnsafeRawPointer?.self)
   return true
 }
 @_cdecl("exact_test_install_http")
@@ -88,7 +89,7 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
         let sender = Sender {
             owner: Arc::downgrade(owner),
             start: std::mem::transmute::<*mut c_void, Start>(words[0]),
-            close: std::mem::transmute::<*mut c_void, Close>(words[1]),
+            control: std::mem::transmute::<*mut c_void, Control>(words[1]),
         };
         let _ = std::fs::remove_dir_all(&dir);
         sender
@@ -164,6 +165,7 @@ fn swift_sender_honors_the_selected_address_and_heap_limit() {
     #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
     cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);
+    response_headers_share_the_body_limit(&sender);
     the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender);
 }
 
@@ -178,7 +180,9 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
             IpAddr::V4(Ipv4Addr::LOCALHOST),
         ] {
             let url = format!("http://{host}:{port}/");
-            let mut response = sender.send_hop(&request(&url, host, port), ip).unwrap();
+            let mut response = sender
+                .send_hop(&request(&url, host, port), ip, &mut |_| Ok(()))
+                .unwrap();
             let mut body = String::new();
             response.body.read_to_string(&mut body).unwrap();
             assert_eq!(body, format!("{ip} {host}:{port}"), "{url}");
@@ -257,7 +261,7 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
         event(out, 3, 0, head, len);
         std::ptr::null_mut()
     }
-    unsafe extern "C" fn close(_: *mut c_void) {}
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
     let mut hop = request("https://localhost/", "localhost", 443);
     hop.origin.scheme = "https".into();
     let owner = Arc::new(HttpCalls::default());
@@ -265,19 +269,21 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
     let sender = Sender {
         owner: Arc::downgrade(&owner),
         start: capture,
-        close,
+        control,
     };
-    let head = sender
-        .send_hop(&hop, Ipv4Addr::LOCALHOST.into())
-        .err()
-        .unwrap();
+    let Err(CarrierError::Transport(head)) =
+        sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
+    else {
+        panic!("expected captured request or refusal")
+    };
     assert!(head.contains("loopback IP"), "{head}");
     hop.origin.host = "api.example.test".into();
     hop.url = "https://api.example.test/".into();
-    let head = sender
-        .send_hop(&hop, Ipv4Addr::LOCALHOST.into())
-        .err()
-        .unwrap();
+    let Err(CarrierError::Transport(head)) =
+        sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
+    else {
+        panic!("expected captured request or refusal")
+    };
     let port = head
         .strip_prefix("https://api.example.test/\nGET\n")
         .unwrap();
@@ -365,7 +371,7 @@ export {{ save }};"#
                 notify,
                 release,
             );
-            assert!(exact_http_sender_install(ptr, sender.start, sender.close));
+            assert!(exact_http_sender_install(ptr, sender.start, sender.control));
             ptr
         };
         let send = |session: &mut crate::Session| {
@@ -395,4 +401,52 @@ export {{ save }};"#
             unsafe { exact_mac_calls_close(worker) };
         }
     }
+}
+
+fn response_headers_share_the_body_limit(sender: &Sender<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let serve = std::thread::spawn(move || {
+        for name in ["Location", "X-Result"] {
+            let mut socket = accept(&listener);
+            read_head(&mut socket);
+            write!(
+                socket,
+                "HTTP/1.1 201 Created\r\n{name}: {}\r\nContent-Length: 0\r\n\r\n",
+                "x".repeat(4097)
+            )
+            .unwrap();
+        }
+    });
+    let mut policy = exact_grants::policy::AppGrantPolicy::empty();
+    policy.app = exact_grants::GrantSet::parse(&format!("net.fetch {origin}")).unwrap();
+    let session =
+        exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
+    let carrier = ExactHttpCarrier::new(session, Arc::new(sender.clone()));
+    let refused = ["Location", "X-Result"].map(|_| {
+        matches!(
+            carrier.fetch_simple("app", &origin, "POST", vec![], 4096),
+            Err(CarrierError::HeapBudgetExceeded(_))
+        )
+    });
+    serve.join().unwrap();
+    assert_eq!(refused, [true, true], "Location and X-Result");
+}
+
+#[test]
+fn retirement_interrupts_the_upstream_writability_wait() {
+    // A full socket cannot complete POLLOUT. Only closing the task can wake the relay.
+    let (mut blocked, _peer) = UnixStream::pair().unwrap();
+    blocked.set_nonblocking(true).unwrap();
+    while let Ok(n) = blocked.write(&[0; 8192]) {
+        assert_ne!(n, 0);
+    }
+    let (cancel, stop) = UnixStream::pair().unwrap();
+    let (tx, rx) = sync_channel(0);
+    let relay = std::thread::spawn(move || {
+        tx.send(wait(&blocked, libc::POLLOUT, &stop)).unwrap();
+    });
+    drop(cancel);
+    assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+    relay.join().unwrap();
 }

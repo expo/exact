@@ -288,19 +288,13 @@ impl Worker {
             return Ok(());
         }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-        {
-            self.http
-                .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
-        }
+        self.http
+            .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
         let calls = next(self, answers)?;
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-        {
-            for call in &calls {
-                self.http.issue(
-                    Interim::info(&call.capability).ticket,
-                    call.capability.clone(),
-                );
-            }
+        for call in &calls {
+            let ticket = Interim::info(&call.capability).ticket;
+            self.http.issue(ticket, call.capability.clone());
         }
         #[cfg(feature = "data-actor")]
         self.issued.record(&calls, self.scope.epoch);
@@ -566,7 +560,11 @@ pub unsafe extern "C" fn exact_mac_calls_discard(
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
     if !raw.is_null() {
-        drop(Box::from_raw(raw.cast::<Worker>()));
+        let worker = Box::from_raw(raw.cast::<Worker>());
+        // A concurrent start can briefly own a strong reference during close.
+        #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+        worker.http.retain(|_| false);
+        drop(worker);
     }
 }
 

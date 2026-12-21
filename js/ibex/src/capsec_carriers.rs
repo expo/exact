@@ -71,11 +71,14 @@ pub trait HttpTransport: Send + Sync {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String>;
 
     /// Perform ONE non-redirecting HTTP hop (redirects MUST NOT be followed internally).
+    /// Reserve the UTF-8 size of status and header fields before copying them.
+    /// A second reservation only charges any increase in the reported total.
     fn send_hop(
         &self,
         req: &HttpRequest,
         resolved_ip: IpAddr,
-    ) -> Result<HttpResponse<Box<dyn Read>>, String>;
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError>;
 }
 
 /// The session owner retains each issued capability while the worker can run its source.
@@ -122,28 +125,24 @@ impl<C> HttpCalls<C> {
         }
     }
 
-    /// Keep the cancellation handle until either the reader or the issuer retires.
-    pub fn start(
+    /// Prepare without holding up the issuer. Only resume while retirement is excluded.
+    pub fn start<T: Send + 'static>(
         owner: &std::sync::Weak<Self>,
-        start: impl FnOnce() -> Box<dyn Send>,
+        prepare: impl FnOnce() -> T,
+        resume: impl FnOnce(&T),
     ) -> Result<PendingHop<C>, String> {
         let closed = "HTTP call cancelled";
-        let calls = owner.upgrade().ok_or(closed)?;
-        let ticket = calls.current.load(std::sync::atomic::Ordering::Acquire);
-        if !calls.calls.lock().unwrap().contains_key(&ticket) {
-            return Err(closed.into());
-        }
-        drop(calls);
-        let task = start();
-        owner
+        let ticket = owner
             .upgrade()
             .ok_or(closed)?
-            .calls
-            .lock()
-            .unwrap()
-            .get_mut(&ticket)
-            .ok_or(closed)?
-            .1 = Some(task);
+            .current
+            .load(std::sync::atomic::Ordering::Acquire);
+        let task = prepare();
+        let calls = owner.upgrade().ok_or(closed)?;
+        let mut issued = calls.calls.lock().unwrap();
+        let (_, handle) = issued.get_mut(&ticket).ok_or(closed)?;
+        resume(&task);
+        *handle = Some(Box::new(task));
         Ok(PendingHop {
             owner: owner.clone(),
             ticket,
@@ -295,13 +294,37 @@ impl ExactHttpCarrier {
             self.session
                 .debit_response_bytes(&lease, 0)
                 .map_err(CarrierError::Denied)?;
-            let resp = self.transport.send_hop(&req, chosen_ip.unwrap());
+            let mut reserved = 0;
+            let mut reserve = |bytes: usize| {
+                if bytes > vm_heap_headroom {
+                    return Err(CarrierError::HeapBudgetExceeded(
+                        "response exceeds VM heap headroom".into(),
+                    ));
+                }
+                self.session
+                    .debit_response_bytes(&lease, bytes.saturating_sub(reserved) as u64)
+                    .map_err(CarrierError::Denied)?;
+                reserved = reserved.max(bytes);
+                Ok(())
+            };
+            let resp = self
+                .transport
+                .send_hop(&req, chosen_ip.unwrap(), &mut reserve);
             self.session
                 .debit_response_bytes(&lease, 0)
                 .map_err(CarrierError::Denied)?;
-            let resp = resp.map_err(CarrierError::Transport)?;
-
-            let body = read_response(&self.session, &lease, resp.body, vm_heap_headroom)?;
+            let resp = resp?;
+            // Enforce the minimum even for in-memory transports with no delegate.
+            let head = resp.headers.iter().fold(3usize, |n, (k, v)| {
+                n.saturating_add(k.len()).saturating_add(v.len())
+            });
+            reserve(head)?;
+            let body = read_response(
+                &self.session,
+                &lease,
+                resp.body,
+                vm_heap_headroom - reserved,
+            )?;
             let resp = HttpResponse {
                 status: resp.status,
                 headers: resp.headers,

@@ -2,58 +2,57 @@
 //! URLSession on Apple: the system TLS stack and App Transport Security apply, and no TLS
 //! crate is linked. The capability's grant and address checks run before the sender.
 //!
-//! URLSession resolves a host name itself, so a hop to a name goes through a SOCKS5 relay
-//! on loopback that connects to the address the carrier checked, while TLS in URLSession
-//! still names and verifies the host in the URL. Some hosts bypass proxies for `localhost`.
-//! For plain HTTP there, put the checked address in the URL and the name in `Host`.
+//! Each hop goes through a loopback relay that connects once to the checked address.
+//! SOCKS5 keeps the original URL for TLS. For destinations that bypass proxies,
+//! the sender uses the relay port in the URL and the original authority in Host.
 use exact_js_ibex::capsec_carriers::{
-    HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
+    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::os::{fd::AsRawFd, unix::net::UnixStream};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::sync::Arc;
-use std::time::Duration;
 
-/// One event of a hop: kind 0 carries the status and optional redirect location,
+/// Event 4 reserves the response head. Event 0 carries the status and optional location,
 /// 1 a body chunk, 2 the end and 3 a transport error. The sender reports 2 or 3 exactly once,
 /// last. A chunk returns false once the carrier has dropped the body.
 type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
-/// Starts a hop from its head lines and body and returns its task, or null after reporting 3.
+/// Prepare a suspended task, or return null after reporting event 3.
 type Start =
     unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const c_void, Event) -> *mut c_void;
-/// Cancels a task if it is still running and releases it.
-type Close = unsafe extern "C" fn(*mut c_void);
+/// Resume once under the ticket lock, then cancel and release on drop.
+type Control = unsafe extern "C" fn(*mut c_void, bool);
 
+#[derive(Clone)]
 pub(crate) struct Sender<C> {
     pub(crate) owner: std::sync::Weak<HttpCalls<C>>,
     start: Start,
-    close: Close,
+    control: Control,
 }
 
 /// # Safety
 /// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
-/// worker's lifetime, may be called from any thread and refuse redirects. The sender borrows
-/// the buffers only during each call.
+/// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
+/// serializes events off the worker and waits for resume before reporting any response.
 #[no_mangle]
 pub unsafe extern "C" fn exact_http_sender_install(
     worker: *mut c_void,
     start: Start,
-    close: Close,
+    control: Control,
 ) -> bool {
     crate::mac_calls::configure(
         worker,
         Sender {
             start,
-            close,
+            control,
             owner: Default::default(),
         },
     )
 }
 
 enum Message {
+    Reserve(usize, SyncSender<()>),
     Head(u16, Vec<(String, String)>),
     Chunk(Vec<u8>),
     End(Result<(), String>),
@@ -72,6 +71,20 @@ unsafe extern "C" fn event(
         std::slice::from_raw_parts(data, len)
     };
     let events = out.cast::<SyncSender<Message>>();
+    // The serial delegate waits for admission before copying Location. Check its
+    // actual length as well, even if the host omitted or undercounted the field.
+    if kind == 4 || (kind == 0 && len > 0) {
+        let (allow, answer) = sync_channel(0);
+        let total = if kind == 4 {
+            len
+        } else {
+            len.saturating_add(3 + "location".len())
+        };
+        let ok = (*events).send(Message::Reserve(total, allow)).is_ok() && answer.recv().is_ok();
+        if !ok || kind == 4 {
+            return ok;
+        }
+    }
     let text = || String::from_utf8_lossy(bytes).into_owned();
     let message = match kind {
         0 if bytes.is_empty() => Message::Head(status, vec![]),
@@ -92,14 +105,14 @@ unsafe extern "C" fn event(
     sent
 }
 
-struct Task(*mut c_void, Close);
+struct Task(*mut c_void, Control);
 
 // The host supplies a thread-safe cancel and release callback.
 unsafe impl Send for Task {}
 
 impl Drop for Task {
     fn drop(&mut self) {
-        unsafe { (self.1)(self.0) }
+        unsafe { (self.1)(self.0, false) }
     }
 }
 
@@ -108,7 +121,6 @@ struct Body<C> {
     events: Receiver<Message>,
     chunk: std::io::Cursor<Vec<u8>>,
     _task: PendingHop<C>,
-    _relay: Option<Relay>,
 }
 
 impl<C> Read for Body<C> {
@@ -138,50 +150,83 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         &self,
         req: &HttpRequest,
         ip: IpAddr,
-    ) -> Result<HttpResponse<Box<dyn Read>>, String> {
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+        let error = |msg: &str| CarrierError::Transport(msg.into());
         let target = SocketAddr::new(ip, req.origin.port);
         let host = req.origin.host.trim_end_matches('.');
         if !req.headers.is_empty() {
-            return Err("exact:http does not accept custom request headers".into());
+            return Err(error("exact:http does not accept custom request headers"));
         }
-        let literal = host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok();
-        let method = req.method.as_str();
-        let mut relay = None;
-        let head = if req.origin.scheme == "http" {
-            if !ip.is_loopback() {
-                return Err("Use HTTPS outside loopback".into());
-            }
-            let rest = req.url.strip_prefix("http://").ok_or("Invalid HTTP URL")?;
-            let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-            format!("http://{target}{path}\n{method}\n0\n{authority}")
-        } else if literal {
-            format!("{}\n{method}\n0", req.url)
+        let plain = req.origin.scheme == "http";
+        if plain && !ip.is_loopback() {
+            return Err(error("Use HTTPS outside loopback"));
+        }
+        if !plain && cfg!(target_os = "macos") && host == "localhost" {
+            return Err(error(
+                "For HTTPS to localhost on macOS, grant and use a loopback IP",
+            ));
+        }
+        // URLSession bypasses proxies on loopback. For an HTTPS literal only the port
+        // changes, preserving the certificate identity. Names use SOCKS to preserve SNI.
+        let direct =
+            plain || (ip.is_loopback() && host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok());
+        let io_error = |e: std::io::Error| CarrierError::Transport(e.to_string());
+        let bind = if direct {
+            ip
         } else {
-            if cfg!(target_os = "macos") && host == "localhost" {
-                return Err("For HTTPS to localhost on macOS, grant and use a loopback IP".into());
-            }
-            let proxy = Relay::open(target).map_err(|e| e.to_string())?;
-            let head = format!("{}\n{method}\n{}", req.url, proxy.port);
-            relay = Some(proxy);
-            head
+            Ipv4Addr::LOCALHOST.into()
+        };
+        let listener = TcpListener::bind((bind, 0)).map_err(io_error)?;
+        let address = listener.local_addr().map_err(io_error)?;
+        let (cancel, stop) = UnixStream::pair().map_err(io_error)?;
+        let method = req.method.as_str();
+        let head = if direct {
+            let (scheme, rest) = req
+                .url
+                .split_once("://")
+                .ok_or_else(|| error("Invalid HTTP URL"))?;
+            let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+            format!("{scheme}://{address}{path}\n{method}\n0\n{authority}")
+        } else {
+            format!("{}\n{method}\n{}", req.url, address.port())
         };
         let (events, received) = sync_channel(4);
         let (data, len) = (req.body.as_ptr(), req.body.len());
-        let task = HttpCalls::start(&self.owner, || {
-            let out = Box::into_raw(Box::new(events)).cast::<c_void>();
-            let task = unsafe { (self.start)(head.as_ptr(), head.len(), data, len, out, event) };
-            Box::new((!task.is_null()).then(|| Task(task, self.close)))
-        })?;
-        let (status, headers) = match received.recv() {
-            Ok(Message::Head(status, headers)) => (status, headers),
-            Ok(Message::End(Err(error))) => return Err(error),
-            _ => return Err("the HTTP sender ended without a response".into()),
+        let task = HttpCalls::start(
+            &self.owner,
+            || {
+                let out = Box::into_raw(Box::new(events)).cast::<c_void>();
+                let task =
+                    unsafe { (self.start)(head.as_ptr(), head.len(), data, len, out, event) };
+                (Task(task, self.control), cancel)
+            },
+            |(task, _)| unsafe { (task.1)(task.0, true) },
+        )
+        .map_err(CarrierError::Transport)?;
+        // Only a resumed task may open an upstream connection. A URLSession
+        // retry after a lost reply (QA1941) finds no second accept.
+        std::thread::Builder::new()
+            .name("exact-http-relay".into())
+            .spawn(move || {
+                let _ = forward(listener, target, direct, stop);
+            })
+            .map_err(io_error)?;
+        let (status, headers) = loop {
+            match received.recv() {
+                Ok(Message::Reserve(bytes, allow)) => {
+                    reserve(bytes)?;
+                    let _ = allow.send(());
+                }
+                Ok(Message::Head(status, headers)) => break (status, headers),
+                Ok(Message::End(Err(error))) => return Err(CarrierError::Transport(error)),
+                _ => return Err(error("the HTTP sender ended without a response")),
+            }
         };
         let body = Body {
             events: received,
             chunk: Default::default(),
             _task: task,
-            _relay: relay,
         };
         Ok(HttpResponse {
             status,
@@ -191,72 +236,93 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
     }
 }
 
-/// A SOCKS5 relay for one hop (RFC 1928). It accepts one connection and connects it to the
-/// checked address, whatever address the request names, so another process that takes the
-/// connection first can only make this hop fail.
-struct Relay {
-    port: u16,
-    claimed: Arc<AtomicBool>,
-}
-
-impl Relay {
-    fn open(target: SocketAddr) -> std::io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let port = listener.local_addr()?.port();
-        let claimed = Arc::<AtomicBool>::default();
-        let accepted = claimed.clone();
-        std::thread::Builder::new()
-            .name("exact-http-relay".into())
-            .spawn(move || {
-                if let Ok((client, _)) = listener.accept() {
-                    if !accepted.swap(true, Ordering::AcqRel) {
-                        let _ = relay(client, target);
-                    }
-                }
-            })?;
-        Ok(Self { port, claimed })
+fn wait(socket: &impl AsRawFd, events: i16, stop: &UnixStream) -> std::io::Result<()> {
+    let poll = |fd, events| libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    };
+    let mut fds = [
+        poll(socket.as_raw_fd(), events),
+        poll(stop.as_raw_fd(), libc::POLLIN),
+    ];
+    // Both descriptors stay borrowed until poll returns. Cancellation wins a tie.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, 30_000) };
+    if ready > 0 && fds[1].revents == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("HTTP relay interrupted"))
     }
 }
 
-impl Drop for Relay {
-    /// Ends a relay that never saw its connection.
-    fn drop(&mut self) {
-        if !self.claimed.swap(true, Ordering::AcqRel) {
-            let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+fn forward(
+    listener: TcpListener,
+    target: SocketAddr,
+    direct: bool,
+    stop: UnixStream,
+) -> std::io::Result<()> {
+    use socket2::{Domain, Socket, Type};
+    listener.set_nonblocking(true)?;
+    wait(&listener, libc::POLLIN, &stop)?;
+    let (mut client, _) = listener.accept()?;
+    drop(listener);
+    client.set_nonblocking(false)?;
+    if !direct {
+        handshake(&mut client, &stop)?;
+    }
+    let socket = Socket::new(Domain::for_address(target), Type::STREAM, None)?;
+    socket.set_nonblocking(true)?;
+    if let Err(error) = socket.connect(&target.into()) {
+        if error.raw_os_error() != Some(libc::EINPROGRESS) {
+            return Err(error);
+        }
+        wait(&socket, libc::POLLOUT, &stop)?;
+        if let Some(error) = socket.take_error()? {
+            return Err(error);
         }
     }
-}
-
-fn take(stream: &mut TcpStream, count: usize) -> std::io::Result<Vec<u8>> {
-    let mut bytes = vec![0; count];
-    stream.read_exact(&mut bytes).map(|()| bytes)
-}
-
-fn relay(mut client: TcpStream, target: SocketAddr) -> std::io::Result<()> {
-    client.set_read_timeout(Some(Duration::from_secs(30)))?;
-    let greeting = take(&mut client, 2)?;
-    if greeting[0] != 5 || !take(&mut client, greeting[1].into())?.contains(&0) {
-        return client.write_all(&[5, 0xff]);
+    socket.set_nonblocking(false)?;
+    let upstream: TcpStream = socket.into();
+    if !direct {
+        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
     }
-    client.write_all(&[5, 0])?;
-    let request = take(&mut client, 4)?;
-    let address = match request[3] {
+    let (from, to) = (client.try_clone()?, upstream.try_clone()?);
+    std::thread::Builder::new().spawn(move || copy_then_close(from, to))?;
+    copy_then_close(upstream, client);
+    Ok(())
+}
+
+// Consume the SOCKS5 destination (RFC 1928). Only the carrier chooses the peer.
+fn handshake(client: &mut TcpStream, stop: &UnixStream) -> std::io::Result<()> {
+    let byte = || {
+        wait(client, libc::POLLIN, stop)?;
+        let mut b = [0];
+        (&*client).read_exact(&mut b)?;
+        Ok::<_, std::io::Error>(b[0])
+    };
+    if byte()? != 5 {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut anonymous = false;
+    for _ in 0..byte()? {
+        anonymous |= byte()? == 0;
+    }
+    if !anonymous {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    (&*client).write_all(&[5, 0])?;
+    if [byte()?, byte()?, byte()?] != [5, 1, 0] {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let address: usize = match byte()? {
         1 => 4,
         4 => 16,
-        _ => take(&mut client, 1)?[0].into(),
+        3 => byte()?.into(),
+        _ => return Err(std::io::ErrorKind::InvalidData.into()),
     };
-    take(&mut client, address + 2)?;
-    let upstream = (request[1] == 1)
-        .then(|| TcpStream::connect_timeout(&target, Duration::from_secs(30)).ok())
-        .flatten();
-    let Some(upstream) = upstream else {
-        return client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
-    };
-    client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
-    client.set_read_timeout(None)?;
-    let (from, to) = (client.try_clone()?, upstream.try_clone()?);
-    std::thread::spawn(move || copy_then_close(from, to));
-    copy_then_close(upstream, client);
+    for _ in 0..address + 2 {
+        byte()?;
+    }
     Ok(())
 }
 

@@ -68,10 +68,14 @@ core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 exact-plan-observe = { path = "../plan/observe" }
 
-[target.'cfg(any(exact_wall_clock, target_os = "macos", all(exact_host_appkit, exact_root_settings)))'.dependencies]
+[target.'cfg(any(exact_app_http, exact_wall_clock, target_os = "macos", all(exact_host_appkit, exact_root_settings)))'.dependencies]
 libc = { version = "0.2", default-features = false }
 
+[target.'cfg(exact_app_http)'.dependencies]
+socket2 = "0.6"
+
 [dev-dependencies]
+socket2 = "0.6"
 libc = "0.2"
 # Tests read both screen reducers through the development engine (LLP 1172.008.001).
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }

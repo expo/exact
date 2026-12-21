@@ -531,7 +531,8 @@ impl HttpTransport for MockTransport {
         &self,
         req: &HttpRequest,
         _resolved_ip: IpAddr,
-    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, String> {
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
         self.hops_sent.fetch_add(1, Ordering::SeqCst);
         self.seen_requests.lock().unwrap().push(req.clone());
         let response = (self.responder)(req);
@@ -1219,5 +1220,43 @@ fn redirect_status_selects_the_method_and_body_for_the_next_grant_check() {
                 "{status} {method}"
             );
         }
+    }
+}
+
+#[test]
+fn status_and_header_fields_spend_the_same_bytes_as_the_body() {
+    // Three status digits, two UTF-8 fields, and a one-byte body.
+    for (headroom, value_bytes, expected) in [(64, 54, "ok"), (63, 54, "heap"), (65, 55, "grant")] {
+        let transport = Arc::new(MockTransport {
+            dns: BTreeMap::from([(
+                "api.example.com".into(),
+                vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+            )]),
+            seen_requests: Mutex::default(),
+            hops_sent: AtomicUsize::default(),
+            responder: Box::new(move |_| HttpResponse {
+                status: 201,
+                headers: vec![
+                    ("A".into(), "é".into()),
+                    ("Foo".into(), "x".repeat(value_bytes)),
+                ],
+                body: vec![1],
+            }),
+        });
+        let carrier = ExactHttpCarrier::new(CapSecSession::new(build_resolved_policy()), transport);
+        let result = carrier.fetch_simple(
+            "sdk-a@1.0.0",
+            "https://api.example.com/",
+            "GET",
+            vec![],
+            headroom,
+        );
+        let actual = match result {
+            Ok(r) if r.body == [1] => "ok",
+            Err(CarrierError::HeapBudgetExceeded(_)) => "heap",
+            Err(CarrierError::Denied(d)) if d.reason == DenialReason::BudgetExhausted => "grant",
+            other => panic!("unexpected result {other:?}"),
+        };
+        assert_eq!(actual, expected);
     }
 }

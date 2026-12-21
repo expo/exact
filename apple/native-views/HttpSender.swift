@@ -2,8 +2,7 @@ import Foundation
 
 // One `exact:http` hop, after the carrier checked it against the app's grants. URLSession
 // applies App Transport Security and the system TLS stack. The carrier follows redirects
-// itself, re-checking each hop, so a hop refuses them. Each hop has its own session, whose
-// SOCKS5 relay (`url_session.rs`) connects to the address the carrier checked.
+// itself. The relay accepts one connection per hop, including on loopback.
 private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   typealias Event =
     @convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int)
@@ -46,7 +45,6 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     if !body.isEmpty { request.httpBody = body }
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     let task = session.dataTask(with: request)
-    task.resume()
     // The session keeps this delegate until the task completes.
     session.finishTasksAndInvalidate()
     return task
@@ -63,7 +61,17 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     guard let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
-    let text = Data((http.value(forHTTPHeaderField: "Location") ?? "").utf8)
+    var bytes = 3
+    var location = ""
+    for (key, field) in http.allHeaderFields {
+      guard let name = key as? String, let value = field as? String else {
+        return completionHandler(.cancel)
+      }
+      bytes += name.utf8.count + value.utf8.count
+      if name.caseInsensitiveCompare("Location") == .orderedSame { location = value }
+    }
+    guard event(out, 4, 0, nil, bytes) else { return completionHandler(.cancel) }
+    let text = Data(location.utf8)
     completionHandler(send(0, UInt16(clamping: http.statusCode), text) ? .allow : .cancel)
   }
 
@@ -87,8 +95,13 @@ func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
       let task = hop.start(head: text.components(separatedBy: "\n"), body: data)
       return task.map { Unmanaged.passRetained($0).toOpaque() }
     },
-    { task in
+    { task, resume in
       guard let task else { return }
-      Unmanaged<URLSessionDataTask>.fromOpaque(task).takeRetainedValue().cancel()
+      let handle = Unmanaged<URLSessionDataTask>.fromOpaque(task)
+      if resume {
+        handle.takeUnretainedValue().resume()
+      } else {
+        handle.takeRetainedValue().cancel()
+      }
     })
 }
