@@ -7,6 +7,7 @@
 //! lay out at exact container bounds with zero second layout turn. Returns immediately in
 //! O(1) with no splits, presentation requests, modal bounds or mounted owners.
 use super::State;
+
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
@@ -26,17 +27,16 @@ struct PaneBounds {
     height: Option<i32>,
 }
 
-// Only the shared Linux and Windows painter links the inline callbacks.
-macro_rules! column_layout {
-    ($($callback:item)*) => {
-        const DESKTOP: bool = false;
-        $($callback)*
-        mod outlet {
-            use super::*;
-            const DESKTOP: bool = true;
-            $(#[inline] $callback)*
-        }
+fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
+    let Some(idx) = route_one_based.checked_sub(1) else {
+        return false;
     };
+    let Some(route) = plan.routes.get(idx as usize) else {
+        return false;
+    };
+    plan.str(route.detents)
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .any(|w| w == "fit-content")
 }
 
 #[derive(Clone, Default)]
@@ -824,30 +824,33 @@ pub(super) fn apply_column_styles(
     (link.operations.columns)(plan, state, router_override, turn, geom)
 }
 
-fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
-    let Some(idx) = route_one_based.checked_sub(1) else {
-        return false;
-    };
-    let Some(route) = plan.routes.get(idx as usize) else {
-        return false;
-    };
-    plan.str(route.detents)
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .any(|w| w == "fit-content")
-}
+// Only the shared Linux and Windows painter links the inline callbacks.
+macro_rules! column_layout {
+    ($($callback:item)*) => {
+        const DESKTOP: bool = false;
+        $($callback)*
+        mod outlet {
+            use super::super::RouteOps;
+            use super::*;
+            const DESKTOP: bool = true;
+            $(#[inline] $callback)*
 
-impl crate::Links {
-    /// The Linux and Windows painter mounts entries directly in the outlet.
-    pub fn in_outlet<const DATA: bool>(mut self) -> Self {
-        if let Some(routes) = &mut self.routes {
-            routes.operations = const {
-                &super::RouteOps {
-                    columns: outlet::route_columns,
-                    stage_columns: outlet::stage_columns,
-                    ..*super::RouteOps::selected::<DATA>()
+            impl crate::Links {
+                /// The Linux and Windows painter mounts entries directly in the outlet.
+                pub fn in_outlet<const DATA: bool>(mut self) -> Self {
+                    if let Some(routes) = &mut self.routes {
+                        routes.operations = const {
+                            &RouteOps {
+                                columns: route_columns,
+                                stage_columns: stage_columns,
+                                ..*RouteOps::selected::<DATA>()
+                            }
+                        };
+                    }
+                    self
                 }
-            };
+            }
         }
-        self
-    }
+    };
 }
+use column_layout;
