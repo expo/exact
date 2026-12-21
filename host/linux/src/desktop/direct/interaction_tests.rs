@@ -115,3 +115,22 @@ fn seeded_word_keys_follow_native_boundaries_in_utf8() {
         (split + 1, text.len())
     );
 }
+
+#[test]
+fn seeded_shift_click_extends_only_the_current_field() {
+    let field = Target {
+        visit: 1,
+        node: 2,
+        generation: 3,
+    };
+    let hit = Some(Hit::Control(field));
+    let other = Target {
+        generation: 4,
+        ..field
+    };
+    assert!(!extend_field(hit, field, false, false));
+    assert!(!extend_field(hit, field, true, true));
+    assert!(!extend_field(hit, other, false, true));
+    assert!(!extend_field(None, field, false, true));
+    assert!(extend_field(hit, field, false, true));
+}

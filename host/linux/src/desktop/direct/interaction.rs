@@ -27,6 +27,10 @@ pub(super) struct Editor {
     pub caret: std::cell::Cell<Rect>,
 }
 
+fn extend_field(hit: Option<Hit>, field: Target, touch: bool, shift: bool) -> bool {
+    shift && !touch && hit == Some(Hit::Control(field))
+}
+
 fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x as f32 && y >= r.y as f32 && x < (r.x + r.w) as f32 && y < (r.y + r.h) as f32
 }
@@ -445,8 +449,18 @@ impl Model {
             self.held = hit;
             let was_dirty = self.dirty;
             let previous = self.focused;
+            let extend = self.editor.as_ref().is_some_and(|e| {
+                extend_field(
+                    hit,
+                    e.target,
+                    self.touch.is_some(),
+                    self.keyboard
+                        .as_ref()
+                        .is_some_and(keyboard::Keyboard::shift),
+                )
+            });
             self.focus(hit);
-            self.point_field(x, false);
+            self.point_field(x, extend);
             if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
                 // Pointer focus in a compiled list has no focus ring. A duplicate
                 // commit here would postpone a changed selection by one refresh.
