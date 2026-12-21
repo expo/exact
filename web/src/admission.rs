@@ -187,8 +187,14 @@ fn authored_nodes(
     census: &mut crate::census::Census,
 ) {
     use crate::projection::props;
+    let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
-        if props::dialog(plan, &node) && !props::dialog_named(plan, site) {
+        if props::dialog(plan, &node)
+            && !props::dialog_named(plan, site)
+            && map
+                .node(site)
+                .is_none_or(|location| unnamed.insert(location))
+        {
             census.record_refusal(
                 format!("node:{site}"),
                 refusal(

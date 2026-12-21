@@ -325,6 +325,7 @@ impl Active {
             | PropId::ImageSource
             | PropId::Src
             | PropId::AccessibilityLabel
+            | PropId::Title
             | PropId::AccessibilityInvalid
             | PropId::Refreshing
             | PropId::AccessibilityPressed),
@@ -332,12 +333,13 @@ impl Active {
             .then(|| PropId::from_wire(binding.id))
             .flatten()
             .filter(|id| {
-                *id != PropId::AccessibilityLabel || crate::projection::props::dialog(plan, node)
+                !matches!(id, PropId::AccessibilityLabel | PropId::Title)
+                    || crate::projection::props::dialog(plan, node)
             })
         else {
             return Err(
                 "active binding beyond text, input value, image or preview source, \
-                 refreshing, dialog aria-label, aria-invalid, or aria-pressed"
+                 refreshing, dialog aria-label or title, aria-invalid, or aria-pressed"
                     .into(),
             );
         };

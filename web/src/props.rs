@@ -1207,6 +1207,7 @@ pub(crate) fn dialog_named(plan: &Plan, site: usize) -> bool {
     };
     given(PropId::AccessibilityLabel)
         || given(PropId::AccessibilityLabelledBy)
+        || given(PropId::Title)
         // Only a compiler-marked alert title generates a label reference.
         || alert_parts(plan, site, "title").next().is_some()
 }

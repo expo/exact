@@ -61,7 +61,7 @@ fn dialogs_need_a_name_even_with_a_heading() {
     main:
       dialog:
         h2 "Delete note?"
-      column role="alertdialog" aria-label=" ":
+      column role="alertdialog" aria-label=" " title="  ":
         text "Save changes?"
       view role="DIALOG" aria-labelledby=""
       dialog role="alertdialog" gap=4:
@@ -72,6 +72,7 @@ fn dialogs_need_a_name_even_with_a_heading() {
       dialog role="alertdialog":
         text "Remove item?"
         button "Cancel"
+      dialog title=""
 "#;
     let (_temp, request) = crate::regressions_tests::fixture(source);
     let findings = crate::check_source(&request.app.join("app.contract"), source);
@@ -86,11 +87,55 @@ fn dialogs_need_a_name_even_with_a_heading() {
         lines.push(range.line);
     }
     lines.sort_unstable();
-    assert_eq!(lines, [4, 6, 8, 9], "{findings:?}");
+    assert_eq!(lines, [4, 6, 8, 9, 17], "{findings:?}");
 }
 
 #[test]
-fn a_dialog_label_can_follow_state() {
+fn title_names_dialog_elements_and_roles() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    main:
+      dialog title="Account"
+      view role="dialog" title="Settings"
+      view role="alertdialog" title="Discard changes?"
+      Panel(caption="Profile")
+component Panel:
+  props:
+    caption: string
+  view:
+    dialog title=caption
+"#,
+    )
+    .unwrap();
+    for title in ["Account", "Settings", "Discard changes?", "Profile"] {
+        assert!(html.contains(&format!(r#"title="{title}""#)), "{html}");
+    }
+}
+
+#[test]
+fn a_shared_dialog_reports_a_missing_name_once() {
+    let source = r#"component App:
+  view:
+    main:
+      Panel(caption="Account")
+      Panel(caption="")
+      Panel(caption=" ")
+component Panel:
+  props:
+    caption: string
+  view:
+    dialog title=caption
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].message.contains("accessible name"));
+    assert_eq!(findings[0].range.as_ref().unwrap().line, 11);
+}
+
+#[test]
+fn dialog_names_can_follow_state() {
     let html = crate::expr_tests::build(
         r#"component App:
   state title = "Edit note"
@@ -100,11 +145,14 @@ fn a_dialog_label_can_follow_state() {
     main:
       button "New" press=rename
       dialog aria-label=title
+      view role="dialog" title=title
 "#,
     )
     .unwrap();
     assert!(html.contains(r#"aria-label="Edit note""#));
     assert!(html.contains("'aria-label'"));
+    assert!(html.contains(r#"title="Edit note""#));
+    assert!(html.contains("'title'"));
 }
 
 #[test]
