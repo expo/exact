@@ -705,6 +705,10 @@ impl Model {
     }
 }
 
+pub(super) fn word_cluster(cluster: &str) -> bool {
+    cluster.chars().any(char::is_alphanumeric)
+}
+
 // An input method or an assistive client can place the caret inside a
 // cluster. Honor explicit selections but never split a cluster to erase it.
 fn key_range(
@@ -764,7 +768,7 @@ fn key_range(
             break i;
         }
         let cluster = &value[i.min(edge)..i.max(edge)];
-        if cluster.chars().any(char::is_alphanumeric) {
+        if word_cluster(cluster) {
             in_word = true;
         } else if in_word {
             break edge;
