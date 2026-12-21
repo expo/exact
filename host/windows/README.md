@@ -466,6 +466,18 @@ total above the list. The count below the list is for this page.
 Next, Previous and Refresh keep the search. If the last page disappears,
 Files shows the last page still available.
 
+To find a passage in notes, type the words and choose **Find in .md
+and .txt**. Files checks up to 128 names with those extensions in
+this folder per page. It reads complete UTF-8 files up to 12 KiB,
+skipping unavailable, oversized and non-text entries. The search
+matches a literal phrase on one line after lowercasing both sides.
+Each result shows the first matching line number and an excerpt.
+
+Hit and skip counts apply to this page. Try Next even if the page
+has no hits. Next, Previous and Refresh read the selected page again.
+Preview reads the file again, so its contents may have changed.
+Press Enter in the field to switch back to searching names.
+
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
 page. **End search** or opening a folder shows all names on the page.
