@@ -66,8 +66,7 @@ final class SceneImageView: UIImageView {
   private var interest: (URL, UUID)?
   private var assetInterest: (NSString, UUID)?
   var hasActiveImageInterest: Bool { interest != nil }
-  var hasDeferredLazyLoad: Bool { deferredLazyLoad }
-  private var deferredLazyLoad = false
+  var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
   private var deferredLazySize: CGSize?
   private var lazyLoading = false
   private var identity = UUID()
@@ -140,7 +139,6 @@ final class SceneImageView: UIImageView {
     fit = 0
     loader = nil
     onNatural = nil
-    deferredLazyLoad = false
     deferredLazySize = nil
     lazyLoading = false
     decodedOnMain = false
@@ -170,15 +168,12 @@ final class SceneImageView: UIImageView {
   }
   func cancelImage() {
     cancelImageRequest()
-    (deferredLazyLoad, deferredLazySize) = (false, nil)
+    deferredLazySize = nil
     symbolFont = nil
     (source, displayedImage, pixels, natural) = ("", nil, .zero, .zero)
   }
   func retireImage(keepingDisplay: Bool) {
-    if !keepingDisplay {
-      cancelImage()
-      return
-    }
+    guard keepingDisplay else { return cancelImage() }
     cancelImageRequest()
     loader = nil
     onNatural = nil
@@ -195,9 +190,7 @@ final class SceneImageView: UIImageView {
     loadPriority = priority
     if let (url, ticket) = interest {
       loader?.updatePriority(url, ticket, to: priority)
-    } else if deferredLazyLoad && priority != .behind && kind != 2 {
-      deferredLazyLoad = false
-      let sz = deferredLazySize ?? bounds.size
+    } else if let sz = deferredLazySize, priority != .behind, kind != 2 {
       deferredLazySize = nil
       requestIfSized(true, in: sz)
     }
@@ -302,11 +295,9 @@ final class SceneImageView: UIImageView {
   private func requestIfSized(_ changed: Bool, in points: CGSize) {
     guard let loader = loader, !source.isEmpty else { return }
     if lazyLoading && loadPriority == .behind && kind == 0 && displayedImage == nil {
-      deferredLazyLoad = true
       deferredLazySize = points
       return
     }
-    deferredLazyLoad = false
     deferredLazySize = nil
     let scale = window?.screen.scale ?? UIScreen.main.scale
     let size = CGSize(

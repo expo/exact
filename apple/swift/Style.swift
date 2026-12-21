@@ -111,9 +111,9 @@ private func sceneHitChild(
   guard
     let hit =
       child is SceneControl || child is SessionView || (child.tag != 0 && !(child is UIScrollView))
-      ? sceneHit(child, p, event) : child.hitTest(p, with: event)
+      ? sceneHit(child, p, event) : child.hitTest(p, with: event),
+    cssCanReceive(hit)
   else { return nil }
-  guard cssCanReceive(hit) else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
   if panSurface && resolvingLocalDrop(hit) { return hit }
   if !panSurface && scrollSurface == nil { return hit }
@@ -461,8 +461,7 @@ extension SessionView {
       clearAccent(self, id)
       directBackground(nil)
       if views[id] != nil { removePaintLayer(id) }
-      clipPaintCorners(id, nil)
-      return
+      return clipPaintCorners(id, nil)
     }
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
@@ -484,8 +483,7 @@ extension SessionView {
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       directBackground(packedColour(p.background_light, p.background_dark).cgColor, r)
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
-      clipBoxCorners(id, fallbackRadius: r)
-      return
+      return clipBoxCorners(id, fallbackRadius: r)
     }
     directBackground(nil)
     let current = layers[id]
@@ -609,10 +607,7 @@ extension SessionView {
         uniform ? t : 0, uniform ? ink : nil,
         corners.indices.reduce(into: []) { if radii[$1].0 > 0 { $0.formUnion(corners[$1]) } }
       )
-      if uniform {
-        place([])
-        return
-      }
+      if uniform { return place([]) }
       if native && radius == 0 {
         let (top, bottom) = (min(t, max(0, h - b)), min(b, max(0, h - t)))
         let (left, right, middle) = (min(l, max(0, w - r)), min(r, max(0, w - l)), h - top - bottom)
@@ -622,7 +617,7 @@ extension SessionView {
           CGRect(x: 0, y: h - bottom, width: w, height: bottom),
           CGRect(x: 0, y: top, width: left, height: middle),
         ]
-        place(
+        return place(
           sides.enumerated().map { index, side in
             let edge =
               index < old.count && type(of: old[index]) == CALayer.self ? old[index] : CALayer()
@@ -630,7 +625,6 @@ extension SessionView {
             (edge.frame, edge.backgroundColor) = (rects[side], ink)
             return edge
           })
-        return
       }
       let useMask = !native
     #else
@@ -667,8 +661,7 @@ extension SessionView {
         (edge.frame, edge.contentsScale, edge.path, edge.fillRule, edge.fillColor) = (
           layer.bounds, layer.contentsScale, ring, .evenOdd, ink
         )
-        place([edge])
-        return
+        return place([edge])
       }
     #endif
     let (across, down, rectangle) = (

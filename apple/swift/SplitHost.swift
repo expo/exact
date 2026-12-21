@@ -199,8 +199,7 @@ final class SplitHost {
         columnNavs[key(outlet, 1)] = navigation
         showEmptyDetail(in: navigation)
       }
-      place(view, outlet, [0, 1], frames)
-      return
+      return place(view, outlet, [0, 1], frames)
     }
     guard let activeCols = activeColumns[outlet], activeCols.count > 1 else { return }
     let frames = computeFrames(view: view, outlet: outlet, activeCols: activeCols)
@@ -306,18 +305,8 @@ private func shareSplitColumns<T: UIViewController>(
 @inline(__always) private func makeColumnContainer<T: UIView>(
   _ view: T, _ nav: UINavigationController
 ) -> UIViewController { nav }
-@inline(__always) private func columnContainer<T: UIViewController>(_ nav: T) -> UIViewController {
-  nav
-}
 
 // Default zero-cost split column rect hook when `FoldHost.swift` is not linked (`P9`).
 private func engineSplitColumnFrames(_: some UIView, activeCols: [UInt32], height: CGFloat)
   -> [CGRect]
 { [] }
-
-private func searchDetailStack<T: UINavigationController>(
-  _ nav: T, _ pages: [UIViewController]
-) -> [UIViewController]? { nil }
-private func searchDetailBase<T: UIViewController>(_ controller: T?) -> UInt64? {
-  nil
-}

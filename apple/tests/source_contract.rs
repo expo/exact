@@ -667,9 +667,11 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
         .split_once("\n  }")
         .unwrap()
         .0;
-    assert!(lookup.contains("touch(key)"));
-    let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
-    assert_eq!(hits.count(), 2);
+    assert!(lookup.contains("decodedOrder.remove(at: idx)\n      decodedOrder.append(key)"));
+    let hit = "let cached = lookupDecoded(cacheKey)";
+    assert_eq!(loader.matches(hit).count(), 2);
+    assert!(loader.contains(&format!("if {hit}")));
+    assert!(loader.contains(&format!("if !appFile, {hit}")));
     assert!(loader.contains("didReceiveMemoryWarningNotification"));
     assert!(loader.contains("func setDecodedLimit("));
     assert!(loader.contains("func trimDecodedCache("));
@@ -1231,7 +1233,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(area.contains("contentOffset = .zero"));
     assert!(keys.contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    assert!(apply.contains("view is UIScrollView && !(view is UITextView)"));
+    assert!(apply.contains("guard let scroll = view as? UIScrollView, !(scroll is UITextView)"));
     assert!(viewport.contains(
         "guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { return }"
     ));

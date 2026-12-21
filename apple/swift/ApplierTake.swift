@@ -21,8 +21,7 @@ extension SessionView {
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
       guard acknowledgement == nil else {
-        attempt.finish(.refused("present the previous frame before opening a URL"))
-        return
+        return attempt.finish(.refused("present the previous frame before opening a URL"))
       }
       let earlierError = sessionError()
       if !earlierError.isEmpty { refuse(earlierError) }
@@ -87,8 +86,7 @@ extension SessionView {
         #if CANVAS && IMAGES
           if let opening, error.isEmpty, exact_canvas_waiting_on_mount(session) {
             nextOpenFrame = opening
-            exerciseDeferredCanvasOpen()
-            return
+            return exerciseDeferredCanvasOpen()
           }
         #endif
         opening?.finish(error.isEmpty ? .presented : .refused(error))
@@ -170,8 +168,7 @@ extension SessionView {
           #if RESIDENT
             opening?.finish(.refused(message))
           #endif
-          refuse(message)
-          return
+          return refuse(message)
         }
       #endif
       #if RESIDENT
@@ -337,8 +334,7 @@ extension SessionView {
       #endif
       if waitsForDialogCommands && acknowledgement != nil {
         guard heldDialogPresses.count < 64 else {
-          refuse("finish presenting the dialog before pressing again")
-          return
+          return refuse("finish presenting the dialog before pressing again")
         }
         let target = pressTarget(n.node, n.generation, in: snapshot)
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
@@ -348,7 +344,7 @@ extension SessionView {
           let shown: CapturedPress? = nil
           let captured = target
         #endif
-        heldDialogPresses.append { [weak self, weak control] in
+        return heldDialogPresses.append { [weak self, weak control] in
           guard let self, let control, control.window != nil else { return }
           if let front = self.dialogues.owner(), front !== self.dialogues.hostController() {
             guard let view = front.viewIfLoaded, control.isDescendant(of: view) else { return }
@@ -361,7 +357,6 @@ extension SessionView {
           }
           self.dispatchPress(node, target: captured, shown: shown)
         }
-        return
       }
     #endif
     dispatchPress(n.node, generation: n.generation, snapshot: snapshot)
@@ -399,11 +394,8 @@ extension SessionView {
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
       var press = target
-      if exact_session_press(session, &press) {
-        runPosted(activation: true)
-      } else {
-        refuse(sessionError())
-      }
+      guard exact_session_press(session, &press) else { return refuse(sessionError()) }
+      runPosted(activation: true)
     #endif
   }
 
@@ -486,11 +478,8 @@ extension SessionView {
         if self.presentationIsSettled { self.afterPresentation?() }
       #endif
     }
-    if immediately {
-      run()
-    } else {
-      DispatchQueue.main.async(execute: run)
-    }
+    if immediately { return run() }
+    DispatchQueue.main.async(execute: run)
   }
 }
 

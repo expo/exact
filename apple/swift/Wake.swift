@@ -25,41 +25,69 @@ private func clampedLeewayMicroseconds(_ ms: Double) -> Int {
     }
     deinit { exact_armed_deadline_release(raw) }
   }
-  final class Wake {
-    private(set) var timer: DispatchSourceTimer?
+#endif
+final class Wake {
+  private(set) var timer: DispatchSourceTimer?
+  #if CAPTURED_CLOCK
     private(set) var arm: WakeArm?
     #if ACCEPTANCE
       var installedHandler: (() -> Void)?
     #endif
     var armedAt: Double? { arm?.due }
-    private(set) var wakes = 0
-    var live = false
-    func rearm(_ host: SessionView) {
-      guard live, let session = host.session else { return cancel() }
-      var at = 0.0
-      var leeway = 0.0
+  #else
+    private(set) var armedAt: Double?
+  #endif
+  private(set) var wakes = 0
+  /// Whether the session clock is the device's. The development host's seek clock never is.
+  var live = false
+  func rearm(_ host: SessionView) {
+    guard live, let session = host.session else { return cancel() }
+    var at = 0.0
+    var leeway = 0.0
+    #if CAPTURED_CLOCK
       var raw: OpaquePointer?
       guard exact_session_deadline(session, hostNow(), &at, &leeway, &raw), let raw else {
         return cancel()
       }
       let next = WakeArm(raw, at)
       if let arm, arm.due == at, exact_armed_deadline_same(arm.raw, next.raw) { return }
-      cancel()
-      let source = DispatchSource.makeTimerSource(queue: .main)
+    #else
+      guard exact_session_deadline(session, hostNow(), &at, &leeway) else {
+        return cancel()
+      }
+      guard at != armedAt else { return }
+    #endif
+    cancel()
+    let source = DispatchSource.makeTimerSource(queue: .main)
+    #if CAPTURED_CLOCK
       let handler = { [weak self, weak host] in
         guard let self, let host else { return }
         if self.interceptWake(host, next: next) { return }
         self.fire(host, next, now: hostNow())
       }
-      source.setEventHandler(handler: handler)
-      recordInstalledWake(host, handler)
+    #else
+      let handler = { [weak self, weak host, weak source] in
+        guard let self, let host else { return }
+        if self.allowsUnscopedCanvasWake() { return self.fire(host) }
+        guard let source, self.timer === source, host.session == session else { return }
+        self.fire(host)
+      }
+    #endif
+    source.setEventHandler(handler: handler)
+    recordInstalledWake(host, handler)
+    #if CAPTURED_CLOCK
       arm = next
       timer = source
-      source.schedule(
-        deadline: DispatchTime(uptimeNanoseconds: clampedUptimeNanoseconds(at)),
-        repeating: .never, leeway: .microseconds(clampedLeewayMicroseconds(leeway)))
-      source.resume()
-    }
+    #else
+      timer = source
+      armedAt = at
+    #endif
+    source.schedule(
+      deadline: DispatchTime(uptimeNanoseconds: clampedUptimeNanoseconds(at)),
+      repeating: .never, leeway: .microseconds(clampedLeewayMicroseconds(leeway)))
+    source.resume()
+  }
+  #if CAPTURED_CLOCK
     func fire(_ host: SessionView, _ token: WakeArm, now: Double) {
       let current = arm === token
       guard current || allowsRetiredWakeDrain() else { return }
@@ -76,56 +104,7 @@ private func clampedLeewayMicroseconds(_ ms: Double) -> Int {
         rearm(host)
       }
     }
-    func cancel() {
-      timer?.cancel()
-      timer = nil
-      arm = nil
-      clearInstalledWake()
-    }
-    func dispose() {
-      cancel()
-      if keepsCanvasClockOwnership() { return }
-      #if CANVAS
-        live = false
-      #endif
-    }
-  }
-#else
-  final class Wake {
-    private(set) var timer: DispatchSourceTimer?
-    private(set) var armedAt: Double?
-    private(set) var wakes = 0
-    /// Whether the session clock is the device's; the development host's seek clock never is.
-    var live = false
-    func rearm(_ host: SessionView) {
-      guard live, let session = host.session else { return cancel() }
-      var at = 0.0
-      var leeway = 0.0
-      guard exact_session_deadline(session, hostNow(), &at, &leeway) else {
-        return cancel()
-      }
-      guard at != armedAt else { return }
-      cancel()
-      let source = DispatchSource.makeTimerSource(queue: .main)
-      let handler = { [weak self, weak host, weak source] in
-        guard let self, let host else { return }
-        if self.allowsUnscopedCanvasWake() {
-          self.fire(host)
-          return
-        }
-        guard let source, self.timer === source, host.session == session else { return }
-        self.fire(host)
-      }
-      source.setEventHandler(handler: handler)
-      recordInstalledWake(host, handler)
-      timer = source
-      armedAt = at
-      source.schedule(
-        deadline: DispatchTime(uptimeNanoseconds: clampedUptimeNanoseconds(at)),
-        repeating: .never,
-        leeway: .microseconds(clampedLeewayMicroseconds(leeway)))
-      source.resume()
-    }
+  #else
     private func fire(_ host: SessionView) {
       guard let session = host.session else { return }
       cancel()
@@ -133,18 +112,28 @@ private func clampedLeewayMicroseconds(_ ms: Double) -> Int {
       if !exact_session_wake(session, hostNow()) { host.refuse(host.sessionError()) }
       host.take()
     }
-    func cancel() {
-      timer?.cancel()
-      timer = nil
+  #endif
+  func cancel() {
+    timer?.cancel()
+    timer = nil
+    #if CAPTURED_CLOCK
+      arm = nil
+      clearInstalledWake()
+    #else
       armedAt = nil
-    }
-    func dispose() {
-      if keepsCanvasClockOwnership() {
-        cancel()
-        return
-      }
+    #endif
+  }
+  func dispose() {
+    #if CAPTURED_CLOCK
+      cancel()
+      if keepsCanvasClockOwnership() { return }
+      #if CANVAS
+        live = false
+      #endif
+    #else
+      if keepsCanvasClockOwnership() { return cancel() }
       cancel()
       live = false
-    }
+    #endif
   }
-#endif
+}

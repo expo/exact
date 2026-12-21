@@ -494,16 +494,13 @@ final class FoldHost {
       default: break
       }
     }
-    if !posAnims.isEmpty || !sizeAnims.isEmpty {
-      let lid = ObjectIdentifier(layer)
-      if var prev = framedViews[lid], prev.node == id {
-        prev.posAnims.merge(posAnims) { _, new in new }
-        prev.sizeAnims.merge(sizeAnims) { _, new in new }
-        framedViews[lid] = prev
-      } else {
-        framedViews[lid] = (id, layer, posAnims, sizeAnims)
-      }
+    guard !posAnims.isEmpty || !sizeAnims.isEmpty else { return }
+    let lid = ObjectIdentifier(layer)
+    if let prev = framedViews[lid], prev.node == id {
+      posAnims = prev.posAnims.merging(posAnims) { _, new in new }
+      sizeAnims = prev.sizeAnims.merging(sizeAnims) { _, new in new }
     }
+    framedViews[lid] = (id, layer, posAnims, sizeAnims)
   }
 
   func syncVerticalDrag(
@@ -540,8 +537,7 @@ final class FoldHost {
     guard verticalOnly, #available(iOS 27.1, *), !UIAccessibility.isReduceMotionEnabled else {
       activeTargets.removeValue(forKey: key)
       Self.removeVerified(entry.posAnims, from: layer)
-      Self.removeVerified(entry.sizeAnims, from: layer)
-      return
+      return Self.removeVerified(entry.sizeAnims, from: layer)
     }
     let pres = layer.presentation()
     let curX = pres?.position.x ?? entry.fromPosition.x
@@ -656,6 +652,17 @@ final class FoldHost {
     func horizontalOnly(_ node: UInt32) -> Bool {
       heightPolicy(node) || isVerticallyHeld(node: node, view: viewForNode(node))
     }
+    func activeLayer(
+      _ layer: CALayer, _ root: ObjectIdentifier?,
+      position: (anims: [String: CAAnimation], from: CGPoint),
+      size: (anims: [String: CAAnimation], from: CGSize)
+    ) -> ActiveFoldLayer? {
+      guard !position.anims.isEmpty || !size.anims.isEmpty else { return nil }
+      return ActiveFoldLayer(
+        layer: layer, superlayer: layer.superlayer, paintRoot: root,
+        position: layer.position, size: layer.bounds.size, fromPosition: position.from,
+        fromSize: size.from, duration: duration, posAnims: position.anims, sizeAnims: size.anims)
+    }
     func schedulePaint(
       _ node: UInt32, _ layer: CALayer, paintRoot: ObjectIdentifier?, horiz: Bool
     ) -> Bool {
@@ -681,14 +688,7 @@ final class FoldHost {
         layer, keyPath: "bounds.size", current: layer.bounds.size, from: before.size,
         savedTarget: existing?.size, savedFrom: existing?.fromSize,
         live: existing.map { Self.pruneLive($0.sizeAnims, on: layer) } ?? [:], duration: duration)
-      if !pos.anims.isEmpty || !size.anims.isEmpty {
-        activeTargets[id] = ActiveFoldLayer(
-          layer: layer, superlayer: layer.superlayer, paintRoot: paintRoot,
-          position: layer.position, size: layer.bounds.size, fromPosition: pos.from,
-          fromSize: size.from, duration: duration, posAnims: pos.anims, sizeAnims: size.anims)
-      } else {
-        activeTargets.removeValue(forKey: id)
-      }
+      activeTargets[id] = activeLayer(layer, paintRoot, position: pos, size: size)
       return true
     }
     var ranAnimated = false
@@ -696,8 +696,7 @@ final class FoldHost {
       duration: duration,
       {
         guard let tx = Self.currentUIKitTransactionDelegate() else {
-          UIView.performWithoutAnimation(layout)
-          return
+          return UIView.performWithoutAnimation(layout)
         }
         ranAnimated = true
         self.activeTxDelegate = tx
@@ -723,37 +722,23 @@ final class FoldHost {
         }
         let livePos = existing.map { Self.pruneLive($0.posAnims, on: framed.layer) } ?? [:]
         let liveSize = existing.map { Self.pruneLive($0.sizeAnims, on: framed.layer) } ?? [:]
-        var posAnims = framed.posAnims
-        var sizeAnims = framed.sizeAnims
-        var fromPosition = before.position
-        var fromSize = before.size
-        if let ex = existing {
-          if !posAnims.isEmpty {
-            posAnims = livePos.merging(posAnims) { _, new in new }
-          } else if framed.layer.position == ex.position {
-            posAnims = livePos
-            fromPosition = ex.fromPosition
-          } else {
-            Self.removeVerified(livePos, from: framed.layer)
-          }
-          if !sizeAnims.isEmpty {
-            sizeAnims = liveSize.merging(sizeAnims) { _, new in new }
-          } else if framed.layer.bounds.size == ex.size {
-            sizeAnims = liveSize
-            fromSize = ex.fromSize
-          } else {
-            Self.removeVerified(liveSize, from: framed.layer)
-          }
+        @MainActor func resolve<T: Equatable>(
+          _ added: [String: CAAnimation], _ live: [String: CAAnimation], from start: T,
+          current: @autoclosure () -> T, target: T?, prior: T?
+        ) -> ([String: CAAnimation], T) {
+          guard let target, let prior else { return (added, start) }
+          if !added.isEmpty { return (live.merging(added) { _, new in new }, start) }
+          if current() == target { return (live, prior) }
+          Self.removeVerified(live, from: framed.layer)
+          return (added, start)
         }
-        if !posAnims.isEmpty || !sizeAnims.isEmpty {
-          activeTargets[id] = ActiveFoldLayer(
-            layer: framed.layer, superlayer: framed.layer.superlayer, paintRoot: nil,
-            position: framed.layer.position, size: framed.layer.bounds.size,
-            fromPosition: fromPosition, fromSize: fromSize, duration: duration,
-            posAnims: posAnims, sizeAnims: sizeAnims)
-        } else {
-          activeTargets.removeValue(forKey: id)
-        }
+        let position = resolve(
+          framed.posAnims, livePos, from: before.position, current: framed.layer.position,
+          target: existing?.position, prior: existing?.fromPosition)
+        let size = resolve(
+          framed.sizeAnims, liveSize, from: before.size, current: framed.layer.bounds.size,
+          target: existing?.size, prior: existing?.fromSize)
+        activeTargets[id] = activeLayer(framed.layer, nil, position: position, size: size)
       }
       for (node, paint) in paintLayers() {
         let rootId = ObjectIdentifier(paint)

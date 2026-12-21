@@ -722,7 +722,7 @@ final class NavigationChecks {
         override var safeAreaInsets: UIEdgeInsets { band }
         var adjustment = UIEdgeInsets.zero
         override var adjustedContentInset: UIEdgeInsets {
-          ViewportScrollInsets.add(contentInset, adjustment)
+          ViewportScrollInsets.combine(contentInset, adjustment, +)
         }
       }
       guard let id = host.views.first(where: { $0.value === scroll })?.key,

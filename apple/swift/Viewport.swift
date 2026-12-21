@@ -179,13 +179,9 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         // Indicators keep the full obstruction even when document padding
         // pays for it. Ignore other indicator margins and refresh space.
         let extra = owner.scrollInsets.applied[id]?.indicators ?? .zero
-        let safe = safeAreaInsets
-        func edge(_ local: CGFloat, _ reported: CGFloat) -> CGFloat {
+        let inset = ViewportScrollInsets.combine(safeAreaInsets, extra) { local, reported in
           automaticallyAdjustsScrollIndicatorInsets ? local + reported : max(local, reported)
         }
-        let inset = UIEdgeInsets(
-          top: edge(safe.top, extra.top), left: edge(safe.left, extra.left),
-          bottom: edge(safe.bottom, extra.bottom), right: edge(safe.right, extra.right))
         guard inset != .zero else { return super.accessibilityFrame }
         let port = bounds.inset(by: inset)
         guard port.size.width > 0, port.size.height > 0 else { return .zero }
@@ -268,10 +264,12 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       var vertical = UIEdgeInsets.zero
       var horizontal = UIEdgeInsets.zero
     }
-    static func add(_ a: UIEdgeInsets, _ b: UIEdgeInsets) -> UIEdgeInsets {
+    static func combine(
+      _ a: UIEdgeInsets, _ b: UIEdgeInsets, _ op: (CGFloat, CGFloat) -> CGFloat
+    ) -> UIEdgeInsets {
       UIEdgeInsets(
-        top: a.top + b.top, left: a.left + b.left, bottom: a.bottom + b.bottom,
-        right: a.right + b.right)
+        top: op(a.top, b.top), left: op(a.left, b.left),
+        bottom: op(a.bottom, b.bottom), right: op(a.right, b.right))
     }
     struct Contribution: Equatable {
       var policy: Policy?
@@ -288,34 +286,27 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       private func track(_ margin: UIEdgeInsets?) -> UIEdgeInsets {
         guard let margin else { return indicators }
         return policy?.automaticIndicators == true
-          ? ViewportScrollInsets.add(indicators, margin) : margin
+          ? ViewportScrollInsets.combine(indicators, margin, +) : margin
       }
 
       @MainActor func replace(_ old: Contribution, on scroll: UIScrollView) {
-        func changed(_ value: UIEdgeInsets, _ next: UIEdgeInsets, _ before: UIEdgeInsets)
-          -> UIEdgeInsets
-        {
-          UIEdgeInsets(
-            top: value.top + (next.top - before.top),
-            left: value.left + (next.left - before.left),
-            bottom: value.bottom + (next.bottom - before.bottom),
-            right: value.right + (next.right - before.right))
+        func replace(
+          _ next: UIEdgeInsets, _ prior: UIEdgeInsets, read: @autoclosure () -> UIEdgeInsets,
+          write: (UIEdgeInsets) -> Void
+        ) {
+          guard next != prior else { return }
+          let delta = ViewportScrollInsets.combine(next, prior, -)
+          write(ViewportScrollInsets.combine(read(), delta, +))
         }
-        if content != old.content {
-          scroll.contentInset = changed(scroll.contentInset, content, old.content)
-        }
-        let vertical = track(policy?.vertical)
-        let horizontal = track(policy?.horizontal)
-        let priorVertical = old.track(old.policy?.vertical)
-        let priorHorizontal = old.track(old.policy?.horizontal)
-        if vertical != priorVertical {
-          scroll.verticalScrollIndicatorInsets = changed(
-            scroll.verticalScrollIndicatorInsets, vertical, priorVertical)
-        }
-        if horizontal != priorHorizontal {
-          scroll.horizontalScrollIndicatorInsets = changed(
-            scroll.horizontalScrollIndicatorInsets, horizontal, priorHorizontal)
-        }
+        replace(content, old.content, read: scroll.contentInset) { scroll.contentInset = $0 }
+        replace(
+          track(policy?.vertical), old.track(old.policy?.vertical),
+          read: scroll.verticalScrollIndicatorInsets
+        ) { scroll.verticalScrollIndicatorInsets = $0 }
+        replace(
+          track(policy?.horizontal), old.track(old.policy?.horizontal),
+          read: scroll.horizontalScrollIndicatorInsets
+        ) { scroll.horizontalScrollIndicatorInsets = $0 }
       }
     }
     var applied: [UInt32: Contribution] = [:]
@@ -439,13 +430,12 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       return saved.y
     }
     func retireScrollInset(_ id: UInt32, _ view: UIView?, keepingDisplay: Bool) {
-      if let port = view as? ViewportScroll {
-        port.insetOwner = nil
-        port.stripReader = nil
-      }
+      let port = view as? ViewportScroll
+      port?.insetOwner = nil
+      port?.stripReader = nil
       let old = scrollInsets.remove(id)
       guard !keepingDisplay, let scroll = view as? UIScrollView else { return }
-      if let port = scroll as? ViewportScroll, port.stripInsets != .zero { port.extendStrip(.zero) }
+      if let port, port.stripInsets != .zero { port.extendStrip(.zero) }
       if let old { ViewportScrollInsets.Contribution().replace(old, on: scroll) }
       if let policy = old?.policy {
         if !policy.automaticIndicators { scroll.automaticallyAdjustsScrollIndicatorInsets = true }
@@ -755,10 +745,8 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
             top: edge(overlap.top, covered.top), left: edge(overlap.left, covered.left),
             bottom: edge(bottom, covered.bottom), right: edge(overlap.right, covered.right))
         }
-        let native = UIEdgeInsets(
-          top: min(safe.top, before.top - own.top), left: min(safe.left, before.left - own.left),
-          bottom: min(safe.bottom, before.bottom - own.bottom),
-          right: min(safe.right, before.right - own.right))
+        let adjustment = ViewportScrollInsets.combine(before, own, -)
+        let native = ViewportScrollInsets.combine(safe, adjustment, min)
         // Sibling ports can retain the previous navigation bar's safe area.
         // An explicit policy divides the owner's band between UIKit and this
         // writer. Exclude any excess safe share, retaining refresh space.
@@ -776,10 +764,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
             left: credit(paid.left, overlap.left, native.left),
             bottom: credit(paid.bottom, bottom, native.bottom),
             right: credit(paid.right, overlap.right, native.right))
-          content.top -= deducted.top
-          content.left -= deducted.left
-          content.bottom -= deducted.bottom
-          content.right -= deducted.right
+          content = ViewportScrollInsets.combine(content, deducted, -)
         }
         #if NAV_CHROME
           // The named scroller starts under a clear bar. Count its top band
@@ -793,7 +778,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         #endif
         if let policy {
           let margin = policy.content
-          content = ViewportScrollInsets.add(content, margin)
+          content = ViewportScrollInsets.combine(content, margin, +)
           // A negative margin changes travel but cannot expose a covered edge.
           if overlap.top > 0 { deducted.top -= min(0, margin.top) }
           if overlap.left > 0 { deducted.left -= min(0, margin.left) }
@@ -899,8 +884,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       // A cover viewport owns safe-area placement even on hosts that also
       // report scroll terms. Avoid applying UIKit's automatic inset twice.
       if usesScrollTerms(self) && !cover && !scrollInsets.cover {
-        applyReportedInsets(positions)
-        return
+        return applyReportedInsets(positions)
       }
       var affected = Set(scrollInsets.mounted.keys)
       if cover != scrollInsets.cover {
@@ -916,8 +900,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         usesScrollTerms(self)
           || (usesScrollPadding(self) && (cover || !scrollInsets.applied.isEmpty))
       {
-        applyReportedInsets(positions, policies: affected)
-        return
+        return applyReportedInsets(positions, policies: affected)
       }
       #if NAV_CHROME
         // A moved ancestor can leave a list outside the mount and bar sets.
@@ -931,10 +914,10 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         }
       #endif
       for id in affected {
-        guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView),
-          let route = scrollInsets.routes[id]
-        else { continue }
-        if let previous = setScrollPolicy(scroll, id, route, positions[id]) {
+        if let scroll = views[id] as? UIScrollView, !(scroll is UITextView),
+          let route = scrollInsets.routes[id],
+          let previous = setScrollPolicy(scroll, id, route, positions[id])
+        {
           restoreScrollOrigin(scroll, previous, rebase: true)
         }
       }
@@ -991,8 +974,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         -> CGFloat
       {
         if start { return low }
-        if end { return max(low, high) }
-        return max(low, min(high, value))
+        return max(low, end ? high : min(high, value))
       }
       let origin = position.bottom ? searchY : nil
       let restored = CGPoint(
@@ -1018,11 +1000,8 @@ extension SessionView {
     session.map(exact_session_viewport_cover) ?? false
   }
   func fitViewport(cover: Bool) {
-    var at: UIResponder? = self
-    while let responder = at, !(responder is ScreenController) {
-      at = responder.next
-    }
-    (at as? ScreenController)?.fitViewport(self, cover: cover)
+    let owner = sequence(first: self as UIResponder, next: \.next).first { $0 is ScreenController }
+    (owner as? ScreenController)?.fitViewport(self, cover: cover)
   }
 
   func prepareOpeningViewport() -> String? {

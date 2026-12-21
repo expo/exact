@@ -93,19 +93,17 @@ import UIKit
       return false
     }
     private func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
-      guard covered?.contains(id) != true, accessExposed(id, in: scene),
-        !nativeDialogOwnsAccessibility(id)
-      else { return false }
-      var parent = scene.parent(id)
-      while parent >= 0 {
-        let ancestor = UInt32(parent)
-        guard covered?.contains(ancestor) != true, accessExposed(ancestor, in: scene),
-          !nativeDialogOwnsAccessibility(ancestor),
-          !scene.role(ancestor).hidesChildren
-        else { return false }
-        parent = scene.parent(ancestor)
+      var node = id
+      var ancestor = false
+      while covered?.contains(node) != true, accessExposed(node, in: scene),
+        !nativeDialogOwnsAccessibility(node), !ancestor || !scene.role(node).hidesChildren
+      {
+        let parent = scene.parent(node)
+        if parent < 0 { return true }
+        node = UInt32(parent)
+        ancestor = true
       }
-      return true
+      return false
     }
     private func clearContainerElements(_ object: NSObject) {
       guard containerAccess.remove(ObjectIdentifier(object)) != nil else { return }
@@ -155,13 +153,8 @@ import UIKit
       if n.flags & SceneFlag.disabled != 0 {
         traits.insert(.notEnabled)
       }
-      var cachedName: String?
-      func resolvedName() -> String {
-        if let cachedName { return cachedName }
-        let value = snapshot.name(id)
-        cachedName = value
-        return value
-      }
+      lazy var cachedName = snapshot.name(id)
+      func resolvedName() -> String { cachedName }
       if let bar = view as? UIProgressView {
         bar.setProgress(accessValue(id), animated: false)
       } else if let spinner = view as? UIActivityIndicatorView {
@@ -199,12 +192,10 @@ import UIKit
         } else {
           containerAccess.insert(ObjectIdentifier(view))
         }
-      } else {
-        if containerAccess.contains(ObjectIdentifier(view)) {
-          view.accessibilityContainerType = .none
-          view.accessibilityViewIsModal = false
-          clearContainerElements(view)
-        }
+      } else if containerAccess.contains(ObjectIdentifier(view)) {
+        view.accessibilityContainerType = .none
+        view.accessibilityViewIsModal = false
+        clearContainerElements(view)
       }
       #if !ACCESSIBILITY_HIDDEN
         view.accessibilityElementsHidden =
@@ -356,10 +347,8 @@ import UIKit
       let argument = open.flatMap { id in
         accessibleTree(nil).first { object in
           if let view = object as? UIView { return view === views[id] }
-          if let element = object as? UIAccessibilityElement {
-            return element === accessObjects[id]?.1
-          }
-          return false
+          guard let element = object as? UIAccessibilityElement else { return false }
+          return element === accessObjects[id]?.1
         }
       }
       UIAccessibility.post(notification: .screenChanged, argument: argument)
@@ -533,13 +522,9 @@ import UIKit
             let urgent =
               state & SceneState.liveAssertive != 0
               || (scene.role(id) == .alert && state & SceneState.livePolite == 0)
-            guard
-              self.shouldAnnounceLiveText(
-                id, text, settled: revealed || urgent, now: now, forceDuplicate: revealed)
-            else {
-              return nil
-            }
-            return (id, text, urgent)
+            return self.shouldAnnounceLiveText(
+              id, text, settled: revealed || urgent, now: now, forceDuplicate: revealed)
+              ? (id, text, urgent) : nil
           }
           // One status needs no order; of several, each is placed.
           let placed = changed.map {
@@ -555,15 +540,14 @@ import UIKit
               } else {
                 [.accessibilitySpeechQueueAnnouncement: !urgent]
               }
-            #if STATUS_OBSERVATION && !STATUS_POST_OMITTED
-              UIAccessibility.post(
-                notification: .announcement,
-                argument: self.observeStatusArgument(observation, text, attributes))
-            #elseif !STATUS_POST_OMITTED
-              UIAccessibility.post(
-                notification: .announcement,
-                argument: NSAttributedString(string: text, attributes: attributes))
-              #if DEVELOPMENT
+            #if !STATUS_POST_OMITTED
+              #if STATUS_OBSERVATION
+                let value = self.observeStatusArgument(observation, text, attributes)
+              #else
+                let value = NSAttributedString(string: text, attributes: attributes)
+              #endif
+              UIAccessibility.post(notification: .announcement, argument: value)
+              #if DEVELOPMENT && !STATUS_OBSERVATION
                 if let observation { NSLog("Exact status %@ post %@", observation, text) }
               #endif
             #endif
@@ -579,10 +563,8 @@ import UIKit
           revision.roles.filter { hidesAccess($0.state) != accessHidden($0.node) }
           .map(\.node)
           + revision.removals.compactMap {
-            guard $0.table == SceneTable.authored.rawValue, let id = UInt32(exactly: $0.key) else {
-              return nil
-            }
-            return accessHidden(id) ? id : nil
+            guard $0.table == SceneTable.authored.rawValue else { return nil }
+            return UInt32(exactly: $0.key).flatMap { accessHidden($0) ? $0 : nil }
           }
         var resolved: [Int64: Bool] = [-1: false]
         var projected = Set<UInt32>()

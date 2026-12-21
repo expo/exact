@@ -172,11 +172,12 @@ final class GestureSessionHost {
     raw = exact_gesture_session_create()
   }
 
+  private static func installed(_ host: SessionView) -> GestureSessionHost? {
+    objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost
+  }
+
   static func forHost(_ host: SessionView) -> GestureSessionHost {
-    if let existing = objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost
-    {
-      return existing
-    }
+    if let existing = installed(host) { return existing }
     let created = GestureSessionHost(host)
     objc_setAssociatedObject(
       host, gestureSessionAssocKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -184,7 +185,7 @@ final class GestureSessionHost {
   }
 
   static func closeHost(_ host: SessionView) {
-    if let h = objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost {
+    if let h = installed(host) {
       h.close()
       objc_setAssociatedObject(host, gestureSessionAssocKey, nil, .OBJC_ASSOCIATION_ASSIGN)
     }
@@ -193,8 +194,7 @@ final class GestureSessionHost {
   func register(_ bridge: ExactGestureBridge) { bridges[bridge.nodeId] = bridge }
 
   static func sample(in view: SessionView, for id: UInt32) -> ExactGestureBridge.Sample? {
-    guard let host = objc_getAssociatedObject(view, gestureSessionAssocKey) as? GestureSessionHost,
-      let bridge = host.bridges[UInt64(id)], bridge.targetDepth == 0
+    guard let bridge = installed(view)?.bridges[UInt64(id)], bridge.targetDepth == 0
     else { return nil }
     return bridge.sample(now: CACurrentMediaTime())
   }
@@ -232,9 +232,7 @@ final class GestureSessionHost {
       let link = CADisplayLink(
         target: GestureDisplayLinkProxy(self), selector: #selector(GestureDisplayLinkProxy.step(_:))
       )
-      if #available(iOS 15.0, *) {
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-      }
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
       link.add(to: .main, forMode: .common)
       displayLink = link
     } else {
@@ -244,10 +242,7 @@ final class GestureSessionHost {
   }
 
   fileprivate func tickDisplayLink(_ link: CADisplayLink) {
-    guard raw != nil else {
-      setDisplayLink(false)
-      return
-    }
+    guard raw != nil else { return setDisplayLink(false) }
     if overlayContainer != nil {
       refreshReorder(now: link.timestamp)
       drainHaptics()
@@ -314,11 +309,8 @@ final class GestureSessionHost {
         let view = bridge.view, host.views[id] === view,
         host.snapshot?.node(id)?.generation == generation, !self.hasActiveTouches(for: bridge)
       else { return }
-      if bridge.targetDepth == 0 {
-        host.gestureFace(id)
-      } else {
-        bridge.syncPhoto(in: host)
-      }
+      guard bridge.targetDepth == 0 else { return bridge.syncPhoto(in: host) }
+      host.gestureFace(id)
     }
   }
 
@@ -737,17 +729,15 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         return
       }
       detach(view)
-      view.addGestureRecognizer(ExactHeightDrag(session, id, depth))
-      return
+      return view.addGestureRecognizer(ExactHeightDrag(session, id, depth))
     }
-    let values: [(Float, Float)]
-    if row.style_mask == 0 {
-      values = []
-    } else {
-      values = [
-        (row.tx, row.ty), (row.scale, 0), (row.rotate, 0), (row.opacity, 0), (row.height, 0),
+    let values: [(Float, Float)] =
+      row.style_mask == 0
+      ? []
+      : [
+        (row.tx, row.ty), (row.scale, .zero), (row.rotate, .zero), (row.opacity, .zero),
+        (row.height, .zero),
       ]
-    }
     let current = only as? ExactGestureBridge
     let bridge: ExactGestureBridge
     if let current, current.hostSession === session, current.nodeId == id, current.dsl == dsl,
@@ -898,7 +888,6 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       latestTime = touch.timestamp
       lastTime = max(lastTime, touch.timestamp)
       var feedY = Double(rawPt.y)
-      var skipStep = false
       if let (minDetent, _) = handoffBounds {
         if phase == 0 {
           handoffScroll = sheetScroll(at: touch.view, within: view)
@@ -915,27 +904,25 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
             let (topY, atTop) = scroll.panTop
             let expanded = currentTy <= minDetent + 0.5
             handoffSheetOwns = !expanded || (atTop && dy > 0)
-            if handoffSheetOwns {
-              if atTop { handoffLockedOffset = topY }
-              scroll.contentOffset.y = handoffLockedOffset
-              scroll.panGestureRecognizer.setTranslation(.zero, in: scroll)
-              feedY -= handoffConsumedY
-            } else {
+            guard handoffSheetOwns else {
               handoffConsumedY += dy
               handoffLockedOffset = max(scroll.contentOffset.y, topY)
-              skipStep = true
+              continue
             }
-          } else if phase == 2 {
-            if handoffSheetOwns { scroll.contentOffset.y = handoffLockedOffset }
+            if atTop { handoffLockedOffset = topY }
+            scroll.contentOffset.y = handoffLockedOffset
+            scroll.panGestureRecognizer.setTranslation(.zero, in: scroll)
             feedY -= handoffConsumedY
-            handoffScroll = nil
           } else {
+            if phase == 2 {
+              if handoffSheetOwns { scroll.contentOffset.y = handoffLockedOffset }
+              feedY -= handoffConsumedY
+            }
             handoffScroll = nil
           }
         }
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
-      if skipStep { continue }
       let (leading, trailing) = phase == 0 ? edgeDistances(for: winPt) : (.infinity, .infinity)
       let nextState = hit.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
@@ -1179,11 +1166,10 @@ final class ExactHeightDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate
   @objc private func step() {
     guard let host = session?.sessionView, host.views[UInt32(node)] === view,
       let id = dragTarget(host, node, depth), let target = host.views[id]
-    else {
-      cancelHold()
-      return
-    }
-    switch state {
+    else { return cancelHold() }
+    func height() -> CGFloat { max(0, start - translation(in: target.window).y) }
+    let phase = state
+    switch phase {
     case .began:
       guard let row = host.snapshot?.node(id) else { return }
       pinnedBottom = row.flags & SceneFlag.heightDragPinnedBottom != 0
@@ -1191,20 +1177,11 @@ final class ExactHeightDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate
       targetNode = id
       start = target.bounds.height
       syncFoldHeightDrag(self, node: id, view: target, active: true)
-      display(max(0, start - translation(in: target.window).y))
-    case .changed:
-      guard target === sheet else {
-        cancelHold()
-        return
-      }
-      display(max(0, start - translation(in: target.window).y))
-    case .ended:
-      guard target === sheet else {
-        cancelHold()
-        return
-      }
-      let height = max(0, start - translation(in: target.window).y)
-      let payload = "\(Double(height)),\(Double(-velocity(in: target.window).y))"
+      display(height())
+    case .changed, .ended:
+      guard target === sheet else { return cancelHold() }
+      if phase == .changed { return display(height()) }
+      let payload = "\(Double(height())),\(Double(-velocity(in: target.window).y))"
       cancelHold()
       session?.onCommit?(node, SceneNativeEvent.heightrelease.rawValue, payload)
     case .cancelled, .failed: cancelHold()
