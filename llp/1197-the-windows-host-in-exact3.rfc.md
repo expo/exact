@@ -305,6 +305,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close.
+  Offer **New message** on the latest complete exchange only while
+  the draft still holds the untouched sent question. Hide it during
+  review. Clear the native draft with one reversible replacement
+  (D2). Preserve the exchange and send nothing.
   Offer separate presses to copy or save the displayed assistant
   text alone. Bind the buttons to the displayed pair so a held press
   cannot cross a change of reply. Exclude pending and incomplete

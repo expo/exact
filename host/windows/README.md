@@ -190,6 +190,11 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+After a complete reply, choose **New message** to clear the sent
+text and focus the editor. Ctrl+Z restores it. The exchange stays
+visible. This action disappears if you edit the draft, browse an
+earlier reply or start another review.
+
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
 Choose **Remove previous exchange** to send only the draft. Only
