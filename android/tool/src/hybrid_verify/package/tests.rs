@@ -690,11 +690,9 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("Hello app");
     fs::create_dir(&app).unwrap();
-    fs::write(
-        app.join("app.contract"),
-        include_bytes!("../../../../../apps/hello/app.contract"),
-    )
-    .unwrap();
+    write_app(&app, r#"text "Hello world""#);
+    let config = app.join("app.json");
+    let default: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     let output = app.join("signed.apk");
     for (api, name) in [
         (29, "EXACT_ANDROID_HELLO_STAGE"),
@@ -703,12 +701,11 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
         let pack = PathBuf::from(std::env::var_os(name).expect(name));
         crate::check_stage(&pack).unwrap();
         let build = |selected: u32| {
-            let mut manifest: serde_json::Value =
-                serde_json::from_str(include_str!("../../../../../apps/hello/app.json")).unwrap();
+            let mut manifest = default.clone();
             if selected != 29 {
                 manifest["host"]["android"]["minSdkVersion"] = selected.into();
             }
-            fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+            fs::write(&config, manifest.to_string()).unwrap();
             let plan = android::compile(&app, Some(&pack), true).unwrap();
             let dir = tempfile::tempdir_in(&app).unwrap();
             let assets = android::stage(&app, dir.path(), &plan).unwrap();
