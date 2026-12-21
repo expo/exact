@@ -3,6 +3,7 @@ import UIKit
 // The engine check exercises the collection keys. This boundary supplies its
 // three answers to the presenter, including a list that needs a viewport report.
 final class ListAnswer {
+  var other: ListAnswer?
   var target: ExactSceneTarget?
   var top: Double = .nan
 }
@@ -12,7 +13,12 @@ func exact_clock_shown_list_anchor(
 )
   -> UnsafeMutableRawPointer?
 {
-  target.node == 4 && target.generation == 1 ? session : nil
+  if target.node == 7,
+    let other = Unmanaged<ListAnswer>.fromOpaque(session).takeUnretainedValue().other
+  {
+    return Unmanaged.passUnretained(other).toOpaque()
+  }
+  return target.node == 4 && target.generation == 1 ? session : nil
 }
 
 func exact_clock_shown_release_anchor(_: UnsafeMutableRawPointer) {}
@@ -22,7 +28,8 @@ func exact_clock_shown_resolve_anchor(
   _ target: inout ExactSceneTarget, _ top: inout Double
 ) -> Bool {
   let answer = Unmanaged<ListAnswer>.fromOpaque(anchor).takeUnretainedValue()
-  guard anchor == session, let mount = answer.target else { return false }
+  let owner = Unmanaged<ListAnswer>.fromOpaque(session).takeUnretainedValue()
+  guard answer === owner || answer === owner.other, let mount = answer.target else { return false }
   (target, top) = (mount, answer.top)
   return true
 }
@@ -79,7 +86,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     for scenario in [
       "unchanged", "new view", "new generation", "new node", "recycled", "deleted",
       "cancelled", "queued", "late", "covered", "session ended", "second panel", "focus moved",
-      "refused", "stale", "disposed",
+      "refused", "stale", "disposed", "cancel reopen", "cancel same reopen", "reopen",
+      "focus during dismissal", "focus before fill", "focus inside sheet", "close twice",
+      "cancel during dismissal", "other window",
     ] {
       func check(_ ok: Bool, _ detail: String) {
         if !ok { failures.append("\(scenario) \(detail)") }
@@ -106,19 +115,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         snapshot.names[id] = id == 1 ? "Details" : "Other"
       }
       let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 180))
+      list.contentInsetAdjustmentBehavior = .never
       list.contentSize = CGSize(width: 300, height: 2000)
       host.addSubview(list)
       node(3, .box)
       host.views[3] = list
-      func mount(_ id: UInt32, _ generation: UInt32, _ label: String) {
+      func mount(_ id: UInt32, _ generation: UInt32, _ label: String, for item: ListAnswer? = nil) {
         let button = UIButton(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
         button.accessibilityLabel = label
         list.addSubview(button)
         host.views[id] = button
         node(id, .button, generation)
         snapshot.invocations[id] = ExactSceneInvocation(target: 1, command: 1)
-        answer.target = snapshot.nativeTarget(id)?.target
-        answer.top = .nan
+        let binding = item ?? answer
+        binding.target = snapshot.nativeTarget(id)?.target
+        binding.top = .nan
       }
       mount(4, 1, "Original")
       dialogs.refresh(replaced: [])
@@ -127,14 +138,32 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         owner.present(blocker, animated: false)
         blocker.dismiss(animated: true)
       }
-      UIView.performWithoutAnimation { check(dialogs.activate(4), "activation") }
+      let reopen = scenario.hasSuffix("reopen")
+      let sheet = dialogs.controllers[1]!
+      if reopen {
+        let other = ListAnswer()
+        answer.other = other
+        mount(7, 1, "Other item", for: other)
+        check(dialogs.activate(4) && sheet.isBeingPresented, "initial transition")
+        dialogs.close(1)
+        check(dialogs.activate(scenario == "cancel same reopen" ? 4 : 7), "queued activation")
+        if scenario != "reopen" {
+          node(8, .button)
+          snapshot.invocations[8] = ExactSceneInvocation(target: 1, command: 2)
+          check(dialogs.activate(8), "cancel queued activation")
+        }
+      } else {
+        UIView.performWithoutAnimation { check(dialogs.activate(4), "activation") }
+      }
       if scenario == "queued" {
         snapshot.nodes[4] = nil
         check(await waitUntil { owner.presentedViewController !== blocker }, "queued dismissal")
         dialogs.retryPendingShows()
       }
-      check(await waitUntil { !host.trace.isEmpty && !dialogs.moving }, "presentation")
-      check(host.trace == [["show", "Details"]], "show target")
+      if !reopen {
+        check(await waitUntil { !host.trace.isEmpty && !dialogs.moving }, "presentation")
+        check(host.trace == [["show", "Details"]], "show target")
+      }
       let before = selection(field.selectedTextRange)
       snapshot.header.revision += 1
       let original = host.views[4]!
@@ -153,9 +182,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       case "new view", "new node", "new generation", "queued":
         mount(scenario == "new node" ? 5 : 4, scenario == "new generation" ? 2 : 1, "Replacement")
         expected = [["close", "Replacement"]]
+      case "cancel reopen", "cancel same reopen", "reopen":
+        mount(5, 2, "Replacement")
+        answer.other?.target = snapshot.nativeTarget(7)?.target
+        expected =
+          scenario == "reopen"
+          ? [["show", "Details"], ["close", "Other item"]] : [["close", "Replacement"]]
+      case "focus during dismissal", "focus inside sheet", "close twice", "cancel during dismissal",
+        "other window":
+        mount(5, 2, "Replacement")
+        if scenario != "focus during dismissal" { expected = [["close", "Replacement"]] }
       case "cancelled":
         mount(5, 2, "Replacement")
-        let sheet = dialogs.controllers[1]!
         check(await cancelSwipe(sheet) {}, "interactive dismissal")
         check(await waitUntil { !dialogs.moving && sheet.transitionCoordinator == nil }, "settled")
         check(sheet.presentingViewController != nil && host.trace.count == 1, "cancelled swipe")
@@ -173,11 +211,50 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.fill = { [weak host] in host?.acknowledgement = true }
       }
       dialogs.refresh(replaced: scenario == "unchanged" ? [] : [4])
-      UIView.performWithoutAnimation { dialogs.close(1) }
+      func moveFocus(_ element: Any) {
+        NotificationCenter.default.post(
+          name: UIAccessibility.elementFocusedNotification, object: nil,
+          userInfo: [UIAccessibility.focusedElementUserInfoKey: element])
+      }
+      if scenario == "reopen" {
+        check(await waitUntil { host.trace.count >= 2 && !dialogs.moving }, "reopened")
+        UIView.performWithoutAnimation { dialogs.close(1) }
+      } else if !reopen {
+        switch scenario {
+        case "focus during dismissal", "focus before fill", "focus inside sheet", "close twice",
+          "cancel during dismissal", "other window":
+          dialogs.close(1)
+          check(sheet.isBeingDismissed, "dismissal transition")
+          switch scenario {
+          case "close twice": dialogs.close(1)
+          case "cancel during dismissal":
+            dialogs.show(1, invoker: 5)
+            dialogs.close(1)
+          case "focus inside sheet":
+            let button = UIButton()
+            sheet.view.addSubview(button)
+            moveFocus(button)
+            moveFocus(UIAccessibilityElement(accessibilityContainer: button))
+          case "other window":
+            let other = UIWindow(windowScene: window!.windowScene!)
+            defer { other.windowScene = nil }
+            moveFocus(other)
+          default: moveFocus(field)
+          }
+        default: UIView.performWithoutAnimation { dialogs.close(1) }
+        }
+      }
       check(
         await waitUntil { owner.presentedViewController == nil && !dialogs.moving }, "dismissal")
       await drain()
-      if late {
+      check(host.trace.first == ["show", "Details"], "initial show")
+      if scenario == "focus before fill" {
+        check(host.acknowledgement == nil && list.contentOffset.y == 0, "unwanted viewport")
+        snapshot.header.revision += 1
+        mount(5, 2, "Replacement")
+        host.acknowledgement = nil
+        settleSheetReturn(host, true)
+      } else if late {
         check(host.acknowledgement != nil && list.contentOffset.y > 0, "request viewport")
         check(host.trace.count == 1, "premature return")
         switch scenario {
@@ -185,9 +262,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           dialogs.show(2, animated: false)
           check(await waitUntil { host.trace.count > 1 && !dialogs.moving }, "second presentation")
           expected = [["show", "Other"]]
-        case "focus moved":
-          NotificationCenter.default.post(
-            name: UIAccessibility.elementFocusedNotification, object: nil)
+        case "focus moved": moveFocus(UIAccessibilityElement(accessibilityContainer: field))
         case "disposed": dialogs.dispose()
         case "covered": snapshot.inertNodes.insert(5)
         case "session ended": snapshot.header.generation += 1
