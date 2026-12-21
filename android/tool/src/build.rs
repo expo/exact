@@ -586,11 +586,12 @@ pub(crate) fn hello_artifact(
     for line in messages.lines() {
         let row: serde_json::Value = serde_json::from_str(line)
             .map_err(|error| format!("read Cargo's Hello artifact messages: {error}"))?;
-        if row["manifest_path"].as_str().map(Path::new) == Some(&manifest) {
-            paths.extend(
-                cdylibs(&row, "hello_android", "libhello_android.so").filter(|p| p.is_absolute()),
-            );
-        }
+        paths.extend(
+            artifact_paths(&row, "hello_android", Some(&manifest))
+                .filter(|file| file.is_absolute())
+                .filter(|file| file.file_name() == Some("libhello_android.so".as_ref()))
+                .map(Path::to_owned),
+        );
     }
     only(
         paths,
@@ -598,18 +599,19 @@ pub(crate) fn hello_artifact(
     )
 }
 
-pub(crate) fn cdylibs<'a>(
+pub(crate) fn artifact_paths<'a>(
     row: &'a serde_json::Value,
     target: &str,
-    name: &'static str,
-) -> impl Iterator<Item = PathBuf> + 'a {
-    let files = (row["reason"] == "compiler-artifact" && row["target"]["name"] == target)
-        .then(|| row["filenames"].as_array())
-        .flatten();
-    files.into_iter().flatten().filter_map(|file| {
-        let path = Path::new(file.as_str()?);
-        (path.file_name() == Some(name.as_ref())).then(|| path.to_owned())
-    })
+    manifest: Option<&Path>,
+) -> impl Iterator<Item = &'a Path> {
+    let matches = row["reason"] == "compiler-artifact"
+        && row["target"]["name"] == target
+        && manifest.is_none_or(|m| row["manifest_path"].as_str().map(Path::new) == Some(m));
+    let files = matches.then(|| row["filenames"].as_array()).flatten();
+    files
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file.as_str().map(Path::new))
 }
 
 /// Makes a development key valid for `days` in the keystore `key`.

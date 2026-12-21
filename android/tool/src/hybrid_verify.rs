@@ -809,13 +809,11 @@ pub(crate) fn verify_hybrid_with(
     }
     let payload = |name: &str| entries.get(name).copied();
     let missing = "required hybrid APK entries are missing";
-    if dex_entries.is_empty() {
-        return Err(missing.into());
-    }
     payload("AndroidManifest.xml").ok_or(missing)?;
     payload("resources.arsc").ok_or(missing)?;
-    let android_lib = payload(HYBRID_LIB).ok_or(missing)?;
     let raw_plan = payload(HYBRID_PLAN).ok_or(missing)?;
+    dex_entries.first().ok_or(missing)?;
+    let android_lib = payload(HYBRID_LIB).ok_or(missing)?;
     let modules = payload(MODULES);
     let resource_inventory = payload(INVENTORY);
     let vectors_bytes = payload(HYBRID_VECTORS);

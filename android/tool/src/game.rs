@@ -351,11 +351,11 @@ fn surface_artifact(messages: &str) -> Result<PathBuf> {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
     {
-        found.extend(crate::build::cdylibs(
-            &row,
-            "exact_surface",
-            "libexact_surface.so",
-        ));
+        found.extend(
+            crate::build::artifact_paths(&row, "exact_surface", None)
+                .filter(|file| file.file_name() == Some("libexact_surface.so".as_ref()))
+                .map(Path::to_owned),
+        );
     }
     crate::build::only(
         found,
