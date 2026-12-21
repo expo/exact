@@ -721,6 +721,9 @@ class Products(unittest.TestCase):
             self.assertIn("signing", result["pending"])
             self.assertFalse(result["store_qualified"])
             self.assertNotIn("files", result)
+            (root / "linked-expressions.json").touch()
+            with self.assertRaisesRegex(ValueError, r"linked-expressions\.json"):
+                self.preview(root, meta)
 
     def test_play_requires_the_declared_world_and_its_own_symbols(self):
         root, meta = self.prepared("android")
@@ -804,6 +807,11 @@ class Products(unittest.TestCase):
         self.assertIn("archive-layout", result["checked"])
         self.assertIn("native-uuid", result["pending"])
         self.assertIn("signing", result["pending"])
+        record = root / "linked-expressions.json"
+        record.touch()
+        with self.assertRaisesRegex(ValueError, r"linked-expressions\.json"):
+            self.preview(root, meta)
+        record.unlink()
         for change, reason in ((dict(plan="c" * 64), "plan"), (dict(build="2"), "identity"),
                                (dict(store_qualified=True), "metadata")):
             with self.assertRaisesRegex(ValueError, reason):
@@ -850,6 +858,18 @@ class Products(unittest.TestCase):
         dwarf.parent.mkdir(parents=True)
         dwarf.write_bytes(b"debug info")
         return root, meta, app, info
+
+    def test_source_archive_accepts_the_approved_expression_record_and_rejects_extra_files(self):
+        root, meta, _, _ = self.unsigned_archive()
+        record = root / "linked-expressions.json"
+        record.write_bytes(b"linked bodies")
+        result = self.preview(root, meta)
+        self.assertIn("archive-layout", result["checked"])
+        (root / "unexpected.json").touch()
+        with self.assertRaisesRegex(ValueError, r"unexpected\.json"):
+            release.verify(root, result["input"])
+        with self.assertRaisesRegex(ValueError, r"unexpected\.json"):
+            self.preview(root, meta)
 
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()
