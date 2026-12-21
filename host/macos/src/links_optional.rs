@@ -288,7 +288,7 @@ func macTabRanksChanged(_ revision: Revision) -> Bool {
 }"#];
     }
     let tabs = selected.segmented_controls();
-    swift_sources!(swift; tabs => [&format!(r#"let macSelectedMask: UInt32 = {}
+    swift_sources!(swift; tabs => [include_str!("../swift/TabStrip.swift"), &format!(r#"let macSelectedMask: UInt32 = {}
 let macCheckedMask: UInt32 = {}
 func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {{
   macTabContainer(snapshot.role(id))
@@ -303,6 +303,13 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         selected.radio_strips,
     )] else r#"@inline(__always) func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macTabContainer(_ role: SceneRole) -> Bool { false }
+"#;
+    selected.tab_strips => ["typealias MacTabCapture = MacTabStrip.Capture\n"] else r#"struct MacTabCapture {
+  mutating func prepare(_ view: NSView) {}
+  @MainActor func capture(_ content: NSView, _ bitmap: NSBitmapImageRep) {
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+  }
+}
 "#);
     hooks! { swift, tabs;
         @MainActor "syncMacTabs(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32])" =>

@@ -144,6 +144,18 @@ extension ExactMacAppDelegate {
     }
     precondition((0..<3).map { control.label(forSegment: $0) } == ["Details", "Reviews", "Stock"])
     precondition(control.selectedSegment == 0 && control.accessibilityLabel() == "Sections")
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        guard control.cell?.accessibilityRole() == .tabGroup,
+          let tabs = control.cell?.accessibilityChildren() as? [NSAccessibilityProtocol],
+          tabs.count == 3, tabs.allSatisfy({ $0.accessibilitySubrole() == .tabButtonSubrole }),
+          filter.cell?.accessibilityRole() == .radioGroup
+        else {
+          let roles = found.map { $0.cell?.accessibilityRole()?.rawValue ?? "missing" }
+          fatalError("Expected Sections tabs and Filter radio buttons, got \(roles)")
+        }
+      }
+    #endif
     precondition(window.makeFirstResponder(control))
     host.rebuildKeyViewLoopIfNeeded()
     precondition(
@@ -188,10 +200,21 @@ extension ExactMacAppDelegate {
     let filters = segments(in: group)
     precondition(filters.count == 1 && filters[0].selectedSegment == 1)
     precondition(all.isHidden && open.isHidden)
-    let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-    host.cacheDisplay(in: host.bounds, to: bitmap)
-    try! bitmap.representation(using: .png, properties: [:])!.write(
-      to: URL(fileURLWithPath: "tabs.png"))
+    let url = URL(fileURLWithPath: "tabs.png")
+    _ = try! host.captureSnapshotPNG(to: url)
+    let bitmap = NSBitmapImageRep(data: try! Data(contentsOf: url))!
+    let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+    let stock = frame.maxX - frame.width / 6
+    let colors = (-15...15).map { offset in
+      let x = Int((stock + CGFloat(offset)) * scale)
+      return bitmap.colorAt(x: x, y: Int(frame.midY * scale))!.usingColorSpace(.genericGray)!
+    }
+    guard colors.allSatisfy({ $0.alphaComponent > 0.9 }),
+      let light = colors.map(\.whiteComponent).max(), let dark = colors.map(\.whiteComponent).min(),
+      light - dark > 0.2
+    else { fatalError("snapshot lost the selected Stock label") }
+    precondition(segments(in: sections) == [control] && window.firstResponder === control)
+    precondition(control.alphaValue == 1 && control.selectedSegment == 2)
     precondition(sort.accessibilityPerformPress())
     precondition(!sort.isAccessibilitySelected())
     sort.updateLayer()

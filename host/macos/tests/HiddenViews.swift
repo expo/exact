@@ -175,7 +175,11 @@ private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
   }
 }
 
-func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool { snapshot.role(id) == .tablist }
+func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  macTabContainer(snapshot.role(id))
+}
+
+func macTabContainer(_ role: SceneRole) -> Bool { role == .tablist || role == .radiogroup }
 
 @MainActor func syncMacTabs(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32]) {
   MacTabStrip.sync(host, snapshot, ids)
@@ -208,4 +212,13 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
     let hit = group.hitTest(NSPoint(x: 50, y: 16))
     precondition(inert ? hit == nil : hit === strip, "tab strip hit did not follow inertness")
   }
+  #if canImport(AppKit, _version: 2700)
+    if #available(macOS 27, *) {
+      snapshot.roles = [2: .radiogroup, 3: .radio, 4: .radio]
+      snapshot.authored = [3: ExactSceneAuthored(), 4: ExactSceneAuthored(state: macCheckedMask)]
+      syncMacTabs(host, snapshot, [2])
+      precondition(MacTabStrip.inGroup(group) === strip && strip.selectedSegment == 1)
+      precondition(strip.role == .valueSelection, "reused strip did not take the radio group role")
+    }
+  #endif
 }

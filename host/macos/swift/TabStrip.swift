@@ -15,6 +15,39 @@ final class MacTabStrip: NSSegmentedControl {
   private var selection = -1
   private var identifiers: [String] = []
 
+  // cacheDisplay clears the selected tab where the window server draws glass.
+  // Use a rounded copy for the bitmap without changing the focused control's role.
+  @MainActor struct Capture {
+    private var copies: [(MacTabStrip, MacTabStrip)] = []
+
+    mutating func prepare(_ view: NSView) {
+      #if canImport(AppKit, _version: 2700)
+        guard #available(macOS 27, *), let strip = view as? MacTabStrip, strip.role == .tabs,
+          let group = strip.superview as? SceneBoxView, !strip.isHiddenOrHasHiddenAncestor
+        else { return }
+        let copy = MacTabStrip(frame: .zero)
+        copy.cell = MacTabCell()
+        copy.segmentStyle = .rounded
+        copy.alphaValue = strip.alphaValue
+        copy.configure(group, strip.buttons, strip.selection, true)
+        copies.append((strip, copy))
+      #endif
+    }
+
+    func capture(_ content: NSView, _ bitmap: NSBitmapImageRep) {
+      for (strip, copy) in copies {
+        strip.superview?.addSubview(copy, positioned: .above, relativeTo: strip)
+        copy.layoutSubtreeIfNeeded()
+        strip.alphaValue = 0
+      }
+      content.cacheDisplay(in: content.bounds, to: bitmap)
+      for (strip, copy) in copies {
+        copy.removeFromSuperview()
+        strip.alphaValue = copy.alphaValue
+      }
+    }
+  }
+
   var selectedNode: UInt32? {
     buttons.indices.contains(selection) ? buttons[selection].nodeId : nil
   }
@@ -38,7 +71,7 @@ final class MacTabStrip: NSSegmentedControl {
       guard let group = host.views[id] as? SceneBoxView else { continue }
       let existing = inGroup(group)
       let hidden = snapshot.isAccessibilityHidden(id)
-      guard let (tabs, selection) = tabs(in: group, host, snapshot, hidden) else {
+      guard let row = tabs(in: group, host, snapshot, hidden) else {
         if let existing {
           group.axHidden = hidden
           existing.restoreButtons(in: group)
@@ -56,9 +89,15 @@ final class MacTabStrip: NSSegmentedControl {
         group.addSubview(strip)
         host.keyViewLoopDirty = true
       }
+      #if canImport(AppKit, _version: 2700)
+        if #available(macOS 27, *) {
+          let role: NSSegmentedControl.Role = row.radio ? .valueSelection : .tabs
+          if strip.role != role { strip.role = role }
+        }
+      #endif
       group.axHidden = true
       let enabled = strip.isEnabled
-      strip.configure(group, tabs, selection, hidden)
+      strip.configure(group, row.buttons, row.selection, hidden)
       if enabled != strip.isEnabled { host.keyViewLoopDirty = true }
     }
   }
@@ -77,16 +116,16 @@ final class MacTabStrip: NSSegmentedControl {
   private static func tabs(
     in group: SceneBoxView, _ host: SessionView, _ snapshot: Snapshot, _ hidden: Bool
   )
-    -> ([SceneControlView], Int)?
+    -> (buttons: [SceneControlView], selection: Int, radio: Bool)?
   {
-    let id = group.nodeId
-    guard macTabContainer(snapshot, id), !group.hasAuthoredPaint, !group.isPressable,
+    let role = snapshot.role(group.nodeId)
+    guard macTabContainer(role), !group.hasAuthoredPaint, !group.isPressable,
       !group.pointerEventsNone
     else { return nil }
-    let radio = snapshot.role(id) == .radiogroup
+    let radio = role == .radiogroup
     let itemRole: SceneRole = radio ? .radio : .tab
     let mask = radio ? macCheckedMask : macSelectedMask
-    let children = snapshot.children(id)
+    let children = snapshot.children(group.nodeId)
     guard children.count >= 2 else { return nil }
     var tabs: [SceneControlView] = []
     var selected: Int?
@@ -116,7 +155,7 @@ final class MacTabStrip: NSSegmentedControl {
       }
       tabs.append(button)
     }
-    return selected.map { (tabs, $0) }
+    return selected.map { (tabs, $0, radio) }
   }
 
   private func configure(
