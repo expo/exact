@@ -751,19 +751,10 @@ fn expression_record(
     plan: &[u8],
     bootstrap: &[u8],
 ) -> exact_apple_tool::build::delivery::LinkedExpressions {
-    let mut bodies = vec![];
-    exact_core_link::emit_uikit_with_sites(
-        &exact_plan::Plan::decode(plan).unwrap(),
-        false,
-        false,
-        true,
-        false,
-        false,
-        &mut vec![],
-        |linked| bodies = linked.iter().map(|key| key.to_vec()).collect(),
-    )
-    .unwrap();
-    use exact_apple_tool::build::delivery::LinkedExpressions;
+    use exact_apple_tool::build::delivery::{linked_bodies, LinkedExpressions};
+    let plan = exact_plan::Plan::decode(plan).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    let bodies = linked_bodies(&plan, false).unwrap();
     LinkedExpressions::new(b"release", Some(bootstrap), bodies)
 }
 

@@ -1,7 +1,6 @@
 //! Delivery preflight for one archived iOS executable (LLP 1172.014 E2, E7).
 use super::*;
 use exact_apple_tool::build::delivery::{LinkedExpressions, EXPRESSION_RECORD};
-use exact_core_plan::{needs_session, AdmissionHost::UIKit};
 use exact_delivery::encode_hex;
 use exact_delivery::prepare::{open_input, PlanCheck};
 use exact_trust::sha256_bytes;
@@ -99,26 +98,14 @@ impl PlanCheck for Build {
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
-        // A plan with only static text needs no evaluator, even for its string operands.
-        let admission = exact_core_link::DYNAMIC.admit_on(UIKit, &plan, |_, _| {})?;
-        if !needs_session(&plan, &admission.used, |_| true) {
-            return Ok(());
-        }
-        let bodies = &self.links.bodies;
         let mut missing = 0;
         let mut offsets = Vec::new();
-        plan.each_code(&mut |row| {
-            if row.len == 0 {
-                return;
+        self.links.each_missing(&plan, |offset| {
+            missing += 1;
+            if offsets.len() < 4 && !offsets.contains(&offset) {
+                offsets.push(offset);
             }
-            let key = plan.code_at(row);
-            if bodies.binary_search_by(|b| b.as_slice().cmp(&key)).is_err() {
-                missing += 1;
-                if offsets.len() < 4 && !offsets.contains(&row.offset) {
-                    offsets.push(row.offset);
-                }
-            }
-        });
+        })?;
         if missing != 0 {
             self.missing.set(missing);
             let noun = if missing == 1 { "use" } else { "uses" };

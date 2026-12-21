@@ -71,8 +71,6 @@ apple_emitter!(emit_uikit_development, UIKit, true);
 apple_emitter!(emit_appkit, AppKit, false);
 apple_emitter!(emit_appkit_development, AppKit, true);
 
-pub(super) type Bodies<'a> = BTreeSet<exact_plan::CodeSlice<'a>>;
-
 /// Emit the selected archive links and identify paint bindings that lack a reader.
 pub fn emit_uikit_with_sites(
     p: &Plan,
@@ -82,7 +80,6 @@ pub fn emit_uikit_with_sites(
     scene_admission: bool,
     development: bool,
     paint_gaps: &mut Vec<BindingsId>,
-    linked: impl FnOnce(&Bodies<'_>),
 ) -> Result<String, String> {
     let target = Some(NativeTarget {
         scene_admission: native.then_some(scene_admission),
@@ -98,7 +95,6 @@ pub fn emit_uikit_with_sites(
         true,
         development,
         paint_gaps,
-        linked,
     )
     .map(|(src, _)| src)
 }
@@ -118,15 +114,11 @@ pub fn enable_plan_updates(links: &mut String) {
     }
 }
 
-pub(super) fn body_links(
-    p: &Plan,
-    session: bool,
-    development: bool,
-    linked: impl FnOnce(&Bodies<'_>),
-) -> Result<String, String> {
-    let paged = development || p.needs_code_paging();
-    let mut out = String::from(exact_plan::code_links::header(paged));
-    let mut bodies = Bodies::new();
+pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
+    let mut out = String::from(exact_plan::code_links::header(
+        development || p.needs_code_paging(),
+    ));
+    let mut bodies = BTreeSet::new();
     if session {
         p.each_code(&mut |row| {
             if row.len > 0 {
@@ -143,7 +135,6 @@ pub(super) fn body_links(
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
-    linked(&bodies);
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
         capped_bodies(&mut out, bodies)?;
     } else {
@@ -158,7 +149,10 @@ pub(super) fn body_links(
 
 const BODY_LINK: &str = "exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: Some(admits_body), lower: |wire| {\n";
 
-fn static_bodies(out: &mut String, bodies: Bodies<'_>) -> Result<(), String> {
+fn static_bodies(
+    out: &mut String,
+    bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
     out.push_str("    fn linked(wire: &[u8]) -> Option<&'static [exact_core_eval::Step]> {\n");
@@ -172,8 +166,12 @@ fn static_bodies(out: &mut String, bodies: Bodies<'_>) -> Result<(), String> {
             write!(out, "            (b\"{}\", ", bytes.escape_ascii()).unwrap();
         } else if bytes.len() > 256 {
             // Slice patterns recurse once per byte. Compare long bodies in a guard.
-            let literal = bytes.escape_ascii();
-            write!(out, "        _ if wire == b\"{literal}\" => Some(").unwrap();
+            write!(
+                out,
+                "        _ if wire == b\"{}\" => Some(",
+                bytes.escape_ascii()
+            )
+            .unwrap();
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
@@ -193,7 +191,10 @@ fn static_bodies(out: &mut String, bodies: Bodies<'_>) -> Result<(), String> {
 
 /// Large products keep one reference per handler instead of one per instruction.
 /// Check membership before decoding so even a valid foreign operand is refused.
-fn capped_bodies(out: &mut String, bodies: Bodies<'_>) -> Result<(), String> {
+fn capped_bodies(
+    out: &mut String,
+    bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
         exact_core_eval::resolve_symbols(bytes, |op, call, name| {
@@ -328,7 +329,6 @@ pub(super) fn emit_for(
         literal_colours,
         development,
         &mut Vec::new(),
-        |_| {},
     )
 }
 

@@ -363,3 +363,62 @@ fn declared_ios_url_schemes_open_the_app_after_its_own() {
     );
     assert_eq!(declared.matches("CFBundleURLTypes").count(), 1);
 }
+
+/// Compare the record with the evaluator's actual match arms or membership index.
+pub(super) fn check_expression_record(links: &str, bodies: &[Vec<u8>]) {
+    let (source, admits) = links.split_once("fn admits_body").unwrap();
+    if let Some(line) = admits.lines().find(|s| s.contains("bodies::contains")) {
+        let keys = bodies.iter().map(Vec::as_slice).collect();
+        let index = exact_core::vm::bodies::encode(&keys).unwrap();
+        let lookup = format!(
+            "exact_core::vm::bodies::contains::<{}>(&{:?}, b\"{}\", wire)",
+            index.hashed,
+            index.directory,
+            index.data.escape_ascii()
+        );
+        assert_eq!(line.trim(), lookup);
+        return;
+    }
+    assert!(admits.contains("linked(wire).is_some()"));
+    let indexed = source.contains("static BODIES:");
+    let mut arms = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.ends_with("&[") && !line.starts_with("static "));
+    for key in bodies {
+        let arm = if indexed {
+            format!("(b\"{}\", &[", key.escape_ascii())
+        } else if key.len() > 256 {
+            format!("_ if wire == b\"{}\" => Some(&[", key.escape_ascii())
+        } else {
+            format!("{key:?} => Some(&[")
+        };
+        assert_eq!(arms.next(), Some(arm.as_str()));
+    }
+    assert_eq!(arms.next(), None);
+}
+
+#[test]
+fn expression_record_matches_generated_links() {
+    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    let check = |plan: &exact_plan::Plan| {
+        let links = exact_core_link::emit_uikit(plan, false, false, false, false).unwrap();
+        let keys = delivery::linked_bodies(plan, false).unwrap();
+        check_expression_record(&links, &keys);
+        keys.len()
+    };
+    let text = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
+    assert_eq!(check(&text), 0);
+    let mut builder = PlanBuilder::from_plan(text);
+    let number = builder.primitive(TypeKind::Number);
+    for i in 0..4097 {
+        let value = builder.constant(&Value::Number(i as f64));
+        builder.derive(&format!("n{i}"), number, value);
+    }
+    let mut plan = builder.finish().unwrap();
+    assert_eq!(check(&plan), 4098);
+    plan.derives.truncate(300);
+    assert_eq!(check(&plan), 301);
+    plan.derives.truncate(2);
+    assert_eq!(check(&plan), 3);
+}

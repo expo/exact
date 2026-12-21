@@ -28,6 +28,64 @@ impl<B> LinkedExpressions<B> {
     }
 }
 
+/// Collect the wire keys for a release after UIKit link generation has succeeded.
+pub fn linked_bodies(
+    plan: &exact_plan::Plan,
+    images: bool,
+) -> std::result::Result<Vec<Vec<u8>>, String> {
+    let usage = exact_core_link::admit_ios(plan, images)?.used;
+    let mut bodies = std::collections::BTreeSet::new();
+    each_expression(plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
+        bodies.insert(key);
+    });
+    Ok(bodies.into_iter().map(|key| key.to_vec()).collect())
+}
+
+impl LinkedExpressions {
+    /// Count repeated references separately and retain their offsets for diagnostics.
+    pub fn each_missing(
+        &self,
+        plan: &exact_plan::Plan,
+        mut missing: impl FnMut(u32),
+    ) -> std::result::Result<(), String> {
+        use exact_core_plan::AdmissionHost::UIKit;
+        let usage = exact_core_link::DYNAMIC
+            .admit_on(UIKit, plan, |_, _| {})?
+            .used;
+        // A candidate must account for every opcode, including ones the build lacks.
+        each_expression(
+            plan,
+            &usage,
+            |_| true,
+            |offset, key| {
+                if self
+                    .bodies
+                    .binary_search_by(|b| b.as_slice().cmp(&key))
+                    .is_err()
+                {
+                    missing(offset);
+                }
+            },
+        );
+        Ok(())
+    }
+}
+
+fn each_expression<'a>(
+    plan: &'a exact_plan::Plan,
+    usage: &exact_core_plan::Counts,
+    opcodes: fn(&str) -> bool,
+    mut visit: impl FnMut(u32, exact_plan::CodeSlice<'a>),
+) {
+    if exact_core_plan::needs_session(plan, usage, opcodes) {
+        plan.each_code(&mut |row| {
+            if row.len > 0 {
+                visit(row.offset, plan.code_at(row));
+            }
+        });
+    }
+}
+
 pub(super) fn record_expressions(
     product: &Product,
     bootstrap: Option<&[u8]>,

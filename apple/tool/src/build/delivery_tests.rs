@@ -349,3 +349,54 @@ fn world_archive_does_not_claim_the_generated_body_table() {
         .unwrap();
     assert!(world.bodies.is_none());
 }
+
+#[test]
+fn expression_records_match_the_apple_builder_fixtures() {
+    let mut dirs = vec![root().join("apple/tool/tests")];
+    let mut checked = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "contract") {
+                continue;
+            }
+            // Fragments, templates and refusal cases have no standalone release links.
+            let Ok(plan) = contract::compile_path(&path) else {
+                continue;
+            };
+            let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
+                continue;
+            };
+            let keys = linked_bodies(&plan, true).unwrap();
+            launch_link_tests::check_expression_record(&links, &keys);
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 110,
+        "only {checked} fixtures emitted UIKit links"
+    );
+}
+
+#[test]
+fn expression_record_matches_generated_links_with_an_empty_row() {
+    let mut plan = contract::compile(
+        "component App:\n  state a = 1\n  state b = 1\n  view:\n    text a + b\n",
+    )
+    .unwrap();
+    let links = exact_core_link::emit_uikit(&plan, false, false, false, false).unwrap();
+    let usage = exact_core_link::admit_ios(&plan, false).unwrap().used;
+    // Admission rejects empty ranges. Replace one duplicate after admission
+    // so the set of nonempty keys still matches the generated source.
+    plan.slots[0].init = Default::default();
+    let mut keys = std::collections::BTreeSet::new();
+    each_expression(&plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
+        keys.insert(key.to_vec());
+    });
+    launch_link_tests::check_expression_record(&links, &keys.into_iter().collect::<Vec<_>>());
+}

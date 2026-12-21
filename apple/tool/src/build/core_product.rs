@@ -460,11 +460,6 @@ impl Selected {
                     scene_admission,
                     development,
                     &mut gaps,
-                    |selected| {
-                        if !self.development && !self.config.worlds {
-                            self.bodies = Some(selected.iter().map(|body| body.to_vec()).collect());
-                        }
-                    },
                 )
                 .map_err(|reason| {
                     if let Some(map) = map.filter(|_| !gaps.is_empty()) {
@@ -507,6 +502,9 @@ impl Selected {
                     )
                 })?,
             );
+            if !self.development && !self.config.worlds {
+                self.bodies = Some(delivery::linked_bodies(plan, images)?);
+            }
         }
         header.clear();
         if self.is_tier2() {
