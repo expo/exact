@@ -1005,7 +1005,10 @@ pub fn core_archive_recipe(
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
     if links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) {
-        return Err("Generate per-app links for the selected UIKit providers.".into());
+        return Err(
+            "Generate per-app links for audio, hatches, shortcuts, wakelock or orientationlock."
+                .into(),
+        );
     }
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
