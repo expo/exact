@@ -64,6 +64,10 @@ impl SelectedNote {
         let file = exact_fs::documents::open_local_file(path)?;
         #[cfg(not(windows))]
         let file = File::open(path)?;
+        Self::snapshot(path, file)
+    }
+
+    pub fn snapshot(path: &Path, file: File) -> io::Result<Self> {
         let source = body(&file, 16 * 1024)?;
         Ok(Self {
             path: path.into(),
