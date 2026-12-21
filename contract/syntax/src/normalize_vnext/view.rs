@@ -81,6 +81,7 @@ fn normalize(
             } => {
                 let expanded = expand_style_list_attrs(std::mem::take(attrs), styles)?;
                 if tag == "list" && children.iter().any(|ch| matches!(ch, Node::Section { .. })) {
+                    let children = std::mem::take(children);
                     *node = lower_list_sections(expanded, children, *span, *instance, styles)?;
                 } else {
                     *attrs = expanded;
@@ -507,92 +508,107 @@ fn find_each_list(nodes: &[Node]) -> Option<Expr> {
     None
 }
 
+// Section bodies of one `list`, indexed in the order they are normalized and
+// their refusals reported. `MAIN` holds the `@grid` body when there is one and
+// the rows otherwise.
+const MAIN: usize = 0;
+const EMPTY: usize = 1;
+const HEADER: usize = 2;
+const STICKY: usize = 3;
+const LOADING: usize = 4;
+const ERROR: usize = 5;
+const FOOTER: usize = 6;
+
+struct ListSections {
+    attrs: Vec<Attr>,
+    virtualized: bool,
+    bodies: [Vec<Node>; 7],
+    /// The grid box's attributes, the `@grid` condition and its span.
+    grid: Option<(Vec<Attr>, Option<Expr>, Span)>,
+    /// The span of the first `@sticky` section with a body.
+    sticky: Option<Span>,
+    /// The collection `@empty` tests, or the refusal when no loop names one.
+    empty_list: Option<Result<Expr, SyntaxError>>,
+}
+
 /// Honest `list` `@section` lowering (`LLP 1223.001` D3).
+///
+/// The bodies are normalized from this frame, which holds only the sections.
+/// Splitting returns before the descent and joining starts after it, so their
+/// temporaries do not occupy the stack once per nested list.
 fn lower_list_sections(
     list_attrs: Vec<Attr>,
-    children: &[Node],
+    children: Vec<Node>,
     span: Span,
     instance: u32,
     styles: &BTreeMap<String, StyleDecl>,
 ) -> Result<Node, SyntaxError> {
-    let mut header_nodes: Vec<(Node, Span)> = Vec::new();
-    let mut sticky_nodes: Vec<(Node, Span)> = Vec::new();
-    let mut row_nodes: Vec<Node> = Vec::new();
+    let mut sections = split_list_sections(list_attrs, children, span)?;
+    let [main, rest @ ..] = &mut sections.bodies;
+    normalize(main, styles)?;
+    let empty_list = sections.empty_list.take().transpose()?;
+    for body in rest {
+        normalize(body, styles)?;
+    }
+    Ok(join_list_sections(sections, empty_list, span, instance))
+}
+
+#[inline(never)]
+fn split_list_sections(
+    list_attrs: Vec<Attr>,
+    children: Vec<Node>,
+    span: Span,
+) -> Result<ListSections, SyntaxError> {
+    let mut bodies: [Vec<Node>; 7] = Default::default();
+    // The section that gave each group its first node; for `@empty`, the last section.
+    let mut spans = [span; 7];
     let mut grid_section: Option<(Vec<Attr>, Option<Expr>, Vec<Node>, Span)> = None;
-    let mut footer_nodes: Vec<(Node, Span)> = Vec::new();
-    let mut loading_nodes: Vec<(Node, Span)> = Vec::new();
-    let mut error_nodes: Vec<(Node, Span)> = Vec::new();
-    let mut empty_nodes: Vec<Node> = Vec::new();
-    let mut empty_span: Option<Span> = None;
 
     for ch in children {
         let Node::Section {
-            name: sec_name,
+            name,
             attrs,
             when,
-            body: sec_children,
+            mut body,
             span: sec_span,
         } = ch
         else {
-            row_nodes.push(ch.clone());
+            bodies[MAIN].push(ch);
             continue;
         };
-        let wrapped = |body: Vec<Node>| -> Vec<Node> {
-            if let Some(cond) = when.clone() {
-                vec![Node::When {
-                    tag: 0,
-                    cond,
-                    then: body,
-                    otherwise: Vec::new(),
-                    span: *sec_span,
-                }]
-            } else {
-                body
-            }
-        };
-        match sec_name.as_str() {
-            "header" => {
-                for n in wrapped(sec_children.clone()) {
-                    header_nodes.push((n, *sec_span));
-                }
-            }
-            "sticky" => {
-                for n in wrapped(sec_children.clone()) {
-                    sticky_nodes.push((n, *sec_span));
-                }
-            }
-            "rows" => row_nodes.extend(wrapped(sec_children.clone())),
+        let group = match name.as_str() {
             "grid" => {
-                grid_section = Some((attrs.clone(), when.clone(), sec_children.clone(), *sec_span));
+                grid_section = Some((attrs, when, body, sec_span));
+                continue;
             }
-            "loading" | "loading-more" => {
-                for n in wrapped(sec_children.clone()) {
-                    loading_nodes.push((n, *sec_span));
-                }
-            }
-            "error" | "error-more" => {
-                for n in wrapped(sec_children.clone()) {
-                    error_nodes.push((n, *sec_span));
-                }
-            }
-            "footer" => {
-                for n in wrapped(sec_children.clone()) {
-                    footer_nodes.push((n, *sec_span));
-                }
-            }
-            "empty" => {
-                empty_span = Some(*sec_span);
-                empty_nodes.extend(wrapped(sec_children.clone()));
-            }
-            _ => row_nodes.extend(wrapped(sec_children.clone())),
+            "header" => HEADER,
+            "sticky" => STICKY,
+            "loading" | "loading-more" => LOADING,
+            "error" | "error-more" => ERROR,
+            "footer" => FOOTER,
+            "empty" => EMPTY,
+            _ => MAIN,
+        };
+        if let Some(cond) = when {
+            body = vec![Node::When {
+                tag: 0,
+                cond,
+                then: body,
+                otherwise: Vec::new(),
+                span: sec_span,
+            }];
         }
+        if group == EMPTY || bodies[group].is_empty() {
+            spans[group] = sec_span;
+        }
+        bodies[group].append(&mut body);
     }
 
-    let is_virtualized = list_attrs
+    let virtualized = list_attrs
         .iter()
         .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
 
-    if is_virtualized {
+    if virtualized {
         if let Some((_, _, _, gspan)) = &grid_section {
             return Err(SyntaxError {
                 id: "lower-grid-virtualized",
@@ -600,56 +616,20 @@ fn lower_list_sections(
                 span: *gspan,
             });
         }
-        let non_row = header_nodes
-            .first()
-            .or_else(|| sticky_nodes.first())
-            .or_else(|| footer_nodes.first())
-            .or_else(|| loading_nodes.first())
-            .or_else(|| error_nodes.first());
-        if let Some((_, sspan)) = non_row {
+        let non_row = [HEADER, STICKY, FOOTER, LOADING, ERROR]
+            .into_iter()
+            .find(|&group| !bodies[group].is_empty());
+        if let Some(group) = non_row {
             return Err(SyntaxError {
                 id: "lower-virtualized-list-slot",
                 message: "`virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`".into(),
-                span: *sspan,
+                span: spans[group],
             });
         }
-        let norm_rows = normalize_view_nodes(&row_nodes, styles)?;
-        let list_node = Node::Element {
-            tag: "list".into(),
-            positional: Vec::new(),
-            attrs: list_attrs,
-            children: norm_rows,
-            span,
-            instance,
-        };
-        if !empty_nodes.is_empty() {
-            let Some(iter_list) = find_each_list(&row_nodes) else {
-                return Err(SyntaxError {
-                    id: "syntax-list-empty-no-loop",
-                    message:
-                        "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
-                            .into(),
-                    span: empty_span.unwrap_or(span),
-                });
-            };
-            return Ok(Node::When {
-                tag: 0,
-                cond: Expr::Binary(
-                    BinOp::Eq,
-                    Box::new(Expr::Call("length".into(), vec![iter_list], span)),
-                    Box::new(Expr::Number(0.0, span)),
-                    span,
-                ),
-                then: normalize_view_nodes(&empty_nodes, styles)?,
-                otherwise: vec![list_node],
-                span,
-            });
-        }
-        return Ok(list_node);
     }
 
-    // Non-virtualized `list`: lower all sections inside ONE `<scroll><column>...</column></scroll>`.
-    if let Some((_, _, _, gspan)) = &grid_section {
+    // Non-virtualized `@grid`: a CSS grid box replaces the rows.
+    let grid = if let Some((grid_attrs, grid_when, grid_children, grid_span)) = grid_section {
         if let Some(bad) = list_attrs
             .iter()
             .find(|a| matches!(a.name.as_str(), "reachend" | "reach-margin"))
@@ -660,14 +640,9 @@ fn lower_list_sections(
                     "`{}` is not supported on a non-virtualized `@grid` list; use a virtualized `@rows` list or an explicit load-more button",
                     bad.name
                 ),
-                span: bad.span.line.eq(&0).then_some(*gspan).unwrap_or(bad.span),
+                span: bad.span.line.eq(&0).then_some(grid_span).unwrap_or(bad.span),
             });
         }
-    }
-
-    let main_section: Vec<Node> = if let Some((grid_attrs, grid_when, grid_children, grid_span)) =
-        grid_section
-    {
         const MAX_GRID_COLUMNS: usize = 64;
         let cols = if let Some(col_attr) = grid_attrs.iter().find(|a| a.name == "columns") {
             let err_span = col_attr
@@ -717,38 +692,80 @@ fn lower_list_sections(
                 view_attrs.push(a);
             }
         }
+        bodies[MAIN] = grid_children;
+        Some((view_attrs, grid_when, grid_span))
+    } else {
+        None
+    };
+
+    // The `@empty` test reads the loop as written, before the rows are lowered.
+    let empty_list = (!bodies[EMPTY].is_empty()).then(|| {
+        find_each_list(&bodies[MAIN]).ok_or_else(|| SyntaxError {
+            id: "syntax-list-empty-no-loop",
+            message: "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
+                .into(),
+            span: spans[EMPTY],
+        })
+    });
+    Ok(ListSections {
+        attrs: list_attrs,
+        virtualized,
+        sticky: (!bodies[STICKY].is_empty()).then_some(spans[STICKY]),
+        bodies,
+        grid,
+        empty_list,
+    })
+}
+
+#[inline(never)]
+fn join_list_sections(
+    sections: ListSections,
+    empty_list: Option<Expr>,
+    span: Span,
+    instance: u32,
+) -> Node {
+    let [main, empty, header, sticky, loading, error, footer] = sections.bodies;
+    let when_empty = |iter_list: Expr, otherwise: Vec<Node>| Node::When {
+        tag: 0,
+        cond: Expr::Binary(
+            BinOp::Eq,
+            Box::new(Expr::Call("length".into(), vec![iter_list], span)),
+            Box::new(Expr::Number(0.0, span)),
+            span,
+        ),
+        then: empty,
+        otherwise,
+        span,
+    };
+
+    if sections.virtualized {
+        let list_node = Node::Element {
+            tag: "list".into(),
+            positional: Vec::new(),
+            attrs: sections.attrs,
+            children: main,
+            span,
+            instance,
+        };
+        return match empty_list {
+            Some(iter_list) => when_empty(iter_list, vec![list_node]),
+            None => list_node,
+        };
+    }
+
+    // Non-virtualized `list`: lower all sections inside ONE `<scroll><column>...</column></scroll>`.
+    let main_section = if let Some((view_attrs, grid_when, grid_span)) = sections.grid {
         let grid_box = Node::Element {
             tag: "view".into(),
             positional: Vec::new(),
             attrs: view_attrs,
-            children: normalize_view_nodes(&grid_children, styles)?,
+            children: main,
             span: grid_span,
             instance,
         };
-        let grid_or_empty = if !empty_nodes.is_empty() {
-            let Some(iter_list) = find_each_list(&grid_children) else {
-                return Err(SyntaxError {
-                    id: "syntax-list-empty-no-loop",
-                    message:
-                        "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
-                            .into(),
-                    span: empty_span.unwrap_or(span),
-                });
-            };
-            Node::When {
-                tag: 0,
-                cond: Expr::Binary(
-                    BinOp::Eq,
-                    Box::new(Expr::Call("length".into(), vec![iter_list], span)),
-                    Box::new(Expr::Number(0.0, span)),
-                    span,
-                ),
-                then: normalize_view_nodes(&empty_nodes, styles)?,
-                otherwise: vec![grid_box],
-                span,
-            }
-        } else {
-            grid_box
+        let grid_or_empty = match empty_list {
+            Some(iter_list) => when_empty(iter_list, vec![grid_box]),
+            None => grid_box,
         };
         if let Some(cond) = grid_when {
             vec![Node::When {
@@ -762,42 +779,14 @@ fn lower_list_sections(
             vec![grid_or_empty]
         }
     } else {
-        let norm_rows = normalize_view_nodes(&row_nodes, styles)?;
-        if !empty_nodes.is_empty() {
-            let Some(iter_list) = find_each_list(&row_nodes) else {
-                return Err(SyntaxError {
-                    id: "syntax-list-empty-no-loop",
-                    message:
-                        "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
-                            .into(),
-                    span: empty_span.unwrap_or(span),
-                });
-            };
-            vec![Node::When {
-                tag: 0,
-                cond: Expr::Binary(
-                    BinOp::Eq,
-                    Box::new(Expr::Call("length".into(), vec![iter_list], span)),
-                    Box::new(Expr::Number(0.0, span)),
-                    span,
-                ),
-                then: normalize_view_nodes(&empty_nodes, styles)?,
-                otherwise: norm_rows,
-                span,
-            }]
-        } else {
-            norm_rows
+        match empty_list {
+            Some(iter_list) => vec![when_empty(iter_list, main)],
+            None => main,
         }
     };
 
-    let mut scroll_children = Vec::new();
-    if !header_nodes.is_empty() {
-        let hs: Vec<Node> = header_nodes.into_iter().map(|(n, _)| n).collect();
-        scroll_children.extend(normalize_view_nodes(&hs, styles)?);
-    }
-    if !sticky_nodes.is_empty() {
-        let sspan = sticky_nodes[0].1;
-        let ss: Vec<Node> = sticky_nodes.into_iter().map(|(n, _)| n).collect();
+    let mut scroll_children = header;
+    if let Some(sspan) = sections.sticky {
         scroll_children.push(Node::Element {
             tag: "column".into(),
             positional: Vec::new(),
@@ -821,20 +810,18 @@ fn lower_list_sections(
                     written: false,
                 },
             ],
-            children: normalize_view_nodes(&ss, styles)?,
+            children: sticky,
             span: sspan,
             instance,
         });
     }
     scroll_children.extend(main_section);
-    for group in [loading_nodes, error_nodes, footer_nodes] {
-        if !group.is_empty() {
-            let ns: Vec<Node> = group.into_iter().map(|(n, _)| n).collect();
-            scroll_children.extend(normalize_view_nodes(&ns, styles)?);
-        }
+    for group in [loading, error, footer] {
+        scroll_children.extend(group);
     }
 
-    let scroll_attrs: Vec<Attr> = list_attrs
+    let scroll_attrs: Vec<Attr> = sections
+        .attrs
         .into_iter()
         .filter(|a| {
             !matches!(
@@ -843,7 +830,7 @@ fn lower_list_sections(
             )
         })
         .collect();
-    Ok(Node::Element {
+    Node::Element {
         tag: "scroll".into(),
         positional: Vec::new(),
         attrs: scroll_attrs,
@@ -857,5 +844,5 @@ fn lower_list_sections(
         }],
         span,
         instance,
-    })
+    }
 }

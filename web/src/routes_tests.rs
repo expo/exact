@@ -378,15 +378,21 @@ component App:
 "#,
     );
     source.push_str(view);
-    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
-    request.development = false;
-    let mut census = Census::default();
-    std::rc::Rc::get_mut(&mut census.publication_work)
-        .unwrap()
-        .available_threads = Some(4);
-    let mut site = crate::prepare_recorded(&request, &mut census).unwrap();
-    assert_eq!(census.publication_work.projection_threads.borrow().len(), 4);
-    String::from_utf8(site.files.remove("p15/index.html").unwrap()).unwrap()
+    let publish = || {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let mut census = Census::default();
+        std::rc::Rc::get_mut(&mut census.publication_work)
+            .unwrap()
+            .available_threads = Some(4);
+        let mut site = crate::prepare_recorded(&request, &mut census).unwrap();
+        assert_eq!(census.publication_work.projection_threads.borrow().len(), 4);
+        String::from_utf8(site.files.remove("p15/index.html").unwrap()).unwrap()
+    };
+    // Publish on Rust's default 2 MiB thread stack, which a session worker has,
+    // whatever `RUST_MIN_STACK` gives the test's own thread.
+    let caller = std::thread::Builder::new().stack_size(2 << 20);
+    std::thread::scope(|scope| caller.spawn_scoped(scope, publish).unwrap().join().unwrap())
 }
 
 #[test]
