@@ -81,7 +81,7 @@ fn popover_bad_targets_refuse_the_whole_turn() {
         r#"showPopover("missing")"#,
         r#"showPopover("choices", source="missing")"#,
         r#"showPopover("choices", source="choices")"#,
-        r#"showModal("choices")"#,
+        r#"showModal(changed ? "choices" : "sheet")"#,
     ] {
         let mut host = window(&format!("changed = true\n    {command}"));
         let result = host.apply(&Op::Press("trigger"));

@@ -1455,6 +1455,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     }
     #[cfg(any(exact_native, not(exact_core_no_std)))]
     let sheet_host = apple || host == AndroidCanvas;
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    if sheet_host && words && a.used.contains_key("prop.popover") {
+        native_tables::check_modal_targets(p, &mut a, &mut site);
+    }
     #[cfg(exact_native)]
     if let Some(native) = links.native.filter(|_| native_required != 0) {
         native.admit(p, sheet_host, &mut a);

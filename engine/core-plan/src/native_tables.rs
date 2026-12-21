@@ -259,6 +259,74 @@ pub fn panel_commands(plan: &Plan) -> Option<alloc::vec::Vec<PanelCommand<'_>>> 
     if !plan.strings.iter().any(candidate) {
         return Some(commands);
     }
+    dialog_calls(plan, |name, arity, args| {
+        if candidate(name) {
+            let opens = name == "showPopover";
+            let (target, source) = match (opens, arity) {
+                (true, 2) => (args[0]?, args[1]),
+                (false, 1) => (args[1]?, None),
+                _ => return None,
+            };
+            commands.push(PanelCommand {
+                target,
+                source,
+                opens,
+            });
+        }
+        Some(())
+    })?;
+    Some(commands)
+}
+
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub(crate) fn check_modal_targets(
+    plan: &Plan,
+    admission: &mut crate::Admission,
+    site: &mut impl FnMut(crate::AdmissionSite, &str),
+) {
+    use crate::sites::{dialog_block, literal_text};
+    if !plan.strings.iter().any(|s| s == "showModal") {
+        return;
+    }
+    let mut names = alloc::collections::BTreeSet::new();
+    dialog_calls(plan, |name, arity, args| {
+        if let ("showModal", 1, Some(id)) = (name, arity, args[1]) {
+            names.insert(id);
+        }
+        Some(())
+    });
+    let mut panels = alloc::collections::BTreeMap::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let Some(id) = literal_text(plan, &node, PropId::Id).filter(|id| names.contains(id)) else {
+            continue;
+        };
+        let has = |key| node_bindings(plan, &node).any(|b| b.is_prop(key));
+        let alert = node_bindings(plan, &node)
+            .filter(|b| b.is_prop(PropId::AccessibilityRole))
+            .any(|b| {
+                let mut possible = false;
+                !crate::closed_words(plan, &b, |word| possible |= is_alertdialog_role(word))
+                    || possible
+            });
+        if dialog_block(plan, &node) || alert {
+            names.remove(id);
+        } else if has(PropId::Popover) {
+            panels.insert(id, NodesId(index as u32));
+        }
+    }
+    for (id, node) in panels {
+        if names.contains(id) {
+            let key = "command.showModal.target";
+            admission.count_str(key, 1, false);
+            site(crate::AdmissionSite::Node(node), key);
+        }
+    }
+}
+
+fn dialog_calls<'a>(
+    plan: &'a Plan,
+    mut visit: impl FnMut(&'a str, u64, [Option<&'a str>; 2]) -> Option<()>,
+) -> Option<()> {
     for row in plan.actions.iter() {
         let mut joins = alloc::collections::BTreeSet::new();
         let mut args = [None; 2];
@@ -276,25 +344,13 @@ pub fn panel_commands(plan: &Plan) -> Option<alloc::vec::Vec<PanelCommand<'_>>> 
                 Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                     joins.insert(ins.args[0] as usize);
                 }
-                Opcode::Command if candidate(word()) => {
-                    let opens = word() == "showPopover";
-                    let (target, source) = match (opens, ins.args[1]) {
-                        (true, 2) => (args[0]?, args[1]),
-                        (false, 1) => (args[1]?, None),
-                        _ => return None,
-                    };
-                    commands.push(PanelCommand {
-                        target,
-                        source,
-                        opens,
-                    });
-                }
+                Opcode::Command => visit(word(), ins.args[1], args)?,
                 _ => {}
             }
             args = [None; 2];
         }
     }
-    Some(commands)
+    Some(())
 }
 
 #[inline]
