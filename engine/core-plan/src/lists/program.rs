@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub struct Row {
     pub caption: String,
+    pub basic_latin: bool,
     original: Option<Box<str>>,
     pub fill: u32,
 }
@@ -512,6 +513,11 @@ fn expand<'a>(
             return None;
         }
         rows.push(Row {
+            basic_latin: caption.len() <= 256
+                && caption
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b' ')
+                && caption.bytes().any(|b| b.is_ascii_alphabetic()),
             original: (name != caption).then(|| name.into_boxed_str()),
             caption,
             fill: fixed.or_else(|| color(item))?,
