@@ -147,7 +147,7 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-fn local_asset(source: &str) -> Option<(&str, &str)> {
+pub(crate) fn local_asset(source: &str) -> Option<(&str, &str)> {
     let path = source.strip_prefix('/').unwrap_or(source);
     if !path.starts_with("assets/") {
         return None;
@@ -986,12 +986,9 @@ pub(crate) fn collect(
             {
                 continue;
             }
-            match crate::lowering::lower(plan, binding.expr) {
-                Ok(crate::lowering::Body {
-                    value: crate::lowering::Expr::Text(source),
-                    ..
-                }) => sources.push(source),
-                _ => dynamic_seeds.push((binding.expr, node.arm)),
+            match crate::mode::literal(plan, binding.expr) {
+                Some(source) => sources.push(source),
+                None => dynamic_seeds.push((binding.expr, node.arm)),
             }
         }
     }
@@ -1086,26 +1083,9 @@ pub(crate) fn collect(
         head::emit(plan, m, &mut result, &mut add)?;
         if let Some(files) = m["web_image_templates"].as_object() {
             for (name, value) in files {
-                let file = value.as_str().unwrap_or_default();
-                let safe = |s: &str| {
-                    s.split('/').all(|part| {
-                        !part.is_empty()
-                            && !part.starts_with('.')
-                            && part
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-                    })
-                };
-                if !safe(name)
-                    || name == "__proto__"
-                    || !safe(file)
-                    || !file.starts_with("assets/")
-                    || !(file.ends_with(".svg") || file.ends_with(".png"))
-                {
-                    return Err(format!(
-                        "Image template {name} needs a local SVG or PNG under assets/"
-                    ));
-                }
+                let file = value
+                    .as_str()
+                    .expect("the manifest admits local template paths");
                 add(&mut result, file)?;
                 let asset = &result.fingerprints[file];
                 let dims = asset

@@ -215,26 +215,18 @@ fn find_svg_open_tag(mut text: &str) -> Option<&str> {
 
 fn parse_svg_px(raw: &str) -> Option<u32> {
     let s = raw.trim();
-    let num = if s.len() >= 2 && s[s.len() - 2..].eq_ignore_ascii_case("px") {
-        s[..s.len() - 2].trim_end()
-    } else {
-        s
-    };
-    if num.is_empty() || num.starts_with('-') || num.starts_with('+') {
+    let number = match s.as_bytes() {
+        [value @ .., b'p' | b'P', b'x' | b'X'] => &s[..value.len()],
+        _ => s,
+    }
+    .trim_end();
+    if !number.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
-    if !num.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return None;
-    }
-    let v: f64 = num.parse().ok()?;
+    let v: f64 = number.parse().ok()?;
     let rounded = v.round();
-    if !v.is_finite() || v <= 0.0 || rounded < 1.0 || rounded > MAX_DIM as f64 {
-        return None;
-    }
-    if (v - rounded).abs() > 1e-6 {
-        return None;
-    }
-    Some(rounded as u32)
+    ((1.0..=MAX_DIM as f64).contains(&rounded) && (v - rounded).abs() <= 1e-6)
+        .then_some(rounded as u32)
 }
 
 /// Resolve geometry-preserving intrinsic `<img>` dimensions and single-axis `auto` CSS
@@ -246,21 +238,8 @@ pub(crate) fn resolve(plan: &Plan, site: usize, tag: &str) -> Option<ImgPolicy> 
     }
     let node = plan.node(NodesId(site as u32));
     let src_binding = crate::plan::first_prop(plan, &node, PropId::ImageSource)?;
-    let Ok(crate::lowering::Body {
-        value: crate::lowering::Expr::Text(source),
-        ..
-    }) = crate::lowering::lower(plan, src_binding.expr)
-    else {
-        return None;
-    };
-    if source.starts_with("//") {
-        return None;
-    }
-    let name = source
-        .trim_start_matches('/')
-        .split(['?', '#'])
-        .next()
-        .unwrap();
+    let source = crate::mode::literal(plan, src_binding.expr)?;
+    let (name, _) = crate::assets::local_asset(&source)?;
     let dims = *plan.facts.asset_dims.get(name)?;
 
     let (mut has_w, mut has_h, mut has_w_bound, mut has_h_bound, mut has_ratio) =
@@ -391,6 +370,7 @@ mod tests {
         );
         assert_eq!(decode(b"<svg width=\"10em\" height=\"5em\"></svg>"), None);
         assert_eq!(decode(b"<svg width=\"10.5\" height=\"20\"></svg>"), None);
+        assert_eq!(decode(r#"<svg width="１" height="20"/>"#.as_bytes()), None);
         assert_eq!(decode(&minimal_png(0, 800)), None);
         assert_eq!(decode(&minimal_gif(b"GIF89a", 0, 10)), None);
         assert_eq!(decode(b"\x89PNG\r\n\x1a\nshort"), None);
@@ -398,15 +378,6 @@ mod tests {
 
     #[test]
     fn seeded_tx_img_geometry_preservation_and_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let assets_dir = dir.path().join("assets");
-        std::fs::create_dir_all(&assets_dir).unwrap();
-        std::fs::write(assets_dir.join("photo.png"), minimal_png(1200, 800)).unwrap();
-        std::fs::write(
-            assets_dir.join("diagram.svg"),
-            b"<svg viewBox=\"0 0 800 450\"></svg>",
-        )
-        .unwrap();
         let src = concat!(
             "component App\n",
             "  state wide: bool = false\n",
@@ -424,38 +395,25 @@ mod tests {
             "      image \"/assets/photo.png\" alt=\"Dyn\" testId=\"img-dyn\" width=(wide ? \"100%\" : \"200px\")\n",
             "      image \"/assets/diagram.svg\" alt=\"Svg\" testId=\"img-svg\" width=\"100%\" aspect-ratio=\"16 / 9\"\n",
         );
+        let (_dir, request) = crate::regressions_tests::fixture(src);
+        let assets_dir = request.app.join("assets");
+        std::fs::create_dir_all(&assets_dir).unwrap();
+        std::fs::write(assets_dir.join("photo.png"), minimal_png(1200, 800)).unwrap();
         std::fs::write(
-            dir.path().join("app.json"),
-            r#"{"name":"Imgs","app":{"id":"test.imgs","name":"Imgs"}}"#,
+            assets_dir.join("diagram.svg"),
+            b"<svg viewBox=\"0 0 800 450\"></svg>",
         )
         .unwrap();
-        std::fs::write(dir.path().join("app.contract"), src).unwrap();
-        let out = dir.path().join("out");
-        let html = crate::tests::publish(dir.path(), &out);
-        // Five static sized/unsized raster images receive width="1200" height="800"; dynamic & viewBox-SVG omit it.
-        assert_eq!(
-            html.matches("width=\"1200\" height=\"800\"").count(),
-            5,
-            "expected exactly 5 static raster <img> elements to carry intrinsic width/height"
-        );
-        // Single-axis width/height CSS images receive author `height:auto` / `width:auto` rules.
-        assert!(
-            html.contains("height:auto"),
-            "single-axis width images must emit height:auto"
-        );
-        assert!(
-            html.contains("width:auto"),
-            "single-axis height images must emit width:auto"
-        );
-        // VDOM JS also emits width:'1200',height:'800' for static raster <img> nodes.
-        assert!(
-            html.contains("width:'1200',height:'800',"),
-            "VDOM JS must match SSR intrinsic width/height attributes"
-        );
-        // Incremental cache soundness: stamp-hit entry with `dims: None` reads once and populates `dims`.
+        let html = crate::tests::publish(&request.app, &request.out);
+        // Only the five static PNGs have intrinsic geometry in both projections.
+        assert_eq!(html.matches(r#"width="1200" height="800""#).count(), 5);
+        assert!(html.contains("height:auto"));
+        assert!(html.contains("width:auto"));
+        assert!(html.contains("width:'1200',height:'800',"));
+
         let compiled = contract::compile(src).unwrap();
         let plan = Plan::new(&compiled);
-        let app_canon = dir.path().canonicalize().unwrap();
+        let app_canon = request.app.canonicalize().unwrap();
         let collect = |cached| {
             crate::assets::collect(
                 &plan,
@@ -471,18 +429,12 @@ mod tests {
         assert_eq!(first.reads, 2);
         assert_eq!(first.dims().get("assets/photo.png"), Some(&(1200, 800)));
         assert_eq!(first.dims().get("assets/diagram.svg"), None);
-        let second = collect(Some(&first.fingerprints));
-        assert_eq!(
-            second.reads, 0,
-            "populated dims cache must hit with zero reads"
-        );
-        let mut stale = first.fingerprints.clone();
+        let cached = collect(Some(&first.fingerprints));
+        assert_eq!(cached.reads, 0);
+        let mut stale = cached.fingerprints;
         stale.get_mut("assets/photo.png").unwrap().dims = None;
         let third = collect(Some(&stale));
-        assert_eq!(
-            third.reads, 1,
-            "stale cache entry missing dims must re-read once"
-        );
+        assert_eq!(third.reads, 1, "only the stale size needs a read");
         assert_eq!(third.dims().get("assets/photo.png"), Some(&(1200, 800)));
     }
 

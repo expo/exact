@@ -15,15 +15,19 @@ pub(crate) enum SymbolControl {
     ByRole(Vec<(NodesId, Code)>),
 }
 
+pub(crate) fn is_symbol(plan: &Plan, source: &str) -> bool {
+    source.starts_with("symbol:") || plan.facts.templates.contains_key(source)
+}
+
 fn widget(role: &str) -> bool {
     matches!(Role::authored(role), Ok(Some(role)) if role.control())
 }
 
 // Fold choices before selecting the row's inputs. Switching between two
 // non-widget roles must not make a retained image depend on the switch.
-fn fixed_kind(plan: &Plan, code: Code, test: fn(&str) -> bool) -> Option<bool> {
+fn fixed_kind(plan: &Plan, code: Code, test: impl Fn(&str) -> bool + Copy) -> Option<bool> {
     use crate::lowering::Expr;
-    fn kind(expr: &Expr, test: fn(&str) -> bool) -> Option<bool> {
+    fn kind(expr: &Expr, test: impl Fn(&str) -> bool + Copy) -> Option<bool> {
         match expr {
             Expr::Text(s) => Some(test(s)),
             Expr::Choose(_, a, b) => {
@@ -104,7 +108,7 @@ pub(crate) fn symbol_control(plan: &Plan, site: NodesId) -> SymbolControl {
         return Outside;
     }
     if crate::plan::first_prop(plan, &node, ImageSource)
-        .and_then(|b| fixed_kind(plan, b.expr, |s| s.starts_with("symbol:")))
+        .and_then(|b| fixed_kind(plan, b.expr, |s| is_symbol(plan, s)))
         == Some(false)
     {
         return Outside;
@@ -286,24 +290,22 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
     })
 }
 
-/// Only checked local paths enter the markup. Both layers use the same
-/// content-hashed bytes. The browser changes ink without replacing the image.
+/// WebKit needs the mask on the outer SVG. Without a tint the missing size
+/// resets the mask to none, preserving the original alpha even at soft edges.
 pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
     Symbol {
         view_box: format!("0 0 {width} {height}"),
-        mask: None,
+        mask: Some(format!(
+            "url(/{url}) center/var(--exact-mask-size) no-repeat"
+        )),
         content: format!(
-            concat!(
-                r#"<image href="/{0}" width="100%" height="100%" style="display:var(--exact-original,inline)"></image>"#,
-                r#"<svg width="100%" height="100%" mask="url(/{0}) center/contain no-repeat">"#,
-                r#"<rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect></svg>"#
-            ),
-            url
+            r#"<image href="/{url}" width="100%" height="100%" style="display:var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
         ),
     }
 }
 
-pub(crate) const TINT: &str = "--exact-original:none;--exact-template:currentColor;";
+pub(crate) const TINT: &str =
+    "--exact-original:none;--exact-template:currentColor;--exact-mask-size:contain;";
 
 /// Portable web artwork is declared in the schema under the repository's MIT licence.
 /// Opaque platform names with no web row remain a named build refusal.
@@ -347,13 +349,7 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
 /// Literal sources still go through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, code: exact_plan::Code) -> bool {
     (!plan.icons.is_empty() || !plan.facts.templates.is_empty())
-        && !matches!(
-            crate::lowering::lower(plan, code),
-            Ok(crate::lowering::Body {
-                value: crate::lowering::Expr::Text(_),
-                ..
-            })
-        )
+        && crate::mode::literal(plan, code).is_none()
 }
 
 pub(super) fn live_source(
@@ -364,13 +360,23 @@ pub(super) fn live_source(
     value: String,
 ) -> Result<String, String> {
     let src = format!("$symbolSource({value})");
-    if let Some(test) = symbol_control(plan, NodesId(site as u32)).live(plan, scope)? {
-        let mut symbol = false;
+    let id = NodesId(site as u32);
+    let hidden = symbol_control(plan, id).live(plan, scope)?;
+    let tinted = !plan.facts.templates.is_empty()
+        && crate::plan::first_style(plan, &plan.node(id), exact_kernel_style::StyleId::TintColor)
+            .is_some();
+    if hidden.is_some() || tinted {
+        let (mut symbol, mut url) = (false, false);
         let finite = expr::finite(plan, code, scope, &mut |v| {
-            symbol |= v.as_str().is_some_and(|s| s.starts_with("symbol:"));
+            let art = v.as_str().is_some_and(|s| is_symbol(plan, s));
+            symbol |= art;
+            url |= !art;
             Ok(String::new())
         });
-        if symbol || finite.is_err() {
+        if tinted && url && finite.is_ok() {
+            return Err(super::RASTER_TINT.into());
+        }
+        if let Some(test) = hidden.filter(|_| symbol || finite.is_err()) {
             return Ok(format!(
                 "...((src,h)=>Array.isArray(src)?{{src,'aria-hidden':h}}:{{src}})({src},{test})"
             ));
@@ -381,11 +387,8 @@ pub(super) fn live_source(
 
 pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
     if node.node_type != NodeType::Image as u8
-        || !crate::plan::bindings(plan, node).any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == PropId::ImageSource as u16
-                && dynamic(plan, b.expr)
-        })
+        || !crate::plan::first_prop(plan, node, PropId::ImageSource)
+            .is_some_and(|b| dynamic(plan, b.expr))
     {
         return row;
     }
@@ -419,20 +422,14 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
                 s.strip_prefix("symbol:")
                     .or_else(|| exact_kernel_style::generated::symbol_role(s).map(|_| s))
             }));
-    for name in keys {
-        let source = format!("symbol:{name}");
+    let symbols = keys.map(|name| format!("symbol:{name}"));
+    for source in symbols.chain(plan.facts.templates.keys().cloned()) {
         if let Ok(art) = symbol(plan, &source) {
             masks |= art.mask.is_some();
             let mut row = vec![art.view_box, art.content];
             row.extend(art.mask);
             sources.insert(source, row);
         }
-    }
-    for (name, art) in plan.facts.templates.iter() {
-        sources.insert(
-            name.clone(),
-            vec![art.view_box.clone(), art.content.clone()],
-        );
     }
     // A row that switches back to a path must clear its previous image mask.
     let mask = if masks { "mask:src[2]||'none'," } else { "" };

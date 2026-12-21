@@ -374,7 +374,16 @@
     "web_image_templates": {
       "type": "object",
       "description": "Map image names to local, sized SVG or PNG files for full color and template tint.",
-      "additionalProperties": {"type": "string"},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*(?![\\s\\S])",
+        "not": {"const": "__proto__"},
+        "x-hint": "Choose an image name such as badge or icons/badge."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^assets/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(svg|png)(?![\\s\\S])",
+        "x-hint": "Image templates need a local SVG or PNG under assets/."
+      },
       "x-ios-impact": "metadata-only"
     },
     "web_tooltips": {

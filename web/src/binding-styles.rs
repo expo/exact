@@ -337,6 +337,7 @@ impl Site<'_> {
             };
             if style == StyleId::TintColor
                 && !plan.facts.templates.is_empty()
+                && !exact_plan_kernel_helpers::bridge::unsets(b.id, value)
                 && plan.node(exact_plan::NodesId(node_site as u32)).node_type
                     == exact_kernel_style::NodeType::Image as u8
             {

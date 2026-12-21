@@ -1,4 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
+use crate::control_emission::pick;
 use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
@@ -1108,12 +1109,8 @@ pub(crate) fn expression_scoped(
             Some("lazy") => "loading:'lazy',",
             _ => "",
         };
+        let decoding = pick(!has_prop(plan, site, PropId::Decoding), "decoding:'async',");
         let dims = crate::img_dims::js_attrs(plan, site, tag);
-        let decoding = if has_prop(plan, site, PropId::Decoding) {
-            ""
-        } else {
-            "decoding:'async',"
-        };
         out = format!("{loading}{decoding}{dims}{out}");
     }
     if id == PropId::AccessibilityLabel && tag == "img" {
@@ -1376,12 +1373,11 @@ pub(crate) fn attribute_at(
             Some("lazy") => " loading=\"lazy\"",
             _ => "",
         };
+        let decoding = pick(
+            !has_prop(plan, site, PropId::Decoding),
+            r#" decoding="async""#,
+        );
         let dims = crate::img_dims::html_attrs(plan, site, tag);
-        let decoding = if has_prop(plan, site, PropId::Decoding) {
-            ""
-        } else {
-            " decoding=\"async\""
-        };
         out = format!("{loading}{decoding}{dims}{out}");
     }
     if id == PropId::AccessibilityLabel && tag == "img" {

@@ -473,7 +473,7 @@ pub(crate) fn node_styles(
         } else {
             declaration(node.style, id, plan)
         };
-        let declaration = match declaration {
+        let mut declaration = match declaration {
             Ok(css) => css,
             Err(reason) => {
                 let owner =
@@ -491,7 +491,7 @@ pub(crate) fn node_styles(
             && node.style.mask.has(id)
             && !plan.facts.templates.is_empty()
         {
-            css.push_str(super::props::artwork::TINT);
+            declaration.push_str(super::props::artwork::TINT);
         }
         if split_dyn.is_some_and(|s| s.contains(&id)) {
             dyn_css.push_str(&declaration);

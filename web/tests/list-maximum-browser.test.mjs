@@ -12,7 +12,7 @@ import { once } from './support/differential.mjs';
 
 import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
-import { componentPercent, functionIcons, symbolTests } from './support/component-values.mjs';
+import { componentPercent, functionIcons, symbolTests, templateImages } from './support/component-values.mjs';
 import { registerPublications } from './support/publications.mjs';
 import { appShortcuts } from './support/app-shortcuts.mjs';
 
@@ -599,6 +599,17 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
 symbolTests(publish, visit);
+
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  test(`local template images keep their alpha and original colors in ${engine}`, async () => {
+    const host = await suiteBrowser(engine);
+    try {
+      await templateImages(build, (html, run, answer) => visit(html, run, answer, host), engine);
+    } finally {
+      await host.close();
+    }
+  });
+}
 
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
 

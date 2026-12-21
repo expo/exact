@@ -190,34 +190,48 @@ component App:
     let (dir, mut options) = crate::regressions_tests::fixture(source);
     let app = &options.app;
     let path = app.join("assets");
-    std::fs::create_dir_all(&path).unwrap();
-    std::fs::write(path.join("badge.svg"),r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="8" cy="8" r="7" fill="#ff0000"/></svg>"##).unwrap();
+    fs::create_dir_all(&path).unwrap();
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="8" cy="8" r="7" fill="#ff0000"/></svg>"##;
+    fs::write(path.join("badge.svg"), svg).unwrap();
     let manifest = r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","seal":"assets/badge.svg"}}"#;
-    std::fs::write(app.join("app.json"), manifest).unwrap();
+    fs::write(app.join("app.json"), manifest).unwrap();
+    let asset = hashed_path("assets/badge.svg", &format!("{:x}", Sha256::digest(svg)));
     for development in [false, true] {
         options.development = development;
         options.out = dir.path().join(format!("site-{development}"));
         let result = crate::build(&options);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = std::fs::read_to_string(options.out.join("index.html")).unwrap();
-        assert!(html.contains("aria-label=\"Stamp\""));
-        assert!(html.contains("mask=\"url(/assets/badge."));
-        assert!(html.contains("<image href=\"/assets/badge."));
+        let html = fs::read_to_string(options.out.join("index.html")).unwrap();
+        assert_eq!(fs::read_to_string(options.out.join(&asset)).unwrap(), svg);
+        assert!(html.contains(r#"aria-label="Stamp""#));
+        assert!(html.contains(&format!(r#"mask="url(/{asset})"#)));
+        assert!(html.contains(&format!(r#"<image href="/{asset}""#)));
         assert!(!html.contains("<circle"));
     }
-    std::fs::write(
-        app.join("app.json"),
-        manifest.replace("assets/badge.svg", "assets/../badge.svg"),
+    options.out = dir.path().join("refused");
+    for (from, to) in [
+        ("assets/badge.svg", "assets/../badge.svg"),
+        ("assets/badge.svg", "https://example.com/badge.svg"),
+        ("assets/badge.svg", "assets/badge.gif"),
+        ("stamp", "__proto__"),
+    ] {
+        fs::write(app.join("app.json"), manifest.replace(from, to)).unwrap();
+        let refused = crate::build(&options);
+        assert!(
+            refused
+                .findings
+                .iter()
+                .any(|d| d.id == "manifest-value" && d.message.contains("web_image_templates")),
+            "{to}: {:?}",
+            refused.findings
+        );
+        assert!(!options.out.exists());
+    }
+    fs::write(app.join("app.json"), manifest).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        source.replace("seal", "/photo.png"),
     )
     .unwrap();
-    options.out = dir.path().join("refused");
-    let refused = crate::build(&options);
-    assert!(
-        refused
-            .findings
-            .iter()
-            .any(|d| d.message.contains("Image template")),
-        "{:?}",
-        refused.findings
-    );
+    crate::regressions_tests::refused(&options, "template image mask");
 }

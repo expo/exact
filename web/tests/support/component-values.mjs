@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { decodePng } from '../../../tools/browser/png.mjs';
+import { decodePng, encodePng } from '../../../tools/browser/png.mjs';
 
 export async function componentPercent(publish, visit) {
   const html = publish('component-percent', `fn pct(n: number) -> string = \`\${round(n)}%\`
@@ -211,6 +211,64 @@ icons
   }, path => {
     if (/^\/assets\/icons\/mark\.[a-f0-9]{12}\.svg$/.test(path)) {
       return new Response(readFileSync(join(out, path)), {headers:{'content-type':'image/svg+xml'}});
+    }
+  });
+}
+
+export async function templateImages(build, visit, engine) {
+  const app = {id: 'dev.exact.badges', name: 'Badges'};
+  const web_image_templates = {stamp: 'assets/stamp.svg', seal: 'assets/seal.png'};
+  const data = new Uint8Array(8 * 4 * 4);
+  for (let i = 0; i < 32; i++) {
+    if (i % 8 >= 4) data.set([0, 0, 255, 255], i * 4);
+  }
+  const {result, out} = build('badges-' + engine, `style Ink:
+  -exact-tint-color="currentColor"
+component App:
+  state full = false
+  state other = false
+  action flip:
+    full = !full
+  action choose:
+    other = !other
+  view:
+    column align-items="start":
+      row background-color="#ffffff" testId="badges":
+        image (other ? "seal" : "stamp") width=32 height=32 color="#008000" -exact-tint-color=(full ? "unset" : "currentColor") alt="Badge"
+        image "seal" width=32 height=32 color="#008000" style=[full ? none : Ink] alt="Seal"
+      button "Change" press=flip
+      button aria-label="Choose" press=choose:
+        image (other ? "stamp" : "seal") width=32 height=16
+`, false, {
+    'app.json': JSON.stringify({app, web_image_templates}),
+    'assets/stamp.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="8" cy="8" r="7" fill="red"/></svg>',
+    'assets/seal.png': encodePng({width: 8, height: 4, data}),
+  });
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.goto(url.href);
+    const choose = page.getByRole('button', {name: 'Choose'});
+    const change = page.getByRole('button', {name: 'Change'});
+    const samples = async () => {
+      const {data, width} = decodePng(await page.getByTestId('badges').screenshot());
+      return [8, 24, 40, 56].map(x => {
+        const offset = 4 * (16 * width + x);
+        return Array.from(data.subarray(offset, offset + 3));
+      });
+    };
+    const green = [0, 128, 0], white = [255, 255, 255], blue = [0, 0, 255];
+    expect(await samples()).toEqual([green, white, white, green]);
+    await change.click();
+    expect(await samples()).toEqual([[255, 0, 0], white, white, blue]);
+    await choose.click();
+    expect(await samples()).toEqual([white, blue, white, blue]);
+    await change.click();
+    expect(await samples()).toEqual([white, green, white, green]);
+    expect(await choose.locator(':scope > svg').getAttribute('aria-hidden')).toBe('true');
+    expect(await page.getByRole('img', {name: 'Badge'}).count()).toBe(1);
+  }, path => {
+    if (/^\/assets\/(stamp|seal)\.[a-f0-9]{12}\.(svg|png)$/.test(path)) {
+      return new Response(Bun.file(join(out, path)));
     }
   });
 }

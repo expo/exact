@@ -628,34 +628,29 @@ pub(crate) fn plan_element_in(
             if super::props::artwork::dynamic(plan, b.expr) {
                 return Ok(("img".into(), HTML));
             }
-            let mut symbol = None;
-            if let Ok(crate::lowering::Body {
-                value: crate::lowering::Expr::Text(value),
-                ..
-            }) = crate::lowering::lower(plan, b.expr)
-            {
-                if plan.facts.templates.contains_key(&value) {
+            let symbol = |source: &str| super::props::artwork::is_symbol(plan, source);
+            if let Some(value) = crate::mode::literal(plan, b.expr) {
+                if symbol(&value) {
                     return Ok(("svg".into(), SVG));
                 }
-                symbol = value.starts_with("symbol:").then_some(value);
             } else if let Some(scope) = scope {
-                let mut other_source = false;
+                let (mut art, mut url) = (false, false);
                 let choices = crate::expr::finite(plan, b.expr, scope, &mut |value| {
-                    if let Some(name) = value.as_str().filter(|s| s.starts_with("symbol:")) {
-                        symbol.get_or_insert_with(|| name.to_owned());
+                    if value.as_str().is_some_and(symbol) {
+                        art = true;
                     } else {
-                        other_source = true;
+                        url = true;
                     }
                     Ok(String::new())
                 });
-                if symbol.is_some() && (choices.is_err() || other_source) {
+                if art && (choices.is_err() || url) {
                     return Err(
                         "Use separate image nodes for symbol and browser URL sources".into(),
                     );
                 }
-            }
-            if let Some(source) = symbol {
-                props.set(id, source.into());
+                if art {
+                    return Ok(("svg".into(), SVG));
+                }
             }
         }
         if matches!(id, PropId::Type | PropId::SemanticTag) {
@@ -686,11 +681,7 @@ pub(crate) fn plan_element_in(
         return Err(FILE_INPUT.into());
     }
     if kind == NodeType::Image
-        && props.str(PropId::ImageSource).is_none()
-        && crate::plan::bindings(plan, node).any(|b| {
-            b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_kernel_style::StyleId::TintColor as u16
-        })
+        && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
     }
