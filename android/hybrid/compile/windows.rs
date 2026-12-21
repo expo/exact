@@ -16,15 +16,18 @@ const BASE: [&str; 3] = [
     "--cfg=exact_no_scene_colours",
 ];
 
-fn linker(sdk: &Sdk) -> Result<PathBuf> {
+fn linker(sdk: &Sdk, min_sdk: u32) -> Result<PathBuf> {
     let clang = sdk
         .clang
-        .with_file_name(format!("{RUST_TARGET}{HYBRID_MIN_SDK}-clang"));
-    sdk::executable(clang, "install the Android NDK")
+        .with_file_name(format!("{RUST_TARGET}{min_sdk}-clang"));
+    sdk::executable(
+        clang,
+        "install the Android NDK or choose a supported host.android.minSdkVersion",
+    )
 }
 
 pub(crate) fn check_source(root: &Path, sdk: &Sdk) -> Result<()> {
-    linker(sdk)?;
+    linker(sdk, HYBRID_MIN_SDK)?;
     crate::kotlin_lib(&root.join(KOTLIN)).map(drop)
 }
 
@@ -34,8 +37,9 @@ pub(crate) fn compile_rust(
     dir: &Path,
     input: &Path,
     images: bool,
+    min_sdk: u32,
 ) -> Result<()> {
-    let clang = linker(sdk)?;
+    let clang = linker(sdk, min_sdk)?;
     let step = "prepare Android source inputs";
     let links = dir.join("core-links.rs");
     let map = dir.join("jni.map");

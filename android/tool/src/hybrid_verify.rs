@@ -236,42 +236,72 @@ fn valid_package(id: &str) -> bool {
         })
 }
 
+pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
+    if !app.is_dir() {
+        bail!(
+            "--app-dir {} does not exist or is not a directory",
+            app.display()
+        );
+    }
+    let path = app.join("app.json");
+    if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(serde_json::Value::Null);
+    }
+    if !path.is_file() {
+        bail!("read {}: expected a regular file", path.display());
+    }
+    crate::world_table::read_app_json(&path)
+}
+
+pub(crate) fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
+    let requested = config.pointer("/host/android/minSdkVersion");
+    if world {
+        if requested.is_some_and(|n| n != WORLD_MIN_SDK) {
+            bail!("Set host.android.minSdkVersion to {WORLD_MIN_SDK} for an embedded world.");
+        }
+        return Ok(WORLD_MIN_SDK);
+    }
+    let Some(value) = requested else {
+        return Ok(HYBRID_MIN_SDK);
+    };
+    value.as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (HYBRID_MIN_SDK..=TARGET_SDK).contains(n))
+        .ok_or_else(|| format!("Set host.android.minSdkVersion to an integer from {HYBRID_MIN_SDK} to {TARGET_SDK}."))
+}
+
+pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
+    include_str!("../../hybrid/app/src/main/AndroidManifest.xml").replace(
+        r#"android:minSdkVersion="29""#,
+        &format!(r#"android:minSdkVersion="{min_sdk}""#),
+    )
+}
+
 /// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
 /// applying explicit `--package` override to package only without altering world detection.
 /// Uses the canonical fail-closed single-`"world"` parser (`LLP 1225.001` D2).
 pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
-    let mut package = "org.exact.app".to_owned();
-    let mut app_world = None;
-    if let Some(app_dir) = &options.app_dir {
-        if !app_dir.is_dir() {
-            bail!(
-                "--app-dir {} does not exist or is not a directory",
-                app_dir.display()
-            );
-        }
-        let app_json = app_dir.join("app.json");
-        if !matches!(app_json.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        {
-            if !app_json.is_file() {
-                bail!("read {}: expected a regular file", app_json.display());
-            }
-            let value = crate::world_table::read_app_json(&app_json)?;
-            let android = &value["host"]["android"];
-            if android.get("id").is_some() {
-                return Err("use host.android.applicationId instead of host.android.id".into());
-            }
-            if let Some(id) = android.get("applicationId") {
-                package = id
-                    .as_str()
-                    .filter(|s| valid_package(s))
-                    .ok_or("invalid host.android.applicationId")?
-                    .to_owned();
-            } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
-                package = normalize_package(id)?;
-            }
-            app_world = parse_worlds_value(&value)?;
-        }
+    let value = options
+        .app_dir
+        .as_deref()
+        .map(app_config)
+        .transpose()?
+        .unwrap_or_default();
+    let android = &value["host"]["android"];
+    if android.get("id").is_some() {
+        return Err("use host.android.applicationId instead of host.android.id".into());
     }
+    let mut package = if let Some(id) = android.get("applicationId") {
+        id.as_str()
+            .filter(|s| valid_package(s))
+            .ok_or("invalid host.android.applicationId")?
+            .to_owned()
+    } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
+        normalize_package(id)?
+    } else {
+        "org.exact.app".to_owned()
+    };
+    let app_world = parse_worlds_value(&value)?;
     if let Some(raw) = &options.package_override {
         package = normalize_package(raw)?;
     }
@@ -291,15 +321,10 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
     }
     .map(|spec| resolve_world(&crate::workspace()?, options.app_dir.as_deref(), spec))
     .transpose()?;
-    let min_sdk = if world.is_some() {
-        WORLD_MIN_SDK
-    } else {
-        HYBRID_MIN_SDK
-    };
     Ok(HybridExpectation {
         package,
+        min_sdk: minimum_sdk(&value, world.is_some())?,
         world,
-        min_sdk,
         allow_cleartext: options.allow_cleartext,
     })
 }
@@ -849,8 +874,11 @@ pub(crate) fn verify_hybrid_with(
             let marker: serde_json::Value = serde_json::from_slice(&s[start + 4..]).ok()?;
             marker["min-api"].as_u64()
         });
-        if !markers.eq([u64::from(HYBRID_MIN_SDK)]) {
-            bail!("Expected D8 minimum API {HYBRID_MIN_SDK}. Check the Android build tools.");
+        if !markers.eq([u64::from(expected.min_sdk)]) {
+            bail!(
+                "Expected D8 minimum API {}. Check the Android build tools.",
+                expected.min_sdk
+            );
         }
     }
 

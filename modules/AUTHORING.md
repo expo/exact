@@ -420,11 +420,31 @@ An Android AAR can supply compiled classes, resources and permissions
 you approve in `app.json` under `android.permissions`. The builder compiles
 resources with `aapt2`. Check resource names for conflicts across packages.
 
-Choose a library with a minimum SDK of 29 or lower and no manifest
-components, `uses-feature` declarations, native shared objects, embedded
-assets, consumer shrinker rules or Prefab files. The builder reports
-unsupported contributions and missing approvals together. Each entry
-names the package, the path inside the archive and how to resolve it.
+An AAR cannot raise the app's minimum Android API. The default is 29.
+If your library needs Android 11 and you can drop support for Android 10,
+set `host.android.minSdkVersion` to the integer `30` in `app.json`.
+
+```json
+{
+  "host": {
+    "android": {
+      "applicationId": "org.example.shop",
+      "minSdkVersion": 30
+    }
+  }
+}
+```
+
+Choose an API from 29 through 36 that the installed NDK supports.
+The target stays at 36. Apps with an embedded game world require 33.
+If a library needs a higher API than the app supports, select a compatible
+version of the library or raise the app minimum and rebuild.
+
+Choose libraries without manifest components, `uses-feature` declarations,
+native shared objects, embedded assets, consumer shrinker rules or Prefab
+files. The builder reports unsupported contributions and missing approvals
+together. Each entry names the package and the path inside the archive
+and explains how to resolve the problem.
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
 `android/SDK/` project. Supply a Java library or an Android library with

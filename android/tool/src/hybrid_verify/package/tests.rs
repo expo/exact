@@ -60,20 +60,23 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(stage.join(name), [42; 4096]).unwrap();
     }
     let dir = tempfile::tempdir_in(&stage).unwrap();
-    fs::write(
-        stage.join("app.json"),
-        r#"{"app":{"id":"com.exact.test","name":"Test"}}"#,
-    )
-    .unwrap();
+    let config =
+        r#"{"app":{"id":"com.exact.test","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#;
+    fs::write(stage.join("app.json"), config).unwrap();
     check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
-    let error = link(&sdk, &stage, dir.path()).unwrap_err();
+    let expected = resolve_expectations(&HybridVerifyOptions {
+        app_dir: Some(stage.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let error = link(&sdk, &stage, dir.path(), &expected).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, dir.path()).unwrap();
+    link(&sdk, &stage, dir.path(), &expected).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -82,8 +85,25 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(path, b"replacement").unwrap();
     }
     fs::write(resources.join(HYBRID_PLAN), bytes).unwrap();
-    assert!(!assemble(&sdk, Some(&stage), dir.path(), Some(&resources), None).unwrap());
+    assert!(!assemble(
+        &sdk,
+        Some(&stage),
+        dir.path(),
+        Some(&resources),
+        None,
+        expected.min_sdk
+    )
+    .unwrap());
     let apk = dir.path().join("aligned.apk");
+    let badge = run(
+        sdk.command(&sdk.aapt2).args(["dump", "badging"]).arg(&apk),
+        "inspect SDK levels",
+    )
+    .unwrap();
+    assert!(
+        badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'36'"),
+        "{badge}"
+    );
     let list = Command::new(&sdk.zip)
         .args(["list", "-v"])
         .arg(&apk)
@@ -119,6 +139,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     let error = package_hybrid_to(Some(&stage), &stage, &signed, None, None).unwrap_err();
     assert!(error.contains("app.json"), "{error}");
     assert_eq!(fs::read(&signed).unwrap(), b"last good build");
+    fs::write(stage.join("app.json"), config).unwrap();
     // Updating an archive can retain old code, even if the staged files have changed.
     for entry in ["classes.dex", "classes3.dex", lib] {
         let path = stage.join(entry);
@@ -379,7 +400,7 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
     }
     let assemble_stage = |dir: &Path| {
         fs::copy(stage.join("unsigned.apk"), dir.join("unsigned.apk")).unwrap();
-        assemble(&sdk, Some(&stage), &tool_path(dir)?, None, None)
+        assemble(&sdk, Some(&stage), &tool_path(dir)?, None, None, 30)
     };
     let scratch = tempfile::tempdir_in(&home).unwrap();
     assert!(assemble_stage(scratch.path()).unwrap());
@@ -393,7 +414,7 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
             serde_json::from_slice::<serde_json::Value>(&s[start + 4..]).ok()
         })
         .expect("D8 compiler marker");
-    assert_eq!(marker["min-api"], 29);
+    assert_eq!(marker["min-api"], 30);
     for name in [b"LActivity;".as_slice(), b"LRuntime;"] {
         assert!(bytes.windows(name.len()).any(|w| w == name));
     }
@@ -497,7 +518,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
     let scratch = tempfile::tempdir().unwrap();
     let compile = |dir: &Path| {
         fs::copy(stage.join("unsigned.apk"), dir.join("unsigned.apk")).unwrap();
-        assemble(&sdk, Some(&stage), &tool_path(dir)?, None, None)
+        assemble(&sdk, Some(&stage), &tool_path(dir)?, None, None, 30)
     };
     assert!(compile(scratch.path()).unwrap());
     let dex = scratch.path().join("payload");

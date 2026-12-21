@@ -1950,6 +1950,12 @@
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
             },
+            "minSdkVersion": {
+              "type": "integer",
+              "minimum": 29,
+              "maximum": 36,
+              "description": "Minimum Android API level. Defaults to 29. Use a level supported by the installed NDK. Embedded worlds require 33."
+            },
             "id": {
               "deprecated": true,
               "not": {},

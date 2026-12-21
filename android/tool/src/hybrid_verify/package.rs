@@ -22,9 +22,13 @@ pub fn package_hybrid_to(
     let parent = output.parent().ok_or("Missing APK output directory")?;
     let scratch = io(tempfile::tempdir_in(parent), "create APK staging directory")?;
     let dir = &tool_path(scratch.path())?;
+    let expected = resolve_expectations(&HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        ..Default::default()
+    })?;
     if assets.is_some() {
         check_resource_plan(stage, plan.ok_or("Missing Android plan")?)?;
-        link(sdk, app, dir)?;
+        link(sdk, app, dir, &expected)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -32,7 +36,7 @@ pub fn package_hybrid_to(
             "copy linked resources",
         )?;
     }
-    let from_host_jars = assemble(sdk, stage, dir, assets, plan)?;
+    let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
     let opts = HybridVerifyOptions {
@@ -54,14 +58,15 @@ fn assemble(
     dir: &Path,
     assets: Option<&Path>,
     plan: Option<&Plan>,
+    min_sdk: u32,
 ) -> Result<bool> {
     let payload = dir.join("payload");
     io(fs::create_dir(&payload), "stage hybrid APK inputs")?;
-    let jars = prepare_host(sdk, stage, dir, assets, plan)?;
+    let jars = prepare_host(sdk, stage, dir, assets, plan, min_sdk)?;
     let from_host_jars = jars.is_some();
     if let Some(jars) = jars {
         run(
-            sdk.dex(dir, HYBRID_MIN_SDK, "payload").args(jars),
+            sdk.dex(dir, min_sdk, "payload").args(jars),
             "compile Android host DEX",
         )?;
     } else {
@@ -109,6 +114,7 @@ fn prepare_host(
     dir: &Path,
     assets: Option<&Path>,
     plan: Option<&Plan>,
+    min_sdk: u32,
 ) -> Result<Option<[PathBuf; 2]>> {
     use crate::windows_host::{compile_rust, KOTLIN};
     use crate::{host_code, kotlin_lib, HostCode, HOST_JARS, STAGED_HOST};
@@ -134,7 +140,7 @@ fn prepare_host(
         let input = assets
             .ok_or("Missing Android assets")?
             .join("assets/app.plan");
-        compile_rust(&root, sdk, dir, &input, images)?;
+        compile_rust(&root, sdk, dir, &input, images, min_sdk)?;
         (src, lib, images)
     };
     compile_kotlin(sdk, &src, dir, &tool_path(&lib)?, images).map(Some)
@@ -250,19 +256,14 @@ fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn link(sdk: &Sdk, app: &Path, dir: &Path) -> Result<()> {
-    let opts = HybridVerifyOptions {
-        app_dir: Some(app.into()),
-        ..Default::default()
-    };
-    let package = resolve_expectations(&opts)?.package;
+fn link(sdk: &Sdk, app: &Path, dir: &Path, expected: &HybridExpectation) -> Result<()> {
     let label = contract::Manifest::read(app)?
         .name
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('"', "&quot;");
-    let xml = include_str!("../../../hybrid/app/src/main/AndroidManifest.xml")
-        .replace("EXACT_PACKAGE", &package)
+    let xml = hybrid_manifest(expected.min_sdk)
+        .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
     write_manifest(dir, &xml)?;
     run(&mut manifest_link(sdk, dir), "link Android resources").map(drop)

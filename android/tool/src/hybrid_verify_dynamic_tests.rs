@@ -412,8 +412,6 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
         from_host_jars: true,
         ..HybridVerifyOptions::for_host_pack(None)
     };
-    let expected = resolve_expectations(&options).unwrap();
-    let tools = MockTools::plain(&expected.package, false);
     let so = elf(PAGE);
     let classes = [
         "exact.android.ExactApplication",
@@ -427,7 +425,7 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
         "classes3.dex",
         "classes4.dex",
     ];
-    let verify = |omit, api| {
+    let verify = |omit, api, expected: &HybridExpectation, tools: &MockTools| {
         let mut dex = classes.map(|class| minimal_dex(&format!("L{};", class.replace('.', "/"))));
         // Place the D8 marker after the descriptor in the primary DEX string data.
         let primary = &mut dex[usize::from(omit == Some(0))];
@@ -448,13 +446,35 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
         for (name, (_, bytes)) in names.into_iter().zip(included) {
             entries.push((name, bytes, 0));
         }
-        verify_hybrid_with(&build_zip(&entries, true), &options, &expected, &tools)
+        verify_hybrid_with(&build_zip(&entries, true), &options, expected, tools)
     };
-    verify(None, 29).unwrap();
-    let error = verify(None, 30).unwrap_err();
+    let expected = resolve_expectations(&options).unwrap();
+    let tools = MockTools::plain(&expected.package, false);
+    verify(None, 29, &expected, &tools).unwrap();
+    let error = verify(None, 30, &expected, &tools).unwrap_err();
     assert!(error.contains("D8") && error.contains("29"), "{error}");
     for (i, class) in classes.iter().enumerate() {
-        let error = verify(Some(i), 29).unwrap_err();
+        let error = verify(Some(i), 29, &expected, &tools).unwrap_err();
         assert!(error.contains(class), "{error}");
     }
+
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"host":{"android":{"minSdkVersion":30}}}"#,
+    )
+    .unwrap();
+    let raised = resolve_expectations(&HybridVerifyOptions {
+        app_dir: Some(app.path().into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let current = MockTools::new(&raised.package, 30, false, false);
+    verify(None, 30, &raised, &current).unwrap();
+    assert!(verify(None, 29, &raised, &current)
+        .unwrap_err()
+        .contains("D8"));
+    assert!(verify(None, 30, &raised, &tools)
+        .unwrap_err()
+        .contains("minSdk"));
 }
