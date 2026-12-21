@@ -8,7 +8,7 @@ pub use exact_game_session::Held;
 use exact_game_session::{At, Bindings, DeviceEvent, Pad, PointerButton};
 use exact_game_session::{PlayerSettings, Reader, Session, Turn, Unread};
 use exact_gpu_device::Frame;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Weak};
@@ -134,6 +134,12 @@ pub struct Summary {
     pub idle: u64,
     pub resting: u64,
     pub display: String,
+    /// The turns of a timing run that presented no frame, each counted once
+    /// under the first reason that held: `suspended`,
+    /// `not shown` (the display did not show the frame drawn), `device lost`,
+    /// `minimised`, `covered`, `surface unready` (a lost surface being made
+    /// again), `no texture acquired`, `start arriving` or `nothing to draw`.
+    pub skipped: BTreeMap<&'static str, u64>,
 }
 
 /// What the world tells the window's thread.
@@ -886,6 +892,7 @@ impl World {
         self.summary.turns += 1;
         if self.on.suspended {
             self.summary.idle += 1;
+            self.skip(|| "suspended");
             return Ok(Next::Wait);
         }
         let always = self.is(Seed::AlwaysDraws);
@@ -905,9 +912,20 @@ impl World {
         // A view that cannot be shown keeps the stamp of its last frame, so what it
         // wants says nothing of motion: a world at rest stays at rest until it can.
         let wants = shows && self.session.wants_frame(VIEW)?;
+        // Why a turn presents nothing when it draws nothing. A view that can be
+        // shown and has a frame owed always draws, so the rest is nothing to draw.
+        let (minimised, covered) = (self.on.minimised, self.on.covered);
+        let skipped = move || match () {
+            _ if shows && failed => "no texture acquired",
+            _ if shows => "nothing to draw",
+            _ if minimised => "minimised",
+            _ if covered => "covered",
+            _ => "surface unready",
+        };
         let resting = self.session.clock().resting();
         if resting && !self.session.nudged() && !owed && !wants {
             self.summary.idle += 1;
+            self.skip(skipped);
             // A deferred replacement has no main-thread request to wake a resting view.
             if acquired == Presented::Again && !ready && !self.on.covered && !self.on.minimised {
                 return Ok(Next::Sleep(self.on.period));
@@ -954,6 +972,14 @@ impl World {
                 pixels: self.session.view(VIEW)?.size_pixels(),
             });
         }
+        if !done {
+            self.skip(|| match shown {
+                Some(Shown::Again) => "not shown",
+                Some(Shown::Lost(_)) => "device lost",
+                _ if shows && !failed && !draws => "start arriving",
+                _ => skipped(),
+            });
+        }
         self.summary.frames += u64::from(done);
         self.summary.first = self.summary.first.or(done.then(Instant::now));
         self.summary.idle += u64::from(due == 0 && !done);
@@ -971,6 +997,13 @@ impl World {
                 Next::Wait
             }
         })
+    }
+
+    /// Counts a turn that presented no frame under `why`, in a timing run.
+    fn skip(&mut self, why: impl FnOnce() -> &'static str) {
+        if self.timing {
+            *self.summary.skipped.entry(why()).or_default() += 1;
+        }
     }
 
     /// Runs turns on the machine's clock until a close, or until no sender is
