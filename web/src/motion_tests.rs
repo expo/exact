@@ -142,21 +142,24 @@ fn ignored_motion_layout_leaves_static_and_interactive_pages_unchanged() {
 #[test]
 fn ignored_motion_counts_declarations_in_the_checked_sources() {
     let source = r#"use Row from "./row.contract"
+type Media = { prefersReducedMotion: bool }
+fn motion(media: Media, glide: string) -> string = media.prefersReducedMotion ? "none" : glide
 component App:
+  resource media = exactViewport() as shape Media
   state shown = true
+  derive glide = shown ? "1s ease" : "none"
   action toggle:
     shown = !shown
   view:
     column:
       button "Toggle" press=toggle
       if shown:
-        text "First" -exact-layout-transition="1s ease"
+        text "First" -exact-layout-transition=motion(media, glide)
       Row(on=shown)
       Row(on=shown)
 "#;
     let row = r#"keyframes leave:
   to opacity=0
-fn motion(on: bool, glide: string) -> string = on ? glide : "none"
 style Slide:
   -exact-layout-transition="1s ease"
 component Row(on: bool):
@@ -165,7 +168,7 @@ component Row(on: bool):
       // -exact-exit-animation="leave 1s"
       /- text "Disabled" -exact-layout-transition="2s linear"
       text "-exact-layout-transition=" -exact-exit-animation=(on ? "leave 2s" : "none")
-      text "Row" -exact-layout-transition=motion(on, "300ms ease")
+      text "Row" -exact-layout-transition=(on ? "300ms ease" : "none")
 "#;
     let (_dir, mut request) = fixture(source);
     request.development = false;
@@ -189,15 +192,30 @@ component Row(on: bool):
     }
 }
 
+fn refuses_motion(source: &str, name: &str) {
+    let (_dir, mut request) = fixture(source);
+    request.development = false;
+    let check = crate::check_source(&request.app.join("app.contract"), source);
+    let result = build_unmeasured(&request);
+    assert_eq!(result.exit_code, 1, "{source} {:?}", result.findings);
+    assert!(!request.out.exists());
+    for findings in [check, result.findings] {
+        let error = &findings[0];
+        assert_eq!(error.severity, exact_diag::Severity::Error);
+        assert!(error.message.contains(name), "{error:?}");
+    }
+}
+
 fn rejects_invalid_motion(name: &str, bad: &str) {
     let constant = format!(
-        r#"component App:
+        r#"keyframes leave:
+  to opacity=0
+component App:
   view:
     text "Row" {name}="{bad}" + ""
 "#
     );
-    let (_dir, request) = fixture(&format!("keyframes leave:\n  to opacity=0\n{constant}"));
-    assert_eq!(build_unmeasured(&request).exit_code, 1, "{constant}");
+    refuses_motion(&constant, name);
     for value in [
         format!(r#"(shown ? "none" : "{bad}")"#),
         "effect".into(),
@@ -221,18 +239,19 @@ component App:
         text "Row" {name}={value}
 "#
         );
-        let (_dir, mut request) = fixture(&source);
-        request.development = false;
-        let check = crate::check_source(&request.app.join("app.contract"), &source);
-        let result = build_unmeasured(&request);
-        assert_eq!(result.exit_code, 1, "{name}={value} {:?}", result.findings);
-        assert!(!request.out.exists());
-        for findings in [check, result.findings] {
-            let error = &findings[0];
-            assert_eq!(error.severity, exact_diag::Severity::Error);
-            assert!(error.message.contains(name), "{error:?}");
-        }
+        refuses_motion(&source, name);
     }
+}
+
+#[test]
+fn ignored_motion_rejects_missing_exit_keyframes() {
+    refuses_motion(
+        r#"component App:
+  view:
+    text "Row" -exact-exit-animation="absent " + "1s"
+"#,
+        EXIT,
+    );
 }
 
 #[test]

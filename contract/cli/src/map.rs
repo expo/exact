@@ -417,17 +417,6 @@ impl SourceMap {
             .map(|(path, text)| (path.as_path(), text.as_ref()))
     }
 
-    /// First tokens of authored constructs, including attribute names. The
-    /// parser records each extent once, before styles and components expand.
-    pub fn declaration_tokens(&self) -> impl Iterator<Item = &str> {
-        let mut lines = Default::default();
-        self.sites.extents.keys().filter_map(move |&span| {
-            let (_, text, _) = self.source_at(span)?;
-            let [start, end] = self.source_range(span, span, &mut lines).ok()?;
-            text.get(start as usize..end as usize)
-        })
-    }
-
     /// The selected application design, when one is compiled.
     pub fn compiled_design(&self) -> Option<&std::path::Path> {
         self.sources

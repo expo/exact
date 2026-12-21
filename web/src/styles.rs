@@ -827,10 +827,8 @@ pub(crate) fn declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    if matches!(
-        disposition(id),
-        Disposition::MergedInto(_) | Disposition::IgnoredMotion
-    ) {
+    use Disposition::{IgnoredMotion, MergedInto};
+    if matches!(disposition(id), MergedInto(_) | IgnoredMotion) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {

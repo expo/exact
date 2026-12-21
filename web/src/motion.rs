@@ -14,32 +14,22 @@ pub(crate) fn check_ignored(
     map: &contract::SourceMap,
     census: &mut crate::census::Census,
 ) -> Option<exact_diag::Diagnostic> {
-    use contract_lower::tags::AttrTarget::Styles;
-    let (mut exits, mut layouts) = (0, 0);
-    for name in map.declaration_tokens() {
-        match contract_lower::style_names::lookup(name) {
-            Some(Styles([StyleId::ExitAnimation])) => exits += 1,
-            Some(Styles([StyleId::LayoutTransition])) => layouts += 1,
-            _ => {}
-        }
-    }
+    let (exit, exits) = map.style_declaration_count(StyleId::ExitAnimation)?;
+    let (layout, layouts) = map.style_declaration_count(StyleId::LayoutTransition)?;
     if exits + layouts == 0 {
         return None;
     }
     // Both readers skip CSS generation. Check their values with the host
     // parser on a separate plan so probing choices selects no page helpers.
     let plan = &Plan::new(raw);
-    let frames = std::cell::OnceCell::new();
+    let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
     let mut failures = vec![None; plan.regions.len()];
     for node in plan.nodes.iter() {
         for id in node.bindings.iter() {
             let b = plan.binding(id);
-            if b.kind != BindingKind::Style {
-                continue;
-            }
-            let name = match StyleId::from_bit(b.id.into()) {
-                Some(StyleId::ExitAnimation) => "-exact-exit-animation",
-                Some(StyleId::LayoutTransition) => "-exact-layout-transition",
+            let name = match (b.kind, StyleId::from_bit(b.id.into())) {
+                (BindingKind::Style, Some(StyleId::ExitAnimation)) => exit,
+                (BindingKind::Style, Some(StyleId::LayoutTransition)) => layout,
                 _ => continue,
             };
             let mut scope = crate::expr::Scope::with_arm_cache(plan, node.arm, &mut failures);
@@ -52,16 +42,8 @@ pub(crate) fn check_ignored(
                 }
                 let (mut style, _) = crate::mode::read(plan, &b, value, 0)
                     .map_err(|_| format!("Invalid {name} value {:?}", value.text()))?;
-                if style.mask.has(StyleId::ExitAnimation)
-                    && !frames
-                        .get_or_init(|| exact_plan_kernel_helpers::bridge::keyframes(plan))
-                        .resolve(&mut style.rare.exit_animation)
-                        .is_empty()
-                {
-                    return Err(format!(
-                        "Unknown keyframes in {name} value {:?}",
-                        value.text()
-                    ));
+                if let Some(why) = frames.resolve(&mut style.rare.exit_animation).first() {
+                    return Err(format!("{name} names missing keyframes. {why}"));
                 }
                 Ok(String::new())
             });
@@ -71,7 +53,7 @@ pub(crate) fn check_ignored(
         }
     }
     let mut note = exact_diag::Diagnostic::new(crate::diagnostic::MOTION_IGNORED, format!(
-        "These declarations do not play on the web yet. The app’s source has {exits} -exact-exit-animation and {layouts} -exact-layout-transition declarations. Nodes disappear at once and layout changes are immediate."
+        "These declarations do not play on the web yet. The app’s source has {exits} {exit} and {layouts} {layout} declarations. Nodes disappear at once and layout changes are immediate."
     ));
     note.doc = "web/ELEMENTS-AND-STYLES.md".into();
     Some(note)
