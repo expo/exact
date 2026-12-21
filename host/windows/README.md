@@ -891,6 +891,19 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
 
+To copy a list of names, select a row with an arrow. Hold Shift and
+press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+matching rows on the current page, up to 128. Check the count and
+choose **Copy names** or press Ctrl+C. Paste into a text editor to
+see one name per line in list order. Clipboard history can keep a
+copy. If the list exceeds 21,845 UTF-16 units including line breaks,
+select fewer rows.
+
+Press Escape or choose **Clear** to drop the range. A plain arrow
+returns to one row. Right-click selects only the row under the
+pointer. Filtering, changing pages and Refresh clear the range.
+While editing the filter, Ctrl+A and Ctrl+C act on its text.
+
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
 8,192 pixels per side and 4,194,304 pixels in total. The dimensions
