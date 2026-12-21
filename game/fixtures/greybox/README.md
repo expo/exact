@@ -137,9 +137,11 @@ game/scripts/architectures --histories exact-game-greybox held_drive
 
 The last two lines name the targets and histories that ran and agreed. To use
 it in a game, copy the file as `examples/drive.rs`, which `./game prove` runs,
-and `trip.input` in a `held_drive` folder beside it. Remove the test module at
-the end. Replace Grey Box and its `window()`, `IDENTITY` and `SEED` with your
-game's own, and write your script and pins:
+and `trip.input` in a `held_drive` folder beside it. This replaces the drive
+that `./game prove` ran before; keep that file if you still need its scenario.
+Remove the test module at the end. Replace Grey Box, `IDENTITY` and `SEED` with
+your game's own, and `window()` with a function that returns the `Options` your
+`src/main.rs` passes to `run`. Then write your script and pins:
 
 - Start a new world with no store. The drive starts from arguments, a seed and
   an identity, and the example refuses a host whose hashes differ from the
