@@ -1,9 +1,13 @@
 //! Pure-Rust pack-time native binary ABI verification (LLP 1214.002).
 #![forbid(unsafe_code)]
 
-use crate::macho::{has_native_magic, ios_resource, visit_slices, CPU_TYPE_ARM64};
+use crate::macho::{self, has_native_magic, visit_slices, CPU_TYPE_ARM64};
 use crate::{Component, Refusal, Result, Target};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 const PAGE_16K: u64 = 16_384;
 const MH_OBJECT: u32 = 1;
@@ -95,19 +99,8 @@ fn is_android_so_path(rel: &str) -> bool {
     name.ends_with(".so") || name.contains(".so.")
 }
 
-fn is_dev_host_metadata_path(rel: &str) -> bool {
-    is_metadata_path(rel)
-        || Path::new(rel)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n == "PkgInfo")
-}
-
-fn has_code_signature_component(rel: &str) -> bool {
-    Path::new(rel)
-        .components()
-        .any(|c| c.as_os_str() == "_CodeSignature")
-}
+const REMOVE_CODE: &str =
+    "remove this entry and pack only the unsigned host executable and its resources";
 
 // Layout exported by apple/tool/src/build/module_pack.rs. Host verification also
 // runs on non-Apple platforms, without a Swift compiler or the Apple builder.
@@ -126,10 +119,39 @@ const IOS_MODULE_INPUTS: &[&str] = &[
 
 const REPACK: &str = "rebuild the complete module kit with its unsigned iOS development host";
 
-#[derive(serde::Deserialize)]
-struct AppleHost {
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct AppleManifest {
     commit: String,
     target: String,
+    hosts: Option<Vec<Template>>,
+}
+
+#[derive(serde::Deserialize)]
+struct Template {
+    bundle_dir: PathBuf,
+    executable_name: PathBuf,
+}
+
+impl AppleManifest {
+    fn listed_executable(&self, rel: &str, directory: bool) -> Result<bool> {
+        let path = Path::new(rel);
+        let hosts = self.hosts.as_deref().unwrap_or_default();
+        let mut owners = hosts.iter().filter(|h| path.starts_with(&h.bundle_dir));
+        let owner = owners.next();
+        if owners.next().is_some() {
+            return Err(bad(rel, "overlapping templates", "separate the bundles"));
+        }
+        let root = owner.map_or(self.hosts.is_none(), |h| path == h.bundle_dir);
+        let app = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"));
+        if !(directory && root && app) && macho::reserved_ios_entry(path.file_name().unwrap()) {
+            return Err(bad(rel, "reserved iOS host entry", REMOVE_CODE));
+        }
+        Ok(owner
+            .is_some_and(|h| path.strip_prefix(&h.bundle_dir) == Ok(h.executable_name.as_path())))
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -150,7 +172,7 @@ struct ModuleKit {
 #[derive(Default)]
 struct Checked {
     mobile: usize,
-    host: Option<AppleHost>,
+    host: AppleManifest,
     modules: Option<ModuleKit>,
 }
 
@@ -183,13 +205,10 @@ impl ModuleKit {
         Ok(())
     }
 
-    fn verify(self, host: Option<AppleHost>, target: &str) -> Result<()> {
+    fn verify(self, host: AppleManifest, target: &str) -> Result<()> {
         let path = "apple/modules/index.json";
         let Some(index) = self.index else {
             return Err(bad(path, "missing module kit index", REPACK));
-        };
-        let Some(host) = host else {
-            return Err(bad("apple/manifest.json", "missing host identity", REPACK));
         };
         if index.abi != 1
             || index.target != target
@@ -278,18 +297,20 @@ pub fn verify_directory(
         strict_host,
         &mut checked,
     )?;
+    let hosts = checked.host.hosts.as_deref().unwrap_or_default();
+    let required = hosts.len().max(1);
     if let Some(modules) = checked.modules {
         modules.verify(checked.host, target)?;
     }
     if matches!(
         component,
         Component::AndroidHost | Component::IosHost | Component::IosDevHost | Component::IosSimHost
-    ) && checked.mobile == 0
+    ) && checked.mobile < required
     {
         return Err(bad(
             &directory.display().to_string(),
-            "mobile archive contains no verified native binary payload",
-            "stage the compiled native library, executable, or static archive before packing",
+            "mobile archive is missing a required native binary",
+            "stage the compiled library, archive or each listed host executable before packing",
         ));
     }
     Ok(())
@@ -323,8 +344,8 @@ fn managed_command(rel: &str, target: &str) -> bool {
 fn read_err(rel: &str, e: std::io::Error) -> Refusal {
     bad(
         rel,
-        format!("cannot read payload file: {e}"),
-        "check file permissions and retry packing",
+        format!("cannot read payload entry: {e}"),
+        "check file and directory permissions and retry packing",
     )
 }
 
@@ -351,32 +372,18 @@ fn verify_walk(
     strict_host: bool,
     checked: &mut Checked,
 ) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|e| {
-        bad(
-            &dir.display().to_string(),
-            format!("cannot read payload directory: {e}"),
-            "check directory permissions and retry packing",
-        )
-    })?;
-    let mut paths: Vec<_> = entries
+    let unreadable = |e| read_err(&dir.to_string_lossy(), e);
+    let mut paths = fs::read_dir(dir)
+        .map_err(unreadable)?
         .map(|entry| entry.map(|e| e.path()))
-        .collect::<std::result::Result<_, _>>()
-        .map_err(|e| {
-            bad(
-                &dir.display().to_string(),
-                format!("cannot list payload directory: {e}"),
-                "check directory permissions and retry packing",
-            )
-        })?;
-    paths.sort();
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(unreadable)?;
+    let apple_dev = matches!(component, Component::IosDevHost | Component::IosSimHost);
+    // Visit the inventory first, through the same link checks as the rest of the pack.
+    let manifest = apple_dev.then(|| root.join("apple/manifest.json"));
+    let first = |path: &Path| manifest.as_ref().is_some_and(|m| m.starts_with(path));
+    paths.sort_unstable_by(|a, b| (!first(a), a).cmp(&(!first(b), b)));
     for path in paths {
-        let meta = fs::symlink_metadata(&path).map_err(|e| {
-            bad(
-                &path.display().to_string(),
-                format!("cannot stat payload entry: {e}"),
-                "remove unreadable entries before packing",
-            )
-        })?;
         let name = crate::archive_name(root, &path).map_err(|e| {
             bad(
                 &path.display().to_string(),
@@ -385,6 +392,7 @@ fn verify_walk(
             )
         })?;
         let rel = name.as_str();
+        let meta = fs::symlink_metadata(&path).map_err(|e| read_err(rel, e))?;
         if crate::is_link(&meta) {
             return Err(bad(
                 rel,
@@ -392,7 +400,7 @@ fn verify_walk(
                 "copy the target regular file instead of staging a symlink",
             ));
         }
-        let apple_dev = matches!(component, Component::IosDevHost | Component::IosSimHost);
+        let listed = apple_dev && checked.host.listed_executable(rel, meta.is_dir())?;
         if apple_dev && rel == "apple/modules" {
             if !meta.is_dir() {
                 return Err(bad(rel, "expected module kit directory", REPACK));
@@ -402,13 +410,6 @@ fn verify_walk(
         if meta.is_dir() {
             if apple_dev && rel.starts_with("apple/modules/") {
                 return Err(bad(rel, "unexpected directory in module kit", REPACK));
-            }
-            if apple_dev && has_code_signature_component(rel) {
-                return Err(bad(
-                    rel,
-                    "prebuilt iOS host payload must not contain _CodeSignature",
-                    "pack unsigned prebuilt iOS hosts without code signature directories",
-                ));
             }
             verify_walk(component, root, &path, target, strict_host, checked)?;
             continue;
@@ -444,27 +445,22 @@ fn verify_walk(
             }
             Component::IosDevHost | Component::IosSimHost => {
                 let simulator = component == Component::IosSimHost;
-                if has_code_signature_component(rel) {
-                    return Err(bad(
-                        rel,
-                        "prebuilt iOS host payload must not contain _CodeSignature",
-                        "pack unsigned prebuilt iOS hosts without code signature files",
-                    ));
-                }
                 if rel.starts_with("apple/modules/") {
-                    checked
-                        .modules
-                        .get_or_insert_default()
-                        .add(rel, &read_all()?, simulator)?;
+                    let kit = checked.modules.get_or_insert_default();
+                    kit.add(rel, &read_all()?, simulator)?;
                 } else if rel == "apple/manifest.json" {
-                    checked.host = serde_json::from_slice(&read_all()?).ok();
+                    checked.host = serde_json::from_slice(&read_all()?)
+                        .map_err(|e| bad(rel, e, "rebuild the iOS host manifest"))?;
                 } else if rel.ends_with(".swiftmodule") || rel.ends_with(".swiftinterface") {
-                    return Err(bad(
-                        rel,
-                        "Swift module metadata outside the module kit",
-                        REPACK,
-                    ));
-                } else if !is_dev_host_metadata_path(rel) {
+                    return Err(bad(rel, "Swift module outside the module kit", REPACK));
+                } else {
+                    if !listed && resource(&path, &meta, rel)? {
+                        continue;
+                    }
+                    // A standalone ABI payload without a template list has one binary.
+                    if !listed && (checked.host.hosts.is_some() || checked.mobile != 0) {
+                        return Err(bad(rel, "unlisted code in iOS host", REMOVE_CODE));
+                    }
                     verify_ios_unsigned_binary(&read_all()?, rel, simulator)?;
                     checked.mobile += 1;
                 }
@@ -1109,22 +1105,20 @@ pub fn verify_host_executable(bytes: &[u8], target: &str, path: &str) -> Result<
     }
 }
 
-/// Check every file in an iOS signing inventory. A resource may not
-/// hide native code just by dropping its execute bit.
+fn resource(path: &Path, meta: &fs::Metadata, rel: &str) -> Result<bool> {
+    let (prefix, n) = read_prefix::<8>(path, rel)?;
+    Ok(macho::ios_resource(
+        &prefix[..n],
+        macho::executable_bit(meta),
+    ))
+}
+
+/// A resource may not hide native code just by dropping its execute bit.
 pub fn unsigned_ios_file(path: &Path, code: bool) -> bool {
     if code {
         return fs::read(path)
             .is_ok_and(|b| verify_ios_unsigned_binary(&b, "bundle", false).is_ok());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if !path
-            .metadata()
-            .is_ok_and(|m| m.permissions().mode() & 0o111 == 0)
-        {
-            return false;
-        }
-    }
-    read_prefix::<8>(path, "bundle").is_ok_and(|(b, n)| ios_resource(&b[..n]))
+    path.metadata()
+        .is_ok_and(|meta| resource(path, &meta, "bundle").unwrap_or(false))
 }

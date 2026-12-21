@@ -13,9 +13,32 @@ pub fn has_native_magic(bytes: &[u8]) -> bool {
         || fat_format(bytes).is_some()
 }
 
+/// A device link may list sibling frameworks. A reusable template lists no nested code.
+pub fn reserved_ios_entry(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "_codesignature" | "coderesources" | "embedded.mobileprovision"
+    ) || [".app", ".appex", ".xpc", ".dylib", ".plugin", ".framework"]
+        .iter()
+        .any(|s| name.ends_with(s))
+}
+
+#[cfg(unix)]
+pub fn executable_bit(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+pub fn executable_bit(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// The caller supplies at least the first eight bytes, or the whole file if shorter.
-pub fn ios_resource(bytes: &[u8]) -> bool {
-    !has_native_magic(bytes)
+pub fn ios_resource(bytes: &[u8], executable: bool) -> bool {
+    !executable
+        && !has_native_magic(bytes)
         && !matches!(magic(bytes), Some(0xfeed_face | 0xcefa_edfe))
         && !bytes.starts_with(b"#!")
 }

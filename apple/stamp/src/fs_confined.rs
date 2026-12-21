@@ -1,6 +1,8 @@
 //! Safe, confined filesystem helpers (`#![forbid(unsafe_code)]`, `O_NOFOLLOW` on Unix).
 
 use crate::StampError;
+pub use exact_toolchain_api::macho::reserved_ios_entry;
+use exact_toolchain_api::macho::{executable_bit, ios_resource};
 use std::fmt::Display;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -99,17 +101,6 @@ pub fn write_file_mode(path: &Path, bytes: &[u8], executable: bool) -> Result<()
     Ok(())
 }
 
-/// A device link may list sibling frameworks. A reusable template lists no nested code.
-pub fn reserved_ios_entry(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "_codesignature" | "coderesources" | "embedded.mobileprovision"
-    ) || [".app", ".appex", ".xpc", ".dylib", ".plugin", ".framework"]
-        .iter()
-        .any(|s| name.ends_with(s))
-}
-
 /// Leave the main executable to the caller, which holds the verified bytes.
 pub(crate) fn copy_dir_confined(
     from: &Path,
@@ -146,14 +137,8 @@ pub(crate) fn copy_dir_confined(
             copy_dir_confined(&src, dst.as_deref(), executable)?;
         } else if meta.is_file() {
             let bytes = read_no_follow(&src)?;
-            #[cfg(unix)]
-            let exec = {
-                use std::os::unix::fs::PermissionsExt;
-                meta.permissions().mode() & 0o111 != 0
-            };
-            #[cfg(not(unix))]
-            let exec = false;
-            if executable.is_some() && (exec || !exact_toolchain_api::macho::ios_resource(&bytes)) {
+            let exec = executable_bit(&meta);
+            if executable.is_some() && !ios_resource(&bytes, exec) {
                 return Err(refuse());
             }
             if let Some(dst) = dst {
