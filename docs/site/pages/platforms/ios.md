@@ -94,6 +94,12 @@ To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.m
 
 The prebuilt host cannot take every app: features such as an `app.ts`, custom Swift files, collections, canvas worlds, gestures, `wakelock`, `copyText` or `delivery.json` require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers; run `exact build ios --plan --json` to inspect them in advance.
 
+A stamped app keeps one scene on iPad. When it asks for a new window, for example with `openWindow`, it opens the route in the current window. For a second scene on iPad, build a standalone `core` app from the clone instead.
+
+```sh
+cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.contract core
+```
+
 To package the app for phones, the App Store or EAS Submit, follow [Export a mobile package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac).
 
 ## Foldable layouts

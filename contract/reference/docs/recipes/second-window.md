@@ -51,6 +51,10 @@ What to know:
   that starts with `_` and is no keyword, or is `window-<n>` (the agent's label
   for a window with no name), is refused; a bound one that starts with `_` acts
   as `_blank`.
+- **iPad.** A standalone iOS app built with `core` can open a second scene,
+  rooted at the requested route. An app stamped on a prebuilt host
+  (`exact build ios --host-pack`) keeps one scene and opens the route in the
+  current window.
 - **Which window.** `exactPage().name` is `main` in the app's first window on
   every host, the `target` in a window a link opened, and empty in a `_blank`
   one. Each window runs the root's tasks. A saved value that changes an
