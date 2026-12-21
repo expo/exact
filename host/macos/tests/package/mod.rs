@@ -316,6 +316,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
       input type="time" bind=clock aria-label="Time" testId="clock"
       if draft == "":
         input value=draft change=commit submit=send aria-label="Draft" testId="draft" width=120 height=24
+      input value=draft change=commit aria-label="Plain" testId="plain" width=120 height=24
       input value=cue input=prompt aria-label="Cue" testId="cue" width=120 height=24
       sample-panel phase=playing message=receive width=50 height=50
       sample-typist phase=cue message=inserted width=10 height=10
@@ -391,12 +392,20 @@ final class Typist: ExactNativeInstance {
     assert_eq!(focus["script"]["steps"], 2);
     assert_eq!(focus["focused_test_id"], "query", "{focus}");
 
-    let [fixed, edited, cleared] = control_replies(
+    let [fixed, edited, cleared, refused @ .., quiet, query] = control_replies(
         &host.executable,
         [
             r#"{"op":"type","testId":"fixed","text":"blocked"}"#,
             r#"{"op":"type","testId":"query","text":"ok"}"#,
             r#"{"op":"type","testId":"query","text":""}"#,
+            r#"{"op":"submit","testId":"frozen"}"#,
+            r#"{"op":"submit","testId":"ghost"}"#,
+            r#"{"op":"submit","testId":"plain"}"#,
+            r#"{"op":"submit","testId":"day"}"#,
+            r#"{"op":"submit","testId":"echo"}"#,
+            r#"{"op":"submit","testId":"absent"}"#,
+            r#"{"op":"submit","testId":"quiet"}"#,
+            r#"{"op":"submit","testId":"query"}"#,
         ],
     );
     assert_eq!(fixed["ok"], false, "{fixed}");
@@ -405,6 +414,13 @@ final class Typist: ExactNativeInstance {
     assert!(probe_texts(&edited).contains(&"ok"));
     assert_eq!(cleared["ok"], true, "{cleared}");
     assert!(!probe_texts(&cleared).contains(&"ok"));
+    for reply in refused {
+        assert_eq!(reply["ok"], false, "{reply}");
+    }
+    assert_eq!(quiet["ok"], true, "{quiet}");
+    assert!(probe_texts(&quiet).contains(&"Sent 0"), "{quiet}");
+    assert_eq!(query["ok"], true, "{query}");
+    assert!(probe_texts(&query).contains(&"Sent 1"), "{query}");
 
     let typed = check_refusals(
         run,
@@ -432,12 +448,13 @@ final class Typist: ExactNativeInstance {
     assert!(probe_texts(&typed).contains(&"ok"), "{typed}");
     assert!(probe_texts(&typed).contains(&"2026-03-04"), "{typed}");
 
-    // Submit counts only when the field takes it, also when the handler changes nothing.
+    // A handler can accept a submit without changing the scene.
     check_refusals(
         run,
         &[
             "submit:frozen",
             "submit:ghost",
+            "submit:plain",
             "submit:day",
             "submit:echo",
             "submit:absent",
@@ -451,15 +468,21 @@ final class Typist: ExactNativeInstance {
     );
     assert_eq!(sent["script"]["steps"], 3, "{sent}");
     assert!(probe_texts(&sent).contains(&"Sent 2"), "{sent}");
-    // Committing the draft removes the field, so its submit has no target.
-    let drafted = run("focus:draft;type:cue:x;wait-for:typed:2000;submit:draft");
-    assert_eq!(
-        drafted["script"]["missed"],
-        serde_json::json!(["submit:draft"]),
-        "{drafted}"
-    );
-    assert!(probe_texts(&drafted).contains(&"Draft x"), "{drafted}");
-    assert!(probe_texts(&drafted).contains(&"Sent 0"), "{drafted}");
+    // Commit even when the field has no handler or the commit removes the field.
+    for field in ["plain", "draft"] {
+        let submit = format!("submit:{field}");
+        let drafted = run(&format!(
+            "focus:{field};type:cue:x;wait-for:typed:2000;{submit}"
+        ));
+        assert_eq!(
+            drafted["script"]["missed"],
+            serde_json::json!([submit]),
+            "{drafted}"
+        );
+        assert_eq!(drafted["script"]["steps"], 3, "{drafted}");
+        assert!(probe_texts(&drafted).contains(&"Draft x"), "{drafted}");
+        assert!(probe_texts(&drafted).contains(&"Sent 0"), "{drafted}");
+    }
     let direct = run("focus:draft;submit:draft");
     assert_eq!(
         direct["script"]["missed"],
@@ -467,22 +490,6 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
-    // The control socket returns the same result as the script.
-    let replies = control_replies(
-        &host.executable,
-        [
-            r#"{"op":"submit","testId":"frozen"}"#,
-            r#"{"op":"submit","testId":"ghost"}"#,
-            r#"{"op":"submit","testId":"echo"}"#,
-            r#"{"op":"submit","testId":"absent"}"#,
-            r#"{"op":"submit","testId":"quiet"}"#,
-            r#"{"op":"submit","testId":"query"}"#,
-        ],
-    );
-    let ok = replies.iter().map(|r| r["ok"].as_bool());
-    let expected = [false, false, false, false, true, true].map(Some);
-    assert!(ok.eq(expected), "{replies:?}");
-    assert!(probe_texts(&replies[5]).contains(&"Sent 1"), "{replies:?}");
 
     // An already mounted target must not yield to the queued callback.
     let misses = [
@@ -949,10 +956,10 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
   view:
     column width="100%" height="100%":
       input value=query input=edit submit=send aria-label="Query" testId="query" width=120 height=24
-      input value=query input=edit aria-label="Locked" testId="locked" disabled=true width=120 height=24
+      input value=query input=edit submit=send aria-label="Locked" testId="locked" disabled=true width=120 height=24
       input value=query input=edit aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
       column inert=true:
-        input value=query input=edit aria-label="Inert" testId="inert" width=120 height=24
+        input value=query input=edit submit=send aria-label="Inert" testId="inert" width=120 height=24
       input value=query aria-label="Shown" testId="shown" width=120 height=24
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       text `echo:${query}` testId="echo"
@@ -1000,6 +1007,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     // The host checks for an enabled handler before the worker accepts the post.
     let refusals = [
         "submit:locked",
+        "submit:inert",
         "submit:ghost",
         "submit:shown",
         "submit:echo",

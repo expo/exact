@@ -245,7 +245,7 @@ final class MacControlServer {
       return showPayload(host, ok: ok)
     case "submit":
       guard let testId = cmd["testId"] as? String,
-        let id = host.testIds.first(where: { $0.value == testId })?.key
+        let id = host.nodeByTestId(testId)
       else {
         return ["ok": false, "error": "unknown field testId"]
       }
