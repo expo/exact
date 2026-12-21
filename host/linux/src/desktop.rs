@@ -891,6 +891,8 @@ struct Options {
     first: Option<direct::First>,
     #[cfg(feature = "wayland-desktop")]
     direct: bool,
+    #[cfg(feature = "wayland-routes")]
+    routed: bool,
     #[cfg(feature = "wayland-desktop")]
     text_input: bool,
     #[cfg(feature = "transfers")]
