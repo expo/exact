@@ -519,14 +519,6 @@ impl Model {
             _ => {}
         }
         let Some(e) = &mut self.editor else { return };
-        let previous = e.value[..e.cursor]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        let next = e.value[e.cursor..]
-            .chars()
-            .next()
-            .map_or(e.cursor, |c| e.cursor + c.len_utf8());
         self.dirty = true;
         match k.symbol {
             65 | 97 if k.control => {
@@ -534,21 +526,17 @@ impl Model {
                 e.cursor = e.value.len();
                 return;
             }
-            0xff51 | 0xff53 | 0xff50 | 0xff57 => {
-                e.cursor = match k.symbol {
-                    0xff51 => previous,
-                    0xff53 => next,
-                    0xff50 => 0,
-                    _ => e.value.len(),
-                };
+            0xff50 | 0xff57 => {
+                e.cursor = if k.symbol == 0xff50 { 0 } else { e.value.len() };
                 if !k.shift {
-                    e.anchor = e.cursor
+                    e.anchor = e.cursor;
                 }
                 return;
             }
-            0xff08 | 0xffff => {
-                if e.cursor == e.anchor {
-                    e.anchor = if k.symbol == 0xff08 { previous } else { next }
+            0xff51 | 0xff53 | 0xff08 | 0xffff => {
+                (e.anchor, e.cursor) = key_range(&e.value, e.anchor, e.cursor, k.symbol, k.shift);
+                if matches!(k.symbol, 0xff51 | 0xff53) || e.anchor == e.cursor {
+                    return;
                 }
             }
             _ if k.control || k.text.is_none() => return,
@@ -572,4 +560,71 @@ impl Model {
             .input
             .send(Action::Edit(e.target, e.sent, e.value.clone()));
     }
+}
+
+// An input method or an assistive client can place the caret inside a
+// cluster. Honor explicit selections but never split a cluster to erase it.
+fn key_range(value: &str, anchor: usize, cursor: usize, key: u32, shift: bool) -> (usize, usize) {
+    use unicode_segmentation::GraphemeCursor;
+    let delete = matches!(key, 0xff08 | 0xffff);
+    let left = matches!(key, 0xff51 | 0xff08);
+    if anchor != cursor {
+        if delete {
+            return (anchor, cursor);
+        }
+        if !shift {
+            let edge = if left {
+                anchor.min(cursor)
+            } else {
+                anchor.max(cursor)
+            };
+            return (edge, edge);
+        }
+    }
+    let point = || GraphemeCursor::new(cursor, value.len(), true);
+    let previous = || {
+        point()
+            .prev_boundary(value, 0)
+            .expect("whole text")
+            .unwrap_or(0)
+    };
+    let next = || {
+        point()
+            .next_boundary(value, 0)
+            .expect("whole text")
+            .unwrap_or(value.len())
+    };
+    if delete && !point().is_boundary(value, 0).expect("whole text") {
+        return (previous(), next());
+    }
+    let to = if left { previous() } else { next() };
+    if delete {
+        (cursor.min(to), cursor.max(to))
+    } else {
+        (if shift { anchor } else { to }, to)
+    }
+}
+
+#[test]
+fn keys_preserve_clusters_and_selection_edges() {
+    let (left, right, back, delete) = (0xff51, 0xff53, 0xff08, 0xffff);
+    for cluster in ["e\u{301}", "👩🏽‍💻", "🇯🇵", "क्‍ष"] {
+        let text = format!("a{cluster}z");
+        let end = 1 + cluster.len();
+        let inside = 1 + cluster.chars().next().unwrap().len_utf8();
+        let key = |a, c, k, shift| key_range(&text, a, c, k, shift);
+        assert_eq!(key(1, 1, right, false), (end, end));
+        assert_eq!(key(end, end, left, true), (end, 1));
+        assert_eq!(key(end, end, back, false), (1, end));
+        assert_eq!(key(1, 1, delete, false), (1, end));
+        for k in [back, delete] {
+            assert_eq!(key(inside, inside, k, false), (1, end));
+            assert_eq!(key(1, inside, k, false), (1, inside));
+        }
+        assert_eq!(key(0, end, left, false), (0, 0));
+        assert_eq!(key(end, 0, right, false), (end, end));
+        assert_eq!(key(end, 1, left, true), (end, 0));
+    }
+    assert_eq!(key_range("", 0, 0, back, false), (0, 0));
+    assert_eq!(key_range("z", 1, 1, delete, false), (1, 1));
 }

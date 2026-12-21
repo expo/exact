@@ -102,6 +102,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   either filter. Keep the text in the editor and label the list as
   unfiltered. The next edit filters the page, even if the read is
   still pending. Enter can submit the retained text for the new folder.
+  **Back** requests the previous page and submitted name search using
+  the current listing's parent key. Keep at most 32 parent visits in
+  Contract. Store only page numbers, name searches and page filters.
+  Apply the previous page filter only if it still matches the draft.
+  Up discards one visit. Home clears the history. [Return through two
+  folders](../host/windows/tests/files/folder.rs) and clamp the page
+  after a removal.
   **Find in .md and .txt** searches the contents of immediate files.
   Select matching extensions before sorting. Page the names before
   reading any text. On the worker, apply the same 12 KiB text checks
@@ -170,12 +177,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   behind earlier input. Drop it on a different frame or lost focus.
   Only a foreground choice can authorize a clipboard write.
   [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
-- **Display shortcuts.** Forward F5 and Alt+Up to the existing
+- **Display shortcuts.** Forward F5, Alt+Left and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
   declares the chord in `aria-keyshortcuts`. If no button takes it,
   deliver the key name to `keydown`. For a handler that requests a
   `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
+  Send `ArrowLeft` with Alt for Alt+Left. Only the dedicated Back
+  key sends `BrowserBack` (LLP 1231 D10).
   Leave other unrecognized
   system keys to the default window procedure. Accept the zero-argument
   `preventDefault()` command handled by the shared display. A keydown
