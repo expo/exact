@@ -10,6 +10,7 @@ extension ExactMacAppDelegate {
     let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
     precondition((Bundle.main.infoDictionary?["LSBackgroundOnly"] as? Bool ?? false) == background)
     if background {
+      NSApp.appearance = NSAppearance(named: .aqua)
       applicationDidFinishLaunching(
         Notification(name: NSApplication.didFinishLaunchingNotification))
     } else {
