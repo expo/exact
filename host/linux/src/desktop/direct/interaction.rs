@@ -259,6 +259,7 @@ impl Model {
             let _ = self.input.send(Action::Editor(e.target, e.session, false));
         }
         self.handoff = None;
+        self.passive_scroll = false;
         self.focused = hit;
         self.dirty = self.frame.size != (0, 0);
         if let Some(Hit::Control(t)) = hit {
@@ -348,7 +349,7 @@ impl Model {
                 // commit here would postpone a changed selection by one refresh.
                 self.dirty = was_dirty;
                 if previous != hit {
-                    self.publish_access();
+                    self.publish_access(false);
                 }
             }
         } else if let Some(h) = self.held.take().filter(|h| Some(*h) == hit) {
@@ -369,6 +370,9 @@ impl Model {
         }
         self.held = None;
         self.pending = None;
+        if !self.dirty {
+            self.passive_scroll = port.program.is_some();
+        }
         self.dirty = true;
         if port.program.is_none() {
             let _ = self
