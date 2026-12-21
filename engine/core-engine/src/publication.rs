@@ -459,15 +459,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            dialogs.publish(
-                &mut tables,
-                native_links,
-                numbers,
-                &rows,
-                &reader,
-                #[cfg(exact_invokers)]
-                core,
-            )?;
+            dialogs.publish(&mut tables, native_links, numbers, &rows, &reader, core)?;
         }
         #[cfg(exact_native)]
         if self.reorder {
@@ -651,15 +643,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            next.dialogs.publish(
-                &mut next.tables,
-                self.native.copied(),
-                numbers,
-                &next.rows,
-                &reader,
-                #[cfg(exact_invokers)]
-                core,
-            )?;
+            let links = self.native.copied();
+            next.dialogs
+                .publish(&mut next.tables, links, numbers, &next.rows, &reader, core)?;
         }
         Ok(next)
     }

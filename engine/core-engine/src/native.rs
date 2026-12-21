@@ -956,9 +956,9 @@ impl Dialogs {
         numbers: &NodeNumbers,
         rows: &PublishedRows,
         reader: &ReaderProjection,
-        #[cfg(exact_invokers)] core: &exact_core::CoreSession,
+        _core: &exact_core::CoreSession,
     ) -> Result<(), String> {
-        use exact_core_plan::native_tables::is_popover_command;
+        use exact_core_plan::native_tables::{is_popover_command, uikit_admits_popover_close};
         use exact_scene::{Dialog, DialogPart, Invocation};
         #[cfg(test)]
         assert!(!self.refuse_rebuild, "rebuilt unrelated dialogs");
@@ -991,14 +991,14 @@ impl Dialogs {
                 };
                 let candidate = (rows.index(slot), node);
                 let named = targets.entry(name.as_str()).or_insert_with(BTreeMap::new);
-                for key in [Vec::new(), invocation_scope(core, slot)] {
+                for key in [Vec::new(), invocation_scope(_core, slot)] {
                     let first = named.entry(key).or_insert(candidate);
                     *first = candidate.min(*first);
                 }
             }
             move |node, name: &Text, popover: bool| {
                 let named = name.with_str(|id| targets.get(id))?;
-                let path = invocation_scope(core, numbers.id(node)?);
+                let path = invocation_scope(_core, numbers.id(node)?);
                 let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
                 let root = self.roots.get(target)?;
                 let valid = (popover && root.popover) || (!popover && root.kind != 3);
@@ -1016,11 +1016,7 @@ impl Dialogs {
             #[cfg(exact_invokers)]
             let target = resolve(_node, target_name, true)?;
             #[cfg(not(exact_invokers))]
-            let target = target_name.with_str(|id| {
-                self.targets
-                    .get(id)
-                    .and_then(|nodes| nodes.first().copied())
-            })?;
+            let target = target_name.with_str(|id| self.targets.get(id)?.first().copied())?;
             let action = match columns.get(PropId::Popovertargetaction as u16) {
                 Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
                     "show" => "show-popover",
@@ -1033,11 +1029,7 @@ impl Dialogs {
                 .roots
                 .get(&target)
                 .is_some_and(|r| r.popover && r.kind != 3);
-            if exact_core_plan::native_tables::uikit_admits_popover_close(
-                false,
-                action == "hide-popover",
-                alert,
-            ) {
+            if uikit_admits_popover_close(false, action == "hide-popover", alert) {
                 return Some((target, "close"));
             }
             (HOST_POPOVERS || menus.panels.contains(&target)).then_some((target, action))

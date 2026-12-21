@@ -532,7 +532,6 @@ impl Built {
                         numbers,
                         &last.rows,
                         &core.reader(),
-                        #[cfg(exact_invokers)]
                         core,
                     )?;
                 }
