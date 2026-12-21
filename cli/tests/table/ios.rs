@@ -238,6 +238,91 @@ fn percentage_choices_name_only_inexact_literals_and_offer_admitted_values() {
 }
 
 #[test]
+fn percentage_advice_keeps_the_other_refused_choice() {
+    let source = r#"component App:
+  state wide = false
+  view:
+    column(width=wide ? "21474836.48%" : "33.333%")
+"#;
+    let check = |text: &str| run("exact check ios", &[("app.contract", text.as_bytes())]).0;
+    let out = check(source);
+    let [precision, range] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert_eq!(precision.actual.as_deref(), Some("style-binding.computed"));
+    assert!(precision.message.contains("33.33%"));
+    assert!(!precision.message.contains("21474836.48%"));
+    assert_eq!(range.range, precision.range);
+    let rounded = check(&source.replace("33.333%", "33.33%"));
+    assert_eq!(rounded.findings.as_slice(), std::slice::from_ref(range));
+}
+
+#[test]
+fn percentage_advice_names_the_authored_shorthand_once() {
+    let source = r#"component App:
+  state wide = false
+  view:
+    column(padding=wide ? "50%" : "33.333%")
+"#;
+    let literal = source.replace(r#"wide ? "50%" : "#, "");
+    for text in [source, &literal] {
+        let files = &[("app.contract", text.as_bytes())];
+        let (check, _) = run("exact check ios", files);
+        let [error] = check.findings.as_slice() else {
+            panic!("{:?}", check.findings);
+        };
+        assert!(error.message.contains("1 occurrence"), "{error:?}");
+        assert!(error.related.is_empty());
+        if text == literal {
+            let keys: Vec<_> = std::iter::once(error)
+                .chain(&error.consequences)
+                .map(|d| d.actual.as_deref().unwrap())
+                .collect();
+            assert_eq!(
+                keys,
+                [
+                    "value.style.padding_bottom",
+                    "value.style.padding_left",
+                    "value.style.padding_right",
+                    "value.style.padding_top"
+                ]
+            );
+        }
+        let (plan, _) = run("exact build ios --plan", files);
+        let detail = plan.result["native_reasons"][0]["detail"].as_str().unwrap();
+        let rendered = exact_cli::render::envelope(&check);
+        for message in [rendered.as_str(), detail] {
+            assert!(message.contains("`padding`"), "{message}");
+            assert_eq!(message.matches("33.333%").count(), 1, "{message}");
+            assert_eq!(message.matches("33.33%").count(), 1, "{message}");
+        }
+    }
+}
+
+#[test]
+fn percentage_plan_locates_the_imported_property_in_json_and_text() {
+    let files: super::Files = &[
+        (
+            "app.contract",
+            b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n",
+        ),
+        (
+            "Panel.contract",
+            b"component Panel:\n  view:\n    column(width=\"33.333%\")\n",
+        ),
+    ];
+    let (plan, _) = run("exact build ios --plan --json", files);
+    let reason = &plan.result["native_reasons"][0];
+    assert_eq!(reason["path"], "Panel.contract", "{reason}");
+    let text = exact_cli::render::envelope(&plan);
+    for message in [reason["detail"].as_str().unwrap(), &text] {
+        for term in ["Panel.contract:3:12", "33.333%", "33.33%"] {
+            assert_eq!(message.matches(term).count(), 1, "{message}");
+        }
+    }
+}
+
+#[test]
 fn percentage_precision_advice_excludes_out_of_range_literals() {
     let source = r#"component App:
   view:

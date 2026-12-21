@@ -903,36 +903,31 @@ fn classify_plan(
     } else {
         exact_core_link::dynamic(column)
     };
+    // Only UIKit style values apply to the resident simulator's own engine.
+    let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if key.starts_with("value.style.") || (core && key == "style-binding.computed") {
+            if relevant(key) && contract::percentages::applies(key) {
                 style_sites.insert(site);
             }
         })
         .and_then(|mut report| {
-            // The resident simulator has its own engine surface but projects the
-            // same UIKit style values as the device host.
-            if !core {
-                report
-                    .missing
-                    .retain(|key, _| key.starts_with("value.style."));
-            }
+            report.missing.retain(|key, _| relevant(key));
             exact_core_plan::require_supported::<
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
             >(&report)
         });
     if let Err(mut err) = admission {
-        if let Some((_, repair)) = exact_core_link::percentage_repair(plan, &style_sites) {
-            err.push_str(". ");
-            err.push_str(&repair);
-        }
+        let repair = contract::percentages::repair(plan, map, &style_sites);
+        let path = repair.and_then(|r| r.append_to(&mut err));
+        let file = path.as_deref().unwrap_or("app.contract");
         let kind = if core {
             "core_engine_unsupported"
         } else {
             "uikit_style_unsupported"
         };
-        contract_reason(reasons, kind, err);
+        push(reasons, kind, err, Some(file), None);
     }
     Ok(())
 }

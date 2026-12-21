@@ -9,12 +9,9 @@
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
-use exact_core_plan::{
-    presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, AdmissionSite,
-};
+use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles};
 use exact_kernel_style::style::metrics::Column;
 use exact_plan::{BindingsRow, Plan, Value};
-use std::collections::BTreeSet;
 
 #[path = "box_values.rs"]
 mod box_values;
@@ -38,66 +35,6 @@ pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
 /// and so does a value a metric column decides: no column is given here.
 pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
     parse_with_roles(plan, binding, value, supports_colour_roles(None))
-}
-
-/// Isolate refused dimensions with fixed, inexact percentages so unrelated
-/// bindings under the same admission key keep their own diagnostic.
-pub fn percentage_repair(
-    plan: &Plan,
-    sites: &BTreeSet<AdmissionSite>,
-) -> Option<(BTreeSet<AdmissionSite>, String)> {
-    use exact_kernel_style::StyleId;
-    let mut percentages = BTreeSet::new();
-    let mut examples = BTreeSet::new();
-    for &site in sites {
-        let AdmissionSite::Binding(id) = site else {
-            continue;
-        };
-        let binding = plan.binding(id);
-        let Some(style) = StyleId::from_bit(binding.id.into()) else {
-            continue;
-        };
-        if binding.kind != exact_plan::BindingKind::Style
-            || style.codec() != exact_kernel_style::StyleCodec::Dimension
-            || style.refuses_percent()
-        {
-            continue;
-        }
-        let suggest = |value: &Value| {
-            let raw = value.as_str()?.trim().strip_suffix('%')?;
-            // The native parser checks both spellings. Only the suggestion rounds.
-            if parse(plan, &binding, value).is_some() {
-                return None;
-            }
-            let example = format!("{:.2}%", exact_num::css_f64(raw)?);
-            let Declaration::Set(StyleValue::Percent(_)) =
-                parse(plan, &binding, &Value::str(&example))?
-            else {
-                return None;
-            };
-            let name = style.name().replace('_', "-");
-            Some(format!(
-                "For `{name}`, try `{example}` in place of `{raw}%`."
-            ))
-        };
-        let mut suggestions = Vec::new();
-        let closed = exact_core_plan::binding_closed_values(plan, &binding, |value| {
-            suggestions.extend(suggest(&value));
-            Some(())
-        });
-        if closed.is_some() && !suggestions.is_empty() {
-            percentages.insert(site);
-            examples.extend(suggestions);
-        }
-    }
-    if percentages.is_empty() {
-        return None;
-    }
-    let examples = examples.into_iter().collect::<Vec<_>>().join(" ");
-    Some((
-        percentages,
-        format!("Use exact hundredths of a percent. {examples}"),
-    ))
 }
 
 /// Resolve roles to their Apple colour pairs for literal products (LLP 1252 D2.2).
