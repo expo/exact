@@ -705,10 +705,10 @@ pub(crate) fn spawn_by<G: Game<Args: Send>, S: 'static>(
 /// sends, for the rest of the process. The first signal asks a live window
 /// or offscreen world with a store to close. The process ends by that
 /// signal after the save, or exits with 1 if the save fails or takes more
-/// than 10 seconds. Only one world at a time can save this way. A second
-/// SIGTERM or SIGINT, or a signal without such a world, ends the process
-/// immediately; a second SIGHUP does not. Simultaneous signals may count
-/// as one.
+/// than 10 seconds. Only one world at a time can save this way. Without
+/// such a world, any watched signal ends the process immediately. During
+/// the save, SIGTERM and SIGINT force an exit. Further hangups leave the
+/// save running. Simultaneous signals may count as one.
 ///
 /// A SIGHUP that is ignored when this starts, as under `nohup`, stays
 /// ignored. An ignored SIGTERM or SIGINT now ends the process. A handler
