@@ -133,6 +133,15 @@ fn grouped_list_publishes_generated_shapes() {
                 let out = temp.path().join(&case);
                 let result = publish(&app, &out, &source(style, cardless), development);
                 if result.exit_code == 0 && out.join("index.html").is_file() {
+                    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+                    let sections = matrix_shape();
+                    let rows = sections.iter().map(|s| s[3]).sum::<usize>();
+                    assert_eq!(html.matches(" role=\"listitem\"").count(), rows, "{case}");
+                    assert_eq!(
+                        html.matches(" role=\"list\"").count(),
+                        sections.len(),
+                        "{case}"
+                    );
                     published += 1;
                 } else {
                     let distinct = result
@@ -181,6 +190,38 @@ fn grouped_list_browser_products() {
             );
         };
         for style in ["inset-grouped", "grouped", "plain"] {
+            emit(
+                format!("names-{style}-{development}"),
+                format!(
+                    r##"component App:
+  state updated = false
+  action update:
+    updated = true
+  view:
+    main:
+      list listStyle="{style}" aria-label="Destinations":
+        section:
+          header id="actions":
+            text (updated ? "Done" : "Actions")
+          button press=update:
+            text "Update"
+          link href="#actions":
+            text "Top"
+      list listStyle="{style}":
+        for name in ["Peaks", "Lakes"] key=name:
+          section:
+            header:
+              text name
+            row:
+              text name
+            row role="note" aria-hidden=updated:
+              text "Map"
+            if updated:
+              row role="listitem":
+                text "New"
+"##
+                ),
+            );
             for cardless in [false, true] {
                 emit(
                     format!("{style}-{cardless}-{development}"),
@@ -298,6 +339,10 @@ fn grouped_list_browser_products() {
         for hidden in 0..=3 {
             emit(format!("edges-{hidden}-{development}"), edges(hidden));
         }
+        emit(
+            format!("edges-wrapped-{development}"),
+            edges(2).replace("        row ", "        row role=\"note\" "),
+        );
         for grouped in [false, true] {
             let style = if grouped { "inset-grouped" } else { "none" };
             emit(

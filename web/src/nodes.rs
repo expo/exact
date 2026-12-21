@@ -386,12 +386,8 @@ pub(crate) fn unread_control(plan: &crate::plan::Plan, site: usize, node: &Nodes
 pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, n)| {
         plan.repeated(n.arm)
-            && crate::plan::bindings(plan, &n).any(|b| {
-                b.kind == exact_plan::BindingKind::Prop
-                    && (b.id == PropId::AlertPart as u16
-                        || (b.id == PropId::Id as u16
-                            && super::props::idref::repeated_id(plan, site).is_some()))
-            })
+            && (super::props::has_prop(plan, site, PropId::AlertPart)
+                || super::props::idref::repeated_id(plan, site).is_some())
     })
 }
 

@@ -2,6 +2,7 @@
 use crate::events::Template;
 pub(crate) use crate::expr::expr;
 use crate::expr::{lower, Scope};
+use crate::grouped::{self, Part};
 use crate::mode;
 use crate::projection::props;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
@@ -213,6 +214,7 @@ fn nested(
     let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
     let document_root = crate::mode::dom_parent(plan, parent, arm).is_none();
     for (id, node) in plan.nodes_at(parent, arm) {
+        let part = grouped::part(plan, id);
         if crate::tx_opt::is_unconditional_static_keep(
             plan,
             id,
@@ -220,7 +222,8 @@ fn nested(
             census.region_template,
         ) {
             plan.facts.live_rows.borrow_mut().kept = true;
-            rows.push((node.order, format!("{{key:'n{id}',keep:1}}")));
+            let prefix = if part == Part::Wrap { 'g' } else { 'n' };
+            rows.push((node.order, format!("{{key:'{prefix}{id}',keep:1}}")));
             continue;
         }
         let shape = plan
@@ -284,6 +287,7 @@ fn nested(
         let implicit_button = editable_button || shape.is_some() && tag == "button";
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
+        part.live(plan, id, inner_scope, &mut attrs)?;
         crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
@@ -471,6 +475,7 @@ fn nested(
                                 || crate::routes::has_navigate_handler(plan))
                             || prop == PropId::Value && tag == "select" && !controlled()
                             || prop == PropId::SemanticTag
+                            || prop == PropId::AccessibilityRole && part == Part::Group
                             || matches!(
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps
@@ -1038,6 +1043,7 @@ fn nested(
         } else {
             row
         };
+        let row = part.wrap(plan, id, row);
         if let Some((shapes, site)) = shape {
             if let Some(row) = shapes.row(site, row) {
                 rows.push((node.order, row));

@@ -11,7 +11,7 @@ const modes = [false, true];
 const styles = ['inset-grouped', 'grouped', 'plain'];
 const list = '[data-exact-list-style]';
 const row = '[data-exact-grouped-row]';
-const rows = `${list}>section>div>[data-testid]`;
+const rows = `${list}>section>div>[data-testid],${list}>section>div>[data-exact-item]>[data-testid]`;
 let browser, server, temp, origin, reports, page, cold;
 let requests = [];
 
@@ -122,10 +122,10 @@ function rowReadings(selector) {
     return [x, y, width, height];
   };
   return [...document.querySelectorAll(selector)].map(e => {
-    const s = getComputedStyle(e);
+    const s = getComputedStyle(e), section = e.closest('section');
     return {
       box: rect(e), id: e.dataset.testid, text: e.textContent,
-      card: [...e.parentElement.parentElement.parentElement.children].indexOf(e.parentElement.parentElement),
+      card: [...section.parentElement.children].indexOf(section),
       hidden: s.display === 'none', padding: parseFloat(s.paddingInlineStart),
       left: parseFloat(s.borderLeftWidth), right: parseFloat(s.borderRightWidth),
       bottom: parseFloat(s.borderBottomWidth), dir: s.direction,
@@ -161,7 +161,7 @@ async function matrix(tab, style, cardless) {
     return [...list.children].map(section=>{
       const card=section.querySelector(':scope>div'), s=getComputedStyle(section), c=getComputedStyle(card);
       const a=bounds(list), b=bounds(section), d=bounds(card);
-      const direct=selector=>[...card.querySelectorAll(':scope>'+selector)];
+      const direct=selector=>[...card.querySelectorAll(':scope>'+selector+',:scope>[data-exact-item]>'+selector)];
       const actions=direct('button').map(button=>{
         const row=bounds(button), line=bounds(button.firstElementChild);
         return [row.y>=d.y&&row.bottom<=d.bottom, line.y>=row.y&&line.bottom<=row.bottom,
@@ -248,8 +248,36 @@ test('generated sections, action rows and separators match their neutral geometr
   expect(errors, errors.join('\n')).toEqual([]);
 }, 120000);
 
+test('each header names a list of rows before and after activation and insertion', async () => {
+  async function check(tab, updated) {
+    const { nodes } = await tab.send('Accessibility.getFullAXTree');
+    const roles = role => nodes.filter(n => !n.ignored && n.role.value === role);
+    const items = roles('listitem');
+    const counts = roles('list').map(list => [
+      list.name.value, items.filter(item => item.parentId === list.nodeId).length,
+    ]);
+    expect(counts).toEqual([[updated ? 'Done' : 'Actions', 2], ['Peaks', 2], ['Lakes', 2]]);
+    expect(items).toHaveLength(6);
+    expect(roles('group').map(n => n.name.value)).toContain('Destinations');
+    expect(roles('StaticText').filter(n => n.name.value === 'New')).toHaveLength(updated ? 2 : 0);
+    expect(roles('note')).toHaveLength(updated ? 0 : 2);
+    expect(roles('button').map(n => n.name.value)).toEqual(['Update']);
+    expect(roles('link').map(n => n.name.value)).toEqual(['Top']);
+  }
+  for (const development of modes) for (const style of styles) {
+    const name = `names-${style}-${development}`;
+    await navigate(cold, name, true);
+    await check(cold, false);
+    await navigate(page, name);
+    await check(page, false);
+    await page.evaluate("document.querySelector('button').click()");
+    await fixtureReady(page, 'updated section', "document.getElementById('actions').textContent==='Done'");
+    await check(page, true);
+  }
+});
+
 test('authored edges suppress the separator across zero, one and two hidden rows', async () => {
-  for (const development of modes) for (let hidden = 0; hidden <= 2; hidden++) {
+  for (const development of modes) for (const hidden of [0, 1, 2, 'wrapped']) {
     const name = `edges-${hidden}-${development}`;
     await navigate(page, name);
     const readings = await page.evaluate(`(${rowReadings})(${literal(rows)})`);

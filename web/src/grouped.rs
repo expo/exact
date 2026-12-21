@@ -2,6 +2,7 @@
 //! neutral column and leaves adjacency and paint to the browser.
 
 use crate::plan::Plan;
+use crate::projection::props::{self, idref};
 use exact_kernel_style::{
     generated::MetricValue,
     style::{
@@ -22,7 +23,170 @@ use std::{
 pub(crate) const LIST: &str = "data-exact-list-style";
 pub(crate) const ROW: &str = "data-exact-grouped-row";
 pub(crate) const SYMBOL: &str = "data-exact-grouped-symbol";
+pub(crate) const WRAP: &str = "data-exact-item";
 const LOOK_PAST: usize = 2;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Part {
+    #[default]
+    Other,
+    Group,
+    Header,
+    List(Option<usize>),
+    Item,
+    Wrap,
+}
+
+// The sheet puts the rows in one column between an optional header and footer.
+// A transparent section has the same structure but no separator marks.
+fn parts(plan: &Plan) -> BTreeMap<usize, Part> {
+    let mut parts = BTreeMap::new();
+    if !selected(plan) {
+        return parts;
+    }
+    let literal =
+        |site, prop| crate::plan::literal_string(plan, props::binding(plan, site, prop)?.expr);
+    let parent = |n: &exact_plan::NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
+    for (i, section) in plan.nodes.iter().enumerate() {
+        let Some(list) = parent(&section) else {
+            continue;
+        };
+        if plan.node(NodesId(list as u32)).node_type != NodeType::List as u8
+            || !props::has_prop(plan, list, PropId::ListStyle)
+            || literal(list, PropId::AccessibilityRole) != Some("list")
+        {
+            continue;
+        }
+        parts.insert(list, Part::Group);
+        let children = plan.children(Some(NodesId(i as u32)), section.arm).0;
+        let header = children
+            .iter()
+            .copied()
+            .find(|&c| literal(c, PropId::SemanticTag) == Some("header"));
+        if let Some(id) = header.filter(|&h| !props::has_prop(plan, h, PropId::Id)) {
+            parts.insert(id, Part::Header);
+        }
+        if let Some(&card) = children
+            .iter()
+            .find(|&&c| !props::has_prop(plan, c, PropId::SemanticTag))
+        {
+            parts.insert(card, Part::List(header));
+        }
+    }
+    for (i, node) in plan.nodes.iter().enumerate() {
+        if !matches!(
+            parent(&node).and_then(|p| parts.get(&p)),
+            Some(Part::List(_))
+        ) {
+            continue;
+        }
+        if literal(i, PropId::AccessibilityRole) == Some("listitem") {
+            continue;
+        }
+        let plain = matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::View | NodeType::Text)
+        ) && !props::has_prop(plan, i, PropId::SemanticTag)
+            && !props::has_prop(plan, i, PropId::AccessibilityRole);
+        parts.insert(i, if plain { Part::Item } else { Part::Wrap });
+    }
+    parts
+}
+
+pub(crate) fn part(plan: &Plan, site: usize) -> Part {
+    plan.facts
+        .grouped_parts
+        .get_or_init(|| parts(plan))
+        .get(&site)
+        .copied()
+        .unwrap_or_default()
+}
+
+impl Part {
+    fn role(self) -> Option<&'static str> {
+        match self {
+            Part::Group => Some("group"),
+            Part::List(_) => Some("list"),
+            Part::Item => Some("listitem"),
+            _ => None,
+        }
+    }
+
+    fn label(self, site: usize) -> Option<(&'static str, usize)> {
+        match self {
+            Part::Header => Some(("id", site)),
+            Part::List(Some(id)) => Some(("aria-labelledby", id)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn html(
+        self,
+        plan: &Plan,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        node: exact_core_engine::SsrNode<'_>,
+        site: usize,
+        attrs: &mut String,
+    ) {
+        if let Some(role) = self.role() {
+            write!(attrs, r#" role="{role}""#).unwrap();
+        }
+        if let Some((attr, id)) = self.label(site) {
+            let header = if id == site {
+                node
+            } else {
+                node.parent
+                    .and_then(|p| runner.view_node(p))
+                    .and_then(|section| section.child_nodes().next())
+                    .expect("section header")
+            };
+            let mut name = header
+                .props
+                .str(PropId::Id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| idref::group_header(plan, id));
+            if idref::repeated_id(plan, id).is_some() {
+                write!(name, "@{:?}", header.id).unwrap();
+            }
+            write!(attrs, r#" {attr}="{}""#, crate::projection::escape(&name)).unwrap();
+        }
+    }
+
+    pub(crate) fn live(
+        self,
+        plan: &Plan,
+        site: usize,
+        scope: &crate::expr::Scope,
+        attrs: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if let Some(role) = self.role() {
+            attrs.push(format!("role:'{role}'"));
+        }
+        if let Some((attr, id)) = self.label(site) {
+            let name = if let Some(name) = idref::repeated_id(plan, id) {
+                idref::instance_id(plan, site, id, &name)
+            } else if let Some(b) = props::binding(plan, id, PropId::Id) {
+                crate::expr::lower(plan, b.expr, scope)?
+            } else {
+                crate::resource::quote(&idref::group_header(plan, id))
+            };
+            attrs.push(format!("'{attr}':{name}"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn wrap(self, plan: &Plan, site: usize, row: String) -> String {
+        if self != Part::Wrap {
+            return row;
+        }
+        let attrs = format!("role:'listitem','{WRAP}':''");
+        if props::has_prop(plan, site, PropId::AccessibilityElementsHidden) {
+            format!("(r=>({{tag:'div',key:'g{site}'+k,attrs:{{{attrs},'aria-hidden':r.attrs['aria-hidden']}},children:[r]}}))({row})")
+        } else {
+            format!("{{tag:'div',key:'g{site}'+k,attrs:{{{attrs}}},children:[{row}]}}")
+        }
+    }
+}
 
 fn metric(text: &str) -> Option<MetricValue> {
     let metric = metrics::sheet(text).filter(|m| m.row.name.starts_with("grouped-"))?;
@@ -412,32 +576,73 @@ fn stylesheet(plan: &Plan) -> String {
     let mut css = format!(
         "{list}{{--exact-background:Canvas;--exact-label:CanvasText;--exact-secondary-label:color-mix(in srgb,CanvasText 72%,Canvas);--exact-tertiary-label:GrayText;--exact-separator:{color}}}"
     );
+    let included = |n: &exact_plan::NodesRow| crate::regions::included(plan, n.parent, n.arm);
+    let wrapped = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .any(|(i, n)| included(&n) && part(plan, i) == Part::Wrap);
+    let row_selector = if wrapped {
+        write!(
+            css,
+            "[{WRAP}]{{display:contents}}[{WRAP}]:has(>{hidden}){{display:none}}"
+        )
+        .unwrap();
+        format!(">[{ROW}],>[{WRAP}]>[{ROW}]")
+    } else {
+        format!(">[{ROW}]")
+    };
     if styles.contains("inset-grouped") {
         let inset = format!("[{LIST}=inset-grouped]>section>div");
         let Some(MetricValue::Number(radius)) = metric("-exact-grouped-card-radius") else {
             unreachable!("the neutral inset surface has a radius");
         };
         write!(css, "{inset}:empty{{border-style:none!important}}").unwrap();
-        write!(css, "@supports(corner-shape:superellipse(2)){{{inset}:has(>[{ROW}]){{border-radius:calc({radius}px * 1.52)!important;corner-shape:superellipse(1.6)}}}}").unwrap();
+        write!(css, "@supports(corner-shape:superellipse(2)){{{inset}:has({row_selector}){{border-radius:calc({radius}px * 1.52)!important;corner-shape:superellipse(1.6)}}}}").unwrap();
     }
     let cards = cards(plan);
     if cards.is_empty() {
         return css;
     }
-    let row = format!("{card}>[{ROW}]");
-    let mut eligible =
-        format!("{row}{shown}:not([{ROW}~=bottom],[aria-hidden=true]):has(~{shown})");
-    let included = |n: &exact_plan::NodesRow| crate::regions::included(plan, n.parent, n.arm);
-    if plan.nodes.iter().any(|n| {
-        included(&n)
-            && crate::mode::dom_parent(plan, n.parent, n.arm).is_some_and(|p| cards.contains(&p))
-            && top(plan, &n)
-    }) {
-        let skip = (0..=LOOK_PAST).map(|n| {
-            format!(r#"{}+{shown}:is([{ROW}~=top],:not([{ROW}]):is([style*="border-top-width:"],[style*="border-top-style:"]))"#, format!("+{hidden}").repeat(n))
-        }).collect::<Vec<_>>().join(",");
-        write!(eligible, ":not(:has({skip}))").unwrap();
+    // Test adjacency on the card's children. Paint on the row inside a
+    // layout-free list item when the row has semantics of its own.
+    let sibling = |step: &str, test: &str| {
+        if wrapped {
+            format!(":has({step}:not([{WRAP}]){test},{step}[{WRAP}]>{test})")
+        } else {
+            format!(":has({step}{test})")
+        }
+    };
+    let rows = || {
+        plan.nodes.iter().filter(|n| {
+            included(n) && crate::mode::parent(plan, n).is_some_and(|p| cards.contains(&p))
+        })
+    };
+    let can_hide = rows().any(|n| visibility(plan, &n).1);
+    let mut adjacent = if can_hide {
+        sibling("~", &shown)
+    } else {
+        ":not(:last-child)".into()
+    };
+    if rows().any(|n| top(plan, &n)) {
+        let edge = format!(
+            r#"{shown}:is([{ROW}~=top],:not([{ROW}]):is([style*="border-top-width:"],[style*="border-top-style:"]))"#
+        );
+        let mut skip = String::new();
+        let limit = if can_hide { LOOK_PAST } else { 0 };
+        for n in 0..=limit {
+            let step = format!("{}+", "+*".repeat(n));
+            write!(adjacent, ":not({skip}{})", sibling(&step, &edge)).unwrap();
+            skip.push_str(&sibling(&step, hidden));
+        }
     }
+    let row = format!("{card} [{ROW}]");
+    let eligible = if wrapped {
+        format!(":is({card}>{adjacent}[{ROW}],{card}>[{WRAP}]{adjacent}>[{ROW}])")
+    } else {
+        format!("{card}>[{ROW}]{adjacent}")
+    };
+    let eligible = format!("{eligible}{shown}:not([{ROW}~=bottom],[aria-hidden=true])");
     // Direction follows the document and the inline style projection.
     for (dir, x, sign) in [("ltr", 0, 1), ("rtl", 100, -1)] {
         write!(css, ":where([dir={dir}],[dir=auto]:dir({dir})){{--exact-separator-origin:{x}%;--exact-separator-sign:{sign}}}").unwrap();
@@ -483,7 +688,7 @@ fn stylesheet(plan: &Plan) -> String {
     }
     let symbols = leading_rows(plan);
     if !symbols.is_empty() {
-        let leading = format!("{eligible}:has(>[{SYMBOL}=lead]:nth-child(1 of {shown})):has(>:nth-child(2 of {shown}:not([{SYMBOL}=accessory])))");
+        let leading = format!("{row}:has(>[{SYMBOL}=lead]:nth-child(1 of {shown})):has(>:nth-child(2 of {shown}:not([{SYMBOL}=accessory])))");
         let width = length_metric("-exact-grouped-symbol-width");
         let gap = length_metric("-exact-grouped-row-gap");
         let margin = length_metric("-exact-grouped-symbol-gap");
