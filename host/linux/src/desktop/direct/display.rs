@@ -118,7 +118,7 @@ pub(in crate::desktop) fn prepare(connection: Connection) -> Option<Display> {
 pub(super) fn run(
     display: Display,
     host: &mut Model,
-    name: &str,
+    app_id: &str,
     text_input: bool,
 ) -> Result<(), String> {
     let Display {
@@ -157,7 +157,11 @@ pub(super) fn run(
         waiting: 0,
         urgent: false,
     };
-    let mut state = Surface::open(name, surface, shm, base, shapes, output, &handle);
+    let identity = Identity {
+        title: &host.name,
+        app_id,
+    };
+    let mut state = Surface::open(identity, surface, shm, base, shapes, output, &handle);
 
     let mut focus_until = None;
     loop {

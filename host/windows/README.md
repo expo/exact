@@ -45,8 +45,9 @@ shutdown can still lose work.
 
 ## Follow the Windows colour scheme
 
-Enable `system-theme` for a packaged display. Files, Player, Sheet and
-Chat already enable it. Put the light colour first in `light-dark()`.
+Enable `system-theme` for a packaged display. The native form host,
+Files, Player, Sheet and Chat already enable it. Put the light colour
+first in `light-dark()`.
 For example, Sheet uses `background-color="light-dark(#f4f6f9, #171e28)"`.
 Check the foreground and background together. A local
 `color-scheme="light"` keeps a subtree light.
@@ -55,8 +56,11 @@ With the app open, change the Windows app mode in **Settings →
 Personalization → Colors**. The display follows the new mode without
 reloading the document. Windows draws the title bar. A dark input or
 textarea uses the desktop Field and FieldText colours. Changing the
-scheme keeps the native editor and its draft. Contrast themes need
-separate testing.
+scheme keeps the native editor and its draft. In Notes, try switching
+modes with a few words selected. The page, labels and editing surface
+should change together. Native toolbar buttons and menus keep the
+colours Windows gives them. In a contrast theme the form uses the
+system window and text colours.
 
 ## Adjust a value on a slider
 
@@ -546,8 +550,12 @@ Copy and Save note take only the message text.
 
 Press Ctrl+F and type part of a message. The search covers the
 whole conversation, including text beyond the previews. It ignores
-case. Press Ctrl+A and Backspace to clear the field. Tab returns to
-the conversation.
+case. The count beside the field is the number of matching messages.
+Above the selected message, see a passage and its position among the
+matches in that message. Press Enter in the field or choose **Next**
+to see the next passage. At the last match, both wrap to the first.
+Copy and Save note still use the entire message. Press Ctrl+A and
+Backspace to clear the field. Tab returns to the conversation.
 
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
@@ -570,7 +578,7 @@ Ctrl+F starts a new search.
 Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse the
 conversation. **Back to results** or Ctrl+Enter takes you back to the
-same match. Editing the search starts a new search with the same
+same passage. Editing the search starts a new search with the same
 reply filter.
 
 Ctrl+C copies the full selected message.

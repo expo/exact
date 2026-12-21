@@ -364,10 +364,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   selection, full-message search and reply filtering in Contract.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
-  message number and body for each match. Let the reader open
+  message number and body for each match. Count nonoverlapping
+  occurrences only in the selected message. Show a short passage
+  around one occurrence at a time. Use the lowercase passage when
+  lowercasing changes the length in UTF-16 units. Advance with **Next**
+  or Enter in the field and wrap to the first passage. Let the reader open
   a match in the full thread by its original number. Keep the
   result position, query and reply filter while the reader moves
-  through the thread. Return to the same match. A new query ends
+  through the thread. Return to the same passage. A new query ends
   that visit and selects the first result. Allow clipboard writing
   and text export. Save only the selected body to a new Markdown
   file. Use the original message number in the suggested name.
@@ -5805,6 +5809,14 @@ FieldText at the editor node. Publish the dark colour pair with
 the field bounds and focus. A colour change invalidates the retained
 pixels even when geometry is unchanged. [Keep the draft](../host/windows/tests/window.rs)
 and the mounted editor across changes.
+
+The mixed form host subscribes to colour and text size changes
+on the same window settings object. Reread both settings on the
+window thread. Carry the mode in the viewport so the presenter
+rejects a stale frame even at unchanged dimensions. Resolve each
+native label and field with its scoped palette. System contrast
+colours take precedence. [Check the live selection and draft](../host/windows/form/tests/desktop/reflow.rs)
+as well as [local light overrides and transparent labels](../host/windows/form/tests/edits/mod.rs).
 
 1. **Preserve `LLP 1177` D6's per-control table:** Windows retains a per-control table rather than a platform-wide override. Because Windows lacks a lightweight windowless modern widget toolkit (Win32 `HWND`s carry legacy look and airspace limits; WinUI 3 XAML Islands require the ~54 MB Windows App Runtime), controls without a lightweight windowless system counterpart enter the table with Forma-spec painted controls (`LLP 1172.015` E15) as their candidate and `"no lightweight windowless system control"` as the reason, measured against a hand-built Fluent screen and the composition test. System dialogs (`IFileOpenDialog`/`IFileSaveDialog`, print, share), system tooltips (`TOOLTIPS_CLASS`), and owned top-level popup menus/flyouts stay open rows. A lightweight windowless OS control API or a failed `LLP 1115` comparison reverses any painted row.
 2. **Order Windows fidelity by what real users hit first:**
