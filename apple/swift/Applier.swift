@@ -579,9 +579,7 @@ final class SessionView: UIView {
       #endif
       if snapshot?.header.revision != 0 { presentDocumentTitle() }
       #if NAVIGATION
-        var responder: UIResponder? = next
-        while responder != nil && !(responder is UIViewController) { responder = responder?.next }
-        if let owner = responder as? UIViewController {
+        if let owner = hostViewController() {
           for nav in navigation.values where nav.parent == nil {
             owner.addChild(nav)
             nav.didMove(toParent: owner)
@@ -909,9 +907,7 @@ final class SessionView: UIView {
       windowHost = nil
       navigation.values.forEach {
         $0.delegate = nil
-        $0.willMove(toParent: nil)
-        $0.view.removeFromSuperview()
-        $0.removeFromParent()
+        detachStack($0)
       }
       (navigation, controllers, pendingPops, pendingModalPops) = ([:], [:], [:], [])
       (pendingBarHidden, pendingModalBarHidden) = ([:], [:])
