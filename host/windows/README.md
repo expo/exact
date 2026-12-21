@@ -562,7 +562,11 @@ Use Up and Down to select a row. Home and End jump to the first and
 last rows on the page. Enter opens the selected folder or clears a
 file selection. Ctrl+C copies the display name. Press Shift+F10 or
 the Menu key for the shortcut menu. Escape dismisses it.
-Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
+To return to a folder's results, choose **Back** or press Alt+Left
+or Browser Back in the list. Files remembers up to 32 parent pages
+and name searches. It keeps any new text you typed in the filter.
+Alt+Up opens the parent folder on its first page without filters.
+Ctrl+Home returns to the starting folder and clears the history.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
 
 The [host](files/main.rs) embeds the Contract and holds the chosen
