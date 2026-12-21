@@ -51,16 +51,15 @@ struct NativeViewRefusal: Error, CustomStringConvertible {
     }
     var location = ""
     for key in path {
-      // Generated fields are enum cases. Dictionary keys can come from the input.
-      let field = Mirror(reflecting: key)
-      guard field.displayStyle == .enum else { break }
-      if let index = key.intValue {
-        location += "[\(index)]"
-      } else if field.children.isEmpty {
+      // An integer can be a dictionary key. Only name static CodingKeys cases.
+      if key.intValue == nil, String(describing: type(of: key)) == "CodingKeys",
+        !(key is CustomReflectable), case let field = Mirror(reflecting: key),
+        field.displayStyle == .enum, field.children.isEmpty
+      {
         if !location.isEmpty { location += "." }
         location += key.stringValue
       } else {
-        break
+        location += "[]"
       }
     }
     return "DecodingError.\(kind)" + (location.isEmpty ? "" : " at \(location)")
@@ -97,6 +96,9 @@ final class NativeMount {
   private var unbind: (() -> Void)?
   private(set) var nonce: UInt64 = 0
   private var pendingEvents: [() -> Void]?
+  #if DEVELOPMENT
+    private var reportedFailure = false
+  #endif
   #if !os(macOS)
     private weak var container: UIView?
     private var savedMask: UIView.AutoresizingMask?
@@ -188,18 +190,18 @@ final class NativeMount {
         propsJSON = json
         return
       } catch {
+        #if DEVELOPMENT
+          let error = nativeViewCause(error)
+          reportedFailure = true
+        #endif
         #if os(macOS)
           teardown()
-          #if DEVELOPMENT
-            throw NativeViewRefusal(description: "Cannot update \(name): \(nativeViewCause(error))")
-          #else
-            throw NativeViewRefusal(description: "Cannot update \(name)")
-          #endif
-        #elseif DEVELOPMENT
+          throw NativeViewRefusal(description: "Cannot update \(name): \(error)")
+        #else
           // UIKit acknowledges this scene. Recreate the control with its new props.
           NSLog(
             "Exact is recreating %@ after setProps failed: %@", String(name),
-            nativeViewCause(error))
+            String(describing: error))
         #endif
       }
     }
@@ -229,15 +231,19 @@ final class NativeMount {
         guard let self, self.nonce == mine else { return }
         measure(size)
       })
-    let created: ExactNativeInstance
-    do {
-      created = try factory.create(module: module, props: props, events: events)
-    } catch {
-      #if DEVELOPMENT
+    #if DEVELOPMENT
+      let result = Result { try factory.create(module: module, props: props, events: events) }
+      if case .failure(let error) = result, !reportedFailure {
         // Registration qualifies local tags. Their generated factories call setProps here.
         let stage = name == declared ? "creation" : "initial update"
         NSLog("Exact %@ %@ failed with %@", String(name), stage, nativeViewCause(error))
-      #endif
+      }
+      let created = try? result.get()
+      reportedFailure = created == nil
+    #else
+      let created = try? factory.create(module: module, props: props, events: events)
+    #endif
+    guard let created else {
       teardown()
       presentFailure(parent)
       return

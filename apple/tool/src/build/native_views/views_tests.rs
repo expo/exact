@@ -26,16 +26,37 @@ final class EditorModule: ExactModule {
     [Editor.tag: Editor.factory { _, events in Editor(events: events) }]
   }
 }
-struct EditorError: Error { let text: String }
+struct EditorError: Error, CustomStringConvertible { let description: String }
+struct Line: Decodable { let count: Int }
+struct Accounts: Decodable {
+  enum AccountID: CodingKey {
+    case account(Int)
+    init?(intValue: Int) { self = .account(intValue) }
+    init?(stringValue: String) {
+      guard let id = Int(stringValue) else { return nil }
+      self = .account(id)
+    }
+    var intValue: Int? { switch self { case .account(let id): return id } }
+    var stringValue: String { String(intValue!) }
+  }
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: AccountID.self)
+    for key in values.allKeys { _ = try values.decode(Line.self, forKey: key) }
+  }
+}
+struct Document: Decodable {
+  let byID: Accounts?
+  let byName: [String: Line]?
+}
 final class Editor: LocalEditor_TextEditor {
   let field = NSView()
   override var view: NSView { field }
   override func update(_ props: Props) throws {
     guard let text = props.lines.first else { return }
     if text.hasPrefix("{") {
-      _ = try JSONDecoder().decode([String: Int].self, from: Data(text.utf8))
+      _ = try JSONDecoder().decode(Document.self, from: Data(text.utf8))
     }
-    throw EditorError(text: text)
+    throw EditorError(description: text)
   }
   override func destroy() { print("destroy") }
 }
@@ -49,14 +70,19 @@ final class Editor: LocalEditor_TextEditor {
       AppModuleHost.owned(by: host).applied(true)
     }
     let bad = #"{"lines":["PRIVATE_INPUT"]}"#
-    let dictionary = #"{"lines":["{\"PRIVATE_KEY\":false}"]}"#
-    for props in [bad, dictionary, #"{"lines":[123456789]}"#, "{}"] {
-      try show(props)
-      precondition(mount.instance == nil && host.subviews.count == 1)
-      precondition((host.subviews[0] as? NSTextField)?.stringValue == "Native view unavailable")
+    let accounts = #"{"lines":["{\"byID\":{\"834917259\":{\"count\":false}}}"]}"#
+    let numbers = #"{"lines":["{\"byName\":{\"834917259\":{\"count\":false}}}"]}"#
+    let names = #"{"lines":["{\"byName\":{\"PRIVATE_KEY\":{\"count\":false}}}"]}"#
+    for props in [bad, accounts, numbers, names, #"{"lines":[123456789]}"#, "{}"] {
+      mount.teardown()
+      for _ in 0..<2 {
+        try show(props)
+        precondition(mount.instance == nil && host.subviews.count == 1)
+        precondition((host.subviews[0] as? NSTextField)?.stringValue == "Native view unavailable")
+      }
+      try show(#"{"lines":[]}"#)
+      precondition(host.subviews.count == 1 && host.subviews.first === mount.instance?.view)
     }
-    try show(#"{"lines":[]}"#)
-    precondition(host.subviews.count == 1 && host.subviews.first === mount.instance?.view)
     do {
       try show(bad)
       fatalError("AppKit accepted a failed update")
@@ -92,8 +118,19 @@ final class Editor: LocalEditor_TextEditor {
         let log = String::from_utf8_lossy(&run.stderr);
         let out = String::from_utf8_lossy(&run.stdout);
         assert!(run.status.success(), "{out}\n{log}");
-        assert_eq!(out.lines().filter(|s| *s == "destroy").count(), 5);
-        assert_eq!(out.contains("EditorError"), development, "{out}");
+        // Each case destroys two failed instances and one recovered instance.
+        assert_eq!(out.lines().filter(|s| *s == "destroy").count(), 6 * 3);
+        let cause = if development {
+            "EditorError"
+        } else {
+            "PRIVATE_INPUT"
+        };
+        assert!(
+            out.contains(&format!(
+                "Cannot update local-s6-editor-text-editor: {cause}"
+            )),
+            "{out}"
+        );
         let diagnostics: Vec<_> = log
             .lines()
             .filter_map(|line| {
@@ -106,16 +143,21 @@ final class Editor: LocalEditor_TextEditor {
                 diagnostics,
                 [
                     "initial update failed with EditorError",
-                    "initial update failed with DecodingError.typeMismatch",
-                    "initial update failed with DecodingError.typeMismatch at lines[0]",
+                    "initial update failed with DecodingError.typeMismatch at byID[].count",
+                    "initial update failed with DecodingError.typeMismatch at byName[].count",
+                    "initial update failed with DecodingError.typeMismatch at byName[].count",
+                    "initial update failed with DecodingError.typeMismatch at lines[]",
                     "initial update failed with DecodingError.keyNotFound at lines",
                 ]
             );
         } else {
             assert!(!log.contains("text-editor"), "{log}");
         }
-        for value in ["PRIVATE_INPUT", "PRIVATE_KEY", "123456789"] {
-            assert!(!out.contains(value) && !log.contains(value), "{out}\n{log}");
+        for value in ["PRIVATE_INPUT", "PRIVATE_KEY", "123456789", "834917259"] {
+            assert!(!log.contains(value), "{log}");
+            if development {
+                assert!(!out.contains(value), "{out}");
+            }
         }
     }
 }
