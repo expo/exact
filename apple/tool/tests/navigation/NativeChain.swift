@@ -7,7 +7,7 @@ typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 }
 
 enum ProbeTable { case viewmargins }
-enum SceneTable: UInt32 { case controllermargins, scrollposition }
+enum SceneTable: UInt32 { case controllermargins, scrollposition, entry }
 struct Revision {
   var entries: [ExactSceneEntry] = []
   var scroll_positions: [ExactSceneScrollPosition] = []
@@ -102,7 +102,7 @@ extension FoldHostProbeMain {
     }
   }
 
-  static func returningPage() {
+  static func returningPage(back: Bool) {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
@@ -129,14 +129,21 @@ extension FoldHostProbeMain {
     drainOwnerReports()
     check(host.viewport.width == 510, "window did not resize under the stack")
     var committed = false
-    @MainActor func back() {
+    @MainActor func attach() {
       afterFrameCommit {
         check(
-          root.window != nil && root.bounds.width == 510, "Back did not attach the resized root")
-        check(band.layer.presentation()?.bounds.width == 510, "Back committed the old band width")
+          root.window != nil && root.bounds.width == 510, "return did not attach the resized root")
+        if back {
+          check(band.layer.presentation()?.bounds.width == 510, "Back committed the old band width")
+        } else {
+          check(!host.pendingResizeLayout, "returning sidebar published ahead of the window")
+        }
         committed = true
       }
       host.acknowledgement = pendingObserver()
+      var removed = ExactSceneRemoval()
+      removed.table = SceneTable.entry.rawValue
+      _ = flushOwnerLayout(host, Revision(removals: back ? [removed] : []))
       host.addSubview(root)
       root.frame = host.bounds
       window.layoutIfNeeded()
@@ -144,7 +151,7 @@ extension FoldHostProbeMain {
       if host.pendingResizeLayout { band.frame.size.width = CGFloat(probe_owner().width) }
     }
     Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in
-      MainActor.assumeIsolated { back() }
+      MainActor.assumeIsolated { attach() }
     }
     let limit = Date(timeIntervalSinceNow: 2)
     while !committed && Date() < limit {
@@ -789,7 +796,8 @@ extension FoldHostProbeMain {
   }
 
   static func unchangedPlacement() {
-    returningPage()
+    returningPage(back: false)
+    returningPage(back: true)
     windowTransition()
     windowPadding()
     let old = CGSize(width: 466, height: 678)

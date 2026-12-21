@@ -79,6 +79,7 @@ private final class OwnerReport {
 }
 
 @MainActor func flushOwnerLayout(_ host: SessionView, _ revision: Revision) -> Bool {
+  host.removedEntry = revision.removals.contains { $0.table == SceneTable.entry.rawValue }
   for entry in revision.entries {
     guard let page = host.controllers[entry.visit], host.isPushing(page),
       let content = page.viewIfLoaded as? SceneContent
@@ -107,7 +108,7 @@ extension SessionView {
     report.host = self
     report.pending = (node, generation, entry.visit, entry.route)
     // Back can reattach a page during the layout that acknowledges the pop.
-    if acknowledgement != nil, !resizingWindow, let old = report.lastViewport, old != viewport {
+    if removedEntry, acknowledgement != nil, let old = report.lastViewport, old != viewport {
       return report.deliver(content) { $0.pendingResizeLayout = true }
     }
     // A moving sheet supplies its bounds during layout, including the spring

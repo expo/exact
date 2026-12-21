@@ -240,6 +240,7 @@ final class SessionView: UIView {
       canvasWork = CanvasView.Work()
   #endif
   #if NAVIGATION
+    var removedEntry = false
     var pendingResizeLayout = false
     weak var pendingPushOwner: UIViewController?
     var navigation: [UInt32: UINavigationController] = [:],

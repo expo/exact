@@ -352,6 +352,7 @@ struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 final class SessionView: UIView {
   var modals = ProbeSheets()
   var installing = false
+  var removedEntry = false
   var pendingResizeLayout = false
   weak var pendingPushOwner: UIViewController?
   func isPushing(_: UIViewController) -> Bool { false }

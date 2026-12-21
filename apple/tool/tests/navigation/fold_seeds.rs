@@ -729,6 +729,12 @@ pub fn compile_seeds(
             "page ran ahead of a pending display resize",
         ),
         (
+            "early_sidebar",
+            "if removedEntry, acknowledgement != nil,",
+            "if acknowledgement != nil,",
+            "returning sidebar published ahead of the window",
+        ),
+        (
             "stale_return",
             "$0.pendingResizeLayout = true",
             "$0.pendingResizeLayout = false",
