@@ -1,5 +1,3 @@
-import AppKit
-
 /// A vibrant header may be composited over a dark sidebar or a plain scroll background.
 /// Resolve both surfaces using the view's current appearance on each AppKit draw.
 private final class MacTableHeading: NSTableHeaderCell {
@@ -25,21 +23,26 @@ private var macTableIDs: [String] { ["Title", "Details"] }
 
 extension MacDataTable {
   func page(_ root: UInt32, _ snapshot: Snapshot, _ changed: Set<UInt32>?) -> UInt32? { root }
-}
 
-private struct MacTableCells: Equatable {
-  let title, detail: String
-  var owner: UInt32? { nil }
-
-  init(_ id: UInt32, _ snapshot: Snapshot) {
-    let parts = snapshot.subtree([id]).map(snapshot.text).filter { !$0.isEmpty }
+  private func content(_ id: UInt32, _ generation: UInt32, _ snapshot: Snapshot) -> Row {
+    work.rowReads += 1
+    let parts = snapshot.subtree([id]).map { snapshot.text($0) }.filter { !$0.isEmpty }
     let name = snapshot.name(id)
-    let first = name.isEmpty ? parts.first ?? "" : name
-    title = first
-    detail = parts.filter { $0 != first }.joined(separator: "  ")
+    let title = name.isEmpty ? parts.first ?? "" : name
+    return Row(
+      id: id, generation: generation, title: title,
+      detail: parts.filter { $0 != title }.joined(separator: "  "),
+      selected: isSelected(id, snapshot))
   }
 
-  subscript(key: String) -> String? { key == "Title" ? title : detail }
+  struct Row: Equatable {
+    let id, generation: UInt32
+    let title, detail: String
+    var selected: Bool
+    var owner: UInt32? { nil }
+
+    subscript(key: String?) -> String { key == "Title" ? title : detail }
+  }
 }
 
-func macTableScroll(_ root: UInt32, _ snapshot: Snapshot) -> UInt32? { root }
+private func macTableScroll(_ root: UInt32, _ snapshot: Snapshot) -> UInt32? { root }

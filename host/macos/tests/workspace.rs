@@ -303,8 +303,8 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
     let plan = contract::compile(source).unwrap();
     let mut config = MacosAppConfig::parse_json(include_str!("words/app.json"), "Words").unwrap();
     for (old, new) in [
-        (" id=\"word-heading\"", ""),
-        ("id=\"meaning-heading\"", "id=\"reads\""),
+        (" id=\"caf\u{e9}\"", ""),
+        ("id=\"cafe\u{301}\"", "id=\"reads\""),
         ("thead:", "thead:\n              tr:\n                th id=\"extra\":\n                  text \"Second\""),
         ("                  td:\n                    text w.last\n", ""),
         ("text \"Meaning\"", "button press=sort(\"reads\"):\n                    text \"A\"\n                  button press=sort(\"last\"):\n                    text \"B\""),
@@ -332,7 +332,7 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
             assert_eq!(args.iter().any(|s| s.contains("exact_mac_table")), explicit);
             assert_eq!(swift.contains("macAscending"), explicit);
             assert_eq!(
-                swift.contains(r#"["word-heading","meaning-heading","reads","last"]"#),
+                swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\"]"),
                 explicit
             );
         }

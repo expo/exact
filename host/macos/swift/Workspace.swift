@@ -19,7 +19,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   private let names: Set<String>
   private var bindings: [String: UInt32] = [:], initialWidths: [String: CGFloat] = [:]
   private let split = MacDividers()
-  private var table: MacDataTable?
+  fileprivate var table: MacDataTable?
   private let preferences: UserDefaults?
   private var layout: MacWorkspaceLayout
   private var lastWidths: [CGFloat] = [], paneFrames: [NSRect] = []
@@ -89,7 +89,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       let dirty = resolve(indicator, in: host).flatMap { snapshot.node($0) } != nil
       if window.isDocumentEdited != dirty { window.isDocumentEdited = dirty }
     }
-    let panes = options.panes.compactMap { resolve($0, in: host) }.compactMap { host.views[$0] }
+    let panes = options.panes.compactMap { resolve($0, in: host).flatMap { host.views[$0] } }
     if panes.count == options.panes.count, let first = panes.first, let last = panes.last,
       first.window != nil, first.window === last.window
     {
@@ -282,12 +282,6 @@ struct MacTableWork { var pageReads = 0, rowReads = 0, reloads = 0, patches = 0,
 /// The row action is always sent to its current scene identity.
 @MainActor
 private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-  struct Row: Equatable {
-    let id, generation: UInt32
-    let cells: MacTableCells
-    var selected: Bool
-  }
-
   let container = NSScrollView(), table = NSTableView()
   private weak var host: SessionView?, replaced: NSView?
   private(set) var work = MacTableWork()
@@ -356,13 +350,17 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
       table.sizeToFit()
     }
     guard let body = page(root, snapshot, force ? nil : changed) else { return detach() }
-    if force || childLists.isEmpty || removed.contains(where: { childLists[$0] != nil })
-      || revision?.nodes.contains(where: { structureChanged($0, snapshot) }) == true
-    {
+    if force || childLists.isEmpty || removed.contains(where: { childLists[$0] != nil }) {
       rebuild(snapshot, root: body)
-    } else if let revision, changed.contains(where: { childLists[$0] != nil }) {
-      patch(snapshot, revision)
+      return
     }
+    guard let revision else { return }
+    if revision.nodes.contains(where: { structureChanged($0, snapshot) }) {
+      rebuild(snapshot, root: body)
+      return
+    }
+    guard changed.contains(where: { childLists[$0] != nil }) else { return }
+    patch(snapshot, revision)
   }
 
   private func visibleRow(_ node: ExactSceneNode) -> Bool {
@@ -375,7 +373,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
       let parent = snapshot.parent(id)
       return parent >= 0 && childLists[UInt32(parent)] != nil
     }
-    if let index = indices[id], rows[index].cells.owner != id {
+    if let index = indices[id], rows[index].owner != id {
       if !visibleRow(node) || rows[index].generation != node.generation { return true }
     } else if visibleRow(node) {
       return true
@@ -389,13 +387,6 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     return (authored?.state ?? 0) & macTableSelectionMask != 0
   }
 
-  private func content(_ id: UInt32, _ generation: UInt32, _ snapshot: Snapshot) -> Row {
-    work.rowReads += 1
-    return Row(
-      id: id, generation: generation, cells: MacTableCells(id, snapshot),
-      selected: isSelected(id, snapshot))
-  }
-
   private func rebuild(_ snapshot: Snapshot, root: UInt32) {
     work.pageReads += 1
     childLists.removeAll(keepingCapacity: true)
@@ -407,7 +398,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
       guard let node = snapshot.node(id), visibleRow(node) else { continue }
       let row = content(id, node.generation, snapshot)
       indices[id] = next.count
-      if let owner = row.cells.owner { indices[owner] = next.count }
+      if let owner = row.owner { indices[owner] = next.count }
       if row.selected { selected.insert(next.count) }
       next.append(row)
     }
@@ -484,7 +475,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     -> Any?
   {
     guard rows.indices.contains(index) else { return nil }
-    return rows[index].cells[column?.identifier.rawValue ?? ""]
+    return rows[index][column?.identifier.rawValue]
   }
   func tableView(_ tableView: NSTableView, shouldSelectRow index: Int) -> Bool {
     guard rows.indices.contains(index), let snapshot = host?.snapshot else { return false }

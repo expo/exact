@@ -201,6 +201,7 @@ extension SessionView {
     crate::links_optional::emit_optional_host_links(selected, &mut header, &mut swift);
     crate::links_optional::emit_wheel_links(selected, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
+    swift_sources!(&mut swift; !selected.archive_plan.mac_table => ["@inline(__always) func macTableHeaderAction(_ host: SessionView, _ id: UInt32) -> Bool { false }\n"]);
     (header, swift)
 }
 

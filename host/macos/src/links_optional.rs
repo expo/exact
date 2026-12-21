@@ -340,9 +340,6 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     if selected.workspace {
         use exact_scene::state::*;
         let mask = SELECTED | PRESSED;
-        swift.push_str(include_str!("../swift/Workspace.swift"));
-        swift_sources!(swift; selected.archive_plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
-            else include_str!("../swift/WorkspaceList.swift"));
         if selected.archive_plan.mac_table {
             let ids = serde_json::to_string(&selected.workspace_columns).unwrap();
             writeln!(swift, "let macTableIDs = {ids}").unwrap();

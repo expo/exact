@@ -32,12 +32,12 @@ component App:
           table testId="vocabulary":
             thead:
               tr:
-                th scope="col" id="word-heading":
+                th scope="col" id="café":
                   text "Word"
-                th scope="col" id="meaning-heading":
+                th scope="col" id="café":
                   text "Meaning"
                 th scope="col" id="reads" aria-sort=(sortKey == "reads" ? (descending ? "descending" : "ascending") : "none"):
-                  button press=sort("reads") testId="sort-reads":
+                  button width=0 height=0 press=sort("reads") testId="sort-reads":
                     text "Times Read"
                 th scope="col" id="last" aria-sort=(sortKey == "last" ? (descending ? "descending" : "ascending") : "none"):
                   button press=sort("last") testId="sort-last":

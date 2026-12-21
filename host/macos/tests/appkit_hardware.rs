@@ -1330,6 +1330,9 @@ fn build_window_fixture(
         compile.arg(path);
     }
     compile.args([work.join("Links.swift"), work.join("Scene.swift")]);
+    if selected.workspace {
+        compile.arg(work.join("Workspace.swift"));
+    }
     let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
     let chrome = selected.nav_chrome
         || selected.material

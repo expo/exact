@@ -1,5 +1,6 @@
 private struct Page: Equatable {
-  var headings, ids: [String]
+  var headings: [String]
+  var ids: [Data]
   var rows: [[String]]
   var selected: Int
   var word, detail: String?
@@ -27,7 +28,8 @@ extension ExactMacAppDelegate {
     let header = table.headerView!
     let columns = table.tableColumns
     let headings = ["Word", "Meaning", "Times Read", "Last Read"]
-    let ids = ["word-heading", "meaning-heading", "reads", "last"]
+    // The first two IDs are canonically equivalent but have distinct UTF-8 bytes.
+    let ids = ["caf\u{e9}", "cafe\u{301}", "reads", "last"].map { Data($0.utf8) }
     let rook = ["rook", "a bird", "2", "Today"]
     let fern = ["fern", "a plant", "10", "Yesterday"]
     var report: [String] = []
@@ -78,7 +80,7 @@ extension ExactMacAppDelegate {
       }
       let actual = Page(
         headings: columns.map { $0.headerCell.stringValue },
-        ids: columns.map { $0.identifier.rawValue },
+        ids: columns.map { Data($0.identifier.rawValue.utf8) },
         rows: (0..<table.numberOfRows).map { row in
           columns.map {
             table.dataSource!.tableView!(table, objectValueFor: $0, row: row) as! String
@@ -107,7 +109,7 @@ extension ExactMacAppDelegate {
           precondition(page != expected)
         }
         refuses { $0.headings[0] = "Title" }
-        refuses { $0.ids[2] = "Times Read" }
+        refuses { $0.ids[2] = Data("Times Read".utf8) }
         refuses { $0.rows.insert(headings, at: 0) }
         refuses { $0.rows[0][1] = fern[1] }
         refuses { $0.rows.reverse() }
