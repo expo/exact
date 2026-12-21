@@ -112,7 +112,9 @@ component SheetApp:
   derive applyLabel = !fits ? "Apply" : width * height > 1 ? `Apply ${width * height} cells` : replacement == "" ? `Clear ${active.address}` : `Apply to ${active.address}`
   derive bytesThroughBottom = bytesAt(sheet.rows, bottom, right, showFormulas) - bytesAt(sheet.rows, bottom, left - 1, showFormulas)
   derive bytesAboveTop = bytesAt(sheet.rows, top - 1, right, showFormulas) - bytesAt(sheet.rows, top - 1, left - 1, showFormulas)
-  derive tooLarge = bytesThroughBottom - bytesAboveTop - 1 > 65536
+  derive selectedBytes = bytesThroughBottom - bytesAboveTop
+  derive tooLarge = selectedBytes - 1 > 65536
+  derive canClear = canFill && selectedBytes > (bottom - top + 1) * (right - left + 1)
   action typeValue(value: string):
     draft = value
     appliedDraft = false
@@ -145,9 +147,9 @@ component SheetApp:
     if canApply:
       commit(Edit(row=top, column=left, text=replacement, fill="", height=height, width=width))
       appliedDraft = true
-  action fill(direction: string):
-    if (direction == "down" && canFillDown) || (direction == "right" && canFillRight):
-      commit(Edit(row=top, column=left, text="", fill=direction, height=bottom - top + 1, width=right - left + 1))
+  action fill(kind: string):
+    if (kind == "down" && canFillDown) || (kind == "right" && canFillRight) || (kind == "clear" && canClear):
+      commit(Edit(row=top, column=left, text="", fill=kind, height=bottom - top + 1, width=right - left + 1))
   action undo:
     if applied > 0 && !pending(sheet):
       applied = applied - 1
@@ -243,6 +245,7 @@ component SheetApp:
                 button "Fill right" press=fill("right") disabled=(!canFillRight) testId="fill-right" aria-keyshortcuts="Control+R" aria-label=`Fill right from column ${letterAt(sheet.columns, left)} through column ${letterAt(sheet.columns, right)}` appearance="none" display="flex" justify-content="center" align-items="center" height=28 width=88 border-radius=4 font-size=14 font-weight=600 color=(canFillRight ? "light-dark(#244996, #b3d1ff)" : "light-dark(#526384, #a3b1ca)") background-color="light-dark(#e4ebf6, #38475c)"
               if !multiple:
                 button "Edit  F2" press=editCell disabled=(!canEdit) testId="edit-cell" aria-keyshortcuts="F2" aria-label=`Edit ${active.address}` appearance="none" display="flex" justify-content="center" align-items="center" height=28 width=72 border-radius=4 font-size=14 font-weight=600 color=(canEdit ? "light-dark(#244996, #b3d1ff)" : "light-dark(#526384, #a3b1ca)") background-color="light-dark(#e4ebf6, #38475c)"
+              button "Clear" press=fill("clear") disabled=(!canClear) testId="clear-cells" aria-keyshortcuts="Delete" aria-label="Clear selected cells" appearance="none" display="flex" justify-content="center" align-items="center" height=28 width=60 border-radius=4 font-size=14 font-weight=600 color=(canClear ? "light-dark(#244996, #b3d1ff)" : "light-dark(#526384, #a3b1ca)") background-color="light-dark(#e4ebf6, #38475c)"
               text active.source color="light-dark(#203956, #deecff)" font-size=15 flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="expression"
               text active.value color="light-dark(#244996, #b3d1ff)" font-weight=600 max-width="35%" padding-right=12 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="result"
               if sheet.columns.length > visibleCount:
@@ -277,6 +280,8 @@ component SheetApp:
                     text "Select less to copy up to 64 KiB." testId="copy-limit" font-size=14 color="light-dark(#a33025, #ffafa9)"
                   elif applied == 128:
                     text "128 edits. Undo or save a copy to keep your changes." font-size=14 color="light-dark(#a33025, #ffafa9)"
+                  elif filled == "clear":
+                    text "Cleared selection · Ctrl+Z to undo" testId="cleared" font-size=14 color="light-dark(#254d92, #c5dcff)"
                   elif filled == "right":
                     text `Filled from column ${letterAt(sheet.columns, left)} through ${letterAt(sheet.columns, right)} · Ctrl+Z to undo` testId="filled" font-size=14 color="light-dark(#254d92, #c5dcff)"
                   elif filled == "down":

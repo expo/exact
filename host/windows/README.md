@@ -476,6 +476,11 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To clear several cells, select a range, row or column. Choose **Clear**
+or press Delete in the grid. Ctrl+Z restores the whole selection,
+including formulas and cells outside the view. The draft stays intact.
+Inside the input, Delete edits the draft.
+
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
 Tab and Enter to apply the change. The selected cell changes only
