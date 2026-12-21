@@ -21,6 +21,7 @@ BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
+DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
 KEYCHAIN = "keychain-access-groups"
 EXPRESSION_RECORD = "linked-expressions.json"
@@ -409,11 +410,21 @@ def profile_grants(profile, meta):
           "unexpected App Store profile")
     permissions = profile["Entitlements"]
     identifier = check_app_grants(permissions, team, meta["id"])
+    domains = meta.get("associated_domains")
+    if domains:
+        allowed = permissions.get(DOMAINS)
+        check(allowed == "*" or isinstance(allowed, list)
+              and all(isinstance(v, str) and v for v in allowed)
+              and all("*" in allowed or v in allowed for v in domains),
+              "Enable Associated Domains for the App ID and regenerate the distribution "
+              "profile to cover every domain in host.ios.associatedDomains.")
     if meta["product"] == "ios-archive":
         # The imported app already carries its own signed entitlements.
         return None
     grants = {"application-identifier": identifier,
               "com.apple.developer.team-identifier": team, "get-task-allow": False}
+    if domains:
+        grants[DOMAINS] = domains
     if meta.get("push"):
         check(permissions.get("aps-environment") == "production",
               "push requires a production aps-environment in the distribution profile")
@@ -500,6 +511,9 @@ def distribution(app, meta):
     profile = read_profile(app / "embedded.mobileprovision")
     allowed = profile_grants(profile, meta)
     check_app_grants(ent, team, meta["id"])
+    if meta.get("associated_domains"):
+        check(ent.get(DOMAINS) == meta["associated_domains"],
+              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
     if allowed is not None:
         for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
@@ -714,6 +728,12 @@ def approve(app, root, approval, platform, version, build):
         check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
               "invalid archive UUID")
         check_apple_purposes(root / "App.xcarchive", config)
+        domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
+        if not isinstance(domains, bool):
+            check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
+                  "Set host.ios.associatedDomains to false or a list of nonempty strings.")
+            if domains:
+                meta["associated_domains"] = domains
         if meta["product"] == "ios":
             grants = config.get("grants", [])
             if "notifications.push" in grants:
