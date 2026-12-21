@@ -519,7 +519,17 @@ fn seeded_route_opens_at_its_url_and_uses_the_app_router() {
     }
     assert_eq!(display.host.text("heading").as_deref(), Some("About"));
     display
-        .dispatch(Stroke("BrowserBack", Held::default(), false), |f, _| Ok(f))
+        .dispatch(
+            Stroke(
+                "ArrowLeft",
+                Held {
+                    alt: true,
+                    ..Held::default()
+                },
+                false,
+            ),
+            |f, _| Ok(f),
+        )
         .unwrap();
     assert_eq!(display.host.text("heading").as_deref(), Some("Item"));
     assert_eq!(display.host.url(), "/items/a");
