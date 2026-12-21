@@ -103,7 +103,8 @@ pub(super) fn run(
         }
         launch(font, channels)
     });
-    let result = display::run(display, &mut host, name, options.text_input);
+    let app_id = options.direct_id.as_deref().unwrap_or(name);
+    let result = display::run(display, &mut host, app_id, options.text_input);
     let _ = host.input.send(Action::End);
     drop(host);
     let worker = task.join().map_err(|_| "application thread panicked")?;
@@ -250,17 +251,16 @@ impl Model {
 }
 
 impl Options {
-    pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan) {
-        self.direct = supports(p);
+    pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan, app_id: &str) {
+        let enabled = supports(p);
         #[cfg(feature = "wayland-routes")]
         {
             self.routed = p.router.is_some();
         }
         #[cfg(feature = "commands")]
-        {
-            self.direct &= self.commands.is_none() && self.member.is_none();
-        }
-        self.text_input = self.direct
+        let enabled = enabled && self.commands.is_none() && self.member.is_none();
+        self.direct_id = enabled.then(|| app_id.to_owned());
+        self.text_input = enabled
             && p.nodes
                 .iter()
                 .any(|n| n.node_type == exact_schema::NodeType::TextInput as u8);
