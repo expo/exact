@@ -25,7 +25,7 @@ pub enum Line {
 
 const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up`, `pointer <x> <y> down|move|up|cancel`, `lock granted|lost`, `motion <x> <y>`, `wheel <x> <y>`, `pad <index> joined <player>|left`, `pad <index> button <Name> down|up`, `pad <index> axis <Name> <value>`, `focus lost|gained`, `size <W>x<H> <scale>`, `args <hex>` or `draw <phase>`. At the first tick, before any steps, you can also write `held key <Code>`, `held button <Name>`, `held pad <index> joined <player>`, `held pad <index> button <Name>` or `held pad <index> axis <Name> <value>`";
 
-const KEY: &str = "name each key by its code, with its capitals, as a binding does: `KeyA`, `Digit1`, `ArrowLeft` or `Space`";
+const KEY: &str = "use a case-sensitive key code such as `KeyA`, `Digit1`, `ArrowLeft` or `Space`";
 
 fn control(words: &[&str]) -> Option<Held> {
     Some(match *words {
@@ -38,10 +38,13 @@ fn control(words: &[&str]) -> Option<Held> {
     })
 }
 
-/// A key code a binding can name. A host passes on other codes too, but no action
-/// can be bound to them, so in a script such a name is a typo.
+/// A live keyboard can send codes that no binding accepts. In a script they
+/// would silently leave the game unchanged.
 fn key(code: &str) -> Option<String> {
-    matches!(Control::parse(code), Ok(Control::Key(_))).then(|| code.into())
+    match Control::parse(code) {
+        Ok(Control::Key(code)) => Some(code),
+        _ => None,
+    }
 }
 
 fn line(n: usize, words: &[&str]) -> Option<Line> {
