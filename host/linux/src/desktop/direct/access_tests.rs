@@ -34,3 +34,25 @@ fn seeded_assistive_offsets_refuse_stale_and_partial_ranges() {
     assert_eq!(offsets(position(7, 1), position(6, 3)), None);
     assert_eq!(offsets(position(7, 1), position(7, 5)), None);
 }
+
+#[test]
+fn seeded_reading_words_uses_character_offsets_without_wrapping() {
+    let starts = |s: &str| {
+        let field = Field {
+            run: NodeId(7),
+            value: s.to_owned(),
+            session: None,
+        };
+        let mut node = Node::new(Role::TextInput);
+        let text = field.expose(&mut node, None);
+        assert_eq!(text.character_lengths().len(), s.chars().count());
+        text.word_starts().to_vec()
+    };
+    assert_eq!(starts("abc  def.ghi jkl"), [5, 9, 13]);
+    assert_eq!(starts("🚀 ok e\u{301}cole  12"), [2, 5, 13]);
+    assert_eq!(starts("שלום עולם"), [5]);
+    assert!(starts("   ").is_empty());
+    assert_eq!(starts(&format!("{} x", "é".repeat(253))), [254]);
+    // The reader narrows even a query at the end of the run to one byte.
+    assert!(starts(&"x ".repeat(128)).is_empty());
+}
