@@ -25,16 +25,10 @@ struct PaneBounds {
     height: Option<i32>,
 }
 
-fn projected_bounds(column: &ColumnRect) -> Option<PaneBounds> {
+fn projected_bounds(column: &ColumnRect, in_outlet: bool) -> Option<PaneBounds> {
     let units = |px: u32| i32::try_from(px.saturating_mul(64)).unwrap_or(i32::MAX);
-    // AppKit mounts the entry directly in the outlet. Hosts with a native
-    // column container place that container and lay out its child locally.
     (column.visible && column.width_px > 0).then(|| PaneBounds {
-        left: if cfg!(exact_host_appkit) {
-            units(column.x_px)
-        } else {
-            0
-        },
+        left: if in_outlet { units(column.x_px) } else { 0 },
         width: units(column.width_px),
         height: None,
     })
@@ -624,7 +618,7 @@ pub(super) fn route_columns(
     {
         return Ok(());
     }
-    let Some((table, _)) = &state.routes else {
+    let Some((table, link)) = &state.routes else {
         return Ok(());
     };
     let routes = table.as_ref().borrow();
@@ -776,7 +770,7 @@ pub(super) fn route_columns(
                 active
                     .columns
                     .get(usize::from(c))
-                    .and_then(projected_bounds)
+                    .and_then(|column| projected_bounds(column, link.operations.outlet_columns))
             };
             for item in &projected[active.active_start..active.active_end] {
                 if item.modal_group.is_none() {

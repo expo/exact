@@ -1201,3 +1201,32 @@ mod entry {
         assert!(display.host.find("Tea").is_some());
     }
 }
+
+#[test]
+fn split_targets_follow_the_detail_across_scale_and_compact_resizes() {
+    let plan = contract::compile(include_str!("../../linux/tests/split.contract")).unwrap();
+    let mut display = Display::with_calls(plan, (), (1334, 400), 192, || {}).unwrap();
+    let show = |f, _| Ok(f);
+    for event in [Expose, Down(160, 40), Up(160, 40)] {
+        display.dispatch(event, show).unwrap();
+    }
+    assert_eq!(display.host.url(), "/item");
+    for (width, scale, x) in [(667, 2, 320), (390, 1, 0), (820, 2, 320)] {
+        display
+            .dispatch(Resize((width * scale, 200 * scale), 96 * scale), show)
+            .unwrap();
+        let close = display.host.find("close").unwrap();
+        let shown = display.host.presented().unwrap();
+        let rect = shown
+            .controls
+            .iter()
+            .find(|c| c.node == close)
+            .unwrap()
+            .rect;
+        assert_eq!((rect.x, rect.w), (x, width as i32 - x));
+    }
+    for event in [Down(800, 40), Up(800, 40)] {
+        display.dispatch(event, show).unwrap();
+    }
+    assert_eq!(display.host.url(), "/");
+}

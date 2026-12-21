@@ -21,6 +21,7 @@ pub struct RouteOps {
     pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, bool) -> Option<GuardWrites>,
     pub(super) reset: fn(&Routes, &Value, &Value) -> bool,
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
+    pub(super) outlet_columns: bool,
     pub(super) columns: fn(
         &Plan,
         &mut State,
@@ -39,7 +40,7 @@ pub struct RouteOps {
 }
 
 impl RouteOps {
-    pub(crate) const fn selected<const DATA: bool>() -> &'static Self {
+    pub(crate) const fn selected<const DATA: bool, const OUTLET: bool>() -> &'static Self {
         const {
             &Self {
                 #[cfg(not(exact_core_product))]
@@ -52,6 +53,7 @@ impl RouteOps {
                 guards: evaluate_active_and_tabs::<DATA>,
                 reset: committed_reset,
                 windows: prepare_windows,
+                outlet_columns: OUTLET,
                 columns: super::splits::route_columns,
                 stage_columns: super::splits::stage_columns,
             }
