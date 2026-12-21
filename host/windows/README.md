@@ -86,16 +86,59 @@ cargo build --release -p exact-windows --features player --bin exact-player
 ```
 
 Select WAV, MP3 or MP4 files in the dialog, or pass the paths
-on the command line. Player reads up to 32 files totaling at most
-64 MiB at launch. Later edits take effect the next time you open them.
+on the command line. Choose up to 32 files. At 64 MiB total or less,
+Player takes snapshots at launch. Later edits take effect the next time
+you open the files.
+
+For larger selections, choose **Yes** in **Play from disk** to stream
+up to 64 GiB in total. Choose **No** to exit. Use local files on a
+drive with a letter. Close editors first. Player keeps the files open
+and blocks new writers until you close it. Renaming a file or putting a
+different file at the same path leaves playback on the original file.
+Avoid junctions, symbolic links and files stored only in the cloud.
+
+To open a saved order, choose one UTF-8 `.m3u8` file **together with**
+all the tracks it lists. In the picker, hold Ctrl to add individual
+files. The playlist only orders the selected tracks. In PowerShell,
+pass the tracks and playlist in any order.
+
+```powershell
+.\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
+```
+
+Put the following two lines in Mix.m3u8.
+
+```text
+Evening.mp3
+Morning.wav
+```
+
+Use one exact filename per line, including the extension and original
+case. Use unique names even when ignoring case. Leave out paths, URLs,
+directives, blank lines, leading and trailing spaces, `#` and `%`.
+Keep the list within 64 KiB. Player accepts LF or CRLF and an optional
+UTF-8 byte order mark. A missing or extra track prevents playback.
 
 Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
 queue. Once the duration appears, press Left or Right to move ten
 seconds back or forward. The buttons work while paused too. Player
 aims for the start or the last full second near the ends. The decoder
-can land nearby. Select a row to play it. Playback continues while minimized
+can land nearby. Select a track title to play it. Playback continues while minimized
 and stops at the end of the queue. If Windows cannot decode a track,
 choose another row or press Play to retry.
+
+To change the order without interrupting playback, choose **Play next**
+beside a track. It moves to the spot marked **Up next**. Previous,
+Next and automatic playback follow the new order. **Restore order**
+returns to the order the files opened in and keeps the current track
+and time.
+
+To keep this order, choose **Save playlist** and enter a new
+`.m3u8` name. Only the filenames in their current order go into the
+file. To reopen, select the new playlist and its tracks together.
+If the tracks have duplicate names or a filename the playlist cannot
+represent, you can still play them. Use unique, plain filenames to
+enable saving. Close the window to discard unsaved changes.
 
 With Player active, try the play, pause, previous and next keys on your
 keyboard. Player responds when Windows sends the command to its window.
@@ -108,6 +151,13 @@ Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
 in a `keydown` action to set the state directly.
+
+To read directly from local files, implement `Sources::media` and return
+`MediaFiles::Selected` with private IDs mapped to
+[LocalTrack](src/win32/stream.rs) handles. Check the combined size
+before launching the window. The [Player adapter](player/main.rs)
+shows how to offer this choice when the selection exceeds a snapshot
+budget. Keep the same IDs while changing the order in Contract.
 
 Set `Sources::MEDIA_TIME` to receive `timeupdate` and `durationchange`
 on either audio or video. Both pass seconds to a Contract action.
@@ -197,6 +247,22 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+Check the window title while working in another app. **Replying**
+changes to **Reply ready** when a complete answer arrives. After
+Stop, a failed request or an invalid answer, look for **Reply incomplete**.
+The title contains no message text or model name.
+
+To watch an answer arrive, choose **Stream off** during Review.
+Check that it reads **Stream on**, then choose **Send once**.
+The choice lasts until you change it or choose **Models**. Use
+**Stop** to disconnect. An incomplete reply stays readable until
+you send again or leave the model. Only complete replies can enter
+history, a follow-up, a file or the clipboard.
+
+When the first part fits, new lines stay in view as the answer grows.
+Scroll up to read earlier lines. Return to the bottom or focus the
+reply and press End to follow again. A long first part opens at the top.
+
 After a complete reply, choose **New message** to clear the sent
 text and focus the editor. Ctrl+Z restores it. The exchange stays
 visible. This action disappears if you edit the draft, browse an
@@ -207,6 +273,11 @@ For a follow-up, write a new message and choose **Review**, then
 Choose **Remove previous exchange** to send only the draft. Only
 the latest exchange is eligible. It needs a complete reply and all
 three messages together must fit within 10,000 UTF-16 units.
+
+The answer opens below a one-line preview of your question. Choose
+**Read question** to see the full text and **Read reply** to return.
+Page Up and Page Down move through the focused text. A reply can
+arrive while you type without taking focus from the draft.
 
 Use **Older**, **Newer** and **Latest** to read earlier replies
 without losing your draft. The window keeps up to eight earlier
@@ -229,9 +300,10 @@ to read and search the conversation after you close Local Chat.
 Each message must fit in 16,384 UTF-16 units with no nulls. The
 complete JSON file must fit in 64 KiB.
 
-A slow model can exceed the 15-second request limit. If the app
-cannot confirm a complete reply, the service may have received
-your message. Only review and send again if you want another request.
+A slow model can exceed the default 15-second request limit. Streaming
+allows a minute of inactivity and up to 20,000 UTF-16 units of text.
+If the app cannot confirm a complete reply, the service may have
+received your message. Only review and send again if you want another request.
 
 ### Declare a local request
 
@@ -241,7 +313,7 @@ and the packaged app.json with an exact `net.fetch` origin grant.
 Use 127.0.0.1, an explicit decimal port and path segments made of
 ASCII letters, digits, hyphens or underscores.
 
-Return one JSON value per GET or POST. The loopback worker refuses
+By default return one JSON value per GET or POST. The loopback worker refuses
 NDJSON, JSON sequences and server-sent events at the response headers.
 Even a single complete row on a stream fails the exchange. A failed
 POST may have reached the service.
@@ -254,6 +326,52 @@ within 64 KiB and responses within 8 MiB. A single press can start
 one exchange while the window is idle. The host refuses automatic
 loads, query strings, credentials and custom headers. It cannot
 recover or replay a submission after interruption.
+
+### Stream a POST response
+
+Enable `local-stream`. In [app.json](../../apps/local-chat/app.json)
+declare one source under `ndjson_posts`. For example, the corresponding
+[Contract](../../apps/local-chat/app.contract) declares an `ask` source
+with a `stream` boolean parameter and an `Answer` result.
+
+```json
+{
+  "ndjson_posts": {
+    "ask": {
+      "gate": "receiving",
+      "when_body": "stream",
+      "on_open": "opened",
+      "on_record": "append",
+      "idle_ms": 60000
+    }
+  }
+}
+```
+
+Check the manifest against the compiled plan during packaging as in
+[build.rs](build.rs). Keep the same origin grant and LocalForm.
+Set the root boolean `receiving` to the value of `stream` in the
+action that sends the request. False uses a single JSON reply.
+True asks for HTTP 200 with Content-Type `application/x-ndjson`.
+Set `receiving` to false to disconnect.
+
+Use `opened` to mark the connection open and `append(part: Answer)`
+to apply each record. End each line with LF or CRLF. Keep each JSON
+record within 64 KiB and the full response within 8 MiB. The worker
+waits for each batch to settle and applies `idle_ms` to transport I/O.
+The mutation stays pending until the stream ends. It then holds the
+last record or reports a failure through `failure(response)`.
+Check the service's completion marker before accepting the answer.
+
+### Follow new lines
+
+Enable `follow-end` and use `scroll scrollFollowEnd=true` around a
+passage that grows at the bottom. Use a literal boolean. Keep the
+same scroll mounted through the last update to preserve the reader's
+position. Use a new key for a different passage. See the [reply and
+question views](../../apps/local-chat/app.contract).
+
+### Keep a reply
 
 To offer `copyText`, add the `copy-text` feature and grant
 `clipboard.write`. For `saveFile` with text, use `text-export` and
@@ -384,6 +502,19 @@ In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
 `$A$2` stay fixed. A reference beyond the table gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
+For a monthly forecast, put the months across row 1, quantities in row 2
+and prices in row 3. Apply `=A2*A3` to A4. Click the number 4 to select
+the row and press Ctrl+R in the grid. Each month now uses its own
+quantity and price. To see the running total, apply `=SUM($A4:A4)` to
+A5, select row 5 and choose **Fill right**. In L5 the formula reads
+`=SUM($A4:L4)`. Include all five rows in the file before opening it.
+
+Fill right copies the leftmost column of the selection across every
+selected row, including columns outside the view. In formulas, `A1`
+and `A$1` advance to the right. `$A1` and `$A$1` keep column A. A
+reference past Z appears as AA or later and gives `#REF!`. If either
+fill would take a cell past 256 characters, that command is disabled.
+
 To add a similar display shortcut, declare `aria-keyshortcuts="Control+D"`
 on a visible button. The display accepts Control with A through Z
 and checks each modifier. It leaves Ctrl+Alt letters to Windows for
@@ -500,6 +631,16 @@ must match. Cancellation leaves the folder unchanged. A failed write
 shows an error. The action receives no path or success indication.
 Keep edits available for another attempt.
 
+To export a playlist, enable `player` and provide
+`Sources::playlist_names` in addition to the export grant. Construct
+[`PlaylistNames`](src/playlist.rs) from the media selection. Use
+`names()` to supply the filenames to Contract. Pass their current
+order to `saveFile` as one name per line with a suggested name
+ending in `.m3u8`. The picker opens only for a complete permutation
+of those names. On import, `order()` returns indices into the original
+selection. See [Player](player/main.rs) and its
+[save action](../../apps/player/app.contract).
+
 ## Browse a folder
 
 Build [Files](../../apps/files/app.contract) on Windows.
@@ -560,15 +701,15 @@ the field to search the new folder. In Photos, return to **List** to
 reach the search controls.
 
 Click a folder to enter it or a file to see its byte count.
-Right-click a row for **Open folder**, **Copy name** and **Refresh**.
-Only folders allow **Open folder**. Files cannot change your files.
+Right-click a row to open a folder or preview a file. The menu also
+offers **Copy name** and **Refresh**. Files cannot change your files.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
 8,192 pixels per side and 4,194,304 pixels in total. The dimensions
 above the preview include rotation and describe the original image.
-From the keyboard, select the file with the arrows, press Tab to reach
-**Preview** and press Enter. Escape or **Hide** closes the preview.
+Select the file with the arrows and press Enter. Press Enter again
+or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
@@ -610,8 +751,8 @@ in that order. See [Chat](../../apps/chat/app.contract) for the
 resource gate and the loading and error states.
 
 Use Up and Down to select a row. Home and End jump to the first and
-last rows on the page. Enter opens the selected folder or clears a
-file selection. Ctrl+C copies the display name. Press Shift+F10 or
+last rows on the page. Enter opens the selected folder or toggles
+the file preview. Ctrl+C copies the display name. Press Shift+F10 or
 the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages
@@ -664,6 +805,12 @@ composition end the group. A click still belongs to the frame the
 user saw when they pressed the button.
 [Chat](../../apps/chat/app.contract) keys the results pane by query
 so its scroll position resets with the cursor.
+
+A display with fields reserves room for 4,096 queued edits that
+insert up to four UTF-8 bytes outside composition. They share one
+ordered queue with 256 other inputs, including releases, composition
+and larger pastes. These limits count outstanding messages. Repeated
+replacements can still exhaust a limit and end the preview.
 
 The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
@@ -740,6 +887,13 @@ list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
+
+For a heading, put the caret anywhere on the line. Press Alt+O,
+then 1, 2 or 3 to choose a level. Repeat the same command to remove
+the heading. To format several lines, select them and choose
+**Bulleted list**, **Numbered list** or **Block quote** from Format.
+Headings and lists replace existing list markers, including checked
+boxes. Ctrl+Z restores them in one step.
 
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.
