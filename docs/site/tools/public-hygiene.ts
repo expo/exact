@@ -46,8 +46,6 @@ export type HygieneProblem = {
 
 export const LEGACY_LEAK_CEILING: Record<string, Partial<Record<HygieneProblemKind, number>>> = {
   '@main/apps/notes/README.md': { 'internal-harness': 1 },
-  '@main/modules/AUTHORING.md': { 'llp-citation': 1 },
-  '@main/game/GUIDE.md': { 'llp-citation': 4 },
 };
 
 const TODO_CHECKBOX = /^(?:\s*>)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[\s\]/;
