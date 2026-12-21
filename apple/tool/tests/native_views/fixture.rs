@@ -6,7 +6,7 @@ pub fn create(app: &Path, platform: &str) {
     fs::write(app.join("app.json"),r#"{"name":"Panels","app":{"id":"dev.exact.nativepanels","name":"Panels"},"packages":["local/first","local/other"]}"#).unwrap();
     fs::write(
         app.join("app.ts"),
-        r#"import { read as check, rowId, row } from "local/first";
+        r#"import { read as check, rowId, page } from "local/first";
 export async function lookup(): Promise<string> {
   const ids = [
     "9007199254740992", "9007199254740993", "-9007199254740992",
@@ -22,23 +22,27 @@ export async function lookup(): Promise<string> {
         return "unexpected rejection " + error;
       }
     }
-    const result = await row({id, includeId:false});
+    const result = (await page({id, includeId:false})).rows[0];
     if (result.id !== id || result.score !== 1e20 ||
         result.revisions.join(",") !== "-9007199254740991,,9007199254740991") {
       return "unexpected row " + JSON.stringify(result);
     }
   }
   try {
-    await row({id:"9007199254740993", includeId:true});
+    await page({id:"9007199254740993", includeId:true});
     return "unexpected unsafe revision";
   } catch (error) {
-    if (!String(error).includes("safe integer")) return "unexpected rejection " + error;
+    const reason = String(error);
+    if (!reason.includes("safe integer") || !reason.includes("rows[].revisions") ||
+        reason.includes("9007199254740993")) return "unexpected rejection " + reason;
   }
-  try {
-    await rowId({id:"invalid"});
-    return "unexpected success";
-  } catch (error) {
-    if (String(error) !== "Error: native provider declined the request") return "unexpected " + error;
+  for (const code of ["invalidId", "unsafeInteger"]) {
+    try {
+      await rowId({id:code});
+      return "unexpected success";
+    } catch (error) {
+      if (String(error) !== "Error: native provider declined the request") return "unexpected " + error;
+    }
   }
   return await check({label:"start"});
 }
@@ -69,10 +73,11 @@ component App:
         fs::create_dir_all(dir.join(platform)).unwrap();
         let operation = if slug == "first" {
             "type Row = { id: string, score: number, revisions: option<int>[] }
+type Page = { rows: Row[] }
 module:
   async read(label: string) -> string
   async rowId(id: string) -> int
-  async row(id: string, includeId: boolean) -> Row
+  async page(id: string, includeId: boolean) -> Page
 "
         } else {
             "module:\n  value ready: boolean\n  stream samples: string lossless(2)\n"
@@ -84,14 +89,15 @@ module:
   }
   func rowId(context: CallContext, args: LocalFirst_RowIdArgs) async throws -> Int64 {
     guard let value = Int64(args.id) else {
-      throw ModuleCallError.custom(code: "invalidId", message: "Private provider detail")
+      throw ModuleCallError.custom(code: args.id, message: "Private provider detail")
     }
     return value
   }
-  func row(context: CallContext, args: LocalFirst_RowArgs) async throws -> Row {
+  func page(context: CallContext, args: LocalFirst_PageArgs) async throws -> Page {
     let id = Int64(args.id)!
     let limit: Int64 = 9_007_199_254_740_991
-    return Row(id: String(id), score: 1e20, revisions: [-limit, nil, args.includeId ? id : limit])
+    let row = Row(id: String(id), score: 1e20, revisions: [-limit, nil, args.includeId ? id : limit])
+    return Page(rows: [row])
   }"#
         } else {
             r#"var ready: Bool { true }

@@ -299,9 +299,6 @@ fn resolve_packages(
         }
         super::calls::adapter(&schema, &module, stem, &mut bindings);
         super::views::emit(&schema, &module, stem, &mut bindings);
-        if bindings.contains("exactCheckedIntegers(") {
-            bindings.push_str(super::calls::INTEGER_CHECK);
-        }
         if bindings.contains("ExactByteLayout.") {
             bindings.push_str(include_str!("../../../../native-views/NativeBytes.swift"));
         }

@@ -64,26 +64,12 @@ fn integer_predicate(ty: &TypeRef, optional: bool) -> Option<String> {
     integer_predicate(inner, false).map(|p| format!("$0.map({{ {p} }}) ?? true"))
 }
 
-fn checked(ty: &TypeRef, optional: bool, value: &str) -> String {
-    match integer_predicate(ty, optional) {
-        Some(predicate) => format!("exactCheckedIntegers({value}) {{ {predicate} }}"),
-        None => value.into(),
-    }
-}
-
-pub(super) const INTEGER_CHECK: &str = r#"
-private func exactCheckedIntegers<T>(_ value: T, _ valid: (T) -> Bool) throws -> T {
-  guard valid(value) else {
-    throw ModuleCallError.custom(
-      code: "unsafeInteger",
-      message: "Module result is outside the JavaScript safe integer range. Return a decimal string instead.")
-  }
-  return value
-}
-"#;
-
 pub(super) fn encode(schema: &ModuleSchema, ty: &TypeRef) -> String {
-    let json = format!("JSONEncoder().encode({})", checked(ty, false, "result"));
+    let value = match integer_predicate(ty, false) {
+        Some(predicate) => format!("_ExactUnsafeInteger.checked(result) {{ {predicate} }}"),
+        None => "result".into(),
+    };
+    let json = format!("JSONEncoder().encode({value})");
     match layout(schema, ty, 0) {
         Some(layout) => format!("ExactByteLayout{layout}.transcode({json}, toProvider: false)"),
         None => json,
@@ -103,13 +89,18 @@ fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
     // with null for an empty option. Decodable still supplies CodingKeys.
     writeln!(out, "extension {name}: Codable {{").unwrap();
     out.push_str(
-        "  public func encode(to encoder: Swift.Encoder) throws {
+        "  public func encode(to encoder: _ExactResultEncoder) throws {
     var fields = encoder.container(keyedBy: CodingKeys.self)
 ",
     );
     for field in fields {
         let key = codegen::swift_member(&field.name);
-        let value = checked(&field.ty, field.optional, &format!("self.{key}"));
+        let value = match integer_predicate(&field.ty, field.optional) {
+            Some(predicate) => format!(
+                "_ExactUnsafeInteger.checked(self.{key}, at: encoder.codingPath + [CodingKeys.{key}]) {{ {predicate} }}"
+            ),
+            None => format!("self.{key}"),
+        };
         writeln!(out, "    try fields.encode({value}, forKey: .{key})").unwrap();
     }
     out.push_str("  }\n}\n");

@@ -1,7 +1,6 @@
 import Foundation
 
 import struct ExactModules.CallContext
-import enum ExactModules.ModuleCallError
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
@@ -85,8 +84,8 @@ extension SessionView {
           return accepted
         }
         success = true
-      } catch ModuleCallError.custom("unsafeInteger", let message) {
-        result = Data(message.utf8)
+      } catch let refusal as _ExactUnsafeInteger {
+        result = Data(refusal.message.utf8)
         success = false
       } catch {
         result = Data()
