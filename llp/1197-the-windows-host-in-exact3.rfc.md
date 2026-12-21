@@ -109,8 +109,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
   handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
-  except tabs and line endings. Render plain text. Close the preview
-  when the filter or selection changes. Retire previous keys on a
+  except tabs and line endings. Render plain text. Expand a successful
+  text preview in place. Give its scroll view keyboard focus and
+  suspend row navigation. Escape restores the list and reveals the
+  selection by key. Keep the text until the preview closes. [Check a
+  file that changes during reading](../host/windows/tests/files/folder.rs).
+  Close the preview when the filter or selection changes. Retire previous keys on a
   successful directory read. **Search folder** submits a term of up
   to 128 UTF-16 units. Match immediate names by lowercase substring
   before sorting and paging. Return the applied term, count and page
@@ -568,9 +572,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   snapshot. Keep the path out of the plan. Compile and check
   [the calculation module](../apps/sheet/app.ts) against the remaining
   Contract sources. Limit the grid to 512 rows, 26 columns and
-  3,072 cells including padding to the widest row.
+  6,144 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Carry a literal's text once. Only a formula adds a result string,
+    always a number or an error. Use the source when that string is
+    empty. Keep the byte counts for copying sources and displayed
+    values separate. [Check](../host/windows/tests/sheet/app.rs) a
+    512-row table with 12 columns through a fill, offscreen copy,
+    last-cell formula, paste at the limit and undo.
   - Use the extension to declare comma or tab separation alongside
     the snapshot text. In TypeScript strip one initial byte order mark
     and split records at CRLF, LF or CR. For CSV accept quoted commas,

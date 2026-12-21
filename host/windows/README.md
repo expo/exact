@@ -588,7 +588,7 @@ disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
 one step. The table must still fit in 512 rows, 26 columns and
-3,072 cells including blanks.
+6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
@@ -656,11 +656,12 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 512 rows,
-26 columns and 3,072 cells. Count missing cells in short rows too.
-For example, a table spanning A through Z can have up to 118 rows.
-Omit null characters. The original file stays
-unchanged. Sheet recalculates after each applied change.
+The preview opens up to 64 KiB, 512 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. A table can span
+12 columns at 512 rows or all 26 columns at 236 rows. Press End to
+reach the last cell even when its column starts outside the view.
+Omit null characters. The original file stays unchanged.
+Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -775,6 +776,16 @@ Select the file with the arrows and press Enter. Press Enter again
 or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
+
+In a text preview, choose **Expand** or press Ctrl+Enter. Page Down,
+Page Up, Home, End and the vertical arrows now scroll the text.
+Press Escape or Ctrl+Enter to bring the selected row back into view
+and keep the preview open. Press Escape again to close it. **Hide**
+closes either view in one step.
+
+When building a reading view, leave padding inside a focusable
+scroll area. Windows draws the focus outline inside its edges.
+Files reserves six pixels on each side of the expanded text.
 
 Choose **Photos** to see up to four pictures from the filtered page.
 Start at a selected picture or the first match. Left and Right move
