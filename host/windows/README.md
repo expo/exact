@@ -757,7 +757,11 @@ Count every row at the width of the widest row. A table can span
 12 columns at 512 rows or all 26 columns at 236 rows. Press End to
 reach the last cell even when its column starts outside the view.
 Omit null characters. The original file stays unchanged.
-Sheet recalculates after each applied change.
+Each change recalculates every formula. For example, if you edit
+K512 and the first formula is in L512, the worker returns just row
+512. [Contract](../../apps/sheet/app.contract) keeps the first 511
+rows. [TypeScript](../../apps/sheet/app.ts) still reads the complete
+input and edit history so formulas and exports see the whole table.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -901,6 +905,15 @@ operate on the same collection. Consume each step with `preventDefault()`.
 Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
+
+For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
+the id of its focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Its root updates the cursor synchronously, so
+End followed by Left selects the cell beside the last one even
+when both keys arrive on the same frame. Each handler must keep
+the same grid and focus target. The display checks the queue once.
+It can take two identical arrows or Home or End followed by an
+arrow. A field or a competing shortcut keeps ordinary dispatch.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -1104,6 +1117,12 @@ the heading. To format several lines, select them and choose
 **Bulleted list**, **Numbered list** or **Block quote** from Format.
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
+
+Press Ctrl+G or choose **Search → Go to heading** for the document
+outline. It opens at the current section. Compare duplicate titles
+by their parent and line number. Use Home, End, Page Up, Page Down
+and the arrows. Press Enter or double-click a row to jump. Press
+Escape to keep the selection. Long titles have a 160-character preview.
 
 Jump to the next heading with Ctrl+Page Down or the previous one with
 Ctrl+Page Up. Both commands are on the Search menu. They skip the
