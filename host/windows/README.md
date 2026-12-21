@@ -670,6 +670,12 @@ user saw when they pressed the button.
 [Chat](../../apps/chat/app.contract) keys the results pane by query
 so its scroll position resets with the cursor.
 
+A display with fields reserves room for 4,096 queued edits that
+insert up to four UTF-8 bytes outside composition. They share one
+ordered queue with 256 other inputs, including releases, composition
+and larger pastes. These limits count outstanding messages. Repeated
+replacements can still exhaust a limit and end the preview.
+
 The window keeps the editor mounted across frames. While the field has
 focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.

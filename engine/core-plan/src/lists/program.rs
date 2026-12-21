@@ -36,6 +36,23 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Rows touching at least one pixel of the given vertical viewport.
+    pub fn visible(&self, top: i32, viewport: i32) -> std::ops::Range<usize> {
+        if viewport <= 0 {
+            return 0..0;
+        }
+        let row = self.height as usize;
+        let start = top.max(0) as usize;
+        let end = top.saturating_add(viewport).max(0) as usize;
+        (start / row).min(self.rows.len())..end.div_ceil(row).min(self.rows.len())
+    }
+
+    /// A focused row entering or leaving the viewport needs an immediate update.
+    pub fn stays_offscreen(&self, index: usize, from: i32, to: i32, viewport: i32) -> bool {
+        !self.visible(from, viewport).contains(&index)
+            && !self.visible(to, viewport).contains(&index)
+    }
+
     pub fn fill(&self, index: usize) -> u32 {
         match self.selected {
             Some((at, fill)) if at == index => fill,
