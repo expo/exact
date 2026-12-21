@@ -22,25 +22,6 @@ fn only_a_mac_game_with_a_store_needs_a_quit_channel() {
     );
 }
 
-/// A Mac game with a store has two listeners for the world's outcome: the
-/// quit handler and the signal watch. Each hears it, and the loop gets the note.
-#[test]
-fn the_worlds_outcome_reaches_every_listener() {
-    let closed = Note::Closed(Summary::default());
-    for (note, wrote) in [(closed, true), (Note::Stopped("a panic".into()), false)] {
-        let ((quit, first), (signal, second), (to_loop, notes)) = (channel(), channel(), channel());
-        let tell = telling(Arc::default(), [Some(quit), Some(signal)], move |note| {
-            drop(to_loop.send(note))
-        });
-        tell(Ok(note.clone()));
-        assert_eq!(
-            (first.try_recv(), second.try_recv()),
-            (Ok(wrote), Ok(wrote))
-        );
-        assert_eq!(notes.try_recv(), Ok(note));
-    }
-}
-
 /// A window's side and a thread that stands in for its world.
 struct Run {
     side: Side<(), u8>,
@@ -60,7 +41,7 @@ fn run(writes: &Arc<AtomicUsize>) -> Run {
     let ((tx, events), (allow, store), (end, last)) = (channel(), channel(), channel());
     let (to_loop, notes) = channel();
     let stop = Arc::<Stop>::default();
-    let tell = telling(stop.clone(), [Some(end), None], move |note| {
+    let tell = telling(stop.clone(), Some(end), move |note| {
         drop(to_loop.send(note))
     });
     let writes = writes.clone();
@@ -175,7 +156,7 @@ struct Stopped {
 fn stopped(taken: bool) -> Stopped {
     let ((tx, events), (to_loop, notes), (end, last)) = (channel(), channel(), channel());
     let stop = Arc::<Stop>::default();
-    let tell = telling(stop.clone(), [Some(end), None], move |note| {
+    let tell = telling(stop.clone(), Some(end), move |note| {
         drop(to_loop.send(note))
     });
     tell(Ok(Note::Stopped("a panic".into())));
@@ -356,9 +337,7 @@ fn check_quit_during_cleanup(mark_before_drop: bool) {
     };
     let (tx, events) = channel();
     let (send, notes) = channel();
-    let tell = telling(stop.clone(), [None, None], move |note| {
-        drop(send.send(note))
-    });
+    let tell = telling(stop.clone(), None, move |note| drop(send.send(note)));
     let mark = before_cleanup(&stop);
     let thread = crate::spawn_by::<Drift, ()>(
         options,

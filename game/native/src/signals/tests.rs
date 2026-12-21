@@ -1,10 +1,10 @@
 //! A signal ends the process, so each case runs in a child: this test binary
 //! again, which runs worlds with a store offscreen, one of which signals its
 //! own process from a tick.
-use super::unix::{saved, Slot, Watched};
-use super::Watch;
+use super::{saved, Slot, Watched};
 use crate::{live_world, offscreen_by, run_saving_on_signals, Command, Display, Options, Start};
-use exact_game_core::{Game, Input, Present, Read, Registration, Settings, ViewTick, World};
+use exact_game_core::{Game, Input, Present, Read, Registration, Settings, Sim, ViewTick, World};
+use exact_game_session::Unread;
 use exact_game_web_fixture::{Args, Drift, IDENTITY};
 use signal_hook::consts::SIGTERM;
 use std::os::unix::process::ExitStatusExt;
@@ -98,6 +98,7 @@ fn offscreen<G: Game<Args = Args>>(
 ) -> Result<(), String> {
     let display = |_| Ok(Box::new(()) as Box<dyn Display>);
     let command = Command {
+        offscreen: true,
         seconds,
         ..Command::default()
     };
@@ -126,6 +127,21 @@ fn run_child(case: &str, store: &Path) -> ! {
             offscreen(options::<Drift>(&store.with_extension("first")), Some(0.3)).unwrap();
             watched(store)
         }
+        "cleanup" => run_saving_on_signals(options::<Drift>(store), |mut game| {
+            let first = Options {
+                start: game.start.clone().store(store.with_extension("first")),
+                bindings: None,
+                ..game
+            };
+            offscreen(first, Some(0.3)).unwrap();
+            game.start = game.start.consumer(|_, _| {
+                let cleanup = SignalDuringCleanup;
+                Box::new(move |_: &Sim, _: Unread<'_>| {
+                    let _ = &cleanup;
+                })
+            });
+            crate::ended(offscreen(game, Some(0.3)))
+        }),
         "ordinary" => {
             let ended = offscreen(options::<Signalling>(store), None);
             panic!("the run returned: {ended:?}")
@@ -237,6 +253,35 @@ fn a_run_before_the_entry_leaves_the_signals_to_it() {
     );
 }
 
+/// Hold the second world in teardown until the signal ends the child.
+struct SignalDuringCleanup;
+
+impl Drop for SignalDuringCleanup {
+    fn drop(&mut self) {
+        signal_hook::low_level::raise(SIGTERM).unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+#[test]
+fn a_signal_during_the_second_worlds_cleanup_sees_its_save() {
+    if let Some((case, store)) = child() {
+        run_child(&case, &store);
+    }
+    let store = Store::new("cleanup", "TERM");
+    let (status, log) = spawn(
+        "a_signal_during_the_second_worlds_cleanup_sees_its_save",
+        "cleanup",
+        "TERM",
+        &store.0,
+    );
+    assert_eq!(status.signal(), Some(SIGTERM), "{status}\n{log}");
+    assert!(Store::reopened(&store.first()) > 0, "first world\n{log}");
+    assert!(Store::reopened(&store.0) > 0, "second world\n{log}");
+}
+
 /// Without the entry, a signal ends a run with a store at once, and a run
 /// leaves the process's own handler in place.
 #[test]
@@ -274,22 +319,23 @@ fn a_watch_that_cannot_start_refuses_the_run() {
     assert_eq!(Store::reopened(&store.0), 0, "{log}");
 }
 
-/// One world at a time is watched. Once a signal claims it, a run that ends
-/// before its world (a refusal) leaves the claim in place to report its own
-/// end, and a run that settles leaves the end of the process to the signal.
+/// A signal claims exactly one world. Neither a refused start nor a
+/// completed run may release that claim.
 #[test]
 fn a_claimed_world_leaves_the_end_of_the_process_to_its_signal() {
-    let watch = || -> &'static Watched { Box::leak(Box::new(Watched(Mutex::new(Slot::Idle)))) };
-    let events = Arc::new(mpsc::channel().0);
-    let watched = watch();
+    let watched = Arc::new(Watched(Mutex::new(Slot::Idle)));
+    let (tx, rx) = mpsc::channel();
+    let tx = Arc::new(tx);
+    let events = crate::Wake::new(&tx);
     let (_, live) = watched.live(&events, "").unwrap();
     assert!(watched.live(&events, "").is_err());
     live.settle();
-    drop(live);
     let (end, live) = watched.live(&events, "").unwrap();
-    let Slot::Live(_, last, _) = watched.claim() else {
+    let Slot::Live(wake, last, _) = watched.claim() else {
         panic!("the live world was not in the slot");
     };
+    wake.close();
+    assert_eq!(rx.try_recv(), Ok(crate::Event::Close));
     end.send(true).unwrap();
     assert_eq!(last.try_recv(), Ok(true));
     drop(live);
@@ -297,16 +343,7 @@ fn a_claimed_world_leaves_the_end_of_the_process_to_its_signal() {
         watched.live(&events, "").is_err(),
         "a refusal released a claim"
     );
-    let watched = watch();
-    let (_, live) = watched.live(&events, "").unwrap();
-    watched.claim();
-    let (settled, waited) = mpsc::channel();
-    std::thread::spawn(move || {
-        live.settle();
-        let _ = settled.send(());
-    });
-    let waited = waited.recv_timeout(Duration::from_millis(200));
-    assert_eq!(waited, Err(mpsc::RecvTimeoutError::Timeout));
+    assert!(!watched.release(), "the world took termination back");
 }
 
 #[test]
