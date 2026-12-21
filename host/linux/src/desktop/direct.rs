@@ -67,6 +67,7 @@ pub(super) fn run(
         viewport: (0, 0),
         scale: ONE,
         dirty: false,
+        passive_scroll: false,
         ack: None,
         frame: Frame::default(),
         held: None,
@@ -110,6 +111,7 @@ struct Model {
     viewport: (u32, u32),
     scale: u32,
     dirty: bool,
+    passive_scroll: bool,
     ack: Option<u64>,
     frame: Frame,
     held: Option<Hit>,
@@ -139,6 +141,7 @@ impl Model {
             dims
         };
         worker::dimensions(dims.0 as i32, dims.1 as i32)?;
+        self.passive_scroll = false;
         if scale != self.scale {
             self.labels.borrow_mut().clear();
             self.scale = scale;
@@ -184,23 +187,26 @@ impl Model {
             go.send(()).map_err(|_| "worker exited before launch")?;
             self.waker.wake_by_ref();
         }
+        let passive = std::mem::take(&mut self.passive_scroll)
+            && self.ack.is_none()
+            && self.focused.is_none();
         if let Some(id) = self.ack.take() {
             self.input
                 .send(Action::Presented(id))
                 .map_err(|_| "worker stopped")?;
             self.waker.wake_by_ref();
         }
-        self.publish_access();
+        self.publish_access(passive);
         self.dirty = false;
         Ok(())
     }
-    fn publish_access(&mut self) {
+    fn publish_access(&mut self, passive: bool) {
         if self.first.is_none() {
             let mut bridge = self
                 .bridge
                 .take()
                 .unwrap_or_else(|| access::Bridge::new(&self.name, self.waker.clone()));
-            bridge.publish(self);
+            bridge.publish(self, passive);
             self.bridge = Some(bridge);
         }
     }
