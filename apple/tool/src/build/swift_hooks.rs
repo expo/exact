@@ -1081,7 +1081,7 @@ impl SwiftHooks {
         window_hooks::emit_owner_hooks(out, self);
         out.when(
             self.ibex_carrier && !self.app_http,
-            "@inline(__always) func installIbexHTTP(_: UnsafeMutableRawPointer) -> Bool { true }\n",
+            "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n",
         );
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\

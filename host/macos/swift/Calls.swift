@@ -47,11 +47,11 @@ final class MacCalls {
       host.presentRefusal("Cannot start the app worker. Check the bundled plan and app data.")
       return false
     }
-    let worker = MacCalls(handle)
-    guard installIbexHTTP(handle) else {
+    guard let configured = installIbexHTTP(handle) else {
       host.presentRefusal("Cannot attach the HTTP sender. Reopen this window.")
       return false
     }
+    let worker = MacCalls(configured)
     wake.owner = worker
     host.callsStorage = worker
     return true

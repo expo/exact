@@ -88,7 +88,7 @@ public final class IbexCarrierHost: @unchecked Sendable {
             if let context { Unmanaged<Wake>.fromOpaque(context).release() }
           })
       }
-    }.flatMap(configureWorker)
+    }.flatMap(installIbexHTTP)
   }
 
   public func reload(plan: Data, ibc: Data) {
@@ -165,10 +165,4 @@ public final class IbexCarrierHost: @unchecked Sendable {
       ?? "ibex carrier call failed"
     throw failure(2, msg)
   }
-}
-
-private func configureWorker(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
-  if installIbexHTTP(worker) { return worker }
-  exact_mac_calls_close(worker)
-  return nil
 }

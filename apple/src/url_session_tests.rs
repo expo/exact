@@ -25,12 +25,18 @@ public func capture(
   _ control: (@convention(c) (UnsafeMutableRawPointer?, Bool) -> Void)?
 ) -> Bool {
   let words = worker!.assumingMemoryBound(to: UnsafeRawPointer?.self)
+  guard words[0] == nil else { return false }
   words[0] = unsafeBitCast(start, to: UnsafeRawPointer?.self)
   words[1] = unsafeBitCast(control, to: UnsafeRawPointer?.self)
   return true
 }
+func exact_mac_calls_close(_ worker: UnsafeMutableRawPointer) {
+  let words = worker.assumingMemoryBound(to: UnsafeRawPointer?.self)
+  precondition(words[0] != nil)
+  words[0] = nil
+}
 @_cdecl("exact_test_install_http")
-public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) }
+public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) == worker }
 "#;
 
 fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
@@ -91,6 +97,12 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
             start: std::mem::transmute::<*mut c_void, Start>(words[0]),
             control: std::mem::transmute::<*mut c_void, Control>(words[1]),
         };
+        // The double refuses a second installation and records one close.
+        assert!(!install(words.as_mut_ptr().cast()));
+        assert!(
+            words[0].is_null(),
+            "a refused installation leaked its worker"
+        );
         let _ = std::fs::remove_dir_all(&dir);
         sender
     }

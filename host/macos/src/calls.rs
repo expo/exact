@@ -169,7 +169,7 @@ pub(crate) fn emit(
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
     } else {
         swift.push_str(
-            "@inline(__always) func installIbexHTTP(_: UnsafeMutableRawPointer) -> Bool { true }\n",
+            "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n",
         );
     }
     let worker = crate::links::optional(selected.worker_engine, "worker_");

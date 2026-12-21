@@ -85,8 +85,9 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
   }
 }
 
-func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
-  exact_http_sender_install(
+// Both hosts transfer a newly started worker and retain it only on success.
+func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+  let installed = exact_http_sender_install(
     worker,
     { head, headLen, body, bodyLen, out, event in
       let text = String(decoding: UnsafeBufferPointer(start: head, count: headLen), as: UTF8.self)
@@ -104,4 +105,7 @@ func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
         handle.takeRetainedValue().cancel()
       }
     })
+  if installed { return worker }
+  exact_mac_calls_close(worker)
+  return nil
 }
