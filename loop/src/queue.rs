@@ -500,11 +500,11 @@ fn check_union(
     refusals: &mut Vec<String>,
 ) -> Result<(), String> {
     let args = ["git", "check-attr", "--source", revisions[1], "-z", "--stdin", "merge"];
-    let input = crate::tree::path_list(paths);
-    let work = crate::work::Work::default();
-    let attributes = crate::tree::git_text(work.git(root, &args, &[], None, &input)?);
+    let input = crate::process::path_input(paths)?;
+    let attributes = crate::process::capture_with_input(root, &args, &[], None, input)?;
     let mut fields = attributes.split_terminator('\0');
     let mut checked = BTreeSet::new();
+    let work = Default::default();
     while let (Some(path), Some(_), Some(driver)) = (fields.next(), fields.next(), fields.next()) {
         if driver == "union" {
             let aliases =

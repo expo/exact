@@ -1,17 +1,15 @@
 //! Commands run as written, in a recorded process group that is always reaped.
-use std::io::{Read, Seek, Write};
+use std::io::{BufWriter, Read, Seek, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub(crate) type Output = Logged<String>;
-
 #[derive(Clone, Default)]
-pub(crate) struct Logged<T> {
+pub(crate) struct Output {
     pub(crate) success: bool,
     pub(crate) timed_out: bool,
     pub(crate) code: Option<i32>,
-    pub(crate) log: T,
+    pub(crate) log: String,
     pub(crate) elapsed_ms: u64,
     pub(crate) cpu_ms: u64,
 }
@@ -369,7 +367,17 @@ pub(crate) fn run_unless(
     stop: impl Fn() -> Option<String>,
     merged: bool,
 ) -> Result<Output, String> {
-    run_observed_with(command, expired, stop, merged, |_| {}, Watch::start)
+    run_observed(command, expired, stop, merged, |_| {})
+}
+
+fn run_observed(
+    command: Command,
+    expired: impl FnMut() -> bool,
+    stop: impl Fn() -> Option<String>,
+    merged: bool,
+    observe: impl FnOnce(&[u8]),
+) -> Result<Output, String> {
+    run_observed_with(command, expired, stop, merged, observe, Watch::start)
 }
 
 fn run_observed_with(
@@ -381,23 +389,18 @@ fn run_observed_with(
     start_watch: impl FnOnce() -> Result<Option<Watch>, String>,
 ) -> Result<Output, String> {
     command.stdin(Stdio::null());
-    let decode = |bytes| match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
-        Err(error) if merged => Ok(String::from_utf8_lossy(error.as_bytes()).into_owned()),
-        Err(_) => Err("helper output is not UTF-8".into()),
-    };
-    run_logged(command, expired, stop, merged, observe, start_watch, decode)
+    run_observed_with_utf8(command, expired, stop, merged, merged, observe, start_watch)
 }
 
-fn run_logged<T>(
+fn run_observed_with_utf8(
     mut command: Command,
     mut expired: impl FnMut() -> bool,
     stop: impl Fn() -> Option<String>,
     merged: bool,
+    lossy_utf8: bool,
     observe: impl FnOnce(&[u8]),
     start_watch: impl FnOnce() -> Result<Option<Watch>, String>,
-    decode: impl FnOnce(Vec<u8>) -> Result<T, String>,
-) -> Result<Logged<T>, String> {
+) -> Result<Output, String> {
     #[cfg(test)]
     crate::test_environment::prepare(&mut command);
     #[cfg(unix)]
@@ -525,11 +528,16 @@ fn run_logged<T>(
         }
         observe(&bytes);
     }
-    Ok(Logged {
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if lossy_utf8 => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        Err(_) => return Err("helper output is not UTF-8".into()),
+    };
+    Ok(Output {
         success: !timed_out && status.success(),
         timed_out,
         code: (!timed_out).then(|| status.code()).flatten(),
-        log: decode(bytes)?,
+        log: text,
         elapsed_ms: start.elapsed().as_millis() as u64,
         cpu_ms,
     })
@@ -727,7 +735,7 @@ pub(crate) fn observed(
     stop: impl Fn() -> Option<String>,
     observe: impl FnOnce(&[u8]),
 ) -> Result<Output, String> {
-    run_observed_with(command, || Instant::now() >= deadline, stop, true, observe, Watch::start)
+    run_observed(command, || Instant::now() >= deadline, stop, true, observe)
 }
 
 pub(crate) fn shell_command(root: &Path, command: &str) -> Command {
@@ -763,6 +771,16 @@ fn exited(child: &mut std::process::Child) -> Result<bool, String> {
     Ok(child.try_wait().map_err(|e| e.to_string())?.is_some())
 }
 
+/// Captures a helper's stdout lossily as UTF-8 within the run's deadline; failures include both streams.
+pub(crate) fn capture_lossy(
+    root: &Path,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    deadline: Option<Instant>,
+) -> Result<String, String> {
+    capture_output(helper(root, args, envs), args, deadline, || None, true)
+}
+
 /// Captures a helper's stdout within the run's deadline; failures include both streams.
 pub(crate) fn capture(
     root: &Path,
@@ -791,39 +809,54 @@ pub(crate) fn capture_unless(
     stop: impl Fn() -> Option<String>,
     environment: Option<&BlockingEnvironment>,
 ) -> Result<String, String> {
-    let bytes = capture_bytes(root, args, envs, deadline, stop, environment, &[])?;
-    if args[0] == "git" && args.contains(&"-z") {
-        return Ok(crate::tree::git_text(bytes));
+    let mut command = helper(root, args, envs);
+    if let Some(environment) = environment {
+        environment.apply(&mut command);
     }
-    String::from_utf8(bytes).map_err(|_| "helper output is not UTF-8".into())
+    capture_output(command, args, deadline, stop, false)
 }
 
-pub(crate) fn capture_bytes(
+fn helper(root: &Path, args: &[&str], envs: &[(&str, &Path)]) -> Command {
+    let mut command = Command::new(args[0]);
+    command.args(&args[1..]).current_dir(root).envs(envs.iter().map(|(k, v)| (k, v)));
+    command.stdin(Stdio::null());
+    command
+}
+
+/// A seekable stdin cannot stall the deadline watcher on a full pipe.
+pub(crate) fn path_input<'a>(paths: impl IntoIterator<Item = &'a String>) -> Result<Stdio, String> {
+    let error = |e| process_error(e, || "prepare Git path list".into());
+    let mut writer = BufWriter::new(tempfile::tempfile().map_err(error)?);
+    for path in paths {
+        write!(writer, "{path}\0").map_err(error)?;
+    }
+    let mut file = writer.into_inner().map_err(|e| error(e.into_error()))?;
+    file.rewind().map_err(error)?;
+    Ok(file.into())
+}
+
+pub(crate) fn capture_with_input(
     root: &Path,
     args: &[&str],
     envs: &[(&str, &Path)],
     deadline: Option<Instant>,
+    input: Stdio,
+) -> Result<String, String> {
+    let mut command = helper(root, args, envs);
+    command.stdin(input);
+    capture_output(command, args, deadline, || None, false)
+}
+
+fn capture_output(
+    command: Command,
+    args: &[&str],
+    deadline: Option<Instant>,
     stop: impl Fn() -> Option<String>,
-    environment: Option<&BlockingEnvironment>,
-    input: &[u8],
-) -> Result<Vec<u8>, String> {
-    let mut command = Command::new(args[0]);
-    command.args(&args[1..]).current_dir(root).envs(envs.iter().map(|(k, v)| (k, v)));
-    if let Some(environment) = environment {
-        environment.apply(&mut command);
-    }
+    lossy: bool,
+) -> Result<String, String> {
     let expired = || deadline.is_some_and(|d| Instant::now() >= d);
-    // A seekable input cannot block the deadline watcher on a full pipe.
-    command.stdin(if input.is_empty() {
-        Stdio::null()
-    } else {
-        let error = |e| process_error(e, || "prepare command input".into());
-        let mut file = tempfile::tempfile().map_err(error)?;
-        file.write_all(input).map_err(error)?;
-        file.rewind().map_err(error)?;
-        file.into()
-    });
-    let output = run_logged(command, expired, stop, false, |_| {}, Watch::start, Ok)?;
+    let output =
+        run_observed_with_utf8(command, expired, stop, false, lossy, |_| {}, Watch::start)?;
     if output.timed_out {
         return Err(format!(
             "budget-exceeded: {} was stopped with its process group",
@@ -831,8 +864,7 @@ pub(crate) fn capture_bytes(
         ));
     }
     if !output.success {
-        let log = String::from_utf8_lossy(&output.log);
-        return Err(format!("{}: {}", args.join(" "), log.trim()));
+        return Err(format!("{}: {}", args.join(" "), output.log.trim()));
     }
     Ok(output.log)
 }

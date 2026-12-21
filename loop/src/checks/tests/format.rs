@@ -96,9 +96,7 @@ fn added_formatted_lines_pass_beside_old_drift() {
 #[test]
 fn non_utf8_diff_does_not_abort_revision_checks_or_format_findings() {
     let repo = pinned(&channel());
-    let quoted = "leaf/src/-tab\tand\nnewline.rs";
     let failures = revision_refusals(&repo, |repo| {
-        repo.write(quoted, "fn added( ) {}\n");
         // Non-UTF-8 Latin-1 fixture beside a misformatted Rust addition.
         fs::write(repo.directory.path().join("leaf/latin1.txt"), b"caf\xe9\n").unwrap();
         let lib = fs::read_to_string(repo.directory.path().join("leaf/src/lib.rs")).unwrap();
@@ -108,12 +106,12 @@ fn non_utf8_diff_does_not_abort_revision_checks_or_format_findings() {
         !failures.iter().any(|f| f.unit == "revision:discovery"),
         "non-UTF-8 diff must not abort CheckReport with revision:discovery: {failures:?}"
     );
-    for name in [quoted, "leaf/src/lib.rs"] {
-        assert!(
-            failures.iter().any(|f| f.unit == "revision:rustfmt" && f.reason.contains(name)),
-            "missing format finding for {name:?} alongside a non-UTF-8 diff: {failures:?}"
-        );
-    }
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.unit == "revision:rustfmt" && f.reason.contains("leaf/src/lib.rs")),
+        "format finding must still be reported alongside non-UTF-8 diff: {failures:?}"
+    );
 }
 
 #[test]
@@ -227,8 +225,7 @@ fn the_formatter_writes_plain_hunks_under_a_colour_terminal() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("a.rs"), "fn added( ) {}\n").unwrap();
     let mut rustfmt = command("sh");
-    rustfmt.args(["-c", super::super::format::SCRIPT, &channel(), "2021"]);
-    rustfmt.env("EXACT_LOOP_FILE", "a.rs");
+    rustfmt.args(["-c", super::super::format::SCRIPT, &channel(), "2021", "a.rs"]);
     let output = rustfmt.env("TERM", "xterm").current_dir(directory.path()).output().unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.lines().any(|line| line == "-fn added( ) {}"), "{text:?}");

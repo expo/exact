@@ -1191,7 +1191,7 @@ pub(crate) fn tree_difference(
 
 fn git(root: &Path, args: &[&str], deadline: Option<Instant>) -> Result<String, String> {
     let args: Vec<&str> = ["git"].iter().chain(args).copied().collect();
-    Ok(capture(root, &args, &[], deadline)?.trim_end().to_string())
+    Ok(capture(root, &args, &[], deadline)?.trim().to_string())
 }
 
 fn private_index(
@@ -1273,23 +1273,17 @@ impl Snapshot {
     }
 
     fn read(&self, root: &Path, deadline: Option<Instant>) -> Result<SnapshotTrees, String> {
-        use crate::tree::{git_path, git_text, path_list};
-        let run = |index: &Path, args: &[&str], input: &[u8]| {
-            let env = [("GIT_INDEX_FILE", index)];
-            let config = [
-                "git",
-                "--literal-pathspecs",
-                "-c",
-                "core.splitIndex=false",
-                "-c",
-                "core.filemode=true",
-            ];
+        use crate::process::{capture_with_input, path_input};
+        let run = |index: &Path, args: &[&str], input| {
+            let config = ["git", "-c", "core.splitIndex=false"];
             let command = [config.as_slice(), args].concat();
-            self.work.git(root, &command, &env, deadline, input).map(git_text)
+            self.work.add(|c| c.git_subprocesses += 1);
+            let env = [("GIT_INDEX_FILE", index)];
+            capture_with_input(root, &command, &env, deadline, input)
         };
-        let git = |index: &Path, args: &[&str]| run(index, args, &[]);
+        let git = |index: &Path, args: &[&str]| run(index, args, std::process::Stdio::null());
         let remove = |index: &Path, paths: &BTreeSet<String>| {
-            run(index, &["update-index", "--force-remove", "-z", "--stdin"], &path_list(paths))
+            run(index, &["update-index", "--force-remove", "-z", "--stdin"], path_input(paths)?)
         };
         let sparse = ["git", "config", "--bool", "--default=false", "--get", "core.sparseCheckout"];
         if self.work.capture(root, &sparse, &[], deadline)?.trim() == "true" {
@@ -1334,34 +1328,48 @@ impl Snapshot {
             fs::copy(&staged, &index).map_err(|e| e.to_string())?;
         }
         let mut ignored = BTreeSet::new();
-        // ls-files cannot read pathspecs from stdin. Limit each batch by bytes,
-        // and use the ordinary index even after the receipt index caches these files.
+        // ls-files has no stdin mode. Bound its literal pathspecs, including terminators.
+        const BATCH_BYTES: usize = 64 * 1024;
         let mut extra = self.extra.iter().peekable();
-        while extra.peek().is_some() {
-            let mut args =
-                vec!["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"];
-            let mut bytes = 0;
-            for path in extra.by_ref() {
-                args.push(path);
-                bytes += path.len() + 1;
-                if bytes >= 64 * 1024 {
-                    break;
-                }
+        while let Some(first) = extra.peek() {
+            if first.len() >= BATCH_BYTES {
+                return Err(format!("{first}: path exceeds the Git pathspec batch limit"));
             }
+            let mut args = vec![
+                "--literal-pathspecs",
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "-z",
+                "--",
+            ];
+            let mut remaining = BATCH_BYTES;
+            while let Some(path) = extra.next_if(|p| p.len() < remaining) {
+                remaining -= path.len() + 1;
+                args.push(path);
+            }
+            // The ordinary index supplies ignore status even after the receipt index caches these files.
             ignored.extend(git(&staged, &args)?.split_terminator('\0').map(str::to_owned));
         }
         // Git builds may ignore subsecond stat fields. Compare them ourselves before
         // trusting any cached object id, including when mtime was restored by a writer.
         let listing = git(&index, &["ls-files", "--debug", "-z"])?;
         let dirty = crate::tree::stat_changes(root, &listing, ignored.clone())?;
+        let filemode = ["-c", "core.filemode=true"];
         if !dirty.is_empty() {
             remove(&index, &dirty)?;
-            let present =
-                dirty.iter().filter(|p| root.join(git_path(p)).symlink_metadata().is_ok());
-            let names = path_list(present);
-            if !names.is_empty() {
-                let add = ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"];
-                run(&index, &add, &names)?;
+            let mut present =
+                dirty.iter().filter(|p| root.join(p).symlink_metadata().is_ok()).peekable();
+            if present.peek().is_some() {
+                let add = [
+                    "--literal-pathspecs",
+                    "add",
+                    "-f",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ];
+                run(&index, &[filemode.as_slice(), &add].concat(), path_input(present)?)?;
             }
             self.hash_counts(root, dirty.iter().map(String::as_str));
         }
@@ -1369,7 +1377,7 @@ impl Snapshot {
         self.hash_counts(root, others.split_terminator('\0'));
         let add_all =
             ["-c", "core.fsmonitor=false", "-c", "core.ignorestat=false", "add", "-A", "--", "."];
-        git(&index, &add_all)?;
+        git(&index, &[filemode.as_slice(), &add_all].concat())?;
         let receipt = git(&index, &["write-tree"])?.trim().to_string();
         let working = if ignored.is_empty() {
             receipt.clone()
@@ -1394,7 +1402,7 @@ impl Snapshot {
     fn hash_counts<'a>(&self, root: &Path, paths: impl IntoIterator<Item = &'a str>) {
         self.work.add(|c| {
             for name in paths {
-                if let Ok(m) = root.join(crate::tree::git_path(name)).symlink_metadata() {
+                if let Ok(m) = root.join(name).symlink_metadata() {
                     c.file_content_reads += 1;
                     c.bytes_hashed += m.len();
                 }
