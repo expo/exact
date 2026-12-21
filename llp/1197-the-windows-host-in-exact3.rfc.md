@@ -295,6 +295,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close.
+  Offer separate presses to copy or save the displayed assistant
+  text alone. Bind the buttons to the displayed pair so a held press
+  cannot cross a change of reply. Exclude pending and incomplete
+  replies and the review screen. Require the respective output grant
+  in the same packaged manifest. Suggest a fixed Markdown filename.
+  Refuse nulls and replies over 20,000 UTF-16 units so the whole
+  answer fits the 64 KiB output limit even at three bytes per unit.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -5445,6 +5452,13 @@ without paths. Its picker runs independently so the current window can
 keep saving and handling errors. Save queues the same operation as Ctrl+S.
 Close and Ctrl+W follow the window close path. [Check the menu, queued
 edit and held close key](../host/windows/form/tests/desktop/actions.rs).
+
+For a Markdown document, add Format to the menu bar. Share the
+[field menu's captions, shortcuts and edit path](../host/windows/src/field/control/menu.rs).
+Finish pending input when the menu opens. Require focus and a writable
+selection outside composition. Bind the command to that edit target.
+Cancel it if focus, selection or text changes before dispatch. Use
+the existing undo and save paths for the edit.
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.

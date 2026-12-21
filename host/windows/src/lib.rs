@@ -207,6 +207,10 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// The packaged application's app.json, supplied by the embedding.
     #[cfg(feature = "copy-text")]
     const MANIFEST: Option<&'static str> = None;
+    #[cfg(feature = "copy-text")]
+    fn output_manifest(&self) -> Option<&str> {
+        Self::MANIFEST
+    }
     /// Allow an application with a chosen-document write grant to export text.
     #[cfg(feature = "text-export")]
     const TEXT_EXPORT: bool = false;
@@ -255,6 +259,12 @@ impl Calls for LocalForm {
 impl Sources for LocalForm {
     const NAMES: &'static [&'static str] = &[];
     const SINGLE_INPUT: bool = true;
+    #[cfg(feature = "text-export")]
+    const TEXT_EXPORT: bool = true;
+    #[cfg(feature = "copy-text")]
+    fn output_manifest(&self) -> Option<&str> {
+        Some(&self.read.manifest)
+    }
     fn local_get(&self) -> Option<&LocalGet> {
         Some(&self.read)
     }
@@ -371,7 +381,9 @@ impl Program {
             exact_core_link::dynamic(StyleColumn::Neutral)
         };
         #[cfg(feature = "copy-text")]
-        let writer = match C::MANIFEST {
+        let output_manifest = _calls.output_manifest();
+        #[cfg(feature = "copy-text")]
+        let writer = match output_manifest {
             Some(json) if exact_core_plan::clipboard_writer_required(&plan) => {
                 let manifest = serde_json::from_str(json).map_err(|e| format!("app.json: {e}"))?;
                 exact_core_link::clipboard_writer(&plan, &manifest)?
@@ -412,7 +424,7 @@ impl Program {
             && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
         {
             use exact_core_plan::native_tables::NativeTables;
-            let manifest: serde_json::Value = serde_json::from_str(C::MANIFEST.unwrap_or("{}"))
+            let manifest: serde_json::Value = serde_json::from_str(output_manifest.unwrap_or("{}"))
                 .map_err(|e| format!("app.json: {e}"))?;
             if !manifest["grants"]
                 .as_array()
