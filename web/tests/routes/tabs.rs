@@ -271,7 +271,7 @@ fn product(full: bool) {
             ("/", false) => 2,
             _ => 3,
         };
-        let words = super::product::words(&a, length);
+        let words: Vec<_> = super::product::words(&a, length).collect();
         let r = super::product::run_at(&words, if full { 8 } else { 1 }, TABS, entry);
         all.include(r);
     }
@@ -320,19 +320,13 @@ fn routes_tabs_script_cost() {
 fn routes_tabs_static_roots_ship_no_script() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("app.contract"),"routes nav\n  tab home \"/\" render=build\n  tab search \"/search\" render=build\n  tab cart \"/cart\" render=build\ncomponent App\n  view\n    text \"Static\"\n").unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Static","app":{"id":"dev.exact.static","name":"Static"}}"#,
-    )
-    .unwrap();
+    let source = "routes nav\n  tab home \"/\" render=build\n  tab search \"/search\" render=build\n  tab cart \"/cart\" render=build\ncomponent App\n  view\n    text \"Static\"\n";
+    let manifest = r#"{"name":"Static","app":{"id":"dev.exact.static","name":"Static"}}"#;
+    generate::write_app(&app, manifest, source);
     let out = dir.path().join("site");
     super::publish(app, &out, false);
     for name in ["index.html", "search/index.html", "cart/index.html"] {
-        assert!(!std::fs::read_to_string(out.join(name))
-            .unwrap()
-            .contains("<script"));
+        recorded::assert_script_free(&std::fs::read(out.join(name)).unwrap());
     }
 }
 #[test]

@@ -15,16 +15,14 @@ pub fn word(alphabet: &[Value], length: usize, mut index: usize) -> Vec<Value> {
         .collect()
 }
 /// Each length-n word also exercises the checkpoints of all its prefixes.
-pub fn words(a: &[Value], n: u32) -> Vec<Vec<Value>> {
-    (0..a.len().pow(n))
-        .map(|i| word(a, n as usize, i))
-        .collect()
+pub fn words(a: &[Value], n: u32) -> impl ExactSizeIterator<Item = Vec<Value>> + '_ {
+    (0..a.len().pow(n)).map(move |i| word(a, n as usize, i))
 }
 /// The blocking selection: every word through length two, and `sampled` length-four words
 /// drawn by a fixed linear congruential sequence from `seed`.
 pub fn blocking(seed: u64, sampled: usize) -> Vec<Vec<Value>> {
     let a = generate::alphabet();
-    let mut out = words(&a, 2);
+    let mut out: Vec<_> = words(&a, 2).collect();
     out.extend(seeded(seed, sampled));
     out
 }

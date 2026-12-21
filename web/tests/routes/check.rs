@@ -34,12 +34,10 @@ fn run_bun(program: &str, input: &[u8]) -> Vec<u8> {
 
 fn check_cost(name: &str, limits: &toml::Value, costs: &Value) {
     for (metric, size) in costs.as_object().unwrap() {
+        let size = size.as_u64().unwrap();
         let limit = limits[metric].as_integer().unwrap() as u64;
         let fits = |n| n <= limit;
-        assert!(
-            fits(size.as_u64().unwrap()),
-            "{name} {metric}: {size}/{limit}"
-        );
+        assert!(fits(size), "{name} {metric}: {size}/{limit}");
         assert!(
             fits(0) && fits(limit) && !fits(limit + 1),
             "{name} {metric} bound"
@@ -334,7 +332,7 @@ fn routes_product_dimensions_and_engine_entries() {
         }
     }
     let alphabet = generate::alphabet();
-    let sequences: usize = (0..=4).map(|n| alphabet.len().pow(n)).sum();
+    let sequences: usize = (0..=4).map(|n| product::words(&alphabet, n).len()).sum();
     assert_eq!(alphabet.len(), 23);
     assert_eq!(sequences, 292561);
     let source = std::fs::read_to_string(generate::root().join("route/src/router.rs")).unwrap();
@@ -890,7 +888,7 @@ fn routes_history_blocking() {
 #[test]
 #[ignore = "The whole history product runs hourly"]
 fn routes_history_product_hourly() {
-    history_product(product::words(&generate::alphabet(), 4), 8);
+    history_product(product::words(&generate::alphabet(), 4).collect(), 8);
 }
 fn history_product(words: Vec<Vec<Value>>, workers: usize) {
     let start = std::time::Instant::now();
