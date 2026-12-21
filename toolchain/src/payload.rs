@@ -101,6 +101,7 @@ fn is_android_so_path(rel: &str) -> bool {
 
 const REMOVE_CODE: &str =
     "remove this entry and pack only the unsigned host executable and its resources";
+const SEPARATE: &str = "give each template with its own executable its own directory";
 
 // Layout exported by apple/tool/src/build/module_pack.rs. Host verification also
 // runs on non-Apple platforms, without a Swift compiler or the Apple builder.
@@ -134,23 +135,47 @@ struct Template {
 }
 
 impl AppleManifest {
-    fn listed_executable(&self, rel: &str, directory: bool) -> Result<bool> {
+    /// Reads template paths as the stamper does. It refuses an empty template list.
+    fn read(bytes: &[u8], rel: &str) -> Result<Self> {
+        let fix = "rebuild the iOS host manifest with each template listed under hosts";
+        let mut manifest: Self = serde_json::from_slice(bytes).map_err(|e| bad(rel, e, fix))?;
+        let hosts = manifest.hosts.iter_mut().flatten();
+        for path in hosts.flat_map(|h| [&mut h.bundle_dir, &mut h.executable_name]) {
+            let named = macho::confined(path).filter(|p| p.file_name().is_some());
+            *path = named.ok_or_else(|| bad(rel, "a template path leaves the pack", fix))?;
+        }
+        if manifest.hosts.as_ref().is_some_and(Vec::is_empty) {
+            return Err(bad(rel, "no host template is listed", fix));
+        }
+        Ok(manifest)
+    }
+
+    /// How many templates list the entry as their executable, and whether any holds it
+    /// as a resource. The stamper copies nothing beside a template, so the template rule
+    /// stops there. No pack publishes a signature directory anywhere.
+    fn claims(&self, rel: &str, directory: bool, device: bool) -> Result<(usize, bool)> {
         let path = Path::new(rel);
-        let hosts = self.hosts.as_deref().unwrap_or_default();
-        let mut owners = hosts.iter().filter(|h| path.starts_with(&h.bundle_dir));
-        let owner = owners.next();
-        if owners.next().is_some() {
-            return Err(bad(rel, "overlapping templates", "separate the bundles"));
+        let refuse = || bad(rel, "reserved iOS host entry", REMOVE_CODE);
+        let Some(hosts) = &self.hosts else {
+            // Without a template list the payload holds every entry, and any `.app`
+            // directory may be the bundle.
+            let app = directory && rel.to_ascii_lowercase().ends_with(".app");
+            let reserved = !app && macho::reserved_ios_entry(path.file_name().unwrap());
+            return reserved.then(refuse).map_or(Ok((0, true)), Err);
+        };
+        let seal = Path::new(&rel.to_ascii_lowercase()).ends_with("_codesignature");
+        let (mut listed, mut resource) = (0, false);
+        for host in hosts {
+            if let Ok(inside) = path.strip_prefix(&host.bundle_dir) {
+                if !macho::ios_template_entry(inside, directory, device) {
+                    return Err(refuse());
+                }
+                let executable = inside == host.executable_name;
+                listed += usize::from(executable);
+                resource |= !executable && inside.file_name().is_some();
+            }
         }
-        let root = owner.map_or(self.hosts.is_none(), |h| path == h.bundle_dir);
-        let app = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("app"));
-        if !(directory && root && app) && macho::reserved_ios_entry(path.file_name().unwrap()) {
-            return Err(bad(rel, "reserved iOS host entry", REMOVE_CODE));
-        }
-        Ok(owner
-            .is_some_and(|h| path.strip_prefix(&h.bundle_dir) == Ok(h.executable_name.as_path())))
+        seal.then(refuse).map_or(Ok((listed, resource)), Err)
     }
 }
 
@@ -378,7 +403,8 @@ fn verify_walk(
         .map(|entry| entry.map(|e| e.path()))
         .collect::<std::io::Result<Vec<_>>>()
         .map_err(unreadable)?;
-    let apple_dev = matches!(component, Component::IosDevHost | Component::IosSimHost);
+    let device = component == Component::IosDevHost;
+    let apple_dev = device || component == Component::IosSimHost;
     // Visit the inventory first, through the same link checks as the rest of the pack.
     let manifest = apple_dev.then(|| root.join("apple/manifest.json"));
     let first = |path: &Path| manifest.as_ref().is_some_and(|m| m.starts_with(path));
@@ -400,7 +426,10 @@ fn verify_walk(
                 "copy the target regular file instead of staging a symlink",
             ));
         }
-        let listed = apple_dev && checked.host.listed_executable(rel, meta.is_dir())?;
+        let (listed, held) = match apple_dev {
+            true => checked.host.claims(rel, meta.is_dir(), device)?,
+            false => (0, false),
+        };
         if apple_dev && rel == "apple/modules" {
             if !meta.is_dir() {
                 return Err(bad(rel, "expected module kit directory", REPACK));
@@ -449,20 +478,18 @@ fn verify_walk(
                     let kit = checked.modules.get_or_insert_default();
                     kit.add(rel, &read_all()?, simulator)?;
                 } else if rel == "apple/manifest.json" {
-                    checked.host = serde_json::from_slice(&read_all()?)
-                        .map_err(|e| bad(rel, e, "rebuild the iOS host manifest"))?;
+                    checked.host = AppleManifest::read(&read_all()?, rel)?;
                 } else if rel.ends_with(".swiftmodule") || rel.ends_with(".swiftinterface") {
                     return Err(bad(rel, "Swift module outside the module kit", REPACK));
-                } else {
-                    if !listed && resource(&path, &meta, rel)? {
-                        continue;
-                    }
+                } else if listed != 0 || !resource(&path, &meta, rel, held)? {
                     // A standalone ABI payload without a template list has one binary.
-                    if !listed && (checked.host.hosts.is_some() || checked.mobile != 0) {
-                        return Err(bad(rel, "unlisted code in iOS host", REMOVE_CODE));
+                    let standalone = checked.host.hosts.is_none() && checked.mobile == 0;
+                    if held && !standalone {
+                        let fix = if listed == 0 { REMOVE_CODE } else { SEPARATE };
+                        return Err(bad(rel, "unlisted code in iOS host", fix));
                     }
                     verify_ios_unsigned_binary(&read_all()?, rel, simulator)?;
-                    checked.mobile += 1;
+                    checked.mobile += listed.max(usize::from(held));
                 }
             }
             Component::Core
@@ -1105,12 +1132,12 @@ pub fn verify_host_executable(bytes: &[u8], target: &str, path: &str) -> Result<
     }
 }
 
-fn resource(path: &Path, meta: &fs::Metadata, rel: &str) -> Result<bool> {
+/// Beside the templates a script or an execute bit is no fault. Native code there
+/// is still published, so the caller requires an unsigned binary for the platform.
+fn resource(path: &Path, meta: &fs::Metadata, rel: &str, held: bool) -> Result<bool> {
     let (prefix, n) = read_prefix::<8>(path, rel)?;
-    Ok(macho::ios_resource(
-        &prefix[..n],
-        macho::executable_bit(meta),
-    ))
+    let script = !held && prefix.starts_with(b"#!");
+    Ok(script || macho::ios_resource(&prefix[..n], held && macho::executable_bit(meta)))
 }
 
 /// A resource may not hide native code just by dropping its execute bit.
@@ -1120,5 +1147,5 @@ pub fn unsigned_ios_file(path: &Path, code: bool) -> bool {
             .is_ok_and(|b| verify_ios_unsigned_binary(&b, "bundle", false).is_ok());
     }
     path.metadata()
-        .is_ok_and(|meta| resource(path, &meta, "bundle").unwrap_or(false))
+        .is_ok_and(|meta| resource(path, &meta, "bundle", true).unwrap_or(false))
 }

@@ -1020,5 +1020,13 @@ fn seeded_signing_inventory_refuses_signed_and_simulator_code() {
     }
 }
 
+#[path = "../../apple/stamp/tests/stamp_tests/admission.rs"]
+mod admission;
+
+#[test]
+fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
+    admission::check(|_| true);
+}
+
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;

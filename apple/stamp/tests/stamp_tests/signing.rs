@@ -1,3 +1,4 @@
+use super::admission::{executable, universal};
 use super::*;
 
 #[test]
@@ -214,55 +215,6 @@ fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
     }
 }
 
-// The stamper needs just the Mach-O load commands. Section names in ordinary
-// data are harmless, even when they spell both entitlement section names.
-pub(super) fn executable(sdk: SdkTarget, sections: &[&str], signed: bool) -> Vec<u8> {
-    let count = sections.len() as u32;
-    let segment = 72 + 80 * count;
-    let size = segment + 24 + if signed { 16 } else { 0 };
-    let header = [
-        0xfeed_facf,
-        0x0100_000c,
-        0,
-        2,
-        2 + u32::from(signed),
-        size,
-        0,
-        0,
-    ];
-    let mut bytes: Vec<_> = header.into_iter().flat_map(u32::to_le_bytes).collect();
-    bytes.extend(0x19u32.to_le_bytes());
-    bytes.extend(segment.to_le_bytes());
-    bytes.extend(b"__TEXT");
-    bytes.resize(32 + 64, 0);
-    bytes.extend(count.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
-    for name in sections {
-        let mut section = [0; 80];
-        section[..name.len()].copy_from_slice(name.as_bytes());
-        section[16..22].copy_from_slice(b"__TEXT");
-        bytes.extend(section);
-    }
-    let platform = match sdk {
-        SdkTarget::Device => 2,
-        SdkTarget::Simulator => 7,
-    };
-    bytes.extend(
-        [0x32, 24, platform, 0, 0, 0]
-            .into_iter()
-            .flat_map(u32::to_le_bytes),
-    );
-    if signed {
-        bytes.extend(
-            [0x1d, 16, 32 + size, 16]
-                .into_iter()
-                .flat_map(u32::to_le_bytes),
-        );
-    }
-    bytes.extend(b"__entitlements\0__ents_der\0");
-    bytes
-}
-
 fn with_template(sdk: SdkTarget, check: impl FnOnce(&StampRequest<'_>, HostPackManifest)) {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
     let pack = TempDir::new().unwrap();
@@ -391,41 +343,6 @@ fn seeded_malformed_load_commands_do_not_hide_a_device_signature() {
     });
 }
 
-fn universal(mut intel: Vec<u8>, arm: &[u8], wide: bool, little: bool) -> Vec<u8> {
-    const INTEL: u32 = 0x0100_0007;
-    intel[4..8].copy_from_slice(&INTEL.to_le_bytes());
-    let word = if little {
-        u32::to_le_bytes
-    } else {
-        u32::to_be_bytes
-    };
-    let field = if little {
-        u64::to_le_bytes
-    } else {
-        u64::to_be_bytes
-    };
-    let mut bytes = word(if wide { 0xcafe_babf } else { 0xcafe_babe }).to_vec();
-    bytes.extend(word(2));
-    for (cpu, offset, size) in [(INTEL, 128, intel.len()), (0x0100_000c, 512, arm.len())] {
-        bytes.extend(word(cpu));
-        bytes.extend(word(0));
-        if wide {
-            bytes.extend(field(offset));
-            bytes.extend(field(size as u64));
-            bytes.extend(field(0));
-        } else {
-            bytes.extend(word(offset as u32));
-            bytes.extend(word(size as u32));
-            bytes.extend(word(0));
-        }
-    }
-    bytes.resize(128, 0);
-    bytes.extend(intel);
-    bytes.resize(512, 0);
-    bytes.extend(arm);
-    bytes
-}
-
 #[test]
 fn seeded_universal_host_requires_a_clean_executable_in_every_slice() {
     with_template(SdkTarget::Simulator, |req, mut m| {
@@ -471,65 +388,32 @@ fn seeded_universal_host_requires_a_clean_executable_in_every_slice() {
     });
 }
 
+// These rows cover each rule. The CLI suite checks every row.
+const ROWS: &[&str] = &[
+    "clean",
+    "granted",
+    "disguised",
+    "signed",
+    "empty",
+    "script",
+    "execute",
+    "symlink",
+    "resources",
+    "swift",
+    "fw_png",
+    "fw_empty",
+    "info_dir",
+    "main_entitlements",
+    "dotbundle",
+    "sidecar_mode",
+    "sidecar_signed",
+    "sibling",
+    "overlap",
+    "nohosts",
+    "emptyhosts",
+];
+
 #[test]
 fn seeded_template_refuses_unlisted_code_before_publication() {
-    use exact_toolchain::{payload::verify_directory, Component};
-    for (sdk, part) in [
-        (SdkTarget::Device, Component::IosDevHost),
-        (SdkTarget::Simulator, Component::IosSimHost),
-    ] {
-        let plain = executable(sdk, &["__text"], false);
-        let signed = executable(sdk, &[], true);
-        let granted = executable(sdk, &["__entitlements", "__ents_der"], false);
-        for (name, bytes, allowed) in [
-            ("Frameworks/Kit.framework/Kit", granted.as_slice(), false),
-            ("PlugIns/Signed.appex/Signed", &signed, false),
-            ("PlugIns/Widget.appex/Widget", &plain, false),
-            ("Frameworks/Plain.framework/Plain", &plain, false),
-            ("Extra", &plain, false),
-            ("libExtra.dylib", &plain, false),
-            ("Data/Info.plist", &plain, false),
-            ("Data/icon.png", &granted, false),
-            ("Data/Widget.ApPeX/Info.plist", b"metadata", false),
-            ("Child.app/Info.plist", b"metadata", false),
-            ("Other.framework/Info.plist", b"metadata", false),
-            ("Empty.dylib", b"", false),
-            ("Data/_codesignature/Contents", b"", false),
-            ("Embedded.mobileprovision", b"", false),
-            ("CodeResources", b"", false),
-            ("script.txt", b"#!/bin/sh", false),
-            #[cfg(unix)]
-            ("executable.txt", b"data", false),
-            ("Art.bundle/icon.png", b"data", true),
-            ("PkgInfo", b"APPL????", true),
-        ] {
-            with_template(sdk, |req, m| {
-                let path = req.host_pack_dir.join(&m.hosts[0].bundle_dir).join(name);
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(&path, bytes).unwrap();
-                #[cfg(unix)]
-                if name == "executable.txt" {
-                    use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-                }
-                let packed = verify_directory(part, req.host_pack_dir, sdk.artifact_target(), true);
-                let stamped = stamp(req, |_| {});
-                assert_eq!(
-                    stamped.is_ok(),
-                    allowed,
-                    "{sdk:?} {name} {:?}",
-                    stamped.as_ref().err()
-                );
-                assert_eq!(packed.is_ok(), stamped.is_ok(), "{sdk:?} {name} {packed:?}");
-                if !allowed {
-                    let refusal = packed.unwrap_err();
-                    assert_eq!(refusal.code, "toolchain.payload-invalid");
-                    assert!(refusal.remedy.unwrap().contains("remove"), "{name}");
-                    let err = stamped.unwrap_err();
-                    assert!(err.message.contains("Remove"), "{name}: {err}");
-                    assert!(!req.out_dir.join("Hello.app").exists());
-                }
-            });
-        }
-    }
+    assert_eq!(admission::check(|name| ROWS.contains(&name)), ROWS.len());
 }

@@ -551,8 +551,34 @@ fn seeded_ios_templates_admit_only_their_own_executables() {
     fs::remove_file(hidden).unwrap();
     fs::remove_file(root.join(second).join("Engine")).unwrap();
     verify().expect_err("one template cannot supply the other's executable");
-    manifest(first);
-    assert!(verify().unwrap_err().reason.contains("overlapping"));
+    // A second name for a template adds no code. The stamper drops a leading `./`.
+    manifest("./apple/a/One.app");
+    verify().unwrap();
+    // A device build signs every entry of `Frameworks`. The stamper writes `Info.plist`.
+    for entry in ["Frameworks/note.txt", "Info.plist/note.txt"] {
+        let parent = root.join(first).join(entry).with_file_name("");
+        fs::create_dir_all(&parent).unwrap();
+        fs::write(parent.join("note.txt"), "note").unwrap();
+        let refusal = verify().unwrap_err();
+        assert!(refusal.remedy.unwrap().starts_with("remove"), "{entry}");
+        fs::remove_dir_all(parent).unwrap();
+    }
+    // Beside the templates a script is no fault. Signed code and a signature are.
+    fs::write(root.join("apple/a/run.sh"), "#!/bin/sh\n").unwrap();
+    verify().unwrap();
+    let signed = build_macho64_with_sig(0x0100_000C, Some(2), true);
+    fs::write(root.join("apple/a/Tool"), signed).unwrap();
+    assert!(verify().unwrap_err().reason.contains("LC_CODE_SIGNATURE"));
+    fs::rename(
+        root.join("apple/a/Tool"),
+        root.join("apple/a/_CodeSignature"),
+    )
+    .unwrap();
+    assert!(verify().unwrap_err().reason.contains("a/_CodeSignature"));
+    fs::write(root.join("apple/manifest.json"), r#"{"hosts":[]}"#).unwrap();
+    let refusal = verify().unwrap_err();
+    assert!(refusal.reason.contains("no host template"), "{refusal:?}");
+    assert!(refusal.remedy.unwrap().contains("under hosts"));
 }
 
 #[test]

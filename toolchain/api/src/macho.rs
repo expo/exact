@@ -1,4 +1,6 @@
-//! Universal Mach-O containers and iOS resource identification (LLP 1214.002 D2, LLP 1242 D3).
+//! Universal Mach-O containers and the iOS host template rule (LLP 1214.002 D2, LLP 1242 D3).
+
+use std::path::{Component, Path, PathBuf};
 
 pub const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 
@@ -22,6 +24,38 @@ pub fn reserved_ios_entry(name: &std::ffi::OsStr) -> bool {
     ) || [".app", ".appex", ".xpc", ".dylib", ".plugin", ".framework"]
         .iter()
         .any(|s| name.ends_with(s))
+}
+
+/// The names a relative path descends through, or `None` if it can leave its root.
+/// Whoever reads a host manifest reads its paths through this.
+pub fn confined(rel: &Path) -> Option<PathBuf> {
+    let names = rel.components().filter(|part| *part != Component::CurDir);
+    names
+        .map(|part| matches!(part, Component::Normal(_)).then(|| part.as_os_str()))
+        .collect()
+}
+
+/// Whether a reusable template may hold an entry at `inside`, a path within its bundle.
+/// A directory may not stand where the stamper writes a file. A device build signs
+/// each entry of `Frameworks` as a framework, which only a per-app link supplies.
+pub fn ios_template_entry(inside: &Path, directory: bool, device: bool) -> bool {
+    let mut names = inside.iter().map(|name| name.to_string_lossy());
+    let first = names.next().unwrap_or_default().to_ascii_lowercase();
+    let nested = names.next().is_some();
+    let stamped = matches!(
+        first.as_str(),
+        "info.plist"
+            | "privacyinfo.xcprivacy"
+            | "hello.plan"
+            | "hello.sites"
+            | "hello.selections"
+            | "font-stacks.json"
+            | "vectors.bin"
+            | "exact-cohort.json"
+    );
+    !inside.file_name().is_some_and(reserved_ios_entry)
+        && !(directory && !nested && stamped)
+        && !(device && first == "frameworks" && (nested || !directory))
 }
 
 #[cfg(unix)]
