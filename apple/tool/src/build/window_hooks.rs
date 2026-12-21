@@ -946,6 +946,10 @@ impl super::SwiftHooks {
         sources: &mut Vec<PathBuf>,
     ) {
         self.select_chrome_badges(chrome, sources);
+        self.chrome_prominence = chrome
+            && self.button
+            && self.button_face
+            && (reloadable || selection::prominent_header_button(plan));
         self.chrome_readouts = chrome && (reloadable || selection::status_role(plan));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
