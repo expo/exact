@@ -8,9 +8,11 @@ use crate::PAGE;
 
 #[test]
 fn seeded_hybrid_verify_enforces_dynamic_colour_p9_isolation_and_strict_exports() {
-    let so = elf(PAGE);
-    let plain_dex = minimal_dex("Lexact/android/ExactActivity;");
-    let dyn_dex = minimal_dex("Lexact/android/DynamicPaletteNative;");
+    let so = host_library(29);
+    let mut plain_dex = minimal_dex("Lexact/android/ExactActivity;");
+    set_marker(&mut plain_dex, "D8", 29);
+    let mut dyn_dex = minimal_dex("Lexact/android/DynamicPaletteNative;");
+    set_marker(&mut dyn_dex, "D8", 29);
     let exp = HybridExpectation {
         package: "com.exact.dyn".into(),
         world: None,
@@ -412,7 +414,6 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
         from_host_jars: true,
         ..HybridVerifyOptions::for_host_pack(None)
     };
-    let so = elf(PAGE);
     let classes = [
         "exact.android.ExactApplication",
         "exact.android.ExactActivity",
@@ -426,16 +427,9 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
         "classes4.dex",
     ];
     let verify = |omit, api, expected: &HybridExpectation, tools: &MockTools| {
+        let so = host_library(expected.min_sdk);
         let mut dex = classes.map(|class| minimal_dex(&format!("L{};", class.replace('.', "/"))));
-        // Place the D8 marker after the descriptor in the primary DEX string data.
-        let primary = &mut dex[usize::from(omit == Some(0))];
-        let marker = format!(r#"~~D8{{"min-api":{api}}}"#);
-        primary[0x38..0x3c].copy_from_slice(&2u32.to_le_bytes());
-        primary[0x40..0x44].copy_from_slice(&1u32.to_le_bytes());
-        primary[0x44..0x48].copy_from_slice(&0x78u32.to_le_bytes());
-        primary[0x74..0x78].copy_from_slice(&0xd0u32.to_le_bytes());
-        primary[0xd0] = marker.len() as u8;
-        primary[0xd1..0xd1 + marker.len()].copy_from_slice(marker.as_bytes());
+        set_marker(&mut dex[usize::from(omit == Some(0))], "D8", api);
         let mut entries: Vec<(&str, &[u8], u16)> = vec![
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
@@ -477,4 +471,71 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
     assert!(verify(None, 30, &raised, &tools)
         .unwrap_err()
         .contains("minSdk"));
+}
+
+fn set_marker(primary: &mut [u8], compiler: &str, api: u32) {
+    let marker = format!(r#"~~{compiler}{{"min-api":{api}}}"#);
+    primary[0x38..0x3c].copy_from_slice(&2u32.to_le_bytes());
+    primary[0x40..0x44].copy_from_slice(&1u32.to_le_bytes());
+    primary[0x44..0x48].copy_from_slice(&0x78u32.to_le_bytes());
+    primary[0x74..0x78].copy_from_slice(&0xd0u32.to_le_bytes());
+    primary[0xd0] = marker.len() as u8;
+    primary[0xd1..0xd1 + marker.len()].copy_from_slice(marker.as_bytes());
+}
+
+fn host_library(api: u32) -> Vec<u8> {
+    let mut so = elf(PAGE);
+    so[56..58].copy_from_slice(&3u16.to_le_bytes());
+    so.resize(232, 0);
+    so[176..180].copy_from_slice(&4u32.to_le_bytes()); // PT_NOTE
+    so[184..192].copy_from_slice(&232u64.to_le_bytes());
+    so[208..216].copy_from_slice(&24u64.to_le_bytes());
+    so.extend_from_slice(b"\x08\0\0\0\x04\0\0\0\x01\0\0\0Android\0");
+    so.extend_from_slice(&api.to_le_bytes());
+    so
+}
+
+#[test]
+fn seeded_relink_requires_both_executables_at_the_declared_minimum() {
+    let options = HybridVerifyOptions::for_host_pack(None);
+    for (selected, stale) in [(29, 30), (30, 29)] {
+        let mut expected = resolve_expectations(&options).unwrap();
+        expected.min_sdk = selected;
+        let tools = MockTools::new(&expected.package, selected, false, false);
+        let verify = |compiler, dex_api, native_api| {
+            let mut dex = minimal_dex("Lexact/android/ExactActivity;");
+            set_marker(&mut dex, compiler, dex_api);
+            let apk = build_zip(
+                &[
+                    ("AndroidManifest.xml", b"manifest", 0),
+                    ("resources.arsc", b"res", 0),
+                    ("assets/app.plan", minimal_plan_bytes(), 0),
+                    (
+                        "lib/arm64-v8a/libexact_android.so",
+                        &host_library(native_api),
+                        0,
+                    ),
+                    ("classes.dex", &dex, 0),
+                ],
+                true,
+            );
+            verify_hybrid_with(&apk, &options, &expected, &tools)
+        };
+        for compiler in ["D8", "R8"] {
+            verify(compiler, selected, selected).unwrap();
+            for (dex, native, entry) in [
+                (stale, selected, "DEX"),
+                (selected, stale, "ELF"),
+                (stale, stale, "Restage"),
+            ] {
+                let error = verify(compiler, dex, native).unwrap_err();
+                assert!(
+                    error.contains("Restage")
+                        && error.contains(entry)
+                        && error.contains(&selected.to_string()),
+                    "{error}"
+                );
+            }
+        }
+    }
 }

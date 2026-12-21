@@ -41,6 +41,7 @@ pub fn package_hybrid_to(
     development_key(sdk, &key, "365")?;
     let opts = HybridVerifyOptions {
         from_host_jars,
+        precompiled_host: stage.is_some(),
         apk: sign_aligned(sdk, dir, &key)?,
         app_dir: Some(app.into()),
         unstripped_android: Some(dir.join("host.so")),

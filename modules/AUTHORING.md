@@ -436,7 +436,10 @@ set `host.android.minSdkVersion` to the integer `30` in `app.json`.
 ```
 
 Choose an API from 29 through 36 that the installed NDK supports.
-The target stays at 36. Apps with an embedded game world require 33.
+Write an integer without a decimal point. Apps with an embedded game
+world require exactly 33. The target stays at 36. Without NDK metadata,
+`exact check` checks the declaration against these bounds alone.
+On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
 

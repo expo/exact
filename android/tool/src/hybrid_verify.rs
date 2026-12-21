@@ -71,8 +71,6 @@ const NATIVE_VIEW_ENTRY_CLASS: &str = "exact.android.app.GeneratedExactModuleEnt
 const NATIVE_VIEW_CAPABILITY_SYMBOL: &str =
     "Java_exact_android_ExactNativeViewHost_nativeCapability";
 pub(crate) const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
-pub(crate) const HYBRID_MIN_SDK: u32 = 29;
-const WORLD_MIN_SDK: u32 = 33;
 
 // In-tree worlds whose symbols reveal a second world in the surface library.
 const BUILT_IN_WORLDS: [&str; 5] = [
@@ -91,6 +89,8 @@ pub struct HybridVerifyOptions {
     pub expected_plan: Option<Vec<u8>>,
     #[cfg(any(windows, test))]
     pub from_host_jars: bool,
+    #[cfg(any(windows, test))]
+    pub precompiled_host: bool,
     pub app_dir: Option<PathBuf>,
     pub package_override: Option<String>,
     pub world_override: Option<Option<String>>,
@@ -105,6 +105,7 @@ pub struct HybridVerifyOptions {
 impl HybridVerifyOptions {
     pub(crate) fn for_host_pack(plan: Option<&exact_plan::Plan>) -> Self {
         Self {
+            precompiled_host: true,
             expected_plan: plan.map(exact_plan::Plan::encode),
             expect_dynamic_colours: plan.is_some_and(exact_core_link::plan_uses_colour_roles),
             expect_native_views: Some(false),
@@ -253,21 +254,17 @@ pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
     crate::world_table::read_app_json(&path)
 }
 
-pub(crate) fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
-    let requested = config.pointer("/host/android/minSdkVersion");
-    if world {
-        if requested.is_some_and(|n| n != WORLD_MIN_SDK) {
-            bail!("Set host.android.minSdkVersion to {WORLD_MIN_SDK} for an embedded world.");
-        }
-        return Ok(WORLD_MIN_SDK);
-    }
-    let Some(value) = requested else {
-        return Ok(HYBRID_MIN_SDK);
+pub fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
+    let maximum = || {
+        let ndk = exact_toolchain_api::android_sdk::hybrid_ndk()?;
+        let bytes = fs::read(ndk.join("meta/platforms.json")).ok()?;
+        let levels: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        u32::try_from(levels["max"].as_u64()?).ok()
     };
-    value.as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| (HYBRID_MIN_SDK..=TARGET_SDK).contains(n))
-        .ok_or_else(|| format!("Set host.android.minSdkVersion to an integer from {HYBRID_MIN_SDK} to {TARGET_SDK}."))
+    let limit = config
+        .pointer(contract::Manifest::ANDROID_MINIMUM)
+        .and_then(|_| maximum());
+    contract::Manifest::android_minimum(config, world, limit)
 }
 
 pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
@@ -788,7 +785,11 @@ pub(crate) fn verify_hybrid_with(
             }
             HYBRID_LIB | SURFACE_LIB => {
                 item.require_stored("zip -0")?;
-                elf(item.data)?;
+                let _headers = elf(item.data)?;
+                #[cfg(any(windows, test))]
+                if options.precompiled_host && item.name == HYBRID_LIB {
+                    crate::windows_host::check_native_api(item.data, _headers, expected.min_sdk)?;
+                }
                 if item.name == SURFACE_LIB {
                     no_wgsl_payload(item.data)?;
                     sizes.surface_library = len;
@@ -856,8 +857,13 @@ pub(crate) fn verify_hybrid_with(
     }
 
     #[cfg(any(windows, test))]
-    if options.from_host_jars {
-        crate::windows_host::check_host_jars(&dex_classes, dex_entries[0].1, expected.min_sdk)?;
+    if options.precompiled_host || options.from_host_jars {
+        crate::windows_host::check_host_dex(
+            &dex_classes,
+            &dex_entries,
+            expected.min_sdk,
+            options.from_host_jars,
+        )?;
     }
 
     native_views::check_release_class(&dex_classes, modules, resource_inventory)?;

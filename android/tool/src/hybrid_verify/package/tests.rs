@@ -233,10 +233,10 @@ fn source_build_packages_card_from_checkout() {
 #[cfg(unix)]
 fn build_source_fixture(body: &str, export: &str) {
     let (sdk, root) = crate::hybrid_sdk(true).unwrap();
-    crate::windows_host::check_source(&root.unwrap(), &sdk).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     write_app(app, body);
+    crate::windows_host::check_source(&root.unwrap(), &sdk, Some(app)).unwrap();
     fs::create_dir(app.join("assets")).unwrap();
     fs::write(
         app.join("assets/sample.png"),
@@ -681,5 +681,47 @@ fn seeded_source_and_relink_require_exact_nonempty_paths_at_staging() {
             let reason = android::compile(app, pack, true).err().unwrap();
             assert!(reason.contains(&format!("assets/icons/{name}")), "{reason}");
         }
+    }
+}
+
+#[test]
+#[ignore = "requires the SDK, JDK and Hello packs at API 29 and 30"]
+fn relinking_hello_requires_restage_when_the_minimum_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("Hello app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_bytes!("../../../../../apps/hello/app.contract"),
+    )
+    .unwrap();
+    let output = app.join("signed.apk");
+    for (api, name) in [
+        (29, "EXACT_ANDROID_HELLO_STAGE"),
+        (30, "EXACT_ANDROID_HELLO_STAGE_30"),
+    ] {
+        let pack = PathBuf::from(std::env::var_os(name).expect(name));
+        crate::check_stage(&pack).unwrap();
+        let build = |selected: u32| {
+            let mut manifest: serde_json::Value =
+                serde_json::from_str(include_str!("../../../../../apps/hello/app.json")).unwrap();
+            if selected != 29 {
+                manifest["host"]["android"]["minSdkVersion"] = selected.into();
+            }
+            fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+            let plan = android::compile(&app, Some(&pack), true).unwrap();
+            let dir = tempfile::tempdir_in(&app).unwrap();
+            let assets = android::stage(&app, dir.path(), &plan).unwrap();
+            package_hybrid_to(Some(&pack), &app, &output, Some(&plan), Some(&assets))
+        };
+        build(api).unwrap();
+        let original = fs::read(&output).unwrap();
+        let changed = if api == 29 { 30 } else { 29 };
+        let error = build(changed).unwrap_err();
+        assert!(
+            error.contains("Restage") && error.contains(&format!("API {changed}")),
+            "{error}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), original);
     }
 }

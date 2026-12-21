@@ -4,6 +4,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const TARGET_SDK: u32 = 36;
+pub const NDK: &str = "27.1.12297006";
+
+/// Windows uses the pinned NDK. The hybrid shell builder selects the newest version.
+pub fn hybrid_ndk() -> Option<PathBuf> {
+    let dir = root()?.join("ndk");
+    if cfg!(windows) {
+        return Some(dir.join(NDK));
+    }
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let version = entry
+                .file_name()
+                .to_str()?
+                .split('.')
+                .map(str::parse::<u32>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            Some((version, entry.path()))
+        })
+        .max()
+        .map(|(_, path)| path)
+}
 
 /// An explicit SDK location takes precedence over the platform installation directory.
 pub fn root() -> Option<PathBuf> {

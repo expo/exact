@@ -142,9 +142,12 @@ def manifest(data, source):
             if len(node) or set(node.attrib) - {android+'minSdkVersion'}:
                 refuse(source, 'unsupported uses-sdk declaration', 'Keep only android:minSdkVersion')
             minimum = node.get(android+'minSdkVersion', '1')
-            if not re.fullmatch('[0-9]{1,10}', minimum):
+            try:
+                minimum = int(minimum)
+            except ValueError:
                 refuse(source, 'invalid minSdkVersion ' + minimum, 'Use a literal API level')
-            elif int(minimum) > app_minimum:
+                continue
+            if minimum > app_minimum:
                 refuse(source, f'requires API {minimum} but the app selects API {app_minimum}',
                        'Choose a compatible library or raise host.android.minSdkVersion if supported')
         elif len(node) or node.tag != 'application' or node.attrib:

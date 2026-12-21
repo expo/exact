@@ -6,6 +6,21 @@
   "required": [
     "app"
   ],
+  "if": {
+    "required": ["worlds"],
+    "properties": { "worlds": { "required": ["world"] } }
+  },
+  "then": {
+    "properties": {
+      "host": {
+        "properties": {
+          "android": {
+            "properties": { "minSdkVersion": { "const": 33 } }
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "toolchain": {
       "type": "string",
@@ -1954,7 +1969,7 @@
               "type": "integer",
               "minimum": 29,
               "maximum": 36,
-              "description": "Minimum Android API level. Defaults to 29. Use a level supported by the installed NDK. Embedded worlds require 33."
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
             },
             "id": {
               "deprecated": true,

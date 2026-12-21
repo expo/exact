@@ -420,6 +420,21 @@ pub(super) fn check_source(
             }
         }
         let app_dir = map.compiled_app_root();
+        let manifest_file;
+        if host == "android" {
+            if let Some((manifest, bytes)) = map.admitted_manifest() {
+                let world = manifest.json.pointer("/worlds/world").is_some();
+                if let Err(message) = exact_android_tool::minimum_sdk(&manifest.json, world) {
+                    manifest_file = app_dir.join("app.json");
+                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                    finding.range =
+                        contract::Manifest::android_minimum_span(bytes).and_then(|span| {
+                            locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
+                        });
+                    findings.push(finding);
+                }
+            }
+        }
         if let Err(why) = check_actor(request, host, &plan, map) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
