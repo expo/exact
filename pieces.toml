@@ -3844,6 +3844,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [21, "Admit one keyed scroll after a listing arrives without allowing tasks to edit a Windows input or transfer focus (LLP 1197 D2)."],
   [45, "Apply the window's volume before playback and validate video before releasing its mute (LLP 1197 D1)."],
   [49, "Sample a captured range on Windows and publish the final seek position even when paused (LLP 1197 D1)."],
   [183, "Keep a Windows display open for an app veto or a newer native draft during close (LLP 1197 D1)."],
