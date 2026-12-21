@@ -106,7 +106,7 @@ fn video_controls_require_a_dedicated_development_host() {
 }
 
 #[test]
-fn origin_build_reports_audio_and_only_the_videos_that_request_controls() {
+fn origin_build_reports_audio_field_submits_and_only_the_videos_that_request_controls() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("app.contract"),
@@ -116,12 +116,16 @@ collection clips: Clip key id origin:
 
 component App:
   state shown = false
+  state draft = ""
+  action send:
+    draft = ""
   view:
     column:
       audio "assets/song.mp3" controls=true
       video "assets/clip.mp4" controls=false
       video "assets/clip.mp4" controls=shown
       video "assets/clip.mp4" controls=true
+      input bind=draft submit=send aria-label="Draft"
       list virtualized=true height=160 estimated-item-height=40:
         for c in clips:
           row height=40:
@@ -145,6 +149,7 @@ component App:
     };
     assert_eq!(sites("node.Audio"), 1);
     assert_eq!(sites("host.macos.video-controls"), 2);
+    assert_eq!(sites("host.macos.field-submit"), 1);
 }
 
 #[cfg(target_os = "macos")]

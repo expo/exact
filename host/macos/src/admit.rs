@@ -131,6 +131,22 @@ fn presentation_refusals(plan: &Plan, is_origin: bool) -> (Vec<MacosAdmissionRef
             "macOS Origin products do not yet present native video playback controls (`controls`)",
             "set `controls=false` or remove `controls` in a macOS Origin app",
         );
+        let submits = (0..)
+            .zip(plan.nodes.iter())
+            .filter(|(_, node)| node.node_type == exact_schema::NodeType::TextInput as u8)
+            .flat_map(|(index, node)| {
+                node.handlers
+                    .iter()
+                    .filter(|id| plan.handler(*id).event == EventKind::Submit)
+                    .map(move |id| AdmissionSite::Handler(exact_plan::NodesId(index), id))
+            })
+            .collect();
+        report(
+            submits,
+            "host.macos.field-submit",
+            "macOS Origin products do not yet run a field's `submit` handler",
+            "send from a button instead of `submit` in a macOS Origin app",
+        );
     }
     let mut wheels = BTreeSet::new();
     for (index, node) in (0..).zip(plan.nodes.iter()) {
