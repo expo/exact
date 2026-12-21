@@ -358,8 +358,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Live replies.** Offer streaming during Review under LLP 1016.000 D5
   and LLP 1172.000 E14. Keep the choice until another toggle or
   a return to Models. A toggle sends nothing. Show the answer as
-  records arrive and allow edits to the next draft. Stop and window
-  close disconnect. Use a one-minute idle limit. Require assistant
+  records arrive and allow edits to the next draft. Follow the latest
+  streamed reply under LLP 1172.002.001 D4. Keep the same scroll
+  through completion. Let the reader scroll away and keep that place.
+  Open previous exchanges and single replies at the top. Stop and
+  window close disconnect. Use a one-minute idle limit. Require assistant
   records, at most 20,000 UTF-16 units in total, one final `done`
   and a clean end before offering a reply for reuse. Preserve and
   label incomplete text. Exclude it from history, clipboard, files

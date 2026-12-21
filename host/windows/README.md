@@ -204,6 +204,10 @@ The choice lasts until you change it or choose **Models**. Use
 you send again or leave the model. Only complete replies can enter
 history, a follow-up, a file or the clipboard.
 
+When the first part fits, new lines stay in view as the answer grows.
+Scroll up to read earlier lines. Return to the bottom or focus the
+reply and press End to follow again. A long first part opens at the top.
+
 After a complete reply, choose **New message** to clear the sent
 text and focus the editor. Ctrl+Z restores it. The exchange stays
 visible. This action disappears if you edit the draft, browse an
@@ -303,6 +307,14 @@ waits for each batch to settle and applies `idle_ms` to transport I/O.
 The mutation stays pending until the stream ends. It then holds the
 last record or reports a failure through `failure(response)`.
 Check the service's completion marker before accepting the answer.
+
+### Follow new lines
+
+Enable `follow-end` and use `scroll scrollFollowEnd=true` around a
+passage that grows at the bottom. Use a literal boolean. Keep the
+same scroll mounted through the last update to preserve the reader's
+position. Use a new key for a different passage. See the [reply and
+question views](../../apps/local-chat/app.contract).
 
 ### Keep a reply
 

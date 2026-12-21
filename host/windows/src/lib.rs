@@ -496,7 +496,13 @@ impl Program {
         for node in plan.nodes.iter() {
             use NodeType::*;
             match NodeType::from_wire(node.node_type) {
-                Some(View | Text | ScrollView | List | Pressable | Control) => (),
+                #[cfg(feature = "follow-end")]
+                Some(ScrollView) => {
+                    exact_core_plan::lists::plain_follow_end(&plan, &node)?;
+                }
+                #[cfg(not(feature = "follow-end"))]
+                Some(ScrollView) => (),
+                Some(View | Text | List | Pressable | Control) => (),
                 Some(Image) if pictures => (),
                 Some(Head) => {
                     if caption
@@ -863,6 +869,12 @@ impl<C: Sources> Display<C> {
             host.settle()?;
             host
         };
+        #[cfg(feature = "follow-end")]
+        let host = {
+            let mut host = host;
+            host.scroll_scale(dpi as f32 / 96.);
+            host
+        };
         Ok(Self {
             view: Viewport {
                 #[cfg(feature = "fields")]
@@ -1077,6 +1089,8 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
             if view.is_none() && size != pixels {
                 return Err("scaled input needs a window viewport".into());
             }
+            #[cfg(feature = "follow-end")]
+            host.scroll_scale(pixels.1 as f32 / size.1 as f32);
             if size != host.size() {
                 host.resize(size)?;
             }
