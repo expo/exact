@@ -5,6 +5,58 @@ use std::fs;
 mod folder_drop;
 
 #[test]
+fn seeded_paired_arrows_need_one_root_and_the_same_focus() {
+    use exact_windows::{Display, Held, Input};
+    struct App;
+    impl Calls for App {
+        fn call(&mut self, _: &str, _: &[Value], answer: Answer) {
+            answer.give(Err("Unreadable picture".into()));
+        }
+    }
+    impl Sources for App {
+        const ROOT_ARROWS: bool = true;
+        const NAMES: &'static [&'static str] = &["read"];
+    }
+    let source = r#"component App:
+  state count = 0
+  resource picture = read(count) when count > 0 as shape string
+  action move(key: string):
+    if key == "ArrowRight":
+      count = count + 1
+      focus("other")
+      preventDefault()
+  action activate:
+    count = count + 10
+  view:
+    column keydown=move:
+      text `${count}` testId="count"
+      if failed(picture):
+        text "Unavailable" testId="failed"
+      button "First" press=activate
+      button "Other" id="other" press=activate
+"#;
+    let open =
+        |text| Display::with_calls(contract::compile(text).unwrap(), App, (320, 240), 96, || {});
+    let nested = source.replace("id=", "keydown=move id=");
+    assert!(open(&nested).err().unwrap().contains("permanent root"));
+    let mut app = open(source).unwrap();
+    for input in [Input::Expose, Input::Stroke("Tab", Held::default(), false)] {
+        app.dispatch(input, |f, _| Ok(f)).unwrap();
+    }
+    let targets = app.targets();
+    let right = || targets.capture(Input::Stroke("ArrowRight", Held::default(), false));
+    for expected in ["1", "3"] {
+        let mut second = Some(right());
+        let mut pending = None;
+        let event = app.sample(right(), &mut pending, || second.take()).unwrap();
+        app.deliver(event, |f, _| Ok(f)).unwrap();
+        assert!(pending.is_none() && second.is_none());
+        assert_eq!(app.host.text("count").as_deref(), Some(expected));
+        assert!(app.host.find("failed").is_some());
+    }
+}
+
+#[test]
 fn seeded_one_local_drop_per_window_until_the_handoff_finishes() {
     let inbox = folder_drop::Inbox::default();
     let offer = |count, name: &str| inbox.claim(count, &name.encode_utf16().collect::<Vec<_>>());
@@ -320,7 +372,7 @@ fn seeded_retiring_photos_stops_the_next_read_and_discards_the_first() {
         panic!()
     };
     let dir = tempfile::tempdir().unwrap();
-    for name in ["a.png", "b.png"] {
+    for name in ["a.png", "b.png", "c.png"] {
         fs::write(dir.path().join(name), b"").unwrap();
     }
     let page = Folder::open(dir.path())
@@ -334,7 +386,7 @@ fn seeded_retiring_photos_stops_the_next_read_and_discards_the_first() {
     let (Request::Thumbnails(ids), answer) = rx.try_recv().unwrap() else {
         panic!()
     };
-    assert_eq!(ids.len(), 2);
+    assert_eq!(ids.len(), 3);
     let mut reads = 0;
     let retired = preview.thumbnails(answer.key(), &ids, |_| {
         reads += 1;
@@ -348,6 +400,34 @@ fn seeded_retiring_photos_stops_the_next_read_and_discards_the_first() {
     app.dispatch(Input::Tick, show).unwrap();
     assert!(app.host.find("range").is_none());
     assert!(rx.try_recv().is_err());
+    press(&mut app, "photos");
+    let (Request::Thumbnails(_), answer) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    answer.give(Err("No thumbnails".into()));
+    app.dispatch(Input::Tick, show).unwrap();
+    press(&mut app, "preview");
+    let (Request::Picture(_), answer) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    answer.give(Err("No preview".into()));
+    app.dispatch(Input::Tick, show).unwrap();
+    let targets = app.targets();
+    let right = || targets.capture(Input::Stroke("ArrowRight", Default::default(), false));
+    let mut waiting = None;
+    let event = app
+        .sample(right(), &mut None, || {
+            let (Request::Picture(_), next) = rx.try_recv().ok()? else {
+                panic!()
+            };
+            waiting = Some(next);
+            Some(right())
+        })
+        .unwrap();
+    app.deliver(event, show).unwrap();
+    assert!(app.host.text("detail").unwrap().starts_with("c.png"));
+    waiting.unwrap().give(Err("Retired preview".into()));
+    assert!(matches!(rx.try_recv(), Ok((Request::Picture(_), _))));
     preview.begin_thumbnails(5);
     let ids: Vec<_> = (0..5).map(|n| n.to_string()).collect();
     assert!(preview
@@ -368,9 +448,10 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     let write = |name: &str, bytes: &[u8]| fs::write(dir.path().join(name), bytes).unwrap();
     write("00.txt", b"non-image");
     let png = sample(417, 126);
-    for name in ["1.PNG", "2.png", "3.png", "4.png", "5.png"] {
+    for name in ["1.PNG", "2.png", "3.png", "4.png"] {
         write(name, &png);
     }
+    write("5.png", &sample(83, 131));
     let (tx, rx) = mpsc::channel();
     let mut app = Display::with_calls(
         plan().unwrap(),
@@ -423,17 +504,76 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
         app.dispatch(Input::Stroke(key, Default::default(), false), show)
             .unwrap()
     };
+    key(&mut app, "ArrowRight");
+    settle(&mut app);
+    assert_eq!(app.host.text("range").as_deref(), Some("Photos 5 of 5"));
+    assert_eq!(app.host.text("dimensions").as_deref(), Some("83 × 131"));
+    app.dispatch(Input::Resize((960, 840), 96), show).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+    let frame = &app.host.presented().unwrap().frame;
+    let picture_rows = (300..740)
+        .filter(|&y| matches!(frame.pixel(480, y), Some(0xff366ba0 | 0xff073e75)))
+        .count();
+    assert!(
+        picture_rows >= 320,
+        "only {picture_rows} rows of the portrait in the larger window"
+    );
+    app.dispatch(Input::Resize((640, 480), 96), show).unwrap();
+    key(&mut app, "ArrowRight");
+    assert_eq!(app.host.unanswered(), 0);
+    assert!(app.host.find("photo").is_some());
+    key(&mut app, "ArrowLeft");
+    settle(&mut app);
+    assert!(app.host.text("detail").unwrap().starts_with("4.png"));
+    assert_eq!(app.host.text("dimensions").as_deref(), Some("417 × 126"));
+    key(&mut app, "ArrowLeft");
+    key(&mut app, "ArrowLeft");
+    settle(&mut app);
+    assert!(app.host.text("detail").unwrap().starts_with("2.png"));
+    assert!(app.host.find("preview-error").is_some());
+    assert!(app.host.find("photo").is_none());
+    key(&mut app, "ArrowRight");
+    key(&mut app, "ArrowRight");
+    settle(&mut app);
+    assert!(app.host.find("photo").is_some());
     key(&mut app, "Escape");
     assert!(app.host.find("photo").is_none());
     key(&mut app, "ArrowLeft");
     assert_eq!(app.host.unanswered(), 0);
     assert!(app.host.text("detail").unwrap().starts_with("3.png"));
+    let burst = |app: &mut Display<DirectoryCalls>, a, b| {
+        let targets = app.targets();
+        let capture = |key| targets.capture(Input::Stroke(key, Default::default(), false));
+        let mut queued = Some(capture(b));
+        let mut pending = None;
+        let first = app
+            .sample(capture(a), &mut pending, || queued.take())
+            .unwrap();
+        app.deliver(first, show).unwrap();
+        if let Some(next) = pending.or(queued) {
+            app.deliver(next, show).unwrap();
+        }
+    };
+    burst(&mut app, "ArrowLeft", "ArrowLeft");
+    assert!(app.host.text("detail").unwrap().starts_with("1.PNG"));
+    burst(&mut app, "ArrowRight", "ArrowLeft");
+    assert!(app.host.text("detail").unwrap().starts_with("2.png"));
+    burst(&mut app, "ArrowRight", "Enter");
+    assert!(app.host.text("detail").unwrap().starts_with("3.png"));
+    assert_eq!(app.host.unanswered(), 0);
+    assert!(app.host.find("photo").is_none());
     press(&mut app, "more-photos");
     settle(&mut app);
     assert_eq!(app.host.text("label-0").as_deref(), Some("5.png"));
     assert_eq!(app.host.text("range").as_deref(), Some("Photos 5 of 5"));
     assert!(app.host.find("thumb-0").is_some());
     assert!(app.host.find("thumb-1").is_none());
+    key(&mut app, "ArrowLeft");
+    settle(&mut app);
+    assert!(app.host.text("detail").unwrap().starts_with("4.png"));
+    assert!(app.host.find("photo").is_none());
+    key(&mut app, "ArrowRight");
+    settle(&mut app);
     press(&mut app, "previous-photos");
     key(&mut app, "Escape");
     settle(&mut app);
@@ -487,10 +627,14 @@ fn seeded_back_returns_to_the_parent_page_and_name_search() {
     assert_eq!(click(&mut app, "next").as_deref(), Some("Trip 000"));
     assert_eq!(click(&mut app, "previous").as_deref(), Some("Trip West"));
     assert_eq!(click(&mut app, "open-0").as_deref(), Some("Coast"));
+    fs::write(root.path().join("Trip West/Walk.md"), "Trip").unwrap();
     click(&mut app, "order");
     assert_eq!(click(&mut app, "back").as_deref(), Some("Trip West"));
     assert_eq!(app.host.text("term").as_deref(), Some("Trip"));
+    assert_eq!(click(&mut app, "forward").as_deref(), Some("Coast"));
+    assert_eq!(click(&mut app, "back").as_deref(), Some("Trip West"));
     assert_eq!(click(&mut app, "order").as_deref(), Some("Trip 000"));
+    assert!(app.host.find("forward").is_none());
     assert_eq!(click(&mut app, "next").as_deref(), Some("Trip West"));
     assert_eq!(click(&mut app, "open-0").as_deref(), Some("Coast"));
     let location = app.host.find("location").unwrap();
@@ -510,7 +654,32 @@ fn seeded_back_returns_to_the_parent_page_and_name_search() {
     assert_eq!(click(&mut app, "back").as_deref(), Some("Trip West"));
     assert_eq!(app.host.text("term").as_deref(), Some("Trip"));
     assert!(app.host.find("back").is_none());
+    app.dispatch(Input::Stroke("ArrowRight", alt, true), show)
+        .unwrap();
+    assert_eq!(settle(&mut app).as_deref(), Some("Trip West"));
+    app.dispatch(Input::Stroke("ArrowRight", alt, false), show)
+        .unwrap();
+    assert_eq!(settle(&mut app).as_deref(), Some("Coast"));
+    app.dispatch(
+        Input::Stroke("BrowserForward", Held::default(), false),
+        show,
+    )
+    .unwrap();
+    assert_eq!(settle(&mut app).as_deref(), Some("map"));
+    assert!(app.host.find("forward").is_none());
+    assert_eq!(click(&mut app, "back").as_deref(), Some("Coast"));
+    fs::rename(root.path().join("Trip West/Coast"), root.path().join("Old")).unwrap();
+    fs::write(root.path().join("Trip West/Coast"), "").unwrap();
+    assert_eq!(click(&mut app, "refresh").as_deref(), Some("Coast"));
+    assert!(app.host.find("forward").is_none());
+    assert_eq!(click(&mut app, "find-text").as_deref(), Some("Walk.md"));
+    assert_eq!(click(&mut app, "back").as_deref(), Some("Trip West"));
+    assert_eq!(app.host.text("term").as_deref(), Some("Trip"));
+    assert_eq!(click(&mut app, "forward").as_deref(), Some("Coast"));
+    assert!(app.host.find("term").is_none());
+    assert_eq!(click(&mut app, "back").as_deref(), Some("Trip West"));
     click(&mut app, "open-0");
+    assert!(app.host.find("forward").is_none());
     let edit = draft.replace(0..4, "map").unwrap().unwrap();
     app.deliver(app.targets().edit(edit), show).unwrap();
     fs::remove_file(root.path().join("Trip 000")).unwrap();
@@ -835,6 +1004,55 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         Some("Ticket 125    /    3 bytes")
     );
     visible(&display, 127);
+    let path = temp.path().join("Ticket 125");
+    let text = "Platform seven\n".repeat(80);
+    fs::write(&path, &text).unwrap();
+    key(&mut display, "Enter", plain, false);
+    assert_eq!(display.host.text("content").as_deref(), Some(text.as_str()));
+    fs::write(&path, "Updated time").unwrap();
+    key(&mut display, "Enter", ctrl, false);
+    let reader = display.host.find("reader").expect("missing text reader");
+    assert_eq!(display.host.focus(), Some(reader));
+    let pane = |app: &Display<DirectoryCalls>| {
+        let ports = &app.host.presented().unwrap().scrollers;
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports[0].node, reader);
+        ports[0]
+    };
+    assert!(pane(&display).port.h > 128);
+    let label = display.host.find("content").unwrap();
+    let content = display.host.snapshot().item(label).unwrap().node;
+    assert!(
+        content.x >= 4. && content.y >= 4.,
+        "reader focus covers text"
+    );
+    key(&mut display, "PageDown", plain, false);
+    let first = pane(&display).offset;
+    assert!(first > 0.);
+    key(&mut display, "ArrowDown", plain, false);
+    assert!(pane(&display).offset > first);
+    key(&mut display, "End", plain, false);
+    let last = pane(&display);
+    assert!((last.content - last.port.h as f32 - last.offset).abs() < 1.);
+    key(&mut display, "Home", plain, false);
+    assert_eq!(pane(&display).offset, 0.);
+    key(&mut display, "Escape", plain, false);
+    visible(&display, 127);
+    assert_eq!(display.host.focus(), display.host.find("preview"));
+    assert_eq!(display.host.text("content").as_deref(), Some(text.as_str()));
+    key(&mut display, "Escape", plain, false);
+    assert!(display.host.find("content").is_none());
+    key(&mut display, "Enter", plain, false);
+    assert_eq!(
+        display.host.text("content").as_deref(),
+        Some("Updated time")
+    );
+    click(&mut display, "expand");
+    assert_eq!(display.host.focus(), display.host.find("reader"));
+    click(&mut display, "preview");
+    assert!(display.host.find("content").is_none());
+    visible(&display, 127);
+    fs::write(path, "tea").unwrap();
     key(&mut display, "ArrowUp", plain, false);
     visible(&display, 126);
     assert_eq!(

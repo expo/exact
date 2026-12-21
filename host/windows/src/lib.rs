@@ -125,9 +125,15 @@ const LINKS: Links = Links {
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
-#[cfg(any(feature = "range-text", feature = "text-export"))]
+#[cfg(any(
+    feature = "range-text",
+    feature = "text-export",
+    feature = "before-unload"
+))]
 const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
     let tables = exact_core_plan::native_tables::NativeTables::DYNAMIC;
+    #[cfg(feature = "before-unload")]
+    let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
     let tables = tables.with_range_text();
     tables
@@ -141,9 +147,12 @@ const fn media_tables<C: Sources>(video: bool) -> exact_core_plan::native_tables
     } else {
         NativeTables::DESKTOP_AUDIO
     };
+    #[cfg(feature = "before-unload")]
+    let tables = tables.with_before_unload();
     let tables = tables
         .with_media_time(C::MEDIA_TIME)
-        .with_media_seek(C::MEDIA_SEEK);
+        .with_media_seek(C::MEDIA_SEEK)
+        .with_media_volume(C::MEDIA_VOLUME);
     if C::TEXT_EXPORT {
         tables.with_text_export()
     } else {
@@ -214,10 +223,17 @@ pub enum MediaFiles {
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// One permanent root owns plain arrows, including consecutive steps
+    /// through the same data. No step may replace the navigation scope.
+    #[cfg(feature = "paired-arrows")]
+    const ROOT_ARROWS: bool = false;
     /// Open a confirmed folder in a new window. Runs on a worker thread.
     #[cfg(feature = "folder-drop")]
     const OPEN_FOLDER: Option<fn(&std::path::Path) -> Result<(), String>> = None;
     const NAMES: &'static [&'static str];
+    /// Root state for consent and root derive for successful completion.
+    #[cfg(feature = "post-attention")]
+    const POST_ATTENTION: Option<(&'static str, &'static str)> = None;
     /// The packaged GET endpoint and its app.json, independent of the loaded plan.
     #[cfg(feature = "loopback")]
     fn local_get(&self) -> Option<&LocalGet> {
@@ -247,6 +263,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Accept fastSeek(id, seconds) on a loaded, timed media element.
     #[cfg(feature = "player")]
     const MEDIA_SEEK: bool = false;
+    /// Apply volume and muted to this window's current audio or video.
+    #[cfg(feature = "player")]
+    const MEDIA_VOLUME: bool = false;
     /// Publish play and pause for this window in the system media panel.
     /// Requires MEDIA_KEYS. Other apps can observe playback status.
     #[cfg(feature = "player")]
@@ -398,6 +417,8 @@ impl LocalGet {
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    #[cfg(all(windows, feature = "before-unload"))]
+    guarded: bool,
     #[cfg(feature = "local-stream")]
     stream: Option<display::PostStream>,
     #[cfg(windows)]
@@ -432,11 +453,31 @@ impl Program {
     }
 
     fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
+        #[cfg(feature = "paired-arrows")]
+        if C::ROOT_ARROWS {
+            let key = exact_plan::EventKind::Key;
+            let mut listeners = exact_core_plan::native_tables::listeners(&plan, key);
+            if !listeners.next().is_some_and(|(_, node)| {
+                node.parent.is_none()
+                    && node.arm.is_none()
+                    && node.node_type == NodeType::View as u8
+            }) || listeners.next().is_some()
+                || plan.handlers.iter().filter(|h| h.event == key).count() != 1
+            {
+                return Err(
+                    "Root arrows need one keydown listener on a permanent root view".into(),
+                );
+            }
+        }
         #[cfg(feature = "picture-preview")]
         let pictures = !C::NAMES.is_empty() && _calls.preview().is_some();
         #[cfg(not(feature = "picture-preview"))]
         let pictures = false;
         let offline = plan.fetches.is_empty();
+        #[cfg(feature = "post-attention")]
+        if C::POST_ATTENTION.is_some() && (offline || _calls.local_post().is_none()) {
+            return Err("post attention requires a packaged POST".into());
+        }
         if !offline {
             #[cfg(not(feature = "loopback"))]
             return Err("Windows preview has no HTTP carrier".into());
@@ -466,10 +507,35 @@ impl Program {
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
         let links = links.with_clipboard_writer(writer);
+        #[cfg(feature = "before-unload")]
+        let guarded = {
+            let event = exact_plan::EventKind::Beforeunload;
+            let mut listeners = exact_core_plan::native_tables::listeners(&plan, event);
+            if let Some((_, node)) = listeners.next() {
+                if node.parent.is_some()
+                    || node.arm.is_some()
+                    || node.node_type != NodeType::View as u8
+                    || listeners.next().is_some()
+                    || plan.handlers.iter().filter(|h| h.event == event).count() != 1
+                {
+                    return Err(
+                        "Windows needs one beforeunload listener on a permanent root view".into(),
+                    );
+                }
+                true
+            } else {
+                false
+            }
+        };
+        #[cfg(all(not(feature = "before-unload"), feature = "range-text"))]
+        let guarded = false;
         #[cfg(feature = "range-text")]
-        let links = if C::SINGLE_INPUT
-            && exact_core_plan::any_command(&plan, |name, _| name == "setRangeText")
-        {
+        let range = C::SINGLE_INPUT
+            && exact_core_plan::any_command(&plan, |name, _| name == "setRangeText");
+        #[cfg(all(not(feature = "range-text"), feature = "before-unload"))]
+        let range = false;
+        #[cfg(any(feature = "range-text", feature = "before-unload"))]
+        let links = if guarded || range {
             Links {
                 native: Some(&const { display_tables() }),
                 ..links
@@ -534,6 +600,10 @@ impl Program {
                 }
                 #[cfg(not(feature = "follow-end"))]
                 Some(ScrollView) => (),
+                #[cfg(not(feature = "slider"))]
+                Some(Control) if exact_core_plan::range_input(&plan, &node) => {
+                    return Err("Enable the slider feature for input type=range on Windows".into());
+                }
                 Some(View | Text | List | Pressable | Control) => (),
                 Some(Image) if pictures => (),
                 Some(Head) => {
@@ -586,6 +656,8 @@ impl Program {
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            #[cfg(feature = "before-unload")]
+            ("close", 0) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::SINGLE_INPUT => false,
@@ -619,6 +691,8 @@ impl Program {
         };
         Ok(Self {
             app,
+            #[cfg(all(windows, feature = "before-unload"))]
+            guarded,
             #[cfg(feature = "local-stream")]
             stream,
             #[cfg(windows)]
@@ -639,6 +713,8 @@ pub enum Input {
     /// A physical extent and DPI for a window with a persistent viewport.
     Resize((u32, u32), u32),
     Down(i32, i32),
+    #[cfg(feature = "slider")]
+    Drag(i32),
     Up(i32, i32),
     /// Secondary press at a client point, or on the focused control.
     Context(Option<(i32, i32)>),
@@ -657,6 +733,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "post-attention"))]
+    attention: Option<Arc<std::sync::Mutex<win32::attention::Attention>>>,
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
@@ -674,6 +752,10 @@ pub struct Targets {
 
 pub struct Message {
     input: Input,
+    #[cfg(all(windows, feature = "slider"))]
+    drag: Option<win32::Drag>,
+    #[cfg(all(windows, feature = "post-attention"))]
+    minimized_at: u64,
     #[cfg(all(windows, feature = "player"))]
     navigation: Option<std::sync::Weak<()>>,
     #[cfg(feature = "fields")]
@@ -692,6 +774,16 @@ impl Targets {
     pub fn capture(&self, input: Input) -> Message {
         Message {
             input,
+            #[cfg(all(windows, feature = "slider"))]
+            drag: None,
+            #[cfg(all(windows, feature = "post-attention"))]
+            minimized_at: if matches!(input, Input::Size(0, 0)) {
+                self.attention
+                    .as_ref()
+                    .map_or(0, |s| s.lock().unwrap().epoch())
+            } else {
+                0
+            },
             #[cfg(all(windows, feature = "player"))]
             navigation: None,
             #[cfg(feature = "fields")]
@@ -734,6 +826,8 @@ impl Viewport {
         }
         let current = self.targets.version.load(Ordering::Acquire);
         Some(match message.input {
+            #[cfg(feature = "slider")]
+            Input::Drag(_) if message.version != current => Input::Cancel,
             Input::Wheel(..) if message.version >= self.wheel_since => message.input,
             Input::Down(..)
             | Input::Up(..)
@@ -875,6 +969,10 @@ impl<C: Sources> Display<C> {
             #[cfg(feature = "loopback")]
             if !program.app.plan().fetches.is_empty() {
                 host.loopback_with(program.app.plan())?;
+                #[cfg(feature = "post-attention")]
+                if let Some((gate, success)) = C::POST_ATTENTION {
+                    host.post_attention(gate, success)?;
+                }
                 #[cfg(feature = "local-stream")]
                 if let Some(stream) = &program.stream {
                     host.stream_with(stream.clone(), |_thread| {
@@ -1109,6 +1207,10 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         }
     }
     let expose = matches!(input, Input::Expose);
+    #[cfg(feature = "slider")]
+    if matches!(input, Input::Size(..) | Input::Resize(..)) {
+        host.pointer_leave();
+    }
     match input {
         Input::Size(w, h) | Input::Resize((w, h), _) if w == 0 || h == 0 => (),
         Input::Size(w, h) | Input::Resize((w, h), _) => {
@@ -1134,6 +1236,8 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
             let (x, y) = position(host, view.as_deref(), px, py);
             host.pointer_down(x, y)?;
         }
+        #[cfg(feature = "slider")]
+        Input::Drag(px) => host.drag_slider(position(host, view.as_deref(), px, 0).0),
         Input::Up(px, py) => {
             let (x, y) = position(host, view.as_deref(), px, py);
             host.pointer_up(x, y)?;
@@ -1188,8 +1292,14 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 return Ok(false);
             }
         }
+        #[cfg(feature = "before-unload")]
+        Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
         Input::Expose | Input::Tick => (),
+    }
+    #[cfg(feature = "before-unload")]
+    if host.take_close() {
+        return Ok(false);
     }
     let mut due = animation
         .as_ref()

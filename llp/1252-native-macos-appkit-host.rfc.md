@@ -83,6 +83,11 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
 2. **One shared Core-product archive selector (`P11`):**
    - The scene generator supplies native property names, style groups and typography fields with the native headers. The Apple build tool uses these lists and the generated kernel identifiers and layout mask to select links independently for each plan.
    - Include the Swift side-table text reader in `Links.swift` for native hints, Tier-2 text or images. The plain text archive omits its C entry point.
+   - A field with a `submit` handler selects native input support on both
+     the `shown` and `inputs` archives. Enable field submission before opening
+     the session so Return works without a scroll view. For fields without
+     a handler, keep the submit entry on `inputs` when native input support
+     is already linked. A plan update can then add a handler.
    - Expose the pure plan-to-archive selection logic from `apple/tool/src/build/{core_product,scene_headers,swift_hooks}.rs` (or a small shared crate/module `exact-apple-tool::core_recipe` used by both `apple/tool` and `host/macos/`, avoiding any second copy of catalogue/cfg/header/piece mapping):
      - Given `(plan, target_triple, development, options)`, returns:
        - **One** primary archive piece (`session`, `shown`, `inputs`, or `transport` — **strictly one `.a` per binary**, because `transport`, `shown`, and `inputs` each embed `exact-apple-session` and linking two causes duplicate `_exact_snapshot_*`/runtime symbols),
@@ -188,6 +193,10 @@ bytes only for the duration of the native call.
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
+
+The Origin session has no field submit entry. Both `exact check macos` and
+`exact build macos` report each field's `submit` handler and suggest moving
+the action to a button's `press` handler.
 
 For each reachable node, check every possible explicit role against the AppKit scene table or the role supplied by its native control (LLP 1258.003 D4). A literal text field type must name a keyboard in the scene table or request a password field. Live field hints follow LLP 1246.000 D1. Checking and building report the same source locations and repairs before creating a bundle.
 
@@ -309,8 +318,12 @@ release window and a virtualized list on the worker.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert and display-only fields and a label, then a successful edit in a release app.
      Two worker limits remain. The engine publishes read-only status for dates but omits it for times, so a read-only time input can still count. An invalid date can stop the probe before it writes a report.
+   - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
+     Count and time an accepted post even when its handler leaves the scene unchanged. Record a refusal in `script.missed` and continue, or return `ok: false` on the socket. A worker can accept a post before applying a draft that removes the field. That submit counts even if the engine later drops it.
+     `seeded_probe_waits_only_for_the_named_mount` checks six refusals and two handlers through both paths. It also checks draft commits with no handler and with a field that disappears. `seeded_worker_probe_misses_text_a_person_cannot_type` checks five refusals and a following submit in a release app on a worker.
    - A packaged probe can pass `--exact-settings-dir <dir>` with `--exact-probe`. Only plans with persisted root slots link the store. Validate the directory before the engine opens and install the session's store with the same app identity, encoding and per-value limit as preferences (LLP 1172.009 E12). An empty directory starts fresh. Reusing it restores the last saved values. Report a directory or save failure before publishing the report, without falling back to preferences. Omitting the flag keeps the app's preferences. `--exact-origin-dir <dir>` selects the collection store independently.
    - If `scroll` or `scroll-settle` cannot find a scroll view at the requested test ID, append the original command to `script.missed` and continue. Do the same when a `scroll` offset is missing or fails to parse as a finite number. Clamp a finite offset to the scroll range and count the step even when the position stays the same. `flat_rows_share_the_document_translation` checks the report and the following action.
+   - A scripted `request-close` step counts when the host posts the request to an open dialog that accepts close requests, even if its `cancel` handler keeps it open. Record a text label, a closed dialog or a dialog with `closedby="none"` in `script.missed` and continue. `seeded_probe_misses_a_close_request_no_open_dialog_receives` checks these refusals, two requests that a guarded dialog’s `cancel` handler refuses, a dialog the request closes and an explicit close followed by a refused request.
    - **Standard menu commands** use the root's optional `-exact-menu-remove` and `-exact-menu-keys` settings while an Exact window is key (LLP 1253.001 D1). Both are literals in the app bundle.
    - **Keyboard & shortcuts:** In Slice 1a/1b, standard `App` (`⌘Q`), `Edit` (`⌘A/X/C/V/Z`), and `Window` (`⌘W/M`) commands use AppKit's native responder-chain `NSMenuItemValidation` (automatically reflecting active text selection and key-window state without needing a revision). Authored Contract shortcuts + custom top-level menus enter in Slice 2 alongside a typed `scene.json` projection (no dead shortcut code in Slice 1, `P9`), answered in O(1) from a root `[KeyChord: [UInt32]]` map inside `SessionView.performKeyEquivalent(with:)` before AppKit walks the view tree.
 
@@ -1372,7 +1385,7 @@ At fixed window size, change the split’s left inset without moving the inspect
 
 In `zoomed_inspector`, measure the scroll limit at 125% zoom with an 880-point window height. Reduce the height to 780 points and scroll one backing pixel past the measured limit. Raise the height to 880 points and return to 780. The clip must stop at the temporary limit and then return within half a backing pixel of the chosen position. On a 2× display one pixel is 0.4 page points.
 
-At 125% zoom, start 2,400 page points down the inspector list. Zoom out to 50%, then return through 75% to 125%. At each stop, show as much of the saved distance as the native clip allows. At 125% the list must return to 2,400. Repeat from 2,100 with additional window, split and pane insets. At 50%, check the last row against the pane’s bottom safe edge. Moving to 600 there must replace the saved distance on return. Moving one backing pixel away from the limit and back selects that limit, even though the final position is unchanged (LLP 1263.001 D1).
+At 125% zoom, start 2,400 page points down the inspector list. Zoom out to 50%, then return through 75% to 125%. At each stop, show as much of the saved distance as the native clip allows. At 125% the list must return to 2,400. Repeat from 2,100 with additional window, split and pane insets. At 50%, check the last row against the pane’s bottom safe edge. Moving to 600 there must replace the saved distance on return. Moving one backing pixel away from the limit and back selects that limit, even though the final position is unchanged (LLP 1263.001 D1). Repeat the return to the limit between AppKit’s live scroll notifications. A two-pixel pull beyond the end and back preserves 2,100. A one-pixel move into the list and back selects the limit.
 
 Preserve the content frame when the toolbar changes and use it to size new windows. Snap each page and its descendants to the presenting window’s pixel grid. Recompute their edges on a change of grid even when the page origin stays fixed. The native hierarchy keeps window and session insets in window points and reads each embedded view’s own insets from AppKit (LLP 1263.000 D6).
 
@@ -1449,11 +1462,13 @@ In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, start 
 
 Count an unchanged extent as zero growth when comparing it with a change in padding. For a 320 by 200 pane, release 84 points on the left and 32 at the top, then add that much content. The document with padding stays 1004 by 832. The offset moves from (684, 632) to (600, 600) to preserve the same item. Compare both axes separately and together with a plain scroll view after AppKit lays out the released edges.
 
-When a horizontal strip inside a page resizes, read its position before changing the frame. Keep the distance from the leading edge for a reader partway through the strip. Keep the last card visible for a reader at the trailing edge. Use the clip view's measured range after placement. If the strip fits or travel falls short, remember which position AppKit clamped. Measure proximity to either edge within half a backing pixel at the clip view's current scale. A reader one backing pixel from an edge is still inside the strip. Preserve that distance even when AppKit clamps it to the end. A new gesture, a horizontal scroll request or reuse cancels the saved position. A change in child count or a document resize alone leaves placement to AppKit. The primary scroll view keeps its own navigation inset handling.
+When a horizontal strip inside a page resizes, read its position before changing the frame. Keep the distance from the leading edge for a reader partway through the strip. Keep the last card visible for a reader at the trailing edge. Use the clip view's measured range after placement. If the strip fits or travel falls short, remember which position AppKit clamped. Measure proximity to either edge within half a backing pixel at the clip view's current scale. A reader one backing pixel from an edge is still inside the strip. Preserve that distance even when AppKit clamps it to the end. Horizontal travel through the document during live scrolling, a horizontal scroll request or reuse cancels the saved position. A change in child count or a document resize alone leaves placement to AppKit. The primary scroll view keeps its own navigation inset handling.
 
-In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, give a 658-point row 580 points of space. Begin at zero, 58 and 78 points. Reserve 82 points on the right, reduce travel to 10, let the whole strip fit, then restore 28, 78 and 238 points of travel. Compare the clip and its report. Check a height change, a move to four points, a live gesture, an append and reuse.
+In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, give a 658-point row 580 points of space. Begin at zero, 58 and 78 points. Reserve 82 points on the right, reduce travel to 10, let the whole strip fit, then restore 28, 78 and 238 points of travel. Compare the clip and its report. Check a height change, a move to four points, a live gesture, an append and reuse. Clamp 58 to 10, scroll one backing pixel toward the start and return to 10 during live scrolling. When travel returns to 78, the clip and its report must both follow the last card to 78.
 
-In a window at 75%, 100%, 125% and 200% page zoom, start one backing pixel from each edge and at the end. Resize a 378-point row from 300 points of space to 368, 384, 218 and 300. At 100% on a 2× display, a reader at 77.5 of 78 points must return to 77.5 when travel reaches 160. Only the reader at 78 follows the new end.
+Use the same constrained offset change that drives scroll reports to distinguish a live movement from an elastic bounce. At 200% zoom remove 40 points of inspector clearance. The clip moves from 728 to 700. If the toolbar returns after a bounce, restore 728. If it returns during the gesture, leave placement to AppKit and compare the clip with a plain scroll view during and after the gesture. Check automatic and fixed indicator margins.
+
+In a window at 75%, 100%, 125% and 200% page zoom, start one backing pixel from each edge and at the end. Resize a 378-point row from 300 points of space to 368, 384, 218 and 300. At 100% on a 2× display, a reader at 77.5 of 78 points must return to 77.5 when travel reaches 160. Only the reader at 78 follows the new end. Repeat the resize from one pixel inside the end with a live scroll at the shorter limit. A stationary gesture or a pull past the end preserves the original distance. Moving one backing pixel into the strip and back selects the last card.
 
 A resized pane can reach under a fixed control while the document's padding and credit stay unchanged. When the host handles the inset, reconcile the view's safe area before releasing the saved clip position. Check both orders of AppKit layout and navigation refresh (LLP 1263 R67). Keep the reader at (91, 91) through a temporary limit of (38, 38) and report the final range of (122, 122) once. A subsequent append alone leaves the position and inset values untouched.
 
@@ -2243,6 +2258,13 @@ label takes 41 points at 1×. Read the window's backing scale at startup,
 attachment and backing changes. Use it both for measurement and for
 aligning the edges of mounted views (LLP 1190 C4, LLP 1250.001 D1).
 
+Read a heading's size and authored weight from its heading row. When a
+text style row is present, `own_weight` marks an explicit weight even
+though the row's weight is zero. Without an explicit weight, use the
+text style's default if present and the heading's default otherwise.
+Select the weight override for a literal heading or a computed role.
+Hello and a label with only the status role omit it.
+
 The AppKit tests `mail::list_fonts_on_appkit` and `mail::list_fonts_on_main`
 compare the published width to the pixel-rounded CoreText advance of the
 drawn label at both ends of an 80-row list. They check the face, a
@@ -2250,8 +2272,10 @@ missing family, a missing glyph, an intermediate weight, italic serif
 text and equal widths for tabular digits. `mail::system_label_widths_on_appkit`
 and `mail::system_label_widths_on_main` check all 24 widths and origins
 against the drawn fonts in a wide row and a narrow wrapping row after a
-weight change. They check italic text on either side of a system face
-transition and alternate 1× and 2× without resizing the viewport.
+weight change. They compare a 31-point heading at weights 400 and 700
+with the matching system fonts while an unweighted heading stays regular.
+They check italic text on either side of a system face transition and
+alternate 1× and 2× without resizing the viewport.
 The scale change can arrive as a partial revision. Align every mounted
 view to the new grid even when its layout box did not change. The same
 windows check a nested button and its adjoining divider after fractional

@@ -20,6 +20,33 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    pub(super) fn take_mail(&self) -> Vec<Mail> {
+        #[cfg(feature = "paired-arrows")]
+        if self.defer_replies {
+            return Vec::new();
+        }
+        self.mailbox.take()
+    }
+
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn set_fold_geometry(&mut self, folded: bool, x: u32, width: u32) -> Result<(), String> {
+        self.engine.set_fold_geometry(folded, x, width);
+        self.settle()
+    }
+
+    pub fn request_close(&mut self) -> Result<bool, String> {
+        self.prevented = false;
+        if self.engine.dispatch_before_unload()? {
+            self.settle()?;
+        }
+        Ok(self.closed || !self.prevented)
+    }
+
+    pub fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.closed)
+    }
+
     /// Refill a locally drawn list before resolving the press. Only the
     /// final state is frozen. The list program excludes scroll handlers.
     #[cfg(feature = "desktop")]
@@ -60,6 +87,7 @@ where
     pub fn set_dark(&mut self, dark: bool) {
         if self.dark != dark {
             self.dark = dark;
+            self.restore_panes();
             self.refresh_navigation();
             self.stale = true;
         }
@@ -75,6 +103,30 @@ where
             return None;
         }
         Some((colors.role(Field)?, colors.role(FieldText)?))
+    }
+
+    pub(super) fn restore_panes(&mut self) {
+        if self.engine.inactive_panes().is_some() {
+            self.snapshot.restore_panes();
+        }
+    }
+
+    pub(super) fn inactive_pane(&self, node: u32) -> bool {
+        let owns = |root| root == node || self.inside(node, root);
+        self.engine.inactive_panes().is_some() && self.snapshot.inactive_panes().any(owns)
+    }
+
+    pub(super) fn project_panes(&mut self) {
+        if let Some(panes) = self.engine.inactive_panes() {
+            self.snapshot.restore_panes();
+            let dialogs = crate::paint::open_dialogs(&self.companion);
+            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            self.snapshot.cover_panes(panes, dialogs.chain(menus));
+            self.navigation
+                .hidden
+                .extend(self.snapshot.inactive_panes());
+            self.focus = self.focus.filter(|&id| !self.inactive_pane(id));
+        }
     }
 
     pub(super) fn refresh_navigation(&mut self) {
@@ -95,6 +147,7 @@ where
             });
         }
         self.navigation = navigation;
+        self.project_panes();
         self.navigation.back = self.engine.back_top_visit().is_some();
         if self.editor.as_ref().is_some_and(|e| {
             let field = e.field;
@@ -210,10 +263,7 @@ where
                 continue;
             }
             match name {
-                Aimed::Focus => {
-                    self.focus = Some(node);
-                    self.stale = true;
-                }
+                Aimed::Focus => self.set_focus(Some(node)),
                 Aimed::Reveal => self.reveal(node),
                 #[cfg(feature = "commands")]
                 Aimed::Edit(_) => (),
@@ -340,6 +390,65 @@ where
     /// focus is shown where a key put it; where a pointer put it, only a field shows it.
     pub fn stage(&self) -> Painted {
         self.stage_with(|_, _, _| false)
+    }
+
+    pub(super) fn deliver_fetch(&mut self, capability: Capability, reply: Reply) {
+        #[cfg(feature = "loopback")]
+        if let Some(local) = &mut self.loopback {
+            local.finished(&capability);
+        }
+        self.http.finished(&capability);
+        #[cfg(feature = "post-attention")]
+        let success = matches!(
+            reply,
+            Reply::Response {
+                status: 200..=299,
+                ..
+            }
+        );
+        let _result = self.engine.deliver(&capability, reply);
+        #[cfg(feature = "post-attention")]
+        if let Some(a) = self.loopback.as_mut().and_then(|l| l.attention.as_mut()) {
+            if a.ticket == Some(capability.ticket()) {
+                a.ticket = None;
+                a.ready = success
+                    && _result == Verdict::Accepted
+                    && self.engine.derive_by_name(a.success) == Some(&Value::Bool(true));
+            }
+        }
+    }
+
+    /// Check per-request consent at submission and the app's success
+    /// condition when that same POST delivers its terminal response.
+    #[cfg(feature = "post-attention")]
+    pub fn post_attention(
+        &mut self,
+        gate: &'static str,
+        success: &'static str,
+    ) -> Result<(), String> {
+        let local = self
+            .loopback
+            .as_mut()
+            .ok_or("post attention requires loopback")?;
+        let off = Some(&Value::Bool(false));
+        if self.engine.slot_by_name(gate) != off || self.engine.derive_by_name(success) != off {
+            return Err("post attention needs a boolean state and derive that start false".into());
+        }
+        local.attention = Some(crate::reads::PostAttention {
+            gate,
+            success,
+            ticket: None,
+            ready: false,
+        });
+        Ok(())
+    }
+
+    #[cfg(feature = "post-attention")]
+    pub fn take_post_attention(&mut self) -> bool {
+        self.loopback
+            .as_mut()
+            .and_then(|l| l.attention.as_mut())
+            .is_some_and(|a| std::mem::take(&mut a.ready))
     }
 
     pub fn root_string(&self, name: &str) -> Option<&str> {
@@ -491,6 +600,8 @@ where
             focus,
             caret,
             typed: &self.typed,
+            #[cfg(feature = "slider")]
+            slider: self.slider_position(),
             pictures: &self.given,
             size: self.size,
         }

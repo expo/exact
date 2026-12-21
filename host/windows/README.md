@@ -28,6 +28,21 @@ the window the default title, **Exact**.
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
 
+## Protect a draft on close
+
+Enable `before-unload` on `exact-windows`. Put one `beforeunload` listener
+on the permanent root view. The app decides whether to keep the window
+open. In [Sheet](../../apps/sheet/app.contract), the action calls
+`preventDefault()` when the table has edits or the draft has changed.
+It focuses **Keep editing** and leaves the native input mounted.
+The **Discard and close** button calls `close()` to exit directly.
+
+Check the decision in the action that calls `close()`. Withdraw the offer
+when an edit arrives. Windows checks the native draft revision again
+before exiting. Finish text composition or a save before retrying Close.
+This hook covers ordinary window close requests. A crash or Windows
+shutdown can still lose work.
+
 ## Follow the Windows colour scheme
 
 Enable `system-theme` for a packaged display. Files, Player, Sheet and
@@ -42,6 +57,30 @@ reloading the document. Windows draws the title bar. A dark input or
 textarea uses the desktop Field and FieldText colours. Changing the
 scheme keeps the native editor and its draft. Contrast themes need
 separate testing.
+
+## Adjust a value on a slider
+
+Enable `slider` on `exact-windows`. Give a horizontal range input a
+label, a numeric value, bounds, a step and room for the thumb.
+
+```text
+component Level:
+  state level = 4
+  action setLevel(v: number):
+    level = v
+  view:
+    column padding=12:
+      input type="range" value=level min=0 max=10 step=2 change=setLevel aria-label="Level" width="100%" height=28
+      text `Level ${level}`
+```
+
+Dragging previews the position locally. Release to commit. Escape
+cancels the drag. A committed adjustment dispatches `input` and then
+`change` with the value rounded to the step. Update the bound value
+in your handler. Use `change` alone for work such as a media seek.
+The focused slider takes the arrows, Page Up, Page Down, Home and
+End before other unmodified shortcuts. Each key press makes one
+adjustment. This preview has no UI Automation range provider.
 
 ## Answer a Contract resource in a packaged app
 
@@ -120,12 +159,27 @@ Keep the list within 64 KiB. Player accepts LF or CRLF and an optional
 UTF-8 byte order mark. A missing or extra track prevents playback.
 
 Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
-queue. Once the duration appears, press Left or Right to move ten
-seconds back or forward. The buttons work while paused too. Player
+queue. Once the duration appears, click the timeline or drag its thumb.
+Release to seek. Escape cancels a drag. With the timeline focused, use
+the arrows for one second at a time. Page Up goes forward about a tenth
+of the track. Page Down goes back. Home and End go to the ends.
+When neither slider has focus, Left and Right skip ten seconds.
+The timeline and buttons work while paused too. Player
 aims for the start or the last full second near the ends. The decoder
-can land nearby. Select a track title to play it. Playback continues while minimized
-and stops at the end of the queue. If Windows cannot decode a track,
-choose another row or press Play to retry.
+can land nearby. Select a track title to play it. Playback continues
+while minimized and stops at the end of the queue by default.
+
+Use the shorter slider to set the volume for this window. The arrows
+move one percentage point at a time. Choose **Mute** or press Ctrl+M
+to silence playback. While muted, adjust the slider to choose how loud
+the next unmute will be. Both settings carry over to the next track.
+
+Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
+**Repeat one** and **Repeat off**. Repeat all returns to the first
+track after the last. Repeat one replays the current track until
+you change modes or select a different track. Next and Previous
+still work. A playback error stops even in repeat mode. Choose
+another track or press Play to retry.
 
 To change the order without interrupting playback, choose **Play next**
 beside a track. It moves to the spot marked **Up next**. Previous,
@@ -152,6 +206,14 @@ Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
 in a `keydown` action to set the state directly.
 
+Set `Sources::MEDIA_VOLUME` to bind `volume` and `muted` on audio
+or video. Volume runs from 0 to 1 and defaults to 1. For example,
+a percentage slider can supply the level even while paused.
+
+```text
+audio track.id paused=paused volume=(level / 100) muted=muted ended=finish error=reject
+```
+
 To read directly from local files, implement `Sources::media` and return
 `MediaFiles::Selected` with private IDs mapped to
 [LocalTrack](src/win32/stream.rs) handles. Check the combined size
@@ -173,7 +235,10 @@ With `Sources::MEDIA_TIME` and `Sources::MEDIA_SEEK`, name an audio or
 video element with an `id` and call `fastSeek` from an action. Pass
 the absolute position in seconds. Leave the control unavailable until
 a positive duration arrives. A seek never starts playback. The position
-reported by `timeupdate` can move backward after a seek.
+reported by `timeupdate` can move backward after a seek. After the last
+pending seek lands, expect a position even if the displayed second
+did not change. Player keeps just the latest timeline adjustment while
+waiting for this event.
 
 ```text
   action back:
@@ -252,6 +317,19 @@ changes to **Reply ready** when a complete answer arrives. After
 Stop, a failed request or an invalid answer, look for **Reply incomplete**.
 The title contains no message text or model name.
 
+For one reply, choose **Flash off** in Review. Check that it reads
+**Flash on**, send the question and minimize the window. When the
+reply is ready, Local Chat asks Windows to flash the taskbar button
+once. Restoring the window clears the request. A failed or stopped
+reply stays quiet. Each new review starts with the option off.
+
+To offer this in another packaged local form, enable `post-attention`.
+Set `Sources::POST_ATTENTION` to the names of a boolean state for
+consent and a boolean derive for a complete response. Start both
+false. Reset consent on each new review. The display checks the
+state when it admits the POST and checks the derive when it accepts
+that request's final response.
+
 To watch an answer arrive, choose **Stream off** during Review.
 Check that it reads **Stream on**, then choose **Send once**.
 The choice lasts until you change it or choose **Models**. Use
@@ -279,11 +357,19 @@ The answer opens below a one-line preview of your question. Choose
 Page Up and Page Down move through the focused text. A reply can
 arrive while you type without taking focus from the draft.
 
-Use **Older**, **Newer** and **Latest** to read earlier replies
-without losing your draft. The window keeps up to eight earlier
+Choose **History** or press Ctrl+H to see earlier questions and
+replies in order. Select an exchange to read the full answer.
+Press Escape to return without changing the selection. **Older**,
+**Newer** and **Latest** step through replies without changing
+your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting
-a review leaves history and shows just the draft. Choosing **Models**
-or closing the window clears the history.
+a review leaves history and shows just the draft.
+
+Before clearing a conversation, **Models** offers **Keep chat** or
+**Clear and switch**. Switching keeps the draft. Closing the window
+clears both the chat and the draft. Press Escape at either prompt
+to go back. Typing in the editor also cancels the choice. To keep
+the complete exchanges on disk, export them first.
 
 **Copy reply** puts just the displayed answer on the Windows
 clipboard. Clipboard history may keep a copy. **Save as .md** lets
@@ -549,7 +635,7 @@ disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
 one step. The table must still fit in 512 rows, 26 columns and
-3,072 cells including blanks.
+6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
@@ -559,10 +645,16 @@ Apply the draft before choosing **Save a copy** or pressing
 Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
-towards the 64 KiB limit. The original stays unchanged. The window
-still marks changes against it and discards them on close.
+towards the 64 KiB limit. The original stays unchanged. Sheet still
+asks before discarding changes when you close the window. Choose
+**Keep editing** or press Escape to return to the table. To discard
+the changes, tab from **Keep editing** to **Discard and close** and
+press Enter.
 
-Use the arrows, Home and End to move.
+Use the arrows, Home and End to move. In the grid, Ctrl+Arrow moves
+to the end of a block of values. Across a gap it finds the next
+filled cell, or the table edge if the rest is empty. A formula
+counts as filled even when it reports an error.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
 Click a column letter or press Ctrl+Space in the grid to select the
@@ -611,11 +703,12 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 512 rows,
-26 columns and 3,072 cells. Count missing cells in short rows too.
-For example, a table spanning A through Z can have up to 118 rows.
-Omit null characters. The original file stays
-unchanged. Sheet recalculates after each applied change.
+The preview opens up to 64 KiB, 512 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. A table can span
+12 columns at 512 rows or all 26 columns at 236 rows. Press End to
+reach the last cell even when its column starts outside the view.
+Omit null characters. The original file stays unchanged.
+Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -731,13 +824,34 @@ or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
+In a text preview, choose **Expand** or press Ctrl+Enter. Page Down,
+Page Up, Home, End and the vertical arrows now scroll the text.
+Press Escape or Ctrl+Enter to bring the selected row back into view
+and keep the preview open. Press Escape again to close it. **Hide**
+closes either view in one step.
+
+When building a reading view, leave padding inside a focusable
+scroll area. Windows draws the focus outline inside its edges.
+Files reserves six pixels on each side of the expanded text.
+
 Choose **Photos** to see up to four pictures from the filtered page.
-Start at a selected picture or the first match. Use Left and Right
-to select a picture, then Enter to preview it. Page Up and Page Down
-switch groups. Escape closes the preview, then returns to the list
-at the selected file. Changing the filter also closes Photos.
+Start at a selected picture or the first match. Left and Right move
+one picture at a time across groups on this page. Press Enter to
+preview a picture. Enlarge the window to see more detail. Left and
+Right now open the adjacent previews.
+Page Up and Page Down switch groups and close the preview.
+Escape closes the preview, then returns to the list at the selected
+file. Changing the filter also closes Photos.
 An unavailable picture keeps its name and place. Choose **Preview**
 to try reading it again. Files skips offline data in a chosen folder.
+
+Files enables `paired-arrows` and sets `Sources::ROOT_ARROWS` to
+keep two matching arrow presses queued on the same frame. Opt in
+only when a single permanent root handles navigation and both steps
+operate on the same collection. Consume each step with `preventDefault()`.
+Changing focus cancels the second step. A fast reply to the first
+step waits until the display checks the next queued message.
+Modifiers and auto-repeat keep individual dispatch.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -775,6 +889,11 @@ the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages
 and name searches. It keeps any new text you typed in the filter.
+Choose **Forward** or press Alt+Right or Browser Forward in the list
+to retrace those steps. The folder must still appear on the current
+page under the same name. After a text search, Forward opens page one
+without scanning file contents. Opening a folder directly, Up, Home
+and End search clear the forward history.
 Alt+Up opens the parent folder on its first page without filters.
 Ctrl+Home returns to the starting folder and clears the history.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
@@ -866,7 +985,7 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features documents
+cargo build --release -p exact-windows-form --features format-bar
 Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
 cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
 .\target\release\Notes.exe
@@ -877,10 +996,18 @@ Keep the executable and plan together. Choose up to eight local
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 
-From a note, choose **File → Open** or press Ctrl+O. The picker runs
-in a separate process. Choose another note or type a new name. Cancel
-to keep working in the current window. **File → Close** or Ctrl+W
-closes just that window.
+Use UTF-8 with or without a byte order mark. Notes keeps an existing
+mark on save and Save As. Heading navigation and text selection start
+at the first character after the mark. The 16 MiB limit includes it.
+
+From a note, choose **File → New** or press Ctrl+N. Choose an unused
+name in a local folder. Notes creates an empty Markdown file before
+you type. Closing it without typing leaves the empty file in place.
+You can also run `.\Notes.exe --new` to start at this picker.
+
+Use **File → Open** or Ctrl+O for an existing note. Both pickers run
+in a separate process. Cancel to keep working in the current window.
+**File → Close** or Ctrl+W closes just that window.
 
 Use test copies. The editor saves automatically, including on close.
 A dot before the file name means a save is pending. Choose **File → Save**
@@ -895,7 +1022,13 @@ original. Undo still works in the new file. If you cancel or pick a
 name that is taken, automatic saving continues in the original unless
 that file also failed to save.
 
-Select text and open **Format** with Alt+O. Choose Bold, Italic,
+Select text and choose **Bold**, **Italic** or **Code** above the
+note. Tab moves from the note to the first button. Press Enter to
+apply the command or Escape to return to the note. If space runs
+out, use the Format menu. Build with `documents` alone to omit
+the buttons.
+
+Open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
 italic directly. Markdown markers stay visible. Ctrl+Z undoes the
 formatting in one step.
