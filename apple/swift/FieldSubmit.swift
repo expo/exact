@@ -28,7 +28,7 @@ extension SessionView {
       field.inputAccessoryView = nil
       return true
     }
-    let title = field.returnKeyType == .next ? nextFieldTitle : nil
+    let title = nextFieldTitle.flatMap { field.returnKeyType == .next ? $0 : nil }
     let action = #selector(UITextField.submitFromAccessory)
     func submitButton() -> UIBarButtonItem {
       guard let title else {
@@ -42,7 +42,7 @@ extension SessionView {
     // The keyboard window does not inherit the field's accent color.
     if let accessory = field.inputAccessoryView {
       if accessory.tintColor != field.tintColor { accessory.tintColor = field.tintColor }
-      if let toolbar = accessory as? UIToolbar, var items = toolbar.items,
+      if nextFieldTitle != nil, let toolbar = accessory as? UIToolbar, var items = toolbar.items,
         let item = items.last, item.action == action, item.title != title
       {
         items[items.count - 1] = submitButton()
