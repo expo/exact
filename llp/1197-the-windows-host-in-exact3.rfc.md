@@ -397,6 +397,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the selected files. Only the window's map resolves a track ID.
     Pass the bytes to [MediaSource.CreateFromStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream).
     Never interpret a Contract source as a path or URL.
+  - A selected `.m3u8` document can supply the opening order for
+    explicitly chosen tracks. Accept one UTF-8 list up to 64 KiB
+    alongside the 32 tracks. Match every entry to an exact selected
+    filename once. Refuse partial matches, extras, repeats, names
+    with equal uppercase forms, directives and path syntax. Open only
+    the original selected paths. Never pass playlist text to a file
+    or network API. [Check](../host/windows/tests/player/app.rs)
+    unselected siblings, Unicode, extra entries and the track limit.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
     clock and pause state when the current position changes. Restore

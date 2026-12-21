@@ -89,6 +89,28 @@ Select WAV, MP3 or MP4 files in the dialog, or pass the paths
 on the command line. Player reads up to 32 files totaling at most
 64 MiB at launch. Later edits take effect the next time you open them.
 
+To open a saved order, choose one UTF-8 `.m3u8` file **together with**
+all the tracks it lists. In the picker, hold Ctrl to add individual
+files. The playlist only orders the selected tracks. In PowerShell,
+pass the tracks and playlist in any order.
+
+```powershell
+.\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
+```
+
+Put the following two lines in Mix.m3u8.
+
+```text
+Evening.mp3
+Morning.wav
+```
+
+Use one exact filename per line, including the extension and original
+case. Use unique names even when ignoring case. Leave out paths, URLs,
+directives, blank lines, leading and trailing spaces, `#` and `%`.
+Keep the list within 64 KiB. Player accepts LF or CRLF and an optional
+UTF-8 byte order mark. A missing or extra track prevents playback.
+
 Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
 queue. Once the duration appears, press Left or Right to move ten
 seconds back or forward. The buttons work while paused too. Player
