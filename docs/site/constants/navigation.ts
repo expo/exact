@@ -159,7 +159,7 @@ export const sections: NavSection[] = [
         route: 'testing',
         path: '/docs/learn/testing',
         source: 'site/pages/testing.md',
-        description: 'Write Contract tests, run them without a device, and let exact verify walk every screen and request.',
+        description: 'Write Contract tests, run them without a device, and use exact verify to explore screens and requests.',
       },
     ],
   },
@@ -531,7 +531,7 @@ export const homeCards: { route: string; path: string; title: string; descriptio
     route: 'testing',
     path: '/docs/learn/testing',
     title: 'Test an app',
-    description: 'Write Contract tests, run them without a device, and let exact verify walk every screen and request.',
+    description: 'Run Contract tests without a device and check how your app handles failed requests.',
     icon: 'symbol:icon.check',
   },
   {
