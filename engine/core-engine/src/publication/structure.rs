@@ -531,7 +531,7 @@ impl Built {
                         self.links,
                         numbers,
                         &last.rows,
-                        &core.reader(),
+                        core,
                     )?;
                 }
             }

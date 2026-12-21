@@ -707,7 +707,6 @@ pub(super) struct Dialogs {
     pub refuse_rebuild: bool,
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
-    /// Each authored id's nodes; a close command resolves to the first.
     targets: NamedNodes,
     parts: BTreeMap<u32, (Properties, bool)>,
 }
@@ -912,7 +911,7 @@ impl Dialogs {
         links: Option<NativeTables>,
         numbers: &NodeNumbers,
         rows: &PublishedRows,
-        reader: &ReaderProjection,
+        core: &exact_core::CoreSession,
     ) -> Result<(), String> {
         use exact_scene::{Dialog, DialogPart, Invocation};
         #[cfg(test)]
@@ -921,6 +920,7 @@ impl Dialogs {
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
         tables.sides.context_menus.clear();
+        let reader = &core.reader();
         let popovers_presented = cfg!(exact_host_appkit);
         // The projection has already placed every row, including rows shifted by splices.
         let item_at = |node| {
@@ -936,8 +936,39 @@ impl Dialogs {
         } else {
             self.menus(reader, &tables.sides, item_at)?
         };
-        let resolve = |name: &Text| name.with_str(|id| self.targets.get(id)?.first().copied());
-        let invocation = |props: &Properties| -> Result<Option<(u32, u32)>, String> {
+        // Index repeated ids once. An action inside a nested list can still
+        // dismiss a panel belonging to an enclosing row.
+        let scope = |node| {
+            numbers
+                .id(node)
+                .map(|slot| exact_core_plan::native_tables::invocation_scope(core, slot))
+                .unwrap_or_default()
+        };
+        let mut repeated = BTreeMap::new();
+        for (name, nodes) in &self.targets {
+            if nodes.len() > 1 {
+                let mut rows = BTreeMap::new();
+                for &node in nodes {
+                    rows.entry(scope(node)).or_insert(node);
+                }
+                repeated.insert(name.as_str(), rows);
+            }
+        }
+        let invocation = |node, props: &Properties| -> Result<Option<(u32, u32)>, String> {
+            let resolve = |name: &Text| {
+                name.with_str(|id| {
+                    let Some(rows) = repeated.get(id) else {
+                        return self.targets.get(id)?.first().copied();
+                    };
+                    let mut keys = scope(node);
+                    loop {
+                        if let Some(&target) = rows.get(&keys) {
+                            return Some(target);
+                        }
+                        keys.pop()?;
+                    }
+                })
+            };
             if let Some((cmd, id)) = command_of(props) {
                 let Some(target) = resolve(&id) else {
                     return Ok(None);
@@ -999,7 +1030,7 @@ impl Dialogs {
                     continue;
                 }
             }
-            if let Some((target, cmd)) = invocation(props)? {
+            if let Some((target, cmd)) = invocation(node, props)? {
                 side(&mut tables.sides, Invocation::new(node, target, cmd));
             }
         }

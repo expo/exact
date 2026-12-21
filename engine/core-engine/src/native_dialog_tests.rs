@@ -44,7 +44,7 @@ fn dialog_rows_follow_published_positions() {
             None,
             &numbers,
             &rows,
-            &ReaderProjection::default(),
+            &exact_core::CoreSession::new(1),
         )
         .unwrap();
     assert_eq!(tables.sides.dialogs[&7].1, "Outer");
@@ -60,7 +60,7 @@ fn dialog_rows_follow_published_positions() {
             None,
             &numbers,
             &rows,
-            &ReaderProjection::default()
+            &exact_core::CoreSession::new(1)
         )
         .is_err());
     rows.remove(title);
@@ -70,7 +70,7 @@ fn dialog_rows_follow_published_positions() {
             None,
             &numbers,
             &rows,
-            &ReaderProjection::default()
+            &exact_core::CoreSession::new(1)
         )
         .is_err());
 }
@@ -169,5 +169,30 @@ fn popover_commands_publish_the_same_invocations_as_target_actions() {
             inv.command,
             exact_scene::native_command(&format!("{action}-popover")).unwrap()
         );
+    }
+}
+
+#[test]
+fn repeated_targets_belong_to_the_invoking_row() {
+    let mut host = presented(
+        r#"component App
+  view
+    column
+      for id in ["A", "B"] key=id
+        column
+          button "Open" popovertarget="m" testId=id
+          column id="m" popover="auto" testId=`menu-${id}`
+            button "Done" commandfor="m" command="hide-popover" testId=`done-${id}`
+"#,
+    );
+    for (row, done, menu) in [("A", "done-A", "menu-A"), ("B", "done-B", "menu-B")] {
+        let target = host.node(menu);
+        for name in [row, done] {
+            let button = host.node(name);
+            assert_eq!(
+                host.scene.row::<Invocation>(button).unwrap().0.target,
+                target
+            );
+        }
     }
 }

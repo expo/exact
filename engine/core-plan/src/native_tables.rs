@@ -204,6 +204,20 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     })
 }
 
+/// The ordered list keys of a mounted node. The frame address also contains
+/// position, branch and component indices, which are local to each declaration.
+#[cfg(exact_native)]
+pub fn invocation_scope(core: &exact_core::CoreSession, slot: exact_core::SlotId) -> Vec<&str> {
+    match core.repeated_row(slot).and_then(|row| row.key(0)) {
+        Some(exact_core::keyed::Scalar::Utf8(address)) => {
+            exact_core_regions::template::occurrences(address)
+                .filter(|key| key.contains(':'))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
 /// between `engine/core-engine` (`Dialogs::entry`/`publish`) and `apple/tool` (`admit_ios_plan`).
 #[inline]

@@ -455,7 +455,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            dialogs.publish(&mut tables, native_links, numbers, &rows, &reader)?;
+            dialogs.publish(&mut tables, native_links, numbers, &rows, core)?;
         }
         #[cfg(exact_native)]
         if self.reorder {
@@ -644,7 +644,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 self.native.copied(),
                 numbers,
                 &next.rows,
-                &reader,
+                core,
             )?;
         }
         Ok(next)
