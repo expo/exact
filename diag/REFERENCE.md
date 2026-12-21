@@ -2215,6 +2215,47 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="build.entitlements-conflict"></a>
+### `build.entitlements-conflict`
+
+The Mac build cannot safely replace the entitlements plist. finding, error; emitted by cli.
+
+```text
+An unsigned Mac build with Sign in with Apple writes a plist beside the app
+for external signing. Exact preserves an existing plist if its contents differ
+from the recorded digest or the record is missing or invalid. Move the plist
+aside and rebuild to regenerate it, or choose a fresh directory with `--out`.
+
+Failing input:
+  --- app.contract
+  use read from "local/probe"
+  component App:
+    mutation answer as shape string
+    action start:
+      send answer = read()
+    view:
+      button "Read" press=start
+  --- app.json
+  {"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}
+  $ exact build macos --unsigned --out out
+  --- modules/probe/macos/Probe.swift
+  // The builder checks the existing plist before compiling this provider.
+  --- modules/probe/module.contract
+  module:
+    requires signin.apple
+    async read() -> string
+  --- out/Probe.entitlements.plist
+  <plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>
+
+Its record:
+  error[build.entitlements-conflict] finding: The Mac build cannot safely replace the entitlements plist
+    Exact preserved `out/Probe.entitlements.plist` because its digest record is missing. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.
+    fix       Rebuild after moving the plist: exact build macos --unsigned --out out [a step to complete]
+    doc       diag/REFERENCE.md#build.entitlements-conflict
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="build.producer-unavailable"></a>
 ### `build.producer-unavailable`
 

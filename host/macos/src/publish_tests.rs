@@ -51,7 +51,7 @@ mod signing {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn replace(out: &Path, name: &str, external: bool) -> Result<(), String> {
+    fn replace(out: &Path, name: &str, external: bool) -> Result<(), BuildError> {
         let stage = tempfile::tempdir_in(out).unwrap();
         let app = stage.path().join(format!("{name}.app"));
         fs::create_dir(&app).unwrap();
@@ -76,7 +76,9 @@ mod signing {
         fs::set_permissions(&sidecar, fs::Permissions::from_mode(0)).unwrap();
         replace(out, "Hello", false).unwrap();
         fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(replace(out, "Hello", true).unwrap_err().contains("--out"));
+        assert!(
+            matches!(replace(out, "Hello", true), Err(BuildError::EntitlementsConflict(path, _)) if path == sidecar)
+        );
         assert_eq!(fs::read_to_string(sidecar).unwrap(), "unrelated");
     }
 
@@ -109,13 +111,68 @@ mod signing {
         fs::write(&sidecar, &edited).unwrap();
         replace(out, "Sample", false).unwrap();
         assert_eq!(fs::read_to_string(&sidecar).unwrap(), edited);
-        fs::write(out.join("Sample.app/version"), "previous").unwrap();
-        assert!(replace(out, "Sample", true).unwrap_err().contains("--out"));
-        assert_eq!(
-            fs::read(out.join("Sample.app/version")).unwrap(),
-            b"previous"
-        );
-        assert_eq!(fs::read_to_string(sidecar).unwrap(), edited);
+    }
+
+    fn signing_conflict(reason: &str, change: impl FnOnce(&Path, &Path)) {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path();
+        fs::create_dir(out.join("work")).unwrap();
+        let plist = out.join("Sample.entitlements.plist");
+        let receipt = out.join("work/Sample.entitlements.sha");
+        let app = out.join("Sample.app/version");
+        replace(out, "Sample", true).unwrap();
+        fs::write(&app, "previous").unwrap();
+        let generated = fs::read(&plist).unwrap();
+        let digest = fs::read(&receipt).unwrap();
+        change(&plist, &receipt);
+        let contents = || (fs::read(&plist).unwrap(), fs::read(&receipt).ok());
+        let saved = contents();
+        let error = replace(out, "Sample", true).unwrap_err();
+        assert_eq!(fs::read(app).unwrap(), b"previous");
+        assert_eq!(contents(), saved);
+        assert!(matches!(&error, BuildError::EntitlementsConflict(path, _) if path == &plist));
+        let error = error.to_string();
+        for detail in [
+            "Sample.entitlements.plist",
+            reason,
+            "Move",
+            "regenerate",
+            "--out",
+        ] {
+            assert!(error.contains(detail), "{error}");
+        }
+        fs::rename(&plist, out.join("saved.plist")).unwrap();
+        replace(out, "Sample", true).unwrap();
+        assert_eq!(fs::read(plist).unwrap(), generated);
+        assert_eq!(fs::read(receipt).unwrap(), digest);
+    }
+
+    #[test]
+    fn seeded_signing_conflict_edited_plist() {
+        signing_conflict("does not match", |plist, _| {
+            fs::write(plist, "edited").unwrap()
+        });
+    }
+
+    #[test]
+    fn seeded_signing_conflict_missing_receipt() {
+        signing_conflict("digest record is missing.", |_, receipt| {
+            fs::remove_file(receipt).unwrap()
+        });
+    }
+
+    #[test]
+    fn seeded_signing_conflict_corrupt_receipt() {
+        signing_conflict("digest record is invalid", |_, receipt| {
+            fs::write(receipt, "truncated").unwrap()
+        });
+    }
+
+    #[test]
+    fn seeded_signing_conflict_wrong_digest() {
+        signing_conflict("does not match", |_, receipt| {
+            fs::write(receipt, "0".repeat(64)).unwrap()
+        });
     }
 
     #[test]

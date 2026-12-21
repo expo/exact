@@ -329,6 +329,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
 pub enum BuildError {
     Admission(String),
     AppleSignIn,
+    EntitlementsConflict(PathBuf, &'static str),
     Presentation(Box<PresentationFailure>),
     Tool(String),
 }
@@ -366,6 +367,11 @@ impl std::fmt::Display for BuildError {
             Self::AppleSignIn => write!(
                 f,
                 "Sign in with Apple needs a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {APPLE_SIGN_IN_PROFILE}"
+            ),
+            Self::EntitlementsConflict(path, reason) => write!(
+                f,
+                "Exact preserved `{}` because {reason}. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.",
+                path.display()
             ),
             Self::Admission(message) | Self::Tool(message) => f.write_str(message),
             Self::Presentation(failure) => {
@@ -588,7 +594,6 @@ pub fn build_artifacts(
     build_compiled(
         &app_dir, config, options, compiled, release, None, documents, None,
     )
-    .map_err(BuildError::Tool)
 }
 
 fn build_compiled(
@@ -600,7 +605,7 @@ fn build_compiled(
     generation: Option<u64>,
     documents: Vec<(usize, String)>,
     mut decision: Option<(&Path, serde_json::Value)>,
-) -> Result<(MacosProduct, Option<MacosPackage>), String> {
+) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let plan = &compiled.plan;
     let origin = compiled.origin_envelope.as_deref();
     let packages = &compiled.packages;
@@ -647,6 +652,16 @@ fn build_compiled(
     })?;
     let stage = package::private_stage(&out_dir, ".mac-build-")?;
     let stage_root = stage.path();
+    let exec_name = config.executable_name();
+    let stage_bundle = stage_root.join(format!("{exec_name}.app"));
+    let entitlements = if packages.apple_sign_in {
+        // Refuse before compiling native code. Publication checks again in case of a later edit.
+        let file = publish::signing_input(&stage_bundle);
+        publish::check_signing_input(&out_dir, &file, true)?;
+        file
+    } else {
+        work_dir.join("ModuleEntitlements.plist")
+    };
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
     let delivery_json = delivery::prepare(
@@ -772,8 +787,6 @@ fn build_compiled(
     // 3. Compile Clock.c and link the Swift AppKit presenter against the single Rust archive.
     let (sdk, swift_triple, clock_o) = compile_clock(&work_dir, &config.minimum_os, reuse_host)?;
 
-    let exec_name = config.executable_name();
-    let stage_bundle = stage_root.join(format!("{exec_name}.app"));
     let contents_dir = stage_bundle.join("Contents");
     let macos_dir = contents_dir.join("MacOS");
     let resources_dir = contents_dir.join("Resources");
@@ -942,11 +955,6 @@ fn build_compiled(
     let signed = !options.unsigned;
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
-    let entitlements = if packages.apple_sign_in {
-        publish::signing_input(&stage_bundle)
-    } else {
-        local_work.join("ModuleEntitlements.plist")
-    };
     let capture = hardened_runtime && !packages.purposes.is_empty();
     if capture || packages.apple_sign_in {
         fs::write(&entitlements, crate::plist::module_entitlements(packages))
@@ -1137,7 +1145,8 @@ pub fn build_dev_generation_observing(
             generation,
             documents,
             Some((cache_dir, report)),
-        )?;
+        )
+        .map_err(|e| e.to_string())?;
         return Ok(product);
     }
 
@@ -1245,7 +1254,7 @@ pub fn build_dev_generation_observing(
             run_swift(&args, &work_dir).map_err(|e| format!("compile macOS dev host: {e:?}"))?;
 
             compatibility::seal(&staged, &stage_exec, &manifest)?;
-            publish::publish(stage, &[(&staged, &templates)])?;
+            publish::publish(stage, &[(&staged, &templates)]).map_err(|e| e.to_string())?;
         }
         if let Some((key, _)) = snapshot(&host_key) {
             let _ = fs::write(current.join(".validated"), key);
@@ -1272,7 +1281,8 @@ pub fn build_dev_generation_observing(
     publish::publish(
         stage,
         &[(&candidate_bundle, cache_dir), (&record, cache_dir)],
-    )?;
+    )
+    .map_err(|e| e.to_string())?;
     drop(lock);
     let host_exec = target_bundle.join(executable);
     Ok(MacosProduct {

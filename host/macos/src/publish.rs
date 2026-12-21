@@ -1,4 +1,5 @@
 //! Publish prepared artifacts only after every requested signature and ticket passes.
+use super::BuildError;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -107,10 +108,41 @@ pub(super) fn signing_input(app: &Path) -> PathBuf {
     app.with_file_name(format!("Exact.{hash:x}.entitlements.plist"))
 }
 
+/// Return the old plist only when it is safe to retire and no replacement is planned.
+pub(super) fn check_signing_input(
+    out: &Path,
+    file: &Path,
+    external: bool,
+) -> Result<Option<PathBuf>, BuildError> {
+    let name = file.file_name().unwrap();
+    let prior = out.join(name);
+    let meta = prior.symlink_metadata();
+    if matches!(&meta, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    let saved = out.join("work").join(name).with_extension("sha");
+    let reason = match saved.symlink_metadata() {
+        _ if !meta.is_ok_and(|m| m.is_file()) => "it cannot verify a regular plist file",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "its digest record is missing",
+        Ok(m) if m.is_file() && m.len() == 64 => {
+            match (super::prebuilt::digest(&prior), fs::read_to_string(saved)) {
+                (Ok(actual), Ok(hash)) if actual == hash => return Ok((!external).then_some(prior)),
+                (Ok(_), Ok(_)) => "the plist does not match its recorded digest",
+                _ => "the plist or its digest record could not be read",
+            }
+        }
+        _ => "its digest record is invalid or unreadable",
+    };
+    if external {
+        return Err(BuildError::EntitlementsConflict(prior, reason));
+    }
+    Ok(None)
+}
+
 pub(super) fn publish(
     stage: tempfile::TempDir,
     artifacts: &[(&Path, &Path)],
-) -> Result<(), String> {
+) -> Result<(), BuildError> {
     let mut artifacts = artifacts.to_vec();
     let mut obsolete = None;
     let (work, receipt);
@@ -120,23 +152,10 @@ pub(super) fn publish(
     {
         let file = signing_input(app);
         let external = artifacts.iter().any(|(path, _)| *path == file);
-        let prior = out.join(file.file_name().unwrap());
+        obsolete = check_signing_input(out, &file, external)?;
         work = out.join("work");
         // Publish the digest with the plist. An empty receipt retires ownership.
         receipt = file.with_extension("sha");
-        if prior.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            let saved = work.join(receipt.file_name().unwrap());
-            let owned = saved
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file() && m.len() == 64)
-                && fs::read_to_string(saved)
-                    .is_ok_and(|hash| super::prebuilt::digest(&prior) == Ok(hash));
-            super::reject_if!(external && !owned =>
-                "Preserving {}. Choose another --out directory.", prior.display());
-            if owned && !external {
-                obsolete = Some(prior);
-            }
-        }
         if external || obsolete.is_some() {
             let hash = if external {
                 super::prebuilt::digest(&file)?
@@ -163,6 +182,7 @@ pub(super) fn publish(
         }
         Ok(())
     })
+    .map_err(BuildError::Tool)
 }
 
 #[cfg(test)]
