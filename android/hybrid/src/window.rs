@@ -312,7 +312,7 @@ impl Session {
         };
         open_res.map_err(|r| {
             #[cfg(exact_android_diagnostics)]
-            crate::warn_animation("launch", &r.detail);
+            crate::warn_style("launch", &r.detail);
             format!(
                 "the window refused to open {}: {:?} ({})",
                 url_named(url),

@@ -702,6 +702,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                             Lower::ControlType => emit(&format!("value.{key}")),
                             #[cfg(any(test, exact_android_diagnostics))]
                             _ if b.is_style(StyleId::Animation) => emit("animation.unreadable"),
+                            #[cfg(any(test, exact_android_diagnostics))]
+                            _ if b.is_style(StyleId::BackgroundImage) => {
+                                emit("background-image.unreadable")
+                            }
                             _ => emit(if edge_missing {
                                 "style.border-binding-unlinked"
                             } else if paint || style.is_some() {
