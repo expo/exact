@@ -254,14 +254,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the list index, including estimates for unmeasured rows. Return the
   displayed list node, row top and height. A query cannot move the
   [addressed window or its siblings](../engine/core-plan/src/state/list/revealed_tests.rs).
-  The presenter owns the actual scroll offset.
+  The presenter owns the actual scroll offset. On a locally drawn
+  display with keyed scrolling, keep the list's measured anchor
+  when applying the revision. Rows measured above the reading
+  position can move its offset without moving its text. Read the
+  settled position before applying new commands. Never send it
+  back as another scroll.
   - Select `list-seek` for the seven-argument keyed form of
     `scrollIntoView`. Keep the request in action order on both button
     presses and key events. Resolve its key after applying the revision
     that changes the rows. Use the vertical start, center, end, nearest
     or explicit offset. The preview moves immediately and ignores
-    inline alignment. Check fixed-height rows. A variable-height list
-    may need a second adjustment after measurement.
+    inline alignment. After a seek moves the list, resolve the key
+    once more against the measured window. Correct the offset only
+    for the same list node and generation. A later scroll on that
+    list [cancels the correction](../host/linux/src/host/stage_tests.rs).
+    A fixed-height row at its destination needs no further scroll.
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
@@ -325,6 +333,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   picture. Page Up and Page Down move that pane independently of
   the timeline. Offer Latest in the unfiltered thread. End reveals
   the last message in the current list, including filtered results.
+  Offer continuous reading in the unfiltered conversation. Start
+  at the selected message. Virtualize the full bodies and show
+  image counts without decoding. Page through the focused list,
+  including within a single reply taller than the viewport.
+  Let Details select a message by its original number and Escape
+  restore the starting selection. Editing the search ends reading.
   Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
