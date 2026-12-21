@@ -4,7 +4,7 @@ use crate::test_faults::{local_modules, Faults};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
 use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
 use exact_session_host::HostWake;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
@@ -641,24 +641,22 @@ impl crate::startup::SuiteBuild {
                 }
             })),
             Module::TypeScript(bytes) => {
-                let worker = exact_js_ibex::IbexCarrierWorker::start_with_dispatch(
-                    plan.encode(),
-                    bytes,
-                    exact_js_api::EngineConfig::default(),
-                    "exact-test-ibex",
-                    script_dispatch(plan, faults),
-                )?;
+                let worker = script_worker(plan, bytes, faults)?;
                 Some(Box::new(move |source, args| worker.call(source, args)))
             }
         })
     }
 }
 
-fn script_dispatch(
+fn script_worker(
     plan: &exact_plan::Plan,
+    bytes: Vec<u8>,
     faults: Option<&Faults>,
-) -> impl Fn(&mut exact_js_ibex::IbexAppCarrier, &str, &[u8]) -> Reply + 'static {
-    let fixtures = faults.and_then(|table| {
+) -> Result<exact_js_ibex::IbexCarrierWorker, String> {
+    use exact_js_ibex::IbexCarrierWorker;
+    let config = exact_js_api::EngineConfig::default();
+    let thread = "exact-test-ibex";
+    if let Some(table) = faults {
         let mut names = HashMap::new();
         for m in local_modules(plan).filter(|m| m.send) {
             let key = (
@@ -667,39 +665,23 @@ fn script_dispatch(
             );
             names.insert(key, plan.str(plan.source(m.source).name).to_owned());
         }
-        (!names.is_empty()).then(|| (table.clone(), names))
-    });
-    move |carrier, source, args| {
-        let Some((table, names)) = &fixtures else {
-            return carrier.call_reply(source, args);
-        };
-        // Each completion renews the VM deadline. Bound the whole chain of awaits too.
-        let until =
-            Instant::now() + Duration::from_millis(exact_js_api::DEFAULT_RUNAWAY_TIMEOUT_MS);
-        let mut call = carrier.start_local_call(source, args);
-        let mut pending = VecDeque::new();
-        loop {
-            if let Some(reply) = call.take_reply() {
-                return reply;
-            }
-            if pending.is_empty() {
-                pending = call.take_requests().into();
-            }
-            let Some(request) = pending.pop_front() else {
-                return failed(source, "no local request can settle the pending promise");
-            };
-            if Instant::now() >= until {
-                return failed(source, "timed out waiting for local calls to finish");
-            }
-            let Some(name) = names.get(&(request.package, request.operation)) else {
-                return failed(source, "undeclared local operation");
-            };
-            let answer = table.lock().local_reply(name);
-            if let Err(why) = call.complete(request.id, answer) {
-                return failed(source, &why);
-            }
+        if !names.is_empty() {
+            let table = table.clone();
+            return IbexCarrierWorker::start_with_local_replies(
+                plan.encode(),
+                bytes,
+                config,
+                thread,
+                move |request| {
+                    let name = names
+                        .get(&(request.package, request.operation))
+                        .ok_or("undeclared local operation")?;
+                    table.lock().local_reply(name)
+                },
+            );
         }
     }
+    IbexCarrierWorker::start(plan.encode(), bytes, config, thread)
 }
 
 pub(super) fn inline_carrier(

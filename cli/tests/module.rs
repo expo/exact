@@ -14,23 +14,46 @@ fn hostless_answers_resume_typescript_at_each_local_call() {
     );
     write(
         "modules/label/module.contract",
-        "module:\n  async read() -> string\n",
+        "module:\n  async read() -> string\n  async other() -> string\n",
     );
     write(
         "app.contract",
         r#"component App:
   mutation reply as shape string
   action start:
-    send reply = load()
+    send reply = load("read")
+  action caught:
+    send reply = load("caught")
+  action race:
+    send reply = load("race")
+  action floating:
+    send reply = load("floating")
   view:
-    button("Read", press=start, testId="start")
+    column:
+      button("Read", press=start, testId="start")
+      button("Catch", press=caught, testId="caught")
+      button("Race", press=race, testId="race")
+      button("Float", press=floating, testId="floating")
 "#,
     );
     write(
         "app.ts",
-        r#"import { read as label } from "local/label"
-export async function load(): Promise<string> {
+        r#"import { read as label, other } from "local/label"
+export async function load(mode: string): Promise<string> {
+  if (mode === "caught") {
+    try {
+      await Promise.all([label(), label()])
+      return "unexpected"
+    } catch {
+      return "caught"
+    }
+  }
+  if (mode === "race") return await Promise.race([label(), other()])
   const first = await label()
+  if (mode === "floating") {
+    void Promise.resolve().then(() => other())
+    return first
+  }
   return first + ":" + (await Promise.all([label(), label()])).join("")
 }
 "#,
@@ -55,6 +78,28 @@ test "rejection":
 test "no answer":
   tap "start"
   clock data
+test "caught rejection":
+  fail call "read" as unavailable times 1
+  tap "caught"
+  clock data
+  expect state reply == "caught"
+test "race loser":
+  answer call "read" with "first"
+  tap "race"
+  clock data
+  expect state reply == "first"
+test "floating call":
+  answer call "read" with "first"
+  tap "floating"
+  clock data
+  expect state reply == "first"
+test "answered floating call":
+  answer call "read" with "first"
+  fail call "other" as unavailable times 1
+  tap "floating"
+  clock data
+  expect state reply == "first"
+  expect no failures
 "#,
     );
     let result = exact_cli::run(&["test".into()], app);
@@ -66,11 +111,15 @@ test "no answer":
     assert_eq!(tests[0]["failures"], serde_json::json!([]), "{tests}");
     assert_eq!(tests[0]["carrier_asks"], 2);
     assert_eq!(tests[1]["failures"], serde_json::json!([]), "{tests}");
-    assert_eq!(
-        tests[2]["failures"],
-        serde_json::json!([r#"No double for "read". Add an answer call or fail call step."#]),
-        "{tests}"
-    );
+    assert_eq!(tests[6]["failures"], serde_json::json!([]), "{tests}");
+    for (index, name) in [(2, "read"), (3, "read"), (4, "other"), (5, "other")] {
+        let error = format!("No double for {name:?}. Add an answer call or fail call step.");
+        assert_eq!(
+            tests[index]["failures"],
+            serde_json::json!([error]),
+            "{tests}"
+        );
+    }
 }
 
 #[test]
