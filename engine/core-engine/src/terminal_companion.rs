@@ -240,6 +240,8 @@ pub enum AudioEvent {
 pub struct TerminalCompanion {
     pub revision: u64,
     pub open_modals: Vec<String>,
+    /// Direct mounts keep inactive split roots in the scene for later reuse.
+    pub inactive_panes: Vec<u32>,
     pub nodes: BTreeMap<u32, TerminalNodeMeta>,
     #[cfg(feature = "desktop-audio")]
     pub audio: BTreeMap<u32, AudioTrack>,
@@ -1099,10 +1101,31 @@ where
         };
         let reader = session.style_reader();
         let raw_reader = session.reader();
+        let split = SPARSE && ROUTES && !self.plan.route_splits.is_empty();
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "windows",
+            all(target_os = "macos", not(exact_host_appkit))
+        ))]
+        if split {
+            companion.inactive_panes.extend(
+                session
+                    .folded_panes()
+                    .filter_map(|id| self.view.numbers.held(id)),
+            );
+        }
         let mut sheets = Vec::new();
         let plain = TerminalNodeMeta::plain();
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
+            if split
+                && row
+                    .layout
+                    .is_some_and(|l| l.display == exact_core::style_ir::Display::None)
+                && publication::is_split_placeholder(row)
+            {
+                companion.inactive_panes.push(node_num);
+            }
             let box_size = [item.node.width, item.node.height];
             let slot_id = row.id;
             let mut meta = TerminalNodeMeta::plain();

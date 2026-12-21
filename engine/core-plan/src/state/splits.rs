@@ -841,6 +841,17 @@ macro_rules! column_layout {
             const DESKTOP: bool = true;
             $($callback)*
 
+            impl<const DATA: bool, const SELECT: u32> crate::Session<DATA, SELECT> {
+                /// Roots covered by the desktop column projection before layout.
+                pub fn folded_panes(&self) -> impl Iterator<Item = SlotId> + '_ {
+                    self.state
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|state| &state.split_saved_styles.saved)
+                        .filter_map(|(&slot, pane)| hidden(pane.bounds).then_some(slot))
+                }
+            }
+
             impl crate::Links {
                 /// The Linux and Windows painter mounts entries directly in the outlet.
                 pub fn in_outlet<const DATA: bool>(mut self) -> Self {

@@ -44,6 +44,7 @@ impl Navigation {
         result.visit = stack.last().map_or(0, |entry| entry.visit);
         if selected.is_some() {
             result.hidden.extend(Snapshot::covered_entry_roots(stack));
+            result.hidden.extend(&companion.inactive_panes);
         } else {
             result.hidden.extend(scene.cover_roots());
         }
@@ -163,16 +164,8 @@ impl Navigation {
     }
 
     pub fn covered(&self, scene: &Snapshot, node: u32) -> bool {
-        if self.hidden.is_empty() {
-            return false;
-        }
-        let mut at = Some(node);
-        while let Some(id) = at {
-            if self.hidden.contains(&id) {
-                return true;
-            }
-            at = scene.parent(id);
-        }
-        false
+        !self.hidden.is_empty()
+            && std::iter::successors(Some(node), |&id| scene.parent(id))
+                .any(|id| self.hidden.contains(&id))
     }
 }

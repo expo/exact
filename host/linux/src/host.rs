@@ -415,7 +415,7 @@ where
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
-        self.focus = node;
+        self.focus = node.filter(|&id| !self.navigation.covered(&self.snapshot, id));
         self.stale = true;
     }
 
@@ -588,10 +588,10 @@ where
                         self.stale = true;
                     }
                 }
-                let gone = |focus: u32| self.snapshot.item(focus).is_none();
-                if self.focus.is_some_and(gone) {
-                    self.focus = None;
-                }
+                self.focus = self.focus.filter(|&node| {
+                    self.snapshot.item(node).is_some()
+                        && !self.navigation.covered(&self.snapshot, node)
+                });
                 self.refresh();
                 return Ok(());
             }
@@ -627,6 +627,8 @@ where
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = self.engine.image_and_vector_rows()?;
                 }
+                self.snapshot
+                    .cover_panes(&self.companion.inactive_panes, &companion.inactive_panes);
                 self.companion = companion;
                 self.refresh_navigation();
             } else {

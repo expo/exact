@@ -540,7 +540,13 @@ fn split_targets_follow_the_detail_across_scale_and_compact_resizes() {
     let plan = contract::compile(include_str!("../../linux/tests/split.contract")).unwrap();
     let mut display = Display::with_calls(plan, (), (1334, 400), 192, || {}).unwrap();
     let show = |f, _| Ok(f);
-    for event in [Expose, Down(160, 40), Up(160, 40)] {
+    display.dispatch(Expose, show).unwrap();
+    let add = display.host.find("add").unwrap();
+    display.dispatch(Resize((1198, 400), 192), show).unwrap();
+    assert!(!display.host.snapshot().reading_order().contains(&add));
+    display.dispatch(Resize((1334, 400), 192), show).unwrap();
+    assert!(display.host.snapshot().reading_order().contains(&add));
+    for event in [Down(160, 40), Up(160, 40)] {
         display.dispatch(event, show).unwrap();
     }
     assert_eq!(display.host.url(), "/item");

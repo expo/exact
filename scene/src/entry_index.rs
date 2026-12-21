@@ -534,3 +534,19 @@ fn references(entry: Entry) -> impl Iterator<Item = u32> {
         .into_iter()
         .filter(|&node| node != 0)
 }
+
+impl Snapshot {
+    /// Apply the direct mount's pane roots after the entry delta. When a pane
+    /// returns, a later visit in the same stack can still cover it.
+    pub fn cover_panes(&mut self, previous: &[u32], current: &[u32]) {
+        if previous != current {
+            for &node in previous {
+                let entries = prefix(COVERED | u64::from(node), None);
+                if self.entry_index.as_ref().and_then(|index| index.first(entries)).is_none() {
+                    self.covered.remove(&node);
+                }
+            }
+        }
+        self.covered.extend(current);
+    }
+}
