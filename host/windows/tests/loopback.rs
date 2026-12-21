@@ -14,7 +14,7 @@ fn service(origin: &str) -> LocalForm {
         post: format!("{origin}/api/chat"),
         read: LocalGet {
             url: format!("{origin}/api/tags"),
-            manifest: format!(r#"{{"grants":["net.fetch {origin}"]}}"#),
+            manifest: include_str!("../../../apps/local-chat/app.json").replace(ORIGIN, origin),
         },
     }
 }
@@ -25,6 +25,11 @@ fn seeded_only_the_declared_origin_and_path_can_connect() {
     let refused =
         |endpoint| Display::with_calls(plan.clone(), endpoint, (440, 360), 96, || {}).is_err();
     assert!(refused(service("http://127.0.0.1:1")));
+    for grant in ["net.fetch", "clipboard.write", "fs.write doc:/"] {
+        let mut missing = service(ORIGIN);
+        missing.read.manifest = missing.read.manifest.replace(grant, "unrelated");
+        assert!(refused(missing), "{grant}");
+    }
     for url in [
         "http://localhost:11434/api/tags",
         "http://127.0.0.1:0/api/tags",
@@ -194,6 +199,20 @@ fn seeded_loopback_requires_a_press_and_refuses_a_redirect() {
     }
 }
 
+fn point(app: &Display<LocalForm>, name: &str) -> (i32, i32) {
+    let node = app.host.find(name).unwrap();
+    let rect = app
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|control| control.node == node)
+        .unwrap()
+        .rect;
+    (rect.x + 8, rect.y + 8)
+}
+
 #[test]
 fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -205,6 +224,13 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         let _ = tx.send(());
     })
     .unwrap();
+    let (copy, copied) = mpsc::channel();
+    let (save, saved) = mpsc::channel();
+    app.host
+        .on_copy(move |text| copy.send(text.to_owned()).unwrap());
+    app.host.on_text_export(move |name, text| {
+        save.send((name.to_owned(), text.to_owned())).unwrap();
+    });
     let press = |app: &mut Display<LocalForm>, name: &str| {
         let target = app
             .host
@@ -248,6 +274,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         std::io::ErrorKind::WouldBlock
     );
     let button = app.host.find("send").unwrap();
+    let (send_x, send_y) = point(&app, "send");
     press(&mut app, "send");
     app.host.press(button).unwrap();
     assert!(app.host.find("send").is_none());
@@ -269,8 +296,17 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         r#"{"done":true,"message":{"role":"assistant","content":"Ocha"}}"#,
     );
     assert_eq!(app.host.text("reply").as_deref(), Some("Ocha"));
+    assert!(app.host.find("copy-reply").is_some());
+    assert!(app.host.find("save-reply").is_some());
+    // A fast reply may arrive between two clicks at the Send position.
+    for input in [Input::Down(send_x, send_y), Input::Up(send_x, send_y)] {
+        app.dispatch(input, |f, _| Ok(f)).unwrap();
+    }
+    assert!(copied.try_recv().is_err() && saved.try_recv().is_err());
     assert_eq!(app.host.field_text(face.field.node), "another question");
     press(&mut app, "review");
+    assert!(app.host.find("copy-reply").is_none());
+    assert!(app.host.find("save-reply").is_none());
     assert!(app.host.find("previous").is_none());
     press(&mut app, "include");
     assert_eq!(app.host.text("previous").as_deref(), Some(question));
@@ -325,8 +361,37 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     press(&mut app, "older");
     assert_eq!(app.host.text("question").as_deref(), Some(question));
     assert_eq!(app.host.text("reply").as_deref(), Some("Ocha"));
-    assert_eq!(app.host.field_text(face.field.node), "Third");
+    for name in ["copy-reply", "save-reply"] {
+        let (x, y) = point(&app, name);
+        app.dispatch(Input::Down(x, y), |f, _| Ok(f)).unwrap();
+        press(&mut app, "latest");
+        assert_eq!(point(&app, name), (x, y));
+        app.dispatch(Input::Up(x, y), |f, _| Ok(f)).unwrap();
+        assert!(copied.try_recv().is_err() && saved.try_recv().is_err());
+        press(&mut app, "older");
+    }
+    let keep = |app: &mut Display<LocalForm>, expected: &str| {
+        for name in ["copy-reply", "save-reply"] {
+            let (x, y) = point(app, name);
+            for event in [Input::Down(x, y), Input::Up(x, y)] {
+                app.dispatch(event, |f, _| Ok(f)).unwrap();
+            }
+        }
+        assert_eq!(copied.try_recv().unwrap(), expected);
+        assert_eq!(
+            saved.try_recv().unwrap(),
+            ("Model reply.md".into(), expected.into())
+        );
+        assert!(copied.try_recv().is_err() && saved.try_recv().is_err());
+    };
+    keep(&mut app, "Ocha");
     press(&mut app, "latest");
+    keep(&mut app, "Green tea");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(app.host.field_text(face.field.node), "Third");
     assert_eq!(app.host.text("reply").as_deref(), Some("Green tea"));
     press(&mut app, "older");
     press(&mut app, "review");
@@ -355,6 +420,9 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         &format!(r#"{{"done":true,"message":{{"role":"assistant","content":"{long}"}}}}"#),
     );
     assert!(app.host.find("history-limit").is_some());
+    assert!(app.host.find("output-limit").is_some());
+    assert!(app.host.find("copy-reply").is_none());
+    assert!(app.host.find("save-reply").is_none());
     press(&mut app, "review");
     assert!(app.host.find("context-limit").is_some());
     assert!(app.host.find("include").is_none());
@@ -374,10 +442,24 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         let (peer, _) = request(&listener, "POST /api/chat HTTP/1.1");
         reply(&mut app, peer, invalid);
         assert!(app.host.find("uncertain").is_some());
+        assert!(app.host.find("copy-reply").is_none());
+        assert!(app.host.find("save-reply").is_none());
         assert!(app.host.find("older").is_none());
         assert!(app.host.find("reply").is_none());
         assert!(app.host.find("send").is_none());
     }
+
+    press(&mut app, "review");
+    press(&mut app, "send");
+    let (peer, _) = request(&listener, "POST /api/chat HTTP/1.1");
+    reply(
+        &mut app,
+        peer,
+        r#"{"done":true,"message":{"role":"assistant","content":"a\u0000b"}}"#,
+    );
+    assert!(app.host.find("output-limit").is_some());
+    assert!(app.host.find("copy-reply").is_none());
+    assert!(app.host.find("save-reply").is_none());
 
     // Fill the history, then lose the reply that displaces its oldest pair.
     for i in 1..=9 {
