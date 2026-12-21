@@ -47,7 +47,8 @@ final class ClipPanel: ExactNativeInstance {
       let rounded = mounted[3]
       guard rounded.clipsToBounds, let mask = rounded.layer.mask as? CAShapeLayer,
         mask.frame == rounded.bounds, let path = mask.path,
-        !path.contains(CGPoint(x: 1, y: 1)), path.contains(CGPoint(x: 16, y: 16))
+        !path.contains(CGPoint(x: 1, y: 1)), path.contains(CGPoint(x: 16, y: 16)),
+        sceneHit(rounded, CGPoint(x: 1, y: 1), nil) == nil
       else {
         self.finish("rounded scene clip")
         return
@@ -63,14 +64,18 @@ final class ClipPanel: ExactNativeInstance {
       let behind = UIButton(frame: box.frame)
       parent.insertSubview(behind, belowSubview: box)
       defer { behind.removeFromSuperview() }
-      let leading = box.convert(CGPoint(x: 20, y: 20), to: parent)
-      let trailing = box.convert(CGPoint(x: 120, y: 20), to: parent)
-      guard sceneHit(parent, leading, nil) === self.child,
-        sceneHit(parent, trailing, nil) === behind,
-        box.hitTest(CGPoint(x: 120, y: 20), with: nil) == nil
-      else {
-        self.finish("native overlay hit testing")
-        return
+      let leading = CGPoint(x: 20, y: 20)
+      let trailing = CGPoint(x: 120, y: 20)
+      for tag in [0, 42] {
+        self.child.tag = tag
+        guard box.hitTest(leading, with: nil) === self.child,
+          box.hitTest(trailing, with: nil) == nil,
+          sceneHit(parent, box.convert(leading, to: parent), nil) === self.child,
+          sceneHit(parent, box.convert(trailing, to: parent), nil) === behind
+        else {
+          self.finish("native overlay hit testing with tag \(tag)")
+          return
+        }
       }
       self.finish(Self.check() ?? "visible")
     }

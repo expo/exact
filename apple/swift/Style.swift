@@ -125,6 +125,8 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   let mask = view.layer.mask as? CAShapeLayer
   let clipped =
     mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } } ?? false
+  // A module can tag its own views. Only UIKit knows how to hit-test that subtree.
+  if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
   if !clipped {
     var subviews = view.subviews
@@ -152,7 +154,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
       if view is SceneBox || view is UILabel, ignoresTouch(node) { return nil }
     }
   #endif
-  if isInlineLabel(view) || isNativeViewContainer(view) { return nil }
+  if isInlineLabel(view) { return nil }
   if let box = view as? SceneBox, let node = box.host?.snapshot?.node(UInt32(box.tag)) {
     return ignoresTouch(node) ? nil : hitSelf()
   }
