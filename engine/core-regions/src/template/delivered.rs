@@ -3,8 +3,8 @@
 //! only ones read (LLP 1190 C9.2).
 use super::*;
 use crate::{Item, Own};
-use exact_core_eval::{calls, local_expression, ResourcePart};
-use exact_plan::{bytecode::instructions, Items, Stdlib};
+use exact_core_eval::{calls, instruction, local_expression, ResourcePart};
+use exact_plan::{bytes::Reader, Items, Stdlib};
 
 /// The resource a body reads whole, when it does nothing else.
 #[inline]
@@ -36,15 +36,19 @@ pub(crate) fn own_item_only(body: &[u8]) -> bool {
 
 #[inline]
 fn own_with(body: &[u8], allow_index: bool) -> bool {
-    instructions(body).all(|step| {
-        step.is_ok_and(|i| match i.op {
-            Opcode::LoadItem => i.args[0] == 0,
-            Opcode::LoadIndex => allow_index && i.args[0] == 0,
-            Opcode::Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(calls::pure),
-            Opcode::Unit | Opcode::Return => true,
-            op => local_expression(op),
-        })
-    })
+    let mut reader = Reader::new(body);
+    while !reader.is_empty() {
+        match instruction(&mut reader) {
+            Ok((Opcode::LoadItem, [0, ..])) => {}
+            Ok((Opcode::LoadIndex, [0, ..])) if allow_index => {}
+            Ok((Opcode::Call, [call, ..]))
+                if Stdlib::from_wire(call as u8).is_some_and(calls::pure) => {}
+            Ok((Opcode::Unit | Opcode::Return, _)) => {}
+            Ok((op, _)) if local_expression(op) => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 impl Forest {

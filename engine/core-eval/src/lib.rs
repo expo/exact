@@ -28,27 +28,13 @@ pub mod lists;
 pub use exact_core_route as routes;
 pub mod strings;
 
-/// Write decimal digits at the end of the buffer, leaving space for a tag or sign.
-#[inline]
-pub fn decimal_digits(buf: &mut [u8; 21], mut n: u64) -> usize {
-    let mut at = buf.len();
-    loop {
-        at -= 1;
-        buf[at] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            return at;
-        }
-    }
-}
-
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
     let mut s = String::new();
     exact_num::push_js(n, &mut s);
     s
 }
-use exact_plan::{bytes::Reader, ActionsId, Opcode, Plan, SlotsId, Stdlib, StrId, Value};
+use exact_plan::{bytes::Reader, ActionsId, Opcode, Operand, Plan, SlotsId, Stdlib, StrId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionSite {
@@ -1167,11 +1153,19 @@ handlers! {
 
 /// Decode one validated wire instruction using the format's operand table.
 pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
-    let mut i = exact_plan::bytecode::decode(r).map_err(|e| Trap::Malformed { pc: e.pc })?;
-    if i.op == Opcode::Number {
-        i.args[0] = i.number.to_bits();
+    let pc = r.position();
+    let malformed = |_| Trap::Malformed { pc };
+    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or_else(|| Trap::Malformed { pc })?;
+    let mut args = [0; 3];
+    for (arg, operand) in args.iter_mut().zip(op.operands()) {
+        *arg = match operand {
+            Operand::U8 | Operand::Enum(_) => u64::from(r.u8().map_err(malformed)?),
+            Operand::U16 => u64::from(r.u16().map_err(malformed)?),
+            Operand::U32 | Operand::Idx(_) | Operand::Str => u64::from(r.u32().map_err(malformed)?),
+            Operand::F64 => r.f64().map_err(malformed)?.to_bits(),
+        };
     }
-    Ok((i.op, i.args))
+    Ok((op, args))
 }
 
 fn resolve(

@@ -96,21 +96,14 @@ impl<'a> Item<'a> {
         }
     }
 
-    fn outer_depth(&self, depth: u16) -> Option<u16> {
+    fn forwards_payload(&self) -> bool {
         if self.region.is_some() {
-            return depth.checked_sub(1);
+            return false;
         }
         if let Some(record) = self.track {
             record(template::WindowRead::Enclosing);
         }
-        Some(depth)
-    }
-
-    fn payload(&self, indexed: bool, pc: usize) -> Result<Value, Trap> {
-        self.value
-            .filter(|_| self.index.is_some() == indexed)
-            .cloned()
-            .ok_or(Trap::BadScope { pc, depth: 0 })
+        true
     }
 }
 // Lexical frames resolve props, slots and payloads locally. All other
@@ -178,24 +171,41 @@ impl Scope for Item<'_> {
         }
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        match self.outer_depth(depth) {
-            Some(d) => self.outer.bound(d, pc),
-            None => self.payload(false, pc),
+        if self.forwards_payload() {
+            return self.outer.bound(depth, pc);
+        }
+        if depth == 0 {
+            self.value
+                .filter(|_| self.index.is_none())
+                .cloned()
+                .ok_or(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.bound(depth - 1, pc)
         }
     }
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        match self.outer_depth(depth) {
-            Some(d) => self.outer.item(d, pc),
-            None => self.payload(true, pc),
+        if self.forwards_payload() {
+            return self.outer.item(depth, pc);
+        }
+        if depth == 0 {
+            self.value
+                .filter(|_| self.index.is_some())
+                .cloned()
+                .ok_or(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.item(depth - 1, pc)
         }
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        match self.outer_depth(depth) {
-            Some(d) => self.outer.index(d, pc),
-            None => self
-                .index
+        if self.forwards_payload() {
+            return self.outer.index(depth, pc);
+        }
+        if depth == 0 {
+            self.index
                 .map(|i| Value::Number(i as f64))
-                .ok_or(Trap::BadScope { pc, depth }),
+                .ok_or(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.index(depth - 1, pc)
         }
     }
 }

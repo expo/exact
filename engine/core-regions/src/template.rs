@@ -384,7 +384,7 @@ pub fn address(path: &str, key: &str) -> String {
 /// Frame address for a single ASCII tag followed by a decimal index (e.g. `u12` or `s0`).
 pub(super) fn address_tag(path: &str, tag: u8, id: u32) -> String {
     let mut buf = [0u8; 21];
-    let at = exact_core_eval::decimal_digits(&mut buf, u64::from(id)) - 1;
+    let at = decimal_digits(&mut buf, u64::from(id)) - 1;
     buf[at] = tag;
     address(path, core::str::from_utf8(&buf[at..]).unwrap())
 }
@@ -407,6 +407,18 @@ pub fn occurrences(mut address: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+fn decimal_digits(buf: &mut [u8; 21], mut n: u64) -> usize {
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            return at;
+        }
+    }
+}
+
 /// `n` in decimal, appended to `out`.
 fn push_decimal(out: &mut String, n: usize) {
     push_u64(out, n as u64);
@@ -414,7 +426,7 @@ fn push_decimal(out: &mut String, n: usize) {
 
 pub(super) fn push_u64(out: &mut String, n: u64) {
     let mut buf = [0u8; 21];
-    let at = exact_core_eval::decimal_digits(&mut buf, n);
+    let at = decimal_digits(&mut buf, n);
     out.push_str(core::str::from_utf8(&buf[at..]).unwrap());
 }
 

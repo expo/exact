@@ -111,8 +111,15 @@ fn text_of(v: &Value) -> Option<Value> {
             if n.is_finite() && *n >= -9_999_999.0 && *n <= 9_999_999.0 {
                 let i = *n as i32;
                 if f64::from(i) == *n {
-                    let mut buf = [0; 21];
-                    let mut idx = super::decimal_digits(&mut buf, u64::from(i.unsigned_abs()));
+                    let (mut buf, mut idx, mut u) = ([0u8; 12], 12, i.unsigned_abs());
+                    loop {
+                        idx -= 1;
+                        buf[idx] = b'0' + (u % 10) as u8;
+                        u /= 10;
+                        if u == 0 {
+                            break;
+                        }
+                    }
                     if i < 0 {
                         idx -= 1;
                         buf[idx] = b'-';
