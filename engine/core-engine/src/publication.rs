@@ -1192,7 +1192,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 computed_style.as_deref(),
             )?;
         }
-        let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        let fields =
+            crate::carried::display_fields(row, kind, carried_ref, self.uikit).map_err(fault)?;
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {

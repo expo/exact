@@ -3,6 +3,7 @@ import UIKit
 final class Snapshot {
   var item = ExactSceneNode()
   var form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
+  var valueText = ""
   var blocked = false
   var revision: UInt64 = 1
   func node(_ id: UInt32) -> ExactSceneNode? { id == 7 ? item : nil }
@@ -10,6 +11,7 @@ final class Snapshot {
     id == 7 && table == .formcontrol ? form as? T : nil
   }
   func name(_ id: UInt32) -> String { "Level" }
+  func text(_ id: UInt32) -> String { id == 7 ? valueText : "" }
   func inert(_ id: UInt32) -> Bool { blocked }
   func nativeTarget(_ id: UInt32) -> ExactSceneTarget? {
     ExactSceneTarget(revision: revision, node: id, generation: item.generation)
@@ -78,9 +80,25 @@ struct Probe {
       precondition(host.revisions.last == snap.revision)
       host.syncSliderFace(7)
     }
+    snap.valueText = "Low"
+    host.syncSliderFace(7)
+    precondition(slider.accessibilityValue == "Low")
     slider.accessibilityIncrement()
+    precondition(slider.accessibilityValue == "6.0")
+    snap.form.value = 6
+    snap.valueText = "Medium"
+    host.syncSliderFace(7)
+    precondition(slider.accessibilityValue == "Medium")
+    precondition(
+      slider.accessibilityLabel == "Level" && slider.accessibilityTraits.contains(.adjustable))
+    snap.item.generation += 1
+    precondition(slider.accessibilityValue == "6.0")
+    snap.valueText = ""
+    host.syncSliderFace(7)
+    precondition(slider.accessibilityValue == "6.0")
     slider.accessibilityDecrement()
     precondition(host.values.suffix(4) == [6, 6, 4, 4])
+    snap.form.value = 4
     snap.form.step = 0
     host.syncSliderFace(7)
     slider.value = 4.25

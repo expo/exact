@@ -28,7 +28,17 @@ final class SceneSlider: UISlider {
   }
 
   override var accessibilityValue: String? {
-    get { String(lastValue) }
+    get {
+      // A drag or an accessibility adjustment can be ahead of the displayed revision.
+      let id = identity.node
+      if let scene = host?.snapshot, scene.node(id)?.generation == identity.generation,
+        let form: ExactSceneFormControl = scene.row(id, .formcontrol), form.value == lastValue
+      {
+        let text = scene.text(id)
+        if !text.isEmpty { return text }
+      }
+      return String(lastValue)
+    }
     set { super.accessibilityValue = newValue }
   }
 
