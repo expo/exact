@@ -1021,17 +1021,9 @@ impl Dialogs {
                         exact_scene::native_command(s)
                     }
                 })?;
-                let target = id.with_str(|id| {
-                    self.targets
-                        .get(id)
-                        .and_then(|nodes| nodes.first().copied())
-                        .ok_or_else(|| {
-                            format!(
-                                "commandfor `{id}` has no target; give the dialog or popover that id"
-                            )
-                        })
-                })?;
-                side(&mut tables.sides, Invocation::new(node, target, command));
+                if let Some(target) = id.with_str(|id| self.targets.get(id)?.first().copied()) {
+                    side(&mut tables.sides, Invocation::new(node, target, command));
+                }
             }
         }
         for (&node, root) in &self.roots {

@@ -106,3 +106,44 @@ fn a_target_without_a_command_leaves_the_press_handler_alone() {
     host.apply(&Op::Present);
     host.node("done");
 }
+
+#[test]
+fn invocations_follow_a_conditionally_mounted_dialog() {
+    let mut host = presented(
+        r#"component App
+  state mounted = false
+  action flip
+    mounted = !mounted
+  view
+    column
+      button "Mount" press=flip testId="flip"
+      button "Open" commandfor="m" command="show-modal" testId="show"
+      button "Close" commandfor="m" command="close" testId="close"
+      button "Request" commandfor="m" command="request-close" testId="request"
+      if mounted
+        dialog id="m" testId="sheet"
+          text "Item"
+"#,
+    );
+    for mounted in [false, true, false] {
+        let target = mounted.then(|| host.node("sheet"));
+        if !mounted {
+            assert!(host.apply(&Op::Press("show")).contains("Accepted"));
+        }
+        for (name, cmd) in [
+            ("show", "show-modal"),
+            ("close", "close"),
+            ("request", "request-close"),
+        ] {
+            let node = host.node(name);
+            assert_eq!(
+                host.scene
+                    .row::<Invocation>(node)
+                    .map(|(i, _)| (i.target, i.command)),
+                target.map(|id| (id, exact_scene::native_command(cmd).unwrap()))
+            );
+        }
+        host.apply(&Op::Press("flip"));
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+    }
+}
