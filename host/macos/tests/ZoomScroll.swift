@@ -8,7 +8,9 @@ extension SessionView {
 
 // AppKit can start and finish a live scroll without changing the legal offset.
 private enum EdgeGesture: CaseIterable {
-  case still, bounce, returnToEnd
+  case still, bounce, returnToEnd, requestEnd
+
+  var selectsEnd: Bool { self == .returnToEnd || self == .requestEnd }
 
   @MainActor func perform(_ scroll: SceneScrollView) {
     let center = NotificationCenter.default
@@ -17,7 +19,9 @@ private enum EdgeGesture: CaseIterable {
     precondition(start.offset == start.maximum)
     center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
     precondition(scroll.isLiveScrolling)
-    if self != .still {
+    if self == .requestEnd {
+      precondition(scriptAppScroll(scroll.host!, scroll.nodeId, start.maximum))
+    } else if self != .still {
       var point = start.position
       let delta = self == .bounce ? clip.scrollPixel * 2 : -clip.scrollPixel
       if start.across { point.x += delta } else { point.y += delta }
@@ -111,7 +115,7 @@ MainActor.assumeIsolated {
           move()
           resize(368, from: start)
           gesture.perform(strip)
-          resize(300, from: gesture == .returnToEnd ? 78 : start)
+          resize(300, from: gesture.selectsEnd ? 78 : start)
         }
       }
     }
@@ -427,7 +431,7 @@ MainActor.assumeIsolated {
       let limit = clip.scrollRange.height
       gesture.perform(list)
       toolbar(80)
-      let expected = gesture == .returnToEnd ? limit : start
+      let expected = gesture.selectsEnd ? limit : start
       precondition(
         clip.scrollPosition.y == expected,
         "inspector after \(gesture) expected \(expected), got \(clip.scrollPosition.y)")

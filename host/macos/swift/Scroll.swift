@@ -765,6 +765,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     knob = event?.type == .leftMouseDown ? KnobPosition(self, event: event) : nil
   }
 
+  // A request selects the specified position even when AppKit already clamped to it.
+  func acceptScrollRequest(_ axes: UInt32) {
+    if axes & 1 != 0 { stripReader.cancel() }
+    if axes & 2 != 0 { inspectorReader = MacInspectorReader() }
+  }
+
   // Key repeat and wheel steps have no matching live-scroll end notification.
   func revealPosition(_ point: CGPoint) {
     // Core needs an end crossing before the next append, even inside the quiet interval.
