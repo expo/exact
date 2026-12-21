@@ -296,7 +296,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Treat model names as untrusted text. No retry
   without another press. [Check](../host/windows/tests/loopback.rs)
   the offline start, grant, path, key handler, redirect, size limit
-  and retry. Both the GET and the local question below expect one
+  and retry. The GET and the default local question expect one
   JSON value. Before reading the body, refuse any Content-Type field
   naming NDJSON, JSON sequences or server-sent events. A single
   streamed record can otherwise look like a complete exchange.
@@ -305,8 +305,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   mutation owner from LLP 1172.000 E12. Require its named source,
   exact method and URL, one press, the standard JSON headers and
   a nonempty encoded body of at most 64 KiB. Allow one pending
-  operation per window. Keep the GET limits on time and reply size.
-  Let an on-wire POST finish within the process. Never deliver to
+  operation per window. Keep the GET limits on single replies.
+  Let an on-wire single reply finish within the process. Never deliver to
   a retired window. This transient exchange has no durable effect
   guarantee. Keep operations that need a warning across restarts
   on their own path under LLP 1231.000 D16.
@@ -350,12 +350,24 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
   units or JSON over 64 KiB. Offer a separate press to save the
   complete preview as plain text in a new JSON file. Never replay it.
-  Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
+  Default to [a single reply](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
   journal and never replay or retry automatically. [Check the body,
   duplicate press, draft and malformed replies](../host/windows/tests/loopback.rs).
-  Streaming needs separate admission under LLP 1172.000 E14.
+- **Live replies.** Offer streaming during Review under LLP 1016.000 D5
+  and LLP 1172.000 E14. Keep the choice until another toggle or
+  a return to Models. A toggle sends nothing. Show the answer as
+  records arrive and allow edits to the next draft. Follow the latest
+  streamed reply under LLP 1172.002.001 D4. Keep the same scroll
+  through completion. Let the reader scroll away and keep that place.
+  Open previous exchanges and single replies at the top. Stop and
+  window close disconnect. Use a one-minute idle limit. Require assistant
+  records, at most 20,000 UTF-16 units in total, one final `done`
+  and a clean end before offering a reply for reuse. Preserve and
+  label incomplete text. Exclude it from history, clipboard, files
+  and subsequent requests. Check the open socket, interruption,
+  malformed data, late records and a return to single replies.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
@@ -532,16 +544,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
   - **Fill down** or Ctrl+D in the grid copies the applied sources
-    of the top row through a selection of at least two rows. Keep
-    the draft and selection. Record the rectangle as one edit and
-    ignore an immediate repeat. In formulas advance relative rows
-    by the destination offset. Accept a dollar sign before either
-    coordinate to fix it. Preserve case, spaces and literal text.
+    of the top row through a selection of at least two rows.
+    **Fill right** or Ctrl+R copies the left column through at least
+    two columns. Keep the draft and selection. Record the rectangle
+    and direction as one edit and ignore an immediate repeat. Advance
+    relative references by the row or column offset. A dollar sign
+    before either coordinate fixes it. Preserve case, spaces and
+    literal text. Translate Z to AA on the next step. Such a reference
+    remains outside the table and evaluates to `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
     before calculation. [Check](../host/windows/tests/sheet/app.rs)
-    overlapping fills, a full grid, export, reopening and undo.
+    overlapping fills on both axes, a full grid, export, reopening,
+    the length limit at Z and undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty

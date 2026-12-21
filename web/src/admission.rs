@@ -51,6 +51,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                     .filter(|w| {
                         w.id == crate::app_data::types::SKIPPED.name
                             || w.id == crate::diagnostic::SHARE_TARGET.name
+                            || w.id == crate::diagnostic::MOTION_IGNORED.name
                     })
                     .collect()
             }
