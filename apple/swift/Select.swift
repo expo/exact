@@ -34,7 +34,7 @@ extension SessionView {
       return (label: label.isEmpty ? value : label, value: value, disabled: disabled)
     }
     select.isEnabled = node.flags & SceneFlag.disabled == 0
-    var chosen = options.firstIndex { $0.value == current }
+    var chosen = options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
     if chosen == nil && current.isEmpty {
       chosen = options.firstIndex { !$0.disabled } ?? options.indices.first
     }
