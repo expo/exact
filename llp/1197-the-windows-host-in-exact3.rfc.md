@@ -326,6 +326,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close.
+  Keep the waiting message in view above a long question. Open
+  each answer at its start below a single line of the question.
+  Let the reader return to the full question. Give the reading
+  pane focus on an explicit switch. Leave draft focus alone
+  when a reply arrives. Offer reply actions only while reading it.
   Offer **New message** on the latest complete exchange only while
   the draft still holds the untouched sent question. Hide it during
   review. Clear the native draft with one reversible replacement
