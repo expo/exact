@@ -3170,9 +3170,16 @@ region, even for a key handled by TSF. It may cover a resize or scale change.
 of the focused name field. Type A and require the mark to survive while
 the caret advances. Deliver `WM_PAINT` and require the focus color to
 return. Move focus away and back during resize. Check the inner stroke
-and the caret again. Keep the two UTF-16 units of the emoji in separate
-input calls for timing. Report the time spent waiting for the second
-unit separately when diagnosing a slow edit.
+and the caret again. Once the resized page places the field,
+[deliver its pending paint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatewindow).
+The wider field must retain the caret rectangle measured just after
+typing `AB` and the collapsed selection at offset 2. Undo the edit
+and restore the original width. Require the initial rectangle and
+offset 0.
+
+Keep the two UTF-16 units of the emoji in separate input calls for
+timing. Report the time spent waiting for the second unit separately
+when diagnosing a slow edit.
 
 With the [installed Japanese IME](../host/windows/tests/japanese.rs),
 type か, convert it to カ with F7 and commit with Enter. Clear the mark
