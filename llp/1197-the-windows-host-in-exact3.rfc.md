@@ -45,6 +45,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   In Files show the path within the
   chosen folder. In Sheet flag unsaved changes while at least one
   edit remains applied.
+- **Close requests.** With `before-unload`, admit one permanent root
+  view listening for `beforeunload`. The [window thread](../host/windows/src/win32/closing.rs)
+  flushes pending edits and queues one ordinary close request at a
+  time. Leave the window open during composition or a pending save.
+  The shared display settles the handler and honors `preventDefault()`
+  for that request. Keep clipboard and save operations available after
+  a veto. An explicit `close()` from a button or key skips the handler.
+  Leave `close(id)` outside this window operation.
+  Before exiting, require the native draft revision to match the one
+  the app saw. Only the worker waits for this decision. A committed
+  session end bypasses the handler and invalidates pending picker results.
+  This preview offers no recovery guarantee on shutdown.
+  [Sheet](../host/windows/tests/sheet/app.rs) asks before discarding
+  applied changes or a nonempty draft that differs from its loaded
+  value. Focus **Keep editing**. Withdraw confirmation on an edit.
+  Saving a copy leaves the original and the warning unchanged.
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the

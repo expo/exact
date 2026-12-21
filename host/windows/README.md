@@ -28,6 +28,21 @@ the window the default title, **Exact**.
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
 
+## Protect a draft on close
+
+Enable `before-unload` on `exact-windows`. Put one `beforeunload` listener
+on the permanent root view. The app decides whether to keep the window
+open. In [Sheet](../../apps/sheet/app.contract), the action calls
+`preventDefault()` when the table has edits or the draft has changed.
+It focuses **Keep editing** and leaves the native input mounted.
+The **Discard and close** button calls `close()` to exit directly.
+
+Check the decision in the action that calls `close()`. Withdraw the offer
+when an edit arrives. Windows checks the native draft revision again
+before exiting. Finish text composition or a save before retrying Close.
+This hook covers ordinary window close requests. A crash or Windows
+shutdown can still lose work.
+
 ## Follow the Windows colour scheme
 
 Enable `system-theme` for a packaged display. Files, Player, Sheet and
@@ -559,8 +574,11 @@ Apply the draft before choosing **Save a copy** or pressing
 Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
-towards the 64 KiB limit. The original stays unchanged. The window
-still marks changes against it and discards them on close.
+towards the 64 KiB limit. The original stays unchanged. Sheet still
+asks before discarding changes when you close the window. Choose
+**Keep editing** or press Escape to return to the table. To discard
+the changes, tab from **Keep editing** to **Discard and close** and
+press Enter.
 
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
