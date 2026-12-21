@@ -1,6 +1,7 @@
 //! Local signing for iOS development bundles (LLP 1242 D3).
 
 use exact_apple_stamp::{
+    fs_confined::{ios_template_entry, reserved_ios_entry},
     plist::Entitlements,
     stamp::{nested_code, SignBundle},
     SdkTarget, StampError,
@@ -120,7 +121,11 @@ pub fn prepare(
         "unsigned": request.cwd.join(".exact/build/ios/device"),
     }))?;
     Ok(Box::new(move |bundle, executable| {
-        let frameworks = nested_code(bundle)?;
+        let frameworks = if module_link {
+            nested_code(bundle)?
+        } else {
+            Vec::new()
+        };
         reject_if!(!unsigned_bundle(bundle, executable, &frameworks, verify).unwrap_or(false) =>
             refused("bundle: supply only unsigned iOS code and its listed frameworks"));
         let verified = development(json!({
@@ -211,9 +216,12 @@ fn unsigned_bundle(
             let entry = entry?;
             let kind = entry.file_type()?;
             let path = entry.path();
-            if exact_apple_stamp::fs_confined::reserved_ios_entry(&entry.file_name())
-                && !frameworks.iter().any(|p| root.join(p) == path)
-            {
+            let relative = path.strip_prefix(root).unwrap();
+            let allowed = match frameworks.iter().find(|p| relative.starts_with(p)) {
+                Some(framework) => relative == framework || !reserved_ios_entry(&entry.file_name()),
+                None => ios_template_entry(relative, kind.is_dir(), true),
+            };
+            if !allowed {
                 return Ok(false);
             }
             if kind.is_dir() {

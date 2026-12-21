@@ -43,3 +43,32 @@ fn seeded_signing_inventory_allows_only_sibling_frameworks() {
         assert!(!check());
     }
 }
+
+#[test]
+fn seeded_device_template_has_no_framework_inventory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("Hello"), "binary").unwrap();
+    let check = || unsigned_bundle(root, "Hello", &[], |_, _| true).unwrap();
+    let dir = root.join("Frameworks");
+    fs::create_dir(&dir).unwrap();
+    assert!(check());
+    for file in [
+        "note.txt",
+        ".DS_Store",
+        "Kit",
+        "Art.bundle/icon.png",
+        "Kit.framework/Kit",
+    ] {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+        assert!(!check(), "{file}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    fs::create_dir_all(dir.join("Art.bundle")).unwrap();
+    assert!(!check());
+    fs::remove_dir_all(&dir).unwrap();
+    fs::write(dir, "").unwrap();
+    assert!(!check());
+}

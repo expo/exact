@@ -127,8 +127,8 @@ enum Mark {
     /// Every check accepted this pack before the template rule (commit 30e7872fb8).
     /// Neither check may refuse it.
     Worked,
-    /// The two checks still differ here, for this reason.
-    Known(&'static str),
+    /// The catalogue checks more than stamping one selected template requires.
+    Stricter(&'static str),
 }
 use Mark::*;
 
@@ -353,7 +353,7 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         "Data/Doc.swiftinterface",
         Data(b"foo"),
         "NY NY",
-        Known("The catalogue keeps Swift interfaces in the module kit."),
+        Stricter("The catalogue keeps Swift interfaces in the module kit."),
     ),
     // A device build signs each entry of `Frameworks` as a framework.
     (
@@ -416,18 +416,96 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         Worked,
     ),
     (
+        "main_signed_intel",
+        "",
+        Made(|sdk| universal(executable(sdk, &[], true), &plain(sdk), false, false)),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "main_der_intel",
+        "",
+        Made(|sdk| {
+            universal(
+                executable(sdk, &["__ents_der"], false),
+                &plain(sdk),
+                true,
+                false,
+            )
+        }),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "main_der",
+        "",
+        Made(|sdk| executable(sdk, &["__ents_der"], false)),
+        "NN NN",
+        Plain,
+    ),
+    (
         "main_entitlements",
         "",
         Made(|sdk| executable(sdk, &["__text", "__entitlements"], false)),
-        "YN YN",
-        Known("The catalogue reads no sections. The stamper tries the next template."),
+        "NN NN",
+        Plain,
     ),
     (
         "main_dylib",
         "",
         Made(|sdk| library(sdk, &["__text"])),
-        "YN YN",
-        Known("The catalogue reads no file type. The stamper requires an executable."),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "wrong_platform",
+        "",
+        Made(|sdk| {
+            plain(match sdk {
+                SdkTarget::Device => SdkTarget::Simulator,
+                SdkTarget::Simulator => SdkTarget::Device,
+            })
+        }),
+        "NY NY",
+        Stricter("The catalogue verifies the ARM64 platform for the published SDK."),
+    ),
+    (
+        "bundle_case",
+        "",
+        Edit(|_, manifest| {
+            let path = &mut manifest["hosts"][0]["bundle_dir"];
+            *path = path
+                .as_str()
+                .unwrap()
+                .replace("Hello.app", "hello.app")
+                .into();
+        }),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "parent_case",
+        "",
+        Edit(|_, manifest| {
+            let path = &mut manifest["hosts"][0]["bundle_dir"];
+            *path = path.as_str().unwrap().replace("apple/", "Apple/").into();
+        }),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "slash",
+        "",
+        Edit(|_, manifest| manifest["hosts"][0]["executable_name"] = "Hello/".into()),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "slashdot",
+        "",
+        Edit(|_, manifest| manifest["hosts"][0]["executable_name"] = "Hello/.".into()),
+        "NN NN",
+        Plain,
     ),
     (
         "dotbundle",
@@ -478,14 +556,31 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         "@/Tool",
         Made(|sdk| executable(sdk, &["__text"], true)),
         "NY NY",
-        Known("The catalogue publishes no signed code. The stamper reads only the template."),
+        Stricter("The catalogue publishes no signed code. The stamper reads only the template."),
+    ),
+    (
+        "sidecar_signed_intel",
+        "@/Tool",
+        Made(|sdk| universal(executable(sdk, &[], true), &plain(sdk), true, true)),
+        "NY NY",
+        Stricter("The catalogue publishes no signed code in any slice of the pack."),
+    ),
+    (
+        "sidecar_library",
+        "@/libKit.dylib",
+        Made(|sdk| {
+            let dylib = library(sdk, &["__text"]);
+            universal(dylib.clone(), &dylib, false, false)
+        }),
+        "YY YY",
+        Plain,
     ),
     (
         "sidecar_seal",
         "@/_CodeSignature/CodeResources",
         Data(b"seal"),
         "NY NY",
-        Known("The catalogue publishes no signature. The stamper reads only the template."),
+        Stricter("The catalogue publishes no signature. The stamper reads only the template."),
     ),
     (
         "sibling",
@@ -519,7 +614,7 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
             fs::write(frameworks.join("note.txt"), "note").unwrap();
         }),
         "NY YY",
-        Known("The catalogue checks every listed template. The stamper reads the selected one."),
+        Stricter("The catalogue checks every listed template. The stamper reads the selected one."),
     ),
     (
         "spare_code",
@@ -530,7 +625,7 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
             fs::copy(spare.join("Hello"), spare.join("Extra")).unwrap();
         }),
         "NY NY",
-        Known("The catalogue checks every listed template. The stamper reads the selected one."),
+        Stricter("The catalogue checks every listed template. The stamper reads the selected one."),
     ),
     (
         "overlap",
@@ -547,12 +642,14 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         "NN NN",
         Plain,
     ),
+    // A module kit is an optional part of a development host. Even a
+    // complete kit needs a template, as the module inventory test checks.
     (
         "nohosts",
         "",
         Edit(|_, manifest| drop(manifest.as_object_mut().unwrap().remove("hosts"))),
-        "YN YN",
-        Known("The catalogue admits a module kit without templates. The stamper needs one."),
+        "NN NN",
+        Plain,
     ),
     (
         "emptyhosts",
@@ -628,11 +725,12 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
             continue;
         }
         let agree = answers.split(' ').all(|pair| pair == "YY" || pair == "NN");
-        let known = match mark {
-            Known(reason) => Some(reason),
+        let stricter = match mark {
+            Stricter(reason) => Some(reason),
             _ => None,
         };
-        assert_eq!(agree, known.is_none(), "{name}: {answers} {known:?}");
+        assert!(!answers.contains("YN"), "{name}: {answers}");
+        assert_eq!(agree, stricter.is_none(), "{name}: {answers} {stricter:?}");
         assert!(!matches!(mark, Worked) || *answers == "YY YY", "{name}");
         for (sdk, part, expected) in [
             (SdkTarget::Device, Component::IosDevHost, &answers[..2]),

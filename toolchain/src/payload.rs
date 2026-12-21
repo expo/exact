@@ -1,7 +1,10 @@
 //! Pure-Rust pack-time native binary ABI verification (LLP 1214.002).
 #![forbid(unsafe_code)]
 
-use crate::macho::{self, has_native_magic, visit_slices, CPU_TYPE_ARM64};
+use crate::invalid_payload as bad;
+use crate::macho::{
+    self, has_native_magic, verify_slice, visit_slices, MachoPolicy, CPU_TYPE_ARM64,
+};
 use crate::{Component, Refusal, Result, Target};
 use std::{
     collections::BTreeMap,
@@ -10,21 +13,6 @@ use std::{
 };
 
 const PAGE_16K: u64 = 16_384;
-const MH_OBJECT: u32 = 1;
-const LC_CODE_SIGNATURE: u32 = 0x1D;
-const LC_VERSION_MIN_MACOSX: u32 = 0x24;
-const LC_VERSION_MIN_IPHONEOS: u32 = 0x25;
-const LC_BUILD_VERSION: u32 = 0x32;
-const PLATFORM_IOS: u32 = 2;
-const PLATFORM_IOSSIMULATOR: u32 = 7;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MachoPolicy {
-    MacHost,
-    IosArchiveOrBinary,
-    IosUnsigned { simulator: bool, object: bool },
-}
-
 const ANDROID_NDK_ALLOWED: &[&str] = &[
     "libc.so",
     "libm.so",
@@ -58,14 +46,6 @@ const METADATA_EXTENSIONS: &[&str] = &[
     "mjs",
     "wasm",
 ];
-
-fn bad(path: &str, detail: impl std::fmt::Display, fix: &'static str) -> Refusal {
-    Refusal::with_remedy(
-        "toolchain.payload-invalid",
-        format!("{path}: {detail}"),
-        fix,
-    )
-}
 
 fn u16_le(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -122,7 +102,7 @@ const REPACK: &str = "rebuild the complete module kit with its unsigned iOS deve
 struct AppleManifest {
     commit: String,
     target: String,
-    hosts: Option<Vec<Template>>,
+    hosts: Vec<Template>,
 }
 
 #[derive(serde::Deserialize)]
@@ -136,12 +116,16 @@ impl AppleManifest {
     fn read(bytes: &[u8], rel: &str) -> Result<Self> {
         let fix = "rebuild the iOS host manifest with each template listed under hosts";
         let mut manifest: Self = serde_json::from_slice(bytes).map_err(|e| bad(rel, e, fix))?;
-        let hosts = manifest.hosts.iter_mut().flatten();
-        for path in hosts.flat_map(|h| [&mut h.bundle_dir, &mut h.executable_name]) {
-            let named = macho::confined(path).filter(|p| p.file_name().is_some());
-            *path = named.ok_or_else(|| bad(rel, "a template path leaves the pack", fix))?;
+        for host in &mut manifest.hosts {
+            if !macho::names_file(&host.executable_name) {
+                return Err(bad(rel, "expected an executable file name", fix));
+            }
+            for path in [&mut host.bundle_dir, &mut host.executable_name] {
+                let named = macho::confined(path).filter(|p| p.file_name().is_some());
+                *path = named.ok_or_else(|| bad(rel, "a template path leaves the pack", fix))?;
+            }
         }
-        if manifest.hosts.as_ref().is_some_and(Vec::is_empty) {
+        if manifest.hosts.is_empty() {
             return Err(bad(rel, "no host template is listed", fix));
         }
         Ok(manifest)
@@ -153,16 +137,9 @@ impl AppleManifest {
     fn claims(&self, rel: &str, directory: bool, device: bool) -> Result<(usize, bool)> {
         let path = Path::new(rel);
         let refuse = || bad(rel, "reserved iOS host entry", REMOVE_CODE);
-        let Some(hosts) = &self.hosts else {
-            // Without a template list the payload holds every entry, and any `.app`
-            // directory may be the bundle.
-            let app = directory && rel.to_ascii_lowercase().ends_with(".app");
-            let reserved = !app && macho::reserved_ios_entry(path.file_name().unwrap());
-            return reserved.then(refuse).map_or(Ok((0, true)), Err);
-        };
         let seal = Path::new(&rel.to_ascii_lowercase()).ends_with("_codesignature");
         let (mut listed, mut resource) = (0, false);
-        for host in hosts {
+        for host in &self.hosts {
             if let Ok(inside) = path.strip_prefix(&host.bundle_dir) {
                 if !macho::ios_template_entry(inside, directory, device) {
                     return Err(refuse());
@@ -208,14 +185,11 @@ impl ModuleKit {
         if !IOS_MODULE_INPUTS.contains(&name) {
             return Err(bad(path, "unexpected module kit input", REPACK));
         }
-        let policy = MachoPolicy::IosUnsigned {
-            simulator,
-            object: true,
-        };
+        let policy = MachoPolicy::IosObject { simulator };
         if name.ends_with(".a") {
             verify_bsd_archive(bytes, path, policy)?;
         } else if name.ends_with(".o") {
-            verify_macho_thin(bytes, path, policy)?;
+            verify_slice(CPU_TYPE_ARM64, bytes, path, policy)?;
         } else if !swift_metadata_matches(name, bytes, simulator) {
             return Err(bad(
                 path,
@@ -319,8 +293,7 @@ pub fn verify_directory(
         strict_host,
         &mut checked,
     )?;
-    let hosts = checked.host.hosts.as_deref().unwrap_or_default();
-    let required = hosts.len().max(1);
+    let required = checked.host.hosts.len().max(1);
     if let Some(modules) = checked.modules {
         modules.verify(checked.host, target)?;
     }
@@ -479,14 +452,17 @@ fn verify_walk(
                 } else if rel.ends_with(".swiftmodule") || rel.ends_with(".swiftinterface") {
                     return Err(bad(rel, "Swift module outside the module kit", REPACK));
                 } else if listed != 0 || !resource(&path, &meta, rel, held)? {
-                    // A standalone ABI payload without a template list has one binary.
-                    let standalone = checked.host.hosts.is_none() && checked.mobile == 0;
-                    if held && !standalone {
+                    if held {
                         let fix = if listed == 0 { REMOVE_CODE } else { SEPARATE };
                         return Err(bad(rel, "unlisted code in iOS host", fix));
                     }
-                    verify_ios_unsigned_binary(&read_all()?, rel, simulator)?;
-                    checked.mobile += listed.max(usize::from(held));
+                    let policy = if listed == 0 {
+                        MachoPolicy::IosUnsigned { simulator }
+                    } else {
+                        MachoPolicy::IosTemplate { simulator }
+                    };
+                    verify_macho(&read_all()?, rel, policy, false)?;
+                    checked.mobile += listed;
                 }
             }
             Component::Core
@@ -773,131 +749,25 @@ pub fn verify_android_so(bytes: &[u8], path: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()> {
-    let fix = "rebuild the Mach-O binary for arm64 with the matching Apple platform SDK";
-    if bytes.len() < 32 {
-        return Err(bad(path, "truncated 64-bit Mach-O header", fix));
-    }
-    let word = match bytes[..4] {
-        [0xcf, 0xfa, 0xed, 0xfe] => u32::from_le_bytes,
-        [0xfe, 0xed, 0xfa, 0xcf] => u32::from_be_bytes,
-        _ => return Err(bad(path, "not a 64-bit Mach-O binary", fix)),
-    };
-    let read = |data: &[u8], at: usize| word(data[at..at + 4].try_into().unwrap());
-    let cputype = read(bytes, 4);
-    if cputype != CPU_TYPE_ARM64 {
-        let detail = format!("Mach-O cputype 0x{cputype:08x} is not ARM64");
-        return Err(bad(path, detail, fix));
-    }
-    let mut commands = bytes[32..]
-        .get(..read(bytes, 20) as usize)
-        .ok_or_else(|| bad(path, "Mach-O load commands exceed file bounds", fix))?;
-    let (simulator, object) = match policy {
-        MachoPolicy::MacHost => return Ok(()),
-        MachoPolicy::IosArchiveOrBinary => (false, false),
-        MachoPolicy::IosUnsigned { simulator, object } => (simulator, object),
-    };
-    if object && read(bytes, 12) != MH_OBJECT {
-        return Err(bad(path, "expected a relocatable Mach-O object", REPACK));
-    }
-    let rust_device_object = !simulator && object && path == "apple/modules/libExactSession.a";
-    let mut found_platform = false;
-    for _ in 0..read(bytes, 16) {
-        if commands.len() < 8 {
-            return Err(bad(path, "truncated Mach-O load command", fix));
-        }
-        let cmd = read(commands, 0);
-        let cmdsize = read(commands, 4) as usize;
-        if !(8..=commands.len()).contains(&cmdsize) {
-            return Err(bad(path, "invalid Mach-O load command size", fix));
-        }
-        let (command, rest) = commands.split_at(cmdsize);
-        commands = rest;
-        if cmd == LC_VERSION_MIN_MACOSX {
-            return Err(bad(
-                path,
-                "iOS payload carries LC_VERSION_MIN_MACOSX instead of iOS platform",
-                "compile with the matching iOS SDK and target triple",
-            ));
-        }
-        if policy != MachoPolicy::IosArchiveOrBinary && cmd == LC_CODE_SIGNATURE {
-            return Err(bad(
-                path,
-                "prebuilt iOS host binary carries LC_CODE_SIGNATURE",
-                "link prebuilt iOS host binaries unsigned with -no_adhoc_codesign and skip codesign before packing",
-            ));
-        }
-        if cmd == LC_VERSION_MIN_IPHONEOS {
-            // The Rust device archive includes arm64 objects targeting iOS 10,
-            // before LC_BUILD_VERSION. Keep this form out of the executable,
-            // the Swift libraries and every simulator input.
-            if !rust_device_object
-                || found_platform
-                || cmdsize != 16
-                || !(0x0007_0000..0x000C_0000).contains(&read(command, 8))
-            {
-                return Err(bad(path, "unexpected LC_VERSION_MIN_IPHONEOS", fix));
-            }
-            found_platform = true;
-        }
-        if cmd == LC_BUILD_VERSION {
-            if found_platform {
-                return Err(bad(path, "multiple Mach-O platform commands", fix));
-            }
-            if cmdsize < 12 {
-                return Err(bad(path, "truncated LC_BUILD_VERSION command", fix));
-            }
-            let platform = read(command, 8);
-            let (expected, label, remedy) = if simulator {
-                (
-                    PLATFORM_IOSSIMULATOR,
-                    "iOS Simulator=7",
-                    "compile for iphonesimulator (aarch64-apple-ios-sim), not macOS or iOS device",
-                )
-            } else {
-                (
-                    PLATFORM_IOS,
-                    "iOS=2",
-                    "compile for iphoneos (aarch64-apple-ios), not macOS or iOS Simulator",
-                )
-            };
-            if platform != expected {
-                let detail = format!(
-                    "iOS payload carries LC_BUILD_VERSION platform {platform} (expected {label})"
-                );
-                return Err(bad(path, detail, remedy));
-            }
-            found_platform = true;
-        }
-    }
-    if !found_platform {
-        return Err(bad(
-            path,
-            "iOS Mach-O payload is missing required LC_BUILD_VERSION load command",
-            "rebuild with a modern Apple toolchain emitting LC_BUILD_VERSION for the target platform",
-        ));
-    }
-    Ok(())
-}
-
 fn verify_macho(
     bytes: &[u8],
     path: &str,
     policy: MachoPolicy,
     allow_archive_slice: bool,
 ) -> Result<()> {
+    use MachoPolicy::{IosArchiveOrBinary, MacHost};
     let fix = "rebuild the universal Mach-O binary with a valid ARM64 slice";
     visit_slices(
         bytes,
         |detail| bad(path, detail, fix),
         |cpu, slice| {
-            if cpu != CPU_TYPE_ARM64 {
+            if cpu != CPU_TYPE_ARM64 && matches!(policy, MacHost | IosArchiveOrBinary) {
                 return Ok(());
             }
             if allow_archive_slice && slice.starts_with(b"!<arch>\n") {
                 verify_bsd_archive(slice, path, policy)
             } else {
-                verify_macho_thin(slice, path, policy)
+                verify_slice(cpu, slice, path, policy)
             }
         },
     )
@@ -956,7 +826,7 @@ fn verify_bsd_archive(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<(
             "__.SYMDEF" | "__.SYMDEF SORTED" | "/" | "/SYM64/" | "//"
         );
         if !is_meta {
-            verify_macho_thin(body, path, policy)?;
+            verify_slice(CPU_TYPE_ARM64, body, path, policy)?;
             members += 1;
         }
         pos = data_end;
@@ -984,10 +854,7 @@ pub fn verify_ios_binary(bytes: &[u8], path: &str, is_archive: bool) -> Result<(
 /// Verifies an unsigned prebuilt iOS device (`simulator == false`) or iOS Simulator
 /// (`simulator == true`) ARM64 Mach-O binary (`LLP 1242` D1).
 pub fn verify_ios_unsigned_binary(bytes: &[u8], path: &str, simulator: bool) -> Result<()> {
-    let policy = MachoPolicy::IosUnsigned {
-        simulator,
-        object: false,
-    };
+    let policy = MachoPolicy::IosUnsigned { simulator };
     verify_macho(bytes, path, policy, false)
 }
 
