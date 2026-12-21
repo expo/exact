@@ -192,7 +192,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Match the row highlight by the same key. Filtering changes the row
   number. Hide the selection and its actions while the entry is filtered out.
   Arrow keys move one row. Home and End reveal the first and last
-  row on the page.
+  row on the page. In a name listing with one selected row and no
+  extra page filter, Down at the end or Up at the start can cross
+  one page. Request a fresh listing with the same search and order.
+  Reveal the first row going forward and the last going back. If
+  the folder shrinks past the requested page, use the last row
+  available. Keep the new keys even if an edit to the filter
+  cancels selection. Leave file contents alone. Require a fresh
+  Enter on the new page to open the selection.
+  [Check both directions, a late reply, an old Enter and a removal](../host/windows/tests/files/selection.rs).
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
@@ -735,6 +743,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - Evaluate `IF(test, yes, no)` with numeric arguments. The test
+    accepts one arithmetic expression or two joined by `=`, `<>`,
+    `<`, `<=`, `>` or `>=`. Zero alone is false. Compare finite
+    values before display rounding. Parse the whole conditional
+    before any reads. Count nested calls against the same syntax
+    depth of 24. Evaluate the test and only the chosen branch.
+    A skipped reference may fall outside the table. Never read
+    its value or update an aggregate from it. Fill translates
+    references in all three arguments. [Check skipped errors,
+    active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
   - Offer to sum two or more selected cells in one column or row.
     Name the destination immediately below or to the right. Require
     empty source text there and an empty draft. Keep fill, copy and
@@ -746,7 +764,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     or extend it down from the same first row. Visit new cells in
     row order. Count each read against the existing budget. Never
     publish a partial result after an error or use a summary to
-    cross the reference depth limit. [Check running totals and
+    cross the reference depth limit. A depth failure belongs to the
+    current path. Remove its pending cell marks as the path unwinds.
+    A shorter path can calculate those cells within the same read
+    budget. [Check running totals and
     averages](../host/windows/tests/sheet/app.rs) through row 512,
     an edit and undo.
   - Keep a replacement draft in a native textarea. Start at one
@@ -5809,6 +5830,14 @@ FieldText at the editor node. Publish the dark colour pair with
 the field bounds and focus. A colour change invalidates the retained
 pixels even when geometry is unchanged. [Keep the draft](../host/windows/tests/window.rs)
 and the mounted editor across changes.
+
+The mixed form host subscribes to colour and text size changes
+on the same window settings object. Reread both settings on the
+window thread. Carry the mode in the viewport so the presenter
+rejects a stale frame even at unchanged dimensions. Resolve each
+native label and field with its scoped palette. System contrast
+colours take precedence. [Check the live selection and draft](../host/windows/form/tests/desktop/reflow.rs)
+as well as [local light overrides and transparent labels](../host/windows/form/tests/edits/mod.rs).
 
 1. **Preserve `LLP 1177` D6's per-control table:** Windows retains a per-control table rather than a platform-wide override. Because Windows lacks a lightweight windowless modern widget toolkit (Win32 `HWND`s carry legacy look and airspace limits; WinUI 3 XAML Islands require the ~54 MB Windows App Runtime), controls without a lightweight windowless system counterpart enter the table with Forma-spec painted controls (`LLP 1172.015` E15) as their candidate and `"no lightweight windowless system control"` as the reason, measured against a hand-built Fluent screen and the composition test. System dialogs (`IFileOpenDialog`/`IFileSaveDialog`, print, share), system tooltips (`TOOLTIPS_CLASS`), and owned top-level popup menus/flyouts stay open rows. A lightweight windowless OS control API or a failed `LLP 1115` comparison reverses any painted row.
 2. **Order Windows fidelity by what real users hit first:**
