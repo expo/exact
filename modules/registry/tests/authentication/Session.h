@@ -10,4 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)cancel;
 @end
 
+@interface FixturePresenter : NSObject
+@property(nonatomic, copy) void (^onStart)(void (^ NS_SWIFT_SENDABLE)(void));
+@end
+
 NS_ASSUME_NONNULL_END

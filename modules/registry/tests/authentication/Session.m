@@ -1,5 +1,8 @@
 #import "Session.h"
 
+@implementation FixturePresenter
+@end
+
 @implementation FixtureSession {
     ASWebAuthenticationSessionCompletionHandler _completion;
     NSURL *_url;
@@ -12,6 +15,13 @@
     return self;
 }
 - (BOOL)start {
+    if ([_url.path isEqual:@"/hold"]) {
+        FixturePresenter *presenter = self.presentationContextProvider;
+        presenter.onStart(^{
+            self->_completion([NSURL URLWithString:@"org.example.auth://return?state=s1&code=fixture"], nil);
+        });
+        return YES;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         dispatch_assert_queue_not(dispatch_get_main_queue());
         NSURLComponents *request = [NSURLComponents componentsWithURL:self->_url resolvingAgainstBaseURL:NO];

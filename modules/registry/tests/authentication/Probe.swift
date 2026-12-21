@@ -6,6 +6,7 @@ import Foundation
 typealias ASWebAuthenticationSession = FixtureSession
 typealias ASPresentationAnchor = NSObject
 protocol ASWebAuthenticationPresentationContextProviding: AnyObject {}
+extension FixturePresenter: ASWebAuthenticationPresentationContextProviding {}
 
 @MainActor
 final class FixtureReply {
@@ -60,7 +61,8 @@ struct Probe {
     } catch let error as URLError { precondition(error.code == .cancelled) }
 
     let callback = "org.example.auth://return"
-    let session = ExactAuthSessionSlice(allowedCallbacks: [callback])
+    let presenter = FixturePresenter()
+    let session = ExactAuthSessionSlice(allowedCallbacks: [callback], anchorProvider: { presenter })
     func open(_ path: String) async throws -> AuthResult {
       try await session.openAuthSession(
         context: call,
@@ -78,5 +80,33 @@ struct Probe {
       _ = try await open("dismiss")
       fatalError("Browser dismissal ignored")
     } catch ModuleCallError.cancelled(let id) { precondition(id == call.requestId) }
+
+    @MainActor func hold() async -> (Task<AuthResult, Error>, @Sendable () -> Void) {
+      let (replies, started) = AsyncStream<@Sendable () -> Void>.makeStream()
+      presenter.onStart = { started.yield($0) }
+      let task = Task {
+        defer { started.finish() }
+        return try await open("hold")
+      }
+      for await reply in replies { return (task, reply) }
+      fatalError("The browser never started")
+    }
+
+    // Deliver the cancelled request's reply while the next sheet is open.
+    let (first, stale) = await hold()
+    first.cancel()
+    do {
+      _ = try await first.value
+      fatalError("Task cancellation ignored")
+    } catch ModuleCallError.cancelled(let id) { precondition(id == call.requestId) }
+    let (second, active) = await hold()
+    await Task.detached(operation: stale).value
+    do {
+      _ = try await open("ok")
+      fatalError("A late reply released the next sheet")
+    } catch ModuleCallError.busy(let resource) { precondition(resource == "auth-sheet") }
+    active()
+    let next = try await second.value
+    precondition(next == result)
   }
 }
