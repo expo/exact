@@ -856,3 +856,43 @@ fn apple_photo_reader_needs_a_declared_purpose_and_tracks_changes() {
         .unwrap_err()
         .contains("NSPhotoLibraryUsageDescription"));
 }
+
+#[test]
+fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
+    let app = App::new();
+    let file = "modules/barcode/module.contract";
+    for (decl, key) in [
+        ("async read(_: number) -> string", "_"),
+        ("async read(foo-bar: string) -> string", "foo-bar"),
+        ("async read(validate: string) -> string", "validate"),
+        (
+            "async read(ModuleCallError: number) -> string",
+            "ModuleCallError",
+        ),
+        ("view bar-code:\n    prop CodingKeys: string", "CodingKeys"),
+        (
+            "view bar-code:\n    command set(CodingKeys: string) once",
+            "CodingKeys",
+        ),
+    ] {
+        app.file(file, &format!("module:\n  {decl}\n"));
+        let error = declaration(&app.0, "local/barcode").unwrap_err();
+        assert!(
+            error.contains("module.contract") && error.contains(key) && error.contains("fix:"),
+            "{error}"
+        );
+    }
+    app.file(
+        file,
+        "type default = { in: number }\nmodule:\n  async read(default: number) -> default\n",
+    );
+    let schema = interface(&app.0, "local/barcode").unwrap();
+    let swift = codegen::generate_swift6(&schema, "core", "ExactModules")
+        .unwrap()
+        .content;
+    assert!(swift.contains("struct `default`:") && swift.contains("throws -> `default`"));
+    let kt = codegen::generate_kotlin(&schema, "core").unwrap().content;
+    assert!(kt.contains("val `in`: Double"));
+    let ts = codegen::generate_typescript_dts(&schema).content;
+    assert!(ts.contains("read($default: number): Promise<$default>"));
+}

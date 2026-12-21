@@ -3,14 +3,13 @@ mod cache;
 #[path = "device_provider_tests.rs"]
 mod device;
 use super::*;
-use std::fs;
 
-const READING_TYPES: &str = "type Reading = { self: number? }
+const READING_TYPES: &str = "type default = { self: number? }
 type Report = {
   id: string,
   label: string?,
   flag: bool?,
-  reading: Reading?,
+  reading: default?,
   samples: number[]?,
   values: option<number>[],
 }
@@ -79,11 +78,10 @@ fn meter_bindings(contract: &str) -> String {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let dir = root.join("modules/meter");
-    fs::create_dir_all(dir.join("ios")).unwrap();
-    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+    fs::create_dir_all(&dir).unwrap();
     fs::write(root.join("app.json"), r#"{"packages":["local/meter"]}"#).unwrap();
     fs::write(dir.join("module.contract"), contract).unwrap();
-    let schema = local::load(root, "local/meter", Target::Ios).unwrap();
+    let schema = local::interface(root, "local/meter").unwrap();
     let mut bindings = codegen::generate_swift6(&schema, "core", "ExactModules")
         .unwrap()
         .content;
@@ -425,13 +423,14 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
   requires auth.redirect
   async read(default: string) -> string
   async echo(value: bytes) -> bytes
-  async reading(self: number?) -> Reading
+  async reading(self: number?) -> default
   async report(input: Report) -> Report
-  stream progress: string latest-value
+  value self: string
+  stream init: string latest-value
   view tap-view:
     prop class: string
-    event changed(value: string)
-    command focus(inout: string) once
+    event import(value: string)
+    command default(inout: string) once
 "
             ),
         )
@@ -448,22 +447,23 @@ final class NAMEImpl: LocalNAME_TapView {
     override func destroy() { events.message("retired") }
     override func update(_ props: Props) { precondition(props.class == "initial") }
     override func perform(_ command: Command) throws {
-      switch command { case .focus(let target): try emitChanged(target) }
+      switch command { case .`default`(let target): try emitImport(target) }
     }
 }
 final class NAMEModule: ExactModule {
     override class var views: [String: ExactNativeFactory] {
         [NAMEImpl.tag: NAMEImpl.factory { _,events in NAMEImpl(events: events) }]
     }
-    func progress(context: CallContext) -> AsyncStream<String> {
+    let `self` = "status"
+    func `init`(context: CallContext) -> AsyncStream<String> {
       AsyncStream { continuation in
         continuation.yield("first")
         continuation.yield("last")
         continuation.finish()
       }
     }
-    func reading(context: CallContext, args: LocalNAME_ReadingArgs) async throws -> Reading {
-      Reading(self: args.`self`)
+    func reading(context: CallContext, args: LocalNAME_ReadingArgs) async throws -> `default` {
+      `default`(self: args.`self`)
     }
     func report(context: CallContext, args: LocalNAME_ReportArgs) async throws -> Report {
       args.input
@@ -634,7 +634,9 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     stopped.finish(flushing:false)
     stopped.flush()
     precondition(samples == ["second","third"])
-    let terminal=try await LocalOneInvoke(module, "progress", context,Data()) { sample in
+    let status = try await LocalOneInvoke(module, "self", context, Data())
+    precondition(status == Data(#""status""#.utf8))
+    let terminal = try await LocalOneInvoke(module, "init", context, Data()) { sample in
       samples.append(String(decoding:sample,as:UTF8.self))
       return true
     }
@@ -654,7 +656,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     show("one", 1)
     manager.applied(true)
     let old = mount.instance!
-    let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "focus", args: ["inout": "focus"])
+    let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "default", args: ["inout": "focus"])
     precondition(focus())
     show("one", 1)
     precondition(old === mount.instance)
@@ -670,7 +672,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     next.events.message("late")
     AppModuleHost.detach(from: host)
     let event = try JSONSerialization.jsonObject(with: Data(received[0].utf8)) as! [String: Any]
-    precondition(event["exact:event"] as? String == "changed" && event["args"] as? [String] == ["focus"])
+    precondition(event["exact:event"] as? String == "import" && event["args"] as? [String] == ["focus"])
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
     let retired = SessionView()
@@ -692,7 +694,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
       AppModuleHost.owned(by: owner).applied(true)
     }
     func target(_ owner: NSView, _ id: String) -> () -> Bool {
-      AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "focus", args: ["inout": "focus"])
+      AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
     }
     bind(a, first, "box", 1)
     bind(b, second, "box", 2)

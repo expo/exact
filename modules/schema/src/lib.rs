@@ -18,6 +18,7 @@ pub use predicates::{
 #[cfg(test)]
 mod tests;
 
+use codegen::names::{self, Position};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -644,6 +645,12 @@ impl ModuleSchema {
     fn validate_types(&self, errors: &mut Vec<SchemaError>) -> BTreeSet<&str> {
         let mut names = BTreeSet::new();
         for e in &self.enums {
+            names::check(
+                &e.name,
+                Position::Type,
+                || format!("enums.{}", e.name),
+                errors,
+            );
             if !is_ident(&e.name) || !names.insert(e.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.enum",
@@ -660,19 +667,15 @@ impl ModuleSchema {
                     fix: "add at least one variant to members".into(),
                 });
             }
-            let mut seen = BTreeSet::new();
-            for m in &e.members {
-                if m.is_empty() || !seen.insert(m.as_str()) {
-                    errors.push(SchemaError {
-                        code: "module.schema.enum-member",
-                        path: format!("enums.{}.{m}", e.name),
-                        message: "enum member must be non-empty and unique".into(),
-                        fix: "remove duplicate or empty enum members".into(),
-                    });
-                }
-            }
+            names::variants(e, errors);
         }
         for s in &self.shapes {
+            names::check(
+                &s.name,
+                Position::Type,
+                || format!("shapes.{}", s.name),
+                errors,
+            );
             if !is_ident(&s.name) || !names.insert(s.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.shape",
@@ -683,23 +686,13 @@ impl ModuleSchema {
             }
         }
         for s in &self.shapes {
-            let mut fseen = BTreeSet::new();
-            for field in &s.fields {
-                if !is_ident(&field.name) || !fseen.insert(field.name.as_str()) {
-                    errors.push(SchemaError {
-                        code: "module.schema.field",
-                        path: format!("shapes.{}.{}", s.name, field.name),
-                        message: "field name must be a unique identifier".into(),
-                        fix: "use unique camelCase or snake_case field identifiers".into(),
-                    });
-                }
-                validate_type_ref(
-                    &field.ty,
-                    &names,
-                    &|| format!("shapes.{}.{}", s.name, field.name),
-                    errors,
-                );
-            }
+            names::fields(
+                &s.fields,
+                Position::Field,
+                &names,
+                |field| format!("shapes.{}.{field}", s.name),
+                errors,
+            );
         }
         names
     }
@@ -896,14 +889,19 @@ impl ModuleSchema {
                     });
                 }
             }
-            for arg in &op.args {
-                validate_type_ref(
-                    &arg.ty,
-                    type_names,
-                    &|| format!("operations.{}.args.{}", op.name, arg.name),
-                    errors,
-                );
-            }
+            names::check(
+                &op.name,
+                Position::Operation,
+                || format!("operations.{}", op.name),
+                errors,
+            );
+            names::fields(
+                &op.args,
+                Position::Argument,
+                type_names,
+                |field| format!("operations.{}.args.{field}", op.name),
+                errors,
+            );
             validate_type_ref(
                 &op.result,
                 type_names,
@@ -922,19 +920,13 @@ impl ModuleSchema {
                         fix: "set budget_ms > 0".into(),
                     });
                 }
-                for arg in &cb.args {
-                    validate_type_ref(
-                        &arg.ty,
-                        type_names,
-                        &|| {
-                            format!(
-                                "operations.{}.callbacks.{}.args.{}",
-                                op.name, cb.name, arg.name
-                            )
-                        },
-                        errors,
-                    );
-                }
+                names::fields(
+                    &cb.args,
+                    Position::Argument,
+                    type_names,
+                    |field| format!("operations.{}.callbacks.{}.args.{field}", op.name, cb.name),
+                    errors,
+                );
                 validate_type_ref(
                     &cb.result,
                     type_names,
@@ -1007,6 +999,12 @@ impl ModuleSchema {
     ) {
         let mut pseen = BTreeSet::new();
         for pv in &self.published_values {
+            names::check(
+                &pv.name,
+                Position::Value,
+                || format!("published_values.{}", pv.name),
+                errors,
+            );
             if !is_ident(&pv.name) || !pseen.insert(pv.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.published",
@@ -1102,14 +1100,13 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
-            for prop in &v.props {
-                validate_type_ref(
-                    &prop.ty,
-                    type_names,
-                    &|| format!("views.{}.props.{}", v.name, prop.name),
-                    errors,
-                );
-            }
+            names::fields(
+                &v.props,
+                Position::Field,
+                type_names,
+                |field| format!("views.{}.props.{field}", v.name),
+                errors,
+            );
             let mut cseen = BTreeSet::new();
             for cmd in &v.commands {
                 if !is_ident(&cmd.name) || !cseen.insert(cmd.name.as_str()) {
@@ -1120,14 +1117,13 @@ impl ModuleSchema {
                         fix: "rename duplicate command".into(),
                     });
                 }
-                for arg in &cmd.args {
-                    validate_type_ref(
-                        &arg.ty,
-                        type_names,
-                        &|| format!("views.{}.commands.{}.args.{}", v.name, cmd.name, arg.name),
-                        errors,
-                    );
-                }
+                names::fields(
+                    &cmd.args,
+                    Position::CommandArgument,
+                    type_names,
+                    |field| format!("views.{}.commands.{}.args.{field}", v.name, cmd.name),
+                    errors,
+                );
             }
             let mut eseen = BTreeSet::new();
             for ev in &v.events {

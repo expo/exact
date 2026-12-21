@@ -58,6 +58,7 @@ pub(super) fn encode(schema: &ModuleSchema, ty: &TypeRef) -> String {
 }
 
 fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
+    let name = codegen::swift_member(name);
     if !fields
         .iter()
         .any(|f| f.optional || matches!(f.ty, TypeRef::Option { .. }))
@@ -87,7 +88,12 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, stem: &str, out: &mut
         codable_record(&shape.name, &shape.fields, out);
     }
     for e in types.enums {
-        writeln!(out, "extension {}: Codable {{}}", e.name).unwrap();
+        writeln!(
+            out,
+            "extension {}: Codable {{}}",
+            codegen::swift_member(&e.name)
+        )
+        .unwrap();
     }
     if schema.operations.is_empty()
         && schema.published_values.is_empty()
@@ -137,11 +143,12 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, stem: &str, out: &mut
     for stream in &schema.streams {
         let item = codegen::swift_type(&stream.item, false);
         let name = &stream.name;
+        let member = codegen::swift_member(name);
         let output = encode(schema, &stream.item);
         let source = if matches!(stream.contract, StreamContract::LatestValue { .. }) {
-            format!("let (stream, producer) = ExactLatestSamples<{item}>.observe(provider.{name}(context: context), provider.context)\n    defer {{ producer.cancel() }}")
+            format!("let (stream, producer) = ExactLatestSamples<{item}>.observe(provider.{member}(context: context), provider.context)\n    defer {{ producer.cancel() }}")
         } else {
-            format!("let stream: AsyncStream<{item}> = provider.{name}(context: context)")
+            format!("let stream: AsyncStream<{item}> = provider.{member}(context: context)")
         };
         writeln!(
             out,
@@ -162,11 +169,12 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, stem: &str, out: &mut
     for value in &schema.published_values {
         let result = codegen::swift_type(&value.ty, false);
         let name = &value.name;
+        let member = codegen::swift_member(name);
         let output = encode(schema, &value.ty);
         writeln!(
             out,
             r#"  case {name:?}:
-    let result: {result} = provider.{name}
+    let result: {result} = provider.{member}
     return try {output}"#
         )
         .unwrap();

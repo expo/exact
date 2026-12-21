@@ -2,7 +2,7 @@
 //! decoding and dispatch so providers never have to parse a props dictionary.
 use super::calls::{encode, input};
 use exact_module_schema::{
-    codegen::{pascal_slug, swift_member, swift_type},
+    codegen::{pascal_slug, swift_label, swift_member, swift_type},
     FieldDecl, ModuleSchema, TypeRef,
 };
 use std::fmt::Write;
@@ -85,7 +85,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, stem: &str, out: &mut St
         if !view.commands.is_empty() {
             out.push_str("  enum Command {\n");
             for command in &view.commands {
-                let mut case = command.name.clone();
+                let mut case = swift_member(&command.name).to_string();
                 if !command.args.is_empty() {
                     let params = command
                         .args
@@ -111,9 +111,10 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, stem: &str, out: &mut St
             );
             for command in &view.commands {
                 let name = &command.name;
+                let member = swift_member(name);
                 writeln!(out, "    case {name:?}:").unwrap();
                 if command.args.is_empty() {
-                    writeln!(out, "      try perform(.{name})").unwrap();
+                    writeln!(out, "      try perform(.{member})").unwrap();
                 } else {
                     let args = format!("{}Args", pascal_slug(name));
                     fields(&args, &command.args, out);
@@ -122,11 +123,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, stem: &str, out: &mut St
                         .args
                         .iter()
                         .map(|f| {
-                            // Swift warns on escaped argument labels except for inout.
-                            let label = match f.name.as_str() {
-                                "inout" => "`inout`",
-                                name => name,
-                            };
+                            let label = swift_label(&f.name);
                             format!("{label}: value.{}", swift_member(&f.name))
                         })
                         .collect::<Vec<_>>()
@@ -135,7 +132,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, stem: &str, out: &mut St
                         out,
                         r#"      let bytes = try JSONSerialization.data(withJSONObject: args)
       let value = try JSONDecoder().decode({args}.self, from: {body})
-      try perform(.{name}({values}))"#
+      try perform(.{member}({values}))"#
                     )
                     .unwrap();
                 }
