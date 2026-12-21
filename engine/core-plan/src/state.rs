@@ -1430,3 +1430,27 @@ pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64) -> Value {
         Value::Number(detail),
     ])
 }
+
+/// Run root bindings against literal initial slots without building a scene.
+/// Leave mounted frames and host-supplied state to the full boot path.
+pub fn initial_root_values(p: &Plan, ids: &BTreeSet<exact_plan::BindingsId>) -> Option<Vec<Value>> {
+    if !p.regions.is_empty() || !p.timers.is_empty() || p.router.is_some() {
+        return None;
+    }
+    let mut slots = BTreeMap::new();
+    for (i, slot) in p.slots.iter().enumerate() {
+        if slot.owner.is_some() || crate::code::external_slot(p, SlotsId(i as u32)) {
+            return None;
+        }
+        slots.insert(i, crate::computed::scalar_value(p, slot.init)?);
+    }
+    let state = State::default();
+    let mut image = Image::<false>::new(&state, &slots);
+    let mut scratch = exact_core_eval::Scratch::default();
+    ids.iter()
+        .map(|&id| {
+            let steps = exact_core_eval::lower(&p.code_at(p.binding(id).expr)).ok()?;
+            scratch.run(&steps, p, &mut image).ok()
+        })
+        .collect()
+}

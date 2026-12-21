@@ -185,7 +185,7 @@ fn android_links_refuse_missing_canvas_effects() {
         ))
         .unwrap();
         for target in android_targets() {
-            let message = require_presenters(&plan, Some(target), &[]).expect_err(style);
+            let message = require_presenters(&plan, Some(target)).expect_err(style);
             assert!(message.contains(reason), "{style} received {message}");
         }
     }
@@ -232,68 +232,6 @@ fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_butto
 }
 
 #[test]
-fn android_product_requires_closed_keyframe_choices() {
-    let open = feedback_plan(r#"text "Pulse" animation=`breathe 1s ${count}ms`"#);
-    let closed = feedback_plan(r#"text "Pulse" animation=(count == 0 ? "none" : "breathe 1s")"#);
-    for target in android_targets() {
-        let emit = |plan| emit_for(plan, false, false, false, Some(target), false, false);
-        assert!(emit(&open)
-            .is_err_and(|error| error.contains("animation") && error.contains("literal")));
-        let (links, _) = emit(&closed).unwrap();
-        assert!(!links.contains("AnimEntry"));
-        assert!(links.contains("EmptyAnim"));
-    }
-}
-
-#[test]
-fn android_reads_both_interpolated_delays_from_shared_animation_arms() {
-    let source = r#"keyframes wiggle:
-  from rotate="0deg"
-  to rotate="10deg"
-
-component App:
-  state taps = 0
-  state open = false
-  state delay = 1200
-  view:
-    main padding=80 opacity=(1 - taps / 100):
-      text `Taps ${taps}`
-      button press=add:
-        text "Tap"
-      button press=show:
-        text "Show"
-      view animation=(delay == 1200 ? "wiggle 5000ms ease-in-out 1200ms infinite" : "wiggle 5000ms ease-in-out 1400ms infinite")
-      if open:
-        text "Opened"
-        view width=40 height=40 animation=`wiggle 5000ms ease-in-out ${delay}ms infinite`
-  action add:
-    taps = taps + 1
-    delay = 2600 - delay
-  action show:
-    open = true
-"#;
-    let plan = contract::compile(source).unwrap();
-    assert!(android_presenter_refusals(&plan).next().is_none());
-    for target in android_targets() {
-        let (links, _) = emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
-        assert!(links.contains("dynamic_bound_with"));
-        for delay in [1200, 1400] {
-            assert!(links.contains(&format!("wiggle 5000ms ease-in-out {delay}ms infinite")));
-        }
-    }
-    for broken in [
-        source.replace("2600 - delay", "delay + 200"),
-        source.replace("1400ms", "1500ms"),
-        source.replace(" opacity=(1 - taps / 100)", ""),
-    ] {
-        let plan = contract::compile(&broken).unwrap();
-        let issue = android_presenter_refusals(&plan).next().unwrap();
-        assert_eq!(issue.key, "host.android.animation");
-        assert_eq!(issue.sites.len(), 1);
-    }
-}
-
-#[test]
 fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
     for (fixture, refusal) in [
         (
@@ -322,7 +260,7 @@ fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
                 emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
             assert!(!links.contains("AnimEntry"), "{fixture}");
         }
-        let refused = require_presenters(&plan, None, &[]).unwrap_err();
+        let refused = require_presenters(&plan, None).unwrap_err();
         assert!(refused.contains(refusal), "{fixture}: {refused}");
         if refusal == "Table::KeyframeAnim" {
             let links = emit_uikit(&plan, false, false, true, false).unwrap();
@@ -365,5 +303,137 @@ fn runtime_translations_select_the_place_without_a_data_source() {
         assert_eq!(links.contains("calls::t,"), localized);
         assert!(links.contains("data: None,"));
         assert_eq!(exact_origin_state::time::reads_wall_clock(&plan), localized);
+    }
+}
+
+#[test]
+fn grouped_link_badges_resolve_default_and_supplied_fills() {
+    use exact_kernel_style::style::roles;
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
+
+    let source = r#"use Badge from "exact:content"
+
+component Inbox:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/inbox":
+          text "Inbox" flex=1 min-width=0
+          Badge(label="128", tint=none)
+          image "symbol:forward-chevron"
+        link href="/sent":
+          text "Sent" flex=1 min-width=0
+          Badge(label="0", tint=some("-exact-system-green"))
+          image "symbol:forward-chevron"
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    let mut missing = Vec::new();
+    for (label, host) in [
+        ("iOS", UIKit),
+        ("macOS", AppKit),
+        ("Android", AndroidCanvas),
+        ("hybrid", AndroidHybrid),
+    ] {
+        let apple = matches!(host, UIKit | AppKit);
+        let target = NativeTarget {
+            host,
+            scene_admission: apple.then_some(true),
+        };
+        let (links, _) = emit_for(&plan, false, true, false, Some(target), apple, false).unwrap();
+        // Orange occurs only in the test for a light fill.
+        assert!(!links.contains("-exact-system-orange"));
+        for name in ["-exact-tertiary-fill", "-exact-system-green"] {
+            let id = roles::role(name).unwrap();
+            let op = if apple {
+                let role = roles::role_of(id).unwrap();
+                format!("background({:?})", [role.light, role.dark])
+            } else {
+                format!(
+                    "role(exact_core_plan::paint::PaintField::Background, {})",
+                    id + 1
+                )
+            };
+            let arm =
+                format!("Some({name:?}) => Some(Paint(exact_core_plan::paint::PaintOp::{op}))");
+            if !links.contains(&arm) {
+                missing.push((label, name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn android_checks_animation_admission_before_the_first_mount() {
+    let source = r#"keyframes wiggle:
+  from rotate="0deg"
+  to rotate="10deg"
+
+component App:
+  state n = 1
+  action show:
+    n = 2
+  view:
+    main opacity=(n / 4):
+      button "Show" press=show
+      view animation="wiggle 1s"
+      if n == 1:
+        view animation=`wiggle ${n}s`
+"#;
+    let hidden = source.replace("if n == 1", "if n == 2");
+    let root = source.replace("      if n == 1:\n  ", "");
+    for (source, fails) in [
+        (root.replace("1s", "2s"), true),
+        (root, false),
+        (hidden.replace("1s", "2s"), false),
+        (hidden.replace(" opacity=(n / 4)", ""), true),
+        (source.to_owned(), false),
+        (source.replace("1s", "2s"), true),
+        (source.replace("`wiggle", "`missing"), true),
+        (source.replace("${n}s", "${n}units"), true),
+        (source.replace(" opacity=(n / 4)", ""), true),
+        (
+            source.replace(" animation=\"wiggle", " -exact-exit-animation=\"wiggle"),
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for target in android_targets() {
+            let result = emit_for(&plan, false, false, false, Some(target), false, false);
+            assert_eq!(result.is_err(), fails, "{source}");
+            if let Err(message) = result {
+                assert!(
+                    message.contains("animation") && message.contains("literal"),
+                    "{message}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn android_checks_each_mounted_instance_of_the_same_binding() {
+    let source = r#"keyframes wiggle:
+  from rotate="0deg"
+  to rotate="10deg"
+
+component App:
+  state n = 1
+  action show:
+    n = 3 - n
+  view:
+    main opacity=(n / 2):
+      button "Show" press=show
+      view animation=(n == 1 ? "wiggle 1s" : "wiggle 2s")
+      Item(d=n)
+      Item(d=3 - n)
+
+component Item(d: number):
+  view:
+    view animation=`wiggle ${d}s`
+"#;
+    for (source, count) in [(source.into(), 0), (source.replace("d=3", "d=4"), 1)] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(android_presenter_refusals(&plan).count(), count);
     }
 }

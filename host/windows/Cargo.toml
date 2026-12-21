@@ -79,6 +79,7 @@ file-picker = [
 ]
 player = [
     "file-picker",
+    "reorder-steps",
     "slider",
     "dep:windows-core",
     "dep:exact-fs",
@@ -116,7 +117,9 @@ text-export = [
 ]
 range-text = ["fields", "display/range-text"]
 slider = ["display/slider"]
+reorder-steps = ["display/reorder-steps"]
 before-unload = ["exact-core-plan/before-unload"]
+picker-result = ["before-unload"]
 sheet = ["paired-arrows", "file-picker", "range-text", "script-file", "list-seek", "text-export", "before-unload"]
 list-seek = ["display/list-seek"]
 shortcut-menu = ["display/shortcut-menu"]

@@ -69,7 +69,8 @@ component Save:
 ```
 
 - A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web accepts an interpolated delay it can resolve at build time, including one read from state that never changes. An unresolved interpolation produces `web.static-required`. iOS and macOS refuse interpolated delays.
-- Android checks entry and exit animations but shows the resting styles. It runs the press action without playing press feedback (`:active` or `-exact-press-opacity`). An interpolation needs a dynamic paint reader. The linker must also be able to match every possible result to a complete string for the same property in the app. To avoid depending on other views, choose between complete strings in the binding itself.
+- Android checks entry and exit animations but shows the resting styles. It runs the press action without playing press feedback (`:active` or `-exact-press-opacity`). Both `exact check android` and `exact build android` report `host.android.animation` if the app cannot load a binding, even on a hidden view. They also check the first value on each view that mounts at launch.
+- The Android check has a **known gap**. A later press can produce a string that the app cannot read. Android refuses the turn and keeps the previous screen. In a development build, `adb logcat -s Exact:W` shows the action and the reason. Put the complete animation string in each branch to keep later values readable.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
 
 ## Exit and layout animations
@@ -282,7 +283,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
-| `host.android.animation` | Android | The build cannot determine every value of `animation` or `-exact-exit-animation`. Choose a complete literal in each branch or omit the property. |
+| `host.android.animation` | Android | The app cannot read `animation` or `-exact-exit-animation` at launch. Use a literal string or choose between complete strings. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `scale` or `background-color`. |

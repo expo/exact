@@ -1,5 +1,7 @@
 use super::{emit_for_with_sites, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
-use exact_plan::{BindingsId, EventKind::Scrolldragstart, Plan};
+use exact_core_plan::{AdmissionSite, BindingKey};
+use exact_kernel_style::StyleId;
+use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, Plan};
 use std::{collections::BTreeSet, fmt::Write};
 
 /// Emit product-scoped links for a target native archive whose `exact_native` /
@@ -79,9 +81,8 @@ pub fn emit_apple_with_sites(
     host: AdmissionHost,
     scene_admission: Option<bool>,
     development: bool,
-    paint_gaps: &mut Vec<BindingsId>,
+    paint_gaps: &mut Vec<AdmissionSite>,
 ) -> Result<(String, u32), String> {
-    paint_gaps.clear();
     emit_for_with_sites(
         p,
         false,
@@ -281,33 +282,64 @@ pub(super) fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, 
     }
 }
 
-/// Inspect and require support under iOS literal-colour admission (`StyleColumn::Ios`,
-/// `allow_roles = false`, `role_paint = false`) so macOS build hosts reject plans that an
-/// iOS archive would refuse at runtime (`P13`).
+/// Use the archive's iOS column and literal colours even on macOS (P13).
 pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS;
-    if with_images {
-        links.property_mask |= exact_core_plan::IMAGES;
-    }
-    admit_uikit(plan, links)
+    admit_ios_with_sites(plan, with_images, false, &mut Vec::new())
 }
 
 /// The account archive opens its engine with the account door's sources (LLP 1172.026.006 §8).
 pub fn admit_ios_account(plan: &Plan) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS;
-    links.data = Some(&super::development::ACCOUNT_SOURCES);
-    if super::plan_uses_images(plan) {
-        links.property_mask |= exact_core_plan::IMAGES;
-    }
-    admit_uikit(plan, links)
+    admit_ios_with_sites(plan, super::plan_uses_images(plan), true, &mut Vec::new())
 }
 
-fn admit_uikit(plan: &Plan, links: super::Links) -> Result<Admission, String> {
-    let mut links = links.in_column(StyleColumn::Ios);
-    links.property_mask |= provider_mask(AdmissionHost::UIKit, plan);
-    let admission = links.admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
+pub fn admit_ios_with_sites(
+    plan: &Plan,
+    with_images: bool,
+    account: bool,
+    sites: &mut Vec<AdmissionSite>,
+) -> Result<Admission, String> {
+    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    if account {
+        links.data = Some(&super::development::ACCOUNT_SOURCES);
+    }
+    admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
+        .map(|(admission, _)| admission)
+}
+
+pub(super) fn admit_product(
+    plan: &Plan,
+    target: AdmissionHost,
+    mut links: super::Links,
+    with_images: bool,
+    sites: &mut Vec<AdmissionSite>,
+) -> Result<(Admission, u32), String> {
+    sites.clear();
+    let host = target.presenter();
+    let providers = provider_mask(host, plan);
+    links.property_mask |= providers;
+    if with_images {
+        links.property_mask |= exact_core_plan::IMAGES;
+    }
+    let uikit = host == AdmissionHost::UIKit;
+    let mut computed = Vec::new();
+    let admission = links.admit_on(target, plan, |site, key| {
+        if uikit && key == "style-binding.computed" {
+            computed.push(site);
+        }
+    })?;
+    // A partial set of paint sites would hide the other admission findings.
+    if uikit && admission.missing.len() == 1 {
+        if let Some(repair) = admission
+            .missing
+            .get("style-binding.computed")
+            .and_then(|&count| uikit_filter_repair(plan, count, &computed))
+        {
+            *sites = computed;
+            return Err(paint_message(StyleId::Filter.name(), &repair));
+        }
+    }
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
-    Ok(admission)
+    Ok((admission, providers))
 }
 
 pub(super) fn emit_for(
@@ -334,13 +366,13 @@ pub(super) fn emit_for(
 
 pub(super) fn supports_open_paint(
     host: AdmissionHost,
-    id: exact_kernel_style::StyleId,
+    id: StyleId,
     field: Option<exact_core_plan::paint::PaintField>,
 ) -> bool {
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
         || host == AdmissionHost::AppKit
-            && (id == exact_kernel_style::StyleId::PlaceholderColor
+            && (id == StyleId::PlaceholderColor
                 || matches!(
                     field,
                     Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
@@ -348,26 +380,59 @@ pub(super) fn supports_open_paint(
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
+pub const UIKIT_FILTER_REPAIR: &str = r#"Choose none or a literal blur between 0px and 64px. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
-pub(super) fn paint_refusal(p: &Plan, gaps: &[BindingsId]) -> String {
-    let fields: std::collections::BTreeSet<_> = gaps
-        .iter()
-        .filter_map(|&id| {
-            exact_kernel_style::StyleId::from_bit(p.binding(id).id.into())
-                .map(|style| style.name().replace('_', "-"))
-        })
+fn paint_binding(p: &Plan, site: AdmissionSite) -> Option<BindingsRow> {
+    use AdmissionSite::{Binding, NodeBinding};
+    match site {
+        Binding(id) | NodeBinding(_, id) => Some(p.binding(id)),
+        _ => None,
+    }
+}
+
+/// A grouped diagnostic can suggest a blur only if it covers filters alone.
+pub fn uikit_filter_repair<'a>(
+    p: &Plan,
+    count: usize,
+    sites: impl IntoIterator<Item = &'a AdmissionSite, IntoIter: ExactSizeIterator>,
+) -> Option<String> {
+    let mut sites = sites.into_iter();
+    (count > 0
+        && sites.len() == count
+        && sites.all(|&site| paint_binding(p, site).is_some_and(|b| b.is_style(StyleId::Filter))))
+    .then(|| UIKIT_FILTER_REPAIR.into())
+}
+
+pub fn uikit_paint_repair(binding: &BindingsRow) -> &'static str {
+    match binding.style_id() {
+        Some(StyleId::Filter) => UIKIT_FILTER_REPAIR,
+        _ => UIKIT_PAINT_REPAIR,
+    }
+}
+
+pub(super) fn paint_refusal(p: &Plan, gaps: &[AdmissionSite]) -> String {
+    let mut bindings = gaps.iter().filter_map(|&site| paint_binding(p, site));
+    let fields: BTreeSet<_> = bindings
+        .clone()
+        .filter_map(|binding| binding.style_id())
+        .map(|style| style.name().replace('_', "-"))
         .collect();
-    format!(
-        "The specialized iOS product has no paint reader for {}. {UIKIT_PAINT_REPAIR}",
-        fields.into_iter().collect::<Vec<_>>().join(", ")
-    )
+    let repair = match bindings.next() {
+        Some(first) if fields.len() == 1 => uikit_paint_repair(&first),
+        _ => "Choose supported literal values in every branch.",
+    };
+    paint_message(&fields.into_iter().collect::<Vec<_>>().join(", "), repair)
+}
+
+fn paint_message(fields: &str, repair: &str) -> String {
+    format!("The specialized iOS product has no paint reader for {fields}. {repair}")
 }
 
 pub struct AndroidPresenterRefusal {
     pub key: String,
     pub message: String,
     pub repair: String,
-    pub sites: BTreeSet<exact_core_plan::AdmissionSite>,
+    pub sites: BTreeSet<AdmissionSite>,
 }
 
 /// Check the commands at compile time and again with the linked Android presenters.
@@ -397,41 +462,90 @@ pub fn check_android_commands(
 const REFRESH_REPAIR: &str =
     "Remove `refresh` and `refreshing`. Use a button to run the refresh action.";
 
-/// Android check and the APK linker must reject the same missing presenters.
-pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPresenterRefusal> {
-    let mut gaps = Vec::new();
-    if computed_animations(p).next().is_some() {
-        let styles = super::style_entries(
-            p,
-            &exact_core_plan::bound_overflows(p).0,
-            &mut BTreeSet::new(),
-            exact_core_plan::unread_rows(p),
-            super::style_choices(p),
-            false,
-            false,
-            super::dynamic(StyleColumn::Web),
-            AdmissionHost::AndroidCanvas,
-            &mut gaps,
-        );
-        if styles.is_none() {
-            gaps.extend(computed_animations(p));
+// Even a hidden animation must bind at admission. Only a product with an
+// open paint reader can defer the string lookup until the view mounts.
+fn unreadable_animations(p: &Plan) -> BTreeSet<BindingsId> {
+    use super::{literal_value, paint, parse_in, Declaration, StyleUnit, STYLE_CHOICES};
+    let mut open = BTreeSet::new();
+    let mut baked = BTreeSet::new();
+    let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
+    for (i, b) in p.bindings.iter().enumerate() {
+        if !b.is_style(StyleId::Animation) && !b.is_style(StyleId::ExitAnimation) {
+            continue;
+        }
+        let mut add = |v: exact_plan::Value| {
+            if let Some(text) = v.as_str() {
+                let (word, alias) = super::style::guard_words(p, text);
+                for key in [Some(word), alias].into_iter().flatten() {
+                    baked.insert((b.id, b.written, key.to_owned()));
+                }
+            }
+        };
+        if let Some(value) = literal_value(p, &b) {
+            add(value);
+        } else if paint::bind::<false, STYLE_CHOICES>(p, &b, parse_in::<0>).is_none() {
+            open.insert(BindingsId(i as u32));
+        } else if let Some(values) = forms(p, &b, parse_in::<0>) {
+            for (v, _) in values {
+                add(v);
+            }
         }
     }
-    android_refusals(p, &gaps)
-}
-
-pub(super) fn computed_animations(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
-    super::animation_bindings(p).filter(|&id| super::literal_value(p, &p.binding(id)).is_none())
-}
-
-fn android_refusals(
-    p: &Plan,
-    paint_gaps: &[BindingsId],
-) -> impl Iterator<Item = AndroidPresenterRefusal> {
-    use exact_core_plan::{
-        binding_closed_values, presentation::transition_text, AdmissionSite, BindingKey,
+    if open.is_empty()
+        || !p.bindings.iter().any(|b| {
+            b.style_id().is_some_and(|id| {
+                supports_open_paint(AdmissionHost::AndroidCanvas, id, paint::field(id.name()))
+            }) && literal_value(p, &b).is_none()
+                && forms(p, &b, parse_in::<0>).is_none()
+        })
+    {
+        return open;
+    }
+    let missing = |b: BindingsRow, text| !baked.contains(&(b.id, b.written, text));
+    let mut refused = BTreeSet::new();
+    if let Some(values) = exact_core_plan::initial_root_values(p, &open) {
+        if open.iter().zip(values).all(|(&id, v)| {
+            v.as_str()
+                .is_some_and(|v| !missing(p.binding(id), v.to_owned()))
+        }) {
+            return refused;
+        }
+    }
+    // Mount guards, components and list rows with the engine. Preserve
+    // malformed strings too, so the lookup can identify the offending site.
+    const INITIAL: StyleUnit = StyleUnit {
+        parse: |p, b, v| match b.style_id() {
+            Some(StyleId::Animation) => Some(Declaration::EmptyAnim(false)),
+            Some(StyleId::ExitAnimation) => Some(Declaration::EmptyAnim(true)),
+            _ => parse_in::<0>(p, b, v),
+        },
+        ..super::DYNAMIC_STYLES
     };
-    use exact_kernel_style::StyleId;
+    let mut links = super::dynamic(StyleColumn::Web);
+    links.styles = Some(&INITIAL);
+    let space = super::Constraints::new(390 * 64, 844 * 64);
+    if let Ok(session) = exact_core_plan::boot_selected(p, 1, space, "/", 0., links) {
+        let reader = session.reader();
+        let styles = session.style_reader();
+        for row in (0..reader.len()).filter_map(|i| reader.node_at(i)) {
+            let Some(site) = session.node_site(row.id) else {
+                continue;
+            };
+            for id in p.node(site).bindings.iter().filter(|id| open.contains(id)) {
+                let b = p.binding(id);
+                let value = styles.dynamic_string(&row, &b);
+                if value.is_some_and(|v| missing(b, v)) {
+                    refused.insert(id);
+                }
+            }
+        }
+    }
+    refused
+}
+
+/// Android check and the APK linker must reject the same missing presenters.
+pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPresenterRefusal> {
+    use exact_core_plan::{binding_closed_values, presentation::transition_text};
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
 
@@ -439,7 +553,7 @@ fn android_refusals(
     enum Gap {
         Transition(Property),
         OpenTransition,
-        OpenAnimation,
+        Animation,
         BorderPattern,
         Range,
         PullToRefresh,
@@ -447,19 +561,14 @@ fn android_refusals(
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
+    for id in unreadable_animations(p) {
+        record(Gap::Animation, AdmissionSite::Binding(id));
+    }
     for node in exact_core_plan::range_inputs(p) {
         record(Gap::Range, AdmissionSite::Node(node));
     }
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
-    }
-    for &id in paint_gaps {
-        if matches!(
-            p.binding(id).style_id(),
-            Some(StyleId::Animation | StyleId::ExitAnimation)
-        ) {
-            record(Gap::OpenAnimation, AdmissionSite::Binding(id));
-        }
     }
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
@@ -494,15 +603,15 @@ fn android_refusals(
                     format!("Omit `transition` for an immediate `{name}` change. For a scale animation, keep only the `scale` entry."),
                 )
             }
+            Gap::Animation => (
+                "host.android.animation".into(),
+                "Android cannot read this animation value at launch.".into(),
+                "Use a literal animation string. For a conditional, write the complete string in each branch.".into(),
+            ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),
                 "Use a literal scale transition or omit `transition`.".into(),
-            ),
-            Gap::OpenAnimation => (
-                "host.android.animation".into(),
-                "The Android product cannot read every value of this animation.".into(),
-                "Use a complete literal animation string in each branch, including the delay, or omit the property.".into(),
             ),
             Gap::BorderPattern => (
                 "host.android.border-pattern".into(),
@@ -525,11 +634,7 @@ fn android_refusals(
 }
 
 /// Check that the selected native target can present every admitted style and control.
-pub(super) fn require_presenters(
-    p: &Plan,
-    target: Option<NativeTarget>,
-    paint_gaps: &[BindingsId],
-) -> Result<(), String> {
+pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
     use exact_core_plan::presentation::rotates;
 
     let scene = target.and_then(|t| t.scene_admission).is_some();
@@ -541,7 +646,7 @@ pub(super) fn require_presenters(
     } else if !scene && exact_core_plan::uses_text_selection(p) {
         "selectable paragraphs require a native Apple text presenter"
     } else if host == Some(AdmissionHost::AndroidCanvas) {
-        if let Some(issue) = android_refusals(p, paint_gaps).next() {
+        if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
         return check_android_commands(p, true, true).map_err(String::from);
@@ -566,7 +671,7 @@ pub(super) fn require_presenters(
 }
 
 /// Admission and the generated product must agree on which host readers are present.
-pub(super) fn provider_mask(host: AdmissionHost, plan: &Plan) -> u32 {
+fn provider_mask(host: AdmissionHost, plan: &Plan) -> u32 {
     use exact_core_plan as core;
     use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
     let mut mask = 0;

@@ -71,7 +71,7 @@ fn binding_sites<'a>(issue: &exact_diag::Diagnostic, source: &'a str) -> Vec<(us
 }
 
 #[test]
-fn android_locates_unbounded_keyframe_values_before_building() {
+fn android_locates_unreadable_animation_values_at_launch() {
     let source = r#"keyframes wiggle:
   from rotate="0deg"
   to rotate="10deg"
@@ -89,23 +89,28 @@ component App:
         view -exact-exit-animation=`wiggle 5s ${delay}ms`
         view animation=(delay == 0 ? "none" : "wiggle 5s")
 "#;
-    let fixed = source.replace("${delay}", "1200").replace('`', "\"");
+    let hidden = source.replace(" opacity=(1 - delay / 10000)", "");
+    let visible = source.replace("state open = false", "state open = true");
+    let fixed = hidden.replace("${delay}", "1200").replace('`', "\"");
     for command in [
         "exact check android",
         "exact build android --profile app-drop --plan",
     ] {
-        let out = run_app(command, source);
-        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
-        let issue = finding(&out, "host.android.animation").unwrap();
-        assert_eq!(
-            binding_sites(issue, source),
-            [
-                (13, "animation"),
-                (14, "animation"),
-                (15, "-exact-exit-animation")
-            ]
-        );
-        assert!(issue.expected.as_deref().unwrap().contains("literal"));
+        assert_eq!(run_app(command, source).exit_code, 0);
+        for failing in [&hidden, &visible] {
+            let out = run_app(command, failing);
+            assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+            let issue = finding(&out, "host.android.animation").unwrap();
+            assert_eq!(
+                binding_sites(issue, failing),
+                [
+                    (13, "animation"),
+                    (14, "animation"),
+                    (15, "-exact-exit-animation")
+                ]
+            );
+            assert!(issue.expected.as_deref().unwrap().contains("literal"));
+        }
         let ok = run_app(command, &fixed);
         assert_eq!(ok.exit_code, 0, "{command}: {:?}", ok.findings);
     }

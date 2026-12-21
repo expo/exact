@@ -1223,7 +1223,8 @@ impl crate::BoundStyle for DynamicChoice {
     }
 }
 
-fn bind<const DYNAMIC: bool, const ROWS: u32>(
+/// Prepare the same paint binding at product admission and at link time.
+pub fn bind<const DYNAMIC: bool, const ROWS: u32>(
     p: &Plan,
     b: &BindingsRow,
     parse: StyleLink,
@@ -1395,6 +1396,17 @@ impl<'a> Reader<'a> {
             row,
         };
         (paint.read)(paint, self.plan, declaration, basis)
+    }
+
+    /// The string this mounted row passed to the dynamic paint reader.
+    pub fn dynamic_string(&self, row: &TextNode, b: &BindingsRow) -> Option<String> {
+        let index = row.properties.style_choice(b.id)?;
+        let cache = self.paint?.cache.borrow();
+        cache
+            .dynamic_strings
+            .get(&(b.id, b.written))?
+            .iter()
+            .find_map(|(text, &i)| (i == index).then(|| String::from(&**text)))
     }
 }
 

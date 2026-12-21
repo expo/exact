@@ -1,0 +1,262 @@
+use super::*;
+use exact_windows::{Display, Held, Input};
+use std::{sync::mpsc, time::Duration};
+
+fn listing(
+    names: &[String],
+) -> (
+    tempfile::TempDir,
+    Display<DirectoryCalls>,
+    mpsc::Receiver<String>,
+    mpsc::Receiver<()>,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    for name in names {
+        fs::write(temp.path().join(name), "").unwrap();
+    }
+    let (wake, wait) = mpsc::channel();
+    let calls = Folder::open(temp.path()).unwrap().worker().unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), calls, (640, 480), 96, move || {
+        let _ = wake.send(());
+    })
+    .unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Input::Expose, show).unwrap();
+    settle(&mut app, &wait);
+    let (copy, receive) = mpsc::channel();
+    app.host
+        .on_copy(move |value| copy.send(value.to_owned()).unwrap());
+    (temp, app, receive, wait)
+}
+
+fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
+    let show = |frame, _| Ok(frame);
+    while app.host.unanswered() > 0 {
+        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+    }
+    if let Some(deadline) = app.host.deadline() {
+        app.host.wake(deadline).unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+    }
+    assert!(app.host.deadline().is_none());
+}
+
+fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
+    app.dispatch(Input::Stroke(name, held, false), |frame, _| Ok(frame))
+        .unwrap();
+}
+
+#[test]
+fn seeded_range_copy_refuses_an_oversize_selection_without_truncating() {
+    let names: Vec<_> = (0..PAGE)
+        .map(|i| format!("{i:03}-{}", "x".repeat(166)))
+        .collect();
+    let (_root, mut app, receive, _wait) = listing(&names);
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    key(&mut app, "a", ctrl);
+    key(&mut app, "c", ctrl);
+    press(&mut app, "copy-range");
+    assert!(receive.try_recv().is_err());
+    key(
+        &mut app,
+        "ArrowUp",
+        Held {
+            shift: true,
+            ..Held::default()
+        },
+    );
+    key(&mut app, "c", ctrl);
+    assert_eq!(receive.try_recv().unwrap(), names[..PAGE - 1].join("\n"));
+}
+
+#[test]
+fn seeded_range_copy_tracks_the_filtered_page_and_rejects_a_stale_selection() {
+    let names: Vec<_> = (0..=PAGE).map(|i| format!("星 {i:03}.md")).collect();
+    let (_root, mut app, receive, _wait) = listing(&names);
+    let show = |frame, _| Ok(frame);
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    key(&mut app, "End", Held::default());
+    key(&mut app, "ArrowUp", shift);
+    key(&mut app, "c", ctrl);
+    assert_eq!(
+        receive.try_recv().unwrap(),
+        names[PAGE - 2..PAGE].join("\n")
+    );
+    let stale = app.targets().capture(Input::Stroke("c", ctrl, false));
+    let button = app.host.find("copy-range").unwrap();
+    let rect = app
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|control| control.node == button)
+        .unwrap()
+        .rect;
+    let (x, y) = (rect.x + 8, rect.y + 8);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    key(&mut app, "Home", shift);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    app.deliver(stale, show).unwrap();
+    assert!(receive.try_recv().is_err());
+    assert!(app.host.presented().unwrap().controls.len() < PAGE);
+    assert_eq!(
+        app.host.text("range-count").as_deref(),
+        Some("128 selected on this page")
+    );
+    key(&mut app, "c", ctrl);
+    assert_eq!(receive.try_recv().unwrap(), names[..PAGE].join("\n"));
+    key(&mut app, "Escape", Held::default());
+    key(&mut app, "c", ctrl);
+    assert!(receive.try_recv().is_err());
+    key(&mut app, "a", ctrl);
+    press(&mut app, "copy-range");
+    assert_eq!(receive.try_recv().unwrap(), names[..PAGE].join("\n"));
+
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    for filter in [" 01", "", " 01"] {
+        let edit = draft.replace(0..draft.units(), filter).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), show).unwrap();
+        assert!(app.host.find("range-count").is_none());
+        key(&mut app, "c", ctrl);
+        assert!(receive.try_recv().is_err());
+    }
+    key(&mut app, "Home", Held::default());
+    key(&mut app, "End", shift);
+    key(&mut app, "c", ctrl);
+    assert_eq!(receive.try_recv().unwrap(), names[10..20].join("\n"));
+    key(&mut app, "ArrowUp", Held::default());
+    key(&mut app, "c", ctrl);
+    assert_eq!(receive.try_recv().unwrap(), names[18]);
+    key(&mut app, "ArrowDown", shift);
+    key(&mut app, "ArrowUp", shift);
+    assert!(app.host.find("range-count").is_none());
+    key(&mut app, "c", ctrl);
+    assert_eq!(receive.try_recv().unwrap(), names[18]);
+}
+
+#[test]
+fn seeded_arrows_across_pages_reveal_fresh_keys_and_keep_enter_on_the_visible_item() {
+    let names: Vec<_> = (0..=PAGE).map(|i| format!("Tea {i:03}.txt")).collect();
+    let (root, mut app, _, wait) = listing(&names);
+    let last = root.path().join(&names[PAGE]);
+    fs::write(&last, "oolong").unwrap();
+    let plain = Held::default();
+    let show = |frame, _| Ok(frame);
+    key(&mut app, "End", plain);
+    let old = app.targets().capture(Input::Stroke("Enter", plain, false));
+    key(&mut app, "ArrowDown", plain);
+    settle(&mut app, &wait);
+    assert!(app.host.text("detail").unwrap().starts_with(&names[PAGE]));
+    app.deliver(old, show).unwrap();
+    settle(&mut app, &wait);
+    assert!(app.host.text("content").is_none());
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    assert_eq!(app.host.text("content").as_deref(), Some("oolong"));
+    key(&mut app, "Escape", plain);
+    key(&mut app, "ArrowUp", plain);
+    settle(&mut app, &wait);
+    assert!(app
+        .host
+        .text("detail")
+        .unwrap()
+        .starts_with(&names[PAGE - 1]));
+    let node = app.host.find("open-127").unwrap();
+    assert!(app.host.presented().unwrap().controls.iter().any(|c| {
+        c.node == node && c.rect.y >= c.clip.y && c.rect.y + c.rect.h <= c.clip.y + c.clip.h
+    }));
+    fs::remove_file(last).unwrap();
+    key(&mut app, "ArrowDown", plain);
+    settle(&mut app, &wait);
+    assert!(app.host.find("next").is_none());
+    assert!(app
+        .host
+        .text("detail")
+        .unwrap()
+        .starts_with(&names[PAGE - 1]));
+    press(&mut app, "selection");
+    assert!(app.host.text("detail").is_none());
+}
+
+#[test]
+fn seeded_filter_edit_cancels_the_crossing_selection_but_keeps_the_new_page_usable() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("Tea 000")).unwrap();
+    for i in 1..=PAGE {
+        fs::write(temp.path().join(format!("Tea {i:03}")), "").unwrap();
+    }
+    let mut folder = Folder::open(temp.path()).unwrap();
+    let (send, receive) = mpsc::sync_channel(2);
+    let calls = DirectoryCalls(send, PicturePreview::default());
+    let mut app = Display::with_calls(plan().unwrap(), calls, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    let plain = Held::default();
+    let mut read = |page, descending, term: &str| {
+        let (request, answer) = receive.try_recv().unwrap();
+        let Request::Folder(id, number, search, false, reverse, name) = request else {
+            panic!("expected a name listing");
+        };
+        assert_eq!((number, reverse, search.as_str()), (page, descending, term));
+        assert!(name.is_empty());
+        let result = folder.read(&id, number, term, false, reverse, "").unwrap();
+        move || answer.give(Ok(result.value()))
+    };
+    app.dispatch(Input::Expose, show).unwrap();
+    read(0, false, "")();
+    app.dispatch(Input::Tick, show).unwrap();
+    press(&mut app, "order");
+    read(0, true, "")();
+    app.dispatch(Input::Tick, show).unwrap();
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "Tea").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    key(&mut app, "End", plain);
+    key(&mut app, "ArrowDown", plain);
+    assert!(receive.try_recv().is_err());
+    press(&mut app, "search-folder");
+    read(0, true, "Tea")();
+    app.dispatch(Input::Tick, show).unwrap();
+    key(&mut app, "End", plain);
+    key(&mut app, "ArrowDown", plain);
+    let reply = read(1, true, "Tea");
+    let early_enter = app.targets().capture(Input::Stroke("Enter", plain, false));
+    key(&mut app, "ArrowDown", plain);
+    key(&mut app, "Enter", plain);
+    reply();
+    app.dispatch(Input::Tick, show).unwrap();
+    app.deliver(early_enter, show).unwrap();
+    assert!(receive.try_recv().is_err());
+    assert!(app.host.text("detail").unwrap().starts_with("Tea 000"));
+    key(&mut app, "ArrowUp", plain);
+    read(0, true, "Tea")();
+    app.dispatch(Input::Tick, show).unwrap();
+    key(&mut app, "ArrowDown", plain);
+    let reply = read(1, true, "Tea");
+    let edit = draft.replace(0..3, "000").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    reply();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert!(app.host.text("detail").is_none());
+    assert_eq!(app.host.text("entry-0").as_deref(), Some("Tea 000"));
+    key(&mut app, "Enter", plain);
+    assert!(receive.try_recv().is_err());
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    read(0, true, "")();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert!(app.host.title().unwrap().contains("Tea 000"));
+}

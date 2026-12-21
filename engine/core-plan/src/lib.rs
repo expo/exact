@@ -34,8 +34,8 @@ mod code;
 pub use code::bubbling_keys;
 pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
-    closed_string_words, closed_values, closed_words, display_toggles, external_slot,
-    fixed_template, has_press_action, literal_numbers, optional_displays, value_expr,
+    closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
+    has_press_action, literal_numbers, optional_displays,
 };
 mod computed;
 pub mod paint;
@@ -43,9 +43,9 @@ mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
-    guarded_forms, literal_value, math_px, may_return_unit, open_line_height, open_style_supported,
-    parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height, BoundStyle,
-    Declaration, GridLink, LineHeights, StyleLink, StyleUnit, SCALAR_STYLES,
+    guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
+    open_style_supported, parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height,
+    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -105,14 +105,15 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::{
     bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
-    mount_parents, needs_clips, needs_date_picker, needs_switch, node_bindings, range_input,
-    range_inputs, BindingKey, Site,
+    handles, mount_parents, needs_clips, needs_date_picker, needs_switch, node_bindings,
+    range_input, range_inputs, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics,
 };
+pub use state::initial_root_values;
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -744,7 +745,7 @@ use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;
 
 mod display_scope;
-pub use display_scope::{display_in_scope, DisplayScope};
+pub use display_scope::{display_in_scope, inputs_in_scope, style_in_scope, DisplayScope};
 mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};
 mod admission_support;
