@@ -906,12 +906,15 @@ mod scalar {
             }
             let arg = step.args[0];
             // A jump into Field could supply a different record on the stack.
-            let mut field_kind = |fields: exact_plan::FieldsRange| {
+            let mut field_kind = |row: &exact_plan::TypesRow| {
                 let field = ops.next()?.ok()?;
-                if field.op != Op::Field || joins.contains_key(&field.pc) {
+                if field.op != Op::Field
+                    || joins.contains_key(&field.pc)
+                    || field.args[0] >= u64::from(row.fields.len)
+                {
                     return None;
                 }
-                let id = fields.iter().nth(field.args[0] as usize)?;
+                let id = exact_plan::FieldsId(row.fields.start + field.args[0] as u32);
                 Some(plan.type_(plan.field(id).ty).kind)
             };
             let kind = match step.op {
@@ -926,19 +929,19 @@ mod scalar {
                     }
                     row.kind
                 }
-                Op::LoadResource if rotation => {
+                Op::LoadResource if SELECT & super::VIEWPORT_GUARD != 0 && rotation => {
                     let resource = plan.resources.get(arg as usize)?;
                     let row = plan.type_(resource.ty);
                     if plan.str(resource.source) != "exactViewport" || row.kind != Kind::Record {
                         return None;
                     }
-                    field_kind(row.fields)?
+                    field_kind(row)?
                 }
                 Op::LoadItem | Op::LoadBound | Op::LoadIndex => {
                     let project = |item| {
                         let row = plan.type_(item);
                         if step.op == Op::LoadItem && row.kind == Kind::Record {
-                            field_kind(row.fields)
+                            field_kind(row)
                         } else {
                             Some(row.kind)
                         }
@@ -1346,6 +1349,9 @@ pub(crate) fn guarded_values<const SELECT: u32>(
 ) -> Option<()> {
     domain::values::<SELECT>(p, b, false, false, add)
 }
+
+/// Local to rotation checks, independent of the product's property mask.
+pub const VIEWPORT_GUARD: u32 = 1;
 
 /// Return the call only when the binding's style admits it in the guards table.
 #[inline(never)]
