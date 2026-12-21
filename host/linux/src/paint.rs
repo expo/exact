@@ -469,27 +469,25 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     };
     // Paint order often matches the side table. Leave a mismatched row
     // for a later node and use the ordinary lookup for the current node.
-    let mut fills = view.snapshot.rows::<Paint>().iter().peekable();
+    let scene = view.snapshot;
+    let mut fills = scene.rows::<Paint>().iter().peekable();
     let sample = &mut |id| {
         let paint = fills
             .next_if(|(&key, _)| key == u64::from(id))
             .map(|(_, row)| row)
-            .or_else(|| view.snapshot.row::<Paint>(id));
+            .or_else(|| scene.row::<Paint>(id));
         (effect(id), paint.map(|r| &r.0))
     };
-    for &root in view.snapshot.roots() {
+    for &root in scene.roots() {
         node::<HARDWARE>(
             view, &mut out, root, whole, false, navigation, native, &mut batch, sample, previous,
         );
     }
     let dialogs = open_dialogs(view.companion).map(|id| (id, None));
-    let menus = view
-        .menus
-        .into_iter()
-        .flat_map(|m| &m.stack)
-        .map(|m| (m.root.node, Some(m)));
+    let stack = view.menus.map_or(&[][..], |m| &m.stack);
+    let menus = stack.iter().map(|m| (m.root.node, Some(m)));
     for (id, menu) in dialogs.chain(menus) {
-        let Some(item) = view.snapshot.item(id) else {
+        let Some(item) = scene.item(id) else {
             if menu.is_some() {
                 break;
             }
@@ -497,10 +495,18 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         };
         let record = item.node;
         let (x, y) = if let Some(menu) = menu {
-            let Some(anchor) = out.controls.iter().find(|c| c.node == menu.opener.node) else {
-                break;
+            let opener = menu.opener.node;
+            let r = match out.controls.iter().find(|c| c.node == opener) {
+                Some(anchor) => anchor.rect,
+                // A menu lifted above a folded pane keeps its projected anchor.
+                None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {
+                    let Some((x, y, w, h)) = scene.window_frame(opener) else {
+                        break;
+                    };
+                    Rect::snap(x, y, w, h)
+                }
+                None => break,
             };
-            let r = anchor.rect;
             let size = [record.width.round() as i32, record.height.round() as i32];
             let (x, y) = menu.place([r.x, r.y, r.w, r.h], size, view.size);
             (x as f32, y as f32)
@@ -517,7 +523,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             )
         };
         let from = Inherited {
-            palette: palette.at(view.snapshot, view.companion, view.snapshot.parent(id)),
+            palette: palette.at(scene, view.companion, scene.parent(id)),
             origin: (x - record.x, y - record.y),
             ..whole
         };

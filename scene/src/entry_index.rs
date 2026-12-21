@@ -280,6 +280,8 @@ fn modal_entry_word(entry: Entry) -> u64 {
 
 /// The keys whose first word is `a`, and whose second is `b` when given.
 fn prefix(a: u64, b: Option<u64>) -> Range<Key> {
+    #[cfg(debug_assertions)]
+    count_pane_query(a);
     match b {
         Some(b) if b < u64::MAX => Key(a, b, 0)..Key(a, b + 1, 0),
         _ => Key(a, b.unwrap_or(0), 0)..Key(a + 1, 0, 0),
@@ -288,6 +290,8 @@ fn prefix(a: u64, b: Option<u64>) -> Range<Key> {
 
 /// Every key of a relation.
 fn relation(tag: u64) -> Range<Key> {
+    #[cfg(debug_assertions)]
+    count_pane_query(tag);
     Key(tag, 0, 0)..Key(tag + (1 << 56), 0, 0)
 }
 
@@ -535,7 +539,27 @@ fn references(entry: Entry) -> impl Iterator<Item = u32> {
         .filter(|&node| node != 0)
 }
 
-// Use the existing entry index so a window without splits pays for no extra keys.
+#[cfg(debug_assertions)]
+std::thread_local! {
+    static PANE_QUERIES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+#[cfg(debug_assertions)]
+fn count_pane_query(tag: u64) {
+    if tag >= 9 << 56 {
+        PANE_QUERIES.set(PANE_QUERIES.get() + 1);
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Snapshot {
+    #[doc(hidden)]
+    pub fn take_pane_queries() -> usize {
+        PANE_QUERIES.replace(0)
+    }
+}
+
+// The outlet mount applies this projection only to plans with splits.
 #[cfg(any(
     target_os = "linux",
     target_os = "windows",
@@ -544,71 +568,62 @@ fn references(entry: Entry) -> impl Iterator<Item = u32> {
 mod desktop {
     use super::*;
 
+    /// A pane that was visible before applying the desktop projection.
     const PANE: u64 = 9 << 56;
-    const PRESENTED: u64 = 10 << 56;
-
-    impl EntryIndex {
-        fn has_root(&self, tag: u64, node: u32) -> bool {
-            self.first(prefix(tag, Some(u64::from(node)))).is_some()
-        }
-    }
+    /// (root order, parent, child index) restores the owner before the next delta.
+    const LAYER: u64 = 10 << 56;
 
     impl Snapshot {
-        /// Apply the pane projection after the entry delta. A returning pane can
-        /// still be covered by a later visit in its stack.
-        pub fn cover_panes(&mut self, roots: impl Iterator<Item = u32>) {
-            let index = self.entry_index.get_or_insert_with(Default::default);
+        pub fn inactive_panes(&self) -> impl Iterator<Item = u32> + '_ {
+            self.entry_index.iter().flat_map(|i| i.0.range(relation(PANE))).map(|k| k.1 as u32)
+        }
+
+        /// Restore the entry tree before the next delta or menu validation.
+        pub fn restore_panes(&mut self) {
+            let Some(index) = &mut self.entry_index else { return };
+            while let Some(key) = index.last(relation(LAYER)) {
+                index.0.remove(&key);
+                let node = self.roots.pop().unwrap();
+                let parent = key.1 as u32;
+                self.parents.insert(node, parent);
+                self.items.get_mut(&parent).unwrap().children.insert(key.2 as usize, node);
+            }
             while let Some(key) = index.first(relation(PANE)) {
                 index.0.remove(&key);
-                let node = key.1 as u32;
-                if index.first(prefix(COVERED | u64::from(node), None)).is_none() {
-                    self.covered.remove(&node);
+                self.covered.remove(&(key.1 as u32));
+            }
+        }
+
+        /// Keep the pane mounted. An open dialog or menu above it has its own root.
+        pub fn cover_panes(
+            &mut self,
+            panes: impl Iterator<Item = u32>,
+            layers: impl Iterator<Item = u32>,
+        ) {
+            let index = self.entry_index.get_or_insert_with(Default::default);
+            for pane in panes {
+                if self.covered.insert(pane) {
+                    index.0.insert(Key(PANE, u64::from(pane), 0));
                 }
-            }
-            for node in roots {
-                index.0.insert(Key(PANE, u64::from(node), 0));
-                self.covered.insert(node);
-            }
-        }
-
-        pub fn inactive_panes(&self) -> impl Iterator<Item = u32> + '_ {
-            self.entry_index.iter().flat_map(|i| i.0.range(relation(PANE))).map(|key| key.1 as u32)
-        }
-
-        /// A presented surface has its own input and reading root when its
-        /// owner is hidden. Leave the structural parent intact for later deltas.
-        pub fn present_over_panes(&mut self, layers: impl Iterator<Item = u32>) {
-            let Some(index) = self.entry_index.as_mut() else { return };
-            while let Some(key) = index.first(relation(PRESENTED)) {
-                index.0.remove(&key);
             }
             if index.first(relation(PANE)).is_none() {
                 return;
             }
-            for node in layers {
-                let mut at = self.parents.get(&node);
-                while let Some(&id) = at {
-                    if index.has_root(PRESENTED, id) {
-                        break;
-                    }
-                    if index.has_root(PANE, id) {
-                        index.0.insert(Key(PRESENTED, u64::from(node), 0));
-                        break;
-                    }
-                    at = self.parents.get(&id);
+            for layer in layers {
+                let Some(&parent) = self.parents.get(&layer) else { continue };
+                let mut ancestors =
+                    std::iter::successors(Some(parent), |id| self.parents.get(id).copied());
+                if !ancestors.any(|id| index.first(prefix(PANE, Some(id.into()))).is_some()) {
+                    continue;
                 }
+                let children = &mut self.items.get_mut(&parent).unwrap().children;
+                let at = children.iter().position(|&id| id == layer).unwrap();
+                children.remove(at);
+                self.parents.remove(&layer);
+                self.roots.push(layer);
+                // Undo in reverse order so sibling offsets still refer to the same slots.
+                index.0.insert(Key(LAYER | self.roots.len() as u64, u64::from(parent), at as u64));
             }
-        }
-
-        pub(crate) fn presented_over_pane(&self, node: u32) -> bool {
-            self.entry_index.as_ref().is_some_and(|i| i.has_root(PRESENTED, node))
-        }
-
-        pub(crate) fn pane_presentations(&self) -> impl Iterator<Item = u32> + '_ {
-            self.entry_index
-                .iter()
-                .flat_map(|i| i.0.range(relation(PRESENTED)))
-                .map(|key| key.1 as u32)
         }
     }
 }

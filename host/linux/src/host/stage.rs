@@ -20,6 +20,13 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn set_fold_geometry(&mut self, folded: bool, x: u32, width: u32) -> Result<(), String> {
+        self.engine.set_fold_geometry(folded, x, width);
+        self.settle()
+    }
+
     pub fn request_close(&mut self) -> Result<bool, String> {
         self.prevented = false;
         if self.engine.dispatch_before_unload()? {
@@ -72,6 +79,7 @@ where
     pub fn set_dark(&mut self, dark: bool) {
         if self.dark != dark {
             self.dark = dark;
+            self.restore_panes();
             self.refresh_navigation();
             self.stale = true;
         }
@@ -89,21 +97,37 @@ where
         Some((colors.role(Field)?, colors.role(FieldText)?))
     }
 
-    pub(super) fn refresh_presentations(&mut self) {
-        let dialogs = crate::paint::open_dialogs(&self.companion);
-        let menus = self.menus.stack.iter().map(|m| m.root.node);
-        self.snapshot.present_over_panes(dialogs.chain(menus));
+    pub(super) fn restore_panes(&mut self) {
+        if self.engine.inactive_panes().is_some() {
+            self.snapshot.restore_panes();
+        }
+    }
+
+    pub(super) fn inactive_pane(&self, node: u32) -> bool {
+        let owns = |root| root == node || self.inside(node, root);
+        self.engine.inactive_panes().is_some() && self.snapshot.inactive_panes().any(owns)
+    }
+
+    pub(super) fn project_panes(&mut self) {
+        if let Some(panes) = self.engine.inactive_panes() {
+            self.snapshot.restore_panes();
+            let dialogs = crate::paint::open_dialogs(&self.companion);
+            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            self.snapshot.cover_panes(panes, dialogs.chain(menus));
+            self.navigation
+                .hidden
+                .extend(self.snapshot.inactive_panes());
+            self.focus = self.focus.filter(|&id| !self.inactive_pane(id));
+        }
     }
 
     pub(super) fn refresh_navigation(&mut self) {
-        self.refresh_presentations();
         let navigation = crate::navigation::Navigation::read(
             &self.snapshot,
             &self.companion,
             self.engine.selected_tab_orders(),
             self.palette(),
         );
-        let depth = self.menus.stack.len();
         if (navigation.visit, &navigation.panels)
             != (self.navigation.visit, &self.navigation.panels)
         {
@@ -114,10 +138,8 @@ where
                 navigation.covered(&self.snapshot, n)
             });
         }
-        if self.menus.stack.len() != depth {
-            self.refresh_presentations();
-        }
         self.navigation = navigation;
+        self.project_panes();
         self.navigation.back = self.engine.back_top_visit().is_some();
         if self.editor.as_ref().is_some_and(|e| {
             let field = e.field;
@@ -233,10 +255,7 @@ where
                 continue;
             }
             match name {
-                Aimed::Focus => {
-                    self.focus = Some(node);
-                    self.stale = true;
-                }
+                Aimed::Focus => self.set_focus(Some(node)),
                 Aimed::Reveal => self.reveal(node),
                 #[cfg(feature = "commands")]
                 Aimed::Edit(_) => (),

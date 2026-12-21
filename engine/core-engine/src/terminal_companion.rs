@@ -458,17 +458,17 @@ where
         self.take_companion::<false>(previous)
     }
 
-    /// Apply the direct mount's split projection alongside the revision just taken.
+    /// The direct mount takes these roots alongside a display revision.
     #[cfg(any(
         target_os = "linux",
         target_os = "windows",
         all(target_os = "macos", not(exact_host_appkit))
     ))]
-    pub fn cover_display_panes(&self, scene: &mut exact_scene::Snapshot) {
-        if ROUTES && !self.plan.route_splits.is_empty() {
+    pub fn inactive_panes(&self) -> Option<impl Iterator<Item = u32> + '_> {
+        (ROUTES && !self.plan.route_splits.is_empty()).then(|| {
             let panes = self.session.iter().flat_map(Session::inactive_panes);
-            scene.cover_panes(panes.filter_map(|id| self.view.numbers.held(id)));
-        }
+            panes.filter_map(|id| self.view.numbers.held(id))
+        })
     }
 
     /// The pixel painter reads plain, passive boxes directly from the scene.

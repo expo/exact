@@ -432,7 +432,7 @@ where
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
-        self.focus = node.filter(|&id| !self.navigation.covered(&self.snapshot, id));
+        self.focus = node.filter(|&id| !self.inactive_pane(id));
         self.stale = true;
     }
 
@@ -453,11 +453,9 @@ where
 
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
-        let named = |m: &exact_core_engine::TerminalNodeMeta| {
-            m.id.as_deref() == Some(name) || m.test_id.as_deref() == Some(name)
-        };
-        let found = self.companion.nodes.iter().find(|(_, m)| named(m));
-        found.map(|(&node, _)| node)
+        self.companion.nodes.iter().find_map(|(&id, m)| {
+            (m.id.as_deref() == Some(name) || m.test_id.as_deref() == Some(name)).then_some(id)
+        })
     }
 
     /// The text of the node an author named `name`, as the applied revision holds it.
@@ -616,14 +614,14 @@ where
                     let open = self.engine.open_modals();
                     if self.companion.open_modals != open {
                         self.companion.open_modals = open;
-                        self.refresh_presentations();
+                        self.project_panes();
                         self.stale = true;
                     }
                 }
-                self.focus = self.focus.filter(|&node| {
-                    self.snapshot.item(node).is_some()
-                        && !self.navigation.covered(&self.snapshot, node)
-                });
+                let gone = |focus: u32| self.snapshot.item(focus).is_none();
+                if self.focus.is_some_and(gone) {
+                    self.focus = None;
+                }
                 self.refresh();
                 return Ok(());
             }
@@ -652,6 +650,7 @@ where
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
         if let Some((revision, companion)) = taken {
+            self.restore_panes();
             self.snapshot.apply(&revision)?;
             #[cfg(feature = "follow-end")]
             self.place_followers();
@@ -661,7 +660,6 @@ where
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = self.engine.image_and_vector_rows()?;
                 }
-                self.engine.cover_display_panes(&mut self.snapshot);
                 self.companion = companion;
                 self.refresh_navigation();
             } else {
@@ -805,11 +803,8 @@ where
             return Ok(true);
         }
         self.prevented = false;
-        let dialog = self
-            .companion
-            .open_modals
-            .last()
-            .and_then(|id| self.find(id));
+        let top = self.companion.open_modals.last();
+        let dialog = top.and_then(|id| self.find(id));
         let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
@@ -961,7 +956,7 @@ where
                 }
             }
             self.menus.activate(binding);
-            self.refresh_presentations();
+            self.project_panes();
             self.stale = true;
             return Ok(());
         }
@@ -1018,7 +1013,7 @@ where
 
     pub(crate) fn dismiss_menu(&mut self, depth: usize) {
         self.menus.dismiss(depth);
-        self.refresh_presentations();
+        self.project_panes();
         self.stale = true;
     }
 
@@ -1056,14 +1051,10 @@ where
     }
 
     fn type_text(&mut self, field: u32, text: String) {
+        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         if !self.enabled(field)
             || self.inert(field)
-            || self
-                .companion
-                .nodes
-                .get(&field)
-                .and_then(|m| m.preferences.as_deref())
-                .is_some_and(|p| p.read_only)
+            || self.companion.nodes.get(&field).is_some_and(read_only)
         {
             return;
         }
@@ -1188,13 +1179,13 @@ where
         })
     }
 
+    fn kind(&self, node: u32) -> Option<Kind> {
+        Kind::of(self.snapshot.item(node)?.node.kind)
+    }
+
     /// A button, or a box an author made pressable.
     fn button(&self, node: u32) -> bool {
-        let kind = self
-            .snapshot
-            .item(node)
-            .and_then(|item| Kind::of(item.node.kind));
-        matches!(kind, Some(Kind::Button | Kind::Pressable))
+        matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
     }
 
     fn pressable(&self, node: u32) -> bool {
@@ -1206,10 +1197,8 @@ where
     /// A node that is focusable for its handlers alone: not a control, a field or a
     /// pressable. One that holds a stop is no stop itself.
     fn container(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        let kind = item.and_then(|item| Kind::of(item.node.kind));
-        let plain = kind.is_some_and(|kind| !kind.drawn_by_role() && kind != Kind::Pressable);
-        plain && !self.pressable(node)
+        let plain = |kind: Kind| !kind.drawn_by_role() && kind != Kind::Pressable;
+        self.kind(node).is_some_and(plain) && !self.pressable(node)
     }
 
     fn inside(&self, node: u32, ancestor: u32) -> bool {
@@ -1263,21 +1252,18 @@ where
     /// view. From no focus it takes the first stop; from a container, the first stop in
     /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
     fn step(&mut self, direction: Direction) {
-        let stops = self.stops(false);
-        let next = match self.focused_control() {
-            Some(control) => {
-                let focus = control.node;
-                let inner = stops.iter().find(|&&(stop, _)| self.inside(stop, focus));
-                match inner.filter(|_| self.container(focus)) {
-                    Some(&(inner, _)) => Some(inner),
-                    None => {
-                        let others: Vec<_> =
-                            stops.iter().copied().filter(|s| s.0 != focus).collect();
-                        (self.search)(direction, control.rect, &others)
-                    }
+        let mut stops = self.stops(false);
+        let next = if let Some(control) = self.focused_control() {
+            let focus = control.node;
+            if self.container(focus) {
+                if let Some(&(child, _)) = stops.iter().find(|&&(id, _)| self.inside(id, focus)) {
+                    return self.focus_by_key(child);
                 }
             }
-            None => stops.first().map(|&(stop, _)| stop),
+            stops.retain(|stop| stop.0 != focus);
+            (self.search)(direction, control.rect, &stops)
+        } else {
+            stops.first().map(|stop| stop.0)
         };
         match (next, direction) {
             (Some(next), _) => self.focus_by_key(next),
@@ -1300,9 +1286,9 @@ where
         let Some((_, mut top, _, height)) = self.snapshot.window_frame(node) else {
             return;
         };
-        let mut at = self.snapshot.presentation_parent(node);
+        let mut at = self.snapshot.parent(node);
         while let Some(scroller) = at {
-            at = self.snapshot.presentation_parent(scroller);
+            at = self.snapshot.parent(scroller);
             let Some((clip, most)) = self.port(scroller) else {
                 continue;
             };

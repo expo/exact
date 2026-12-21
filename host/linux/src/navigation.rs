@@ -7,7 +7,7 @@ use std::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct Navigation {
-    hidden: BTreeSet<u32>,
+    pub hidden: BTreeSet<u32>,
     transparent: BTreeSet<u32>,
     pub expand: Vec<(u32, i32)>,
     pub visit: u64,
@@ -44,7 +44,6 @@ impl Navigation {
         result.visit = stack.last().map_or(0, |entry| entry.visit);
         if selected.is_some() {
             result.hidden.extend(Snapshot::covered_entry_roots(stack));
-            result.hidden.extend(scene.inactive_panes());
         } else {
             result.hidden.extend(scene.cover_roots());
         }
@@ -82,28 +81,23 @@ impl Navigation {
             let Some(route) = scene.item(node) else {
                 continue;
             };
-            let Some(&header) = route.children.iter().find(|n| {
-                companion
-                    .nodes
-                    .get(n)
-                    .is_some_and(|m| m.semantic_tag.as_deref() == Some("header"))
-            }) else {
-                continue;
-            };
+            let children = route
+                .children
+                .iter()
+                .filter_map(|&id| Some((id, companion.nodes.get(&id)?)));
+            let header = children
+                .clone()
+                .find(|(_, m)| m.semantic_tag.as_deref() == Some("header"));
+            let Some((header, _)) = header else { continue };
             match nav.bar.as_str() {
                 "none" => {
                     result.hidden.insert(header);
-                    if let Some(name) = nav.scroll.as_deref() {
-                        if let Some(&scroll) = route.children.iter().find(|n| {
-                            companion
-                                .nodes
-                                .get(n)
-                                .is_some_and(|m| m.id.as_deref() == Some(name))
-                        }) {
-                            if let Some(h) = scene.item(header) {
-                                result.expand.push((scroll, h.node.height.round() as i32));
-                            }
-                        }
+                    let Some(name) = &nav.scroll else { continue };
+                    let scroll = children
+                        .into_iter()
+                        .find(|(_, m)| m.id.as_ref() == Some(name));
+                    if let (Some((scroll, _)), Some(h)) = (scroll, scene.item(header)) {
+                        result.expand.push((scroll, h.node.height.round() as i32));
                     }
                 }
                 "transparent" => {
@@ -165,7 +159,7 @@ impl Navigation {
 
     pub fn covered(&self, scene: &Snapshot, node: u32) -> bool {
         !self.hidden.is_empty()
-            && std::iter::successors(Some(node), |&id| scene.presentation_parent(id))
+            && std::iter::successors(Some(node), |&id| scene.parent(id))
                 .any(|id| self.hidden.contains(&id))
     }
 }
