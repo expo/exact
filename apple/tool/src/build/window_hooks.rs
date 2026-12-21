@@ -499,7 +499,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let routed = insets.routed;
     let regions = insets.regions;
     let scroll_content_inset = has(PropId::ScrollContentInset);
-    let scroll_credit = insets.scroll_credit || scroll_content_inset;
+    let scroll_credit = insets.scroll_credit;
     let reorder_credit = scroll_credit && has(PropId::ReorderFor);
     let hatch = |name: &str| {
         routed
@@ -541,7 +541,6 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || bar_width
             || vertical_bar
             || sidebar
-            || scroll_policy
             || arrangement
             || widget.is_some()
             || insets.controller
