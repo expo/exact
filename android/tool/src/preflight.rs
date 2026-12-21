@@ -1,7 +1,5 @@
 use std::path::Path;
 
-// Windows resolves the same tools without compiling Unix packaging and signing.
-#[cfg_attr(windows, allow(dead_code))]
 mod sdk;
 const MIN_SDK: u32 = 31;
 pub type Result<T> = std::result::Result<T, String>;
@@ -10,6 +8,18 @@ pub type Result<T> = std::result::Result<T, String>;
 /// workspace's pinned Rust toolchain and Android target.
 pub fn hybrid_preflight(from_source: bool) -> Result<()> {
     hybrid_sdk(from_source).map(drop)
+}
+
+const STAGED_HOST: &str = "unstripped/libexact_android.so";
+
+/// Inspect a trusted stage without invoking any tools or opening an output.
+pub fn check_stage(dir: &Path) -> Result<()> {
+    for file in ["unsigned.apk", "dex/classes.dex", STAGED_HOST] {
+        if !dir.join(file).is_file() {
+            return Err(format!("Missing {file} in the Android host pack."));
+        }
+    }
+    Ok(())
 }
 
 fn hybrid_sdk(needs_rust: bool) -> Result<(sdk::Sdk, Option<std::path::PathBuf>)> {

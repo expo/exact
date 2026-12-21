@@ -1,7 +1,6 @@
 package exact.android
 
 import java.nio.ByteBuffer
-import kotlin.math.abs
 
 internal const val LIST_PLACEMENT = true
 
@@ -28,7 +27,7 @@ internal object PlacementNative {
  * represent a different mount when the owner takes the message. */
 internal data class ListReport(
     val revision: Long, val id: Int, val generation: Int, val offset: Float, val maximum: Float,
-    val live: Boolean = false, val completed: Boolean = false,
+    val live: Boolean = false, val completed: Boolean = false, val resting: Boolean = false,
     val sequence: Int? = null, val epoch: Int = 0, val run: Int = 0,
     val applied: Float = 0f, val cancelled: Boolean = false,
 ) {
@@ -57,13 +56,16 @@ internal class ListPlacement {
         var scrolled = false
         var run = 0
         var applied = 0f
-        var deferredFrom: Float? = null
         var request: Request? = null
         var maximum: Float? = null
         var liveReport: ListReport? = null
+        var restReport: ListReport? = null
+        val holding get() = gesture != null || restReport != null
 
         fun current(next: Request?): Request? =
             if (next != null && Integer.compareUnsigned(next.sequence, latest) <= 0) request else next
+
+        fun unapplied(request: Request) = request.total.toDouble() - if (run == request.run) applied else 0f
     }
 
     private val mounts = HashMap<Int, Mount>()
@@ -127,7 +129,7 @@ internal class ListPlacement {
     // and its reports in platform coordinates until the placement settles.
     fun shownScrollY(scene: SceneState, node: SceneNode): Float {
         val state = mounts[node.id] ?: return node.scrollY
-        if (state.gesture == null || state.generation != node.generation) return node.scrollY
+        if (!state.holding || state.generation != node.generation) return node.scrollY
         // Native views project the incoming scene before commit.
         val rows = incoming
         val request = if (rows == null) state.request else {
@@ -135,8 +137,16 @@ internal class ListPlacement {
             state.current(rows[node.id]?.second)
         }
         if (request == null || request.end) return node.scrollY
-        val applied = if (state.run == request.run) state.applied else 0f
-        return (node.scrollY + (request.total.toDouble() - applied)).toFloat().coerceIn(0f, node.maxScrollY)
+        return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
+    }
+
+    // Translate the measured end back into gesture coordinates. A simultaneous
+    // shrink below the anchor must also leave a stationary finger in place.
+    fun gestureMaxY(node: SceneNode): Float {
+        val state = mounts[node.id] ?: return node.maxScrollY
+        val request = state.request ?: return node.maxScrollY
+        if (state.generation != node.generation || !state.holding || request.end) return node.maxScrollY
+        return (node.maxScrollY - state.unapplied(request)).toFloat().coerceAtLeast(node.scrollY)
     }
 
     fun attach(deliver: (ListReport) -> Unit, invalidate: (SceneNode) -> Unit) {
@@ -158,7 +168,6 @@ internal class ListPlacement {
             state.top = scene.scrollRequests?.get(id)?.top
             val request = state.current(row.second)
             if (request != null) state.latest = request.sequence
-            if (request?.run != state.request?.run) state.deferredFrom = null
             state.request = request
         }
         // A placement can reveal a field and scroll another list synchronously.
@@ -177,13 +186,16 @@ internal class ListPlacement {
         }
     }
 
-    private fun report(scene: SceneState, node: SceneNode) =
-        ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, node.maxScrollY), node.maxScrollY)
+    private fun report(scene: SceneState, node: SceneNode): ListReport {
+        val maximum = gestureMaxY(node)
+        return ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, maximum), maximum)
+    }
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
         val node = scene.nodes[id] ?: return
         val state = mounts[id]?.takeIf { it.generation == node.generation } ?: return
         state.liveReport = null
+        state.restReport = null
         state.gesture = gesture
         state.scrolled = false
         state.epoch++
@@ -211,12 +223,17 @@ internal class ListPlacement {
 
     fun delivered(scene: SceneState, report: ListReport) {
         val state = mounts[report.id] ?: return
-        if (state.liveReport !== report) return
-        state.liveReport = null
-        // The finger can come to a stop outside the window while the owner is busy.
-        // Recheck the latest position against the newly published quiet interval.
-        val node = scene.nodes[report.id] ?: return
-        if (node.generation == state.generation && node.scrollY.coerceIn(0f, node.maxScrollY) != report.offset) {
+        when {
+            state.restReport === report -> state.restReport = null
+            state.liveReport === report -> state.liveReport = null
+            else -> return
+        }
+        val node = scene.nodes[report.id]?.takeIf { it.generation == state.generation } ?: return
+        if (report.resting) {
+            // A recovery or publication under way will settle the surviving mount.
+            if (!recovering && incoming == null) settle(scene, node, state)
+        } else if (node.scrollY.coerceIn(0f, gestureMaxY(node)) != report.offset) {
+            // Recheck any motion during delivery against the new quiet interval.
             move(scene, node, force = false)
         }
     }
@@ -232,25 +249,23 @@ internal class ListPlacement {
         }
         val node = scene.nodes[id] ?: return
         if (node.generation != state.generation) return
+        val last = report(scene, node)
         state.gesture = null
         state.liveReport = null
-        // A stationary drag still settles the planner, but has no scrollend.
-        val last = report(scene, node)
+        // The owner can withdraw the run on any live sample or on the last
+        // report. Wait for the UI to receive that decision, even on an empty drain.
+        val finish = last.copy(sequence = 0, epoch = state.epoch, resting = true)
+        state.restReport = finish
         send(last.copy(completed = state.scrolled))
-        send(last.copy(sequence = 0, epoch = state.epoch))
-        settle(scene, node, state)
+        send(finish)
     }
 
     private fun settle(scene: SceneState, node: SceneNode, state: Mount, wroteTop: Boolean = false) {
         val request = state.request
-        val stale = request != null && request.end && Integer.compareUnsigned(request.epoch, state.epoch) < 0
-        if (state.gesture != null && !stale) {
-            if (request != null && !request.end && state.deferredFrom == null) state.deferredFrom = node.scrollY
-            return
-        }
-        val departed = state.deferredFrom?.let { abs(node.scrollY - it) > node.height } == true
-        state.deferredFrom = null
-        val cancelled = stale || departed
+        if (state.restReport != null && request != null) return
+        // Core measures travel from the edit. Delivery can be several samples later.
+        val cancelled = request != null && request.end && Integer.compareUnsigned(request.epoch, state.epoch) < 0
+        if (state.gesture != null && !cancelled) return
         val maximum = node.maxScrollY
         val previous = state.maximum
         state.maximum = maximum
@@ -260,10 +275,10 @@ internal class ListPlacement {
                 cancelled || request == null -> old
                 request.end -> maximum
                 else -> {
-                    val done = if (state.run == request.run) state.applied else 0f
+                    val shift = state.unapplied(request)
                     state.run = request.run
                     state.applied = request.total
-                    (old.toDouble() + (request.total.toDouble() - done)).toFloat()
+                    (old + shift).toFloat()
                 }
             }.coerceIn(0f, maximum)
             if (old != target) node.scrollY = target

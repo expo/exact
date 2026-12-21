@@ -8,7 +8,7 @@ fn refused(message: impl Into<String>) -> Outcome {
         message.into(),
     )
     .lost("The release set could not be confirmed. After an interrupted switch, retry the approved publication.")
-    .fix(push_help("Inspect the release set inputs"))])
+    .fix(crate::ops::help::step("push", "Inspect the release set inputs"))])
 }
 
 #[cfg(not(unix))]

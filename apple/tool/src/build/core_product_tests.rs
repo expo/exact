@@ -1200,7 +1200,6 @@ fn button_metrics_admit_supported_uikit_faces() {
             exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
             assert_eq!(
                 button_metrics::content(&plan)
-                    .unwrap()
                     .titles
                     .into_keys()
                     .collect::<std::collections::BTreeSet<_>>(),
@@ -1250,7 +1249,6 @@ fn button_metrics_admit_supported_uikit_faces() {
     crate::admit_ios_plan(&plain, dir.path(), false).unwrap();
     assert_eq!(
         button_metrics::content(&plain)
-            .unwrap()
             .titles
             .into_keys()
             .collect::<std::collections::BTreeSet<_>>(),
@@ -1341,7 +1339,6 @@ fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
     let manifest = contract::Manifest::read(dir.path()).unwrap();
     assert!(button_metrics::target_error(&open, &manifest).is_none());
     assert!(!button_metrics::content(&open)
-        .unwrap()
         .titles
         .get(&(1, 4))
         .is_some_and(|words| words.contains("Start")));
