@@ -24,6 +24,7 @@ use exact_scene::{flag, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod follow;
 pub mod height;
 mod mount;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
@@ -258,6 +259,8 @@ pub struct Host<
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
+    #[cfg(feature = "follow-end")]
+    follow: follow::Follow,
     typed: HashMap<u32, String>,
     /// A `keydown` handler called `preventDefault()` in the turn just settled.
     prevented: bool,
@@ -649,6 +652,8 @@ where
         };
         if let Some((revision, companion)) = taken {
             self.snapshot.apply(&revision)?;
+            #[cfg(feature = "follow-end")]
+            self.place_followers();
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -1415,7 +1420,7 @@ where
     /// Move `scroller` by `by` pixels, as far as its content goes.
     fn scroll_node(&mut self, scroller: u32, by: f32) {
         if let Some((_, most)) = self.port(scroller) {
-            self.scroll_to(scroller, self.offset(scroller) + by, most);
+            self.user_scroll(scroller, self.offset(scroller) + by, most);
         }
     }
 
@@ -1433,7 +1438,7 @@ where
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
-                return self.scroll_to(id, next, most);
+                return self.user_scroll(id, next, most);
             }
         }
     }

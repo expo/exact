@@ -30,6 +30,12 @@ fn seeded_only_the_declared_origin_and_path_can_connect() {
         .err()
         .expect("unsupported host");
     assert_eq!(error.id, "ndjson-post-target", "{}", error.message);
+    let dynamic =
+        contract::compile(&UI.replace("scrollFollowEnd=true", "scrollFollowEnd=streamed")).unwrap();
+    let calls = Session::new(&dynamic, service(ORIGIN)).unwrap();
+    assert!(
+        matches!(Display::with_calls(dynamic, calls, (440,360),96, || {}), Err(why) if why.contains("scrollFollowEnd"))
+    );
     let plan = contract::compile(UI).unwrap();
     let refused = |endpoint| {
         let local = Session::new(&plan, endpoint).unwrap();
@@ -578,6 +584,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         let data =
             serde_json::json!({"done":true,"message":{"role":"assistant","content":content}});
         reply(&mut app, peer, &data.to_string());
+        assert_eq!(pane(&app).offset, 0., "single answers start at the top");
         if extra == 0 {
             let text = save_preview(&mut app);
             assert_eq!(text.len(), 65536);
@@ -845,6 +852,103 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         r#"{"message":{"role":"assistant","content":"Ordinary"},"done":true}"#,
     );
     keep(&mut app, "Ordinary");
+
+    let at_end = |app: &Display<Session>| {
+        let view = pane(app);
+        let gap = view.content - (view.port.h as f32 + view.offset);
+        assert!(
+            view.offset > 0. && gap.abs() <= 1.,
+            "unread gap {gap} in {view:?}"
+        );
+    };
+    let mut live = start(&mut app, true);
+    let edit = draft
+        .replace(0..draft.units(), "Continue")
+        .unwrap()
+        .unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    let focus = app.host.focus();
+    let append = |app: &mut Display<Session>, peer: &mut std::net::TcpStream, text: &str| {
+        let mut next = app.host.text("partial").unwrap_or_default();
+        next.push_str(text);
+        fragment(peer, text, false);
+        wait(app, "long answer", &|app| {
+            app.host.text("partial").as_deref() == Some(&next)
+        });
+    };
+    append(&mut app, &mut live, "The harvest\n");
+    assert_eq!(pane(&app).offset, 0.);
+    let lines = "A leaf\n".repeat(30);
+    append(&mut app, &mut live, &lines);
+    at_end(&app);
+    app.dispatch(Input::Resize((800, 550), 120), |f, _| Ok(f))
+        .unwrap();
+    at_end(&app);
+    let wheel = |app: &mut Display<Session>, delta| {
+        let port = pane(app).port;
+        app.dispatch(
+            Input::Wheel((port.x + 8) * 5 / 4, (port.y + 8) * 5 / 4, delta),
+            |f, _| Ok(f),
+        )
+        .unwrap();
+    };
+    let old = pane(&app).offset;
+    wheel(&mut app, -96.);
+    let held = pane(&app).offset;
+    assert!(held < old);
+    append(&mut app, &mut live, &lines);
+    assert_eq!(pane(&app).offset, held);
+    wheel(&mut app, 10_000.);
+    append(&mut app, &mut live, &lines);
+    at_end(&app);
+    assert_eq!(app.host.focus(), focus);
+    fragment(&mut live, "Last", true);
+    drop(live);
+    wait(&mut app, "long completion", &|app| {
+        app.host.find("reply").is_some()
+    });
+    at_end(&app);
+    assert_eq!(app.host.field_text(face.field.node), "Continue");
+    let mut live = start(&mut app, false);
+    append(&mut app, &mut live, &lines);
+    assert_eq!(
+        pane(&app).offset,
+        0.,
+        "a long first record opens at the start"
+    );
+    append(&mut app, &mut live, "More");
+    assert_eq!(pane(&app).offset, 0.);
+    app.host.set_focus(Some(pane(&app).node));
+    let key = |app: &mut Display<Session>, name| {
+        app.dispatch(Input::Stroke(name, Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+    };
+    key(&mut app, "End");
+    at_end(&app);
+    let old = pane(&app).offset;
+    key(&mut app, "PageUp");
+    let held = pane(&app).offset;
+    assert!(held < old);
+    append(&mut app, &mut live, &lines);
+    assert_eq!(pane(&app).offset, held);
+    key(&mut app, "End");
+    append(&mut app, &mut live, &lines);
+    at_end(&app);
+    wheel(&mut app, -1.);
+    let held = pane(&app).offset;
+    append(&mut app, &mut live, &lines);
+    assert_eq!(
+        pane(&app).offset,
+        held,
+        "one logical pixel exceeds a physical pixel at 125%"
+    );
+    app.dispatch(Input::Resize((800, 3200), 120), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(pane(&app).offset, 0.);
+    app.dispatch(Input::Resize((800, 550), 120), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(pane(&app).offset, 0., "a clamp cannot repin the reader");
+    press(&mut app, "stop");
 }
 
 #[test]

@@ -204,6 +204,10 @@ The choice lasts until you change it or choose **Models**. Use
 you send again or leave the model. Only complete replies can enter
 history, a follow-up, a file or the clipboard.
 
+When the first part fits, new lines stay in view as the answer grows.
+Scroll up to read earlier lines. Return to the bottom or focus the
+reply and press End to follow again. A long first part opens at the top.
+
 After a complete reply, choose **New message** to clear the sent
 text and focus the editor. Ctrl+Z restores it. The exchange stays
 visible. This action disappears if you edit the draft, browse an
@@ -303,6 +307,14 @@ waits for each batch to settle and applies `idle_ms` to transport I/O.
 The mutation stays pending until the stream ends. It then holds the
 last record or reports a failure through `failure(response)`.
 Check the service's completion marker before accepting the answer.
+
+### Follow new lines
+
+Enable `follow-end` and use `scroll scrollFollowEnd=true` around a
+passage that grows at the bottom. Use a literal boolean. Keep the
+same scroll mounted through the last update to preserve the reader's
+position. Use a new key for a different passage. See the [reply and
+question views](../../apps/local-chat/app.contract).
 
 ### Keep a reply
 
@@ -434,6 +446,19 @@ columns outside the view. Empty cells clear the cells below them.
 In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
 `$A$2` stay fixed. A reference beyond the table gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
+
+For a monthly forecast, put the months across row 1, quantities in row 2
+and prices in row 3. Apply `=A2*A3` to A4. Click the number 4 to select
+the row and press Ctrl+R in the grid. Each month now uses its own
+quantity and price. To see the running total, apply `=SUM($A4:A4)` to
+A5, select row 5 and choose **Fill right**. In L5 the formula reads
+`=SUM($A4:L4)`. Include all five rows in the file before opening it.
+
+Fill right copies the leftmost column of the selection across every
+selected row, including columns outside the view. In formulas, `A1`
+and `A$1` advance to the right. `$A1` and `$A$1` keep column A. A
+reference past Z appears as AA or later and gives `#REF!`. If either
+fill would take a cell past 256 characters, that command is disabled.
 
 To add a similar display shortcut, declare `aria-keyshortcuts="Control+D"`
 on a visible button. The display accepts Control with A through Z
@@ -797,6 +822,13 @@ list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
+
+For a heading, put the caret anywhere on the line. Press Alt+O,
+then 1, 2 or 3 to choose a level. Repeat the same command to remove
+the heading. To format several lines, select them and choose
+**Bulleted list**, **Numbered list** or **Block quote** from Format.
+Headings and lists replace existing list markers, including checked
+boxes. Ctrl+Z restores them in one step.
 
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.

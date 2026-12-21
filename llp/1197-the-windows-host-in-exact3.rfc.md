@@ -358,8 +358,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Live replies.** Offer streaming during Review under LLP 1016.000 D5
   and LLP 1172.000 E14. Keep the choice until another toggle or
   a return to Models. A toggle sends nothing. Show the answer as
-  records arrive and allow edits to the next draft. Stop and window
-  close disconnect. Use a one-minute idle limit. Require assistant
+  records arrive and allow edits to the next draft. Follow the latest
+  streamed reply under LLP 1172.002.001 D4. Keep the same scroll
+  through completion. Let the reader scroll away and keep that place.
+  Open previous exchanges and single replies at the top. Stop and
+  window close disconnect. Use a one-minute idle limit. Require assistant
   records, at most 20,000 UTF-16 units in total, one final `done`
   and a clean end before offering a reply for reuse. Preserve and
   label incomplete text. Exclude it from history, clipboard, files
@@ -541,16 +544,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
   - **Fill down** or Ctrl+D in the grid copies the applied sources
-    of the top row through a selection of at least two rows. Keep
-    the draft and selection. Record the rectangle as one edit and
-    ignore an immediate repeat. In formulas advance relative rows
-    by the destination offset. Accept a dollar sign before either
-    coordinate to fix it. Preserve case, spaces and literal text.
+    of the top row through a selection of at least two rows.
+    **Fill right** or Ctrl+R copies the left column through at least
+    two columns. Keep the draft and selection. Record the rectangle
+    and direction as one edit and ignore an immediate repeat. Advance
+    relative references by the row or column offset. A dollar sign
+    before either coordinate fixes it. Preserve case, spaces and
+    literal text. Translate Z to AA on the next step. Such a reference
+    remains outside the table and evaluates to `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
     before calculation. [Check](../host/windows/tests/sheet/app.rs)
-    overlapping fills, a full grid, export, reopening and undo.
+    overlapping fills on both axes, a full grid, export, reopening,
+    the length limit at Z and undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
@@ -3946,6 +3953,12 @@ dismissal against the picker window itself.
     delimiters. Preserve the selection on undo and redo. Ignore
     formatting during composition and refuse the whole edit when
     the markers would exceed the field limit.
+  - In the document Format menu, offer heading levels 1 through 3,
+    bulleted and numbered lists and block quotes. Apply the shared
+    paragraph command to the selected lines. A heading or list can
+    replace a task marker. Keep the selection and restore the full
+    source, including check marks, on undo. Reuse the field's
+    captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent

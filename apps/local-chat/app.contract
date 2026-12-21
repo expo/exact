@@ -302,17 +302,20 @@ component LocalChat:
                   text "You" font-weight=700 font-size=14 color="light-dark(#913f26, #ffbdad)"
                   text shown.question flex=1 min-width=0 font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="question" color="light-dark(#454960, #c5c9df)"
               for page in [age * 2 + (showingReply ? 1 : 0)] key=page:
-                scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=(showingReply ? "Assistant reply" : "Your question") testId="reading":
-                  column width="100%" gap=8:
-                    if showingReply:
+                if showingReply && streamed && age == 0:
+                  scroll scrollFollowEnd=true flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label="Assistant reply" testId="reading":
+                    column width="100%" gap=8:
                       text (showingPartial && !busy ? "Assistant · Incomplete" : "Assistant") font-weight=700 font-size=14 color="light-dark(#4741a9, #cec7ff)"
-                      if showingPartial:
-                        text partial font-size=16 white-space="pre-wrap" testId="partial" color="light-dark(#252942, #efeff5)"
-                      else:
+                      text partial font-size=16 white-space="pre-wrap" testId=(showingPartial ? "partial" : "reply") color="light-dark(#252942, #efeff5)"
+                else:
+                  scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=(readingReply ? "Assistant reply" : "Your question") testId="reading":
+                    column width="100%" gap=8:
+                      if readingReply:
+                        text "Assistant" font-weight=700 font-size=14 color="light-dark(#4741a9, #cec7ff)"
                         text shown.reply font-size=16 white-space="pre-wrap" testId="reply" color="light-dark(#252942, #efeff5)"
-                    else:
-                      text "You" font-weight=700 font-size=14 color="light-dark(#913f26, #ffbdad)"
-                      text shown.question font-size=16 white-space="pre-wrap" testId="question" color="light-dark(#252942, #efeff5)"
+                      else:
+                        text "You" font-weight=700 font-size=14 color="light-dark(#913f26, #ffbdad)"
+                        text shown.question font-size=16 white-space="pre-wrap" testId="question" color="light-dark(#252942, #efeff5)"
                 if readable:
                   row height=32 flex-shrink=0 gap=8 align-items="center":
                     button (readingReply ? "Read question" : "Read reply") press=switchPart testId="switch-part" width=128 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#eeedfc, #3b365d)" color="light-dark(#4741a9, #ddd8ff)" border-radius=6
