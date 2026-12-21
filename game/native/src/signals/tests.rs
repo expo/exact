@@ -1,7 +1,7 @@
 //! A signal ends the process, so each case runs in a child: this test binary
 //! again, which runs worlds with a store offscreen, one of which signals its
 //! own process from a tick.
-use super::unix::{Slot, Watched};
+use super::unix::{saved, Slot, Watched};
 use super::Watch;
 use crate::{live_world, offscreen_by, run_saving_on_signals, Command, Display, Options, Start};
 use exact_game_core::{Game, Input, Present, Read, Registration, Settings, ViewTick, World};
@@ -307,4 +307,24 @@ fn a_claimed_world_leaves_the_end_of_the_process_to_its_signal() {
     });
     let waited = waited.recv_timeout(Duration::from_millis(200));
     assert_eq!(waited, Err(mpsc::RecvTimeoutError::Timeout));
+}
+
+#[test]
+fn a_world_that_never_tells_is_reported_once_the_wait_ends() {
+    let (told, last) = mpsc::channel::<bool>();
+    drop(told);
+    let started = Instant::now();
+    let error = saved(&last, Duration::from_millis(100), "SIGTERM", "Fix.").unwrap_err();
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(100) && waited < Duration::from_secs(5),
+        "{waited:?}"
+    );
+    assert_eq!(
+        error,
+        "the world ended without telling how it closed after SIGTERM. The last save is unconfirmed. Fix."
+    );
+    let (told, last) = mpsc::channel();
+    told.send(true).unwrap();
+    assert_eq!(saved(&last, Duration::from_secs(10), "SIGINT", ""), Ok(()));
 }

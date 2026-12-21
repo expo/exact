@@ -34,7 +34,9 @@ pub(crate) trait Live: Send {
     fn settle(&self);
 }
 
-type Watching = Result<(Sender<bool>, Box<dyn Live>), String>;
+/// Where the world's thread tells whether it wrote its store, and its watch.
+type Listener = (Sender<bool>, Box<dyn Live>);
+type Watching = Result<Listener, String>;
 
 /// The watch of a run of `start`, if the entry watches it, it keeps saves and
 /// it is not held: a held run writes its store only at its end, and a close
@@ -45,7 +47,7 @@ pub(crate) fn live<G: Game>(
     held: bool,
     events: &Arc<Sender<Event>>,
     fix: &'static str,
-) -> Result<Option<(Sender<bool>, Box<dyn Live>)>, String> {
+) -> Result<Option<Listener>, String> {
     match start.watch() {
         Some(watch) if start.keeps_saves() && !held => watch.live(events, fix).map(Some),
         _ => Ok(None),
@@ -62,10 +64,11 @@ pub(crate) fn own() -> Result<Option<&'static dyn Watch>, String> {
 mod unix {
     use super::*;
     use signal_hook::{consts::SIGINT, consts::SIGTERM, flag, iterator::Signals};
+    use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::sync::{Mutex, MutexGuard};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// The world a signal closes now.
     pub(super) enum Slot {
@@ -168,7 +171,8 @@ mod unix {
             let _ = events.send(Event::Close);
             let name = signal_hook::low_level::signal_name(signal).unwrap_or("a signal");
             if let Err(error) = saved(&last, crate::window::QUIT_WAIT, name, fix) {
-                let _ = crate::ended(Err(error));
+                // A closed standard error must not keep the process from ending.
+                let _ = writeln!(std::io::stderr(), "{error}");
                 std::process::exit(1);
             }
         }
@@ -176,22 +180,27 @@ mod unix {
         std::process::exit(1);
     }
 
-    /// Waits no longer than `wait` after `signal` for the world's thread to
-    /// tell whether it wrote its store. A world that stopped has printed why.
-    /// A run whose world never told reports its own end, given that time.
-    fn saved(last: &Receiver<bool>, wait: Duration, signal: &str, fix: &str) -> Result<(), String> {
-        match last.recv_timeout(wait) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(String::new()),
-            Err(RecvTimeoutError::Timeout) => Err(format!(
-                "the world did not close within {} s of {signal}. The last save is unconfirmed. {fix}",
-                wait.as_secs_f64()
-            )),
+    /// Waits no longer than `wait` after the signal `name` for the world's
+    /// thread to tell whether it wrote its store. A world that stopped has
+    /// printed why. A run whose world never told may report its own end in the
+    /// time left.
+    pub(super) fn saved(
+        last: &Receiver<bool>,
+        wait: Duration,
+        name: &str,
+        fix: &str,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + wait;
+        let what = match last.recv_timeout(wait) {
+            Ok(saved) => return if saved { Ok(()) } else { Err(String::new()) },
+            Err(RecvTimeoutError::Timeout) => format!("did not close within {wait:?} of"),
             Err(RecvTimeoutError::Disconnected) => {
-                std::thread::sleep(wait);
-                Err(String::new())
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                "ended without telling how it closed after".into()
             }
-        }
+        };
+        let unconfirmed = "The last save is unconfirmed.";
+        Err(format!("the world {what} {name}. {unconfirmed} {fix}"))
     }
 }
 
