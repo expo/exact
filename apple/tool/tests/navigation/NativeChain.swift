@@ -64,6 +64,8 @@ struct ProbeSheets {
 }
 
 extension SessionView {
+  func isPushing(_: UIViewController) -> Bool { false }
+
   func finishSheetDismissal(_ group: UInt32, _ owner: (UInt64, UInt32, UInt32)) {
     fatalError("unexpected sheet dismissal")
   }
@@ -539,6 +541,55 @@ extension FoldHostProbeMain {
 }
 
 extension FoldHostProbeMain {
+  static func returningPage() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    let root = UIViewController()
+    let page = SceneContent(frame: host.bounds)
+    page.tag = 7
+    root.view = page
+    let nav = UINavigationController(rootViewController: root)
+    host.controllers[42] = root
+    host.addSubview(page)
+    page.host = host
+    let initial = probe_owner_calls()
+    page.setNeedsLayout()
+    page.layoutIfNeeded()
+    drainOwnerReports()
+    check(
+      probe_owner_calls() == initial + 1 && probe_owner().width == 390, "missing initial page width"
+    )
+
+    for width: CGFloat in [390, 510] {
+      let detail = UIViewController()
+      host.controllers[43] = detail
+      page.removeFromSuperview()
+      let calls = probe_owner_calls()
+      let takes = host.takes
+      host.bounds.size.width = width
+      // willShow posts Back. UIKit lays out the destination before the scene removes Detail.
+      host.postedPops[ObjectIdentifier(nav)] = ObjectIdentifier(detail)
+      page.frame = host.bounds
+      host.addSubview(page)
+      page.safeAreaInsetsDidChange()
+      check(probe_owner_calls() == calls, "Back sampled before layout")
+      page.setNeedsLayout()
+      page.layoutIfNeeded()
+      host.controllers[43] = nil
+      if width == 390 {
+        check(host.takes == takes, "Back at a fixed size forced a layout turn")
+      } else {
+        check(
+          probe_owner().width == 510 && host.takes == takes + 1,
+          "Back committed the previous page width")
+      }
+      drainOwnerReports()
+      check(probe_owner_calls() == calls + 1, "Back submitted the returning page twice")
+      host.postedPops.removeAll()
+    }
+  }
+
   // The first layout enqueues a report. Its take can enqueue a second one.
   static func displayOwner(_ host: SessionView, _ page: SceneContent) {
     host.rotatingFrom = nil
