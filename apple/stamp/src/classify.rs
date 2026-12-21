@@ -222,8 +222,7 @@ pub(crate) fn classify_and_compile(
     let packages = plan.package_extensions();
     let (host, template) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
-        let unused =
-            packages.is_empty() && unused_local_packages(req.app_dir, &manifest.json["packages"]);
+        let unused = unused_local_packages(req.app_dir, &manifest, &packages);
         classify_manifest(
             &manifest,
             template,
@@ -332,12 +331,18 @@ pub(crate) fn classify_and_compile(
     })
 }
 
-// Listing a local package only makes it available. Before treating the directory
-// as inert, account for every entry. Explicit links and other native inputs
-// retain their own refusal reasons.
-fn unused_local_packages(root: &Path, packages: &serde_json::Value) -> bool {
+/// Listing a local package only makes it available. Ignore the modules directory
+/// only when the plan selects no packages and the manifest accounts for every entry.
+pub fn unused_local_packages(
+    root: &Path,
+    manifest: &contract::Manifest,
+    selected: &BTreeMap<&str, &str>,
+) -> bool {
     use exact_module_schema::local;
-    let ids: Vec<_> = match packages {
+    if !selected.is_empty() {
+        return false;
+    }
+    let ids: Vec<_> = match &manifest.json["packages"] {
         serde_json::Value::Array(list) => {
             let Some(ids) = list
                 .iter()
@@ -651,7 +656,7 @@ fn uses_any_prop(plan: &Plan, props: &[exact_schema::PropId]) -> bool {
         .any(|b| b.kind == BindingKind::Prop && props.iter().any(|&prop| prop as u16 == b.id))
 }
 
-/// Only a linked UIKit host installs controller preferences (LLP 1105).
+/// A style or visibility binding selects controller preferences (LLP 1105).
 pub fn system_bars(plan: &Plan) -> bool {
     use exact_schema::PropId;
     uses_any_prop(plan, &[PropId::StatusBarStyle, PropId::SystemBarsHidden])
@@ -723,30 +728,31 @@ fn classify_plan(
             contract_reason(reasons, kind, message);
         }
     }
-    if uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
+    if !template.scroll_policy && uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
         contract_reason(
             reasons,
             "scroll_policy_unlinked",
-            "Authored scroll insets require a per-app UIKit link.",
+            "This host lacks the UIKit scroll policy writer. Update the host pack or build from source.",
         );
     }
-    if uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
-        || uses_any_prop(
-            plan,
-            &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
-        )
+    if !template.view_margins
+        && (uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
+            || uses_any_prop(
+                plan,
+                &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
+            ))
     {
         contract_reason(
             reasons,
             "view_margins_unlinked",
-            "View margins require a per-app UIKit link.",
+            "This host lacks the UIKit margin writers. Update the host pack or build from source.",
         );
     }
-    if system_bars(plan) {
+    if !template.system_bars && system_bars(plan) {
         contract_reason(
             reasons,
             "system_bars_unlinked",
-            "Status bar style and system bar visibility require a per-app UIKit link.",
+            "This host lacks UIKit system bar preferences. Update the host pack or build from source.",
         );
     }
     if crate::gesture::needs_gesture_bridge(plan) {

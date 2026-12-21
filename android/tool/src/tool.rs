@@ -4,6 +4,9 @@ mod activity;
 mod build;
 mod delivery;
 mod game;
+#[cfg(test)]
+#[path = "../tests/fixtures/hybrid.rs"]
+mod hybrid_fixture;
 mod hybrid_verify;
 mod ledger;
 mod native_views;
@@ -61,7 +64,7 @@ pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
 #[cfg(windows)]
-pub use hybrid_verify::package_hybrid;
+pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
     check_hybrid_entries, parse_verify_hybrid_args, verify_hybrid_apk, HybridSizes,
     HybridVerifyOptions,

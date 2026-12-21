@@ -180,23 +180,15 @@ impl Census {
         manifest: &serde_json::Value,
         plan: &Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
-        use crate::{diagnostic::INPUT, shortcuts, tooltip, web_persist};
+        use crate::{diagnostic::input_error, shortcuts, tooltip, web_persist};
         self.mounted_refs = manifest["web_mounted_references"] == true;
-        self.settings = web_persist::Settings::read(manifest, plan).map_err(|why| {
-            refusal(
-                INPUT,
-                why,
-                "Declare root persisted states in web_settings.slots in app.json",
-            )
-        })?;
+        self.settings = web_persist::Settings::read(manifest, plan).map_err(input_error(
+            "Declare root persisted states in web_settings.slots in app.json",
+        ))?;
         self.tooltips = tooltip::Policy::from_manifest(manifest)?;
-        self.shortcuts = shortcuts::read(manifest, plan).map_err(|why| {
-            refusal(
-                INPUT,
-                why,
-                "Declare web_shortcuts with optional in_editors and repeat chord lists",
-            )
-        })?;
+        self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
+            "Declare web_shortcuts with optional in_editors and repeat chord lists",
+        ))?;
         Ok(())
     }
 
@@ -332,6 +324,10 @@ impl Census {
             edit_scripts: Some(Default::default()),
             ..Self::default()
         }
+    }
+    pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
+        self.refusals
+            .insert((site.into(), diagnostic.message.clone(), None), diagnostic);
     }
     pub fn refuse(&mut self, site: impl Into<String>, message: impl Into<String>) {
         self.refuse_at(site.into(), message.into(), None);
@@ -545,28 +541,7 @@ impl Census {
                 .count(),
             false => recorded,
         };
-        let planned = if plan.facts.route_arms.is_some() || !plan.baked_arms().is_empty() {
-            crate::regions::handler_count(plan)
-        } else {
-            plan.handlers.len()
-        };
-        let dead = if crate::bindings::dead_length_arms(plan).is_empty() {
-            0
-        } else {
-            plan.nodes
-                .iter()
-                .filter(|n| {
-                    crate::bindings::dead_length_site(plan, n)
-                        && crate::regions::included(plan, n.parent, n.arm)
-                })
-                .flat_map(|n| n.handlers.iter())
-                .filter(|id| {
-                    plan.facts.cold_region.is_none()
-                        || plan.handler(*id).event != exact_plan::EventKind::Navigate
-                })
-                .count()
-        };
-        let planned = planned - dead;
+        let planned = crate::regions::handler_count(plan);
         if count == recorded && count == planned {
             Ok(())
         } else {
@@ -594,7 +569,7 @@ impl Census {
     }
     pub fn plan(&mut self, plan: &Plan) {
         for node in plan.nodes.iter() {
-            let dead = !plan.baked_site(&node) || crate::bindings::dead_length_site(plan, &node);
+            let dead = !crate::regions::emitted_node(plan, &node);
             for key in node
                 .handlers
                 .iter()
