@@ -92,8 +92,8 @@ pub type HapticQueue = Arc<Mutex<Vec<WorldHaptic>>>;
 /// Optional session-owned real-time audio pull node (`LLP 1227 D2`, `P9`, `P12`).
 pub type AudioSlot = Arc<Mutex<Option<Arc<dyn exact_game_host::AudioPull>>>>;
 
-/// Receives the message that ended a session's world: a failed open or turn, or a
-/// frame thread panic. It is called at most once.
+/// Receives at most one terminal fault per world, from a failed open or turn
+/// or a panic on the frame thread.
 pub type FaultSink = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A session's side channels, handed to a registered world's constructor.
