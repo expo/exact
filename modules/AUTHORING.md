@@ -714,12 +714,21 @@ On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.
 
-For Sign in with Apple on iOS, declare `requires signin.apple` in the
-provider's `module.contract` and add `"signin.apple"` to `grants` in
-`app.json`. When the app links that provider, Exact requests the
+For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
+in the provider's `module.contract` and add `"signin.apple"` to `grants`
+in `app.json`. When the app links that provider, Exact requests the
 [Sign in with Apple entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.applesignin)
-with the value `["Default"]`. Enable the capability for the app ID and
-use a provisioning profile that includes it when signing for a device.
+with the value `["Default"]`. On iOS, enable the capability for the app ID
+and use a provisioning profile that includes it when signing for a device.
+
+On macOS, Exact cannot sign an app that links that provider. It refuses ad
+hoc signing, any `--sign-identity` and `exact dev macos`. Build with
+`exact build macos --unsigned`, adding `--release` for a release. The
+builder writes the requested entitlements beside `<Name>.app` as
+`<Name>.entitlements.plist`. Sign the app externally with those
+entitlements and embed a Mac development or Mac App Store provisioning
+profile that sets `com.apple.developer.applesignin` to `["Default"]`. A
+Developer ID profile cannot authorize Sign in with Apple.
 
 For these local iOS providers, use the bare grant in both `module.contract`
 and `app.json`. Put the purpose text in `apple.permissions`.
