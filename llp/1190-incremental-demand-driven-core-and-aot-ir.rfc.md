@@ -674,7 +674,7 @@ A regional description needs a single literal tag binding. The product must know
 
 Only products that mount regional descriptions link the scope check and the margin function. All renderers share the same pair of tree operations.
 
-The mounted region omits the three function pointers used to check the shape, locate the interval and lower the program. The hostless list flag fits beside the other flags. On 64-bit targets, `the_window_payload_keeps_the_region_and_prepared_sizes` measures 320 bytes per mounted region in debug tests and 304 in release tests.
+The mounted region omits the three function pointers used to check the shape, locate the interval and lower the program. The hostless list flag fits beside the other flags. The mounted region and the prepared turn share the immutable function table selected for keyed rows, virtual lists or tabs. On 64-bit targets, `the_window_payload_keeps_the_region_and_prepared_sizes` checks that a mounted region takes 208 bytes in both test builds. A prepared turn takes 272 bytes in debug tests and 264 in release tests.
 
 The test `conditional_description_margins_match_static_layout_after_remount` checks both directions after hiding and restoring a list. The test `descriptions_between_conditions_keep_their_margins` compares the generated and dynamic scenes for a fixed list between two conditions.
 
