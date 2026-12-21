@@ -759,12 +759,24 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     permission to replace an applied draft. Only **Apply** changes
     the table. [Check](../host/windows/tests/sheet/app.rs) that a
     formula edit recalculates on Apply and undoes in one step.
-  - Recalculate the snapshot and applied prefix in TypeScript. Typing
+  - Replay the snapshot and applied edits in TypeScript. Typing
     into the draft issues no calculation. Disable copying while a result
     is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
     references, cycles, undo, redo, formula export, a four-cell paste
     with an empty cell and an edit to F512.
     A window cannot overwrite the original file.
+  - On an edit, undo or redo, keep settled rows before both the
+    changed range and the first formula. A formula above the range
+    can read a changed cell below it. Recalculate every formula in
+    the original order under the same read and depth limits.
+    Restart at row one on a size change, an error or fewer than two
+    reusable rows. Sending one row to save one row breaks even.
+    Otherwise pass the last retained row to carry cumulative byte
+    counts into the reply. Keep enough rows for the previous view
+    while waiting. Join the reply at its first row and export the
+    entire table from the replayed sources.
+    [Check](../host/windows/tests/sheet/history.rs) reply length, a
+    new forward reference after undo and both copy limits at L512.
   - **Save a copy** exports the applied cells as TSV even when the grid
     displays calculated values. Pad each row to the table width. Preserve
     an initial byte order mark in a cell and a final empty row through

@@ -757,7 +757,11 @@ Count every row at the width of the widest row. A table can span
 12 columns at 512 rows or all 26 columns at 236 rows. Press End to
 reach the last cell even when its column starts outside the view.
 Omit null characters. The original file stays unchanged.
-Sheet recalculates after each applied change.
+Each change recalculates every formula. For example, if you edit
+K512 and the first formula is in L512, the worker returns just row
+512. [Contract](../../apps/sheet/app.contract) keeps the first 511
+rows. [TypeScript](../../apps/sheet/app.ts) still reads the complete
+input and edit history so formulas and exports see the whole table.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
