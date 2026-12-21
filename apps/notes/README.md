@@ -1,9 +1,9 @@
 # Notes
 
-The [Notes example page](../../docs/site/pages/notes.md) describes the
-signed-in app in [release](release/app.contract) for app authors. It is
-published at
-[exact.expo.dev/docs/examples/notes](https://exact.expo.dev/docs/examples/notes).
+The published guide is `docs/site/pages/notes.md`
+([exact.expo.dev/docs/examples/notes](https://exact.expo.dev/docs/examples/notes)),
+which describes the signed-in app in [release](release/app.contract) for
+app authors.
 
 The release keeps its existing bundle identifier and callback so an upgrade
 reaches the same data.

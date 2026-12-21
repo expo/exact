@@ -4,8 +4,8 @@
 
 See the [website guide](AUTHORING.md) to build an app with the installed `exact` tool.
 
-`exact-static-web` compiles Contract with the compiler library, boots each
-literal build route in the runner, and projects its settled nodes to HTML.
+The static web build compiles Contract, boots each literal build route in the
+runner, and projects its settled nodes to HTML.
 The browser owns layout. No kernel geometry enters the output. Static release
 routes ship no script except for the focus helper on applicable tab lists.
 The element, property and style tables state what can publish and name
@@ -213,11 +213,11 @@ buttons that can use it. An authored button color supplies its own ink.
 
 | Id | What must change |
 |---|---|
-| `web.static-required`: active lowering | Use a supported operation or add a lowering for the expression named in the diagnostic. |
+| `web.static-required`: active lowering | Use a supported operation for the expression named in the diagnostic. |
 | `web.static-required`: effects | For a build-time resource snapshot, declare its answers in app.json and keep its inputs independent of handler-written state. Use a supported live resource or deadline when the inputs can change. For an unsupported effect, use the alternative named in the diagnostic. |
 | `web.static-required`: URL inputs | Declare finite `web.url_states` for build-time query snapshots. Live URL bindings can read queries and fragments at activation. |
-| `web.static-required`: element projection | Use an admitted element or property, or add a disposition to its projection table. |
-| `web.static-required`: style projection | Use an admitted style and value form, or add a disposition to the style table. |
+| `web.static-required`: element projection | Use an admitted element or property. |
+| `web.static-required`: style projection | Use an admitted style and value form. |
 | `web.static-required`: settlement and provenance | Repair a runner settlement failure or restore a node's plan site and compiler source range before projection. |
 | `web.static-required`: route enumeration | Declare supported build routes. A parameterized route can publish to a host configured to match patterns. |
 | `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
@@ -290,8 +290,9 @@ route declares `?category: string = ""`, you can build a link to
 `routes.json` maps each complete URL, including its query, to its emitted file.
 A static host must use this mapping when selecting a document and serve the
 emitted 404 for unknown states. The browser fetches only the selected document;
-it does not fetch this map or the snapshot data. Per-request rendering is outside
-this pass, because the row's finite states and fixed data are known at build.
+it does not fetch this map or the snapshot data. Because the route's finite
+states and fixed data are known at build, the build renders documents upfront
+rather than per request.
 
 Links use the router's canonical spelling of their settled plan href. A link
 outside the emitted URL set is refused at its source range. Fragment links are refused by `web.static-required` before canonicalization.
@@ -304,7 +305,7 @@ The native root's identity and empty Back metadata need no HTML attribute.
 
 ## Committed input and action parameters
 
-`engine/api::Event::Text` carries committed text. The platform owns marked text:
+Text input events carry committed text. The platform owns marked text:
 compositionstart takes ownership, composing input does not invoke an action,
 and compositionend invokes it with the final value. A trailing
 input reconciles bindings without invoking the action again. The next beforeinput
@@ -714,7 +715,7 @@ that change which documents declare a paired shadow scheme also require a
 rebuild. The edit checks the emitted scheme and alternatives before returning
 a style table.
 
-## Awaited layout and style publication cases
+## Browser layout and style defaults
 
 | Case | Current behaviour |
 | --- | --- |
@@ -722,4 +723,3 @@ a style table.
 | A link with an href in a plain block | The browser supplies inline flow and an underline. |
 | A horizontal rule | The browser supplies its margins and inset border. |
 | A padded search field with an explicit width | Native search input keeps border-box sizing. |
-| A development source style edit | The rebuild comparison finds the first `hostSites=` and `let hostStyles=` text in emitted scripts. An authored string containing either spelling is a case for passing the tables directly from emission. |

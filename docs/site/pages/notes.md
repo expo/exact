@@ -38,8 +38,16 @@ source whoAmI() -> Profile:
 
 ## Hosts
 
-`exact check` admits the app on iOS, macOS and Linux. A macOS account app has
-one window, and its sign-in is [unverified for
+`exact check` admits the app on iOS, macOS and Linux. From the root of an
+Exact checkout:
+
+```sh
+exact check ios apps/notes/release/app.contract
+exact check macos apps/notes/release/app.contract
+exact check linux apps/notes/release/app.contract
+```
+
+A macOS account app has one window, and its sign-in is [unverified for
 distribution](sign-in.md#try-sign-in-on-macos). Android and the static web
 build refuse the origin collection.
 
