@@ -226,6 +226,10 @@ impl Command {
             }
         }
         c.ticks = ticks.unwrap_or_default();
+        #[cfg(debug_assertions)]
+        if c.reload_stdio && (c.held || c.offscreen || c.seconds.is_some() || c.input.is_some()) {
+            return Err("reload controls its own clock and input; fix: omit --reload-stdio".into());
+        }
         let capture =
             ticks.is_some() || c.screenshot.is_some() || c.report.is_some() || c.frames.is_some();
         if (capture || c.hash || c.save.is_some() || c.load.is_some() || c.window) && !c.held {
@@ -237,12 +241,6 @@ impl Command {
         if c.input.is_some() && !c.held && c.seconds.is_none() {
             return Err(
                 "--input needs a run length; fix: use --held --ticks N or --seconds T".into(),
-            );
-        }
-        #[cfg(debug_assertions)]
-        if c.reload_stdio && !c.held && c.input.is_some() {
-            return Err(
-                "reload controls its own input; fix: omit --reload-stdio to time a script".into(),
             );
         }
         if c.held && (c.seconds.is_some() || c.offscreen) {

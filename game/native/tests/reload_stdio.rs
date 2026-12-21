@@ -121,6 +121,24 @@ mod dev_reload_stdio {
     }
 
     #[test]
+    fn reload_refuses_held_options_and_scripts_it_would_ignore() {
+        let parse = |s: &str| Command::parse(s.split_whitespace().map(String::from));
+        assert!(parse("--reload-stdio --size 320x200 --scale 2").is_ok());
+        for flags in [
+            "--held",
+            "--held --ticks 60 --hash",
+            "--held --ticks 60 --hash --input keys",
+            "--held --save out",
+            "--input keys",
+            "--seconds 2",
+            "--offscreen",
+        ] {
+            let why = parse(&format!("--reload-stdio {flags}")).unwrap_err();
+            assert!(why.contains("fix: omit --reload-stdio"), "{flags}: {why}");
+        }
+    }
+
+    #[test]
     fn incompatible_identity_restarts_or_refuses_cleanly() {
         let opts_a = make_options(ID_A);
         let opts_b = make_options(ID_B);
