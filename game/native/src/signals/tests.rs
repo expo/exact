@@ -1,7 +1,7 @@
 //! A signal ends the process, so each case runs in a child: this test binary
 //! again, running one world with a store offscreen, which signals its own
 //! process from a tick.
-use crate::{held, offscreen_by, Command, Display, Options, Start};
+use crate::{live_world, offscreen_by, Command, Display, Options, Start};
 use exact_game_core::{Game, Input, Present, Read, Registration, Settings, ViewTick, World};
 use exact_game_web_fixture::{Args, Drift, IDENTITY};
 use std::os::unix::process::ExitStatusExt;
@@ -94,6 +94,7 @@ fn a_signal_writes_the_store_and_then_ends_the_process_by_that_signal() {
             }
             if Instant::now() > limit {
                 child.kill().unwrap();
+                child.wait().unwrap();
                 panic!("SIG{signal} did not end the run within 30 s");
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -105,7 +106,8 @@ fn a_signal_writes_the_store_and_then_ends_the_process_by_that_signal() {
             Some(number),
             "SIG{signal}: {status}\n{log}"
         );
-        let (world, _) = held::run(&options::<Drift>(&store.0), &Command::default()).unwrap();
+        let game = options::<Drift>(&store.0);
+        let world = live_world(&game, Box::new(()), game.size, 1.0, None).unwrap();
         let tick = world.sim().tick().0;
         assert!(
             tick >= AT,
