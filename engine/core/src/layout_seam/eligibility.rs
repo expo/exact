@@ -13,6 +13,8 @@ pub struct BoxStyle {
     literal_colour: Option<bool>,
     /// Sides with a represented colour of their own.
     pub fixed_border_colours: u8,
+    /// One bit per possible position keyword, including static (bit zero).
+    pub computed_positions: Option<u8>,
     /// A button whose caption the host centres: a native button, or a button box
     /// that keeps a native face.
     captioned: bool,
@@ -195,7 +197,7 @@ impl BoxStyle {
 #[derive(Clone, Copy)]
 pub struct BoxSummary {
     display: crate::style_ir::Display,
-    position: u8,
+    positions: u8,
     flags: u16,
 }
 
@@ -210,13 +212,16 @@ const LITERAL_COLOUR: u16 = 1 << 5;
 const INHERITS_CAPTION: u16 = 1 << 6;
 const DIRECTED: u16 = 1 << 7;
 const BLOCK_OFFSET: u16 = 1 << 8;
-const RELATIVE: u16 = 1 << 9;
 const AUTO_HEIGHT: u16 = 1 << 10;
 const SELF_ALIGNED: u16 = 1 << 11;
 const CONSTRAINED: u16 = 1 << 12;
 const FILLS_VIEWPORT: u16 = 1 << 13;
 const ZERO_MINIMA: u16 = 1 << 14;
 const CURRENT_BORDER: u16 = 1 << 15;
+
+const STATIC: u8 = 1 << 0;
+const RELATIVE: u8 = 1 << 1;
+const ABSOLUTE: u8 = 1 << 2;
 
 impl BoxStyle {
     #[inline]
@@ -246,7 +251,6 @@ impl BoxStyle {
             ),
             (DIRECTED, self.directed),
             (BLOCK_OFFSET, self.computed_block_offset),
-            (RELATIVE, s.relative),
             (AUTO_HEIGHT, s.height == V::Auto),
             (SELF_ALIGNED, !matches!(s.align_self, 0 | 1 | 7)),
             (CONSTRAINED, constrained),
@@ -260,7 +264,7 @@ impl BoxStyle {
         }
         BoxSummary {
             display: s.display,
-            position: s.position,
+            positions: self.computed_positions.unwrap_or(1 << s.position),
             flags,
         }
     }
@@ -328,7 +332,7 @@ pub fn paint_gaps(
     mut gap: impl FnMut(usize, PositionedGap),
 ) {
     for (node, b) in boxes.iter().enumerate() {
-        if !b.has(RELATIVE) {
+        if b.positions == STATIC {
             continue;
         }
         let geometry = viewport_containing_block(boxes, node, &layout_parent);
@@ -336,7 +340,7 @@ pub fn paint_gaps(
             geometry,
             Some(PositionedGap::ViewportGeometry { constrained: true })
         ) || layout_parent(node)
-            .is_some_and(|p| layout_parent(p).is_some() && !boxes[p].has(RELATIVE))
+            .is_some_and(|p| layout_parent(p).is_some() && boxes[p].positions & STATIC != 0)
         {
             gap(node, geometry.unwrap_or(PositionedGap::PaintOrder));
         }
@@ -360,14 +364,14 @@ fn viewport_containing_block(
     node: usize,
     parent: impl Fn(usize) -> Option<usize>,
 ) -> Option<PositionedGap> {
-    if boxes[node].position != 2 {
+    if boxes[node].positions & ABSOLUTE == 0 {
         return None;
     }
     let mut at = parent(node);
     for _ in 0..=super::MAX_LAYOUT_DEPTH {
         let id = at?;
         let root = &boxes[id];
-        if root.has(RELATIVE) {
+        if root.positions & STATIC == 0 {
             return None;
         }
         at = parent(id);
@@ -399,20 +403,21 @@ pub fn solver_gaps(
     let mut in_flow = alloc::vec![0u32; usize::from(has_grid) * boxes.len()];
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
-        let absolute = b.position == 2;
-        if b.position == 1
+        if b.positions & RELATIVE != 0
             && b.has(BLOCK_OFFSET)
             && parent.is_some_and(|p| boxes[p].has(AUTO_HEIGHT))
         {
             gap("layout.positioned-percent-block-offset");
         }
         if has_grid {
-            if let Some(p) = parent.filter(|_| !absolute && b.display != Display::None) {
+            if let Some(p) =
+                parent.filter(|_| b.positions != ABSOLUTE && b.display != Display::None)
+            {
                 in_flow[p] += 1;
             }
         }
         // Automatic, normal and stretch ask for no alignment.
-        if absolute
+        if b.positions & ABSOLUTE != 0
             && b.has(SELF_ALIGNED)
             && parent.is_none_or(|p| boxes[p].display == Display::Block)
         {
@@ -420,17 +425,11 @@ pub fn solver_gaps(
         }
     }
     if has_grid {
-        for (node, _) in boxes
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.display == Display::Grid)
-        {
-            // The admitted grid subset auto-flows in rows and can declare columns.
-            if grid_track_limit(
-                in_flow[node] as usize,
-                [grid_columns(node).unwrap_or(0), 0],
-                0,
-            ) {
+        // The admitted grid subset auto-flows in rows and can declare columns.
+        for (node, &count) in in_flow.iter().enumerate() {
+            if boxes[node].display == Display::Grid
+                && grid_track_limit(count as usize, [grid_columns(node).unwrap_or(0), 0], 0)
+            {
                 gap(Key::GridTrackLimit.key());
             }
         }

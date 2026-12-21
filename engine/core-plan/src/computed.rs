@@ -247,7 +247,7 @@ pub(crate) struct Alternatives {
 }
 
 /// Whether an open (unbounded) runtime style expression can be parsed dynamically by
-/// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
+/// the dynamic style link (`exact_core_link::parse_style`). Position, display, overflow, grid
 /// templates, and shorthand keep closed admission so layout solver selection stays exact.
 pub fn open_style_supported(p: P) -> bool {
     p.font_relative_length()
@@ -266,7 +266,6 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::JUSTIFY_ITEMS
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
-                | P::POSITION
                 | P::COLOR
                 | P::FONT_SIZE
                 | P::LINE_HEIGHT

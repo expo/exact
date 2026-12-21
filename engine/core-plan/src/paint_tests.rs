@@ -551,3 +551,103 @@ fn dynamic_colour_hits_borrow_the_lookup_text() {
     });
     assert_eq!(hits, 0);
 }
+
+#[test]
+fn computed_position_checks_each_choice_before_selecting_stacking() {
+    let nested = |parent: &str, badge: &str| {
+        plan(&format!(
+            r#"component App:
+  state raised = false
+  view:
+    view position="relative":
+      view position={parent}:
+        view position={badge}
+      view
+"#
+        ))
+    };
+    let unlinked = Links {
+        property_mask: DYNAMIC.property_mask & !PAINT_ORDER,
+        ..DYNAMIC
+    };
+    let mixed = r#"(raised ? "absolute" : "static")"#;
+    let positioned = r#"(raised ? "relative" : "absolute")"#;
+    for (parent, badge, needed) in [
+        (r#""static""#, mixed, true),
+        (r#""static""#, r#"(raised ? "static" : "static")"#, false),
+        (r#""static""#, r#"(raised ? "static" : "relative")"#, true),
+        (mixed, r#""relative""#, true),
+        (positioned, r#""absolute""#, false),
+        (r#""relative""#, mixed, false),
+    ] {
+        let p = nested(parent, badge);
+        let report = admit(&p).unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+        assert_eq!(needs_paint_order(&report.used), needed, "{parent} {badge}");
+        let missing = unlinked.admit(&p).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("layout.positioned-paint-order-unlinked"),
+            needed
+        );
+    }
+}
+
+#[test]
+fn computed_position_checks_geometry_even_when_absolute_is_inactive() {
+    let p = plan(
+        r#"component App:
+  state raised = false
+  view:
+    view max-height=240:
+      view position=(raised ? "absolute" : "static") align-self="end"
+"#,
+    );
+    let missing = admit(&p).unwrap().missing;
+    for key in [
+        "layout.positioned-viewport-geometry",
+        "layout.positioned-block-alignment",
+    ] {
+        assert_eq!(missing.get(key), Some(&1), "{missing:?}");
+    }
+}
+
+#[test]
+fn computed_position_with_an_open_domain_names_the_node() {
+    let badge = |value: &str| {
+        plan(&format!(
+            r#"component App:
+  state mode = "static"
+  action change(value: string):
+    mode = {value}
+  view:
+    view:
+      view testId="badge" position=mode
+"#
+        ))
+    };
+    let mut persisted = badge(r#""absolute""#);
+    assert!(admit(&persisted).unwrap().missing.is_empty());
+    persisted.slots[0].persist = true;
+    for p in [persisted, badge("value")] {
+        let mut sites = Vec::new();
+        let report = DYNAMIC
+            .admit_with_sites(&p, |site, key| {
+                if key == "style-binding.computed" {
+                    sites.push(site);
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            report.missing.get("style-binding.computed"),
+            Some(&1),
+            "{report:?}"
+        );
+        assert!(
+            matches!(
+                sites.as_slice(),
+                [AdmissionSite::NodeBinding(exact_plan::NodesId(1), _)]
+            ),
+            "{sites:?}"
+        );
+    }
+}

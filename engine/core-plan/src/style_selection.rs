@@ -338,7 +338,7 @@ pub fn suppress_focus_ring<const SELECT: u32>(p: &Plan, node: &NodesRow) -> bool
         && !(node.node_type == NodeType::Text as u8 && passive(p, node))
 }
 
-fn grid_binding(b: &BindingsRow) -> bool {
+pub(super) fn grid_binding(b: &BindingsRow) -> bool {
     b.is_style(StyleId::GridTemplateColumns)
 }
 
@@ -439,26 +439,6 @@ pub(super) fn centered_caption<'a>(
             })
 }
 
-pub(super) fn solver_gaps(
-    plan: &Plan,
-    styles: Option<&crate::StyleUnit>,
-    boxes: &[BoxSummary],
-    parent: impl Fn(usize) -> Option<usize>,
-    gap: impl FnMut(&'static str),
-) {
-    exact_core::layout_seam::eligibility::solver_gaps(
-        boxes,
-        parent,
-        |node| {
-            let grid = styles?.grid?;
-            let n = plan.node(exact_plan::NodesId(node as u32));
-            let binding = node_bindings(plan, &n).filter(grid_binding).last()?;
-            (grid.columns)(plan, &binding)
-        },
-        gap,
-    );
-}
-
 /// Whether the plan declares a property consumed by extended text measurement.
 pub fn measures_typography(plan: &Plan) -> bool {
     plan.bindings
@@ -492,26 +472,6 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
             b.style_id(),
             Some(ZIndex | Opacity | Translate | Scale | Rotate)
         )
-}
-
-pub(super) fn percent_block_offset<const SELECT: u32>(
-    p: &Plan,
-    b: &BindingsRow,
-    style: Option<&crate::StyleUnit>,
-) -> bool {
-    use exact_core::style_ir::StyleValue;
-    if !(b.is_style(StyleId::Top) || b.is_style(StyleId::Bottom)) {
-        return false;
-    }
-    let mut percent = false;
-    let proven = crate::code::guarded_values::<SELECT>(p, b, |v| {
-        if let crate::Declaration::Set(value) = (style?.parse)(p, b, &v)? {
-            percent |= matches!(value, StyleValue::Percent(_))
-                || matches!(value, StyleValue::Calc(v) if v.basis_points != 0);
-        }
-        Some(())
-    });
-    proven.is_some() && percent
 }
 
 const OFFSET_BASIS_KEY: &str = "layout.computed-offset-basis";

@@ -583,8 +583,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                             }) && !product.bound_edges.contains(&b.id)
                         });
                     // The entry's own selection reads the guard, whatever binder its links name.
-                    let unchecked_environment = style.zip(styles).filter(|(prop, unit)| {
-                        unit.insets.is_none()
+                    let position = style == Some(P::POSITION);
+                    let offset = matches!(style, Some(P::TOP | P::BOTTOM));
+                    let inspect_value = style.zip(styles).filter(|(prop, unit)| {
+                        offset
+                            || unit.insets.is_none()
                             || (prop.font_math() && unit.font_math.is_none())
                             || (*prop == P::LINE_HEIGHT && unit.named.is_none())
                     });
@@ -615,8 +618,20 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                                     c.themed_display = true;
                                 }
                             }
-                            if let Some((prop, unit)) = unchecked_environment {
+                            if position {
+                                c.positions |= match (styles?.parse)(p, &b, &v)? {
+                                    Declaration::Set(StyleValue::Keyword(k @ 0..=3)) => 1 << k,
+                                    Declaration::Clear => 1,
+                                    _ => return None,
+                                };
+                            } else if let Some((prop, unit)) = inspect_value {
                                 if let Some(Declaration::Set(value)) = (unit.parse)(p, &b, &v) {
+                                    c.percent_block_offset |= offset
+                                        && match value {
+                                            StyleValue::Percent(_) => true,
+                                            StyleValue::Calc(v) => v.basis_points != 0,
+                                            _ => false,
+                                        };
                                     environment_gap =
                                         environment_gap.or(unit.missing_environment(prop, value));
                                 }
@@ -641,6 +656,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
+                    c.percent_block_offset &= closed && c.computed;
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;
@@ -650,7 +666,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         && words
                         && links.selected_columns::<SELECT>().is_some()
                         && theme::dynamic_text_input_type(p, &b);
-                    if !c.computed && style == Some(P::OVERFLOW_X) {
+                    if position && !closed {
+                        c.positions = 0;
+                        c.node_check = true;
+                    } else if !c.computed && style == Some(P::OVERFLOW_X) {
                         let gap = binding_gap(false, closed);
                         c.refused_axis = Some(gap);
                         refused_axes.insert(id, gap);
@@ -706,12 +725,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 c.border = u8::from(explicit) << side;
             }
         }
-        c.percent_block_offset = SELECT & BOUND_STYLE != 0
-            && c.computed
-            && style_selection::percent_block_offset::<SELECT>(p, &b, styles);
         c.reverse_scroll =
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
-        c.node_check = c.reverse_scroll
+        c.node_check |= c.reverse_scroll
             || c.check_press_target
             || c.refused_axis.is_some()
             || selected::needs_node_check::<SELECT>(&b, rule, c.computed);
@@ -760,7 +776,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         a.count_str("prop.native-tables-unlinked", gap, true);
     }
     use exact_core::layout_seam::eligibility::{
-        caption_gaps, tree_gaps, BindingUse, BoxKind, BoxStyle,
+        caption_gaps, solver_gaps, tree_gaps, BindingUse, BoxKind, BoxStyle,
     };
     use exact_core::layout_seam::LayoutRefusalKey::*;
     if links.layout.is_none() && needs_layout(p) {
@@ -1073,9 +1089,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 a.count_str(key, 1, true);
             },
             |kind, on_gap| {
+                let mut positions = 0;
                 let mut offset_basis = None;
                 let declarations = n.bindings.iter().map(|id| {
                     let checked = binding(id);
+                    if const { SELECT & BOUND_STYLE != 0 } {
+                        positions |= checked.positions;
+                    }
                     let (name, rule, _, _) = rules.by_index(checked.rule_idx);
                     let value = match checked.literal {
                         Some(translate::Binding::Style(_, v))
@@ -1104,6 +1124,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 });
                 let mut box_style = BoxStyle::inspect(kind, direct_child, declarations, on_gap);
                 box_style.fixed_border_colours = fixed_border;
+                box_style.computed_positions = (positions != 0).then_some(positions);
                 box_style.summary(SELECT & VIEWPORT_MINIMA != 0)
             },
         );
@@ -1129,6 +1150,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
+            if !checked.computed && b.is_style(StyleId::PositionType) {
+                mark(location, "style-binding.computed", false);
+                refused_layout += 1;
+            }
             if b.is_style(StyleId::ControlSize)
                 && rule.is_some()
                 && !sites::control_sizing::<SELECT>(p, &n, &b)
@@ -1330,7 +1355,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             a.count_str("layout.button-text-direction", 1, true)
         });
     }
-    style_selection::solver_gaps(p, styles, &boxes, layout_parent, |key| {
+    let grid_columns = |i| {
+        let grid = styles?.grid?;
+        let binding = node_bindings(p, &node(i))
+            .filter(style_selection::grid_binding)
+            .last()?;
+        (grid.columns)(p, &binding)
+    };
+    solver_gaps(&boxes, layout_parent, grid_columns, |key| {
         a.count_str(key, 1, true)
     });
     tree_gaps(

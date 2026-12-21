@@ -11,6 +11,7 @@ pub(super) struct CheckedBinding {
     pub(super) block_choice: Option<bool>,
     pub(super) reverse_scroll: bool,
     pub(super) check_press_target: bool,
+    pub(super) positions: u8,
     pub(super) percent_block_offset: bool,
     pub(super) border: u8,
     pub(super) written: bool,

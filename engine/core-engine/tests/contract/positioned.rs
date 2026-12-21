@@ -192,3 +192,41 @@ fn viewport_zero_minima_keep_an_absolute_child_at_the_resized_corner() {
         assert_eq!((child.width, child.height), (20., 20.));
     }
 }
+
+#[test]
+fn computed_position_reorders_the_later_panel_on_both_toggles() {
+    let plan = contract::compile(
+        r##"component App:
+  state raised = false
+  action toggle:
+    raised = !raised
+  view:
+    view position="relative":
+      view height=110:
+        view position=(raised ? "absolute" : "static") top=150 left=60 width=140 height=90 background-color="#ff0000"
+      view width=300 height=180 background-color="#0000ff"
+      button "Toggle" press=toggle
+"##,
+    ).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for step in 0..3 {
+        super::present(&mut engine, &mut scene);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let badge = scene.item(root.children[0]).unwrap().children[0];
+        let rank = |id| {
+            scene
+                .row::<exact_scene::PaintOrder>(id)
+                .map_or(0, |(row, _)| row.rank)
+        };
+        // A positioned descendant makes the later panel paint in the same phase.
+        let expected = if step == 1 { (1, 1) } else { (0, 0) };
+        assert_eq!((rank(badge), rank(root.children[1])), expected);
+        if step < 2 {
+            let node = root.children[2];
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+    }
+}

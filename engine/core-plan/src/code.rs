@@ -657,6 +657,7 @@ mod domain {
         mut add: impl FnMut(Value) -> Option<()>,
     ) -> Option<()> {
         let expr = value_expr(p, b)?;
+        let position = b.is_style(crate::vocab::StyleId::PositionType);
         let Some(slot) = direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId) else {
             let (steps, ret) = decode(&p.code_at(expr))?;
             if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
@@ -668,7 +669,8 @@ mod domain {
             branch::<SELECT>(p, b, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
             let repeated_policy = b.kind == exact_plan::BindingKind::Style
                 && (b.id == crate::vocab::StyleId::SafeArea as u16 && steps.len() > 1
-                    || b.id == crate::vocab::StyleId::Transition as u16);
+                    || b.id == crate::vocab::StyleId::Transition as u16
+                    || position && (steps.len() > 1 || expr != b.expr));
             let single = allow_identical_arms || crate::paint::rotates(b) || super::press_cue(b);
             if values.len() < 2 && !single && !repeated_policy {
                 return None;
@@ -676,7 +678,9 @@ mod domain {
             return values.into_iter().try_for_each(add);
         };
         let row = p.slot(slot);
-        if Some(slot) == p.router || row.owner.is_some() || (strict_slots && host_supplied(p, slot))
+        if Some(slot) == p.router
+            || row.owner.is_some()
+            || ((strict_slots || position) && host_supplied(p, slot))
         {
             return None;
         }
