@@ -276,9 +276,15 @@ Without one of the two, a reviewer refuses the change.
 
 - **Web exit animations and layout transitions** (LLP 1172.012 E4). Under
   the owner’s delegation, the panel issued a beta waiver pending owner
-  ratification. The web publisher accepts and ignores `-exact-exit-animation`
-  and `-exact-layout-transition` on ordinary elements. The waiver closes
-  when web playback lands.
+  ratification. During the beta, the web publisher accepts
+  `-exact-exit-animation` and `-exact-layout-transition` on ordinary
+  elements. The web does not play these declarations. A node with an exit is
+  removed at once and a layout change is immediate. The declarations keep
+  their layout consequences as on every host. A node with either effect is a
+  containing block for absolutely positioned descendants. For example, a
+  default button with a layout transition or a color-changing exit is drawn
+  by Exact instead of by the platform. Only the motion is missing. The waiver
+  closes when web playback lands.
 
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog

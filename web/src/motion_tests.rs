@@ -189,3 +189,64 @@ fn ignored_motion_rejects_endless_exits() {
 fn ignored_motion_rejects_invalid_layout_timing() {
     rejects_invalid_motion(LAYOUT, "bogus");
 }
+
+fn motion_pages(source: &str) -> [(String, bool); 3] {
+    [
+        "",
+        r#" -exact-exit-animation="leave 1s""#,
+        r#" -exact-layout-transition="1s ease""#,
+    ]
+    .map(|declaration| {
+        let (_dir, mut request) = fixture(&source.replace("@motion", declaration));
+        request.development = false;
+        let mut page = crate::prepare(&request).unwrap();
+        let html = String::from_utf8(page.files.remove("index.html").unwrap()).unwrap();
+        (html, !declaration.is_empty())
+    })
+}
+
+#[test]
+fn ignored_motion_keeps_the_badge_relative_to_the_declaring_column() {
+    let pages = motion_pages(
+        r#"keyframes leave:
+  to opacity=0
+component App:
+  view:
+    column position="relative":
+      box height=80
+      column#card height=40@motion:
+        text "Badge" position="absolute" top=0 left=0
+"#,
+    );
+    for (page, positioned) in pages {
+        let card = page
+            .split('<')
+            .find(|tag| tag.contains(r#"id="card""#))
+            .unwrap();
+        assert_eq!(card.contains("position:relative;"), positioned, "{page}");
+        assert!(page.contains("position:absolute;"), "{page}");
+    }
+}
+
+#[test]
+fn ignored_motion_keeps_the_custom_button_reset() {
+    let pages = motion_pages(
+        r##"keyframes leave:
+  to background-color="#333"
+component App:
+  view:
+    button "Save"@motion
+"##,
+    );
+    for (page, custom) in pages {
+        let button = page
+            .split('<')
+            .find(|tag| tag.starts_with("button "))
+            .unwrap();
+        assert_eq!(button.contains("appearance:none;"), custom, "{page}");
+        assert_eq!(button.contains("appearance:auto;"), !custom, "{page}");
+        for reset in ["background:none;", "border:0;", "padding:0;"] {
+            assert_eq!(button.contains(reset), custom, "{page}");
+        }
+    }
+}
