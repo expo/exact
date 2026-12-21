@@ -3,8 +3,8 @@
 //! only ones read (LLP 1190 C9.2).
 use super::*;
 use crate::{Item, Own};
-use exact_core_eval::{instruction, ResourcePart};
-use exact_plan::{bytes::Reader, Items, Stdlib};
+use exact_core_eval::{calls, local_expression, ResourcePart};
+use exact_plan::{bytecode::instructions, Items, Stdlib};
 
 /// The resource a body reads whole, when it does nothing else.
 #[inline]
@@ -36,101 +36,15 @@ pub(crate) fn own_item_only(body: &[u8]) -> bool {
 
 #[inline]
 fn own_with(body: &[u8], allow_index: bool) -> bool {
-    use Opcode::{
-        Add, BindLocal, Bool, Call, Concat, Div, DropLocal, Eq, Field, Ge, Gt, Le, List, LoadIndex,
-        LoadItem, LoadLocal, Lt, Mul, Ne, Neg, Not, Number, Pop, Record, Rem, Return, Str, Sub,
-        Unit, Unwrap,
-    };
-    let mut r = Reader::new(body);
-    while !r.is_empty() {
-        match instruction(&mut r) {
-            Ok((LoadItem, [0, ..])) => {}
-            Ok((LoadIndex, [0, ..])) if allow_index => {}
-            Ok((Call, [call, ..])) if Stdlib::from_wire(call as u8).is_some_and(pure) => {}
-            Ok((
-                Number
-                | Str
-                | Unit
-                | Bool
-                | Add
-                | Sub
-                | Mul
-                | Div
-                | Rem
-                | Neg
-                | Field
-                | Concat
-                | Eq
-                | Ne
-                | Lt
-                | Le
-                | Gt
-                | Ge
-                | Not
-                | Pop
-                | Unwrap
-                | BindLocal
-                | LoadLocal
-                | DropLocal
-                | Record
-                | List
-                | Opcode::Some
-                | Opcode::None
-                | Return,
-                _,
-            )) => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// Whether a library entry's answer is its arguments' alone.
-#[inline]
-fn pure(call: Stdlib) -> bool {
-    use Stdlib::*;
-    matches!(
-        call,
-        ToFixed
-            | FormatTime
-            | ToString
-            | Length
-            | Range
-            | EncodeRouteSegment
-            | Join
-            | Slice
-            | Includes
-            | ParseNumber
-            | Concat
-            | At
-            | First
-            | Max
-            | Trim
-            | Min
-            | Floor
-            | IsEmpty
-            | IndexOf
-            | Round
-            | Ceil
-            | StartsWith
-            | ReplaceAll
-            | EscapeHtml
-            | SortBy
-            | Split
-            | EncodeURIComponent
-            | EndsWith
-            | Flat
-            | Sum
-            | ToLowerCase
-            | ToUpperCase
-            | Sin
-            | Cos
-            | CalendarDiff
-            | FormatDecimal
-            | FormatDate
-            | FormatNumber
-            | FormatDay
-    )
+    instructions(body).all(|step| {
+        step.is_ok_and(|i| match i.op {
+            Opcode::LoadItem => i.args[0] == 0,
+            Opcode::LoadIndex => allow_index && i.args[0] == 0,
+            Opcode::Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(calls::pure),
+            Opcode::Unit | Opcode::Return => true,
+            op => local_expression(op),
+        })
+    })
 }
 
 impl Forest {

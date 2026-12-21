@@ -491,36 +491,23 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 }
                 continue;
             }
-            let row = &p.derives[index];
-            let bytes = p.code_at(row.body);
-            let mut reader = exact_plan::bytes::Reader::new(&bytes);
-            let mut depends_post_guard = false;
-            while !reader.is_empty() {
-                let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
-                    break;
-                };
-                let operand = args.first().copied().unwrap_or(0) as u32;
-                let hits = match op {
-                    Opcode::LoadSlot => {
-                        Some(operand) == router_slot_idx || Some(operand) == hold_slot_idx
+            let bytes = p.code_at(p.derives[index].body);
+            let depends_post_guard = exact_plan::bytecode::instructions(&bytes)
+                .map_while(Result::ok)
+                .any(|i| {
+                    let operand = i.args[0] as usize;
+                    match i.op {
+                        Opcode::LoadSlot => {
+                            let slot = Some(operand as u32);
+                            slot == router_slot_idx || slot == hold_slot_idx
+                        }
+                        Opcode::LoadDerive => deferred_derives.contains(&operand),
+                        op => {
+                            exact_core_eval::ResourcePart::from_opcode(op).is_some()
+                                && !guard_res.contains(&operand)
+                        }
                     }
-                    Opcode::LoadDerive => deferred_derives.contains(&(operand as usize)),
-                    Opcode::LoadResource
-                    | Opcode::PendingResource
-                    | Opcode::FailedResource
-                    | Opcode::CurrentResource
-                    | Opcode::HasMoreResource
-                    | Opcode::CappedResource
-                    | Opcode::PendingMoreResource
-                    | Opcode::FailedMoreResource
-                    | Opcode::FailureMoreResource => !guard_res.contains(&(operand as usize)),
-                    _ => false,
-                };
-                if hits {
-                    depends_post_guard = true;
-                    break;
-                }
-            }
+                });
             if depends_post_guard {
                 deferred_derives.insert(index);
                 deferred_order.push(index);

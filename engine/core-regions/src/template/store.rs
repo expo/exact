@@ -243,15 +243,8 @@ fn direct_op(p: &Plan, bytes: &[u8]) -> Option<ExecBody> {
                 Opcode::LoadDerive if !p.derives.get(id as usize)?.unsettled => Derive(id),
                 Opcode::LoadDerive if p.component_prop(id).is_some() => Prop(id),
                 _ if id as usize >= p.resources.len() => return None,
-                Opcode::LoadResource => Resource(id, ResourcePart::Value),
-                Opcode::PendingResource => Resource(id, ResourcePart::Pending),
-                Opcode::FailedResource => Resource(id, ResourcePart::Failed),
-                Opcode::CurrentResource => Resource(id, ResourcePart::Current),
-                Opcode::HasMoreResource => Resource(id, ResourcePart::HasMore),
-                Opcode::CappedResource => Resource(id, ResourcePart::Capped),
-                Opcode::PendingMoreResource => Resource(id, ResourcePart::PendingMore),
-                Opcode::FailedMoreResource => Resource(id, ResourcePart::FailedMore),
-                _ => return None,
+                Opcode::FailureMoreResource => return None,
+                op => Resource(id, ResourcePart::from_opcode(op)?),
             }
         }
         _ => return None,

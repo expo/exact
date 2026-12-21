@@ -28,13 +28,27 @@ pub mod lists;
 pub use exact_core_route as routes;
 pub mod strings;
 
+/// Write decimal digits at the end of the buffer, leaving space for a tag or sign.
+#[inline]
+pub fn decimal_digits(buf: &mut [u8; 21], mut n: u64) -> usize {
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            return at;
+        }
+    }
+}
+
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
     let mut s = String::new();
     exact_num::push_js(n, &mut s);
     s
 }
-use exact_plan::{bytes::Reader, ActionsId, Opcode, Operand, Plan, SlotsId, Stdlib, StrId, Value};
+use exact_plan::{bytes::Reader, ActionsId, Opcode, Plan, SlotsId, Stdlib, StrId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionSite {
@@ -339,6 +353,91 @@ pub fn check_value(
     Ok(())
 }
 
+/// Resolve the lexical payload and cut from a frame's saved instance context.
+#[macro_export]
+macro_rules! context_reads {
+    () => {
+        fn cut(&self, region: Option<u32>) -> Option<u16> {
+            self.context.cut(region)
+        }
+        fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+            self.context
+                .bound(depth)
+                .cloned()
+                .ok_or(Trap::BadScope { pc, depth })
+        }
+        fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+            self.context
+                .item(depth)
+                .map(|(v, _)| v.clone())
+                .ok_or(Trap::BadScope { pc, depth })
+        }
+        fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+            self.context
+                .item(depth)
+                .map(|(_, i)| Value::Number(i as f64))
+                .ok_or(Trap::BadScope { pc, depth })
+        }
+    };
+}
+
+/// Delegate selected Scope methods to a field. A key observer marks reads outside
+/// its item before forwarding them. Omitted methods retain Scope's defaults.
+#[macro_export]
+macro_rules! forward_scope {
+    ($field:tt $(, $observe:ident)?; $($name:ident),+ $(,)?) => {
+        $crate::forward_scope!(@list ($field $(, $observe)?) $($name),+);
+    };
+    (@list $target:tt $($name:ident),+) => {
+        $($crate::scope_method!($target $name);)+
+    };
+    (@call $this:ident ($field:tt $(, $observe:ident)?) $name:ident($($arg:ident),*)) => {{
+        $($this.$observe();)?
+        $this.$field.$name($($arg),*)
+    }};
+}
+
+macro_rules! scope_methods {
+    ($($name:ident(&$($mutable:ident)? $(, $arg:ident: $ty:ty)*) -> $result:ty;)+) => {
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! scope_method {
+            $(($target:tt $name) => {
+                fn $name(&$($mutable)? self, $($arg: $ty),*) -> $result {
+                    $crate::forward_scope!(@call self $target $name($($arg),*))
+                }
+            };)+
+        }
+    };
+}
+
+scope_methods! {
+    component_prop(&mut, plan: &exact_plan::Plan, derive: u32, pc: usize, depth: usize)
+        -> Result<Option<Value>, Trap>;
+    note_route_reset(&mut) -> ();
+    geometry(&mut, op: exact_plan::Stdlib, args: &[Value], pc: usize) -> Result<Value, Trap>;
+    command(&mut, name: exact_plan::StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap>;
+    routes(&) -> Option<&exact_core_eval::routes::Routes>;
+    clock(&mut) -> Option<f64>;
+    slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
+    derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
+    resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
+    mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
+    resource_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
+    mutation_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
+    executable(&, id: u32) -> Option<alloc::rc::Rc<[exact_core_eval::Step]>>;
+    cut(&, region: Option<u32>) -> Option<u16>;
+    param(&, index: u16, pc: usize) -> Result<Value, Trap>;
+    index(&, depth: u16, pc: usize) -> Result<Value, Trap>;
+    bound(&, depth: u16, pc: usize) -> Result<Value, Trap>;
+    item(&, depth: u16, pc: usize) -> Result<Value, Trap>;
+    refuse(&mut, intent: &str, message: &str) -> ();
+    reads(&mut) -> Option<&mut alloc::collections::BTreeSet<usize>>;
+    store(&mut, slot: exact_plan::SlotsId, value: Value, pc: usize) -> Result<(), Trap>;
+    demand(&mut, resource: usize, demand: exact_core_eval::Demand, pc: usize) -> Result<(), Trap>;
+    send(&mut, index: usize, source: exact_plan::StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap>;
+}
+
 /// A body reads its caller's snapshot. Only an action has a write set.
 pub trait Scope {
     /// If `derive` is a value-prop placeholder of the active compiled-once component frame,
@@ -470,17 +569,45 @@ impl Demand {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum ResourcePart {
-    Value,
-    Pending,
-    Failed,
-    Current,
-    HasMore,
-    Capped,
-    PendingMore,
-    FailedMore,
-    FailureMore,
+macro_rules! resource_parts {
+    ($($part:ident => $op:ident,)+) => {
+        #[derive(Clone, Copy)]
+        pub enum ResourcePart {
+            $($part,)+
+        }
+
+        impl ResourcePart {
+            pub fn opcode(self) -> Opcode {
+                match self {
+                    $(Self::$part => Opcode::$op,)+
+                }
+            }
+
+            pub fn from_opcode(op: Opcode) -> Option<Self> {
+                match op {
+                    $(Opcode::$op => Some(Self::$part),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+resource_parts! {
+    Value => LoadResource,
+    Pending => PendingResource,
+    Failed => FailedResource,
+    Current => CurrentResource,
+    HasMore => HasMoreResource,
+    Capped => CappedResource,
+    PendingMore => PendingMoreResource,
+    FailedMore => FailedMoreResource,
+    FailureMore => FailureMoreResource,
+}
+
+/// FailureResource reads through Scope::resource_failure, separately from the part cells.
+pub fn reads_resource(op: Opcode) -> bool {
+    op == Opcode::FailureResource || ResourcePart::from_opcode(op).is_some()
 }
 
 #[derive(Clone)]
@@ -961,6 +1088,29 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
+    (
+        local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
+        reads { $($read:ident => $load:ident,)+ }
+        other { $($other:ident => $run:ident,)+ }
+    ) => {
+        /// Straight-line operations on constants, locals and stack values shared by
+        /// conditional guards and region keys. Keys also admit Unit and Return.
+        #[inline]
+        pub fn local_expression(op: Opcode) -> bool {
+            matches!(op, $($(Opcode::$local)|+)|+)
+        }
+
+        /// Fixed stack inputs for a step that leaves one value. The caller handles
+        /// variable arity, control flow, local bindings and writes.
+        pub fn fixed_inputs(op: Opcode) -> Option<usize> {
+            match op {
+                $($(Opcode::$local)|+ => $arity,)+
+                $(Opcode::$read)|+ => Some(0),
+                Opcode::Call | $(Opcode::$other)|+ => None,
+            }
+        }
+        handlers!($($($local => $step,)+)+ $($read => $load,)+ $($other => $run,)+);
+    };
     ($($op:ident => $run:ident),+ $(,)?) => {
         fn select(op: Opcode) -> Option<(Handler, &'static str)> {
             match op { $(Opcode::$op => Some((op::$run, concat!("op::", stringify!($run)))),)+ _ => None }
@@ -976,40 +1126,52 @@ macro_rules! handlers {
     };
 }
 handlers! {
-    Number => number, Str => string, LoadSlot => load_slot,
-    LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
-    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource, CurrentResource => current_resource,
-    HasMoreResource => has_more_resource,
-    CappedResource => capped_resource,
-    PendingMoreResource => pending_more_resource,
-    FailedMoreResource => failed_more_resource,
-    FailureMoreResource => failure_more_resource,
-    Refresh => refresh, MoreResource => more, RetryResource => retry,
-    Command => command,
-    Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
-    Unit => unit, Bool => boolean, Add => add, Sub => sub, Mul => mul, Div => div, Rem => rem, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
-    Lt => less, Le => at_most, Gt => greater, Ge => at_least, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
-    Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
-    BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
-    Record => record, List => list, NativeProps => native_props, Some => some, None => none,
-    CallActionProp => call_action_prop,
+    local {
+        Some(0) => {
+            Number => number, Str => string, Bool => boolean, None => none, LoadLocal => local,
+        }
+        Some(1) => {
+            Field => field, Neg => neg, Not => not, Unwrap => unwrap, Some => some,
+        }
+        Some(2) => {
+            Add => add, Sub => sub, Mul => mul, Div => div, Rem => rem,
+            Concat => concat, Eq => equal, Ne => equal,
+            Lt => less, Le => at_most, Gt => greater, Ge => at_least,
+        }
+        None => {
+            Pop => pop, BindLocal => bind, DropLocal => drop_local,
+            Record => record, List => list,
+        }
+    }
+    reads {
+        Unit => unit, LoadSlot => load_slot, LoadDerive => load_derive,
+        LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
+        LoadResource => load_resource, PendingResource => pending_resource,
+        FailedResource => failed_resource, FailureResource => failure_resource,
+        CurrentResource => current_resource, HasMoreResource => has_more_resource,
+        CappedResource => capped_resource,
+        PendingMoreResource => pending_more_resource,
+        FailedMoreResource => failed_more_resource,
+        FailureMoreResource => failure_more_resource,
+        PendingMutation => pending_mutation, FailedMutation => failed_mutation,
+        FailureMutation => failure_mutation,
+    }
+    other {
+        StoreSlot => store_slot, Return => finish,
+        Refresh => refresh, MoreResource => more, RetryResource => retry,
+        Command => command, Send => send, CallActionProp => call_action_prop,
+        Jump => jump, JumpIfFalse => conditional, JumpIfNone => if_none,
+        Map => map, Filter => filter, NativeProps => native_props,
+    }
 }
 
 /// Decode one validated wire instruction using the format's operand table.
 pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
-    let pc = r.position();
-    let malformed = |_| Trap::Malformed { pc };
-    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or_else(|| Trap::Malformed { pc })?;
-    let mut args = [0; 3];
-    for (arg, operand) in args.iter_mut().zip(op.operands()) {
-        *arg = match operand {
-            Operand::U8 | Operand::Enum(_) => u64::from(r.u8().map_err(malformed)?),
-            Operand::U16 => u64::from(r.u16().map_err(malformed)?),
-            Operand::U32 | Operand::Idx(_) | Operand::Str => u64::from(r.u32().map_err(malformed)?),
-            Operand::F64 => r.f64().map_err(malformed)?.to_bits(),
-        };
+    let mut i = exact_plan::bytecode::decode(r).map_err(|e| Trap::Malformed { pc: e.pc })?;
+    if i.op == Opcode::Number {
+        i.args[0] = i.number.to_bits();
     }
-    Ok((op, args))
+    Ok((i.op, i.args))
 }
 
 fn resolve(
