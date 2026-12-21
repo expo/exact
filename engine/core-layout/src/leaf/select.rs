@@ -59,9 +59,11 @@ impl CoreLeaf {
         let Some((w, h)) = self.reservation_bounds(&self.measurer.borrow(), font)? else {
             return Ok(default);
         };
+        // A regular NSPopUpButton adds 48 pt for its insets and arrows.
         // UIKit can add title insets for some scripts even with zero configured insets.
+        let chrome = if cfg!(exact_host_appkit) { 48 } else { 40 };
         let m = Measurement {
-            width: default[0].max(w.saturating_add(40 * 64)),
+            width: default[0].max(w.saturating_add(chrome * 64)),
             height: default[1].max(h),
             ..Measurement::default()
         };

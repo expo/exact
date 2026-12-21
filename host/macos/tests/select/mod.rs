@@ -59,3 +59,47 @@ fn range_actions_follow_the_authored_step() {
         false,
     );
 }
+
+#[test]
+#[ignore = "checks native pop-up sizing in an offscreen settings window"]
+fn popup_titles_fit_the_available_row() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Frequency","id":"org.example.frequency"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component Frequency:
+  state period = "Daily"
+  view:
+    column width="100%" height="100%":
+      list listStyle="inset-grouped" height=240:
+        section:
+          row:
+            text "Frequency"
+            select bind=period aria-label="Frequency" testId="grouped":
+              option "Daily"
+              option "Weekly"
+              option "Monthly"
+          row:
+            text "Schedule"
+            select value="long" aria-label="Schedule" testId="long":
+              option "Every second Thursday of the month after the morning meeting" value="long"
+      row:
+        select bind=period aria-label="Repeat interval" testId="plain":
+          option "Daily"
+          option "Weekly"
+          option "Monthly"
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-frequency-window"),
+        "Frequency",
+        include_str!("FrequencyWindow.swift"),
+        false,
+    );
+}
