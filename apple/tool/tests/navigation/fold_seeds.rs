@@ -839,7 +839,7 @@ pub fn compile_seeds(
         (
             "unrelated_presenting_page",
             "presenter === controller || presenter === controller.navigationController",
-            "presenter.viewIfLoaded != nil",
+            "presenter === controller || controller.navigationController == nil",
             "unrelated owner resampled the sheet",
         ),
         (
