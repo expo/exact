@@ -4448,7 +4448,6 @@ dependencies = [
  "exact-linux",
  "exact-plan",
  "exact-scene",
- "exact-schema",
  "exact-windows",
  "exact-windows-editor",
  "exact-windows-password",
