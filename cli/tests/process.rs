@@ -1413,7 +1413,7 @@ fn native_checks_and_authored_tests_bundle_single_file_settings() {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn apple_refusals_name_the_developer_directory_without_the_sdk() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tempfile::Builder::new().prefix("Hello").tempdir().unwrap();
     let tools = scratch.path().join("CommandLineTools");
     std::fs::create_dir(&tools).unwrap();
     let run = |args: &[&str]| {
@@ -1421,6 +1421,7 @@ fn apple_refusals_name_the_developer_directory_without_the_sdk() {
             .current_dir(scratch.path())
             .env("DEVELOPER_DIR", &tools)
             .env_remove("EXACT_REMOTE_IOS_HOST")
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args(args)
             .arg("--json")
             .output()
@@ -1444,6 +1445,23 @@ fn apple_refusals_name_the_developer_directory_without_the_sdk() {
     assert_eq!(status, 3);
     assert_eq!(build["findings"][0]["actual"], "setup.xcode-not-selected");
     assert_eq!(build["findings"][0]["message"], targets["macos"]["remedy"]);
+
+    std::fs::write(
+        scratch.path().join("app.contract"),
+        "component Hello\n  view\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let (status, plan) = run(&["build", "ios", "--release", "--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    let release = &plan["result"];
+    assert_eq!(release.get("build_mode"), Some(&serde_json::Value::Null));
+    assert!(release["blockers"]
+        .as_array()
+        .unwrap()
+        .contains(&targets["ios"]["remedy"]));
+    let (status, plan) = run(&["build", "ios", "--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    assert_eq!(plan["result"]["build_mode"], "local-stamp");
 
     // Each SDK makes only its own platform ready.
     for (sdk, ios) in [("MacOSX", false), ("iPhoneOS", true)] {
