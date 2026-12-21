@@ -176,6 +176,104 @@ fn each_native_realm(
 }
 
 #[test]
+fn seeded_url_search_updates_the_same_params_and_both_serializations() {
+    let module = compile_module(
+        "query.js",
+        r#"
+        const url = new URL("https://example.test/items?old=1#part");
+        const params = url.searchParams;
+        export function assign() {
+            url.search = "page=2";
+            return [url.search, url.href, url.toString(), params === url.searchParams,
+                    params.get("page"), params.has("old")].join("|");
+        }
+        export function edit() {
+            const saved = Object.freeze(params);
+            url.href = "https://example.test/new?q=a%20b";
+            saved.append("page", "2");
+            url.hash = "end";
+            const changed = url.href;
+            url.search = { toString() { url.pathname = "/next"; return "??key=value"; } };
+            return [changed, url.href, saved.get("?key")].join("|");
+        }
+        export function refused() {
+            url.href = "https://example.test/items?page=2#part";
+            try {
+                url.search = "a=b&".repeat(65537);
+                return "accepted";
+            } catch (error) {
+                return [error.name, url.href, params.get("page")].join("|");
+            }
+        }
+        export function replace() {
+            url.search = "?q=a b#c&q=+";
+            const before = [url.search, params.getAll("q").join(",")];
+            url.search = "?";
+            const empty = [url.search, url.href, params.size];
+            url.search = "";
+            return [...before, ...empty, url.href, params.size].join("|");
+        }
+        "#,
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        let href = "https://example.test/items?page=2#part";
+        assert_eq!(
+            call("assign").unwrap(),
+            Value::str(&format!("?page=2|{href}|{href}|true|2|false"))
+        );
+        assert_eq!(
+            call("edit").unwrap(),
+            Value::str(concat!(
+                "https://example.test/new?q=a+b&page=2#end|",
+                "https://example.test/next??key=value#end|value"
+            ))
+        );
+        assert_eq!(
+            call("refused").unwrap(),
+            Value::str(&format!("RangeError|{href}|2"))
+        );
+        assert_eq!(
+            call("replace").unwrap(),
+            Value::str(concat!(
+                "?q=a%20b%23c&q=+|a b#c, ||https://example.test/items?#part|0|",
+                "https://example.test/items#part|0"
+            ))
+        );
+    });
+}
+
+#[test]
+fn seeded_url_keeps_query_bytes_until_params_change() {
+    let module = compile_module(
+        "encoding.js",
+        r#"
+        export function read() {
+            const url = new URL("https://example.test/items?q=a%20b%2Bc~&flag&empty=");
+            const params = url.searchParams;
+            const before = [url.href, url.toString(), params.toString(), url.toJSON()];
+            params.set("empty", "a b");
+            const after = [url.href, url.toString(), url.search];
+            params.delete("empty");
+            params.delete("q");
+            params.delete("flag");
+            return [...before, ...after, url.href].join("|");
+        }
+        "#,
+    )
+    .unwrap();
+    let base = "https://example.test/items";
+    let original = format!("{base}?q=a%20b%2Bc~&flag&empty=");
+    let form = "q=a+b%2Bc%7E&flag=&empty=";
+    let changed = format!("{base}?{form}a+b");
+    let expected =
+        format!("{original}|{original}|{form}|{original}|{changed}|{changed}|?{form}a+b|{base}");
+    each_native_realm(&module, |call| {
+        assert_eq!(call("read").unwrap(), Value::str(&expected));
+    });
+}
+
+#[test]
 fn ibex3_beta_sdk_pkce_sha256_and_validation_run_deterministically() {
     let module = compile_module(
         "beta_sdk.js",

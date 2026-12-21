@@ -606,6 +606,7 @@ pub(crate) fn install_prelude_globals(
     callbacks: [CapCallback; PRELUDE_CAP_COUNT],
     grants: StatelessGrants,
 ) -> Result<Vec<CapSlot>, VmError> {
+    crate::web_events::url::install(vm).map_err(|_| VmError::OutOfMemory)?;
     let mut scope = vm.root_scope();
     let mut slots = Vec::with_capacity(PRELUDE_CAP_COUNT);
     let mut fn_handles = Vec::with_capacity(PRELUDE_CAP_COUNT);

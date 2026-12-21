@@ -9,6 +9,8 @@
 //! ECMAScript `[[Set]]` (`put_prop_with_ic`) so frozen/immutable intrinsics and non-writable
 //! targets throw `TypeError` untouched.
 
+pub(crate) mod url;
+
 use crate::host::borrow_vm_str;
 use ibex_heap::{ArrayCell, CellHeader, CellKind, ElementsKind, OutOfMemory, SmallValueArrayCell};
 use ibex_value::{HeapPtr32, Value};
@@ -142,11 +144,11 @@ fn install_class_with_proto(
     parent_proto: HeapPtr32,
     ctor_op: u16,
     methods: &[(&str, u16)],
-    getters: &[(&str, u16)],
+    accessors: &[(&str, u16, Option<u16>)],
     static_methods: &[(&str, u16)],
 ) -> Result<HeapPtr32, OutOfMemory> {
     let mut scope = vm.root_scope();
-    let slots = methods.len() + getters.len() + 4;
+    let slots = methods.len() + accessors.len() + 4;
     let proto = alloc_object_with_proto(scope.vm(), parent_proto, slots as u16)?;
     let h_proto = scope.root(Value::from_object(proto));
 
@@ -154,13 +156,22 @@ fn install_class_with_proto(
         let p = scope.get_ptr(h_proto);
         def_method(scope.vm(), p, m_name, mod_id, op_id)?;
     }
-    for &(g_name, op_id) in getters {
+    for &(g_name, op_id, set_op) in accessors {
         let mut g_scope = scope.sub_scope();
         let getter =
             alloc_external_native_fn(g_scope.vm(), &format!("get {g_name}"), mod_id, op_id)?;
         let h_getter = g_scope.root(Value::from_object(getter));
+        let setter = match set_op {
+            Some(op) => Value::from_object(alloc_external_native_fn(
+                g_scope.vm(),
+                &format!("set {g_name}"),
+                mod_id,
+                op,
+            )?),
+            None => Value::UNDEFINED,
+        };
         let getter_val = g_scope.get(h_getter);
-        let pair = alloc_accessor_pair(g_scope.vm(), getter_val, Value::UNDEFINED)?;
+        let pair = alloc_accessor_pair(g_scope.vm(), getter_val, setter)?;
         let h_pair = g_scope.root(pair);
         let atom = g_scope.vm().roots.atoms.intern(g_name);
         let p = g_scope.get_ptr(h_proto);
@@ -298,8 +309,8 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
         OP_ABORT_SIGNAL_CTOR,
         &[("throwIfAborted", OP_ABORT_SIGNAL_THROW_IF)],
         &[
-            ("aborted", OP_ABORT_SIGNAL_GET_ABORTED),
-            ("reason", OP_ABORT_SIGNAL_GET_REASON),
+            ("aborted", OP_ABORT_SIGNAL_GET_ABORTED, None),
+            ("reason", OP_ABORT_SIGNAL_GET_REASON, None),
         ],
         &[("abort", OP_ABORT_SIGNAL_ABORT_STATIC)],
     )
@@ -313,7 +324,7 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
         obj_proto,
         OP_ABORT_CONTROLLER_CTOR,
         &[("abort", OP_ABORT_CONTROLLER_ABORT)],
-        &[("signal", OP_ABORT_CONTROLLER_GET_SIGNAL)],
+        &[("signal", OP_ABORT_CONTROLLER_GET_SIGNAL, None)],
         &[],
     )
     .map_err(|_| VmError::OutOfMemory)?;
