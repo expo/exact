@@ -365,7 +365,7 @@ sentinels, absolute and relative `/usr/bin/clang` execs, and `clean_run`
 confinement are refused; a control launcher that runs nothing else builds
 Notes' site byte for byte with `fetched_bytes=0`. `setup --check` reports web
 ready, Android not ready without an SDK, and iOS ready in `local-xcode` mode
-exactly when `/Applications/Xcode.app` exists; `build ios` then reports that
+when the selected developer directory has the iOS SDK; `build ios` then reports that
 mode, leaves the app directory unchanged, and runs no Xcode tool. Packaging an
 iOS app is not in the pack.
 

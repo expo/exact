@@ -33,14 +33,40 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Explains a missing macOS SDK on an Apple silicon Mac by the directory that
-/// was checked and what selected it. Setup prints it on one line, so the
-/// directory is quoted with its control characters escaped.
-fn xcode_selection_reason(dir: &Path, source: Source, xcode_ready: bool) -> String {
+/// An SDK that builds read from the selected Xcode.
+#[derive(Clone, Copy)]
+struct XcodeSdk {
+    builds: &'static str,
+    name: &'static str,
+    platform: &'static str,
+}
+
+fn xcode_sdk(platform: ReleasePlatform) -> Option<XcodeSdk> {
+    let (builds, name, platform) = match platform {
+        ReleasePlatform::Macos => ("macOS builds", "macOS", "MacOSX"),
+        ReleasePlatform::Ios => ("Local iOS builds", "iOS", "iPhoneOS"),
+        _ => return None,
+    };
+    Some(XcodeSdk {
+        builds,
+        name,
+        platform,
+    })
+}
+
+/// Explains a missing SDK on an Apple silicon Mac by the directory that was
+/// checked and what selected it. Setup prints it on one line, so the directory
+/// is quoted with its control characters escaped.
+fn xcode_selection_reason(
+    XcodeSdk { builds, name, .. }: XcodeSdk,
+    dir: &Path,
+    source: Source,
+    xcode_ready: bool,
+) -> String {
     let found = match source {
         Source::Environment => format!("DEVELOPER_DIR selects {dir:?}"),
         Source::XcodeSelect => format!("xcode-select selects {dir:?}"),
-        Source::Default => format!("none is selected and {dir:?} has no macOS SDK"),
+        Source::Default => format!("none is selected and {dir:?} has no {name} SDK"),
     };
     let fix = match (source, xcode_ready) {
         (Source::Environment, true) => {
@@ -52,28 +78,36 @@ fn xcode_selection_reason(dir: &Path, source: Source, xcode_ready: bool) -> Stri
         ),
         (_, false) => "Install Xcode if this Mac has none, then run with DEVELOPER_DIR=<Xcode.app>/Contents/Developer or select it with sudo xcode-select -s <Xcode.app>.".to_owned(),
     };
-    format!("macOS builds need an Xcode developer directory with the macOS SDK, but {found}. {fix}")
+    format!("{builds} need an Xcode developer directory with the {name} SDK, but {found}. {fix}")
 }
 
-/// The matrix gives every host that cannot build macOS one refusal. On an
-/// Apple silicon Mac the cause is the developer directory, so name it.
-fn xcode_not_selected(refusal: exact_toolchain_api::Refusal) -> exact_toolchain_api::Refusal {
-    if TARGET != Target::MacArm64.tag() || refusal.code != "setup.macos-requires-xcode" {
+/// The matrix knows only that Xcode is not ready. On an Apple silicon Mac the
+/// cause is the developer directory, so name it.
+fn xcode_not_selected(
+    platform: ReleasePlatform,
+    refusal: exact_toolchain_api::Refusal,
+) -> exact_toolchain_api::Refusal {
+    let missing = matches!(
+        refusal.code,
+        "setup.macos-requires-xcode" | "setup.missing-xcode"
+    );
+    let Some(sdk) = xcode_sdk(platform).filter(|_| missing && TARGET == Target::MacArm64.tag())
+    else {
         return refusal;
-    }
+    };
     let (dir, source) = developer_dir::selected();
     let shown = developer_dir::shown(dir, source);
-    let reason = xcode_selection_reason(&shown, source, has_sdk(Path::new(XCODE), "MacOSX"));
+    let ready = has_sdk(Path::new(XCODE), sdk.platform);
+    let mut reason = xcode_selection_reason(sdk, &shown, source, ready);
+    if platform == ReleasePlatform::Ios {
+        reason.push_str(" A configured LLP 1172.010 E1 remote iOS host also works.");
+    }
     exact_toolchain_api::Refusal::new("setup.xcode-not-selected", reason)
 }
 
 fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos")
-        && match target {
-            ReleasePlatform::Macos => has_sdk(&developer_dir::selected().0, "MacOSX"),
-            ReleasePlatform::Ios => Path::new(XCODE).exists(),
-            _ => false,
-        };
+        && xcode_sdk(target).is_some_and(|sdk| has_sdk(&developer_dir::selected().0, sdk.platform));
     let has_android_sdk = target == ReleasePlatform::Android
         && exact_toolchain_api::android_sdk::root().is_some_and(|root| {
             exact_toolchain_api::android_sdk::resolve_platform_jar(&root, true).is_ok()
@@ -99,7 +133,7 @@ fn plan_host(
     app: Option<&Path>,
 ) -> exact_toolchain_api::Result<HostBuildMode> {
     let mode = plan_host_target(current_target(), platform, detect_host_env(platform))
-        .map_err(xcode_not_selected)?;
+        .map_err(|refusal| xcode_not_selected(platform, refusal))?;
     if platform == ReleasePlatform::Android {
         let from_source = stage.is_none() && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
         let unavailable =

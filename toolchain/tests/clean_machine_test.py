@@ -603,7 +603,9 @@ class CleanMachine(unittest.TestCase):
     def ios(self, c, report):
         assert report["host"] == c.o.record["target"], report
         ios = report["targets"]["ios"]
-        if IS_MACOS and Path("/Applications/Xcode.app").exists():
+        # Setup reads the SDK's directory in the sandbox. `xcrun` answers independently, outside it.
+        if IS_MACOS and subprocess.run(["/usr/bin/xcrun", "--sdk", "iphoneos", "--show-sdk-path"], env=c.env,
+                                       capture_output=True).returncode == 0:
             assert ios == {"ready": True, "mode": "local-xcode", "remedy": None}, ios
         else:
             need = "xcode" if IS_MACOS else "remote"
