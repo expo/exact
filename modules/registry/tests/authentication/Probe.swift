@@ -58,5 +58,25 @@ struct Probe {
       _ = try await run("cancel")
       fatalError("Cancellation ignored")
     } catch let error as URLError { precondition(error.code == .cancelled) }
+
+    let callback = "org.example.auth://return"
+    let session = ExactAuthSessionSlice(allowedCallbacks: [callback])
+    func open(_ path: String) async throws -> AuthResult {
+      try await session.openAuthSession(
+        context: call,
+        args: ExactAuthSession_OpenAuthSessionArgs(
+          url: "https://example.invalid/\(path)?state=s1", callback: callback, state: "s1",
+          ephemeral: true))
+    }
+    let result = try await open("ok")
+    precondition(result.callbackUrl == "\(callback)?state=s1&code=fixture")
+    do {
+      _ = try await open("mismatch")
+      fatalError("Mismatched state accepted")
+    } catch ModuleCallError.custom(let code, _) { precondition(code == "StateMismatch") }
+    do {
+      _ = try await open("dismiss")
+      fatalError("Browser dismissal ignored")
+    } catch ModuleCallError.cancelled(let id) { precondition(id == call.requestId) }
   }
 }

@@ -249,7 +249,7 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
           let webSession = ASWebAuthenticationSession(
             url: authUrl,
             callbackURLScheme: callbackScheme
-          ) { [weak self] returned, error in
+          ) { @Sendable [weak self] returned, error in
           self?.clearInFlight()
           if let returned {
             resumeOnce(.success(returned.absoluteString))

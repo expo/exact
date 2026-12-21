@@ -24,6 +24,12 @@
             self->_completion(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
             return;
         }
+        if ([request.path isEqual:@"/dismiss"]) {
+            self->_completion(nil, [NSError errorWithDomain:ASWebAuthenticationSessionErrorDomain
+                                                      code:ASWebAuthenticationSessionErrorCodeCanceledLogin
+                                                  userInfo:nil]);
+            return;
+        }
         NSCAssert(state.length, @"Missing state on outgoing request");
         if ([request.path isEqual:@"/mismatch"]) state = @"wrong";
         if ([request.path isEqual:@"/route"]) base = @"org.example.auth://elsewhere";
