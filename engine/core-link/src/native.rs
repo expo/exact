@@ -81,17 +81,16 @@ pub fn emit_apple_with_sites(
     development: bool,
     paint_gaps: &mut Vec<BindingsId>,
 ) -> Result<(String, u32), String> {
-    let target = Some(NativeTarget {
-        scene_admission,
-        host,
-    });
     paint_gaps.clear();
     emit_for_with_sites(
         p,
         false,
         with_images,
         tier2,
-        target,
+        Some(NativeTarget {
+            scene_admission,
+            host,
+        }),
         true,
         development,
         paint_gaps,
