@@ -910,7 +910,10 @@ extension ExactMacAppDelegate {
     precondition(window.performKeyEquivalent(with: key("z", 6)), "copy lost Undo on save")
     until { host.snapshot?.text(copyID) == annotated && macDraftReady(host) }
     precondition(window.performKeyEquivalent(with: key("s", 1)))
-    until { restored.numberOfRows == 2 && restored.selectedRow >= 0 && !window.isDocumentEdited }
+    until {
+      macDraftReady(host) && !window.isDocumentEdited && restored.numberOfRows == 2
+        && restored.selectedRow >= 0
+    }
     let oldTitle = workspace.text(workspace.options.documentTitle)
     let other = 1 - restored.selectedRow
     let before = workspace.tableWork
