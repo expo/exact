@@ -1,11 +1,13 @@
 //! Whole-blob durable storage shared by the page and window hosts (LLP 1183.008.013 J1).
 //!
-//! A store holds two things: the kept world (a save with its resume data) and
-//! the settings. A keep replaces only the kept world; a settings change replaces
-//! only the settings, preserving the kept world byte for byte; a forget removes
-//! only the kept world. Each operation atomically writes the last committed kept
-//! world (or none) with the last committed settings. Operations run in the order
-//! asked, from capture through write completion, before the next begins.
+//! A store holds two things: the kept world and the settings. The kept world is
+//! a whole save; a page's host also writes a record of its own beside the save
+//! (`game/web/store.mjs`). A keep replaces only the kept world; a settings
+//! change replaces only the settings, preserving the kept world byte for byte;
+//! a forget removes only the kept world. Each operation atomically writes the
+//! last committed kept world (or none) with the last committed settings.
+//! Operations run in the order asked, from capture through write completion,
+//! before the next begins.
 #![forbid(unsafe_code)]
 
 use std::fmt;
