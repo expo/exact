@@ -51,13 +51,12 @@ What to know:
   that starts with `_` and is no keyword, or is `window-<n>` (the agent's label
   for a window with no name), is refused; a bound one that starts with `_` acts
   as `_blank`.
-- **iPad.** The `follow` action above opens New Message in the current
-  window. To request a second scene, change `target="compose"` to
-  `target="_blank"` and remove both `navigate=follow` and the `follow`
-  action. A standalone iOS app built with `core` can then open a second
-  scene rooted at `/compose`. An app stamped on a prebuilt host
-  (`exact build ios --host-pack`) keeps one scene and opens `/compose`
-  in the current window.
+- **iPad.** The link above runs `follow` and opens New Message in the
+  current window. To request a second scene, replace the link with a button
+  whose action calls `openWindow("/compose")`. A standalone iOS app built
+  with `core` can open a second scene rooted at `/compose`. An app stamped
+  on a prebuilt host (`exact build ios --host-pack`) keeps one scene and
+  opens `/compose` in the current window.
 - **Which window.** On the Mac, `exactPage().name` is `main` in the first
   window, the `target` in a named window and empty in a `_blank` window.
   On iPad it is empty in every scene. Each window runs the root's tasks.
