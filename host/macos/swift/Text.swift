@@ -804,12 +804,24 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
     _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ colorSpace: CGColorSpace
   ) -> CGImage? {
     autoreleasepool {
+      let rect = label.contentRect(bounds)
+      guard !rect.isEmpty else { return nil }
+      func bitmap(_ right: CGFloat) -> CGContext? {
+        let ctx = textBitmap(right, scale, colorSpace)
+        if label.insetSize != .zero {
+          // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
+          var clip = rect
+          clip.origin.y = bounds.height - rect.maxY
+          ctx?.clip(to: clip)
+        }
+        return ctx
+      }
       let ascii =
         boxPaint == nil && label.decoration == 0 && label.runs.joined == nil
         && label.text.utf8.allSatisfy { (32...126).contains($0) }
       if let (line, origin) = singleLineFit(label, ink, ascii: ascii) {
         let right = ascii && origin.x == 0 ? CTLineGetImageBounds(line, nil).maxX : bounds.width
-        guard let ctx = textBitmap(right, scale, colorSpace) else { return nil }
+        guard let ctx = bitmap(right) else { return nil }
         (ctx.textMatrix, ctx.textPosition) = (
           .identity, CGPoint(x: origin.x, y: bounds.height - origin.y)
         )
@@ -821,7 +833,6 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
         ? makeAttributed(label, ink)
         : makeAttributed(label, NSColor(cgColor: ink) ?? NSColor.labelColor)
       let (lines, origins) = textLines(label, attr)
-      let rect = label.contentRect(bounds)
       let limit = origins.count
       let truncates =
         label.ellipsis && limit > 0
@@ -831,7 +842,7 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
         limit > 0 && !truncates && ascii && (0..<limit).allSatisfy({ origins[$0].x == 0 })
         ? lines.prefix(limit).reduce(CGFloat.zero) { max($0, CTLineGetImageBounds($1, nil).maxX) }
         : bounds.width
-      guard let ctx = textBitmap(right, scale, colorSpace) else { return nil }
+      guard let ctx = bitmap(right) else { return nil }
       ctx.textMatrix = .identity
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bounds.height - origins[i].y)
