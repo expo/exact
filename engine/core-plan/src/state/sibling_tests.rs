@@ -693,7 +693,7 @@ fn refill(sessions: &mut [Session; 2], mut offset: f64) {
         let [a, b] = sessions.each_mut().map(|s| {
             let port = s.target("port").unwrap();
             let f = s.report_window(port, offset).unwrap();
-            (f.offset, f.maximum, f.measured, f.reached_start, f.reached)
+            (f.offset, f.maximum, f.measured, f.edge)
         });
         assert_eq!(a, b);
         compare(sessions);

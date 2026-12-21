@@ -4,6 +4,8 @@
 
 #[path = "support/android.rs"]
 mod android;
+#[path = "process/android_host_pack.rs"]
+mod android_host_pack;
 
 use std::process::Command;
 
@@ -837,13 +839,20 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert_eq!(empty_path["ready"], false);
     let remedy = empty_path["remedy"].as_str().unwrap();
     if cfg!(windows) {
-        assert!(remedy.contains("package-hybrid"), "{remedy}");
+        assert!(remedy.contains("--host-pack"), "{remedy}");
         assert_eq!(installed("bin"), empty_path);
         assert_eq!(
             run(&["setup", "--check"]).1["result"]["targets"]["android"],
             empty_path
         );
         assert_android_blocked(&run, remedy);
+        let (status, plan) = run(&["build", "android", "--host-pack", "missing", "--plan"]);
+        assert_eq!(status, 0, "{plan}");
+        assert_eq!(plan["result"]["state"], "blocked");
+        assert!(plan["result"]["blockers"][0]
+            .as_str()
+            .unwrap()
+            .contains("unsigned.apk"));
         assert!(!scratch.path().join("jdk/invoked").exists());
         return;
     }
@@ -1360,4 +1369,41 @@ fn native_checks_and_authored_tests_bundle_single_file_settings() {
             .unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
     }
+}
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn macos_refusal_names_the_developer_directory_without_the_sdk() {
+    let scratch = tempfile::tempdir().unwrap();
+    let tools = scratch.path().join("CommandLineTools");
+    std::fs::create_dir(&tools).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(scratch.path())
+            .env("DEVELOPER_DIR", &tools)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        )
+    };
+    let (status, setup) = run(&["setup", "--check"]);
+    assert_eq!(status, 0);
+    let remedy = setup["result"]["targets"]["macos"]["remedy"]
+        .as_str()
+        .unwrap();
+    let selected = format!("DEVELOPER_DIR selects {tools:?}.");
+    assert!(remedy.contains(&selected), "{remedy}");
+    let (status, build) = run(&["build", "macos", "--release", "--unsigned"]);
+    assert_eq!(status, 3);
+    assert_eq!(build["findings"][0]["actual"], "setup.xcode-not-selected");
+    assert_eq!(build["findings"][0]["message"], remedy);
+
+    let sdk = tools.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk");
+    std::fs::create_dir_all(sdk).unwrap();
+    let (_, setup) = run(&["setup", "--check"]);
+    assert_eq!(setup["result"]["targets"]["macos"]["ready"], true);
 }
