@@ -2,7 +2,35 @@ use super::{has_prop, Plan, PropId};
 use crate::control_emission::pick;
 use crate::projection::escape;
 use crate::resource::quote;
+use exact_kernel_style::NodeType;
+use exact_plan::{NodesId, NodesRow};
 use std::collections::BTreeMap;
+
+// An unlabelled symbol cannot supply a control's name (LLP 1172.024 V11).
+fn decorative_by_default(plan: &Plan, node: &NodesRow) -> bool {
+    use PropId::*;
+    let explicit = [
+        AccessibilityRole,
+        AccessibilityLabel,
+        AccessibilityLabelledBy,
+        AccessibilityElementsHidden,
+        Title,
+    ];
+    if explicit
+        .into_iter()
+        .any(|id| crate::plan::first_prop(plan, node, id).is_some())
+    {
+        return false;
+    }
+    crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
+        matches!(
+            NodeType::from_wire(plan.node(id).node_type),
+            Some(NodeType::Pressable | NodeType::Control)
+        ) || super::literal(plan, id.0 as usize, AccessibilityRole).is_some_and(
+            |role| matches!(exact_scene::Role::authored(&role), Ok(Some(r)) if r.control()),
+        )
+    })
+}
 
 #[derive(Debug)]
 pub(crate) struct Symbol {
@@ -19,7 +47,8 @@ impl Symbol {
         props: &exact_kernel_style::PropList,
     ) -> String {
         let role = has_prop(plan, site, PropId::AccessibilityRole);
-        let hidden = has_prop(plan, site, PropId::AccessibilityLabel)
+        let decorative = decorative_by_default(plan, &plan.node(NodesId(site as u32)));
+        let empty_label = has_prop(plan, site, PropId::AccessibilityLabel)
             && props
                 .str(PropId::AccessibilityLabel)
                 .is_none_or(str::is_empty)
@@ -38,15 +67,17 @@ impl Symbol {
         format!(
             " viewBox=\"{}\" width=\"1em\" height=\"1em\"{mask}{}{}{mark}",
             escape(&self.view_box),
-            if role { "" } else { " role=\"img\"" },
-            if hidden { " aria-hidden=\"true\"" } else { "" }
+            pick(!role && !decorative, " role=\"img\""),
+            pick(empty_label || decorative, " aria-hidden=\"true\"")
         )
     }
 }
 
 pub(super) fn live(plan: &Plan, site: usize, source: &str) -> Result<String, String> {
     let art = symbol(plan, source)?;
-    let role = if has_prop(plan, site, PropId::AccessibilityRole) {
+    let role = if decorative_by_default(plan, &plan.node(NodesId(site as u32))) {
+        ",'aria-hidden':true"
+    } else if has_prop(plan, site, PropId::AccessibilityRole) {
         ""
     } else {
         ",role:'img'"
@@ -136,8 +167,8 @@ pub(crate) fn dynamic(plan: &Plan, code: exact_plan::Code) -> bool {
         )
 }
 
-pub(crate) fn wrap(plan: &Plan, node: &exact_plan::NodesRow, row: String) -> String {
-    if node.node_type != exact_kernel_style::NodeType::Image as u8
+pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
+    if node.node_type != NodeType::Image as u8
         || !crate::plan::bindings(plan, node).any(|b| {
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == PropId::ImageSource as u16
@@ -147,7 +178,8 @@ pub(crate) fn wrap(plan: &Plan, node: &exact_plan::NodesRow, row: String) -> Str
         return row;
     }
     let tinted = crate::mode::style(plan, node, exact_kernel_style::StyleId::TintColor).is_some();
-    format!("$symbolRow({row},{tinted})")
+    let hidden = pick(decorative_by_default(plan, node), ",true");
+    format!("$symbolRow({row},{tinted}{hidden})")
 }
 
 pub(crate) const METHODS: &str = concat!(
@@ -155,9 +187,9 @@ pub(crate) const METHODS: &str = concat!(
     "paint(n){const s=this.attrs['data-symbol'];if(n.innerHTML!==s)n.innerHTML=s}};"
 );
 
-pub(crate) fn namespace(ns: &str, node: &exact_plan::NodesRow, deferred: bool) -> String {
+pub(crate) fn namespace(ns: &str, node: &NodesRow, deferred: bool) -> String {
     let methods = pick(
-        deferred && node.node_type == exact_kernel_style::NodeType::Image as u8,
+        deferred && node.node_type == NodeType::Image as u8,
         ",...$art",
     );
     format!(",ns:{}{methods}", quote(ns))

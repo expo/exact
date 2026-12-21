@@ -10,6 +10,62 @@ fn cold_viewport_answers_only_open_gates() {
 }
 
 #[test]
+fn only_unnamed_symbols_in_controls_are_decorative_by_default() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    column:
+      text#label "More"
+      button aria-label="Add":
+        image#labelled "symbol:add"
+      button aria-labelledby="label":
+        image#referenced "symbol:more"
+      link href="https://example.com/":
+        row:
+          image#nested "symbol:add"
+          text "New"
+      row role="button" aria-label="Open":
+        image#widget "symbol:add"
+      button:
+        image#caption "symbol:add" alt="Add"
+      button:
+        image#reference "symbol:more" aria-labelledby="label"
+      button aria-label="Options":
+        image#authored "symbol:more" role="presentation"
+        image#title "symbol:more" title="More"
+        image#visible "symbol:more" aria-hidden=false
+      image#standalone "symbol:add"
+      image#named "symbol:add" alt="Add"
+"#,
+    )
+    .unwrap();
+    let symbol = |id: &str| {
+        let target = format!(r#"id="{id}""#);
+        html.split("<svg ")
+            .skip(1)
+            .map(|svg| svg.split_once('>').unwrap().0)
+            .find(|attrs| attrs.contains(&target))
+            .unwrap()
+    };
+    for id in ["labelled", "referenced", "nested", "widget"] {
+        assert!(symbol(id).contains(r#"aria-hidden="true""#), "{id}");
+    }
+    for id in [
+        "caption",
+        "reference",
+        "authored",
+        "title",
+        "standalone",
+        "named",
+    ] {
+        assert!(!symbol(id).contains("aria-hidden"), "{id}");
+    }
+    assert!(symbol("visible").contains(r#"aria-hidden="false""#));
+    assert!(symbol("named").contains(r#"role="img""#));
+    assert!(symbol("named").contains(r#"aria-label="Add""#));
+}
+
+#[test]
 fn native_shell_props_publish_the_authored_tree() {
     use crate::expr_tests::build;
 

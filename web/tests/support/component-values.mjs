@@ -72,7 +72,12 @@ component App:
       button "Unknown icon" press=reject
       input aria-label="Tint" value=tint input=edit
       text \`\${n}\` translate=(n == 25 ? "-50%" : "2px -50%") testId="label"
-      button "Grow" press=grow
+      button press=grow:
+        text "Grow"
+        image (n == 25 ? "/preview.png" : choose(n))
+      if n == 75:
+        button aria-label="Add" press=grow:
+          image "symbol:add"
 `, false, {
   "app.forma": `forma chart
 icons
@@ -103,7 +108,13 @@ icons
     expect(await preview.getAttribute('src')).toBe('/preview.png');
     const shift = () => page.getByTestId('label').evaluate(el => getComputedStyle(el).translate);
     expect(await shift()).toBe('-50%');
-    await page.getByRole('button', {name: 'Grow'}).click();
+    const grow = page.getByRole('button', {name: 'Grow'});
+    expect(await grow.locator('img').getAttribute('aria-hidden')).toBeNull();
+    await grow.click();
+    const add = page.getByRole('button', {name: 'Add'});
+    for (const control of [grow, add]) {
+      expect(await control.locator('svg').getAttribute('aria-hidden')).toBe('true');
+    }
     expect(await mark.locator('path').getAttribute('d')).toBe('M12 2L22 22H2Z');
     expect(await mark.evaluate(el => getComputedStyle(el).maskImage)).toBe('none');
     expect(await path.getAttribute('d')).toBe('M12 2L22 22H2Z');
