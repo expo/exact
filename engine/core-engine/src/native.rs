@@ -960,10 +960,13 @@ impl Dialogs {
         let invocation = |node, props: &Properties| -> Result<Option<(u32, u32)>, String> {
             let resolve = |name: &Text| {
                 name.with_str(|id| {
-                    let Some(rows) = repeated.get(id) else {
-                        return self.targets.get(id)?.first().copied();
-                    };
                     let mut keys = scope(node);
+                    let Some(rows) = repeated.get(id) else {
+                        // A conditional can leave just one sibling's target mounted.
+                        let target = *self.targets.get(id)?.first()?;
+                        return (keys.is_empty() || keys.starts_with(&scope(target)))
+                            .then_some(target);
+                    };
                     loop {
                         if let Some(&target) = rows.get(&keys) {
                             return Some(target);
@@ -972,28 +975,17 @@ impl Dialogs {
                     }
                 })
             };
-            if let Some((cmd, id)) = command_of(props) {
+            let Some((id, action)) = popover_target(props) else {
+                let Some((cmd, id)) = command_of(props) else {
+                    return Ok(None);
+                };
                 let Some(target) = resolve(&id) else {
                     return Ok(None);
                 };
                 return Ok(Some((target, cmd.with_str(exact_scene::native_command)?)));
-            }
-            let Some(columns) = props.carried() else {
-                return Ok(None);
             };
-            let Some(Value::Str(id)) = columns.get(PropId::Popovertarget as u16) else {
+            let Some(target) = resolve(&id) else {
                 return Ok(None);
-            };
-            let Some(target) = resolve(id) else {
-                return Ok(None);
-            };
-            let action = match columns.get(PropId::Popovertargetaction as u16) {
-                Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
-                    "show" => "show-popover",
-                    "hide" => "hide-popover",
-                    _ => "toggle-popover",
-                }),
-                _ => "toggle-popover",
             };
             let alert = self
                 .roots
@@ -1130,7 +1122,23 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
     .any(|p| c.get(p as u16).is_some())
 }
 
-fn command_of(props: &Properties) -> Option<(Text, Text)> {
+pub(super) fn popover_target(props: &Properties) -> Option<(Text, &'static str)> {
+    let columns = props.carried()?;
+    let Value::Str(id) = columns.get(PropId::Popovertarget as u16)? else {
+        return None;
+    };
+    let action = match columns.get(PropId::Popovertargetaction as u16) {
+        Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
+            "show" => "show-popover",
+            "hide" => "hide-popover",
+            _ => "toggle-popover",
+        }),
+        _ => "toggle-popover",
+    };
+    Some((id.clone(), action))
+}
+
+pub(super) fn command_of(props: &Properties) -> Option<(Text, Text)> {
     let columns = props.carried()?;
     match (
         columns.get(PropId::Command as u16)?,

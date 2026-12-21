@@ -59,8 +59,7 @@ where
     // The host owns any invocation already present when the press began.
     // Only synthesize an opening for a target mounted by this turn.
     pub(super) fn mounted_opener(&self, id: exact_core::SlotId) -> Option<DialogCommand> {
-        use exact_core::scene_delta::StringProperty;
-        use exact_schema::PropId;
+        use exact_core::{scene_delta::StringProperty, DialogTarget};
         let session = self.session.as_ref()?;
         let reader = session.reader();
         let button = reader.get(id)?;
@@ -71,27 +70,26 @@ where
         {
             return None;
         }
-        let prop = |key| carried::owned_text(&button.properties, key);
-        let (modal, name) = if let Some(name) = prop(PropId::Commandfor) {
-            match prop(PropId::Command)?.to_ascii_lowercase().as_str() {
-                "show-modal" => (true, name),
-                "toggle-popover" | "show-popover" => (false, name),
-                _ => return None,
-            }
-        } else {
-            let name = prop(PropId::Popovertarget)?;
-            if prop(PropId::Popovertargetaction).is_some_and(|a| a.eq_ignore_ascii_case("hide")) {
-                return None;
-            }
-            (false, name)
-        };
+        let (kind, name) =
+            if let Some((name, action)) = crate::native::popover_target(&button.properties) {
+                (
+                    DialogTarget::Popover,
+                    (action != "hide-popover").then_some(name)?,
+                )
+            } else {
+                let (command, name) = crate::native::command_of(&button.properties)?;
+                (
+                    command.with_str(exact_core_plan::native_tables::opening_command)?,
+                    name,
+                )
+            };
         let scope = |slot| exact_core_plan::native_tables::invocation_scope(session.core(), slot);
         let keys = scope(id);
         let slot = self
             .mounted_slots(&reader)
             .filter_map(|slot| {
                 let props = reader.get(slot)?.properties;
-                if props.string(StringProperty::Id)? != name.as_str() {
+                if props.string(StringProperty::Id)? != name {
                     return None;
                 }
                 let path = scope(slot);
@@ -107,6 +105,7 @@ where
         {
             return None;
         }
+        let modal = matches!(kind, DialogTarget::Modal);
         Some(DialogCommand {
             target,
             action: if modal {

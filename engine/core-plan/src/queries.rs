@@ -75,7 +75,7 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
                     b.is_prop(PropId::Popovertarget)
                         || (b.is_prop(PropId::Command)
                             && b.direct_text(plan).is_none_or(|cmd| {
-                                matches!(cmd, "show-modal" | "toggle-popover" | "show-popover")
+                                crate::native_tables::opening_command(cmd).is_some()
                             }))
                 })
         })

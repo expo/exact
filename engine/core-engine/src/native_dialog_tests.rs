@@ -181,10 +181,19 @@ fn repeated_targets_belong_to_the_invoking_row() {
       for id in ["A", "B"] key=id
         column
           button "Open" popovertarget="m" testId=id
+          button "Details" commandfor="sheet" command="show-modal" testId=`show-${id}`
+          if id == "B"
+            dialog id="sheet" testId="sheet-B"
+              text "B"
           column id="m" popover="auto" testId=`menu-${id}`
             button "Done" commandfor="m" command="hide-popover" testId=`done-${id}`
 "#,
     );
+    let a = host.node("show-A");
+    let b = host.node("show-B");
+    let sheet = host.node("sheet-B");
+    assert!(host.scene.row::<Invocation>(a).is_none());
+    assert_eq!(host.scene.row::<Invocation>(b).unwrap().0.target, sheet);
     for (row, done, menu) in [("A", "done-A", "menu-A"), ("B", "done-B", "menu-B")] {
         let target = host.node(menu);
         for name in [row, done] {
@@ -198,26 +207,51 @@ fn repeated_targets_belong_to_the_invoking_row() {
 }
 
 #[test]
-fn the_press_that_mounts_a_dialog_also_opens_it_once() {
-    use exact_engine_api::{DialogCommands, Engine};
-    let mut host = presented(
-        r#"component App
+fn a_press_opens_its_newly_mounted_target_once() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine};
+    for (button, target, action) in [
+        (
+            r#"commandfor="m" command="show-modal""#,
+            "dialog",
+            DialogAction::ShowModal,
+        ),
+        (
+            r#"commandfor="m" command="toggle-popover""#,
+            r#"column popover="auto""#,
+            DialogAction::Show,
+        ),
+        (
+            r#"popovertarget="m""#,
+            r#"column popover="auto""#,
+            DialogAction::Show,
+        ),
+    ] {
+        let mut host = presented(&format!(
+            r#"component App
   state mounted = false
   action mount
     mounted = true
   view
     column
-      button "Open" press=mount commandfor="m" command="show-modal" testId="show"
+      button "Open" press=mount {button} testId="show"
       if mounted
-        dialog id="m" testId="sheet"
+        {target} id="m" testId="sheet"
           text "Item"
-"#,
-    );
-    host.apply(&Op::Press("show"));
-    host.apply(&Op::Take);
-    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
-    assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].target, host.node("sheet"));
-    host.apply(&Op::Press("show"));
-    assert!(host.engine.take_revision().unwrap().is_none());
+"#
+        ));
+        host.apply(&Op::Press("show"));
+        host.apply(&Op::Take);
+        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+        assert_eq!(commands.len(), 1, "{button}");
+        assert_eq!(commands[0].target, host.node("sheet"));
+        assert_eq!(commands[0].action, action);
+        if action == DialogAction::Show {
+            assert_eq!(
+                commands[0].popover.unwrap().source.unwrap().0,
+                host.node("show")
+            );
+        }
+        host.apply(&Op::Press("show"));
+        assert!(host.engine.take_revision().unwrap().is_none());
+    }
 }
