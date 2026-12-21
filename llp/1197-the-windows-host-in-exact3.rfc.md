@@ -208,7 +208,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Home or End. Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
-  selected count and page scope before copying. Clear a range on
+  selected count and page scope before copying. For files, display
+  compact binary sizes and retain the byte count in the detail view.
+  If every selected row is a file, sum its page snapshot bytes before
+  rounding to tenths. Include offscreen rows. Omit the total for a
+  mixed range and never traverse folders to compute it. Clear a range on
   Escape, filter edit, reload, navigation, sorting or mode change.
   A plain arrow or context menu selects a single row again.
   With the packaged clipboard grant, one explicit copy sends only
@@ -650,6 +654,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Until then suppress earlier position samples. Player holds only
     the most recent additional timeline target for that load. Fail the load on
     overflow, refusal or five seconds without acknowledgment.
+  - In Player, **Mark** or Ctrl+B remembers one whole second per
+    track ID in the window. Use the displayed timeline target during
+    a seek. Bound it below the duration. **Go to** or Ctrl+J uses
+    the same seek path as the timeline and keeps playback paused
+    or playing. Require a seekable load for both commands. Exclude
+    marks from exported playlists. [Check](../host/windows/tests/player/app.rs)
+    repeated titles, replacement during a seek, order changes and a
+    paused jump in expanded video at double scale.
   - With audio sources and `Sources::MEDIA_KEYS`, convert
     [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
     play, pause, play/pause, previous and next into unmodified desktop
@@ -6034,10 +6046,23 @@ another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
 
 With `note-search`, start a separate process for **Find in notes**
-or `--find-notes`. Keep the native multi-select dialog, results and
-editor in one apartment. Accept up to 32 chosen files in one local
-folder. Follow the selected-document walk in D1. Read each regular
-UTF-8 Markdown file once on a worker, up to 16 KiB with its signature.
+(`--find-notes`) or **Open notes folder** (`--notes-folder`).
+Keep the native picker, results and editor in one apartment.
+Read nothing if the user cancels the picker. Follow the selected-document walk in D1.
+
+Accept up to 32 chosen files in one local folder, or let the user
+choose a single folder. For a folder, list direct names in order
+from the pinned directory. Fail the whole selection if the listing
+is incomplete. Count names ending in the Markdown extension `.md`
+regardless of ASCII case. Above 32, read no bodies. Otherwise open
+the names from the same directory handle. Never descend into a
+subfolder or keep a grant for another visit. If a folder yields no
+selectable notes, **Choose files** can close the results and start
+a fresh individual picker. Require an explicit choice. Cancellation
+must not start another picker.
+
+Read each regular UTF-8 Markdown file once on a worker, up to
+16 KiB with its signature.
 Count unreadable, invalid and oversized files as skipped. Hold the
 open files for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
@@ -6051,9 +6076,11 @@ the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
 
 On **Open note**, resolve the key in this selection.
-Take the normal editing lease. Reopen the chosen path and require
-the same file identity and contents, including the signature. Never
-create a missing note from a search. Place the caret at the start of
+Reopen the chosen path and require the same file identity and
+contents, including the signature. Check before creating a lock
+file and again under the editing lease. An already stale result
+must leave the replacement folder untouched. Never create a
+missing note from a search. Place the caret at the start of
 the matching line. [Check a changed result during a press and the
 last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
 and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
