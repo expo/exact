@@ -1371,9 +1371,8 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let owner = parent.map(|id| (self.b.plan(), id));
         let id = self.b.node(
-            crate::overflow::node_type(&t, expanded, children, owner) as u8,
+            t.node_type as u8,
             parent,
             arm,
             order,
@@ -1399,6 +1398,7 @@ impl Lowerer<'_> {
                 );
             }
             let origins = origins.as_deref().expect("site origins");
+            crate::overflow::record_scroll_box(sites, id, &t, expanded);
             sites.record_bindings(id, self.b.plan(), attrs, &bindings, origins);
             debug_assert_eq!(sites.nodes.len(), id.0 as usize);
             let mut site = sites::node_site(

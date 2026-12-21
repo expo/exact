@@ -1,11 +1,18 @@
 //! Layout boxes keep their authored layout when the host takes over scrolling.
 use exact_kernel_style::NodeType;
-use exact_plan::NodesId;
+use exact_plan::{NodesId, Plan};
+
+fn native(source: &str, host: &str) -> Plan {
+    let (mut plan, map) =
+        contract::compile_path_source_mapped(std::path::Path::new("app.contract"), source).unwrap();
+    map.select_native_scroll_views(&mut plan, host, |_, _| ());
+    plan
+}
 
 #[test]
 fn layout_boxes_scroll_on_the_axes_requested_by_the_winning_rows() {
     use exact_scene::{flag, Kind, ScrollExtent};
-    let plan = contract::compile(
+    let plan = native(
         r#"style Pane:
   overflow="hidden scroll"
 
@@ -31,8 +38,8 @@ component Panel(policy: enum<"auto", "hidden">):
     box testId="argument" height=40 overflow=policy:
       view height=80
 "#,
-    )
-    .unwrap();
+        "ios",
+    );
     let (snapshot, scene) = crate::exact_runner::first_scene(plan, 320., 480.);
     // Zero leaves a fitting axis to the host. A hidden axis is capped at the port.
     for (name, size) in [
@@ -60,8 +67,8 @@ component Panel(policy: enum<"auto", "hidden">):
     }
 }
 
-fn assert_root_view(body: &str) {
-    let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+fn assert_root_view(body: &str, host: &str) {
+    let plan = native(&format!("component App:\n  view:\n    {body}\n"), host);
     let root = plan.node(NodesId(0));
     assert_eq!(root.node_type, NodeType::View as u8, "{body}");
 }
@@ -69,9 +76,10 @@ fn assert_root_view(body: &str) {
 #[test]
 fn reversed_overflow_keeps_the_box_layout() {
     for (tag, axis) in [("row", "x"), ("column", "y")] {
-        assert_root_view(&format!(
-            r#"{tag} overflow-{axis}="auto" flex-direction="{tag}-reverse""#
-        ));
+        assert_root_view(
+            &format!(r#"{tag} overflow-{axis}="auto" flex-direction="{tag}-reverse""#),
+            "ios",
+        );
     }
 }
 
@@ -79,25 +87,36 @@ fn reversed_overflow_keeps_the_box_layout() {
 fn overflow_keeps_the_view_that_paints_a_gradient() {
     assert_root_view(
         r#"column overflow-y="auto" background-image="linear-gradient(#ff0000, #0000ff)""#,
+        "ios",
     );
 }
 
 #[test]
-fn overflow_keeps_the_root_view_that_owns_the_window_title() {
-    assert_root_view("column overflow-y=\"auto\":\n      head title=\"Scrolling\"");
+fn one_refused_box_does_not_disable_its_scrolling_sibling() {
+    let plan = native(
+        r#"component App:
+  view:
+    column:
+      column height=60 overflow-y="auto" flex-direction="column-reverse"
+      row width=60 overflow-x="auto"
+"#,
+        "ios",
+    );
+    assert_eq!(plan.node(NodesId(1)).node_type, NodeType::View as u8);
+    assert_eq!(plan.node(NodesId(2)).node_type, NodeType::ScrollView as u8);
 }
 
 #[test]
 fn a_panel_with_computed_display_and_its_flow_child_remain_views() {
-    let plan = contract::compile(
+    let plan = native(
         r#"component App:
   state on = true
   view:
     view display=(on ? "block" : "none") overflow="auto":
       view overflow="auto"
 "#,
-    )
-    .unwrap();
+        "ios",
+    );
     for id in [0, 1] {
         assert_eq!(
             plan.node(NodesId(id)).node_type,
@@ -113,17 +132,16 @@ fn overflow_keeps_view_only_paint_and_selection() {
         r#"outline="none""#,
         r#"outline-style="none""#,
         r#"user-select="none""#,
-        r#"user-select="text""#,
         r#"rotate="45deg""#,
         r#"-exact-layout-transition="300ms ease""#,
     ] {
-        assert_root_view(&format!(r#"view overflow="auto" {attr}"#));
+        assert_root_view(&format!(r#"view overflow="auto" {attr}"#), "android");
     }
 }
 
 #[test]
 fn a_glass_group_accepts_a_non_scrolling_overflow_argument() {
-    let plan = contract::compile(
+    let plan = native(
         r#"component App:
   view:
     Panel(policy="hidden")
@@ -132,7 +150,23 @@ component Panel(policy: enum<"visible", "hidden">):
   view:
     column glassGroup=8 overflow-x=policy
 "#,
-    )
-    .unwrap();
+        "ios",
+    );
     assert_eq!(plan.node(NodesId(0)).node_type, NodeType::View as u8);
+}
+
+#[test]
+fn an_existing_refusal_does_not_hide_a_new_one_or_block_other_boxes() {
+    let plan = native(
+        r#"component App:
+  view:
+    column:
+      view user-select="text"
+      column height=60 overflow-y="auto" flex-direction="column-reverse"
+      row width=60 overflow-x="auto"
+"#,
+        "android",
+    );
+    assert_eq!(plan.node(NodesId(2)).node_type, NodeType::View as u8);
+    assert_eq!(plan.node(NodesId(3)).node_type, NodeType::ScrollView as u8);
 }
