@@ -270,6 +270,7 @@ public func exactSwiftVerifyIbexCarrier(\n\
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let swift_host = manifest.join("swift/IbexCarrier.swift");
+    let worker = manifest.join("native-views/AppWorker.swift");
     let cache = manifest.join("../target/swift-cache");
     let library = dir.join("ibex_host.dylib");
     let s = |p: &Path| p.display().to_string();
@@ -287,7 +288,7 @@ public func exactSwiftVerifyIbexCarrier(\n\
         ])
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
-        .args([s(&swift_host), s(&harness)])
+        .args([s(&worker), s(&swift_host), s(&harness)])
         .output()
         .expect("xcrun swiftc runs");
     assert!(

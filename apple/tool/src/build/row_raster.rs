@@ -223,6 +223,7 @@ impl SwiftHooks {
         );
         if self.ibex_carrier {
             header.push_str(IBEX_CARRIER_C_HEADER);
+            sources.push(root.join("apple/native-views/AppWorker.swift"));
             sources.push(root.join("apple/swift/IbexCarrier.swift"));
         }
         if self.app_http {

@@ -174,6 +174,9 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     // Swift can ignore the AppKit version in DragLinks and TabStrip after an unversioned
     // canImport(AppKit) in Scene.swift or a package.
     sources.extend([work.join("Links.swift"), work.join("Scene.swift")]);
+    if calls {
+        sources.push(ws.join("apple/native-views/AppWorker.swift"));
+    }
     let chrome = s.has_window_registry();
     let shadow = s.box_shadow && s.native_hints;
     let rules = chrome || s.has_menu_host() || s.field || s.field_keys;
