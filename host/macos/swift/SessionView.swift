@@ -894,7 +894,10 @@ final class SessionView: SessionViewBase {
             let start = CFAbsoluteTimeGetCurrent()
             guard performAccessiblePress(id) else { return false }
             timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
-          case "submit": timed { deliverAppFieldSubmit(self, id) }
+          case "submit":
+            let start = CFAbsoluteTimeGetCurrent()
+            guard deliverAppFieldSubmit(self, id) else { return false }
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
           case "type":
             let start = CFAbsoluteTimeGetCurrent()
             guard postScriptText(id, value ?? "") else { return false }

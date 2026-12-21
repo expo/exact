@@ -204,7 +204,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
     fs::create_dir_all(app.join("modules/apple")).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.example.probewait","name":"ProbeWait"},"modules":["sample-panel"]}"#,
+        r#"{"app":{"id":"org.example.probewait","name":"ProbeWait"},"modules":["sample-panel","sample-typist"]}"#,
     )
     .unwrap();
     fs::write(
@@ -215,26 +215,46 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state label = "Ready"
   state query = ""
   state day = "2026-01-01"
+  state sent = 0
+  state draft = ""
+  state cue = ""
   action play:
     playing = true
   action receive(value: string):
     ready = value == "mounted"
   action step:
     label = "Resume"
+  action send:
+    sent = sent + 1
+  action keep:
+    sent = sent
+  action commit(value: string):
+    draft = value
+  action prompt(value: string):
+    cue = value
   view:
     column:
       button "Once" testId="once" disabled=playing press=play
       button "Play" testId="playtest" press=play
       button "Locked" testId="locked" disabled=true press=step
-      input bind=query aria-label="Query" testId="query" width=120 height=24
-      input bind=query aria-label="Frozen" testId="frozen" disabled=true width=120 height=24
+      input bind=query submit=send aria-label="Query" testId="query" width=120 height=24
+      input bind=query submit=send aria-label="Frozen" testId="frozen" disabled=true width=120 height=24
       input bind=query aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
+      input bind=query submit=keep aria-label="Quiet" testId="quiet" width=120 height=24
       input type="date" bind=day aria-label="Day" testId="day"
+      if draft == "":
+        input value=draft change=commit submit=send aria-label="Draft" testId="draft" width=120 height=24
+      input value=cue input=prompt aria-label="Cue" testId="cue" width=120 height=24
       sample-panel phase=playing message=receive width=50 height=50
+      sample-typist phase=cue width=10 height=10
       if ready:
         button "Step" testId="Step" press=step
       text label testId="label"
       text query testId="echo"
+      text `Sent ${sent}` testId="sent"
+      // A scroll view selects the engine inputs that deliver a submit.
+      scroll height=24:
+        text "Scrolled"
 "#,
     )
     .unwrap();
@@ -244,9 +264,14 @@ fn seeded_probe_waits_only_for_the_named_mount() {
 let exactModule: ExactModule.Type = PanelModule.self
 final class PanelModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
-    ["sample-panel": ExactNativeFactory(for: PanelModule.self, firstFrame: true) { _, _, events in
-      Panel(events: events)
-    }]
+    [
+      "sample-panel": ExactNativeFactory(for: PanelModule.self, firstFrame: true) { _, _, events in
+        Panel(events: events)
+      },
+      "sample-typist": ExactNativeFactory(for: PanelModule.self) { _, _, events in
+        Typist(events: events)
+      },
+    ]
   }
 }
 final class Panel: ExactNativeInstance {
@@ -254,6 +279,18 @@ final class Panel: ExactNativeInstance {
   override var view: ExactNativeView { box }
   override func setProps(_ props: [String: String]) throws {
     DispatchQueue.main.async { [events] in events.message("mounted") }
+  }
+}
+// Types into the focused editor without moving focus, leaving an uncommitted draft.
+final class Typist: ExactNativeInstance {
+  let box = NSView()
+  override var view: ExactNativeView { box }
+  override func setProps(_ props: [String: String]) throws {
+    guard let text = props["phase"], !text.isEmpty else { return }
+    DispatchQueue.main.async {
+      let editor = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first
+      editor?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
   }
 }
 "#,
@@ -310,6 +347,42 @@ final class Panel: ExactNativeInstance {
     assert_eq!(typed["script"]["steps"], 5, "{typed}");
     assert!(probe_texts(&typed).contains(&"ok"), "{typed}");
     assert!(probe_texts(&typed).contains(&"2026-03-04"), "{typed}");
+
+    // Submit counts only when the field takes it, also when the handler changes nothing.
+    let refusals = ["submit:frozen", "submit:absent"];
+    let refused = run(&refusals.join(";"));
+    assert_eq!(
+        refused["script"]["missed"],
+        serde_json::json!(refusals),
+        "{refused}"
+    );
+    assert_eq!(refused["script"]["steps"], 0, "{refused}");
+    for metric in ["median_ms", "p95_ms", "max_ms"] {
+        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
+    }
+    let sent = run("submit:frozen;submit:query;submit:quiet;submit:query");
+    assert_eq!(
+        sent["script"]["missed"],
+        serde_json::json!(["submit:frozen"]),
+        "{sent}"
+    );
+    assert_eq!(sent["script"]["steps"], 3, "{sent}");
+    assert!(probe_texts(&sent).contains(&"Sent 2"), "{sent}");
+    // Committing the draft removes the field, so its submit has no target.
+    let drafted = run("focus:draft;type:cue:x;wait:100;submit:draft");
+    assert_eq!(
+        drafted["script"]["missed"],
+        serde_json::json!(["submit:draft"]),
+        "{drafted}"
+    );
+    assert!(probe_texts(&drafted).contains(&"Sent 0"), "{drafted}");
+    let direct = run("focus:draft;submit:draft");
+    assert_eq!(
+        direct["script"]["missed"],
+        serde_json::json!([]),
+        "{direct}"
+    );
+    assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
 
     // An already mounted target must not yield to the queued callback.
     let misses = [

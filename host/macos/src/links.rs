@@ -666,7 +666,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   let editor = (view as? SceneTextAreaScroll)?.documentView ?? view
   return (editor as? MacDraftEditor)?.nodeId
 }"#], "nil";
-        "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32)" => "host.deliverFieldSubmit(nodeId: id)";
+        "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
     }
     let recipient = |source| optional(selected.recipient_fields, source);
     swift_sources!(swift; selected.field => [
