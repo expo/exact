@@ -84,8 +84,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
-  Keep separate keys for regular files. Only **Preview** and
-  **Photos** request their contents. Read through the same document grant and directory
+  Keep separate keys for regular files. Read contents only for
+  **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
   handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
   except tabs and line endings. Render plain text. Close the preview
@@ -102,6 +102,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   either filter. Keep the text in the editor and label the list as
   unfiltered. The next edit filters the page, even if the read is
   still pending. Enter can submit the retained text for the new folder.
+  **Find in .md and .txt** searches the contents of immediate files.
+  Select matching extensions before sorting. Page the names before
+  reading any text. On the worker, apply the same 12 KiB text checks
+  as Preview to one file at a time. Never search a partial file.
+  Match a literal substring of a single line after lowercasing both
+  strings. Show the first matching line number and up to 160 source
+  characters. Mark omitted ends. Count hits and skipped entries per
+  page and keep Next available on an empty page with more names.
+  Only submitting a text search, changing its page or refreshing it
+  starts a scan. Preview reopens the selected result.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -592,8 +602,8 @@ same window and permanently mounted field, a displayed frame, current
 focus and the exact accepted draft revision. A newer list frame may
 have arrived while typing. Keep the [host](../host/linux/src/host.rs)
 checks for enabled and inert state. Grant no button privileges.
-In Files both Enter and **Search folder** ignore a pending read or
-an unchanged term.
+In Files both Enter and **Search folder** request names. Ignore a
+pending read or an unchanged name search.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
 Outside the editor, send Ctrl+F through desktop key handling. Files

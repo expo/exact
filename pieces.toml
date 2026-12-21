@@ -3901,6 +3901,7 @@ grow = [
   [163, "Serialize bounded seeks on the current Windows media load and invalidate clock reads and frames across a seek (LLP 1197 D1)."],
   [12, "Check clipboard and chosen-document grants against the packaged manifest of a local form (LLP 1197 D1)."],
   [22, "Share Markdown commands and validate the edit target for both Windows menus (LLP 1197 D6)."],
+  [79, "Search one page of small local text files through the existing directory grant and return bounded excerpts (LLP 1197 D1)."],
 ]
 
 [[piece]]
