@@ -130,9 +130,11 @@ component Sort:
       text `Sorted by ${by}`
 ```
 
-The web, macOS, Android and Linux draw the menu above. On iOS, a button in the page body opens a native pull-down when the menu is its sibling. Give the menu a unique, nonempty constant ID and exactly one opener. The opener has no `press` action. Keep the menu flat. Each item runs an action and hides the menu.
+The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort button opens a native pull-down in the page body.
 
-You can repeat the items and show a checkmark beside the current choice with `role="menuitemradio"` and `aria-checked`. Try choosing Second, then open the menu again.
+For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique, nonempty constant ID. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. Keep the menu flat, with one text label and a `press` action on each item.
+
+You can repeat the items with `for`. Keep the opener and menu outside the loop. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
 ```contract
 component App:
