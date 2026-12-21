@@ -197,7 +197,7 @@ fn help_step(title: &str) -> Fix {
 fn not_applied(row: &Row, reason: &Reason, producer: &Option<Vec<String>>) -> Diagnostic {
     let path = row.path;
     let (message, expected, fixes) = match reason.id {
-        id if id == ids::FIX_STALE_REVISION => {
+        ids::FIX_STALE_REVISION => {
             let mut revisions = row.items.iter().map(|i| &i.edit.revision);
             let expected = revisions.find(|r| **r != reason.detail).cloned();
             let fix = match producer {
@@ -211,12 +211,12 @@ fn not_applied(row: &Row, reason: &Reason, producer: &Option<Vec<String>>) -> Di
             let message = format!("`{path}` changed after its fix was computed");
             (message, expected.unwrap_or_default(), vec![fix])
         }
-        id if id == ids::FIX_EDIT_INVALID => (
+        ids::FIX_EDIT_INVALID => (
             format!("the edits to `{path}` do not fit it"),
             "replacements inside the file, on character boundaries, that do not overlap".into(),
             vec![help_step("Correct the records, or produce them again")],
         ),
-        id if id == ids::FIX_NOT_MACHINE_APPLICABLE => {
+        ids::FIX_NOT_MACHINE_APPLICABLE => {
             let mut fixes: Vec<Fix> = Vec::new();
             for item in &row.items {
                 if !fixes.contains(item.fix) {
@@ -237,14 +237,10 @@ fn not_applied(row: &Row, reason: &Reason, producer: &Option<Vec<String>>) -> Di
         ),
     };
     // A file's other edits may still apply; only these are known not to.
-    let lost = if reason.id == ids::FIX_NOT_MACHINE_APPLICABLE {
-        let n = row.items.len();
-        format!(
-            "{} not applied.",
-            if n == 1 { "It was" } else { "They were" }
-        )
-    } else {
-        format!("`{path}` was not changed.")
+    let lost = match (reason.id, row.items.len()) {
+        (ids::FIX_NOT_MACHINE_APPLICABLE, 1) => "It was not applied.".into(),
+        (ids::FIX_NOT_MACHINE_APPLICABLE, _) => "They were not applied.".into(),
+        _ => format!("`{path}` was not changed."),
     };
     let mut d = Diagnostic::new(reason.id, message)
         .lost(lost)

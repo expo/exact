@@ -53,13 +53,15 @@ pub fn run(request: &Request) -> Outcome {
             .map(PathBuf::from)
     };
     let refused = |error| Outcome::refused(vec![finding(error)]);
+    let anchor = releases.then(|| {
+        trust_root_arg
+            .or_else(|| env_path("EXACT_TOOLCHAIN_TRUST_ROOT"))
+            .unwrap_or_else(|| request.cwd.clone())
+    });
     let Some(origin) = env_path("EXACT_TOOLCHAIN_ORIGIN") else {
         return refused(Refusal::new("toolchain.offline", unset));
     };
-    if releases {
-        let anchor = trust_root_arg
-            .or_else(|| env_path("EXACT_TOOLCHAIN_TRUST_ROOT"))
-            .unwrap_or_else(|| request.cwd.clone());
+    if let Some(anchor) = anchor {
         return exact_toolchain::catalog::list_releases(&origin, &anchor, all_pages, false)
             .map(|catalog| Outcome::new(serde_json::json!(catalog), catalog.text()))
             .unwrap_or_else(refused);

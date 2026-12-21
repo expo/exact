@@ -30,18 +30,16 @@ struct Records {
 }
 
 fn malformed(path: &str, message: String, range: Option<Range>) -> Diagnostic {
-    let mut d = Diagnostic::new(ids::FIX_RECORDS_MALFORMED, message)
+    let d = Diagnostic::new(ids::FIX_RECORDS_MALFORMED, message)
         .lost(NOTHING_CHANGED)
         .expected(
             "a result envelope from `exact <verb> --json`, or a JSON array of diagnostic records",
         )
         .fix(super::help::step("fix", "See what `fix` reads"));
-    if let Some(range) = range {
-        d = d.range(range);
-    } else {
-        d = d.actual(format!("`{path}`"));
+    match range {
+        Some(range) => d.range(range),
+        None => d.actual(format!("`{path}`")),
     }
-    d
 }
 
 fn parse_records(path: &str, bytes: &[u8]) -> Result<Records, Box<Diagnostic>> {
@@ -85,7 +83,7 @@ fn parse_records(path: &str, bytes: &[u8]) -> Result<Records, Box<Diagnostic>> {
             )))
         }
     };
-    let mut records = Vec::with_capacity(items.len());
+    let mut records = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
         let record = serde_json::from_value(item)
             .map_err(|e| invalid(format!("record {i} of `{path}` is not a record: {e}")))?;

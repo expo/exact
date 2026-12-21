@@ -19,6 +19,13 @@ pub struct Grammar {
     pub global_flags: &'static [FlagSpec],
 }
 
+impl Grammar {
+    fn flag_names(&self, op: Option<&OpSpec>) -> impl Iterator<Item = &'static str> + Clone {
+        let local = op.map(|o| o.flags).unwrap_or_default();
+        self.global_flags.iter().chain(local).map(|f| f.name)
+    }
+}
+
 /// The command line as one text, `exact` and the arguments joined by spaces,
 /// which is what a record's range in `command` counts bytes of.
 pub struct CommandLine {
@@ -273,13 +280,12 @@ fn flag_name(word: &str) -> &str {
 
 /// Whether a word is an option the verb's row or the table declares: never a value.
 fn declared(grammar: &Grammar, op: Option<&OpSpec>, word: &str) -> bool {
-    let name = word
-        .strip_prefix("--")
-        .map(|n| n.split('=').next().unwrap_or(n));
-    let own = |name| {
-        op.is_some_and(|op| takes_flag(grammar, op, name) || op.args.iter().any(|a| a.name == name))
+    let Some(body) = word.strip_prefix("--") else {
+        return word == "-h";
     };
-    word == "-h" || name.is_some_and(|n| own(n) || grammar.global_flags.iter().any(|f| f.name == n))
+    let name = body.split_once('=').map_or(body, |(name, _)| name);
+    grammar.flag_names(op).any(|f| f == name)
+        || op.is_some_and(|o| o.args.iter().any(|a| a.name == name))
 }
 
 /// A value read as its declared type; a path must name a file under `cwd`.
@@ -466,7 +472,8 @@ pub fn parse(
         ));
     }
     for &at in &flags {
-        if !takes_flag(grammar, op, flag_name(&args[at])) {
+        let name = flag_name(&args[at]);
+        if !grammar.flag_names(Some(op)).any(|f| f == name) {
             errors.push(unknown_flag(grammar, op, line(), at + 1));
         }
     }
@@ -484,10 +491,8 @@ pub fn parse(
         (op, host, target, parsed)
     };
     let flags = grammar
-        .global_flags
-        .iter()
-        .chain(op.flags)
-        .map(|f| (f.name, has(&flags, f.name)))
+        .flag_names(Some(op))
+        .map(|name| (name, has(&flags, name)))
         .collect();
     let request = Request {
         verb: op.verb,
@@ -557,17 +562,9 @@ fn dropping(
     }
 }
 
-fn takes_flag(grammar: &Grammar, op: &OpSpec, name: &str) -> bool {
-    grammar
-        .global_flags
-        .iter()
-        .chain(op.flags)
-        .any(|f| f.name == name)
-}
-
 fn unknown_flag(grammar: &Grammar, op: &OpSpec, line: &CommandLine, at: usize) -> Diagnostic {
     let word = &line.argv[at];
-    let flags = grammar.global_flags.iter().chain(op.flags).map(|f| f.name);
+    let flags = grammar.flag_names(Some(op));
     let d = refusal(
         ids::CLI_UNKNOWN_FLAG,
         format!("`{word}` is not a flag of `{}`", op.verb),

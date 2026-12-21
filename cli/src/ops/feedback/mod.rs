@@ -261,18 +261,10 @@ fn act_note(request: &Request, action: &str) -> Result<Outcome, String> {
     if consent.mode == ConsentMode::Never {
         return Ok(disabled_outcome(action));
     }
-    let mut note = FeedbackNote {
-        component: "exact3".to_owned(),
-        ..FeedbackNote::default()
-    };
-    if action != "checkpoint" {
-        note.area = request.string("area").map(str::to_owned);
-        note.seam = request.string("seam").map(str::to_owned);
-        note.receipt_ref = request.string("for").map(str::to_owned);
-        note.cost_min = request
-            .integer("cost-min")
-            .and_then(|v| u32::try_from(v).ok());
-    }
+    // A session can expire during redaction. Select it as soon as required fields pass.
+    let active = || resolve_or_create_active_session(cwd, consent.cohort_project_id);
+    let meta;
+    let mut note = FeedbackNote::default();
     let summary = if action == "note" {
         let kind = request
             .string("kind")
@@ -282,22 +274,19 @@ fn act_note(request: &Request, action: &str) -> Result<Outcome, String> {
                 "invalid --kind `{kind}` (expected: workaround | rough | win)"
             ));
         }
-        note.kind = kind.to_owned();
-        note.error_code = request.string("code").map(str::to_owned);
         let raw = nonempty(request, "summary")
             .ok_or("`exact feedback note` requires `--summary \"<factual line>\"`")?;
+        meta = active()?;
+        note.kind = kind.to_owned();
         redact_text(raw)
     } else {
-        note.kind = action.to_owned();
         let (label, subject, statuses) = if action == "need" {
             let cap = request
                 .string("capability")
                 .ok_or("`exact feedback need` requires `--capability <name>`")?;
-            note.capability = Some(cap.to_owned());
             ("capability", cap, "provided|by-hand|missing")
         } else {
             let stage = request.string("area").unwrap_or("milestone");
-            note.area = Some(stage.to_owned());
             ("checkpoint", stage, "smooth|rough")
         };
         let status = request
@@ -306,20 +295,38 @@ fn act_note(request: &Request, action: &str) -> Result<Outcome, String> {
         if !statuses.split('|').any(|s| s == status) {
             return Err(format!("invalid --status `{status}`"));
         }
+        meta = active()?;
+        note.kind = action.to_owned();
         note.status = Some(status.to_owned());
+        if action == "need" {
+            note.capability = Some(subject.to_owned());
+        } else {
+            note.area = Some(subject.to_owned());
+        }
         request
             .string("summary")
             .map(redact_text)
             .unwrap_or_else(|| redact_text(&format!("{label} `{subject}` ({status})")))
     };
-    let meta = resolve_or_create_active_session(cwd, consent.cohort_project_id)?;
     let sid = &meta.session_id;
     note.summary = summary.redacted;
     note.secret_matches = summary.secret_matches;
     note.high_entropy_hits = summary.high_entropy_hits;
+    let mut receipt = request.string("for");
     if action == "note" {
         add_detail(request, sid, &mut note)?;
+        note.error_code = request.string("code").map(str::to_owned);
+        receipt = receipt.or(request.string("receipt"));
     }
+    if action != "checkpoint" {
+        note.area = request.string("area").map(str::to_owned);
+        note.seam = request.string("seam").map(str::to_owned);
+        note.receipt_ref = receipt.map(str::to_owned);
+        note.cost_min = request
+            .integer("cost-min")
+            .and_then(|v| u32::try_from(v).ok());
+    }
+    note.component = "exact3".to_owned();
     note.ts = now_rfc3339();
     let saved = append_note(cwd, sid, note)?;
     let mut result = json!({ "action": action, "ok": true, "data": { "id": saved.id } });
@@ -345,30 +352,23 @@ fn add_detail(request: &Request, sid: &str, note: &mut FeedbackNote) -> Result<(
             .into_iter()
             .find(|command| command.id == id)
             .ok_or("Unknown command receipt in this session. Run `exact feedback audit --json` to list commands.")?;
-        note.receipt_ref.get_or_insert_with(|| id.to_owned());
         detail.command = Some(command);
     }
     if let Some(url) = request.string("repro-url") {
         let url = sanitize_repro_url(url).ok_or("--repro-url requires an HTTPS fixture URL")?;
         detail.repro_url = Some(scrub(&url));
     }
-    if request
-        .string("repro-input")
-        .is_some_and(|input| input.len() > 4096)
-    {
+    let input = request.string("repro-input");
+    if input.is_some_and(|s| s.len() > 4096) {
         return Err(
             "--repro-input accepts up to 4096 bytes. Use --repro-url for a larger fixture.".into(),
         );
     }
-    for (arg_name, slot) in [
-        ("expected", &mut detail.expected),
-        ("observed", &mut detail.observed),
-        ("workaround", &mut detail.workaround),
-        ("detail", &mut detail.detail),
-        ("repro-input", &mut detail.repro_input),
-    ] {
-        *slot = request.string(arg_name).map(&mut scrub);
-    }
+    detail.expected = request.string("expected").map(&mut scrub);
+    detail.observed = request.string("observed").map(&mut scrub);
+    detail.workaround = request.string("workaround").map(&mut scrub);
+    detail.detail = request.string("detail").map(&mut scrub);
+    detail.repro_input = input.map(scrub);
     if !detail.is_empty() {
         detail.exact_revision = option_env!("EXACT_SOURCE_REVISION").map(str::to_owned);
         note.detail = Some(detail);
