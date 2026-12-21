@@ -1062,6 +1062,41 @@ const out={}, serve=staticPublication(out);
 }
 
 #[test]
+fn seeded_web_entries_reject_escaped_separators_and_nul_in_paths() {
+    let source = r#"routes nav:
+  home "/" render=build
+  item "/items/:a" render=request
+  notfound render=build
+component App:
+  view:
+    text searchParam(top(nav), "q")
+"#;
+    let valid = "/gone//%2500%252F%255C/?q=%00%2F%5C";
+    let escapes = ["%00", "%2F", "%5C", "%2f", "%5c"];
+    let manifest = |url: &str| serde_json::json!({"app":{"id":"test.paths","name":"Paths"},"web_entries":[url]});
+    let js = format!(
+        r#"import {{decodedPath}} from './serve/route-pattern.js';
+assert.equal((await serve('{valid}')).status, 200);
+for (const escape of {}) assert.equal(decodedPath('/gone/a' + escape + 'b'), null);"#,
+        serde_json::json!(escapes)
+    );
+    check_publication(&manifest(valid), source, &js);
+    for escape in escapes {
+        let url = format!("/gone/a{escape}b");
+        let (dir, built) = crate::tests::build_app(&manifest(&url).to_string(), source, false);
+        assert_eq!(built.exit_code, 1, "{url}");
+        assert!(!dir.path().join("out").exists());
+        let finding = &built.findings[0];
+        assert_eq!(finding.id, "web.input-invalid");
+        let message = &finding.message;
+        assert!(
+            message.contains(&url) && message.contains(&format!("Remove {escape}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn escaped_paths_agree_across_web_readers() {
     let source = r#"routes nav:
   root "/"
