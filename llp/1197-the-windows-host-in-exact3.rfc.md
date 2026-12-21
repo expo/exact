@@ -120,7 +120,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   before sorting and paging. Return the applied term, count and page
   with the rows. Clamp the page if the directory shrinks. Request
   metadata for up to 128 entries. Keep a selection on the
-  current page by entry key. Clear it when the listing changes.
+  current page by entry key. Retire it when the listing changes.
   Filter that page in Contract without another directory read.
   Show the current name order in the folder bar. Reverse the sorted
   names before paging, including the candidate names for text search.
@@ -135,6 +135,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the current listing's parent key. Keep at most 32 parent visits in
   Contract. Store the child name, page number, name order, search and
   filter for each step. Keep up to 32 return steps for **Forward**.
+  On Back select the exact child folder by its fresh key if visible
+  on the restored page. Reveal the row once without moving focus.
+  Editing the filter, choosing another row or requesting another
+  listing cancels the return. A file of the same name cannot match.
   Offer it only when a folder of that exact name is on the visible
   page. Use the new listing's key. Restore a name search and page in
   either direction. After a content search return to the child's
@@ -866,6 +870,14 @@ value or a persisted target. A search can then reset its cursor
 in the same action without replacing the editor. When the assignment
 fails admission, name the bound state. Explain that in a display the
 direct assignment must come first.
+
+Allow a keyed change task in that display to reveal a row after a
+resource settles. Accept one `scrollIntoView` command with string or
+number literals, omitted arguments and direct reads of slots or derives.
+Reject other instructions and calls to the input action. This keeps
+focus, state and the task's trigger unchanged. [Check](../host/windows/tests/files/folder.rs)
+the visible row after a sibling disappears, the next arrow, a filter
+edit during loading and the rejected actions.
 
 Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.
