@@ -525,20 +525,23 @@ fn seeded_first_save_keeps_the_editor_and_duplicate_starts_a_new_one() {
         original,
         "first save replaced the live editor"
     );
+    assert!(
+        window.find("unsaved-indicator").is_some(),
+        "first save marked later typing clean"
+    );
     assert_eq!(window.body(), later);
-    assert!(window.find("unsaved-indicator").is_some());
     window.event("save-note", None);
     assert!(window.find("unsaved-indicator").is_none());
     assert!(window.selected("note-row-1"));
     assert_eq!(window.editor(), original);
-    sibling.tick();
+    sibling.event("reload", None);
     assert_eq!(sibling.body(), later);
 
     window.event("duplicate-btn", None);
     assert!(window.selected("note-row-3"));
     assert!(!window.selected("note-row-1"));
     assert_eq!(window.body(), later);
-    assert_ne!(window.editor(), original);
+    assert_ne!(window.editor(), original, "duplicate reused the editor");
 }
 
 impl Window {
