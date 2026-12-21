@@ -211,5 +211,15 @@ struct Probe {
     precondition(button.menu?.children.count == 2)
     button.sendAction(button.menu!.children[1] as! UIAction)
     precondition(host.choices == ["p", "", "Portrait", ""])
+
+    let decomposed = "\u{304b}\u{3099}"
+    scene.portraitTitle = "Portrait"
+    scene.values = [2: "\u{304c}", 3: decomposed]
+    scene.value = decomposed
+    sync()
+    let selected = button.menu!.children[1] as! UIAction
+    precondition(button.currentTitle == "Portrait" && selected.state == .on)
+    button.sendAction(selected)
+    precondition(host.choices.last!.utf8.elementsEqual(decomposed.utf8))
   }
 }
