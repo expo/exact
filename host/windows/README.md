@@ -28,6 +28,21 @@ the window the default title, **Exact**.
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
 
+## Protect a draft on close
+
+Enable `before-unload` on `exact-windows`. Put one `beforeunload` listener
+on the permanent root view. The app decides whether to keep the window
+open. In [Sheet](../../apps/sheet/app.contract), the action calls
+`preventDefault()` when the table has edits or the draft has changed.
+It focuses **Keep editing** and leaves the native input mounted.
+The **Discard and close** button calls `close()` to exit directly.
+
+Check the decision in the action that calls `close()`. Withdraw the offer
+when an edit arrives. Windows checks the native draft revision again
+before exiting. Finish text composition or a save before retrying Close.
+This hook covers ordinary window close requests. A crash or Windows
+shutdown can still lose work.
+
 ## Follow the Windows colour scheme
 
 Enable `system-theme` for a packaged display. Files, Player, Sheet and
@@ -538,11 +553,18 @@ and press Up. The same two values fill B2 and B3 from top to bottom.
 The draft must have exactly as many rows and columns as the selection.
 Press Escape to return to one starting cell.
 
-Paste a rectangle that fits in the grid. Each row needs the same
+Paste a rectangle in the input. Each row needs the same
 number of columns. One final line break ends the last row. The
 entire replacement, including tabs and line breaks, must fit in
 256 UTF-16 units. A longer paste leaves the previous draft intact.
 Check the draft before applying it.
+
+To paste past the edge, select one starting cell. **Apply** stays
+disabled. Check the destination at the bottom, then choose **Expand
+and apply**. Sheet adds only the rows and columns needed for the
+paste. Ctrl+Z in the grid restores the previous size and cells in
+one step. The table must still fit in 512 rows, 26 columns and
+3,072 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
@@ -552,8 +574,11 @@ Apply the draft before choosing **Save a copy** or pressing
 Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
-towards the 64 KiB limit. The original stays unchanged. The window
-still marks changes against it and discards them on close.
+towards the 64 KiB limit. The original stays unchanged. Sheet still
+asks before discarding changes when you close the window. Choose
+**Keep editing** or press Escape to return to the table. To discard
+the changes, tab from **Keep editing** to **Discard and close** and
+press Enter.
 
 Use the arrows, Home and End to move.
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
