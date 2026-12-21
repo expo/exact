@@ -1,5 +1,5 @@
 use contract_syntax::ExternalPaths;
-use contract_types::routes::under_prefix;
+use contract_types::routes::{external_conflict, under_prefix};
 use serde_json::Value;
 
 /// Keep the route restrictions identical for checking and publication.
@@ -102,19 +102,9 @@ fn read_paths(manifest: &Value, key: &str) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
-fn matches_segments<'a>(path: &str, parts: &mut impl Iterator<Item = &'a str>) -> bool {
-    path.split('/').skip(1).all(|s| {
-        parts.next().is_some_and(|p| {
-            if p.starts_with(':') {
-                !s.is_empty()
-            } else {
-                exact_route::loc::fragment_id(p).as_deref() == Some(s)
-            }
-        })
-    })
-}
-
-pub(crate) fn admit_external_paths(
+/// Refuse an entry that claims a path the static web host answers for a
+/// redirect or a route, and record the entries for link checking.
+pub fn admit_external_paths(
     file: &mut contract_syntax::File,
     manifest: &Value,
 ) -> Result<(), String> {
@@ -123,44 +113,20 @@ pub(crate) fn admit_external_paths(
         return Ok(());
     }
     if let Some(routes) = &file.routes {
-        let overlaps = |pattern: &str, document: bool| {
-            paths.prefixes.iter().any(|prefix| {
-                let mut parts = pattern
-                    .split('/')
-                    .skip(1)
-                    .chain(document.then_some("index.html"));
-                matches_segments(prefix, &mut parts)
-            })
-        };
-        let refusal = |pattern: &str| {
-            format!("Remove the web_routes.external_paths prefix that overlaps {pattern}")
-        };
-        for row in routes.rows.iter().filter(|r| !r.notfound) {
-            let document = manifest["web_routes"]["client_shell"] != true
-                && (!row.pattern.contains("/:") || row.fields.iter().any(|f| f.name == "pages"));
-            if overlaps(&row.pattern, document) {
-                return Err(refusal(&row.pattern));
-            }
-        }
-        for redirect in &routes.redirects {
-            let pattern = redirect.from_pattern.as_str();
-            // The router matches a source as written. The static host serves its
-            // canonical path and decodes segments only for parameterized redirects.
-            let served = exact_route::canonical(pattern);
-            for source in [pattern, served.as_str()] {
-                if overlaps(source, false) {
-                    return Err(refusal(pattern));
-                }
-                for path in &paths.exact {
-                    let mut parts = source.split('/').skip(1);
-                    if path == source
-                        || (source.contains("/:")
-                            && matches_segments(path, &mut parts)
-                            && parts.next().is_none())
-                    {
-                        return Err(format!("Remove {path} from web_routes.external_exact because it matches redirect {pattern}"));
-                    }
-                }
+        let shell = manifest["web_routes"]["client_shell"] == true;
+        // A route with `pages=` waits for its evaluated page list (`check_table`).
+        let rows = routes
+            .rows
+            .iter()
+            .filter(|r| !r.notfound && !r.fields.iter().any(|f| f.name == "pages"))
+            .map(|r| (&r.pattern, false, !shell && !r.pattern.contains("/:")));
+        let redirects = routes
+            .redirects
+            .iter()
+            .map(|r| (&r.from_pattern, true, false));
+        for (pattern, redirect, document) in rows.chain(redirects) {
+            if let Some(refusal) = external_conflict(&paths, pattern, redirect, None, document) {
+                return Err(refusal);
             }
         }
     } else if paths.exact.iter().any(|path| path == "/") {

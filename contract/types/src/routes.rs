@@ -12,7 +12,7 @@ mod guards;
 #[path = "routes_sheets.rs"]
 mod sheets;
 pub(super) use guards::check_route_guards;
-pub use guards::{external_link, under_prefix};
+pub use guards::{external_conflict, external_link, host_serves, under_prefix};
 #[path = "routes_pages.rs"]
 mod pages;
 pub(super) use pages::pages_source;
@@ -107,23 +107,19 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
             routes.rows.get(e.route).map_or(routes.span, |r| r.span),
         );
     }
-    // This check runs again with the evaluated domains of static routes.
+    // A route with `pages=` claims the pages of its list, which the pass with
+    // evaluated domains supplies.
     if let Some(paths) = file
         .vnext()
-        .map(|v| &v.external_paths.exact)
+        .map(|v| &v.external_paths)
         .filter(|p| !p.is_empty())
     {
-        let index = table.pattern_index(|| {});
-        for path in paths {
-            if let Some(row) = index.lookup(path, || {}) {
-                let pattern = &table.routes[row].pattern;
-                return err(
-                    "route-pattern",
-                    format!(
-                        "Remove {path} from web_routes.external_exact because it matches {pattern}"
-                    ),
-                    routes.rows[row].span,
-                );
+        for (row, route) in routes.rows.iter().zip(&table.routes) {
+            let values = route.allowed_values.as_deref();
+            let pages = row.fields.iter().any(|f| f.name == "pages");
+            let conflict = || guards::external_conflict(paths, &row.pattern, false, values, true);
+            if let Some(message) = pages.then(conflict).flatten() {
+                return err("route-pattern", message, row.span);
             }
         }
     }

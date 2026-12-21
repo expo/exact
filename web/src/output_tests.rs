@@ -475,8 +475,8 @@ component App:
 fn seeded_static_host_canonicalizes_like_route_admission() {
     let parts = [
         "/", "/", "\\", ".", "..", "%2e", "%2E", ".%2e", "%2E.", "%2e%2E", "?", "#", " ", "\t",
-        "\n", "\r", "\0", "\x7f", "%", "%64", "é", "\"", "<", "^", "`", "{", "|", "'", "+", ":id",
-        "de", "old", "a.b",
+        "\n", "\r", "\0", "\x7f", "%", "%64", "%2F", "%2f", "%5C", "é", "\"", "<", "^", "`", "{",
+        "|", "'", "+", ":id", "de", "old", "a.b",
     ];
     let mut seed = 7067u32;
     let mut next = |n| {
@@ -513,6 +513,18 @@ for (const [raw, rust] of {}) {{
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The reviewed cases and the first generated rows of the differential check;
+/// the hourly run covers 100,000 pairs (`external_paths_tests`).
+#[test]
+fn seeded_external_entries_are_refused_as_the_static_host_serves_them() {
+    use crate::external_paths_tests::{cases, differential};
+    let counts = differential(&cases(1_000));
+    assert!(
+        counts.refused >= 100 && counts.accepted >= 100 && counts.exception >= 2,
+        "{counts:?}"
     );
 }
 
