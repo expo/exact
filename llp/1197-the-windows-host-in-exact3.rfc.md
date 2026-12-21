@@ -120,7 +120,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   before sorting and paging. Return the applied term, count and page
   with the rows. Clamp the page if the directory shrinks. Request
   metadata for up to 128 entries. Keep a selection on the
-  current page by entry key. Clear it when the listing changes.
+  current page by entry key. Retire it when the listing changes.
   Filter that page in Contract without another directory read.
   Show the current name order in the folder bar. Reverse the sorted
   names before paging, including the candidate names for text search.
@@ -135,6 +135,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the current listing's parent key. Keep at most 32 parent visits in
   Contract. Store the child name, page number, name order, search and
   filter for each step. Keep up to 32 return steps for **Forward**.
+  On Back select the exact child folder by its fresh key if visible
+  on the restored page. Reveal the row once without moving focus.
+  Editing the filter, choosing another row or requesting another
+  listing cancels the return. A file of the same name cannot match.
   Offer it only when a folder of that exact name is on the visible
   page. Use the new listing's key. Restore a name search and page in
   either direction. After a content search return to the child's
@@ -250,14 +254,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the list index, including estimates for unmeasured rows. Return the
   displayed list node, row top and height. A query cannot move the
   [addressed window or its siblings](../engine/core-plan/src/state/list/revealed_tests.rs).
-  The presenter owns the actual scroll offset.
+  The presenter owns the actual scroll offset. On a locally drawn
+  display with keyed scrolling, keep the list's measured anchor
+  when applying the revision. Rows measured above the reading
+  position can move its offset without moving its text. Read the
+  settled position before applying new commands. Never send it
+  back as another scroll.
   - Select `list-seek` for the seven-argument keyed form of
     `scrollIntoView`. Keep the request in action order on both button
     presses and key events. Resolve its key after applying the revision
     that changes the rows. Use the vertical start, center, end, nearest
     or explicit offset. The preview moves immediately and ignores
-    inline alignment. Check fixed-height rows. A variable-height list
-    may need a second adjustment after measurement.
+    inline alignment. After a seek moves the list, resolve the key
+    once more against the measured window. Correct the offset only
+    for the same list node and generation. A later scroll on that
+    list [cancels the correction](../host/linux/src/host/stage_tests.rs).
+    A fixed-height row at its destination needs no further scroll.
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
@@ -321,6 +333,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   picture. Page Up and Page Down move that pane independently of
   the timeline. Offer Latest in the unfiltered thread. End reveals
   the last message in the current list, including filtered results.
+  Offer continuous reading in the unfiltered conversation. Start
+  at the selected message. Virtualize the full bodies and show
+  image counts without decoding. Page through the focused list,
+  including within a single reply taller than the viewport.
+  Let Details select a message by its original number and Escape
+  restore the starting selection. Editing the search ends reading.
   Opening history cannot issue a network request.
   [Filter at the end of the list](../host/windows/tests/chat/app.rs)
   and verify that the first reply is fully visible. Copy a reply
@@ -597,6 +615,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Drop pending frames on replacement and reject callbacks from a
     previous load, including replay. [Check](../host/windows/tests/player/app.rs)
     audio to video to audio, pause, painted pixels and late errors.
+  - Let Player expand a video into the space used by its queue.
+    Keep the video mounted so a paused frame and its playback
+    position survive expansion and resize. Move focus to the size
+    button when hiding the queue. Keep playback controls reachable.
+    Escape restores the playing row. Changing tracks reveals the new
+    row. Repeating a track keeps the chosen size.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
@@ -653,6 +677,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - Offer to sum two or more selected cells in one column or row.
+    Name the destination immediately below or to the right. Require
+    empty source text there and an empty draft. Keep fill, copy and
+    revision warnings visible. Insert the formula as one undoable
+    edit and reveal its cell. [Check both directions and a late
+    click after typing](../host/windows/tests/sheet/history.rs).
   - Within one calculation, retain at most one completed summary
     per pair of column endpoints. Reuse it for an equal rectangle
     or extend it down from the same first row. Visit new cells in
@@ -854,6 +884,14 @@ value or a persisted target. A search can then reset its cursor
 in the same action without replacing the editor. When the assignment
 fails admission, name the bound state. Explain that in a display the
 direct assignment must come first.
+
+Allow a keyed change task in that display to reveal a row after a
+resource settles. Accept one `scrollIntoView` command with string or
+number literals, omitted arguments and direct reads of slots or derives.
+Reject other instructions and calls to the input action. This keeps
+focus, state and the task's trigger unchanged. [Check](../host/windows/tests/files/folder.rs)
+the visible row after a sibling disappears, the next arrow, a filter
+edit during loading and the rejected actions.
 
 Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.
@@ -5802,8 +5840,18 @@ extra mark when the body no longer starts with U+FEFF.
 Attach the native File menu only to a window with a document. Measure
 the client area after attaching it. Give the field and its text service
 first refusal on keys. For Open or Ctrl+O, start the same executable
-without paths. Its picker runs independently so the current window can
-keep saving and handling errors. Save queues the same operation as Ctrl+S.
+without paths. For New or Ctrl+N, start it with only `--new`. Both
+pickers run independently so the current window can keep saving and
+handling errors. Cancel leaves the current document untouched.
+
+New takes one unused name. On the document worker, share the
+[creation path](../host/windows/form/src/document.rs) with Save As.
+Acquire the lease, flush and publish an empty file without replacement,
+verify its contents and keep the lease for editing. Refuse an occupied
+name. Leave the new file in place even if the user types nothing.
+[Check creation and a collision](../host/windows/form/tests/document.rs).
+
+Save queues the same operation as Ctrl+S.
 Close and Ctrl+W follow the window close path. [Check the menu, queued
 edit and held close key](../host/windows/form/tests/desktop/actions.rs).
 
