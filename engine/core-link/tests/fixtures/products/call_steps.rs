@@ -26,14 +26,13 @@ impl Step {
 
 /// The rows `id => step` of one of the evaluator's selection tables.
 /// A group can put an arity and another arrow before its first row.
-/// A call can name the method and its arguments after the step.
 fn rows(source: &'static str, opening: &str) -> Vec<(&'static str, &'static str)> {
     let table = source.split(opening).nth(1);
     let table = table.and_then(|t| t.split("\n}").next()).unwrap();
     let row = |pair: &'static str| {
         let (prefix, step) = pair.rsplit_once("=>")?;
         let id = prefix.split_whitespace().next_back()?;
-        Some((id, step.split(':').next()?.trim()))
+        Some((id, step.trim()))
     };
     table.split(',').filter_map(row).collect()
 }

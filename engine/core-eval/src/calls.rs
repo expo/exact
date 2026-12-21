@@ -57,15 +57,15 @@ impl Args<'_> {
     }
 }
 macro_rules! roster {
-    (pure { $($pure:ident => $step:ident $(: $method:ident $args:tt)?,)+ } $($rest:tt)*) => {
+    (pure { $($pure:ident => $step:ident,)+ } $($rest:tt)*) => {
         /// Whether a library entry's answer is its arguments' alone.
         #[inline]
         pub fn pure(call: Stdlib) -> bool {
             matches!(call, $(Stdlib::$pure)|+)
         }
-        roster!($($pure => $step $(: $method $args)?,)+ $($rest)*);
+        roster!($($pure => $step,)+ $($rest)*);
     };
-    ($($id:ident => $name:ident $(: $method:ident $args:tt)?),+ $(,)?) => {
+    ($($id:ident => $name:ident),+ $(,)?) => {
         pub(crate) fn resolve_call(f: Stdlib) -> Option<(Handler, &'static str)> {
             match f {
                 $(Stdlib::$id => Some(($name, concat!("calls::", stringify!($name)))),)+
@@ -76,25 +76,13 @@ macro_rules! roster {
         pub fn handler(f: Stdlib) -> Option<Handler> {
             resolve_call(f).map(|(handler, _)| handler)
         }
-        roster!(@steps $($id => $name $(: $method $args)?),+);
+        roster!(@steps $($id => $name),+);
     };
-    (@invoke $a:expr, $name:ident) => {
-        $a.$name()
-    };
-    (@invoke $a:expr, $name:ident : $method:ident $args:tt) => {
-        $a.$method $args
-    };
-    (@steps $($id:ident => $name:ident $(: $method:ident $args:tt)?),+) => {
+    (@steps $($id:ident => $name:ident),+) => {
         $(pub fn $name(f: &mut Frame<'_>, step: &Step) -> Result<(), Trap> {
             let n = Stdlib::$id.arity();
             let at = f.arguments(n).ok_or(Trap::Arity { pc: step.pc, expected: n })?;
-            let value = roster!(@invoke Args {
-                plan: f.plan,
-                scope: f.scope,
-                values: &f.stack[at..],
-                pc: step.pc,
-                steps: &mut f.fuel.lists,
-            }, $name $(: $method $args)?)?;
+            let value = Args { plan: f.plan, scope: f.scope, values: &f.stack[at..], pc: step.pc, steps: &mut f.fuel.lists }.$name()?;
             if n > 0 {
                 f.stack[at] = value;
                 f.stack.truncate(at + 1);
@@ -141,8 +129,7 @@ fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
 }
 roster! {
     pure {
-        ToFixed => to_fixed: formatted(format::fixed),
-        FormatTime => format_time,
+        ToFixed => to_fixed, FormatTime => format_time,
         ToString => to_string,
         Length => length,
         Range => range,
@@ -154,14 +141,14 @@ roster! {
         Concat => concat,
         At => at,
         First => first,
-        Max => max: binary(exact_stdlib::number::js_max),
+        Max => max,
         Trim => trim,
-        Min => min: binary(exact_stdlib::number::js_min),
-        Floor => floor: unary(crate::float::floor),
+        Min => min,
+        Floor => floor,
         IsEmpty => is_empty,
         IndexOf => index_of,
-        Round => round: unary(exact_stdlib::number::js_round),
-        Ceil => ceil: unary(crate::float::ceil),
+        Round => round,
+        Ceil => ceil,
         StartsWith => starts_with,
         ReplaceAll => replace_all,
         EscapeHtml => escape_html,
@@ -171,39 +158,30 @@ roster! {
         EndsWith => ends_with,
         Flat => flat,
         Sum => sum,
-        ToLowerCase => to_lower_case: mapped_ascii(
-            u8::is_ascii_uppercase, u8::to_ascii_lowercase, exact_stdlib::text::lowercase_bounded,
-        ),
-        ToUpperCase => to_upper_case: mapped_ascii(
-            u8::is_ascii_lowercase, u8::to_ascii_uppercase, exact_stdlib::text::uppercase_bounded,
-        ),
-        Sin => sin: unary(math::sin),
-        Cos => cos: unary(math::cos),
+        ToLowerCase => to_lower_case,
+        ToUpperCase => to_upper_case,
+        Sin => sin,
+        Cos => cos,
         CalendarDiff => calendar_diff,
-        FormatDecimal => format_decimal: formatted(format::decimal),
-        FormatDate => format_date: localized(format::format_date),
-        FormatNumber => format_number: localized(format::format_number),
-        FormatDay => format_day: localized(format::format_day),
+        FormatDecimal => format_decimal,
+        FormatDate => format_date,
+        FormatNumber => format_number,
+        FormatDay => format_day,
     }
-    Top => top,
-    Push => push: redirect("push", exact_route::push),
-    Go => go: redirect("go", exact_route::go),
-    Open => open: redirect("open", exact_route::open),
-    Select => select, Stack => stack,
-    Back => back: verb("back", exact_route::back),
-    SearchParam => search_param, Replace => replace, Reset => reset,
+    Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
+    Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
     PerformanceNow => performance_now,
     Depth => depth,
     Params => params,
     Fragment => fragment,
-    Frame => frame: geometry(Stdlib::Frame),
-    RangeFrame => range_frame: geometry(Stdlib::RangeFrame),
-    Measure => measure: geometry(Stdlib::Measure),
+    Frame => frame,
+    RangeFrame => range_frame,
+    Measure => measure,
     T => t,
 }
 
 // Only hosts with a point reader link this step through lower_linked.
-roster!(@steps ElementFromPoint => element_from_point: geometry(Stdlib::ElementFromPoint));
+roster!(@steps ElementFromPoint => element_from_point);
 
 impl Args<'_> {
     fn routing(&self) -> Result<&super::routes::Routes, Trap> {
@@ -260,22 +238,29 @@ impl Args<'_> {
         bounds::check(&value, self.pc)?;
         Ok(value)
     }
-    fn redirect(
-        &mut self,
-        intent: &str,
-        change: impl FnOnce(
-            &exact_route::Table,
-            exact_route::Router,
-            &str,
-        ) -> (exact_route::Router, Option<exact_route::Refusal>),
-    ) -> Result<Value, Trap> {
+    fn back(&mut self) -> Result<Value, Trap> {
+        self.verb("back", exact_route::back)
+    }
+    fn push(&mut self) -> Result<Value, Trap> {
         let arg = self.routing()?.resolve_redirect(self.text(1)?);
-        self.verb(intent, |table, router| change(table, router, &arg))
+        self.verb("push", |table, router| {
+            exact_route::push(table, router, &arg)
+        })
+    }
+    fn go(&mut self) -> Result<Value, Trap> {
+        let arg = self.routing()?.resolve_redirect(self.text(1)?);
+        self.verb("go", |table, router| exact_route::go(table, router, &arg))
     }
     fn select(&mut self) -> Result<Value, Trap> {
         let arg = self.text(1)?.to_owned();
         self.verb("select", |table, router| {
             exact_route::select(table, router, &arg)
+        })
+    }
+    fn open(&mut self) -> Result<Value, Trap> {
+        let arg = self.routing()?.resolve_redirect(self.text(1)?);
+        self.verb("open", |table, router| {
+            exact_route::open(table, router, &arg)
         })
     }
     fn replace(&mut self) -> Result<Value, Trap> {
@@ -306,19 +291,45 @@ impl Args<'_> {
             .map(Value::Number)
             .ok_or_else(|| self.mismatch())
     }
-    fn geometry(&mut self, op: Stdlib) -> Result<Value, Trap> {
-        self.scope.geometry(op, self.values, self.pc)
+    fn range_frame(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::RangeFrame, self.values, self.pc)
     }
-    fn formatted(&self, format: fn(&[Value]) -> Option<Value>) -> Result<Value, Trap> {
-        format(self.values).ok_or_else(|| self.mismatch())
+    fn frame(&mut self) -> Result<Value, Trap> {
+        self.scope.geometry(Stdlib::Frame, self.values, self.pc)
+    }
+    fn measure(&mut self) -> Result<Value, Trap> {
+        self.scope.geometry(Stdlib::Measure, self.values, self.pc)
+    }
+    fn element_from_point(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ElementFromPoint, self.values, self.pc)
+    }
+    fn formatted(&self, value: Option<Value>) -> Result<Value, Trap> {
+        value.ok_or_else(|| self.mismatch())
     }
     /// A localized entry's last argument is its format locale, and the core evaluates
     /// `en-US`, which the compiler writes as `""`.
-    fn localized(&self, format: fn(&[Value]) -> Option<Value>) -> Result<Value, Trap> {
-        match self.values.last() {
-            Some(locale) if locale.as_str() == Some("") => self.formatted(format),
+    fn en_us(&self) -> Result<&[Value], Trap> {
+        match self.values.split_last() {
+            Some((locale, _)) if locale.as_str() == Some("") => Ok(self.values),
             _ => Err(self.mismatch()),
         }
+    }
+    fn to_fixed(&self) -> Result<Value, Trap> {
+        self.formatted(format::fixed(self.values))
+    }
+    fn format_decimal(&self) -> Result<Value, Trap> {
+        self.formatted(format::decimal(self.values))
+    }
+    fn format_date(&self) -> Result<Value, Trap> {
+        self.formatted(format::format_date(self.en_us()?))
+    }
+    fn format_number(&self) -> Result<Value, Trap> {
+        self.formatted(format::format_number(self.en_us()?))
+    }
+    fn format_day(&self) -> Result<Value, Trap> {
+        self.formatted(format::format_day(self.en_us()?))
     }
     fn format_time(&self) -> Result<Value, Trap> {
         let two_digit = match (self.text(2)?, self.text(3)?) {
@@ -373,11 +384,25 @@ impl Args<'_> {
             Value::str(&out)
         })
     }
-    fn unary(&self, apply: fn(f64) -> f64) -> Result<Value, Trap> {
-        Ok(Value::Number(apply(self.number(0)?)))
+    fn to_lower_case(&self) -> Result<Value, Trap> {
+        self.mapped_ascii(
+            u8::is_ascii_uppercase,
+            u8::to_ascii_lowercase,
+            exact_stdlib::text::lowercase_bounded,
+        )
     }
-    fn binary(&self, apply: fn(f64, f64) -> f64) -> Result<Value, Trap> {
-        Ok(Value::Number(apply(self.number(0)?, self.number(1)?)))
+    fn to_upper_case(&self) -> Result<Value, Trap> {
+        self.mapped_ascii(
+            u8::is_ascii_lowercase,
+            u8::to_ascii_uppercase,
+            exact_stdlib::text::uppercase_bounded,
+        )
+    }
+    fn sin(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::sin(self.number(0)?)))
+    }
+    fn cos(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::cos(self.number(0)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
         Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
@@ -488,7 +513,10 @@ impl Args<'_> {
         let first = self.items(0)?.first().cloned();
         Ok(first.map_or(Value::NONE, Value::some))
     }
-
+    fn max(&mut self) -> Result<Value, Trap> {
+        let n = exact_stdlib::number::js_max(self.number(0)?, self.number(1)?);
+        Ok(Value::Number(n))
+    }
     fn trim(&mut self) -> Result<Value, Trap> {
         let text = self.text(0)?;
         let trimmed = exact_stdlib::text::trim(text);
@@ -498,7 +526,13 @@ impl Args<'_> {
             Value::str(trimmed)
         })
     }
-
+    fn min(&mut self) -> Result<Value, Trap> {
+        let n = exact_stdlib::number::js_min(self.number(0)?, self.number(1)?);
+        Ok(Value::Number(n))
+    }
+    fn floor(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Number(crate::float::floor(self.number(0)?)))
+    }
     fn is_empty(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(match &self.values[0] {
             Value::List(xs) => xs.is_empty(),
@@ -515,7 +549,13 @@ impl Args<'_> {
         };
         Ok(Value::Number(n))
     }
-
+    fn round(&mut self) -> Result<Value, Trap> {
+        let n = exact_stdlib::number::js_round(self.number(0)?);
+        Ok(Value::Number(n))
+    }
+    fn ceil(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Number(crate::float::ceil(self.number(0)?)))
+    }
     fn starts_with(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(self.text(0)?.starts_with(self.text(1)?)))
     }
