@@ -499,17 +499,37 @@ fn compile_loaded_lowered_with_holes(
             let reserved = options["reserved_literals"] == true;
             let enabled = reserved && sources.allow_web_options;
             if sources.allow_web_options {
-                for row in routes.rows.iter().filter(|r| r.pattern.contains('%')) {
-                    if exact_route::loc::url::web_path_key(&row.pattern, true).is_none() {
-                        let err = contract_lower::LowerError {
-                            id: "route-pattern",
-                            message: format!(
-                                "Use valid UTF-8 escapes without separators or NUL in {}",
-                                row.pattern
-                            ),
-                            span: row.span,
-                        };
-                        return Err(vec![sources.resolve(err.into())]);
+                let invalid =
+                    |path: &str| exact_route::loc::url::web_path_key(path, true).is_none();
+                let refuse = |name: &str, span| {
+                    let err = contract_lower::LowerError {
+                        id: "route-pattern",
+                        message: format!(
+                            "Use valid UTF-8 escapes without separators or NUL in {name}"
+                        ),
+                        span,
+                    };
+                    vec![sources.resolve(err.into())]
+                };
+                for row in &routes.rows {
+                    if row.pattern.contains('%') && invalid(&row.pattern) {
+                        return Err(refuse(&row.pattern, row.span));
+                    }
+                }
+                for row in &routes.redirects {
+                    let from = &row.from_pattern;
+                    if !from.contains('%') {
+                        continue;
+                    }
+                    // The host matches literal redirects by spelling. In a capture
+                    // pattern, empty literals between slashes are significant.
+                    let path = exact_route::canonical(from);
+                    if path.contains("/:")
+                        && path
+                            .split('/')
+                            .any(|part| part.contains('%') && invalid(&format!("/{part}")))
+                    {
+                        return Err(refuse(&format!("redirect {from}"), row.span));
                     }
                 }
             }
