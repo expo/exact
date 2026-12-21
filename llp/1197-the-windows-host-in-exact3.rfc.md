@@ -696,6 +696,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     before calculation. [Check](../host/windows/tests/sheet/app.rs)
     overlapping fills on both axes, a full grid, export, reopening,
     the length limit at Z and undo.
+  - Keep every fill in the undo history. During replay of the applied
+    prefix, skip a fill if the next fill or clear covers its entire
+    rectangle and either clears it or fills in the same direction.
+    Intervening pastes supply their own text. A fill in the other
+    direction can read the earlier result along its starting edge.
+    [Check both directions and undo at 128 edits](../host/windows/tests/sheet/history.rs).
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
