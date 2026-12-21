@@ -291,6 +291,14 @@ where
         Ok(Some((projection.tables, images, vectors, list_parents)))
     }
 
+    /// The frame still describes the rows while only the native offset has moved.
+    pub fn current_image_frame(&self) -> Option<exact_scene::Header> {
+        let status = &self.view.status;
+        let clean = !status.dirty() && !status.recovering();
+        (self.view.last.is_some() && (clean || status.offset_only(self.session.as_ref()?.core())))
+            .then(|| self.view.scene.snapshot().header)
+    }
+
     /// Snapshot all currently mounted `Image` and `Svg`/`SvgPart` side rows for hosts that
     /// project companion image/vector tables.
     pub fn image_and_vector_rows(&self) -> Result<(Vec<ImageNodeRow>, Vec<VectorNodeRow>), String> {
@@ -298,17 +306,11 @@ where
             return Ok((Vec::new(), Vec::new()));
         };
         let style_reader = session.style_reader();
-        let owned;
-        let numbers = if !self.view.status.dirty()
-            && !self.view.status.recovering()
-            && self.view.last.is_some()
-        {
-            &self.view.numbers
-        } else {
-            (_, owned) = self.view.project::<EDITS>(&style_reader)?;
-            &owned
-        };
-        self.collect_image_and_vector_rows(&style_reader, numbers)
+        if self.current_image_frame().is_some() {
+            return self.collect_image_and_vector_rows(&style_reader, &self.view.numbers);
+        }
+        let (_, numbers) = self.view.project::<EDITS>(&style_reader)?;
+        self.collect_image_and_vector_rows(&style_reader, &numbers)
     }
 
     fn image_source(

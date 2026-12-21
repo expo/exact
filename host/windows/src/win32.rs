@@ -261,6 +261,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         caption: app.program.caption.then(Default::default),
         ..Default::default()
     };
+    #[cfg(feature = "player")]
+    if C::TEXT_EXPORT {
+        targets.copies.lock().unwrap().playlist = app.calls.playlist_names().cloned();
+    }
     #[cfg(not(feature = "fields"))]
     let (tx, rx) = channel(256);
     #[cfg(feature = "fields")]

@@ -72,6 +72,7 @@ fields = [
 ]
 field-markdown = ["fields", "exact-windows-editor/markdown"]
 player = [
+    "text-export",
     "system-theme",
     "list-seek",
     "windows-sys/Win32_System_SystemServices",

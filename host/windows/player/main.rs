@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 use exact_plan::{Plan, Value};
-use exact_windows::{Answer, AudioFile, AudioFiles, Calls, Sources};
+use exact_windows::{Answer, AudioFile, AudioFiles, Calls, PlaylistNames, Sources};
 use std::{collections::HashMap, path::PathBuf};
 
 #[cfg(test)]
@@ -18,6 +18,7 @@ fn plan() -> Result<Plan, String> {
 
 struct Playlist {
     files: AudioFiles,
+    names: Option<PlaylistNames>,
     rows: Vec<(String, String, &'static str)>,
 }
 
@@ -55,6 +56,7 @@ impl Playlist {
         }
         Ok(Self {
             files: files.into(),
+            names: PlaylistNames::new(&paths),
             rows,
         })
     }
@@ -85,43 +87,27 @@ fn selected_tracks(paths: &[PathBuf]) -> Result<Vec<&std::path::Path>, String> {
     let Some(list) = list else { return Ok(media) };
     let bytes = exact_windows::snapshot(list, 65536, "Choose a playlist up to 64 KiB.")?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "Save the playlist in UTF-8.")?;
-    let mut ordered = Vec::new();
-    let mut names = Vec::new();
-    for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
-        if line.is_empty()
-            || line.trim() != line
-            || line.encode_utf16().count() > 255
-            || line
-                .chars()
-                .any(|c| c.is_control() || r#"<>:"/\|?*#%"#.contains(c) || c == '\u{feff}')
-        {
-            return Err("Use one filename per line without folders, URLs or directives.".into());
-        }
-        let key = line.to_uppercase();
-        if names.contains(&key) {
-            return Err("Use each filename only once in a playlist.".into());
-        }
-        names.push(key);
-        let index = media
-            .iter()
-            .position(|path| path.file_name().and_then(|name| name.to_str()) == Some(line))
-            .ok_or("Select every track in the playlist with its exact filename.")?;
-        ordered.push(media.swap_remove(index));
-    }
-    if !media.is_empty() {
-        return Err("Select only the tracks listed in the playlist.".into());
-    }
-    Ok(ordered)
+    let names = PlaylistNames::new(&media).ok_or("Choose unique, plain media filenames.")?;
+    let order = names
+        .order(text)
+        .ok_or("Use one exact filename per line and select all and only the listed tracks.")?;
+    Ok(order.into_iter().map(|i| media[i]).collect())
 }
 
 impl Sources for Playlist {
     const NAMES: &'static [&'static str] = &["playlist"];
+    const TEXT_EXPORT: bool = true;
+    const MANIFEST: Option<&'static str> = Some(include_str!("../../../apps/player/app.json"));
     const MEDIA_KEYS: bool = true;
     const VIDEO: bool = true;
     const MEDIA_TIME: bool = true;
     const MEDIA_SEEK: bool = true;
     const SYSTEM_PLAYBACK: bool = true;
     const SYSTEM_TRACKS: bool = true;
+
+    fn playlist_names(&self) -> Option<&PlaylistNames> {
+        self.names.as_ref()
+    }
 
     fn audio(&self) -> Option<&AudioFiles> {
         Some(&self.files)
@@ -133,8 +119,18 @@ impl Calls for Playlist {
         let tracks = self
             .rows
             .iter()
-            .map(|(id, title, format)| {
-                Value::record(vec![Value::str(id), Value::str(title), Value::str(format)])
+            .enumerate()
+            .map(|(i, (id, title, format))| {
+                let name = self
+                    .names
+                    .as_ref()
+                    .map_or("", |names| names.names()[i].as_str());
+                Value::record(vec![
+                    Value::str(id),
+                    Value::str(title),
+                    Value::str(format),
+                    Value::str(name),
+                ])
             })
             .collect();
         answer.give(Ok(Value::record(vec![Value::list(tracks)])));
