@@ -36,19 +36,8 @@ pub struct Control {
     pub rect: Rect,
     /// What its clipping ancestors let through.
     pub clip: Rect,
-    /// The keys can still reach a control that ignores the pointer.
+    /// Pointer input skips this control even when the keyboard can reach it.
     pub pointer_ignored: bool,
-}
-
-impl Control {
-    /// The topmost control at this pixel of the presented frame.
-    /// A disabled control still shields the controls below it.
-    pub fn hit(controls: &[Self], x: i32, y: i32) -> Option<u32> {
-        controls
-            .iter()
-            .rfind(|c| !c.pointer_ignored && c.rect.intersect(c.clip).contains(x, y))
-            .map(|c| c.node)
-    }
 }
 
 /// A scrolling box: its port on the display, and its content's height and painted offset.
