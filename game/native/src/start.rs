@@ -41,6 +41,8 @@ pub struct Start<G: Game> {
     stops_on_refused_save: bool,
     pictures: Option<(PathBuf, Add)>,
     shaders: Option<std::sync::Arc<[u8]>>,
+    /// Set by `run_saving_on_signals` alone.
+    watch: Option<&'static dyn crate::signals::Watch>,
 }
 
 impl<G: Game> Clone for Start<G> {
@@ -56,6 +58,7 @@ impl<G: Game> Clone for Start<G> {
             stops_on_refused_save: self.stops_on_refused_save,
             pictures: self.pictures.clone(),
             shaders: self.shaders.clone(),
+            watch: self.watch,
         }
     }
 }
@@ -76,6 +79,7 @@ impl<G: Game> Start<G> {
             stops_on_refused_save: false,
             pictures: None,
             shaders: None,
+            watch: None,
         }
     }
 
@@ -154,6 +158,16 @@ impl<G: Game> Start<G> {
             stops_on_refused_save: true,
             ..self
         }
+    }
+
+    /// The world of this start closes on a signal through `watch`.
+    pub(crate) fn watched(mut self, watch: &'static dyn crate::signals::Watch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    pub(crate) fn watch(&self) -> Option<&'static dyn crate::signals::Watch> {
+        self.watch
     }
 
     pub(crate) fn keeps_saves(&self) -> bool {

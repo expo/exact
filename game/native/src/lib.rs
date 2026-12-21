@@ -334,6 +334,35 @@ pub fn run_overlay<G: Game<Args: Send>>(
     }
 }
 
+/// Runs a game by `run`, such as `run` itself or a closure that calls
+/// `run_overlay`, and then ends the process: with status 0 if `run` succeeded,
+/// and 1 otherwise. Call it once, as `main`'s only work.
+///
+/// On Unix it first takes SIGTERM and SIGINT for the rest of the process, so
+/// that a terminal's Ctrl-C or a `kill` does not lose the last turns of a game
+/// with a store. The first of these signals closes the live window or
+/// offscreen world, waits up to 10 s for its save, and then ends the process by
+/// that signal, or with status 1 and the reason. A second signal, or one while
+/// no world with a store runs (a held run included), ends the process at once.
+/// A signal the process ignored before now ends it; a handler installed
+/// without `signal-hook` still runs. One world at a time runs under it.
+/// Elsewhere it only runs the game.
+pub fn run_saving_on_signals<G: Game>(
+    mut options: Options<G>,
+    run: impl FnOnce(Options<G>) -> ExitCode,
+) -> ! {
+    let code = match signals::own() {
+        Ok(watch) => {
+            if let Some(watch) = watch {
+                options.start = options.start.watched(watch);
+            }
+            run(options)
+        }
+        Err(error) => ended(Err(error)),
+    };
+    std::process::exit(if code == ExitCode::SUCCESS { 0 } else { 1 })
+}
+
 /// Runs `command` on executor `E`.
 fn run_command<E: Executor, G: Game<Args: Send>>(
     options: Options<G>,
@@ -391,21 +420,21 @@ fn offscreen_by<G: Game<Args: Send>>(
     let events = std::sync::Arc::new(events);
     let wake = Some(Wake::new(&events));
     let fix = "Give --seconds to wait for the save.";
-    let (end, watch) = signals::watch(options.start.keeps_saves(), &events, fix)?.unzip();
+    let watching = signals::live(&options.start, false, &events, fix)?;
     let tell = move |told: Told| {
         if !matches!(told, Ok(Note::PointerWanted(_) | Note::Surface)) {
-            let note = told.unwrap_or_else(Note::Stopped);
-            if let (Some(end), Note::Closed(_) | Note::Stopped(_)) = (&end, &note) {
-                let _ = end.send(matches!(note, Note::Closed(_)));
-            }
-            drop(notes.send(note));
+            drop(notes.send(told.unwrap_or_else(Note::Stopped)));
         }
     };
     let make = move |pixels, _: Option<()>| make(pixels);
     let world = spawn_by::<G, ()>(options, &command, make, rx, wake, tell, || {}, None, None)?;
     let note = wait_offscreen(&events, &note, command.seconds);
+    let _ = world.join();
     // Only after the world has ended may a signal end the process at once.
-    let _ = (world.join(), watch);
+    if let Some((end, live)) = watching {
+        let _ = end.send(matches!(note, Some(Note::Closed(_))));
+        live.settle();
+    }
     report(note.ok_or("the world ended without a note")?, started)
 }
 

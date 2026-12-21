@@ -290,23 +290,11 @@ fn quit<W, B>(
     if !side.state.1 {
         side.close();
     }
-    let fix = "Close the window before quitting to wait for the save.";
-    last_note(last, wait, "the quit", fix)
-}
-
-/// Waits no longer than `wait` after `cause` for the world's last note: whether
-/// it wrote its store. A world that stopped has printed why.
-pub(crate) fn last_note(
-    last: &Receiver<bool>,
-    wait: Duration,
-    cause: &str,
-    fix: &str,
-) -> Result<(), String> {
     match last.recv_timeout(wait) {
         Ok(true) => Ok(()),
         Ok(false) => Err(String::new()),
         Err(RecvTimeoutError::Timeout) => Err(format!(
-            "the world did not close within {} s of {cause}. The last save is unconfirmed. {fix}",
+            "the world did not close within {} s of the quit. The last save is unconfirmed. Close the window before quitting to wait for the save.",
             wait.as_secs_f64()
         )),
         Err(RecvTimeoutError::Disconnected) => Err(
@@ -335,11 +323,11 @@ fn before_cleanup(stop: &Arc<Stop>) -> impl FnOnce() + Send + 'static {
 }
 
 /// During AppKit termination the event loop can no longer deliver the final
-/// note. Send the outcome directly to the quit handler and the signal watch as
-/// well.
+/// note, and a signal's thread may end the process before it arrives. Send the
+/// outcome directly to the quit handler and the signal's thread as well.
 fn telling(
     stop: Arc<Stop>,
-    ends: Vec<Sender<bool>>,
+    ends: [Option<Sender<bool>>; 2],
     send: impl Fn(Note) + Send + 'static,
 ) -> impl Fn(crate::Told) + Send + 'static {
     move |told| {
@@ -351,7 +339,7 @@ fn telling(
             stop.failed.store(true, Ordering::SeqCst);
         }
         if let Note::Closed(_) | Note::Stopped(_) = note {
-            for end in &ends {
+            for end in ends.iter().flatten() {
                 let _ = end.send(matches!(note, Note::Closed(_)));
             }
         }
@@ -507,8 +495,9 @@ struct App<E: Executor, G: Game> {
     side: Option<Side<Arc<Window>, Surface<E>>>,
     /// Only a Mac game with a store needs confirmation during termination.
     last: Option<Receiver<bool>>,
-    /// A game with a store closes its world on SIGTERM and SIGINT.
-    signals: Option<crate::signals::Watch>,
+    /// Under `run_saving_on_signals`, a game with a store closes its world on
+    /// SIGTERM and SIGINT.
+    signals: Option<Box<dyn crate::signals::Live>>,
     /// The cursor and scale last delivered to the world.
     at: ([f64; 2], f64),
     monitor: MonitorState<MonitorHandle>,
@@ -564,6 +553,9 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         let (command, _) = sized(&window, &self.command, &options)?;
         let ((events, rx), surfaces) = (mpsc::channel(), shared());
         let events = Arc::new(events);
+        let fix = "Close the window to wait for the save.";
+        let watching = crate::signals::live(&options.start, command.held, &events, fix)?;
+        let (signalled, live) = watching.unzip();
         let (proxy, tell) = (self.proxy.clone(), self.proxy.clone());
         let renewal = Renewal {
             ask: Box::new(move |note| drop(proxy.send_event(note))),
@@ -595,16 +587,8 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
             }
         };
         let (end, last) = quit_channel(&options.start).unzip();
-        let fix = "Close the window to wait for the save.";
-        // A held run writes its store only at its end, and a close fails it.
-        let keeps = options.start.keeps_saves() && !command.held;
-        let (signalled, watch) = crate::signals::watch(keeps, &events, fix)?.unzip();
         let send = move |note| drop(tell.send_event(note));
-        let tell = telling(
-            self.stop.clone(),
-            end.into_iter().chain(signalled).collect(),
-            send,
-        );
+        let tell = telling(self.stop.clone(), [end, signalled], send);
         let wake = Some(Wake::new(&events));
         let surface_wake = self.overlay.is_some().then(|| {
             let proxy = self.proxy.clone();
@@ -638,7 +622,7 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
             overlay.resize(points, scale);
         }
         self.side = Some(Side::new(events, Some(world), surfaces, window));
-        (self.last, self.signals) = (last, watch);
+        (self.last, self.signals) = (last, live);
         self.at.1 = scale;
         self.follow_monitor(true);
         if let Some(seconds) = self.command.seconds {
@@ -656,7 +640,9 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         }
         drop(self.side.take());
         // Only after the world has ended may a signal end the process at once.
-        self.signals = None;
+        if let Some(live) = self.signals.take() {
+            live.settle();
+        }
         self.ended.take()
     }
 
@@ -878,6 +864,10 @@ impl<E: Executor, G: Game<Args: Send>> ApplicationHandler<Note> for App<E, G> {
         if let Err(error) = quit(side, last, &self.stop, QUIT_WAIT) {
             let _ = crate::ended(Err(error));
             std::process::exit(1);
+        }
+        // A signal that closed the world too ends the process.
+        if let Some(live) = &self.signals {
+            live.settle();
         }
     }
 }

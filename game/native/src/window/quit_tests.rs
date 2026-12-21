@@ -29,7 +29,7 @@ fn the_worlds_outcome_reaches_every_listener() {
     let closed = Note::Closed(Summary::default());
     for (note, wrote) in [(closed, true), (Note::Stopped("a panic".into()), false)] {
         let ((quit, first), (signal, second), (to_loop, notes)) = (channel(), channel(), channel());
-        let tell = telling(Arc::default(), vec![quit, signal], move |note| {
+        let tell = telling(Arc::default(), [Some(quit), Some(signal)], move |note| {
             drop(to_loop.send(note))
         });
         tell(Ok(note.clone()));
@@ -60,7 +60,7 @@ fn run(writes: &Arc<AtomicUsize>) -> Run {
     let ((tx, events), (allow, store), (end, last)) = (channel(), channel(), channel());
     let (to_loop, notes) = channel();
     let stop = Arc::<Stop>::default();
-    let tell = telling(stop.clone(), vec![end], move |note| {
+    let tell = telling(stop.clone(), [Some(end), None], move |note| {
         drop(to_loop.send(note))
     });
     let writes = writes.clone();
@@ -175,7 +175,7 @@ struct Stopped {
 fn stopped(taken: bool) -> Stopped {
     let ((tx, events), (to_loop, notes), (end, last)) = (channel(), channel(), channel());
     let stop = Arc::<Stop>::default();
-    let tell = telling(stop.clone(), vec![end], move |note| {
+    let tell = telling(stop.clone(), [Some(end), None], move |note| {
         drop(to_loop.send(note))
     });
     tell(Ok(Note::Stopped("a panic".into())));
@@ -356,7 +356,9 @@ fn check_quit_during_cleanup(mark_before_drop: bool) {
     };
     let (tx, events) = channel();
     let (send, notes) = channel();
-    let tell = telling(stop.clone(), Vec::new(), move |note| drop(send.send(note)));
+    let tell = telling(stop.clone(), [None, None], move |note| {
+        drop(send.send(note))
+    });
     let mark = before_cleanup(&stop);
     let thread = crate::spawn_by::<Drift, ()>(
         options,

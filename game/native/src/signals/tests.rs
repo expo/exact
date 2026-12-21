@@ -1,17 +1,25 @@
 //! A signal ends the process, so each case runs in a child: this test binary
-//! again, running one world with a store offscreen, which signals its own
-//! process from a tick.
-use crate::{live_world, offscreen_by, Command, Display, Options, Start};
+//! again, which runs worlds with a store offscreen, one of which signals its
+//! own process from a tick.
+use super::unix::{Slot, Watched};
+use super::Watch;
+use crate::{live_world, offscreen_by, run_saving_on_signals, Command, Display, Options, Start};
 use exact_game_core::{Game, Input, Present, Read, Registration, Settings, ViewTick, World};
 use exact_game_web_fixture::{Args, Drift, IDENTITY};
+use signal_hook::consts::SIGTERM;
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The signal's name and the store's directory, given to the child.
+/// The case, the signal's name and the store's directory, given to the child.
 const CHILD: &str = "EXACT_GAME_SIGNAL_CHILD";
 /// The tick that signals: the watch starts before the world does.
 const AT: u64 = 2;
+/// How a child whose own handler took SIGTERM exits.
+const HANDLED: i32 = 7;
 
 /// Drift, signalling its own process at tick `AT` with the signal `CHILD` names.
 struct Signalling;
@@ -27,7 +35,7 @@ impl Game for Signalling {
     fn tick(w: &mut World, input: &Input, args: &Args) {
         if w.tick().0 == AT {
             let child = std::env::var(CHILD).unwrap();
-            let name = child.split_once(' ').unwrap().0;
+            let name = child.split(' ').nth(1).unwrap();
             let pid = std::process::id().to_string();
             let mut kill = std::process::Command::new("kill");
             assert!(kill.args(["-s", name, &pid]).status().unwrap().success());
@@ -43,11 +51,34 @@ impl Game for Signalling {
 }
 
 /// A store's directory, removed however the test ends.
-struct Store(std::path::PathBuf);
+struct Store(PathBuf);
+
+impl Store {
+    fn new(case: &str, signal: &str) -> Store {
+        let path = format!("exact-game-signal-{}-{case}-{signal}", std::process::id());
+        let store = Store(std::env::temp_dir().join(path));
+        let _ = std::fs::remove_dir_all(&store.0);
+        std::fs::create_dir(&store.0).unwrap();
+        store
+    }
+
+    /// The store of a run before the signalled one.
+    fn first(&self) -> PathBuf {
+        self.0.with_extension("first")
+    }
+
+    /// The tick the store reopens at.
+    fn reopened(path: &Path) -> u64 {
+        let game = options::<Drift>(path);
+        let world = live_world(&game, Box::new(()), game.size, 1.0, None).unwrap();
+        world.sim().tick().0
+    }
+}
 
 impl Drop for Store {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(self.first());
     }
 }
 
@@ -60,58 +91,220 @@ fn options<G: Game<Args = Args>>(store: &Path) -> Options<G> {
     }
 }
 
-/// The child's run, which has no time limit: only the signal ends it.
-fn signalled(store: &Path) {
+/// An offscreen run on a unit display, closed after `seconds` or never.
+fn offscreen<G: Game<Args = Args>>(
+    options: Options<G>,
+    seconds: Option<f64>,
+) -> Result<(), String> {
     let display = |_| Ok(Box::new(()) as Box<dyn Display>);
-    let options = options::<Signalling>(store);
-    let ended = offscreen_by(options, Command::default(), Instant::now(), display);
-    panic!("the run returned: {ended:?}");
+    let command = Command {
+        seconds,
+        ..Command::default()
+    };
+    offscreen_by(options, command, Instant::now(), display)
+}
+
+/// The signalling world under the entry, which only the signal ends.
+fn watched(store: &Path) -> ! {
+    run_saving_on_signals(options::<Signalling>(store), |options| {
+        crate::ended(offscreen(options, None))
+    })
+}
+
+/// The child's case, if this process is a child.
+fn child() -> Option<(String, PathBuf)> {
+    let child = std::env::var(CHILD).ok()?;
+    let mut parts = child.splitn(3, ' ');
+    let case = parts.next().unwrap().to_owned();
+    Some((case, parts.nth(1).unwrap().into()))
+}
+
+fn run_child(case: &str, store: &Path) -> ! {
+    match case {
+        "watched" => watched(store),
+        "after" => {
+            offscreen(options::<Drift>(&store.with_extension("first")), Some(0.3)).unwrap();
+            watched(store)
+        }
+        "ordinary" => {
+            let ended = offscreen(options::<Signalling>(store), None);
+            panic!("the run returned: {ended:?}")
+        }
+        "handler" => {
+            let taken = Arc::new(AtomicBool::new(false));
+            signal_hook::flag::register(SIGTERM, taken.clone()).unwrap();
+            offscreen(options::<Drift>(store), Some(0.3)).unwrap();
+            signal_hook::low_level::raise(SIGTERM).unwrap();
+            let limit = Instant::now() + Duration::from_secs(5);
+            while !taken.load(Ordering::SeqCst) {
+                assert!(Instant::now() < limit, "the handler never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::process::exit(HANDLED)
+        }
+        "files" => {
+            let mut open = Vec::new();
+            while let Ok(file) = std::fs::File::open("/dev/null") {
+                open.push(file);
+            }
+            watched(store)
+        }
+        _ => unreachable!("{case}"),
+    }
+}
+
+/// Runs `case` of `test` in a child, with no more than 64 open files for
+/// `files`; gives how it ended and what it wrote to standard error.
+fn spawn(test: &str, case: &str, signal: &str, store: &Path) -> (ExitStatus, String) {
+    let name = format!("signals::tests::{test}");
+    let exe = std::env::current_exe().unwrap();
+    let mut command = std::process::Command::new("sh");
+    let script = match case {
+        "files" => r#"ulimit -n 64 && exec "$0" "$@""#,
+        _ => r#"exec "$0" "$@""#,
+    };
+    command.args(["-c", script]).arg(exe);
+    let mut child = command
+        .args(["--exact", &name, "--nocapture"])
+        .env(CHILD, format!("{case} {signal} {}", store.display()))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A child that ignores the signal would never end.
+    let limit = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > limit {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{case} with SIG{signal} did not end within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut log = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut log).unwrap();
+    (status, log)
 }
 
 #[test]
-fn a_signal_writes_the_store_and_then_ends_the_process_by_that_signal() {
-    if let Ok(child) = std::env::var(CHILD) {
-        return signalled(Path::new(child.split_once(' ').unwrap().1));
+fn a_signal_saves_a_watched_world_and_then_ends_the_process_by_that_signal() {
+    if let Some((case, store)) = child() {
+        run_child(&case, &store);
     }
-    let name = "signals::tests::a_signal_writes_the_store_and_then_ends_the_process_by_that_signal";
+    let test = "a_signal_saves_a_watched_world_and_then_ends_the_process_by_that_signal";
     for (signal, number) in [("TERM", 15), ("INT", 2)] {
-        let path = format!("exact-game-signal-{}-{signal}", std::process::id());
-        let store = Store(std::env::temp_dir().join(path));
-        let _ = std::fs::remove_dir_all(&store.0);
-        std::fs::create_dir(&store.0).unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
-            .env(CHILD, format!("{signal} {}", store.0.display()))
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        // A child that ignores the signal would never end.
-        let limit = Instant::now() + Duration::from_secs(30);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() > limit {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("SIG{signal} did not end the run within 30 s");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let mut log = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut log).unwrap();
+        let store = Store::new("watched", signal);
+        let (status, log) = spawn(test, "watched", signal, &store.0);
         assert_eq!(
             status.signal(),
             Some(number),
             "SIG{signal}: {status}\n{log}"
         );
-        let game = options::<Drift>(&store.0);
-        let world = live_world(&game, Box::new(()), game.size, 1.0, None).unwrap();
-        let tick = world.sim().tick().0;
+        let tick = Store::reopened(&store.0);
         assert!(
             tick >= AT,
             "SIG{signal} left the store at tick {tick}\n{log}"
         );
     }
+}
+
+/// An ordinary run before the entry leaves the signals as it found them, so
+/// the watched world after it still saves.
+#[test]
+fn a_run_before_the_entry_leaves_the_signals_to_it() {
+    if let Some((case, store)) = child() {
+        run_child(&case, &store);
+    }
+    let store = Store::new("after", "TERM");
+    let (status, log) = spawn(
+        "a_run_before_the_entry_leaves_the_signals_to_it",
+        "after",
+        "TERM",
+        &store.0,
+    );
+    assert_eq!(status.signal(), Some(15), "{status}\n{log}");
+    assert!(
+        Store::reopened(&store.first()) > 0,
+        "the timed run did not save\n{log}"
+    );
+    let tick = Store::reopened(&store.0);
+    assert!(
+        tick >= AT,
+        "SIGTERM left the second store at tick {tick}\n{log}"
+    );
+}
+
+/// Without the entry, a signal ends a run with a store at once, and a run
+/// leaves the process's own handler in place.
+#[test]
+fn the_ordinary_host_neither_watches_nor_changes_the_signals() {
+    if let Some((case, store)) = child() {
+        run_child(&case, &store);
+    }
+    let test = "the_ordinary_host_neither_watches_nor_changes_the_signals";
+    let store = Store::new("ordinary", "TERM");
+    let (status, log) = spawn(test, "ordinary", "TERM", &store.0);
+    assert_eq!(status.signal(), Some(15), "{status}\n{log}");
+    let tick = Store::reopened(&store.0);
+    assert_eq!(tick, 0, "an unwatched run saved on SIGTERM\n{log}");
+    let store = Store::new("handler", "TERM");
+    let (status, log) = spawn(test, "handler", "TERM", &store.0);
+    assert_eq!(status.code(), Some(HANDLED), "{status}\n{log}");
+}
+
+/// With no file to spare for its pipe, the entry refuses before it takes
+/// either signal, and runs nothing.
+#[test]
+fn a_watch_that_cannot_start_refuses_the_run() {
+    if let Some((case, store)) = child() {
+        run_child(&case, &store);
+    }
+    let store = Store::new("files", "TERM");
+    let (status, log) = spawn(
+        "a_watch_that_cannot_start_refuses_the_run",
+        "files",
+        "TERM",
+        &store.0,
+    );
+    assert_eq!(status.code(), Some(1), "{status}\n{log}");
+    assert!(log.contains("cannot watch SIGTERM and SIGINT"), "{log}");
+    assert_eq!(Store::reopened(&store.0), 0, "{log}");
+}
+
+/// One world at a time is watched. Once a signal claims it, a run that ends
+/// before its world (a refusal) leaves the claim in place to report its own
+/// end, and a run that settles leaves the end of the process to the signal.
+#[test]
+fn a_claimed_world_leaves_the_end_of_the_process_to_its_signal() {
+    let watch = || -> &'static Watched { Box::leak(Box::new(Watched(Mutex::new(Slot::Idle)))) };
+    let events = Arc::new(mpsc::channel().0);
+    let watched = watch();
+    let (_, live) = watched.live(&events, "").unwrap();
+    assert!(watched.live(&events, "").is_err());
+    live.settle();
+    drop(live);
+    let (end, live) = watched.live(&events, "").unwrap();
+    let Slot::Live(_, last, _) = watched.claim() else {
+        panic!("the live world was not in the slot");
+    };
+    end.send(true).unwrap();
+    assert_eq!(last.try_recv(), Ok(true));
+    drop(live);
+    assert!(
+        watched.live(&events, "").is_err(),
+        "a refusal released a claim"
+    );
+    let watched = watch();
+    let (_, live) = watched.live(&events, "").unwrap();
+    watched.claim();
+    let (settled, waited) = mpsc::channel();
+    std::thread::spawn(move || {
+        live.settle();
+        let _ = settled.send(());
+    });
+    let waited = waited.recv_timeout(Duration::from_millis(200));
+    assert_eq!(waited, Err(mpsc::RecvTimeoutError::Timeout));
 }
