@@ -183,6 +183,84 @@ fn refused_touch_action_keeps_the_controls_own_error() {
 }
 
 #[test]
+fn percentage_choices_name_only_inexact_literals_and_offer_admitted_values() {
+    let source = r#"component App:
+  state wide = false
+  view:
+    row(width=300):
+      column(width=wide ? "50%" : "33.333%", height=8)
+"#;
+    let check = |text: &str| run("exact check ios", &[("app.contract", text.as_bytes())]).0;
+    let out = check(source);
+    assert_eq!(out.exit_code, 1);
+    let key = "style-binding.computed";
+    let error = finding(&out, key).unwrap();
+    let range = error.range.as_ref().unwrap();
+    assert_eq!(&source[range.start..range.end], "width");
+    assert_eq!(range.line, 5);
+    assert!(error.message.contains("33.333%"), "{error:?}");
+    assert!(!error.message.contains("50%"));
+    let hint = error.expected.as_deref().unwrap();
+    assert!(
+        hint.contains("hundredths of a percent") && hint.contains("33.33%"),
+        "{hint}"
+    );
+    let (plan, _) = run(
+        "exact build ios --plan",
+        &[("app.contract", source.as_bytes())],
+    );
+    let reason = &plan.result["native_reasons"][0];
+    assert_eq!(reason["kind"], "core_engine_unsupported");
+    assert!(
+        reason["detail"].as_str().unwrap().contains(hint),
+        "{reason}"
+    );
+    for value in ["33.33%", "33.330%", "3333e-2%"] {
+        let fixed = check(&source.replace("33.333%", value));
+        assert_eq!(fixed.exit_code, 0, "{value}: {:?}", fixed.findings);
+    }
+
+    let mixed = source.replace("50%", "66.667%")
+        + "      column(overflow-x=wide ? \"hidden\" : \"scroll\")\n";
+    let out = check(&mixed);
+    let [width, overflow] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert_eq!(width.range.as_ref().unwrap().line, 5);
+    assert!(width.related.is_empty());
+    for value in ["33.333%", "66.667%", "66.67%"] {
+        assert!(width.message.contains(value), "{width:?}");
+    }
+    assert_eq!(overflow.range.as_ref().unwrap().line, 6);
+    assert_eq!(overflow.actual.as_deref(), Some(key));
+    assert!(!overflow.message.contains("percent"));
+    assert!(overflow.expected.is_none());
+}
+
+#[test]
+fn percentage_precision_advice_excludes_out_of_range_literals() {
+    let source = r#"component App:
+  view:
+    column:
+      row max-width="1.2347e1%"
+      row max-width="21474836.48%"
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+    let [precision, range] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert_eq!(precision.actual.as_deref(), Some("value.style.max_width"));
+    assert_eq!(precision.range.as_ref().unwrap().line, 4);
+    for term in ["max-width", "1.2347e1%", "12.35%"] {
+        assert!(precision.message.contains(term), "{precision:?}");
+    }
+    assert!(precision.related.is_empty());
+    assert_eq!(range.range.as_ref().unwrap().line, 5);
+    assert_eq!(range.actual, precision.actual);
+    assert!(range.expected.is_none());
+}
+
+#[test]
 fn distinguishes_computed_touch_action_from_other_computed_styles() {
     let source = r#"component App:
   state active = false

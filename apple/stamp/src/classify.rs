@@ -903,8 +903,13 @@ fn classify_plan(
     } else {
         exact_core_link::dynamic(column)
     };
+    let mut style_sites = BTreeSet::new();
     let admission = links
-        .admit_on(AdmissionHost::UIKit, plan, |_, _| {})
+        .admit_on(AdmissionHost::UIKit, plan, |site, key| {
+            if key.starts_with("value.style.") || (core && key == "style-binding.computed") {
+                style_sites.insert(site);
+            }
+        })
         .and_then(|mut report| {
             // The resident simulator has its own engine surface but projects the
             // same UIKit style values as the device host.
@@ -917,7 +922,11 @@ fn classify_plan(
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
             >(&report)
         });
-    if let Err(err) = admission {
+    if let Err(mut err) = admission {
+        if let Some((_, repair)) = exact_core_link::percentage_repair(plan, &style_sites) {
+            err.push_str(". ");
+            err.push_str(&repair);
+        }
         let kind = if core {
             "core_engine_unsupported"
         } else {

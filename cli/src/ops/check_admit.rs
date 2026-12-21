@@ -169,17 +169,45 @@ pub(super) fn push_admission_missing(
             let ranges = mapped_ranges(ctx, &sources, ids);
             (ids, ios_module_refusal(ctx.plan, ids, ranges))
         });
-    for (key, &count) in missing {
+    let occurrences = |n| {
+        let plural = if n == 1 { "" } else { "s" };
+        format!("{n} occurrence{plural}")
+    };
+    for (key, &total) in missing {
+        let mut count = total;
         if key == "modules.send" && module.is_some() {
             continue;
         }
-        let ranges = match admission_sites.get(key) {
+        let host = ctx.host;
+        let mut sites = admission_sites.get(key);
+        let remaining;
+        if let Some(ids) =
+            sites.filter(|_| key == "style-binding.computed" || key.starts_with("value.style."))
+        {
+            if let Some((percentages, repair)) = exact_core_link::percentage_repair(ctx.plan, ids) {
+                let uses = occurrences(percentages.len());
+                let message =
+                    format!("The percentage is too precise for `{host}` ({uses}). {repair}");
+                let ranges = mapped_ranges(ctx, &sources, &percentages);
+                findings.push(host_finding(
+                    message,
+                    Some(key.clone()),
+                    Some(repair),
+                    ranges,
+                ));
+                count -= percentages.len();
+                if count == 0 {
+                    continue;
+                }
+                remaining = ids - &percentages;
+                sites = Some(&remaining);
+            }
+        }
+        let ranges = match sites {
             Some(ids) => mapped_ranges(ctx, &sources, ids),
             None => ranges_for_key(ctx, &sources, key),
         };
-        let host = ctx.host;
-        let plural = if count == 1 { "" } else { "s" };
-        let uses = format_args!("{count} occurrence{plural}");
+        let uses = occurrences(count);
         let (msg, hint) = if host == "ios" && key == "handlers.event.paste" {
             let repair = r#"Use `input` or `change` to read the updated field value, including pasted text. For attachments from Files, use a separate image picker (`input type="file" accept="image/*" change=picked`)."#;
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
