@@ -1,8 +1,9 @@
 //! Mac release publication (LLP 1258.002). All fallible packaging takes place
 //! beside the destination before any previous product is exchanged.
-use crate::MacosProduct;
+use crate::{build::APPLE_SIGN_IN_PROFILE, MacosProduct};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -26,16 +27,48 @@ pub struct ReleaseOptions<'a> {
     pub export_host_pack: bool,
 }
 
+pub fn record_plan(
+    result: &mut Value,
+    app: &Path,
+    profile: &str,
+    unsigned: bool,
+    builder_error: Option<String>,
+) -> Result<String, String> {
+    let mut blockers: Vec<_> = builder_error.into_iter().collect();
+    let mut instruction = None;
+    if let Some(xml) = crate::build::plan_external_entitlements(app)? {
+        result["entitlements"] = json!(xml);
+        if unsigned {
+            instruction = Some(APPLE_SIGN_IN_PROFILE);
+            result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
+        } else {
+            blockers.push(crate::build::BuildError::AppleSignIn.to_string());
+        }
+    }
+    let state = if blockers.is_empty() {
+        "prepared"
+    } else {
+        "blocked"
+    };
+    result["state"] = json!(state);
+    result["blockers"] = json!(blockers);
+    let mut summary = format!("build macos ({profile}, plan): {state}");
+    for detail in blockers.iter().map(String::as_str).chain(instruction) {
+        summary.push(' ');
+        summary.push_str(detail);
+    }
+    Ok(summary)
+}
+
 impl ReleaseOptions<'_> {
     /// Fill the planned product's artifact fields after successful publication.
     pub fn record(
         &self,
-        result: &mut serde_json::Value,
+        result: &mut Value,
         product: &MacosProduct,
         package: Option<&MacosPackage>,
         flavor: &str,
     ) -> String {
-        use serde_json::json;
         let signed = if product.signed { "signed" } else { "unsigned" };
         let bundle = product.bundle.display();
         let mut summary = format!("build macos ({flavor}, {signed}): {bundle}");
@@ -62,10 +95,9 @@ impl ReleaseOptions<'_> {
             summary.push_str(&format!(" + {dmg}"));
         }
         if let Some(path) = &product.entitlements_path {
-            let profile = crate::build::APPLE_SIGN_IN_PROFILE;
             result["entitlements_path"] = json!(path.display().to_string());
-            result["steps"] = json!([profile]);
-            summary.push_str(&format!(" + {}\n{profile}", path.display()));
+            result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
+            summary.push_str(&format!(" + {}\n{APPLE_SIGN_IN_PROFILE}", path.display()));
         }
         summary
     }

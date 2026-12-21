@@ -492,7 +492,14 @@ impl PresentedApp {
     }
 }
 
-pub fn plan_external_entitlements(app_dir: &Path) -> Result<Option<String>, String> {
+pub(super) fn plan_external_entitlements(app_dir: &Path) -> Result<Option<String>, String> {
+    if !app_dir.join("modules").is_dir()
+        || !contract::Manifest::read(app_dir)?.json["grants"]
+            .as_array()
+            .is_some_and(|grants| grants.iter().any(|g| g == local::APPLE_SIGN_IN))
+    {
+        return Ok(None);
+    }
     let compiled = compile_presented_app(app_dir, None).map_err(|e| e.to_string())?;
     Ok(compiled.external_entitlements())
 }
