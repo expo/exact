@@ -9,7 +9,7 @@
 
 use super::merge_attrs;
 use crate::ast::vnext::STYLE_LIST_ATTR;
-use crate::ast::{Attr, BinOp, Expr, Node, StyleDecl, TemplatePart, ViewMatchArm};
+use crate::ast::{Attr, BinOp, Expr, Node, StyleDecl, TemplatePart};
 use crate::parser::SyntaxError;
 use crate::spans::VisitSpans;
 use crate::state::state_of;
@@ -41,11 +41,21 @@ pub(super) fn normalize_view_nodes(
     nodes: &[Node],
     styles: &BTreeMap<String, StyleDecl>,
 ) -> Result<Vec<Node>, SyntaxError> {
-    let mut out = Vec::with_capacity(nodes.len());
+    let mut out = nodes.to_vec();
+    normalize(&mut out, styles)?;
+    Ok(out)
+}
+
+// Keep one copy of the view until normalization succeeds. Walk its children
+// in place so each recursive call only needs references to the active node.
+fn normalize(
+    nodes: &mut Vec<Node>,
+    styles: &BTreeMap<String, StyleDecl>,
+) -> Result<(), SyntaxError> {
+    nodes.retain(|node| !matches!(node, Node::Empty(_)));
     for node in nodes {
         match node {
-            Node::Empty(_) => {}
-            Node::WithStyle { attrs, body, span } => {
+            Node::WithStyle { attrs, body, .. } => {
                 for a in attrs {
                     if !WITH_STYLE_ALLOWED.contains(&a.name.as_str()) {
                         return Err(SyntaxError {
@@ -59,165 +69,67 @@ pub(super) fn normalize_view_nodes(
                         });
                     }
                 }
-                out.push(Node::WithStyle {
-                    attrs: attrs.clone(),
-                    body: normalize_view_nodes(body, styles)?,
-                    span: *span,
-                });
+                normalize(body, styles)?;
             }
             Node::Element {
                 tag,
-                positional,
                 attrs,
                 children,
                 span,
                 instance,
+                ..
             } => {
+                let expanded = expand_style_list_attrs(std::mem::take(attrs), styles)?;
                 if tag == "list" && children.iter().any(|ch| matches!(ch, Node::Section { .. })) {
-                    let lowered = lower_list_sections(attrs, children, *span, *instance, styles)?;
-                    out.extend(lowered);
-                    continue;
+                    *node = lower_list_sections(expanded, children, *span, *instance, styles)?;
+                } else {
+                    *attrs = expanded;
+                    normalize(children, styles)?;
                 }
-                let final_attrs = expand_style_list_attrs(attrs, styles)?;
-                let final_children = normalize_view_nodes(children, styles)?;
-                out.push(Node::Element {
-                    tag: tag.clone(),
-                    positional: positional.clone(),
-                    attrs: final_attrs,
-                    children: final_children,
-                    span: *span,
-                    instance: *instance,
-                });
             }
-            Node::Use {
-                name,
-                args,
-                children,
-                span,
-            } => out.push(Node::Use {
-                name: name.clone(),
-                args: args.clone(),
-                children: normalize_view_nodes(children, styles)?,
-                span: *span,
-            }),
+            Node::Use { children: body, .. }
+            | Node::Each { body, .. }
+            | Node::Let { body, .. }
+            | Node::Section { body, .. } => normalize(body, styles)?,
             Node::When {
-                tag,
-                cond,
-                then,
-                otherwise,
-                span,
-            } => out.push(Node::When {
-                tag: *tag,
-                cond: cond.clone(),
-                then: normalize_view_nodes(then, styles)?,
-                otherwise: normalize_view_nodes(otherwise, styles)?,
-                span: *span,
-            }),
-            Node::Each {
-                tag,
-                var,
-                index,
-                list,
-                key,
-                body,
-                span,
-            } => out.push(Node::Each {
-                tag: *tag,
-                var: var.clone(),
-                index: index.clone(),
-                list: list.clone(),
-                key: key.clone(),
-                body: normalize_view_nodes(body, styles)?,
-                span: *span,
-            }),
-            Node::Match {
-                tag,
-                subject,
-                some,
-                none,
-                span,
-            } => out.push(Node::Match {
-                tag: *tag,
-                subject: subject.clone(),
-                some: (some.0.clone(), normalize_view_nodes(&some.1, styles)?),
-                none: normalize_view_nodes(none, styles)?,
-                span: *span,
-            }),
-            Node::MatchArms {
-                tag,
-                subject,
-                outcome,
-                arms,
-                span,
-            } => {
-                let mut new_arms = Vec::with_capacity(arms.len());
-                for arm in arms {
-                    new_arms.push(ViewMatchArm {
-                        pattern: arm.pattern.clone(),
-                        body: normalize_view_nodes(&arm.body, styles)?,
-                        span: arm.span,
-                    });
-                }
-                out.push(Node::MatchArms {
-                    tag: *tag,
-                    subject: subject.clone(),
-                    outcome: outcome.clone(),
-                    arms: new_arms,
-                    span: *span,
-                });
+                then, otherwise, ..
             }
-            Node::Let {
-                name,
-                value,
-                body,
-                span,
-            } => out.push(Node::Let {
-                name: name.clone(),
-                value: value.clone(),
-                body: normalize_view_nodes(body, styles)?,
-                span: *span,
-            }),
-            Node::Section {
-                name,
-                attrs,
-                when,
-                body,
-                span,
-            } => out.push(Node::Section {
-                name: name.clone(),
-                attrs: attrs.clone(),
-                when: when.clone(),
-                body: normalize_view_nodes(body, styles)?,
-                span: *span,
-            }),
-            Node::Children { .. } | Node::Hole(_) | Node::Slot { .. } => out.push(node.clone()),
+            | Node::Match {
+                some: (_, then),
+                none: otherwise,
+                ..
+            } => {
+                normalize(then, styles)?;
+                normalize(otherwise, styles)?;
+            }
+            Node::MatchArms { arms, .. } => {
+                for arm in arms {
+                    normalize(&mut arm.body, styles)?;
+                }
+            }
+            Node::Children { .. } | Node::Hole(_) | Node::Slot { .. } | Node::Empty(_) => {}
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Expand `style=[base, cond ? active : none, chip(active)]` into merged node attributes,
 /// preserving leading static `class=Base` (`Origin::Class`), folding runner-evaluated states,
 /// and refusing differing conditional host-look rows (`lower-style-conditional-look`).
 fn expand_style_list_attrs(
-    attrs: &[Attr],
+    mut attrs: Vec<Attr>,
     styles: &BTreeMap<String, StyleDecl>,
 ) -> Result<Vec<Attr>, SyntaxError> {
     let Some(pos) = attrs.iter().position(|a| a.name == STYLE_LIST_ATTR) else {
-        return Ok(attrs.to_vec());
+        return Ok(attrs);
     };
-    let style_attr = &attrs[pos];
+    let style_attr = attrs.remove(pos);
     let items: Vec<&Expr> = match &style_attr.value {
         Expr::List(xs, _) => xs.iter().collect(),
         other => vec![other],
     };
 
-    let explicit: Vec<Attr> = attrs
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != pos)
-        .map(|(_, a)| a.clone())
-        .collect();
+    let explicit = attrs;
     let has_explicit_class = explicit.iter().any(|a| a.name == "class");
 
     // Preserve a leading static style as `class=Base` (`Origin::Class`, `P19`).
@@ -597,12 +509,12 @@ fn find_each_list(nodes: &[Node]) -> Option<Expr> {
 
 /// Honest `list` `@section` lowering (`LLP 1223.001` D3).
 fn lower_list_sections(
-    list_attrs: &[Attr],
+    list_attrs: Vec<Attr>,
     children: &[Node],
     span: Span,
     instance: u32,
     styles: &BTreeMap<String, StyleDecl>,
-) -> Result<Vec<Node>, SyntaxError> {
+) -> Result<Node, SyntaxError> {
     let mut header_nodes: Vec<(Node, Span)> = Vec::new();
     let mut sticky_nodes: Vec<(Node, Span)> = Vec::new();
     let mut row_nodes: Vec<Node> = Vec::new();
@@ -676,7 +588,6 @@ fn lower_list_sections(
         }
     }
 
-    let list_attrs = expand_style_list_attrs(list_attrs, styles)?;
     let is_virtualized = list_attrs
         .iter()
         .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
@@ -721,7 +632,7 @@ fn lower_list_sections(
                     span: empty_span.unwrap_or(span),
                 });
             };
-            return Ok(vec![Node::When {
+            return Ok(Node::When {
                 tag: 0,
                 cond: Expr::Binary(
                     BinOp::Eq,
@@ -732,9 +643,9 @@ fn lower_list_sections(
                 then: normalize_view_nodes(&empty_nodes, styles)?,
                 otherwise: vec![list_node],
                 span,
-            }]);
+            });
         }
-        return Ok(vec![list_node]);
+        return Ok(list_node);
     }
 
     // Non-virtualized `list`: lower all sections inside ONE `<scroll><column>...</column></scroll>`.
@@ -932,7 +843,7 @@ fn lower_list_sections(
             )
         })
         .collect();
-    Ok(vec![Node::Element {
+    Ok(Node::Element {
         tag: "scroll".into(),
         positional: Vec::new(),
         attrs: scroll_attrs,
@@ -946,5 +857,5 @@ fn lower_list_sections(
         }],
         span,
         instance,
-    }])
+    })
 }

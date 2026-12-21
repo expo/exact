@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 
 #[allow(dead_code)]
 #[path = "../tests/support/activation.rs"]
@@ -347,7 +348,6 @@ fn a_live_single_stack_uses_the_open_branch_only_for_open() {
 }
 
 fn project_viewport_on_workers(derives: &str, view: &str) -> String {
-    use std::fmt::Write as _;
     let mut source = String::from(
         r#"type View = { width: number }
 routes nav:
@@ -391,37 +391,50 @@ component App:
 
 #[test]
 fn route_projection_lowers_a_viewport_derive_chain_on_workers() {
-    use std::fmt::Write as _;
     let mut derives = String::new();
     for n in 1..=32 {
         writeln!(derives, "  derive d{n} = d{} + screen.width", n - 1).unwrap();
     }
     let page = project_viewport_on_workers(&derives, "          text(`${d32}`)\n");
     for id in 0..32 {
-        assert_eq!(
-            page.matches(&format!("function d{id}(")).count(),
-            1,
-            "d{id}"
-        );
+        let declaration = format!("function d{id}(");
+        assert_eq!(page.matches(&declaration).count(), 1, "{declaration}");
     }
+}
+
+fn check_conditional_columns(depth: usize, leaf: &str) {
+    let mut view = String::new();
+    let mut indent = "          ".to_owned();
+    for n in 1..=depth {
+        writeln!(view, "{indent}if d0 < {n}:\n{indent}  column:").unwrap();
+        indent.push_str("    ");
+    }
+    writeln!(view, "{indent}{leaf}").unwrap();
+    let page = project_viewport_on_workers("", &view);
+    let (markup, script) = page.split_once("</main>").unwrap();
+    assert!(markup.contains(">390</div>"));
+    assert!(script.contains(&format!("s0<{depth}")));
+    assert!(script.contains("s0+resources[0].value[0]"));
 }
 
 #[test]
 fn route_projection_lowers_nested_conditionals_on_workers() {
-    use std::fmt::Write as _;
+    check_conditional_columns(126, "text(`${d0 + screen.width}`)");
+}
 
-    let mut view = String::new();
-    let mut indent = "          ".to_owned();
-    for n in 1..=80 {
-        writeln!(view, "{indent}if d0 < {n}:\n{indent}  column:").unwrap();
-        indent.push_str("    ");
+#[test]
+fn route_projection_forwards_props_through_conditional_components() {
+    let mut view = String::from("C0(value=d0 + screen.width)\n");
+    for n in 0..32 {
+        writeln!(view, "component C{n}(value: number):").unwrap();
+        writeln!(view, "  view:\n    if value > {n}:").unwrap();
+        if n == 31 {
+            view.push_str("      text(`${value}`)\n");
+        } else {
+            writeln!(view, "      C{}(value=value)", n + 1).unwrap();
+        }
     }
-    writeln!(view, "{indent}text(`${{d0 + screen.width}}`)").unwrap();
-    let page = project_viewport_on_workers("", &view);
-    let (markup, _) = page.split_once("</main>").unwrap();
-    assert!(markup.contains(">390</div>"));
-    assert!(page.contains("s0<80"));
-    assert!(page.contains("s0+resources[0].value[0]"));
+    check_conditional_columns(110, &view);
 }
 
 #[test]
