@@ -51,6 +51,23 @@ private final class OwnerReport {
   host.modals.resizingSheet && UIView.inheritedAnimationDuration > 0
 }
 
+@MainActor private func settledSheet(_ nav: UINavigationController) -> Bool {
+  nav.presentedViewController == nil && !nav.isBeingPresented && !nav.isBeingDismissed
+    && nav.transitionCoordinator == nil && nav.topViewController?.inPresentedSheet == true
+}
+
+// Window and presenter revisions can intervene between two layouts of the front sheet.
+@MainActor private func sheetBoundsPending(_ host: SessionView) -> Bool {
+  guard host.modals.boundsUpdatePending, let group = host.modals.order.last,
+    let nav = host.modals.navigation[group], let page = nav.topViewController,
+    let content = page.viewIfLoaded as? SceneContent, content.host === host, content.window != nil,
+    let node = UInt32(exactly: content.tag), let entry = host.entryByNode[node],
+    entry.modal_group == group, host.controllers[entry.visit] === page,
+    acceptsOwner(host, entry.route)
+  else { return false }
+  return settledSheet(nav)
+}
+
 @MainActor func flushWindowOwner(_ host: SessionView) {
   guard resizingWindowOwner(host), host.navigation.count == 1,
     let nav = host.navigation.values.first, nav.viewIfLoaded?.superview === host,
@@ -67,7 +84,7 @@ private final class OwnerReport {
     else { continue }
     OwnerReport.forContent(content).deliver(content)
   }
-  return host.pendingPushOwner != nil || host.modals.resizingSheet
+  return host.pendingPushOwner != nil || host.modals.resizingSheet || sheetBoundsPending(host)
 }
 
 @MainActor func refreshPresentedRoute(_ host: SessionView, _ nav: UINavigationController) {
@@ -93,10 +110,8 @@ extension SessionView {
     if layout, entry.modal_group != 0, let old = report.lastLayout,
       old != (content.bounds.size, content.safeAreaInsets),
       acknowledgement == nil, !installing, !modals.resizingSheet,
-      let page = content.next as? UIViewController, page.inPresentedSheet,
-      let nav = page.navigationController, nav.topViewController === page,
-      nav.presentedViewController == nil, !nav.isBeingPresented, !nav.isBeingDismissed,
-      nav.transitionCoordinator == nil
+      let page = content.next as? UIViewController, let nav = page.navigationController,
+      nav.topViewController === page, settledSheet(nav)
     {
       modals.resizingSheet = true
       defer { modals.resizingSheet = false }

@@ -155,6 +155,30 @@ extension FoldHostProbeMain {
     page.layoutIfNeeded()
     check(probe_owner_calls() == settled + 1, "sheet resize lost after acknowledgement")
     probe_contain()
+
+    // A viewport sample can intervene between two layouts of the same sheet.
+    host.modals.navigation[1] = nav
+    host.modals.order = [1]
+    probe_set_sample_result(1)
+    func publish() -> Bool {
+      host.frame.size.width += 1
+      let takes = host.takes
+      var immediate = false
+      host.nextTake = { immediate = flushOwnerLayout(host, Revision()) }
+      host.scheduleViewportUpdate()
+      host.publishPendingViewport()
+      check(host.takes == takes + 1, "missing intervening viewport revision")
+      return immediate
+    }
+    check(!publish(), "unrelated viewport forced a sheet acknowledgement")
+    host.modals.boundsUpdatePending = true
+    check(publish(), "viewport blocked the next sheet layout")
+    host.entryByNode[7]?.modal_group = 2
+    check(!publish(), "retired page forced a viewport acknowledgement")
+    host.entryByNode[7]?.modal_group = 1
+    presenter.presented = nil
+    check(!publish(), "detached sheet forced a viewport acknowledgement")
+    host.modals.navigation.removeAll()
     page.host = nil
   }
 }
