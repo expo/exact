@@ -661,13 +661,7 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     assert!(view.contains("func setImagePriority("));
 
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
-    let lookup = loader
-        .split_once("func lookupDecoded(")
-        .unwrap()
-        .1
-        .split_once("\n  }")
-        .unwrap()
-        .0;
+    let lookup = part(loader, "func lookupDecoded(", "\n  }");
     assert!(lookup.contains("touch(key)"));
     let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
     assert_eq!(hits.count(), 2);
@@ -1318,13 +1312,19 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(waiting.contains("|| dismissing != nil"));
     assert!(waiting.contains("dismissing?.transitionCoordinator"));
     // LLP 1172.007. UIKit must settle before another dismissal starts.
+    const RETRY: &str = "return waitAndRetry(coordinator)";
     let defers = |s: &str| {
-        let tokens: Vec<_> = s.split_whitespace().collect();
-        tokens.ends_with(&["return", "waitAndRetry(coordinator)", "}"])
+        let mut lines = s.trim_end().lines().rev().map(str::trim);
+        lines.next() == Some("}") && lines.next() == Some(RETRY)
     };
     assert!(defers(waiting));
-    let fallthrough = waiting.replace("return waitAndRetry", "waitAndRetry");
-    assert!(!defers(&fallthrough));
+    for seed in [
+        "waitAndRetry(coordinator)",
+        "// return waitAndRetry(coordinator)",
+        "waitAndRetry(coordinator)  // return waitAndRetry(coordinator)",
+    ] {
+        assert!(!defers(&waiting.replace(RETRY, seed)));
+    }
     assert!(applier.contains(
         "alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { retry() } }"
     ));
