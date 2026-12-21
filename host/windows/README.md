@@ -886,6 +886,11 @@ the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages
 and name searches. It keeps any new text you typed in the filter.
+Choose **Forward** or press Alt+Right or Browser Forward in the list
+to retrace those steps. The folder must still appear on the current
+page under the same name. After a text search, Forward opens page one
+without scanning file contents. Opening a folder directly, Up, Home
+and End search clear the forward history.
 Alt+Up opens the parent folder on its first page without filters.
 Ctrl+Home returns to the starting folder and clears the history.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
@@ -987,6 +992,10 @@ Keep the executable and plan together. Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+
+Use UTF-8 with or without a byte order mark. Notes keeps an existing
+mark on save and Save As. Heading navigation and text selection start
+at the first character after the mark. The 16 MiB limit includes it.
 
 From a note, choose **File → Open** or press Ctrl+O. The picker runs
 in a separate process. Choose another note or type a new name. Cancel
