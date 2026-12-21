@@ -666,10 +666,11 @@ fn build_compiled(
     let stage_root = stage.path();
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
+    let published = |file: &Path| out_dir.join(file.file_name().unwrap());
     let entitlements = if packages.apple_sign_in {
         // Refuse before compiling native code. Publication checks again in case of a later edit.
         let file = publish::signing_input(&stage_bundle);
-        publish::check_signing_input(&out_dir, &file, true)?;
+        publish::check_signing_input(published(&file), true)?;
         file
     } else {
         work_dir.join("ModuleEntitlements.plist")
@@ -926,24 +927,15 @@ fn build_compiled(
     let dsym_archive = if options.release {
         let digest_prefix = &compiled.plan_digest[..12];
         let dsym_dir = stage_root.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
-        package::checked(
-            Command::new("/usr/bin/dsymutil")
-                .arg(&stage_exec)
-                .arg("-o")
-                .arg(&dsym_dir),
-            "dsymutil failed",
-        )?;
+        run_tool!("dsymutil", &stage_exec, "-o", &dsym_dir =>
+            "dsymutil failed")?;
         reject_if!(!dsym_dir.is_dir() =>
             "dsymutil produced no symbol bundle");
         let zip_path = stage_root.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
         run_tool!("ditto", "-c", "-k", "--keepParent", &dsym_dir, &zip_path =>
             "ditto dSYM archive failed")?;
-        package::checked(
-            Command::new("/usr/bin/strip")
-                .args(["-S", "-x"])
-                .arg(&stage_exec),
-            "strip -S -x failed",
-        )?;
+        run_tool!("strip", "-S", "-x", &stage_exec =>
+            "strip -S -x failed")?;
         Some(zip_path)
     } else {
         None
@@ -1000,9 +992,7 @@ fn build_compiled(
         no_std: selected.no_std,
         signed,
         hardened_runtime,
-        entitlements_path: packages
-            .apple_sign_in
-            .then(|| out_dir.join(entitlements.file_name().unwrap())),
+        entitlements_path: packages.apple_sign_in.then(|| published(&entitlements)),
         dsym_archive,
         executable_bytes,
         bundle_bytes,
@@ -1032,13 +1022,11 @@ fn build_compiled(
         artifacts.push((&record, cache));
     }
     publish::publish(stage, &artifacts)?;
-    product.bundle = out_dir.join(format!("{exec_name}.app"));
+    product.bundle = published(&product.bundle);
     product.executable = product.bundle.join("Contents/MacOS").join(exec_name);
-    product.dsym_archive = product
-        .dsym_archive
-        .map(|zip| out_dir.join(zip.file_name().unwrap()));
+    product.dsym_archive = product.dsym_archive.as_deref().map(published);
     if let Some(package) = &mut image {
-        package.dmg = out_dir.join(package.dmg.file_name().unwrap());
+        package.dmg = published(&package.dmg);
         package.dsym_archive.clone_from(&product.dsym_archive);
     }
     Ok((product, image))

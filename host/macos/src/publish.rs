@@ -115,12 +115,10 @@ pub(super) fn digest_path(plist: &Path) -> PathBuf {
 
 /// Return the old plist only when it is safe to retire and no replacement is planned.
 pub(super) fn check_signing_input(
-    out: &Path,
-    file: &Path,
+    prior: PathBuf,
     external: bool,
 ) -> Result<Option<PathBuf>, BuildError> {
     use std::io::ErrorKind::NotFound;
-    let prior = out.join(file.file_name().unwrap());
     let meta = prior.symlink_metadata();
     if !external && meta.is_err() {
         return Ok(None);
@@ -161,7 +159,8 @@ pub(super) fn publish(
     {
         let file = signing_input(app);
         let external = artifacts.iter().any(|(path, _)| *path == file);
-        obsolete = check_signing_input(out, &file, external)?;
+        let prior = out.join(file.file_name().unwrap());
+        obsolete = check_signing_input(prior, external)?;
         work = out.join("work");
         // Publish the digest with the plist. An empty receipt retires ownership.
         receipt = file.with_extension("sha");
