@@ -356,7 +356,7 @@ pub(super) fn select(
 ) -> crate::RegionLinks {
     if crate::lists::enabled(p, parent) {
         if let Some(k) = link.kept.as_mut() {
-            k.fns = FNS
+            k.fns = &FNS;
         }
     }
     link

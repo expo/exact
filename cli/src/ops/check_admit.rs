@@ -128,10 +128,9 @@ fn ios_module_refusal(
         Some(repair.into()),
         ranges,
     )
-    .fix(Fix::command(
+    .fix(super::help::step(
+        "module",
         "Show how to create an app-owned module",
-        Applicability::None,
-        ["exact", "help", "module"],
     ))
 }
 

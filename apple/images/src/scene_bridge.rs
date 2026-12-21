@@ -115,7 +115,7 @@ impl CoreImageScene {
         if self.producer.taken {
             return Ok(None);
         }
-        let inner = engine.take_revision()?.map(|rev| {
+        let inner = engine.take_image_revision()?.map(|rev| {
             let h = rev.header;
             Acknowledgement::new(h.session, h.revision, h.generation)
         });
