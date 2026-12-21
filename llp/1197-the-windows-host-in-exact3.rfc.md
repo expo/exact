@@ -4187,7 +4187,9 @@ dismissal against the picker window itself.
     Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
     its line and wrap once. Ignore key repeats. Use the [shared heading
     marker](../markdown/src/block.rs) for levels 1 through 6 outside
-    quotes, fenced code and tables. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
+    quotes, fenced code and tables. Read the marker directly from the
+    rope, including spaces and tabs across leaves. Stop before copying
+    the title. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
     Reveal the heading with the caret after the marker. Keep the
     document and undo history intact. With no other heading, keep
     the selection and signal the miss as for Find.

@@ -40,6 +40,19 @@ fn seeded_heading_navigation_wraps_at_the_active_line_and_tracks_edits() {
 }
 
 #[test]
+fn seeded_heading_crosses_rope_leaves_without_counting_the_title() {
+    let gap = "\t ".repeat(3000);
+    let title = "朝🦊".repeat(4000);
+    let source = format!("#\r\n   ######{gap}{title}\r\nend");
+    let doc = Document::new(FIELD, 1, &source).unwrap().with_markdown();
+    let layout = doc.markdown().unwrap();
+    let at = 3 + 9 + gap.len();
+    assert_eq!(layout.heading_from(0, false), Some(at));
+    assert_eq!(layout.heading_from(doc.units(), true), Some(at));
+    assert_eq!(layout.heading_from(at, true), Some(1));
+}
+
+#[test]
 fn seeded_enter_continues_only_the_current_complete_item() {
     let at_end = |text: &str| {
         let mut doc = Document::new(FIELD, 1, text).unwrap().with_markdown();
