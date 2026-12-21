@@ -4,9 +4,7 @@
 //! Zero process-wide mutable state (`P12`, `LLP 1172.017` E11): each host/app owns its
 //! own `Arc<ExactApp>` instance; two `ExactApp` handles in the same process share nothing.
 
-use exact_core_plan::{IntoPlan, PlanInput};
-use exact_plan::Plan;
-use std::collections::BTreeMap;
+use exact_core_plan::{IntoPlan, PlanInput, PlanRef};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -64,7 +62,7 @@ pub struct ExactApp {
     /// across all windows of this `ExactApp` (`LLP 1258.001` D3, `P12`).
     app_scheme: AtomicU8,
     fence: Mutex<AuthFence>,
-    windows: Mutex<BTreeMap<u64, WindowRegistration>>,
+    windows: Mutex<std::collections::BTreeMap<u64, WindowRegistration>>,
     #[cfg(any(not(exact_core_product), exact_shared_settings))]
     pub(crate) saves: crate::shared_settings::Saves,
 }
@@ -80,7 +78,7 @@ impl ExactApp {
                 epoch: 0,
                 url: "/".into(),
             }),
-            windows: Mutex::new(BTreeMap::new()),
+            windows: Mutex::default(),
             #[cfg(any(not(exact_core_product), exact_shared_settings))]
             saves: Default::default(),
         })
@@ -114,7 +112,7 @@ impl ExactApp {
     }
 
     /// The read-only shared plan owned by this app handle (`LLP 1172.017` E4).
-    pub fn plan(&self) -> &Arc<Plan> {
+    pub fn plan(&self) -> &PlanRef {
         self.input.plan()
     }
 
@@ -214,7 +212,7 @@ pub struct NavSnapshot {
 
 impl NavSnapshot {
     /// Stable FNV-1a digest of the plan's route table, presentations, splits, windows, and guards.
-    pub fn route_table_digest(plan: &Plan) -> u64 {
+    pub fn route_table_digest(plan: &exact_plan::Plan) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |bytes: &[u8]| {
             for &b in bytes {
