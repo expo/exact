@@ -412,6 +412,12 @@ and the cell address to return. For example, from A1 press Shift+Right
 six times to select A1 through G1. The grid shows B through G. Copy
 includes A1 even though it is out of view.
 
+Choose **Wider** to read three columns at a time. Choose **Compact**
+to return to six. Both views bring the active column back into view
+and keep the selected range, draft and edit history. The arrows
+advance by two columns in the wider view and five in the compact
+view, stopping at the edge of the table.
+
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
 Press Ctrl+C or choose

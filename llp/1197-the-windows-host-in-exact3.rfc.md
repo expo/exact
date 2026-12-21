@@ -458,8 +458,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     table](../host/windows/tests/sheet/app.rs).
   - Show at most six adjacent columns in the header and each mounted
     row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Browsing by five columns
-    keeps an overlap and changes neither the selection nor the draft.
+    active cell with the smallest shift. Offer three wider columns
+    for longer values and formulas. On a width change, show the
+    active column and preserve the range, draft and edit history.
+    Change only the view. Browse by five columns in compact mode or
+    two in the wider view to keep at least one column in common.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
