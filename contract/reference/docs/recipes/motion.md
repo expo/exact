@@ -66,9 +66,12 @@ component App
 
 ## Resizing a preview on iOS
 
-Run this as `app.contract` and tap **Toggle size** twice. Both branches name
-the same preview and request an 800 ms layout transition. The preview jumps
-to its new size in both directions because the branch replaces the box.
+With Reduce Motion off, run each example as `app.contract`. Tap **Toggle size**,
+wait for the preview to reach full size, then tap again.
+
+In the first example, both branches name the same preview and request an
+800 ms layout transition. The preview jumps to its new size in both
+directions because switching branches replaces the box.
 
 ```contract
 style Resize
