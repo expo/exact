@@ -34,7 +34,17 @@ Keep `app.id` stable. It identifies the app in the compiled plan and gives `web_
 
 Check both identifiers before updating an existing app. Android keeps persisted state in the installed package's private preferences. iOS keeps it in the app's preferences and includes `app.id` in the key when it differs from the bundle identifier. The iOS account Keychain service uses the bundle identifier. Changing identifiers does not migrate saved state or credentials.
 
-Set `host.ios.minimumOS` to the oldest iOS version the app supports, as a string such as `"17.0"`. A standalone build, including any app with `dataActor`, defaults to iOS 16.0 and refuses an earlier version. A build that uses a prebuilt host refuses a version below that host's minimum: iOS 17.0 for the device host and iOS 16.0 for the Simulator host. If you omit the key, a stamped app takes the host's minimum, while an app that `exact build ios` links with Xcode (for example to include local Swift modules) takes iOS 16.0 on either host. Sized glass buttons require `"26.0"` or later, which `exact check ios` enforces; otherwise `exact check ios` verifies only the format, not the lower limit.
+Set `host.ios.minimumOS` to the oldest iOS version the app supports. Use a string with one to three numbers separated by dots, such as `"17.0"`.
+
+| iOS build | Default if you omit the key | Lowest version you can set |
+|---|---|---|
+| Standalone, including an app with `dataActor` | `"16.0"` | `"16.0"` |
+| Stamped onto a prebuilt host | The host's minimum | The host's minimum |
+| Linked with Xcode using a host pack, for example to include local Swift modules | `"16.0"` | The host's minimum |
+
+The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulator. Without host metadata, `exact build ios --plan` assumes iOS 17.0 for both targets. To check against a local Simulator pack, run `exact build ios --plan --sdk simulator --host-pack <dir>`.
+
+`exact check ios` validates the format. For example, `"15.9"` passes this check for a plain app but fails at build time. For glass buttons that use `-exact-control-size` and native measurements, `exact check ios` also requires `"26.0"` or later.
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. Embedded worlds require exactly 33. Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
