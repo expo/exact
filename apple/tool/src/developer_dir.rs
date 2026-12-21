@@ -38,13 +38,26 @@ pub fn shown(dir: PathBuf, source: Source) -> PathBuf {
 
 /// The directory that holds `Platforms` and `Toolchains`. A selection can also
 /// name the Xcode bundle around it (xcode-select(1), ENVIRONMENT).
-pub fn contents(dir: PathBuf) -> PathBuf {
+fn contents(dir: PathBuf) -> PathBuf {
     let inner = dir.join("Contents/Developer");
     if inner.is_dir() {
         inner
     } else {
         dir
     }
+}
+
+/// The compilers and SDK record that identify an Xcode for Mac builds. Command
+/// Line Tools has another layout, so none of these files exist there.
+pub fn mac_tools(dir: PathBuf) -> [PathBuf; 4] {
+    let developer = contents(dir);
+    [
+        "Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+        "Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend",
+        "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json",
+    ]
+    .map(|name| developer.join(name))
 }
 
 /// Whether the selected Xcode has the SDK of `platform`, such as `MacOSX`.
@@ -72,7 +85,10 @@ mod tests {
         std::fs::create_dir(sdks.join("MacOSX.sdk")).unwrap();
         for dir in [bundle, developer.clone()] {
             assert!(has_sdk(&dir, "MacOSX") && !has_sdk(&dir, "iPhoneOS"));
-            assert_eq!(contents(dir), developer);
+            assert_eq!(contents(dir.clone()), developer);
+            assert!(mac_tools(dir)
+                .iter()
+                .all(|file| file.starts_with(&developer)));
         }
     }
 
