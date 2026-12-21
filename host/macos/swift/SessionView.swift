@@ -11,6 +11,12 @@ func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
   }
 }
 
+func macFieldAllowsEditing(_ flags: UInt32) -> Bool {
+  let edits = SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange
+  return flags & SceneFlag.fieldReadonly == 0
+    && (flags & SceneFlag.fieldPolicy == 0 || flags & edits != 0)
+}
+
 /// One session owns the window's page and its single tracking area (LLP 1252 D3).
 final class SessionView: SessionViewBase {
   var session: UnsafeMutableRawPointer?
@@ -821,12 +827,26 @@ final class SessionView: SessionViewBase {
     return anyWorldFound && allWorldsCaptured && macWorldSnapshotSupported()
   }
 
-  private func nodeByTestId(_ tid: String) -> UInt32? {
+  func nodeByTestId(_ tid: String) -> UInt32? {
     guard macosHasTestIdentifiers else { return nil }
     for (id, value) in testIds where value == tid {
       if views[id] != nil || appSearchField(self, id) != nil { return id }
     }
     return nil
+  }
+
+  // A worker can accept a post and later drop the edit. Check the displayed target first.
+  func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
+    guard let session, let snapshot, let node = snapshot.node(nodeId),
+      node.kind == SceneKind.field.rawValue || node.kind == SceneKind.date.rawValue
+        || node.kind == SceneKind.time.rawValue,
+      macFieldAllowsEditing(node.flags), acceptsMacEditor(node, snapshot)
+    else { return false }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
+    guard postAppText(session, target, value, snapshot) else { return false }
+    take()
+    return true
   }
 
   func runProbeScriptAsync(
@@ -877,10 +897,9 @@ final class SessionView: SessionViewBase {
             timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
           case "submit": timed { deliverAppFieldSubmit(self, id) }
           case "type":
-            guard let session, let snapshot, let node = snapshot.node(id) else { return false }
-            let target = ExactSceneTarget(
-              revision: snapshot.header.revision, node: id, generation: node.generation)
-            timed { if postAppText(session, target, value ?? "", snapshot) { take() } }
+            let start = CFAbsoluteTimeGetCurrent()
+            guard postScriptText(id, value ?? "") else { return false }
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
           case "focus": return focusMacNodeById(id, notifyEngine: true)
           case "blur":
             _ = window?.makeFirstResponder(self)
