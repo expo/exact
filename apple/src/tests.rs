@@ -1354,32 +1354,6 @@ fn orientationlock_commits_late_feedback_and_a_withdrawal_without_a_visual_delta
     assert_eq!(kept, withdrawn);
 }
 
-#[path = "../../layout/api/tests/support/allocations.rs"]
-mod allocations;
-
-#[test]
-fn windows_reuse_the_decoders_table_check() {
-    use crate::core_product::LINKS;
-    use exact_core_plan::{IntoPlan, PlanInput};
-
-    const TABLES: u128 = LINKS.inspection_tables::<{ LINKS.selection() }>();
-    // A conditional needs jump targets checked against instruction boundaries.
-    let bytes = contract::compile(
-        "component App:\n  state on = false\n  view:\n    text (on ? \"On\" : \"Off\")\n",
-    )
-    .unwrap()
-    .encode();
-    let app = window::decode_app(&bytes).unwrap();
-    let scratch =
-        |input: PlanInput| allocations::measure(|| input.view().validated::<TABLES>().unwrap()).1;
-    assert!(scratch(app.plan().into_input()) > 0);
-    for _ in 0..2 {
-        let input = app.input();
-        assert!(std::sync::Arc::ptr_eq(app.plan(), input.plan()));
-        assert_eq!(scratch(input), 0);
-    }
-}
-
 static BUNDLE: &[u8] = b"immutable plan";
 
 #[no_mangle]

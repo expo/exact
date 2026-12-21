@@ -4,9 +4,7 @@
 //! Zero process-wide mutable state (`P12`, `LLP 1172.017` E11): each host/app owns its
 //! own `Arc<ExactApp>` instance; two `ExactApp` handles in the same process share nothing.
 
-use exact_core_plan::{IntoPlan, PlanInput};
-use exact_plan::Plan;
-use std::collections::BTreeMap;
+use exact_core_plan::{IntoPlan, PlanInput, PlanRef};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -64,28 +62,23 @@ pub struct ExactApp {
     /// across all windows of this `ExactApp` (`LLP 1258.001` D3, `P12`).
     app_scheme: AtomicU8,
     fence: Mutex<AuthFence>,
-    windows: Mutex<BTreeMap<u64, WindowRegistration>>,
+    windows: Mutex<std::collections::BTreeMap<u64, WindowRegistration>>,
     #[cfg(any(not(exact_core_product), exact_shared_settings))]
     pub(crate) saves: crate::shared_settings::Saves,
 }
 
 impl ExactApp {
     /// Create a fresh app handle owning `plan` at `auth_epoch == 0`.
-    pub fn new(plan: impl Into<Arc<Plan>>) -> Arc<Self> {
-        Self::from_input(plan.into().into_input())
-    }
-
-    /// Retain the decoder's validation for windows with the same table mask.
-    pub fn from_input(input: PlanInput) -> Arc<Self> {
+    pub fn new(plan: impl IntoPlan) -> Arc<Self> {
         Arc::new(Self {
-            input,
+            input: plan.into_input(),
             auth_epoch: AtomicU64::new(0),
             app_scheme: AtomicU8::new(0),
             fence: Mutex::new(AuthFence {
                 epoch: 0,
                 url: "/".into(),
             }),
-            windows: Mutex::new(BTreeMap::new()),
+            windows: Mutex::default(),
             #[cfg(any(not(exact_core_product), exact_shared_settings))]
             saves: Default::default(),
         })
@@ -119,12 +112,12 @@ impl ExactApp {
     }
 
     /// The read-only shared plan owned by this app handle (`LLP 1172.017` E4).
-    pub fn plan(&self) -> &Arc<Plan> {
+    pub fn plan(&self) -> &PlanRef {
         self.input.plan()
     }
 
-    /// Share the plan and its decoder's validation mask with a new window.
-    pub fn input(&self) -> PlanInput {
+    /// The plan a window submits for admission under its own links.
+    pub fn plan_input(&self) -> PlanInput {
         self.input.clone()
     }
 
@@ -147,14 +140,12 @@ impl ExactApp {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Arc<WindowWaker> {
         let waker = WindowWaker::new(wake);
+        let registration = WindowRegistration {
+            target_id,
+            waker: waker.clone(),
+        };
         let mut windows = self.windows.lock().expect("ExactApp windows lock poisoned");
-        if let Some(old) = windows.insert(
-            session_id,
-            WindowRegistration {
-                target_id,
-                waker: waker.clone(),
-            },
-        ) {
+        if let Some(old) = windows.insert(session_id, registration) {
             old.waker.close();
         }
         waker
@@ -219,7 +210,7 @@ pub struct NavSnapshot {
 
 impl NavSnapshot {
     /// Stable FNV-1a digest of the plan's route table, presentations, splits, windows, and guards.
-    pub fn route_table_digest(plan: &Plan) -> u64 {
+    pub fn route_table_digest(plan: &exact_plan::Plan) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |bytes: &[u8]| {
             for &b in bytes {
