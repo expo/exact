@@ -1202,7 +1202,7 @@ pub(super) fn field(
         correction_off: special.into(),
         search: u32::from(ty == "search"),
         secure: u32::from(ty == "password"),
-        selection_change: u32::from(is_textarea && site.selection_change),
+        selection_change: ((is_textarea || Site::SELECTION) && site.selection_change).into(),
         content_sizing: u32::from(is_textarea && site.content_sizing),
         coloured: site.placeholder_colour.is_some().into(),
         light,
