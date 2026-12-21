@@ -31,7 +31,24 @@ pub fn compile(
     declarations: &str,
     sources: &[String],
     release: bool,
+    env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
+    compile_app(dir, declarations, sources, release, env, None)
+}
+
+pub fn compile_app(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+    actor: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    if let Some(name) = actor {
+        if !sources.iter().any(|s| s == name) {
+            return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
+        }
+    }
     let mode = if release {
         BuildMode::Release
     } else {
@@ -39,5 +56,5 @@ pub fn compile(
             skip_typecheck: false,
         }
     };
-    app_bytecode(dir, declarations, sources, mode)
+    app_bytecode_with_env(dir, declarations, sources, mode, env, actor.is_some())
 }

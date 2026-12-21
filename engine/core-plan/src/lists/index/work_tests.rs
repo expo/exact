@@ -91,6 +91,15 @@ impl DerefMut for Positions {
 }
 
 impl super::SizeIndex {
+    pub fn replace_keys(
+        &mut self,
+        keys: Vec<super::Rc<str>>,
+        anchor: Option<&mut super::Anchor>,
+    ) -> Result<(), super::IndexError> {
+        self.replace_key_strs(keys.iter().map(super::Rc::as_ref), anchor)
+            .map(drop)
+    }
+
     /// Everything a membership change decides, for comparing two paths.
     pub(crate) fn fingerprint(&self) -> String {
         let rows: Vec<_> = (0..self.len())
@@ -159,6 +168,42 @@ fn confirming_an_estimate_stops_at_the_first_unchanged_minimum() {
     assert!(index.set_measured_height_at(0, fresh, 0.).unwrap());
     assert_eq!(index.total_height(), 1023. * 48.);
     assert!(index.range_measured(0..1024));
+}
+
+#[test]
+fn window_band_detects_the_same_edges_as_mounted_rows() {
+    for count in 0..=7 {
+        for mask in 0..(1 << count) {
+            let mut index = super::SizeIndex::new(20.25).unwrap();
+            index
+                .replace_keys((0..count).map(|i| i.to_string().into()).collect(), None)
+                .unwrap();
+            index.set_padding(17.5, 81.);
+            for i in 0..count {
+                if mask & (1 << i) != 0 {
+                    let token = index.measurement_token_at(i).unwrap();
+                    index.set_measured_height_at(i, token, 0.).unwrap();
+                }
+            }
+            for raw in [-100., -0.5, 0., 20.25, 42., 150., 800.] {
+                for h in [0., 1., 20.25, 75., 500.] {
+                    for lead in [[0., 0.], [h, h], [8., 45.]] {
+                        let rows = index.window_band(raw, h, lead).unwrap();
+                        let window = index.window_led(raw, h, lead, [None, None]).unwrap();
+                        let includes = |i| window.segments.iter().any(|r| r.contains(&i));
+                        assert_eq!(rows.contains(&0), includes(0));
+                        assert_eq!(
+                            !rows.is_empty() && rows.end == count,
+                            count.checked_sub(1).is_some_and(includes)
+                        );
+                        if lead == [h, h] {
+                            assert_eq!(rows, index.host_band(raw + index.leading(), h).unwrap());
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -231,10 +276,8 @@ fn capture_anchor_matches_prefix_bit_for_bit_in_one_tree_descent() {
 #[test]
 fn growing_either_end_keeps_the_membership_in_place() {
     let mut index = super::SizeIndex::new(44.).unwrap();
-    let key = super::Rc::from("old");
-    index
-        .replace_keys(vec![super::Rc::clone(&key)], None)
-        .unwrap();
+    index.replace_keys(vec!["old".into()], None).unwrap();
+    let key = index.members.get(0).unwrap().key.clone();
     let before = index.fingerprint();
     let owners = super::Rc::strong_count(&key);
     for push in [super::SizeIndex::push_back, super::SizeIndex::push_front] {
@@ -244,6 +287,10 @@ fn growing_either_end_keeps_the_membership_in_place() {
         index.rollback();
         assert_eq!(index.fingerprint(), before);
     }
+    index
+        .replace_keys(vec!["first".into(), "old".into()], None)
+        .unwrap();
+    assert!(super::Rc::ptr_eq(&key, &index.members.get(1).unwrap().key));
 }
 
 #[test]
@@ -321,4 +368,30 @@ fn journal_reuse_across_arm_disarm_rollback_and_window_pins() {
         .window_led(0., 90., [0., 0.], [Some("k10"), Some("k5")])
         .unwrap();
     assert_eq!(w2.segments, vec![0..3, 5..6, 10..11]);
+}
+
+#[test]
+fn trimming_a_burst_preserves_measurements_and_can_roll_back() {
+    let mut index = super::SizeIndex::new(24.).unwrap();
+    for i in 0..256 {
+        index.push_back(i.to_string().into()).unwrap();
+    }
+    let token = index.measurement_token_at(2).unwrap();
+    index.set_measured_height_at(2, token, 0.).unwrap();
+    let before = index.fingerprint();
+    index.arm();
+    for _ in 4..256 {
+        index.pop(false);
+    }
+    index.compact_after_trim().unwrap();
+    assert!(index.tree.base <= 16);
+    assert!(index.members.suffix.capacity() <= 16);
+    #[cfg(not(exact_core_no_std))]
+    assert!(index.members.positions.capacity() <= 32);
+    assert!(index.range_measured(2..3));
+    assert_eq!(index.measurement_token_at(2), Some(token));
+    index.pop(false);
+    assert_eq!(index.total_height(), 48.);
+    index.rollback();
+    assert_eq!(index.fingerprint(), before);
 }

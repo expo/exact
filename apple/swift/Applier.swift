@@ -33,15 +33,15 @@ func measureText(
   _ output: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
   guard let bytes, let output else { return }
-  let (raw, font) = (
-    UnsafeBufferPointer(start: bytes, count: count),
-    UIFont.preferredFont(forTextStyle: .body).withSize(CGFloat(size))
-  )
+  let raw = UnsafeBufferPointer(start: bytes, count: count)
+  // Account apps use this callback even when TextStyle supplies the displayed body face.
+  let (font, breaks) = bodyTextStyle(SessionView.self, size)
   if let fast = measureSingleLineCoreText(raw, font, width) {
     output.pointee = fast
     return
   }
   let label = UILabel()
+  if let breaks { label.lineBreakStrategy = breaks }
   (label.font, label.numberOfLines, label.text) = (font, 0, String(decoding: raw, as: UTF8.self))
   let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
   let h = Float(m.height)
@@ -70,28 +70,93 @@ func measureText(
   @MainActor func waitForTransitionRetry(
     coordinator: UIViewControllerTransitionCoordinator?,
     attemptsLeft: Int,
-    exhaustedMessage: @autoclosure () -> String,
+    operation: @autoclosure () -> String,
     onExhausted: @MainActor () -> Void,
-    retry: @escaping @MainActor (Bool) -> Void
+    retry: @escaping @MainActor () -> Void
   ) {
     guard attemptsLeft > 0 else {
       #if DEVELOPMENT
-        NSLog("Exact refused: %@", exhaustedMessage())
+        NSLog(
+          "Exact refused: %@ did not settle after %ld retries; inspect stuck presentation",
+          operation(), modalRetryLimit)
       #endif
       onExhausted()
       return
     }
-    if let coordinator,
-      coordinator.animate(
-        alongsideTransition: nil,
-        completion: { context in
-          let cancelled = context.isCancelled
-          DispatchQueue.main.async { retry(cancelled) }
-        })
+    retryAfterTransition(coordinator, retry)
+  }
+
+  @MainActor func retryPresentation(
+    _ controller: UIViewController, from owner: UIViewController,
+    retry: @escaping @MainActor () -> Void
+  ) {
+    let chain = Array(sequence(first: owner, next: \.presentedViewController))
+    let coordinator =
+      chain.lazy.compactMap(\.transitionCoordinator).first
+      ?? controller.transitionCoordinator
+    if coordinator != nil || controller.isBeingPresented || controller.isBeingDismissed
+      || chain.contains(where: { $0.isBeingPresented || $0.isBeingDismissed })
     {
-      return
+      retryAfterTransition(coordinator, retry)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { retry(true) }
+  }
+
+  @MainActor private func retryAfterTransition(
+    _ coordinator: UIViewControllerTransitionCoordinator?,
+    _ retry: @escaping @MainActor () -> Void
+  ) {
+    if coordinator?.animate(
+      alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { retry() } })
+      != true
+    {
+      DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { retry() }
+    }
+  }
+
+  /// Each full-screen child must restore its presenter before the sheet can disappear.
+  @MainActor func dismissCovers(_ chain: [UIViewController], animated: Bool) -> UIViewController? {
+    for vc in chain.dropFirst().reversed() where vc.modalPresentationStyle == .fullScreen {
+      withAnimationsEnabled(animated) { vc.presentingViewController?.dismiss(animated: animated) }
+      if vc.presentingViewController != nil { return vc }
+    }
+    return nil
+  }
+
+  @MainActor func dismissDetached(_ active: [UIViewController]) {
+    func dismiss(_ vc: UIViewController, _ left: Int) {
+      let nav = vc as? UINavigationController
+      func clear() { nav?.setViewControllers([], animated: false) }
+      guard let presenter = vc.presentingViewController else { return clear() }
+      let chain = Array(sequence(first: vc, next: \.presentedViewController))
+      if !presenter.isBeingPresented,
+        !chain.contains(where: { $0.isBeingPresented || $0.isBeingDismissed }),
+        dismissCovers(chain, animated: false) == nil
+      {
+        presenter.dismiss(animated: false, completion: clear)
+        if vc.presentingViewController == nil { return clear() }
+        if vc.isBeingDismissed { return }
+      }
+      waitForTransitionRetry(
+        coordinator: chain.lazy.compactMap(\.transitionCoordinator).first
+          ?? presenter.transitionCoordinator,
+        attemptsLeft: left,
+        operation: nav == nil ? "disposed dialog dismissal" : "disposed modal dismissal",
+        onExhausted: {
+          clear()
+          vc.presentingViewController?.dismiss(animated: false)
+        },
+        retry: { [weak vc] in
+          if let vc { dismiss(vc, left - 1) }
+        })
+    }
+    func depth(_ vc: UIViewController) -> Int {
+      sequence(first: vc, next: \.presentingViewController).reduce(0) { n, _ in n + 1 }
+    }
+    var seen = Set<ObjectIdentifier>()
+    for vc in active.sorted(by: { depth($0) > depth($1) })
+    where seen.insert(ObjectIdentifier(vc)).inserted {
+      dismiss(vc, modalRetryLimit)
+    }
   }
 #endif
 final class SessionView: UIView {
@@ -316,6 +381,19 @@ final class SessionView: UIView {
     var scrollInsets = ViewportScrollInsets()
   #endif
   #if DEVELOPMENT
+    static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer) throws {
+      guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
+        throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
+      }
+      let sites = try Data(contentsOf: table)
+      let accepted = sites.withUnsafeBytes {
+        exact_session_development_sites(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+      }
+      if !accepted {
+        throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
+      }
+    }
+
     var workHistory: [[String: Any]] = [], workFailures: [String] = [], refusedChanges = 0
     var pressSink: ((ExactSceneTarget) -> Void)?, textSink: ((ExactSceneTarget) -> Void)?
     var backSink: ((UInt32) -> Void)?, revisionWork: [String: [UInt32]] = [:]
@@ -443,16 +521,7 @@ final class SessionView: UIView {
         func rawError() -> String { stringBytes { exact_session_error(raw, $0) } }
         try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
-          guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
-            throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
-          }
-          let sites = try Data(contentsOf: table)
-          if !sites.withUnsafeBytes({
-            exact_session_development_sites(
-              raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-          }) {
-            throw NSError(domain: rawError(), code: 1)
-          }
+          try Self.installDevelopmentSites(raw)
         #endif
         #if NOTES && !RESIDENT
           if !CommandLine.arguments.contains("--notes-suite") {
@@ -560,7 +629,7 @@ final class SessionView: UIView {
       if let label = view as? UILabel {
         label.font = platformFont(id)
         #if TYPOGRAPHY
-          styleText(label, id)
+          styleText(label, id, text: snapshot?.text(id))
         #endif
       }
       controlFace(id)
@@ -1062,4 +1131,9 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
   -> UIFont
 {
   size == Float(body.pointSize) ? body : body.withSize(CGFloat(size))
+}
+@inline(__always) private func bodyTextStyle<T: UIView>(_: T.Type, _ size: Float)
+  -> (UIFont, NSParagraphStyle.LineBreakStrategy?)
+{
+  (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }

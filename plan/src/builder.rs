@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 mod runs;
-use runs::Runs;
+mod sheets;
+mod timers;
 
 /// One face of a declared family, as [`PlanBuilder::font_family`] takes it:
 /// `@font-face`'s descriptors (LLP 1019 D2).
@@ -47,9 +48,9 @@ pub struct PlanBuilder {
     /// Equal type rows in insertion order, including a resumed plan's duplicates.
     types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
-    /// Equal `args` and `params` runs share one span (see [`Runs`]).
-    args_by: Runs,
-    params_by: Runs,
+    /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
+    args_by: runs::Runs,
+    params_by: runs::Runs,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -683,13 +684,6 @@ impl PlanBuilder {
         RouteSplitsId(self.plan.route_splits.len() as u32 - 1)
     }
 
-    /// Allow a child sheet to join the selected detail on a supporting host.
-    pub fn route_inspector(&mut self, route: RoutesId) {
-        self.plan
-            .route_inspectors
-            .push(RouteInspectorsRow { route });
-    }
-
     /// Declare a non-default inbound window targeting policy on a route (`LLP 1212.000` D3).
     pub fn route_window(&mut self, route: RoutesId, policy: u32) -> RouteWindowsId {
         self.plan
@@ -925,6 +919,12 @@ impl PlanBuilder {
             substitute: self.str(substitute),
         };
         self.plan.modules.push(row);
+    }
+
+    /// Select a fallback JSON member for this HTTP source's status failures.
+    pub fn refusal(&mut self, source: SourcesId, field: &str) {
+        let field = self.str(field);
+        self.plan.refusals.push(RefusalsRow { source, field });
     }
 
     /// A source declared in Contract (LLP 1162.001): the runner answers

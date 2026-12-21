@@ -167,14 +167,15 @@ fn prefix(path: &str, identity: &str) -> String {
     exact_core_regions::template::address(path, identity)
 }
 
-/// The occurrence of the region at `path` a frame address belongs to: its identity.
-fn owner<'a>(path: &str, address: &'a str) -> Option<&'a str> {
+/// The occurrence identity and the remaining path below it. Keys may contain delimiters.
+fn owner<'a>(path: &str, address: &'a str) -> Option<(&'a str, &'a str)> {
     let rest = address.strip_prefix(path)?.strip_prefix(':')?;
     let (len, rest) = rest.split_once(':')?;
-    let len: usize = len.parse().ok()?;
-    let identity = rest.get(..len)?;
-    let tail = &rest[len..];
-    (tail.is_empty() || tail.starts_with('/')).then_some(identity)
+    if !matches!(len.as_bytes(), [b'0'] | [b'1'..=b'9', ..]) {
+        return None;
+    }
+    let (identity, tail) = rest.split_at_checked(len.parse().ok()?)?;
+    (tail.is_empty() || tail.starts_with('/')).then_some((identity, tail))
 }
 
 /// The kept-rows entries, reached only through a product's region link, so that a product
@@ -185,6 +186,8 @@ pub(crate) struct Fns {
     pub placed: fn(&mut dyn Any, &Turn<'_>, SlotId),
     pub turn: TurnFn,
     pub install: fn(&mut dyn Any, Box<dyn Any>, &mut Instances<Value>),
+    /// The instances a patch leaves, when they differ from those that stand.
+    pub staged: fn(&dyn Any) -> Option<&Instances<Value>>,
     pub reads_any: fn(&dyn Any, &BTreeSet<usize>) -> bool,
     pub reads_index: fn(&Plan) -> bool,
     /// The nodes a patch rendered, for the unit tests' work checks.
@@ -250,6 +253,7 @@ pub(crate) const FNS: Fns = Fns {
         let patch = *patch.downcast::<Patch>().expect("a kept-rows patch");
         rows_mut(kept).install(patch, live)
     },
+    staged: |patch| patch.downcast_ref::<Patch>()?.staged_instances(),
     reads_any: |kept, changed| rows(kept).reads_any(changed.iter()),
     reads_index,
     #[cfg(test)]
@@ -722,7 +726,7 @@ impl Rows {
         }
         for (address, write) in writes {
             let Some((id, &idx)) =
-                owner(&self.path, address).and_then(|id| Some((id, self.at.get(id)?)))
+                owner(&self.path, address).and_then(|(id, _)| Some((id, self.at.get(id)?)))
             else {
                 return Ok(None);
             };

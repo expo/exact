@@ -5,9 +5,13 @@ use std::io;
 
 type Product = (String, String, Vec<u8>);
 
-pub fn native_product(req: &BuildRequest<'_>, hoist: bool) -> Result<Product, BuildError> {
+pub fn native_product(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    actor: bool,
+) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
-    let mut roots = hoist.then(snapshot::PackageRoots::default);
+    let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
     let snapshot = match &mut roots {
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
@@ -16,11 +20,15 @@ pub fn native_product(req: &BuildRequest<'_>, hoist: bool) -> Result<Product, Bu
         let b = build_staged(
             &tools,
             req,
-            &PublicEnv::default(),
+            env,
             &|cmd| cmd.output(),
             roots.as_ref(),
             &snapshot,
         )?;
+        if actor {
+            exact_js_admit::check_actor_globals(&b.bundle_mjs)
+                .map_err(|why| BuildError::new("contract-ts-admission", why))?;
+        }
         let bytes = compile_to_ibc(&b)?;
         Ok((b.bundle_mjs.to_string(), b.manifest_json, bytes))
     };
@@ -30,7 +38,7 @@ pub fn native_product(req: &BuildRequest<'_>, hoist: bool) -> Result<Product, Bu
     let Some(cache) = Cache::local() else {
         return build();
     };
-    let Ok(key) = key(&tools, req, &snapshot) else {
+    let Ok(key) = key(&tools, req, &snapshot, env, actor) else {
         return build();
     };
     let data = cache.product(key, || {
@@ -44,10 +52,14 @@ fn key(
     tools: &Tools,
     req: &BuildRequest<'_>,
     snapshot: &snapshot::Snapshot,
+    env: &PublicEnv,
+    actor: bool,
 ) -> io::Result<[u8; 32]> {
     let mut h = Sha256::new();
-    h.update(b"native-typescript-v1");
+    h.update(b"native-typescript-v2");
     h.update(serde_json::to_vec(&(
+        env,
+        actor,
         req.entry_file,
         req.contract_dts,
         req.expected_sources,

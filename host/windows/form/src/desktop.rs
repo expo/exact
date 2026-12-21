@@ -1,6 +1,4 @@
 mod button;
-mod clipboard;
-mod field;
 #[cfg(feature = "documents")]
 mod find;
 mod paint;
@@ -13,9 +11,9 @@ mod services;
 use crate::delivery::{Event, Queue, Viewport, TURN};
 use button::PushButton;
 use display::Rect;
+use exact_windows::field::{wheel_lines, Control, FieldHost};
 use exact_windows_editor::{tsf::Contrast, Edit};
 use exact_windows_form::{Button, Face, FormPlan, Page};
-use field::Control;
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -34,8 +32,6 @@ use windows_core::{w, Error, Result};
 
 const READY: u32 = WM_APP + 1;
 const TEXT_SIZE: u32 = WM_APP + 3;
-const REVEAL_RANGE: u32 = WM_APP + 4;
-
 struct TextSettings {
     source: UISettings,
     token: Option<i64>,
@@ -100,23 +96,6 @@ unsafe fn scroll_info(hwnd: HWND) -> SCROLLINFO {
     };
     let _ = GetScrollInfo(hwnd, SB_VERT, &mut info);
     info
-}
-
-unsafe fn wheel_lines(remainder: &Cell<i32>, w: WPARAM, page: i32) -> Result<i32> {
-    let units = remainder.get() - (w.0 >> 16) as i16 as i32;
-    remainder.set(units % WHEEL_DELTA as i32);
-    let steps = units / WHEEL_DELTA as i32;
-    if steps == 0 {
-        return Ok(0);
-    }
-    let mut lines = 0u32;
-    SystemParametersInfoW(
-        SPI_GETWHEELSCROLLLINES,
-        0,
-        Some((&raw mut lines).cast()),
-        Default::default(),
-    )?;
-    Ok(steps.saturating_mul(lines.min(page as u32) as i32))
 }
 
 impl Viewport {
@@ -214,6 +193,13 @@ fn engine(
                         Event::Edit(_) | Event::Press { .. } | Event::Submit { .. } => (),
                         Event::Back => form.back()?,
                         Event::Paint(size) => pending = Some(size),
+                        #[cfg(feature = "documents")]
+                        Event::Save => saves.write(&mut form, false),
+                        #[cfg(feature = "documents")]
+                        Event::SaveAs(path) => {
+                            saves.recover(&mut form, &path);
+                            break;
+                        }
                         Event::Close => {
                             #[cfg(feature = "documents")]
                             if !saves.close(&mut form) {
@@ -302,6 +288,8 @@ enum Shutdown {
 struct Window {
     hwnd: HWND,
     #[cfg(feature = "documents")]
+    document: bool,
+    #[cfg(feature = "documents")]
     find: std::cell::OnceCell<Box<find::Find>>,
     settings: Option<TextSettings>,
     shown: Cell<Option<Viewport>>,
@@ -332,11 +320,99 @@ unsafe fn place(hwnd: HWND, r: RECT) -> Result<()> {
     )
 }
 
+impl FieldHost for Window {
+    fn closing(&self) -> bool {
+        self.shutdown.get() != Shutdown::Open
+    }
+
+    fn edit(&self, edit: Edit) -> Result<()> {
+        self.post(Event::Edit(edit))
+    }
+
+    fn submit(
+        &self,
+        field: exact_windows_editor::Field,
+        displayed: u64,
+        revision: u64,
+    ) -> Result<()> {
+        self.post(Event::Submit {
+            field,
+            displayed,
+            revision,
+        })
+    }
+
+    unsafe fn focused(&self, hwnd: HWND) -> Result<()> {
+        self.last.set(hwnd);
+        self.reveal()
+    }
+
+    unsafe fn reveal_area(&self, r: RECT, align_top: Option<bool>) -> Result<()> {
+        let Some(view) = self.shown.get() else {
+            return Ok(());
+        };
+        // The child rectangles belong to the installed frame. The thumb
+        // may already point at a page that will hide this control.
+        let bottom = r.bottom - view.pixels.1;
+        let delta = if align_top.unwrap_or(r.top < 0) {
+            (r.top as f32 / view.scale()).floor()
+        } else if align_top.is_some() || bottom > 0 {
+            (bottom as f32 / view.scale()).ceil()
+        } else if matches!(self.redraw.get(), Redraw::Idle) {
+            return Ok(());
+        } else {
+            0.
+        };
+        self.move_to(view.offset.saturating_add(delta as i32))
+    }
+
+    unsafe fn traverse(&self, from: HWND, back: bool) -> Result<()> {
+        self.tab(Some(from), back)
+    }
+
+    unsafe fn install(&self) -> Result<()> {
+        if self.installing.replace(true) {
+            return Ok(());
+        }
+        while let Ok(page) = self.received.try_recv() {
+            self.apply(page)?;
+        }
+        self.installing.set(false);
+        Ok(())
+    }
+
+    #[cfg(feature = "documents")]
+    unsafe fn save(&self, control: &Control, repeat: bool) -> Result<bool> {
+        if self.document && !repeat && control.prepare_command(self)? {
+            self.post(Event::Save)?;
+        }
+        Ok(self.document)
+    }
+
+    #[cfg(feature = "documents")]
+    unsafe fn find(&self, control: &Control, open: bool, back: bool, repeat: bool) -> Result<bool> {
+        if !repeat && control.prepare_command(self)? {
+            self.find
+                .get_or_init(Default::default)
+                .start(self, control, open, back)?;
+        }
+        Ok(true)
+    }
+}
+
 impl Window {
-    unsafe fn new(hwnd: HWND, routed: bool, queue: Queue, received: Receiver<PaintReply>) -> Self {
+    unsafe fn new(
+        hwnd: HWND,
+        routed: bool,
+        queue: Queue,
+        received: Receiver<PaintReply>,
+        #[cfg(feature = "documents")] document: bool,
+    ) -> Self {
         Self {
             hwnd,
             routed,
+            #[cfg(feature = "documents")]
+            document,
             #[cfg(feature = "documents")]
             find: Default::default(),
             settings: TextSettings::watch(hwnd).ok(),
@@ -356,12 +432,24 @@ impl Window {
         }
     }
 
-    fn closing(&self) -> bool {
-        self.shutdown.get() != Shutdown::Open
-    }
-
     // A text service or the menu loop can deliver WM_CLOSE inside a key.
     // Return to the pump before finishing that field and closing the queue.
+    unsafe fn request_close(&self) {
+        if !self.closing() {
+            self.shutdown.set(Shutdown::Requested);
+            let _ = EndMenu();
+        }
+    }
+
+    unsafe fn field_key(&self, field: &Control, msg: &MSG) -> Result<bool> {
+        let handled = field.key(self, msg)?;
+        #[cfg(feature = "documents")]
+        if !handled && self.document {
+            return self.document_key(msg);
+        }
+        Ok(handled)
+    }
+
     unsafe fn finish_close(&self) -> Result<()> {
         if self.shutdown.get() == Shutdown::Requested {
             if let Some(field) = self.field(GetFocus()) {
@@ -484,25 +572,6 @@ impl Window {
         Ok(())
     }
 
-    unsafe fn reveal_area(&self, r: RECT, align_top: Option<bool>) -> Result<()> {
-        let Some(view) = self.shown.get() else {
-            return Ok(());
-        };
-        // The child rectangles belong to the installed frame. The thumb
-        // may already point at a page that will hide this control.
-        let bottom = r.bottom - view.pixels.1;
-        let delta = if align_top.unwrap_or(r.top < 0) {
-            (r.top as f32 / view.scale()).floor()
-        } else if align_top.is_some() || bottom > 0 {
-            (bottom as f32 / view.scale()).ceil()
-        } else if matches!(self.redraw.get(), Redraw::Idle) {
-            return Ok(());
-        } else {
-            0.
-        };
-        self.move_to(view.offset.saturating_add(delta as i32))
-    }
-
     unsafe fn tab(&self, from: Option<HWND>, back: bool) -> Result<()> {
         let next = GetNextDlgTabItem(self.hwnd, from, back)?;
         let _ = SetFocus(Some(next));
@@ -514,17 +583,6 @@ impl Window {
         if let Some(control) = self.children().fields.get(index) {
             let _ = SetFocus(Some(control.hwnd));
         }
-    }
-
-    unsafe fn install(&self) -> Result<()> {
-        if self.installing.replace(true) {
-            return Ok(());
-        }
-        while let Ok(page) = self.received.try_recv() {
-            self.apply(page)?;
-        }
-        self.installing.set(false);
-        Ok(())
     }
 
     unsafe fn apply(&self, page: PaintReply) -> Result<()> {
@@ -679,7 +737,9 @@ impl Window {
                         face,
                         page.revision,
                         #[cfg(feature = "gpu-fields")]
-                        &self.device,
+                        |hwnd| self.device.line(hwnd),
+                        #[cfg(not(feature = "gpu-fields"))]
+                        exact_windows_editor::tsf::Line::interactive,
                     )?),
                 };
                 next.order.push(child.hwnd);
@@ -750,10 +810,11 @@ impl Window {
             TEXT_SIZE => self.refresh_text_size()?,
             WM_QUERYENDSESSION => return Ok(LRESULT(1)),
             WM_CLOSE | WM_ENDSESSION if msg == WM_CLOSE || w.0 != 0 => {
-                if !self.closing() {
-                    self.shutdown.set(Shutdown::Requested);
-                    let _ = EndMenu();
-                }
+                self.request_close();
+            }
+            #[cfg(feature = "documents")]
+            WM_COMMAND if self.document && l.0 == 0 && w.0 <= u16::MAX as usize => {
+                self.document_command(VIRTUAL_KEY(w.0 as u16))?;
             }
             WM_COMMAND => self.command(w, l)?,
             WM_VSCROLL if l.0 == 0 => self.scroll(SCROLLBAR_COMMAND(w.0 as u16 as i32))?,
@@ -919,6 +980,10 @@ pub(super) unsafe extern "system" fn root(
 }
 
 unsafe fn mount(window: &Window) -> Result<()> {
+    #[cfg(feature = "documents")]
+    if window.document {
+        save::menu(window.hwnd)?;
+    }
     let instance = GetModuleHandleW(None)?;
     let class = WNDCLASSW {
         style: CS_DBLCLKS,
@@ -988,7 +1053,7 @@ unsafe fn pump<T>(window: &Window, worker: &thread::JoinHandle<T>) -> Result<()>
             continue;
         }
         if let Some(field) = window.field(msg.hwnd) {
-            if field.key(window, &msg)? {
+            if window.field_key(&field, &msg)? {
                 continue;
             }
             if msg.message == WM_CHAR && GetFocus() == msg.hwnd {
@@ -1017,12 +1082,19 @@ pub(super) unsafe fn run(
     plan: FormPlan,
     #[cfg(feature = "documents")] file: Option<std::path::PathBuf>,
 ) -> std::result::Result<(), String> {
-    let view = Viewport::read(hwnd).map_err(|e| e.to_string())?;
     let handle = hwnd.0 as usize;
     let (queue, rx) = Queue::channel();
     let (publish, received) = sync_channel(1);
-    let window = Box::new(Window::new(hwnd, plan.routed(), queue, received));
+    let window = Box::new(Window::new(
+        hwnd,
+        plan.routed(),
+        queue,
+        received,
+        #[cfg(feature = "documents")]
+        file.is_some(),
+    ));
     mount(&window).map_err(|e| e.to_string())?;
+    let view = Viewport::read(hwnd).map_err(|e| e.to_string())?;
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {

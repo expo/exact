@@ -1,8 +1,6 @@
 //! Cohesive owned state groups for [`CoreEngine`].
-//!
-//! Each group owns one concern and exposes focused methods borrowing only its own fields,
-//! preserving zero-indirection layout and compile-time `DATA`/`EDITS`/`ROUTES`/`SELECT`
-//! elimination in `#![no_std]` products.
+//! Methods borrow only their group's fields. Product selection removes unused
+//! state at compile time without adding indirection.
 
 use super::*;
 
@@ -70,6 +68,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     TextRange(Id, Box<TextRange>),
     RemoveAllRanges,
     Blur,
+    #[cfg(exact_field_commands)]
+    BlurField(Id),
     FocusWindow,
     HideWindow,
     SetWindowOpacity(u32),
@@ -118,6 +118,8 @@ pub(super) type PendingHostCommand = HostCommand<String, RevealTarget>;
 #[derive(Default)]
 pub(super) struct WindowState {
     pub(super) viewport: Constraints,
+    #[cfg(feature = "display-list-seek")]
+    pub(super) display_list_seek: bool,
     pub(super) env: Option<Box<BoxedEnv>>,
     pub(super) rooted: bool,
     pub(super) back_to_first_tab: bool,
@@ -128,6 +130,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+    pub(super) navigation_epoch: u64,
     #[cfg(not(exact_core_no_std))]
     pub(super) is_primary: bool,
     /// Single-window app-level color-scheme preference (`0=system, 1=light, 2=dark`) when not
@@ -202,12 +206,7 @@ impl WindowState {
                 self.viewport.height as f32 / 64.0,
             ]);
             exact_core::layout_seam::LayoutEnv {
-                safe_area: [
-                    self.insets[0] as f32 / 64.0,
-                    self.insets[1] as f32 / 64.0,
-                    self.insets[2] as f32 / 64.0,
-                    self.insets[3] as f32 / 64.0,
-                ],
+                safe_area: self.insets.map(|v| v as f32 / 64.0),
                 viewport: vp,
                 ..exact_core::layout_seam::LayoutEnv::default()
             }
@@ -224,12 +223,9 @@ impl WindowState {
             .map_or_else(|| self.body.points(), |b| b.font)
     }
 
-    pub(super) fn fold(&self) -> exact_core::layout_seam::ViewportFold {
-        self.env
-            .as_deref()
-            .map_or_else(exact_core::layout_seam::ViewportFold::continuous, |b| {
-                b.env.fold
-            })
+    pub(super) fn fold(&self) -> &exact_engine_api::ViewportFold {
+        const FLAT: exact_engine_api::ViewportFold = exact_engine_api::ViewportFold::continuous();
+        self.env.as_deref().map_or(&FLAT, |b| &b.env.fold)
     }
 
     pub(super) fn split_geometry(&self) -> exact_route::ViewportGeometry {
@@ -237,7 +233,7 @@ impl WindowState {
     }
 
     pub(super) fn split_geometry_at(&self, viewport: Constraints) -> exact_route::ViewportGeometry {
-        routing::viewport_geometry_from_fold(viewport, &self.fold(), self.preferences())
+        routing::viewport_geometry_from_fold(viewport, self.fold(), self.preferences())
     }
 }
 
@@ -329,16 +325,16 @@ impl HostConfig {
     ) -> SessionInputs {
         let mut inputs =
             SessionInputs::with_column(scene_session, self.column).expect("kernel font column");
+        #[cfg(exact_apple_markdown)]
+        {
+            inputs.markdown_runs = Some(crate::carried::markdown::runs);
+        }
         #[cfg(not(exact_host_appkit))]
         {
             inputs.measure = Some(self.measure.clone());
         }
         #[cfg(exact_host_appkit)]
         {
-            #[cfg(exact_mac_markdown)]
-            {
-                inputs.markdown_runs = Some(crate::carried::markdown::runs);
-            }
             // Keep cached CoreText advances display independent. Only the
             // layout receipt belongs to this particular window's pixel grid.
             let measure = self.measure.clone();
@@ -371,6 +367,10 @@ impl HostConfig {
         inputs.border_grid = self.border_grid;
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
+            #[cfg(exact_markdown_runs)]
+            {
+                inputs.markdown_runs = Some(crate::carried::markdown::runs);
+            }
             hook.apply(&mut inputs);
         }
         inputs
@@ -513,6 +513,25 @@ pub(super) struct PublicationState<const SELECT: u32> {
 }
 
 impl<const SELECT: u32> PublicationState<SELECT> {
+    /// A full walk assigns fresh node numbers on a copy. Only a successful publication
+    /// installs the numbers, and readers must resolve against the copy they walked.
+    pub(super) fn project<const EDITS: bool>(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+    ) -> Result<
+        (
+            publication::Projection,
+            exact_core::scene_names::NodeNumbers,
+        ),
+        String,
+    > {
+        let mut numbers = self.numbers.clone();
+        let projection = self
+            .sites
+            .project::<EDITS>(core, &self.entries, &mut numbers)?;
+        Ok((projection, numbers))
+    }
+
     pub(super) fn new(scene: Scene, generation: u32, sites: publication::Sites<SELECT>) -> Self {
         Self {
             scene,

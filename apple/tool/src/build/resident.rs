@@ -94,7 +94,7 @@ impl Resident {
             fs::remove_dir_all(source.parent().unwrap()).map_err(|e| e.to_string())?;
         }
         copy(app, source.parent().unwrap())?;
-        prebuilt::stamp_with(session, || Ok(output), &source, app, stage, None, None)
+        prebuilt::stamp_with(session, || Ok(output), &source, app, stage, None)
     }
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
@@ -271,10 +271,6 @@ fn inspect(
     {
         admission.push(message.into(), message.into());
     }
-    if button_metrics::sized(plan) {
-        let message = button_metrics::UNSUPPORTED;
-        admission.push(message.into(), message.into());
-    }
     if swift_hooks::needs_gesture_bridge(plan) {
         let message = "Gesture programs, drag handles and reorder lists require a per-app iOS gesture bridge. Build a standalone app with `exact-apple-tool build simulator core --app <path/to/app.contract>`.";
         admission.push(
@@ -305,32 +301,15 @@ fn inspect(
     if !canvas.drawers.is_empty() {
         for (node, row) in plan.nodes.iter().enumerate() {
             if row.node_type == exact_schema::NodeType::Svg as u8 {
-                let message =
-                    "this Canvas 2D catalogue has no Svg companion; separate those compositions";
+                let message = crate::admit::CANVAS_SVG;
                 admission.push(
                     message.into(),
                     located(node, &format!("{message} (plan node {node})")),
                 );
             }
         }
-        if exact_core_link::plan_uses_material(plan) {
-            let message =
-                "plans combining Canvas and native glass/materials are not yet supported on Apple";
-            admission.push(message.into(), message.into());
-        }
-        if exact_core_link::plan_uses_video(plan) {
-            let message = "plans combining Canvas and <video> are not yet supported on Apple";
-            admission.push(message.into(), message.into());
-        }
-        if exact_core_link::plan_uses_native_tab_bar(plan) {
-            let message =
-                "plans combining Canvas and native UITabBarController are not yet supported on Apple";
-            admission.push(message.into(), message.into());
-        }
-        if exact_core_link::plan_uses_refresh(plan) {
-            let message =
-                "plans combining Canvas and pull-to-refresh are not yet supported on Apple";
-            admission.push(message.into(), message.into());
+        for message in crate::admit::canvas_hosts(plan, true) {
+            admission.push(message.clone().into(), message);
         }
     }
     let vector = exact_apple_stamp::vectors::bake(plan).unwrap_or_else(|error| {

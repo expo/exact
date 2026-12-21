@@ -102,7 +102,7 @@ impl StylePropId {
     pub const TEXT_BOX_EDGE: Self = Self(86);
     pub const FIELD_SIZING: Self = Self(87);
     pub const SCROLL_SNAP_STOP: Self = Self(90);
-    const LAST: Self = Self::SCROLL_SNAP_STOP;
+    const LAST: Self = Self::CONTROL_CORNER_STYLE;
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
     }
@@ -269,9 +269,8 @@ impl StylePropId {
             Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
-            #[cfg(any(not(exact_core_product), exact_button_metrics))]
-            Self::CONTROL_SIZE => matches!(v, Keyword(1..=3)),
-            #[cfg(exact_button_metrics)]
+            Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
+            Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
@@ -585,6 +584,15 @@ pub enum StateChange {
     Focus(bool),
     Attribute(u16, Option<u16>),
 }
+impl StateChange {
+    fn into_input(self) -> (Input, Option<u16>) {
+        match self {
+            Self::Hover(on) => (Input::Hover, on.then_some(1)),
+            Self::Focus(on) => (Input::Focus, on.then_some(1)),
+            Self::Attribute(k, v) => (Input::Attribute(k), v),
+        }
+    }
+}
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct StyleIr {
     rules: Vec<StyleRule>,
@@ -642,29 +650,21 @@ impl StyleSite {
             return Ok(false);
         }
         let ir = self.0.as_ref().expect("subscribed program");
-        // Only this input changes. A matching conjunction can therefore only
-        // enter or leave when its own predicate changes.
-        let mut next = state.try_copy()?;
-        if !next.set(input, value)? {
+        let old = state.get(input);
+        if !state.set(input, value)? {
             return Ok(false);
         }
-        let changed = subscribers.iter().any(|&(_, i)| {
+        Ok(subscribers.iter().any(|&(_, i)| {
             let selector = ir.rules[i].selector;
-            state.matches(selector) != next.matches(selector)
-        });
-        *state = next;
-        Ok(changed)
+            state.matches_with(selector, Some((input, old))) != state.matches(selector)
+        }))
     }
     pub(crate) fn event(
         &self,
         state: &mut SelectorState,
         change: StateChange,
     ) -> Result<bool, CoreFault> {
-        let (input, value) = match change {
-            StateChange::Hover(on) => (Input::Hover, on.then_some(1)),
-            StateChange::Focus(on) => (Input::Focus, on.then_some(1)),
-            StateChange::Attribute(k, v) => (Input::Attribute(k), v),
-        };
+        let (input, value) = change.into_input();
         self.update(state, input, value)
     }
     pub(crate) fn reads_state(&self) -> bool {
@@ -1099,7 +1099,24 @@ impl ComputedStyle {
             | (1 << (StylePropId::MARGIN_TOP.0 - 1))
             | (1 << (StylePropId::MARGIN_RIGHT.0 - 1))
             | (1 << (StylePropId::MARGIN_BOTTOM.0 - 1))
-            | (1 << (StylePropId::MARGIN_LEFT.0 - 1));
+            | (1 << (StylePropId::MARGIN_LEFT.0 - 1))
+            | if cfg!(exact_button_metrics) {
+                (1 << (StylePropId::GAP.0 - 1))
+                    | (1 << (StylePropId::ROW_GAP.0 - 1))
+                    | (1 << (StylePropId::COLUMN_GAP.0 - 1))
+                    | (1 << (StylePropId::TEXT_ALIGN.0 - 1))
+                    | (1 << (StylePropId::FONT_SIZE.0 - 1))
+                    | (1 << (StylePropId::WEIGHT.0 - 1))
+                    | (1 << (StylePropId::LINE_HEIGHT.0 - 1))
+                    | (1 << (StylePropId::FONT_STYLE.0 - 1))
+                    | (1 << (StylePropId::FONT_VARIANT_NUMERIC.0 - 1))
+                    | (1 << (StylePropId::FONT_FAMILY.0 - 1))
+                    | (1 << (StylePropId::LETTER_SPACING.0 - 1))
+                    | (1 << (StylePropId::WHITE_SPACE.0 - 1))
+                    | (1 << (StylePropId::LINE_CLAMP.0 - 1))
+            } else {
+                0
+            };
         (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
             && self.limits == other.limits
             && self.width == other.width
@@ -1127,22 +1144,28 @@ impl ComputedStyle {
             && self.shrink_bits == other.shrink_bits
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
-            && self.extension(StylePropId::SAFE_AREA) == other.extension(StylePropId::SAFE_AREA)
-            && (!cfg!(exact_button_metrics)
-                || self.button_configuration() == other.button_configuration())
-            && self.content_sized_field() == other.content_sized_field()
-            && self.grid_columns() == other.grid_columns()
-            && self.justify_items() == other.justify_items()
-            && self.grid_column() == other.grid_column()
-            && self.grid_row() == other.grid_row()
-            && self.grid_rem().to_bits() == other.grid_rem().to_bits()
-            && self.extension(StylePropId::ASPECT_RATIO)
-                == other.extension(StylePropId::ASPECT_RATIO)
-            && self.measurement_typography() == other.measurement_typography()
             && self.position == other.position
             && self.insets == other.insets
             && self.wrap == other.wrap
             && self.align == other.align
+            && (match (&self.tokens.0, &other.tokens.0) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            } || (self.extension(StylePropId::SAFE_AREA)
+                == other.extension(StylePropId::SAFE_AREA)
+                && (!cfg!(exact_button_metrics)
+                    || (self.button_configuration() == other.button_configuration()
+                        && self.control_corner_style() == other.control_corner_style()))
+                && self.content_sized_field() == other.content_sized_field()
+                && self.grid_columns() == other.grid_columns()
+                && self.justify_items() == other.justify_items()
+                && self.grid_column() == other.grid_column()
+                && self.grid_row() == other.grid_row()
+                && self.grid_rem().to_bits() == other.grid_rem().to_bits()
+                && self.extension(StylePropId::ASPECT_RATIO)
+                    == other.extension(StylePropId::ASPECT_RATIO)
+                && self.measurement_typography() == other.measurement_typography()))
     }
     #[inline]
     pub(crate) fn has_custom_tokens(&self) -> bool {
@@ -1384,8 +1407,9 @@ impl ComputedStyle {
                 self.text.start.weight = k;
                 self.text.presence |= 8;
             }
-            #[cfg(any(not(exact_core_product), exact_button_metrics))]
-            (P::CONTROL_SIZE | P::BUTTON_STYLE, v) => self.set_extension(p, v)?,
+            (P::CONTROL_SIZE | P::CONTROL_CORNER_STYLE | P::BUTTON_STYLE, v) => {
+                self.set_extension(p, v)?
+            }
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {

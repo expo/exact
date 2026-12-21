@@ -99,6 +99,7 @@ object AndroidHybridRegressionTest {
         testBidiUtf16SelectionPreservation()
         testTextareaViewport()
         testFieldReveal()
+        testFieldPlacement()
         testFieldBackgroundAndAutofocus()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
@@ -568,17 +569,21 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int, lines: Int = 0) {
+        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f) {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
             buf.putInt(1).putInt(1).putInt(0).putInt(0)
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
-            buf.put(0.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
+            val alignment = if (spacing != 0f) 0x81 else 1
+            buf.put(alignment.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
             if (lines > 1) buf.putInt(lines)
+            if (spacing != 0f) buf.putFloat(spacing)
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
+            requireHybridEquals(1, label.textAlign, "keep centre alignment")
+            requireHybridEquals(spacing, label.letterSpacing, "apply and clear spacing")
             requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
@@ -588,6 +593,9 @@ object AndroidHybridRegressionTest {
         style(0x4f)
         check(label.singleLine && !label.ellipsize)
         style(0x8f, 2)
+        style(0x8f, 3)
+        style(0x8f, 3, 6f)
+        style(0x8f, 3, -0.5f)
         style(0x8f, 3)
         check(!label.singleLine && label.ellipsize)
         requireHybridEquals(label.text, label.layoutText(label.text), "keep hard breaks")
@@ -1175,27 +1183,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(10, mount(7, whole = true), "new generation in a full scene")
     }
 
-    private fun testScrollReportAxis() {
-        val scene = SceneState()
-        fun publish(
-            revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
-            whole: Boolean = revision == 1L, generation: Int = 1,
-        ): SceneNode {
-            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
-            buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
-            buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
-            buf.putInt(generation).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
-            buf.putInt(FLAG_SCROLLS).putInt(0)
-            buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
-            if (left != null) buf.putFloat(left)
-            if (top != null) buf.putFloat(top)
-            // Both axes have travel, but the action receives just the authored axis.
-            buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
-            repeat(4) { buf.putInt(0) }
-            scene.applyDelta(buf.bytes())
-            return checkNotNull(scene.nodes[1])
-        }
+    private fun testScrollReportAxis() = with(ScrollFrames()) {
         val rail = publish(1, 2)
         check(!rail.inert && rail.canScrollX && rail.canScrollY)
         check(!rail.moveScroll(0f, 20f))

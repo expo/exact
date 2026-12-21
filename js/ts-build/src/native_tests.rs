@@ -30,8 +30,25 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
             skip_typecheck: false,
         },
     };
-    let fingerprint = |r: &BuildRequest| key(&tools, r, &snapshot::copy(r).unwrap()).unwrap();
+    let inputs = |r: &BuildRequest, env: &PublicEnv, actor| {
+        key(&tools, r, &snapshot::copy(r).unwrap(), env, actor).unwrap()
+    };
+    let empty = PublicEnv::default();
+    let fingerprint = |r: &BuildRequest| inputs(r, &empty, false);
     let original = fingerprint(&req);
+    assert_ne!(inputs(&req, &empty, true), original);
+    let setting = |value: &str| {
+        PublicEnv::for_app(
+            std::collections::BTreeMap::from([("URL".into(), Some(value.into()))]),
+            [],
+        )
+    };
+    assert_ne!(
+        inputs(&req, &setting("one"), false),
+        inputs(&req, &setting("two"), false)
+    );
+    let reads = PublicEnv::for_app(Default::default(), ["URL".into()]);
+    assert_ne!(inputs(&req, &reads, false), original);
     req.app_dir = &paths[1];
     assert_eq!(fingerprint(&req), original);
     let change = |p: &Path, s: &str| {

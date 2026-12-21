@@ -211,6 +211,7 @@ object PlainStubParityTest {
         check(!ROOT_SETTINGS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         check(!EXACT_FIELD_SIZING_ENABLED) { "stub build must compile with EXACT_FIELD_SIZING_ENABLED=false" }
+        check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         check(!SCROLL_SNAP)
         check(!LIST_REVEALS && !FIELD_COMMANDS)
@@ -349,6 +350,7 @@ object PlainStubParityTest {
     );
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
         fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
     }
@@ -361,10 +363,15 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
+    let mut keyboard_callers = Vec::new();
     for entry in fs::read_dir(&android).unwrap() {
         let file = entry.unwrap().path();
         if file.extension().is_some_and(|ext| ext == "class") {
             let bytes = fs::read(&file).unwrap();
+            let contains = |name: &str| bytes.windows(name.len()).any(|w| w == name.as_bytes());
+            if contains("showSoftInput") {
+                keyboard_callers.push(file.clone());
+            }
             for name in [
                 "readSceneCommands",
                 "applyFieldCommand",
@@ -372,19 +379,27 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "FieldCommandsStubKt",
                 "ListRevealsStubKt",
+                "TRACK_OVERFLOW",
+                "SceneOverflowStubKt",
+                "SceneOverflowIndex",
+                "windowedScroll",
             ] {
-                assert!(
-                    !bytes
-                        .windows(name.len())
-                        .any(|part| part == name.as_bytes()),
-                    "plain host retained {name} in {file:?}"
-                );
+                assert!(!contains(name), "plain host retained {name} in {file:?}");
             }
         }
     }
+    assert_eq!(
+        keyboard_callers.len(),
+        1,
+        "only autofocus should show the keyboard in a plain host: {keyboard_callers:?}"
+    );
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
-        for name in ["GrowingEditText.class", "OpenUrlNative.class"] {
+        for name in [
+            "GrowingEditText.class",
+            "OpenUrlNative.class",
+            "PageNative.class",
+        ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
         // Source maps name the inline stub even when no instruction calls it.
@@ -396,6 +411,10 @@ object PlainStubParityTest {
         );
         assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert_eq!(activity.contains("exact.android.PageActivity"), selected);
+        assert_eq!(activity.contains("Method bindPage"), selected);
+        assert!(!activity.contains("ExactPageStubKt."));
+        assert!(!activity.contains("java.lang.Object page;"));
         let app = fs::read(host.join("ExactApplication.class")).unwrap();
         for name in ["SettingsKt", "createApp", "getSharedPreferences"] {
             let present = app.windows(name.len()).any(|part| part == name.as_bytes());
@@ -405,6 +424,7 @@ object PlainStubParityTest {
     for facade in [
         "exact/android/ExactNativeViewHostStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
+        "exact/android/ExactPageStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
     ] {
         let path = stub_classes.join(facade);
@@ -499,6 +519,7 @@ object PlainStubParityTest {
     );
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();

@@ -213,6 +213,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state playing = false
   state ready = false
   state label = "Ready"
+  state query = ""
   action play:
     playing = true
   action receive(value: string):
@@ -221,11 +222,15 @@ fn seeded_probe_waits_only_for_the_named_mount() {
     label = "Resume"
   view:
     column:
+      button "Once" testId="once" disabled=playing press=play
       button "Play" testId="playtest" press=play
+      button "Locked" testId="locked" disabled=true press=step
+      input bind=query aria-label="Query" testId="query" width=120 height=24
+      input bind=query aria-label="Frozen" testId="frozen" disabled=true width=120 height=24
       sample-panel phase=playing message=receive width=50 height=50
       if ready:
         button "Step" testId="Step" press=step
-      text label
+      text label testId="label"
 "#,
     )
     .unwrap();
@@ -256,15 +261,31 @@ final class Panel: ExactNativeInstance {
         run_with_probe_and_script(&host.executable, &app.join("report"), Some(script))
     };
 
+    let refused = run("press:locked");
+    for metric in ["median_ms", "p95_ms", "max_ms"] {
+        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
+    }
+
+    // A field that already owns its editor still counts. Refusals keep it focused.
+    let focus = run("focus:query;focus:query;focus:frozen;focus:label");
+    assert_eq!(
+        focus["script"]["missed"],
+        serde_json::json!(["focus:frozen", "focus:label"]),
+        "{focus}"
+    );
+    assert_eq!(focus["script"]["steps"], 2);
+    assert_eq!(focus["focused_test_id"], "query", "{focus}");
+
     // An already mounted target must not yield to the queued callback.
     let misses = [
+        "press:locked",
         "press:Step",
         "wait-for:playtest",
         "wait-for:playtest:5001",
         "wait-for::25",
     ];
     let early = run(&format!(
-        "press:playtest;wait-for:playtest:5000;{}",
+        "press:playtest;wait-for:locked:5000;{}",
         misses.join(";")
     ));
     let ready = run("press:playtest;wait-for:Step:2000;press:Step");
@@ -295,6 +316,34 @@ final class Panel: ExactNativeInstance {
     );
     assert_eq!(late["script"]["steps"], 3);
     assert!(probe_texts(&late).contains(&"Resume"), "{late}");
+
+    // A burst counts and times only accepted presses, then the script continues.
+    let refused = run("bench-press:locked:3;bench-press:absent:2");
+    assert_eq!(
+        refused["script"]["missed"],
+        serde_json::json!(["bench-press:locked:3", "bench-press:absent:2"]),
+        "{refused}"
+    );
+    assert_eq!(refused["script"]["steps"], 0, "{refused}");
+    for metric in ["median_ms", "p95_ms", "max_ms"] {
+        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
+    }
+    let bursts = [
+        "bench-press:once:3",
+        "bench-press:playtest",
+        "bench-press:playtest:0",
+        "bench-press:playtest:-1",
+    ];
+    let burst = run(&format!(
+        "{};bench-press:playtest:2;press:playtest",
+        bursts.join(";")
+    ));
+    assert_eq!(
+        burst["script"]["missed"],
+        serde_json::json!(bursts),
+        "{burst}"
+    );
+    assert_eq!(burst["script"]["steps"], 4, "{burst}");
 }
 
 #[test]
@@ -399,10 +448,13 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         .unwrap()
         .path();
     assert_eq!(fs::read(&slot).unwrap(), b"1");
-    for (size, text) in [(16384, "Count 1"), (16385, "Count 0")] {
-        fs::write(&slot, format!("{:<size$}", 1)).unwrap();
-        in_dir("A", false, Ok(text));
-    }
+    let mut value = vec![b'1'];
+    value.resize(256 * 1024, b' ');
+    fs::write(&slot, &value).unwrap();
+    in_dir("A", false, Ok("Count 1"));
+    value.push(b' ');
+    fs::write(&slot, value).unwrap();
+    in_dir("A", false, Ok("Count 0"));
     fs::remove_file(&slot).unwrap();
     std::os::unix::fs::symlink(root.join("app.json"), &slot).unwrap();
     in_dir("A", true, Err("read"));
@@ -413,6 +465,22 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
     in_dir("locked", true, Err("save"));
     assert_eq!(defaults("read", &[]), b"7\n");
+}
+
+#[test]
+#[ignore = "links and launches a routed AppKit release without native chrome"]
+fn routed_home_links_with_the_minimal_session() {
+    let ws = workspace_root();
+    let out = ws.join("target/macos-routed-home");
+    let product = build_app(
+        &ws.join("host/macos/tests/package/routed"),
+        &release_in(out.clone()),
+    )
+    .unwrap();
+    assert!(product.no_std);
+    let probe = run_with_probe(&product.executable, &out.join("home.json"));
+    assert_eq!(probe["window_count"], 1);
+    assert_eq!(probe_texts(&probe), ["Home"]);
 }
 
 #[test]

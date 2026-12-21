@@ -127,29 +127,33 @@ impl Sole for Sites<'_> {
         // A scroll can replace the mounted rows and their charge between
         // whole renders. Consult the current registry, including ports in
         // keyed arms. If any charge would fail, replay in declaration order.
-        let ports = || {
-            self.windows
-                .registry
-                .paths
-                .range_from(path)
-                .take_while(|(key, _)| key.starts_with(path))
-                .filter(|(key, _)| {
-                    matches!(key.as_bytes().get(path.len()), None | Some(b'/' | b':'))
-                })
-        };
         let mut budget = self.landing.budget;
         budget.outer += outer;
         if budget.outer > budget.remaining_for_outer() {
             return false;
         }
-        for (_, &id) in ports() {
+        // The usual single port needs no allocation before all charges succeed.
+        let mut last = None;
+        let mut matched = Vec::new();
+        for (key, &id) in self.windows.registry.paths.range_from(path) {
+            if !key.starts_with(path) {
+                break;
+            }
+            if !matches!(key.as_bytes().get(path.len()), None | Some(b'/' | b':')) {
+                continue;
+            }
             let list = &self.windows.get(id).expect("mounted window").list;
             if self.wanted.contains(&id) || budget.charge(list.bytes, list.site.region).is_err() {
                 return false;
             }
+            if let Some(previous) = last.replace(id) {
+                matched.push(previous);
+            }
         }
         self.landing.budget = budget;
-        self.landing.retained.extend(ports().map(|(_, &id)| id));
+        self.landing
+            .retained
+            .extend(matched.into_iter().chain(last));
         true
     }
 
@@ -1059,9 +1063,8 @@ impl Windows {
     pub(crate) fn waits(&self) -> bool {
         let waits = |facts: Option<&crate::tabs::Facts>| facts.is_some_and(|f| f.waits());
         waits(self.panels.as_ref())
-            || (self.registry.mounted.iter()).any(|(_, w)| {
-                w.list
-                    .mounted
+            || self.lists().any(|(_, list)| {
+                list.mounted
                     .iter()
                     .any(|m| waits(m.facts.panels.as_deref()))
             })
@@ -1155,8 +1158,11 @@ impl Windows {
         self.registry.mounted.get(slot_key(id)).map(Rc::as_ref)
     }
 
-    pub(super) fn slots(&self) -> impl Iterator<Item = SlotId> + '_ {
-        self.registry.mounted.iter().map(|(key, _)| slot(key))
+    pub(super) fn lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
+        self.registry
+            .mounted
+            .iter()
+            .map(|(key, window)| (slot(key), &window.list))
     }
 
     pub(super) fn get_mut(&mut self, id: SlotId) -> Option<&mut Window> {
@@ -1184,6 +1190,18 @@ impl Windows {
         self.owner(core, id)?.list.mounts.live.get(&id).copied()
     }
 
+    /// Every window's instances as `changes` leave them, or as they stand.
+    pub(in crate::state) fn lives<'a>(
+        &'a self,
+        changes: Option<&'a Changes>,
+    ) -> impl Iterator<Item = &'a Instances<Value>> + 'a {
+        let registry = changes.and_then(|c| c.registry.as_ref());
+        (registry.unwrap_or(&self.registry).mounted.iter()).map(move |(key, window)| {
+            let edited = changes.and_then(|c| c.edited.iter().find(|(id, _)| *id == slot(key)));
+            edited.map_or(&window.live, |(_, patch)| &patch.live)
+        })
+    }
+
     pub(in crate::state) fn instances(
         &self,
         core: &CoreSession,
@@ -1194,8 +1212,8 @@ impl Windows {
 
     #[cfg(debug_assertions)]
     pub(in crate::state) fn describe(&self, out: &mut String) {
-        for (_, window) in self.registry.mounted.iter() {
-            (FNS.describe)(&window.list, out);
+        for (_, list) in self.lists() {
+            (FNS.describe)(list, out);
         }
     }
 }

@@ -8,6 +8,7 @@ use std::{
         Arc,
     },
     thread,
+    time::Duration,
 };
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
@@ -48,6 +49,29 @@ impl Worker<false> {
         IbexAppCarrier::verify_partition(plan, &module, native)?;
         Self::open(plan.clone(), module, None)
     }
+
+    /// Run the declared native functions on the same serial worker as app.ts.
+    pub fn with_native(
+        plan: &Plan,
+        module: Vec<u8>,
+        native: Vec<String>,
+        mut call: impl FnMut(&str, &[Value]) -> Result<Value, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        use exact_engine_api::{CallFailure, CallFailureKind, Reply};
+        IbexAppCarrier::verify_partition(plan, &module, &native)?;
+        let invoke = move |name: &str, args: &[u8]| {
+            let result = match Value::from_bytes(args) {
+                Ok(Value::List(items)) => call(name, items.as_ref()),
+                _ => Err("Expected a native argument list".into()),
+            };
+            Reply::Called(
+                result
+                    .map(|value| value.to_bytes())
+                    .map_err(|message| CallFailure::new(CallFailureKind::Unavailable, message)),
+            )
+        };
+        Self::open(plan.clone(), module, Some((native, Box::new(invoke))))
+    }
 }
 
 impl<const DURABLE: bool> Worker<DURABLE> {
@@ -66,7 +90,11 @@ impl<const DURABLE: bool> Worker<DURABLE> {
                 let opened = IbexAppCarrier::from_plan(plan, module, Default::default());
                 let _ = ready.send(opened.as_ref().map(|_| ()).map_err(Clone::clone));
                 let Ok(mut app) = opened else { return };
-                for request in recv {
+                while let Some(request) =
+                    crate::idle::after_turn(&recv, Duration::from_secs(1), || {
+                        app.release_idle_vm();
+                    })
+                {
                     if !DURABLE && window.upgrade().is_none() {
                         break;
                     }
@@ -82,9 +110,9 @@ impl<const DURABLE: bool> Worker<DURABLE> {
                                 .answer
                                 .give(Err("Unexpected native document reply".into())),
                         }
-                        continue;
+                    } else {
+                        request.invoke(&mut app);
                     }
-                    request.invoke(&mut app);
                 }
             })
             .map_err(|e| e.to_string())?;

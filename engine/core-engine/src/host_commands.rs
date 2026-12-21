@@ -46,6 +46,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
     let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
     match (name, args) {
         ("focus", _) => Some(Focus(id)),
+        #[cfg(exact_field_commands)]
+        ("blur", []) => Some(BlurField(id)),
         ("selectText", []) => Some(SelectText(id)),
         ("setSelectionRange", [Value::Number(a), Value::Number(b), tail @ ..])
             if a.is_finite() && b.is_finite() =>
@@ -186,7 +188,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
         }
     };
     let (target, position) = match args {
-        [name, block, inline, behavior] if !cfg!(exact_list_reveals) => (
+        [name, block, inline, behavior] => (
             RevealTarget::Element(name.as_str()?.to_owned()),
             options(block, inline, behavior),
         ),
@@ -223,7 +225,8 @@ where
             if *ack == shown {
                 out.extend(commands.extract_if(.., |c| match c {
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
-                    Focus(_) | Blur => cfg!(exact_field_commands),
+                    #[cfg(exact_field_commands)]
+                    Focus(_) | Blur | BlurField(_) => true,
                     _ => false,
                 }));
             }
@@ -236,26 +239,23 @@ where
             return;
         }
         // The authored viewport settles element and keyed list reveals itself.
-        let authored = self.authored_test();
+        let reveal_targets = Self::HOST_REVEALS && !self.authored_test();
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let apple = cfg!(any(exact_host_appkit, target_os = "ios"));
-        let hostless_lists = Self::HOST_REVEALS && session.hostless_lists();
-        let drained = session.drain_command_overloads(|name, n| {
-            if name == "scrollIntoView" && (authored || (hostless_lists && n == 7)) {
-                return false;
-            }
-            matches!(name, "setScheme" | "focus" | "blur")
-                || (NATIVE_SHARE && name == "share")
-                || (apple
-                    && (matches!(name, "selectText" | "setRangeText")
-                        || (Self::HOST_REVEALS && name == "scrollBy" && n == 3)))
-                || ((apple || exact_core_plan::ANDROID_URL_BRIDGE) && name == "openURL" && n == 1)
-                || (Self::HOST_REVEALS && name == "scrollIntoView")
-                || (cfg!(exact_host_appkit)
-                    && (exact_core_plan::appkit_command(name)
-                        || matches!(name, "setSelectionRange" | "removeAllRanges")))
+        let appkit = cfg!(exact_host_appkit);
+        let apple = appkit || cfg!(target_os = "ios");
+        let hostless_lists = reveal_targets && session.hostless_lists();
+        let drained = session.drain_command_overloads(|name, n| match name {
+            "setScheme" | "focus" | "blur" => true,
+            "share" => NATIVE_SHARE,
+            "selectText" | "setRangeText" => apple,
+            "setSelectionRange" => appkit || (apple && n == 3),
+            "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
+            "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
+            "openURL" => n == 1 && (apple || exact_core_plan::ANDROID_URL_BRIDGE),
+            "removeAllRanges" => appkit,
+            _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
         for (name, args) in drained {
@@ -287,7 +287,7 @@ where
                 }
                 ("focus", []) if cfg!(exact_host_appkit) => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
-                ("blur", _) => Blur,
+                ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
                 ("exitFullscreen", []) => ExitFullscreen,
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -408,6 +408,8 @@ where
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
+                #[cfg(exact_field_commands)]
+                BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
                 RemoveAllRanges => Some(RemoveAllRanges),
                 TextRange(id, mut range) => node(&id).and_then(|n| {

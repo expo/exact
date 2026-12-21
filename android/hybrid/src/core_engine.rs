@@ -12,6 +12,17 @@ pub(crate) const SNAP: bool = matches!(LINKS.native, Some(tables) if tables.snap
 #[cfg(all(exact_native, not(exact_core_product)))]
 pub(crate) const SNAP: bool = true;
 
+// A role requires a property word. A projected tab bar also needs tab routes.
+#[cfg(all(exact_native, exact_core_product))]
+pub(crate) const TABS: bool = LINKS.property_mask & exact_core_plan::TABS != 0;
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(crate) const TABS: bool = true;
+
+#[cfg(all(exact_native, exact_core_product))]
+pub(crate) const CHOICES: bool = LINKS.property_mask & exact_core_plan::PROPERTY_WORDS != 0;
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(crate) const CHOICES: bool = true;
+
 #[cfg(exact_core_product)]
 pub(crate) type CoreEngine = exact_core_engine::CoreEngine<
     { LINKS.data.is_some() },
@@ -68,12 +79,8 @@ pub(crate) fn boot_with_plan(
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
-    use exact_core_plan::{any_command, needs_date_picker, open_url_required, presentation};
+    use exact_core_plan::{needs_date_picker, open_url_required, presentation};
     let native = cfg!(exact_native);
-    let missing = |command, arity, linked: bool| {
-        any_command(plan, |name, n| name == command && (!linked || n != arity))
-    };
-    let fields = cfg!(exact_field_commands);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
     } else if !cfg!(exact_canvas_images) && link::plan_uses_images(plan) {
@@ -84,10 +91,10 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android node.Video requires --cfg exact_video"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
-    } else if missing("focus", 1, fields) || missing("blur", 0, fields) {
-        "Use focus(id) and blur() with --cfg exact_field_commands"
-    } else if missing("scrollIntoView", 7, cfg!(exact_list_reveals)) {
-        "Use only keyed scrollIntoView with --cfg exact_list_reveals"
+    } else if let Err(error) =
+        link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
+    {
+        error
     } else if !cfg!(exact_dialogs) && link::plan_uses_dialogs(plan) {
         "Android dialogs require --cfg exact_native --cfg exact_dialogs"
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
@@ -146,12 +153,19 @@ fn from_plan(
         let mut links = exact_core_link::dynamic(host.column)
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
             .with_wakelock(cfg!(exact_wakelock));
+        #[cfg(exact_local_calls)]
+        {
+            links = exact_core_link::android_accounts(links, plan);
+        }
         links.property_mask =
             links.property_mask & !exact_core_plan::TABS | exact_core_plan::tabs(plan);
         CoreEngine::selected(plan.clone(), session_id, host, links)?
     };
     #[cfg(all(exact_native, exact_android_placement))]
     engine.set_list_placement(true, 0.);
+    // Launch tasks run before the activity receives window focus.
+    #[cfg(any(exact_page, not(exact_core_product)))]
+    engine.set_window_focus(false);
     engine.set_native_button_sizing(true);
     engine.set_portable_symbols(true);
     engine.set_drawn_bars(true);

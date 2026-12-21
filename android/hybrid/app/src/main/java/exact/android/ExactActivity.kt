@@ -25,7 +25,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : WakeActivity() {
+class ExactActivity : PageActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -218,7 +218,7 @@ class ExactActivity : WakeActivity() {
             appHandle = sharedApp
             val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
             val h = ExactIbexBoot.createSessionHandle(
-                assets, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
+                this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
                 plan, keptBytes, initialWindow, measurer, waker,
             )
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
@@ -305,8 +305,12 @@ class ExactActivity : WakeActivity() {
                 if (h == 0L) return@post
                 if (report.sequence == null) scrollWakeCount += 1
                 report.send(h, nowMs())
-                drainOwner()
-                if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
+                if (report.resting) {
+                    drainOwnerAndNotifyUi { scene.placements.delivered(scene, report) }
+                } else {
+                    drainOwner()
+                    if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
+                }
             }
         }) { node ->
             val sheet = if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(node) else null
@@ -465,7 +469,7 @@ class ExactActivity : WakeActivity() {
                 }
             }
         }.also { it.start() }
-
+        if (EXACT_PAGE) bindPage(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
         windowInsets.attach(rootLayout)
         window.applySystemBarAppearance(darkMode)
     }
@@ -962,7 +966,7 @@ class ExactActivity : WakeActivity() {
         }
     }
 
-    private fun drainOwner(settledFlightSeq: Long = 0L): DrainOutcome {
+    private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         val delta = if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
@@ -1099,9 +1103,9 @@ class ExactActivity : WakeActivity() {
                         val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
                         val canvas = if (sheet) dialogHost.topCanvas() else canvasView
                         if (FIELD_COMMANDS) {
-                            commands.applyFieldCommands({ run, last -> canvas?.revealRows(run, last) }) { id ->
+                            commands.applyFieldCommands({ run, last -> canvas?.revealRows(run, last) }) { id, blur ->
                                 val fields = if (sheet) dialogHost.topFields() else fieldHost
-                                fields?.applyFieldCommand(id)
+                                fields?.applyFieldCommand(id, blur)
                             }
                         } else {
                             canvas?.revealRows(commands, true)
@@ -1170,10 +1174,11 @@ class ExactActivity : WakeActivity() {
                 }
             }
         }
-        if (ownerSettleWaiters?.isNotEmpty() == true) {
-            val idleNow = !withheld && Native.inFlightSeq(h) == 0L
-            ownerSettleWaiters?.takeReadyOnNoDelta(settledFlightSeq, idleNow)?.let(::dispatchSettledWaiters)
-        }
+        val inFlight = withheld && Native.inFlightSeq(h) != 0L
+        // A failed measurement has no acknowledgement to wake us. Retry once
+        // behind queued inputs, then let the next edit or measurement resume it.
+        if (withheld && !inFlight && retry) owner.scheduleDrain { drainOwner(settledFlightSeq, retry = false) }
+        ownerSettleWaiters?.takeReadyOnNoDelta(settledFlightSeq, withheld, inFlight)?.let(::dispatchSettledWaiters)
         if (!withheld && settled && !reportedFullyDrawn) {
             // Kept commit-0 hydrated scene may match the live refresh identically (no scene delta
             // on refresh); still reportFullyDrawn() once initial HTTP finishes (`LLP 1240.002` D4).

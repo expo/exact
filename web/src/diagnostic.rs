@@ -73,6 +73,18 @@ pub(crate) fn refusal(id: Id, message: impl Into<String>, fix: impl Into<String>
     d
 }
 
+pub(crate) fn invalid(message: impl Into<String>, fix: &str) -> Box<Diagnostic> {
+    refusal(INPUT, message, fix).into()
+}
+
+pub(crate) fn unsupported(message: impl Into<String>, fix: &str) -> Box<Diagnostic> {
+    refusal(STATIC, message, fix).into()
+}
+
+pub(crate) fn input_error(fix: &str) -> impl FnOnce(String) -> Box<Diagnostic> + '_ {
+    move |why| invalid(why, fix)
+}
+
 pub(crate) fn compiler_refusal(
     error: contract::CompileError,
     entry: &std::path::Path,
@@ -89,7 +101,7 @@ pub(crate) fn compiler_refusal(
     }
     let file = error.file.as_deref().unwrap_or(entry);
     let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
-    if error.pass == "app" {
+    if error.pass == "app" && error.id != "app-auth-required" {
         let (pointer, remedy) = error
             .message
             .strip_prefix('/')
@@ -105,6 +117,11 @@ pub(crate) fn compiler_refusal(
         return diagnostic;
     }
     let mut diagnostic = match error.id.as_str() {
+        "target-secret-header" => refusal(
+            STATIC,
+            error.message,
+            "Let the same-origin backend add the header",
+        ),
         "app-auth-required" => crate::admission::account_refusal(
             error.auth_required_construct().unwrap_or(&error.message),
             None,

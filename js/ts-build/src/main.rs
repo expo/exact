@@ -1,4 +1,4 @@
-use exact_js_ts_build::{native_product, BuildMode, BuildRequest};
+use exact_js_ts_build::{native_product, BuildMode, BuildRequest, PublicEnv};
 use serde::Deserialize;
 use std::io;
 use std::path::PathBuf;
@@ -8,6 +8,10 @@ struct Request {
     app_dir: PathBuf,
     contract_dts: String,
     sources: Vec<String>,
+    #[serde(default)]
+    settings: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    contract_reads: Vec<String>,
     dep_root: Option<PathBuf>,
     dev: bool,
     skip_typecheck: bool,
@@ -44,7 +48,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grants: Default::default(),
         mode,
     };
-    let result = native_product(&req, req.dep_root.is_none())
+    let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let result = native_product(&req, &env, false)
         .map(|(bundle, manifest, ibc)| [bundle, manifest, encode_hex(&ibc)]);
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())

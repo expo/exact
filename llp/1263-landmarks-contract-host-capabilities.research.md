@@ -496,6 +496,12 @@ On the Duo simulator, scroll the 658-point row to its end, fold the display, swi
 
 Repeat from 58 points inside the row without another swipe. The port held 58 points throughout. The earlier app returned to 27 on reopening. Check both cases. Always aligning to the last card would break the second one.
 
+Fold during a drag, too. Drag left at 110 points per second and switch displays during travel or while holding at the end. For the reverse case, reach the end first, then drag right. Measure the final visible gap between cards before the switch. After the switch, subtract the first card’s leading coordinate from the row’s leading coordinate plus 28 points of padding. Repeat on reopening.
+
+On the Duo simulator the port kept offsets of 63 and 69 points during forward drags and 43⅓ points during a reverse drag, through both switches. Holding at the end still gave 14 points of trailing space. The earlier app kept 67 points in one forward run but reset from 65 to zero in another and from 41⅓ to zero on reversal. A previous visit to the end must stop controlling the row as soon as the user moves away.
+
+Record one display per run. In 11 runs of the port, every measured gap center was within two physical pixels of the position predicted by the settled frames. The sample covers 452 frames in the first half second of readable video on the folded or reopened display. It excludes the dark interval and cannot establish uninterrupted touch delivery on hardware.
+
 ### R73. Height alone can change the inspector document
 
 Open Info at 390 by 430 and scroll the map list to 144 points. Widen to 1100 by 700, shorten to 1100 by 430, then return to 390 by 430. Repeat with the two wide sizes reversed. The 270-point column kept its width while the document changed from 517.47 to 534.80 points. Counting that difference as a row edit lost the reader. Keeping the distance through both axes restored the same sheet image at 69 and 144 points in both orders. A new scroll to 20 in the short column won on return (LLP 1263.001 D1).
@@ -817,6 +823,8 @@ Check the selection separately. By the expansion delegate callback the old field
 Hold Mount Fuji in the Asia row on the iPhone 17 Pro simulator with iOS 27.2. The card widened while its top and bottom stayed at the original row edges. The rounded corners returned as the menu appeared. Returning a preview with the default target reproduced the same cut.
 
 Target the enclosing controller and convert the live center and axes as for a drag. Both edges and the shadow clear the row during the initial lift. In the link menu probe, scroll and scale the strip between configuration and highlight. Require the original control, a clear background and the transformed target outside the clipping strip. Disable the link and require no custom highlight.
+
+On a 440 by 956 point display at 3×, compare frames at the same horizontal expansion. At rest, the first photo starts at x = 84 and spans pixel rows 1470 through 2022. With the left edge at x = 63, a clipped lift still occupies those 553 rows. On the iPhone 17 Pro Max simulator with iOS 26.5 and 27.2 the photo reached rows 1455 through 2037 before the menu appeared. Both ends gained 15 pixels. Measure before the menu crosses the photo. The menu can hide a corner briefly even when the strip no longer clips the lift.
 
 ### R108. Can the gallery fill the bottom band without moving a card?
 
