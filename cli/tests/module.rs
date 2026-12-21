@@ -1,5 +1,78 @@
 use exact_op::Verdict;
 use std::fs;
+
+#[cfg(unix)]
+#[test]
+fn hostless_answers_resume_typescript_at_each_local_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |path: &str, text: &str| fs::write(app.join(path), text).unwrap();
+    fs::create_dir_all(app.join("modules/label")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.label","name":"Label"},"packages":["local/label"]}"#,
+    );
+    write(
+        "modules/label/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reply as shape string
+  action start:
+    send reply = load()
+  view:
+    button("Read", press=start, testId="start")
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { read as label } from "local/label"
+export async function load(): Promise<string> {
+  const first = await label()
+  return first + ":" + (await Promise.all([label(), label()])).join("")
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "read":
+  answer call "read" with "A"
+  tap "start"
+  clock data
+  expect state reply == "A:AA"
+  answer call "read" with "B"
+  tap "start"
+  clock data
+  expect state reply == "B:BB"
+  expect no failures
+test "rejection":
+  fail call "read" as unavailable times 1
+  tap "start"
+  clock data
+  expect refusal "reply"
+test "no answer":
+  tap "start"
+  clock data
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], app);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    let tests = &result.result["tests"];
+    assert_eq!(tests[0]["failures"], serde_json::json!([]), "{tests}");
+    assert_eq!(tests[0]["carrier_asks"], 2);
+    assert_eq!(tests[1]["failures"], serde_json::json!([]), "{tests}");
+    assert_eq!(
+        tests[2]["failures"],
+        serde_json::json!([r#"No double for "read". Add an answer call or fail call step."#]),
+        "{tests}"
+    );
+}
+
 #[test]
 fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
     for packages in [

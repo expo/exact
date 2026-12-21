@@ -333,6 +333,23 @@ impl IbexCarrierWorker {
         config: EngineConfig,
         thread_name: &str,
     ) -> Result<Self, String> {
+        Self::start_with_dispatch(
+            plan_bytes,
+            ibc_bytes,
+            config,
+            thread_name,
+            IbexAppCarrier::call_reply,
+        )
+    }
+
+    /// Run the host's dispatch on the worker so a local call and its realm stay on one thread.
+    pub fn start_with_dispatch(
+        plan_bytes: Vec<u8>,
+        ibc_bytes: Vec<u8>,
+        config: EngineConfig,
+        thread_name: &str,
+        mut answer: impl FnMut(&mut IbexAppCarrier, &str, &[u8]) -> Reply + Send + 'static,
+    ) -> Result<Self, String> {
         let (send, recv) = mpsc::channel::<WorkerRequest>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         let thread = thread::Builder::new()
@@ -342,7 +359,7 @@ impl IbexCarrierWorker {
                 let _ = ready_tx.send(res.as_ref().map(|_| ()).map_err(Clone::clone));
                 if let Ok(mut carrier) = res {
                     for (source, args, reply_tx) in recv {
-                        let _ = reply_tx.send(carrier.call_reply(&source, &args));
+                        let _ = reply_tx.send(answer(&mut carrier, &source, &args));
                     }
                 }
             })

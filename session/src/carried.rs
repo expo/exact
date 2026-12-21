@@ -1,9 +1,10 @@
 //! The session's carrier (LLP 1172.005 E20) starts on the first call and restarts on the
 //! first call after the session hears its end. Replies go back through the delivery door.
+use crate::test_faults::{local_modules, Faults};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
 use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
 use exact_session_host::HostWake;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
@@ -623,6 +624,7 @@ impl crate::startup::SuiteBuild {
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
+        faults: Option<&Faults>,
     ) -> Result<Option<ModuleWorker>, String> {
         let compile = || compile_module(app, plan, map, self.bundle);
         let module = match &self.cache {
@@ -639,15 +641,64 @@ impl crate::startup::SuiteBuild {
                 }
             })),
             Module::TypeScript(bytes) => {
-                let worker = exact_js_ibex::IbexCarrierWorker::start(
+                let worker = exact_js_ibex::IbexCarrierWorker::start_with_dispatch(
                     plan.encode(),
                     bytes,
                     exact_js_api::EngineConfig::default(),
                     "exact-test-ibex",
+                    script_dispatch(plan, faults),
                 )?;
                 Some(Box::new(move |source, args| worker.call(source, args)))
             }
         })
+    }
+}
+
+fn script_dispatch(
+    plan: &exact_plan::Plan,
+    faults: Option<&Faults>,
+) -> impl Fn(&mut exact_js_ibex::IbexAppCarrier, &str, &[u8]) -> Reply + 'static {
+    let fixtures = faults.and_then(|table| {
+        let mut names = HashMap::new();
+        for m in local_modules(plan).filter(|m| m.send) {
+            let key = (
+                plan.str(m.package).to_owned(),
+                plan.str(m.declared).to_owned(),
+            );
+            names.insert(key, plan.str(plan.source(m.source).name).to_owned());
+        }
+        (!names.is_empty()).then(|| (table.clone(), names))
+    });
+    move |carrier, source, args| {
+        let Some((table, names)) = &fixtures else {
+            return carrier.call_reply(source, args);
+        };
+        // Each completion renews the VM deadline. Bound the whole chain of awaits too.
+        let until =
+            Instant::now() + Duration::from_millis(exact_js_api::DEFAULT_RUNAWAY_TIMEOUT_MS);
+        let mut call = carrier.start_local_call(source, args);
+        let mut pending = VecDeque::new();
+        loop {
+            if let Some(reply) = call.take_reply() {
+                return reply;
+            }
+            if pending.is_empty() {
+                pending = call.take_requests().into();
+            }
+            let Some(request) = pending.pop_front() else {
+                return failed(source, "no local request can settle the pending promise");
+            };
+            if Instant::now() >= until {
+                return failed(source, "timed out waiting for local calls to finish");
+            }
+            let Some(name) = names.get(&(request.package, request.operation)) else {
+                return failed(source, "undeclared local operation");
+            };
+            let answer = table.lock().local_reply(name);
+            if let Err(why) = call.complete(request.id, answer) {
+                return failed(source, &why);
+            }
+        }
     }
 }
 
