@@ -1000,10 +1000,14 @@ Use UTF-8 with or without a byte order mark. Notes keeps an existing
 mark on save and Save As. Heading navigation and text selection start
 at the first character after the mark. The 16 MiB limit includes it.
 
-From a note, choose **File → Open** or press Ctrl+O. The picker runs
-in a separate process. Choose another note or type a new name. Cancel
-to keep working in the current window. **File → Close** or Ctrl+W
-closes just that window.
+From a note, choose **File → New** or press Ctrl+N. Choose an unused
+name in a local folder. Notes creates an empty Markdown file before
+you type. Closing it without typing leaves the empty file in place.
+You can also run `.\Notes.exe --new` to start at this picker.
+
+Use **File → Open** or Ctrl+O for an existing note. Both pickers run
+in a separate process. Cancel to keep working in the current window.
+**File → Close** or Ctrl+W closes just that window.
 
 Use test copies. The editor saves automatically, including on close.
 A dot before the file name means a save is pending. Choose **File → Save**
