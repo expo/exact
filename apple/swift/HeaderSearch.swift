@@ -61,7 +61,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
       CFRunLoopObserverInvalidate(observer)
       self.composition = nil
       if host.fieldValues[self.id] == nil && !self.cancelled { self.draft = field.text }
-      host.textFieldDidChangeSelection(field)
+      host.textInputDidChangeSelection(field)
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), composition, .commonModes)
   }
@@ -249,15 +249,11 @@ func floatingSearchEditor(_ nav: UINavigationController) -> UIView? {
     let editor = search.events.editor, let root = nav.viewIfLoaded,
     searchFieldOwner(editor) != nil
   else { return nil }
-  var current: UIView? = editor
-  while let view = current {
-    if view === nav.navigationBar || view.isHidden || view.accessibilityElementsHidden
-      || view.alpha <= 0.01
-    {
-      return nil
-    }
+  for view in sequence(first: editor as UIView, next: \.superview) {
+    guard view !== nav.navigationBar, !view.isHidden, !view.accessibilityElementsHidden,
+      view.alpha > 0.01
+    else { return nil }
     if view === root { return editor }
-    current = view.superview
   }
   return nil
 }
@@ -311,9 +307,7 @@ func preserveSidebarEdit(_ primary: UINavigationController) {
       }
     }
     if let selection, field.markedTextRange == nil, field.text == text,
-      let from = field.position(from: field.beginningOfDocument, offset: selection.location),
-      let to = field.position(from: from, offset: selection.length),
-      let range = field.textRange(from: from, to: to)
+      let range = field.textInputRange(selection)
     {
       field.selectedTextRange = range
     }

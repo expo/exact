@@ -1,6 +1,11 @@
 import UIKit
 
+@MainActor func selectionObserver(_ input: TextInputView) -> TextAreaSelections? {
+  objc_getAssociatedObject(input, TextAreaSelections.key) as? TextAreaSelections
+}
+
 @MainActor final class TextAreaSelections {
+  static let key = unsafeBitCast(TextAreaSelections.self, to: UnsafeRawPointer.self)
   private var revision: UInt64 = 0
 
   func observe(_ input: TextInputView) {

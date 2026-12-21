@@ -143,6 +143,8 @@ func exact_session_native_decision(
   _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
 ) -> Bool { false }
 
+@MainActor func selectionObserver(_ field: UITextField) -> SessionView? { searchFieldOwner(field) }
+
 extension SessionView: UITextFieldDelegate {
   func remove(_ id: UInt32) { views.removeValue(forKey: id) }
   func testIdentifier(_ id: UInt32) -> String { "search" }
@@ -152,7 +154,8 @@ extension SessionView: UITextFieldDelegate {
   func fieldFace(_ id: UInt32) {}
   func textInputDidBegin(_ input: UITextField) {}
   func textInputDidEnd(_ input: UITextField) {}
-  func textFieldDidChangeSelection(_ field: UITextField) { selectionSource = field }
+  func textInputDidChangeSelection(_ field: UITextField) {}
+  func observe(_ field: UITextField) { selectionSource = field }
   func edit(_ field: UITextField) {
     edits.append(field.text ?? "")
     fieldValues[UInt32(field.tag)] = field.text

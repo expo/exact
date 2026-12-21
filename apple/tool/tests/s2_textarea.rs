@@ -4,7 +4,10 @@
 //! Only temporary copies of those sources carry the failing mutations.
 
 use exact_apple_tool::{
-    build::{scene_headers, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION, TEXT_INPUT_HINTS},
+    build::{
+        scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
+        TEXT_INPUT_DIRECTION,
+    },
     run_swift_in, sdk_tool,
     simulator::simctl_output,
     strings,
@@ -90,10 +93,10 @@ fn seeded_sources(
     seed(
         "select-replacement",
         "ReplaceText.swift",
-        "if let next = position(edit.selection) { field.selectedTextRange = next }",
+        "if let next = field.textInputRange(edit.selection) { field.selectedTextRange = next }",
         "if $active && field is UITextView {
-            field.selectedTextRange = position(NSRange(location: edit.target.location, length: text.utf16.count))
-        } else if let next = position(edit.selection) { field.selectedTextRange = next }",
+            field.selectedTextRange = field.textInputRange(NSRange(location: edit.target.location, length: text.utf16.count))
+        } else if let next = field.textInputRange(edit.selection) { field.selectedTextRange = next }",
         "replace a UTF-16 range and move to its end",
     );
     seed(
@@ -110,6 +113,27 @@ fn seeded_sources(
         "views[id] === editor,",
         "($active || views[id] === editor),",
         "selection reached a field retired during focus",
+    );
+    seed(
+        "header-double-commit",
+        "SearchEvents.swift",
+        "host.textInputDidChangeSelection(field)",
+        "if $active { host.textFieldDidChangeSelection(field) } else { host.textInputDidChangeSelection(field) }",
+        "header must report the committed caret once",
+    );
+    seed(
+        "unobserved-field",
+        "Links.swift",
+        "r.selection_change == 0 ?",
+        "r.selection_change == 0 && !$active ?",
+        "plain observed a selection without a listener",
+    );
+    seed(
+        "silent-assignment",
+        "Field.swift",
+        "if let observer, before != input.textInputSelection",
+        "if !$active, let observer, before != input.textInputSelection",
+        "plain must report the replacement caret once with edits=false",
     );
     seed(
         "field-selection-commit",
@@ -357,6 +381,33 @@ fn seeded_sources(
     (inputs, cases)
 }
 
+// Include the header's editor binding and composition observer without the navigation stack.
+fn search_events(dir: &Path) -> PathBuf {
+    let header = include_str!("../../swift/HeaderSearch.swift");
+    let section = |from: &str, to: &str| {
+        let text = &header[header.find(from).unwrap()..];
+        &text[..text.find(to).unwrap()]
+    };
+    let source = [
+        section("import ObjectiveC", "  func searchBarShouldBeginEditing"),
+        section(
+            "  func searchBar(_ bar: UISearchBar, textDidChange",
+            "  func searchBarCancelButtonClicked",
+        ),
+        "}\n",
+        section(
+            "@MainActor\nfunc searchFieldOwner",
+            "// Moving the navigation controller",
+        ),
+        HEADER_SELECTION,
+        include_str!("s2_textarea/InputSelection.swift"),
+    ]
+    .concat();
+    let file = dir.join("SearchEvents.swift");
+    fs::write(&file, source).unwrap();
+    file
+}
+
 fn material_source(dir: &Path) -> PathBuf {
     let glass = include_str!("../../glass/GlassHost.swift");
     let section = |from: &str, to: &str| {
@@ -395,7 +446,12 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     fs::write(&bridge, header).unwrap();
     fs::write(dir.join("Scene.swift"), scene).unwrap();
     let links = dir.join("Links.swift");
-    let methods = [TEXT_INPUT_HINTS, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION].concat();
+    let methods = [
+        text_input_hints(true).as_str(),
+        TEXT_INPUT_ALIGNMENT,
+        TEXT_INPUT_DIRECTION,
+    ]
+    .concat();
     fs::write(
         &links,
         format!("import UIKit\nextension SessionView {{\n{methods}}}\n"),
@@ -477,6 +533,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(dir.join("Scene.swift"));
     sources.push(links);
     sources.push(material_source(dir));
+    sources.push(search_events(dir));
     let unobserved = compile("unobserved", false, &sources);
     sources.push(swift.join("FieldEvents.swift"));
     let canvas = compile("canvas", true, &sources);

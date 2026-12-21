@@ -1307,6 +1307,8 @@ fn forma_accent_reaches_the_window_only_for_themed_or_stampable_hosts() {
     }
 }
 
+const HELLO: &str = include_str!("../../../../apps/hello/app.contract");
+
 #[test]
 fn radio_segments_follow_the_plan_and_reloadable_host() {
     let source = r#"component App:
@@ -1363,23 +1365,15 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
     let plain = source.replace("radiogroup", "group");
     assert!(!selects(&plain, false));
     assert!(selects(&plain, true));
-    assert!(!selects(
-        include_str!("../../../../apps/hello/app.contract"),
-        false
-    ));
+    assert!(!selects(HELLO, false));
 }
 
 #[test]
 fn only_observed_editors_link_selection_beside_a_search_field() {
-    for (editor, handler) in [
-        ("input", ""),
-        ("input", "selectionchange=moved"),
-        ("textarea", ""),
-        ("textarea", "selectionchange=moved"),
-    ] {
-        let observed = !handler.is_empty();
-        let plan = contract::compile(&format!(
-            r#"component App:
+    for editor in ["input", "textarea"] {
+        for (handler, observed) in [("", false), ("selectionchange=moved", true)] {
+            let source = format!(
+                r#"component App:
   state report = ""
   action moved(e: InputEvent):
     report = e.value
@@ -1388,31 +1382,34 @@ fn only_observed_editors_link_selection_beside_a_search_field() {
       input type="search" aria-label="Search"
       {editor} aria-label="Draft" {handler}
 "#
-        ))
-        .unwrap();
-        let mut hooks = SwiftHooks {
-            field: true,
-            textarea: crate::selection::textarea(&plan),
-            field_selection: crate::selection::field_selection(&plan),
-            ..Default::default()
-        };
-        hooks.configure_window_hosts(&plan, true, false, false, false, false);
-        let mut sources = Vec::new();
-        hooks.select_editors(true, true, &mut sources);
-        let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert!(linked("SearchField.swift"));
-        assert_eq!(linked("TextArea.swift"), editor == "textarea");
-        assert_eq!(linked("TextAreaSelection.swift"), observed);
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        assert_eq!(links.contains("struct TextAreaSelections"), !observed);
-        assert_eq!(links.contains("extension SearchClear"), observed);
+            );
+            let plan = contract::compile(&source).unwrap();
+            let mut hooks = SwiftHooks {
+                field: true,
+                textarea: crate::selection::textarea(&plan),
+                field_selection: crate::selection::field_selection(&plan),
+                native_hints: true,
+                ..Default::default()
+            };
+            hooks.configure_window_hosts(&plan, true, false, false, false, false);
+            let mut sources = Vec::new();
+            hooks.select_editors(true, true, &mut sources);
+            let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
+            assert!(linked("SearchField.swift"));
+            assert_eq!(linked("TextArea.swift"), editor == "textarea");
+            assert_eq!(linked("TextAreaSelection.swift"), observed);
+            let mut links = String::new();
+            hooks.emit(&mut links);
+            assert_eq!(links.contains("struct TextAreaSelections"), !observed);
+            assert_eq!(links.contains("extension SearchClear"), observed);
+            assert_eq!(links.contains("r.selection_change"), observed);
+        }
     }
 }
 
 #[test]
 fn only_search_inputs_select_the_search_editor() {
-    let hello = contract::compile(include_str!("../../../../apps/hello/app.contract")).unwrap();
+    let hello = contract::compile(HELLO).unwrap();
     let mut sources = Vec::new();
     let mut hello_hooks = SwiftHooks {
         field: crate::selection::native(&hello, "Field"),

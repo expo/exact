@@ -96,8 +96,8 @@ func searchKeyboardDefaults(
   _ field: UITextField, _ keyboard: inout UIKeyboardType,
   _ correction: inout UITextAutocorrectionType
 ) {}
-func searchFieldOwner(_ field: UITextField) -> SessionView? { nil }
 final class Snapshot {
+  var hintReads = 0
   var raw: Snapshot { self }
   var header = ExactSceneHeader()
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -153,7 +153,10 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
-    case .fieldhints: return hints[id] as? T
+    case .chromeitem: return ExactSceneChromeItem() as? T
+    case .fieldhints:
+      hintReads += 1
+      return hints[id] as? T
     case .textcolour: return colours[id] as? T
     case .fieldinsets: return insets[id] as? T
     case .textstyle: return styles[id] as? T
@@ -238,7 +241,8 @@ final class SessionView: UIView {
   func worked(_ kind: String, _ id: UInt32) {
     if kind == "field-write" { writes[id, default: 0] += 1 }
   }
-  func listensToFieldEdits() -> Bool { true }
+  var listenEdits = true
+  func listensToFieldEdits() -> Bool { listenEdits }
   func refuse(_ msg: String) {}
   func rememberFloatingSearch(_ field: UITextField) {}
   func nativeSearchField(_ view: UIView?) -> Bool { false }
@@ -888,11 +892,12 @@ struct TextAreaProbeMain {
     }
     check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
     _ = window
+    checkInputSelection()
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
   }
 
-  private static func settleSelection() {
+  static func settleSelection() {
     var drained = false
     DispatchQueue.main.async { drained = true }
     let deadline = Date().addingTimeInterval(2)
@@ -1180,6 +1185,7 @@ struct TextAreaProbeMain {
     s.hints[singleID]!.capitalization = 0
     s.hints[singleID]!.correction_off = 1
     s.hints[singleID]!.secure = 1
+    s.hints[singleID]!.selection_change = 1
     _ = host.applyTextInputHints(singleID, single)
     check(single.isSecureTextEntry, "the secure hint did not reach the field")
     check(single.becomeFirstResponder(), "secure field did not focus")
@@ -1191,7 +1197,6 @@ struct TextAreaProbeMain {
         && single.spellCheckingType == .no, "a refresh restored suggestions on a secure field")
     single.text = "abc"
     single.selectAll(nil)
-    s.hints[singleID]!.selection_change = 1
     host.textFieldDidChangeSelection(single)
     settleSelection()
     check(
@@ -1321,6 +1326,7 @@ struct TextAreaProbeMain {
   private static func checkMixedField(_ host: SessionView, _ s: Snapshot, _ single: UITextField) {
     s.setDirection(1, rtl: true)
     s.texts[1] = "א😀ז"
+    s.hints[1]!.selection_change = 1
     host.fieldFace(1)
     func checkAppearance(_ suffix: String = "") {
       check(
@@ -1352,7 +1358,6 @@ struct TextAreaProbeMain {
     single.selectedTextRange = range
     let beforeSingle = host.posts.count
     let singleWrites = host.writes[1]
-    s.hints[1]!.selection_change = 1
     single.setMarkedText("a中c", selectedRange: NSRange(location: 1, length: 1))
     host.edit(single)
     func checkSingle(_ step: String) {
@@ -1411,6 +1416,7 @@ struct TextAreaProbeMain {
         "wrong UTF-16 selection at \(a)..<\(b) in a right-to-left field")
     }
     s.hints[1]!.selection_change = 0
+    _ = host.applyTextInputHints(1, single)
     host.selections.removeAll()
     single.selectedTextRange = single.textRange(from: middle, to: middle)
 

@@ -27,6 +27,12 @@ extension TextInputView {
       location: offset(from: beginningOfDocument, to: range.start),
       length: offset(from: range.start, to: range.end))
   }
+  func textInputRange(_ range: NSRange) -> UITextRange? {
+    guard let start = position(from: beginningOfDocument, offset: range.location),
+      let end = position(from: start, offset: range.length)
+    else { return nil }
+    return textRange(from: start, to: end)
+  }
 }
 extension Snapshot {
   // A native editor can cross its own header cover. The scene still checks
@@ -119,6 +125,7 @@ extension SessionView {
   @inline(__always) func textInputAlignmentFor<T>(_ id: T) -> NSTextAlignment? { nil }
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
+@inline(__always) private func selectionObserver<T>(_ input: T) -> TextAreaSelections? { nil }
 extension SessionView: UITextFieldDelegate {
   #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || (SCROLL && VIEWPORT)
     func textFieldDidBeginEditing(_ field: UITextField) {
@@ -294,7 +301,10 @@ extension SessionView: UITextFieldDelegate {
         }
       }
     } else {
+      let observer = selectionObserver(input)
+      let before = observer == nil ? nil : input.textInputSelection
       input.textInputText = value
+      if let observer, before != input.textInputSelection { observer.observe(input) }
     }
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
@@ -372,12 +382,12 @@ extension SessionView: UITextFieldDelegate {
   }
   func textFieldDidChangeSelection(_ field: UITextField) {
     textInputDidChangeSelection(field)
+    selectionObserver(field)?.observe(field)
   }
   func textInputDidChangeSelection(_ field: TextInputView) {
     revealInputCaret(field)
     let id = UInt32(clamping: field.tag)
     fieldCompletion(field, .selection)
-    defer { textAreaSelections.observe(field) }
     guard composingFields[id] != nil, views[id] === field, field.markedTextRange == nil else {
       return
     }

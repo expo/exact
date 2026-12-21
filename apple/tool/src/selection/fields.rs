@@ -90,9 +90,7 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
             let readonly = [Op::Bool as u8, 1, Op::Not as u8, Op::Return as u8];
             return literal(b) != Some(Value::Bool(false)) && plan.code_at(b.expr) != readonly;
         }
-        node.handlers
-            .iter()
-            .any(|id| matches!(plan.handler(id).event, EventKind::Input | EventKind::Change))
+        handles(plan, &node, EventKind::Input) || handles(plan, &node, EventKind::Change)
     })
 }
 
@@ -114,19 +112,14 @@ pub(crate) fn field_policy(plan: &Plan) -> bool {
     let observes_focus =
         focus_listener(plan, EventKind::Focus) || focus_listener(plan, EventKind::Blur);
     inputs(plan).any(|node| {
-        if observes_focus || node.handlers.len != 1 || !handles(plan, &node, EventKind::Input) {
-            return true;
-        }
-        let mut has_value = false;
-        for b in super::node_props(plan, &node) {
-            match PropId::from_wire(b.id) {
-                Some(PropId::Value) => has_value = true,
-                Some(PropId::Editable) => return true,
-                Some(PropId::Type) if field_type_may_be_secure(plan, b.expr) => return true,
-                _ => {}
-            }
-        }
-        !has_value
+        observes_focus
+            || node.handlers.len != 1
+            || !handles(plan, &node, EventKind::Input)
+            || !super::has_prop(plan, &node, PropId::Value)
+            || super::node_props(plan, &node).any(|b| {
+                b.is_prop(PropId::Editable)
+                    || b.is_prop(PropId::Type) && field_type_may_be_secure(plan, b.expr)
+            })
     })
 }
 
