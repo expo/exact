@@ -959,20 +959,45 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
                 }
             }
         }
-        if !standalone_button(plan, &node) {
-            continue;
-        }
-        if let Some(target) = prop(Popovertarget).and_then(|b| single_constant_word(plan, &b)) {
-            let action = prop(Popovertargetaction);
-            if action.is_none_or(|a| {
-                all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
-            }) {
-                buttons.push((
-                    id,
-                    target,
-                    action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide")),
-                ));
+        let (target, opens) = if let Some(command) = prop(Command) {
+            // A custom button (including a hide button) lowers to a pressable.
+            let button = node.node_type == NodeType::Pressable as u8
+                || (node.node_type == NodeType::Control as u8
+                    && prop(Type).is_some_and(|b| all_closed_words(plan, &b, |s| s == "button")));
+            if !button
+                || [
+                    Popovertarget,
+                    Popovertargetaction,
+                    ContextPopover,
+                    Popover,
+                    Href,
+                ]
+                .iter()
+                .any(|&p| prop(p).is_some())
+                || !all_closed_words(plan, &command, is_popover_command)
+            {
+                continue;
             }
+            (
+                Commandfor,
+                all_closed_words(plan, &command, |s| !s.eq_ignore_ascii_case("hide-popover")),
+            )
+        } else {
+            let action = prop(Popovertargetaction);
+            if !standalone_button(plan, &node)
+                || action.is_some_and(|a| {
+                    !all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
+                })
+            {
+                continue;
+            }
+            (
+                Popovertarget,
+                action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide")),
+            )
+        };
+        if let Some(target) = prop(target).and_then(|b| single_constant_word(plan, &b)) {
+            buttons.push((id, target, opens));
         }
     }
     let mut accepted = BTreeSet::new();
@@ -1059,7 +1084,7 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
         });
         let context =
             prop(ContextPopover).is_some_and(|b| !all_closed_words(plan, &b, str::is_empty));
-        if !unsupported_command && !context && panels.contains(&id) {
+        if !context && panels.contains(&id) && (!unsupported_command || prop(Popover).is_none()) {
             continue;
         }
         if !unsupported_command && menus.contains(&id) && (!context || prop(Href).is_some()) {

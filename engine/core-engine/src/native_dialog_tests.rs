@@ -147,3 +147,27 @@ fn invocations_follow_a_conditionally_mounted_dialog() {
         assert!(host.apply(&Op::Present).starts_with("taken"));
     }
 }
+
+#[test]
+fn popover_commands_publish_the_same_invocations_as_target_actions() {
+    let mut host = presented(
+        r#"component App
+  view
+    column
+      button "Open" commandfor="m" command="show-popover" testId="show"
+      button "Toggle" commandfor="m" command="toggle-popover" testId="toggle"
+      column id="m" popover="auto" testId="panel"
+        button "Done" commandfor="m" command="hide-popover" testId="hide"
+"#,
+    );
+    let panel = host.node("panel");
+    for action in ["show", "toggle", "hide"] {
+        let button = host.node(action);
+        let inv = host.scene.row::<Invocation>(button).unwrap().0;
+        assert_eq!(inv.target, panel);
+        assert_eq!(
+            inv.command,
+            exact_scene::native_command(&format!("{action}-popover")).unwrap()
+        );
+    }
+}

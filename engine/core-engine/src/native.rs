@@ -936,19 +936,23 @@ impl Dialogs {
         } else {
             self.menus(reader, &tables.sides, item_at)?
         };
-        let popover_target_cmd = |props: &Properties| -> Option<(u32, &'static str)> {
-            let columns = props.carried()?;
-            if columns.get(PropId::Commandfor as u16).is_some() {
-                return None;
+        let resolve = |name: &Text| name.with_str(|id| self.targets.get(id)?.first().copied());
+        let invocation = |props: &Properties| -> Result<Option<(u32, u32)>, String> {
+            if let Some((cmd, id)) = command_of(props) {
+                let Some(target) = resolve(&id) else {
+                    return Ok(None);
+                };
+                return Ok(Some((target, cmd.with_str(exact_scene::native_command)?)));
             }
-            let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
-                return None;
+            let Some(columns) = props.carried() else {
+                return Ok(None);
             };
-            let target = target_name.with_str(|id| {
-                self.targets
-                    .get(id)
-                    .and_then(|nodes| nodes.first().copied())
-            })?;
+            let Some(Value::Str(id)) = columns.get(PropId::Popovertarget as u16) else {
+                return Ok(None);
+            };
+            let Some(target) = resolve(id) else {
+                return Ok(None);
+            };
             let action = match columns.get(PropId::Popovertargetaction as u16) {
                 Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
                     "show" => "show-popover",
@@ -961,14 +965,18 @@ impl Dialogs {
                 .roots
                 .get(&target)
                 .is_some_and(|r| r.popover && r.kind != 3);
-            if exact_core_plan::native_tables::uikit_admits_popover_close(
+            let command = if exact_core_plan::native_tables::uikit_admits_popover_close(
                 false,
                 action == "hide-popover",
                 alert,
             ) {
-                return Some((target, "close"));
-            }
-            (popovers_presented || menus.panels.contains(&target)).then_some((target, action))
+                "close"
+            } else if popovers_presented || menus.panels.contains(&target) {
+                action
+            } else {
+                return Err(POPOVER_ERR.into());
+            };
+            Ok(Some((target, exact_scene::native_command(command)?)))
         };
         for (&node, (props, _)) in &self.parts {
             let context = if UIKIT_BAR_MENUS {
@@ -979,9 +987,6 @@ impl Dialogs {
             if let Some(menu) = context {
                 side(&mut tables.sides, menu);
             }
-            let has_popovertarget = props
-                .carried()
-                .is_some_and(|c| c.get(PropId::Popovertarget as u16).is_some());
             if UIKIT_BAR_MENUS {
                 if let Some(&menu) = menus.openers.get(&node) {
                     side(
@@ -994,38 +999,12 @@ impl Dialogs {
                     continue;
                 }
             }
-            if !popovers_presented {
-                if let Some(columns) = props.carried() {
-                    if let Some(Value::Str(cmd)) = columns.get(PropId::Command as u16) {
-                        if cmd.with_str(exact_core_plan::native_tables::is_popover_command) {
-                            return Err(POPOVER_ERR.into());
-                        }
-                    }
-                }
-            }
-            if has_popovertarget {
-                if let Some((target, cmd_name)) = popover_target_cmd(props) {
-                    side(
-                        &mut tables.sides,
-                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
-                    );
-                } else if !popovers_presented {
-                    return Err(POPOVER_ERR.into());
-                }
-            } else if let Some((cmd, id)) = command_of(props) {
-                let command = cmd.with_str(|s| {
-                    if !popovers_presented && exact_core_plan::native_tables::is_popover_command(s)
-                    {
-                        Err(POPOVER_ERR.into())
-                    } else {
-                        exact_scene::native_command(s)
-                    }
-                })?;
-                if let Some(target) = id.with_str(|id| self.targets.get(id)?.first().copied()) {
-                    side(&mut tables.sides, Invocation::new(node, target, command));
-                }
+            if let Some((target, cmd)) = invocation(props)? {
+                side(&mut tables.sides, Invocation::new(node, target, cmd));
             }
         }
+        let close = exact_scene::native_command("close")?;
+        let hide = exact_scene::native_command("hide-popover")?;
         for (&node, root) in &self.roots {
             let mut lines = Vec::new();
             let mut stack: Vec<_> = item_at(node)?.children.iter().copied().rev().collect();
@@ -1039,13 +1018,11 @@ impl Dialogs {
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
                 if item.node.kind == Kind::Button as u32 || menus.openers.contains_key(&child) {
-                    let closes = if root.popover {
-                        matches!(authored.and_then(|(props, _)| popover_target_cmd(props)), Some((target, "close" | "hide-popover")) if target == node)
-                    } else {
-                        authored
-                            .and_then(|(props, _)| close_id(props))
-                            .is_some_and(|id| root.id.as_ref() == Some(&id))
-                    };
+                    let invocation = tables.sides.invocations.get(&u64::from(child));
+                    let closes = invocation.is_some_and(|(inv, _)| {
+                        inv.target == node
+                            && (inv.command == close || (root.popover && inv.command == hide))
+                    });
                     let style = if destructive {
                         2
                     } else {
@@ -1128,11 +1105,6 @@ fn command_of(props: &Properties) -> Option<(Text, Text)> {
         (Value::Str(command), Value::Str(id)) => Some((command.clone(), id.clone())),
         _ => None,
     }
-}
-
-fn close_id(props: &Properties) -> Option<Text> {
-    let (cmd, id) = command_of(props)?;
-    (cmd == "close").then_some(id)
 }
 
 pub(super) fn field(

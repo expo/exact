@@ -213,7 +213,9 @@ pub fn is_alertdialog_role(role: &str) -> bool {
 
 #[inline]
 pub fn is_popover_command(cmd: &str) -> bool {
-    cmd.to_ascii_lowercase().ends_with("-popover")
+    ["show-popover", "hide-popover", "toggle-popover"]
+        .iter()
+        .any(|c| cmd.eq_ignore_ascii_case(c))
 }
 
 #[inline]
@@ -469,7 +471,7 @@ macro_rules! native_readers {
                     host: None,
                     #[cfg(exact_native)]
                     check: if MASK & (FIELD | VIEWPORT | DIALOG | DIALOG_PART) != 0 {
-                        Some(rows::check::<MASK, false>)
+                        Some(rows::check::<MASK>)
                     } else {
                         None
                     },
@@ -614,8 +616,6 @@ impl NativeTables {
     #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub const UIKIT_TEST: Self = Self {
         host: Some(crate::AdmissionHost::UIKit),
-        #[cfg(exact_native)]
-        check: Some(rows::check::<{ u8::MAX }, true>),
         ..Self::DYNAMIC
     };
 
@@ -750,7 +750,7 @@ mod rows {
     };
     use exact_schema::{NodeType, PropId};
 
-    pub(super) fn check<const MASK: u8, const AUTHORED: bool>(
+    pub(super) fn check<const MASK: u8>(
         plan: &super::Plan,
         sheet_host: bool,
         admission: &mut crate::Admission,
@@ -762,8 +762,7 @@ mod rows {
                 let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
                     Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
                         let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                            (AUTHORED || cfg!(exact_host_appkit) || !super::is_popover_command(s))
-                                && exact_scene::native_command(s).is_ok()
+                            exact_scene::native_command(s).is_ok()
                         });
                         if !ok {
                             *admission
