@@ -499,6 +499,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     for them. [Player](../apps/player/app.contract) shows the known
     duration at completion and resets the clock on failure, replacement
     or replay.
+  - With `slider`, paint a horizontal range from the normalized value
+    published in the scene (LLP 1258.001 D1). Keep the captured thumb
+    local to the displayed revision and track bounds. Share the track
+    geometry with pointer input. Keep one pending motion sample per
+    capture. Commit only on release, using its final position. Escape,
+    lost capture, replacement or resize cancels the edit. The focused
+    control owns unmodified arrows, Home, End, Page Up and Page Down.
+    Ignore auto-repeat. Use the engine's form edit path for the step
+    and for ordered input and change. [Check a scaled track](../host/windows/tests/window/slider.rs)
+    across capture loss, a changed revision and a disabled control.
   - A timed presenter may opt into `Sources::MEDIA_SEEK`. Route each
     committed `fastSeek(id, seconds)` to the unique media element in
     the action's input frame. Require finite seconds, the matching
@@ -508,7 +518,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     supplies no request ID on `SeekCompleted`. Allow one outstanding
     seek and queue up to sixteen more in order, including equal targets.
     Discard old positions and pending frames when seeking. Resume
-    sampling from the actual landing position. Fail the load on
+    sampling from the actual landing position. Publish the position
+    after the final seek even if it lands on the same whole second.
+    Until then suppress earlier position samples. Player holds only
+    the most recent additional timeline target for that load. Fail the load on
     overflow, refusal or five seconds without acknowledgment.
   - With audio sources and `Sources::MEDIA_KEYS`, convert
     [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
