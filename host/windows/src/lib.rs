@@ -540,7 +540,7 @@ impl Program {
         }) {
             return Err("Windows preview does not support link targets".into());
         }
-        admission.require_supported()?;
+        exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
         Ok(Self {
             app: ExactApp::new(plan),
             #[cfg(windows)]

@@ -377,6 +377,23 @@ component App:
 }
 
 #[test]
+fn seeded_computed_list_estimate_explains_the_required_height() {
+    let source = r#"component App:
+  state height = 42
+  view:
+    list virtualized=true estimated-item-height=height height=120:
+      for item in ["A", "B"] key=item:
+        text item height=42
+"#;
+    refused(
+        contract::compile(source).unwrap(),
+        "positive literal height",
+    );
+    let fixed = source.replace("estimated-item-height=height", "estimated-item-height=42");
+    Display::boot(contract::compile(&fixed).unwrap(), (320, 240), 96).unwrap();
+}
+
+#[test]
 fn seeded_unlinked_sources_and_images_are_refused_at_boot() {
     let source = r#"type Word = { word: string }
 component App:
