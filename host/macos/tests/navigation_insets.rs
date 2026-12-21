@@ -101,7 +101,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
     assert!(selected.worker_engine);
     let (_, links) = emit_links(&selected);
     let base = &links[links.find("typealias MacTextBase =").unwrap()..];
-    let stub = &links[links.find("struct MacTextBox {").unwrap()..];
+    let stub = &links[links.find("typealias MacTextBox =").unwrap()..];
     let source = [
         &vector_sources(true),
         &stub[..stub.find("\n}").unwrap() + 2],

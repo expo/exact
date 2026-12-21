@@ -90,14 +90,11 @@ pub(crate) fn emit_with_updates(
 func workerLabelText(_ owner: WorkerCoreTextMeasurer, _ text: String, _ whitespace: UInt32) -> String? {
   normalizeMacWhitespace(text, whitespace: whitespace)
 }
-func workerAlphabeticEnd(_: WorkerCoreTextMeasurer, _ p: ExactSceneMeasureParagraph) -> Bool {
-  MacTextBox.endsAtBaseline(p)
-}
 func workerSingleLabel(
   _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont, _ spacing: Float,
-  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?, _ alphabetic: Bool
+  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? {
-  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight, alphabetic: alphabetic)
+  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
@@ -535,11 +532,12 @@ struct MacDocumentMotion {
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
         else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
     swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
-        else r#"struct MacTextBox {
-  var ink: CALayer? { nil }
-  static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
-  static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
-  func apply(_ view: SceneTextView, _ row: ExactSceneTextStyle?) {}
+        else r#"typealias MacTextBox = MacTextBase
+extension MacTextBox {
+  var trimInk: CALayer? { nil }
+  nonisolated static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
+  nonisolated static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
+  func applyTextBox(_ row: ExactSceneTextStyle?) {}
 }
 "#);
     swift_sources!(swift; selected.typography => ["typealias MacTextStyleExtra = ExactSceneTextStyle\n"]

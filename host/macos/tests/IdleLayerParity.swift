@@ -337,11 +337,11 @@ private func checkAlphabeticEnd() {
         abs(CGFloat(result.height) - origins.last!.y) < 0.01,
         "height \(result.height), drawn baselines \(origins)")
       precondition(abs(CGFloat(result.baseline) - origins.first!.y) < 0.01)
-      view.textBox.apply(view, ExactSceneTextStyle(trim: paragraph.trim, edge: paragraph.edge))
+      view.applyTextBox(ExactSceneTextStyle(trim: paragraph.trim, edge: paragraph.edge))
       view.updateLayer()
-      let ink = view.textBox.ink!
+      let ink = view.trimInk!
       precondition(ink.contents != nil && ink.frame.height > view.bounds.height)
-      view.textBox.apply(view, nil)
+      view.applyTextBox(nil)
       view.updateLayer()
       precondition(ink.superlayer == nil && view.layer?.contents != nil)
     }

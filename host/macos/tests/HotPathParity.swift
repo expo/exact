@@ -551,8 +551,7 @@ final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   struct Label { var runs = MacInlineRuns() }
-  var textBox: SceneTextView { self }
-  func apply(_ view: SceneTextView, _ row: ExactSceneTextStyle?) {}
+  func applyTextBox(_ row: ExactSceneTextStyle?) {}
   var label: Label?
   var configurations = 0
   var axHidden = false

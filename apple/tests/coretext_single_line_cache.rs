@@ -45,9 +45,9 @@ fn worker_single_line_cache_matches_uncached_coretext_bit_for_bit() {
     fs::write(dir.join("bridge.h"), exact_scene::TYPOGRAPHY_C_HEADER).unwrap();
 
     fs::write(dir.join("Scene.swift"), exact_scene::TYPOGRAPHY_SWIFT).unwrap();
-    fs::write(
+    fs::copy(
+        root.join("host/macos/swift/TextBox.swift"),
         dir.join("TextBox.swift"),
-        include_str!("../../host/macos/swift/TextBox.swift"),
     )
     .unwrap();
     let harness = r#"import AppKit
@@ -55,7 +55,10 @@ import CoreText
 import Foundation
 
 final class SessionView: NSView {}
-final class SceneTextView: NSView { func invalidateDisplay() {} }
+class MacTextBase: NSView {
+  func invalidateDisplay() {}
+  func clearDisplay() {}
+}
 @inline(__always) func macWhitespaceIsPre(_ raw: UInt32) -> Bool {
   raw == SceneKernelWhiteSpace.pre.rawValue || raw == SceneKernelWhiteSpace.prewrap.rawValue
 }
@@ -81,18 +84,15 @@ func workerLabelText(_: WorkerCoreTextMeasurer, _ text: String, _ whitespace: UI
   normalized += 1
   return text == genericPreview || text == genericTitle ? nil : normalizeMacWhitespace(text, whitespace: whitespace)
 }
-func workerAlphabeticEnd(_: WorkerCoreTextMeasurer, _ p: ExactSceneMeasureParagraph) -> Bool {
-  MacTextBox.endsAtBaseline(p)
-}
 func workerSingleLabel(
   _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont,
-  _ spacing: Float, _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?, _ alphabetic: Bool
+  _ spacing: Float, _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? {
   macLabelCalls += 1
   if text == genericPreview || text == genericTitle { return nil }
   return measureMacLabel(
     text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp,
-    lineHeight: lineHeight, alphabetic: alphabetic)
+    lineHeight: lineHeight)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int

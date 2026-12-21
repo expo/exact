@@ -203,10 +203,21 @@ final class WorkerCoreTextMeasurer {
         guard !normalized.isEmpty else {
           return ExactSceneMetrics(width: 0, height: 0, baseline: 0)
         }
+        #if os(macOS)
+          // The ordinary label cache reuses advances independently of the final line origin.
+          if MacTextBox.endsAtBaseline(paragraph) {
+            let text = String(decoding: normalized, as: UTF8.self)
+            let font = resolveFont(run.style)
+            let label = attributed(text, font, run.style.spacing)
+            return measureMacLabel(
+              text, label as NSAttributedString, font: font, spacing: run.style.spacing,
+              width: CGFloat(labelWidth), clamp: clamp, lineHeight: fixedLH, alphabetic: true
+            ).metrics
+          }
+        #endif
         let short = normalized.count <= Self.labelLimit
         var cacheKey: LabelKey?
-        let alphabetic = workerAlphabeticEnd(self, paragraph)
-        if !alphabetic && normalized.count <= Self.previewLimit {
+        if normalized.count <= Self.previewLimit {
           var hash = Hasher()
           hash.combine(bytes: UnsafeRawBufferPointer(normalized))
           let font = FontKey(
@@ -256,8 +267,7 @@ final class WorkerCoreTextMeasurer {
         let ctFont = resolveFont(run.style)
         let label = attributed(text, ctFont, run.style.spacing)
         if let measured = workerSingleLabel(
-          self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH,
-          alphabetic)
+          self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH)
         {
           return store(measured.metrics, advance: measured.singleLineAdvance)
         }
@@ -446,12 +456,8 @@ func measureWorkerCoreText(
 }
 @inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
 { nil }
-@inline(__always) private func workerAlphabeticEnd<T: AnyObject>(
-  _: T, _: ExactSceneMeasureParagraph
-) -> Bool { false }
 @inline(__always) private func workerSingleLabel<T: AnyObject>(
-  _: T, _: String, _: CFAttributedString, _: CTFont, _: Float, _: CGFloat, _: Int, _: CGFloat?,
-  _: Bool
+  _: T, _: String, _: CFAttributedString, _: CTFont, _: Float, _: CGFloat, _: Int, _: CGFloat?
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? { nil }
 @inline(__always) private func workerTextFrame<T: AnyObject>(
   _: T, _ text: CFAttributedString, _ width: CGFloat, _: Int

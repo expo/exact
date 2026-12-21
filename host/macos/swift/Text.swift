@@ -584,11 +584,10 @@ struct MacLabel: Hashable {
 }
 
 // Drawing uses the retained label so scrolling never needs a snapshot read.
-final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
+final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
-  var textBox = MacTextBox()
   var inlineHits = MacInlineHits()
   private var lightInk: UInt32 = 0, darkInk: UInt32 = 0
   private var hasAuthoredInk = false, paintedBox = false
@@ -650,11 +649,6 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
       next, lightInk, darkInk, hasInk, paint.map(LabelPaint.init)
     )
     invalidateDisplay()
-  }
-
-  override func clearDisplay() {
-    textBox.ink?.contents = nil
-    super.clearDisplay()
   }
 
   override func invalidateDisplay() {
@@ -726,9 +720,9 @@ final class SceneTextView: MacTextBase, MacTextRaster, MacBorderSurface, MacAcce
       if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
       return
     }
-    let extra = textBox.ink == nil ? 0 : ceil(-label.font.descender)
-    textBox.ink?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + extra)
-    paintBitmap(drawing, target: textBox.ink) { scale, space in
+    let extra = trimInk == nil ? 0 : ceil(-label.font.descender)
+    trimInk?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + extra)
+    paintBitmap(drawing, target: trimInk) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
         hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing)

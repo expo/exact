@@ -1,9 +1,9 @@
 import AppKit
 
-struct MacTextBox {
-  private(set) var ink: CALayer?
+class MacTextBox: MacTextBase {
+  private(set) var trimInk: CALayer?
 
-  static func alphabetic(_ trim: UInt32, _ edge: UInt32) -> Bool {
+  nonisolated static func alphabetic(_ trim: UInt32, _ edge: UInt32) -> Bool {
     let cut = SceneKernelTextBoxTrim(rawValue: trim)
     guard cut == .trimend || cut == .trimboth else { return false }
     switch SceneKernelTextBoxEdge(rawValue: edge) {
@@ -12,11 +12,11 @@ struct MacTextBox {
     }
   }
 
-  static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool {
+  nonisolated static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool {
     alphabetic(p.trim, p.edge)
   }
 
-  static func trim(
+  nonisolated static func trim(
     _ result: inout ExactSceneMetrics, _ frame: CTFrame, _ height: CGFloat, _ lineHeight: CGFloat?,
     _ clamp: Int
   ) {
@@ -37,14 +37,19 @@ struct MacTextBox {
     result.baseline = clampBaseline(first, height: result.height)
   }
 
+  override func clearDisplay() {
+    trimInk?.contents = nil
+    super.clearDisplay()
+  }
+
   // Only the ink extends below the box. Leave paint, hits and accessibility on the view.
-  @MainActor mutating func apply(_ view: SceneTextView, _ row: ExactSceneTextStyle?) {
+  func applyTextBox(_ row: ExactSceneTextStyle?) {
     let trimmed = row.map { Self.alphabetic($0.trim, $0.edge) } ?? false
-    guard trimmed != (ink != nil) else { return }
-    ink?.removeFromSuperlayer()
-    ink = trimmed ? CALayer() : nil
-    if let ink { view.layer?.addSublayer(ink) }
-    view.layer?.contents = nil
-    view.invalidateDisplay()
+    guard trimmed != (trimInk != nil) else { return }
+    trimInk?.removeFromSuperlayer()
+    trimInk = trimmed ? CALayer() : nil
+    if let trimInk { layer?.addSublayer(trimInk) }
+    layer?.contents = nil
+    invalidateDisplay()
   }
 }
