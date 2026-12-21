@@ -341,6 +341,10 @@ pub(super) fn populate_all_sides_for_node(
             .native_views
             .insert(key, (NativeViewData { node, ..NativeViewData::default() }, String::new()));
         sides.materials.insert(key, (Material { node, ..Material::default() }, String::new()));
+        sides.button_faces.insert(
+            key,
+            (ButtonFace { node, control_size: 2, ..ButtonFace::default() }, String::new()),
+        );
         sides.tab_bars.insert(key, (TabBar { node, outlet, ..TabBar::default() }, String::new()));
         sides
             .tab_bar_accessories
