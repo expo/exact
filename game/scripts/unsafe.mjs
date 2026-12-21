@@ -15,11 +15,17 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 export const rules = {
-  // Crates whose code may hold `unsafe`: the store's is checked under Miri; the other
-  // two are measurements that no game links.
-  exempt: ['exact-game-store', 'exact-game-bench', 'exact-game-compare'],
+  // Crates whose code may hold `unsafe`: the store's is checked under Miri; the bench and
+  // the comparison trial are measurements that no game links, and the Linux trial gives an
+  // embedding app a C ABI.
+  exempt: ['exact-game-store', 'exact-game-bench', 'exact-game-compare', 'exact-game-linux-trial'],
   // An allowed item: its file, then its whole attribute list and header, whitespace collapsed.
   deny: {
+    // The host a game's Apple world table mounts: its C entry points and the system clock.
+    'exact-apple-world': [
+      '../apple/world/src/lib.rs: #[allow(unsafe_code)] pub mod ffi',
+      '../apple/world/src/clocks.rs: #[cfg(target_vendor = "apple")] #[allow(unsafe_code)] fn continuous_ns() -> u64',
+    ],
     'exact-game-core': [
       'core/src/pose.rs: #[allow(unsafe_code)] pub(crate) fn bind_fallback(store: &mut exact_game_store::Store)',
       'core/src/sim.rs: #[doc(hidden)] #[cfg(debug_assertions)] #[allow(unsafe_code)] pub unsafe fn inject_unsound(&self, fault: Fault)',
@@ -81,11 +87,12 @@ export const rules = {
   },
   // Macros whose expansion may hold `unsafe` or an unsafe attribute: the web exports,
   // which every game page expands, the sound's, which a page that sounds expands, a
-  // hostless game's wasm drive, and the player's, which each mixer module expands.
+  // hostless game's wasm drive, the player's, which each mixer module expands, and the
+  // Apple world table, which an app's world crate expands.
   // Examples a page loads as a module of its own, by crate: each is held as a library's
   // root is. A crate listed here lists every `cdylib` example it has.
   modules: { 'exact-game-audio-web': ['mixer', 'mixer_plain'] },
-  macros: ['web/src/exports.rs: calls', 'web/src/exports.rs: export', 'web/sound/src/lib.rs: sound_calls', 'scenario/src/wasm.rs: drive_exports', 'audio/web/src/exports.rs: exports'],
+  macros: ['web/src/exports.rs: calls', 'web/src/exports.rs: export', 'web/sound/src/lib.rs: sound_calls', 'scenario/src/wasm.rs: drive_exports', 'audio/web/src/exports.rs: exports', '../apple/world/src/lib.rs: world_table'],
 };
 
 const SHIPPED = new Set(['lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro', 'bin', 'custom-build']);

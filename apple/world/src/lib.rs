@@ -4,6 +4,7 @@
 //!
 //! Holds zero process-global mutable state (P12); every resource is owned by
 //! [`WorldSession`].
+#![deny(unsafe_code)]
 
 pub mod clocks;
 #[allow(unsafe_code)]
