@@ -138,9 +138,15 @@ Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
 queue. Once the duration appears, press Left or Right to move ten
 seconds back or forward. The buttons work while paused too. Player
 aims for the start or the last full second near the ends. The decoder
-can land nearby. Select a track title to play it. Playback continues while minimized
-and stops at the end of the queue. If Windows cannot decode a track,
-choose another row or press Play to retry.
+can land nearby. Select a track title to play it. Playback continues
+while minimized and stops at the end of the queue by default.
+
+Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
+**Repeat one** and **Repeat off**. Repeat all returns to the first
+track after the last. Repeat one replays the current track until
+you change modes or select a different track. Next and Previous
+still work. A playback error stops even in repeat mode. Choose
+another track or press Play to retry.
 
 To change the order without interrupting playback, choose **Play next**
 beside a track. It moves to the spot marked **Up next**. Previous,
