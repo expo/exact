@@ -202,8 +202,7 @@ final class MacControlServer {
     case "type":
       guard let testId = cmd["testId"] as? String,
         let value = cmd["text"] as? String,
-        let id = host.testIds.first(where: { $0.value == testId })?.key,
-        host.snapshot?.node(id) != nil
+        let id = host.nodeByTestId(testId)
       else {
         return ["ok": false, "error": "unknown field testId"]
       }

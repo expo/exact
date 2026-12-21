@@ -196,6 +196,72 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
         .starts_with(b"\x89PNG\r\n\x1a\n"));
 }
 
+fn check_refusals(
+    run: impl FnOnce(&str) -> serde_json::Value,
+    steps: &[&str],
+) -> serde_json::Value {
+    let probe = run(&steps.join(";"));
+    let script = &probe["script"];
+    assert_eq!(script["missed"], serde_json::json!(steps), "{probe}");
+    assert_eq!(script["steps"], 0, "{probe}");
+    for metric in ["median_ms", "p95_ms", "max_ms"] {
+        assert_eq!(script[metric].as_f64(), Some(0.0), "{probe}");
+    }
+    probe
+}
+
+pub(super) fn control_replies<const N: usize>(
+    executable: &Path,
+    requests: [&str; N],
+) -> [serde_json::Value; N] {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("control");
+    let mut child = Command::new(executable)
+        .args(["--exact-background", "--exact-control-socket"])
+        .arg(&socket)
+        .spawn()
+        .unwrap();
+    let call = |request: &str| -> std::io::Result<serde_json::Value> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match UnixStream::connect(&socket) {
+                Ok(stream) => break stream,
+                Err(e)
+                    if matches!(e.kind(), NotFound | ConnectionRefused)
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        writeln!(stream, "{request}")?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line)?;
+        Ok(serde_json::from_str(&line)?)
+    };
+    let mut send = |request: &str| {
+        call(request).unwrap_or_else(|e| {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("control request {request} failed with {e}")
+        })
+    };
+    let ping = send(r#"{"op":"ping"}"#);
+    let replies = requests.map(&mut send);
+    let closed = send(r#"{"op":"close"}"#);
+    assert!(wait_for_probe(executable, child).success());
+    assert_eq!(ping["ok"], true);
+    assert_eq!(ping["host"], "macos");
+    assert_eq!(closed["ok"], true);
+    replies
+}
+
 #[test]
 #[ignore = "drives a packaged AppKit view that delivers its event on the next main queue turn"]
 fn seeded_probe_waits_only_for_the_named_mount() {
@@ -215,6 +281,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state label = "Ready"
   state query = ""
   state day = "2026-01-01"
+  state clock = "10:00"
   state sent = 0
   state draft = ""
   state cue = ""
@@ -246,6 +313,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
       input bind=query submit=keep aria-label="Quiet" testId="quiet" width=120 height=24
       input bind=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day aria-label="Day" testId="day"
+      input type="time" bind=clock aria-label="Time" testId="clock"
       if draft == "":
         input value=draft change=commit submit=send aria-label="Draft" testId="draft" width=120 height=24
       input value=cue input=prompt aria-label="Cue" testId="cue" width=120 height=24
@@ -311,10 +379,7 @@ final class Typist: ExactNativeInstance {
         run_with_probe_and_script(&host.executable, &app.join("report"), Some(script))
     };
 
-    let refused = run("press:locked");
-    for metric in ["median_ms", "p95_ms", "max_ms"] {
-        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
-    }
+    check_refusals(run, &["press:locked"]);
 
     // A field that already owns its editor still counts. Refusals keep it focused.
     let focus = run("focus:query;focus:query;focus:frozen;focus:label");
@@ -326,55 +391,58 @@ final class Typist: ExactNativeInstance {
     assert_eq!(focus["script"]["steps"], 2);
     assert_eq!(focus["focused_test_id"], "query", "{focus}");
 
-    // Text counts only for an enabled editor. Refusals add no timing.
-    let refusals = [
-        "type:frozen:blocked",
-        "type:fixed:blocked",
-        "type:label:blocked",
-        "type:absent:blocked",
-    ];
-    let typed = run(&refusals.join(";"));
-    assert_eq!(
-        typed["script"]["missed"],
-        serde_json::json!(refusals),
-        "{typed}"
+    let [fixed, edited, cleared] = control_replies(
+        &host.executable,
+        [
+            r#"{"op":"type","testId":"fixed","text":"blocked"}"#,
+            r#"{"op":"type","testId":"query","text":"ok"}"#,
+            r#"{"op":"type","testId":"query","text":""}"#,
+        ],
     );
-    assert_eq!(typed["script"]["steps"], 0, "{typed}");
-    for metric in ["median_ms", "p95_ms", "max_ms"] {
-        assert_eq!(typed["script"][metric].as_f64(), Some(0.0), "{typed}");
-    }
+    assert_eq!(fixed["ok"], false, "{fixed}");
+    assert!(!probe_texts(&fixed).contains(&"blocked"));
+    assert_eq!(edited["ok"], true, "{edited}");
+    assert!(probe_texts(&edited).contains(&"ok"));
+    assert_eq!(cleared["ok"], true, "{cleared}");
+    assert!(!probe_texts(&cleared).contains(&"ok"));
+
+    let typed = check_refusals(
+        run,
+        &[
+            "type:frozen:blocked",
+            "type:fixed:blocked",
+            "type:label:blocked",
+            "type:absent:blocked",
+        ],
+    );
     assert!(!probe_texts(&typed).contains(&"blocked"), "{typed}");
-    // Clearing, repeating the current value and a date input still count.
+
+    // Keep the colon in the time and the empty value when clearing a field.
     let typed = run(
-        "type:query:ok;type:query:ok;type:query:;type:frozen:blocked;type:query:ok;type:day:2026-03-04",
+        "type:query:ok;type:query:ok;type:query:;type:frozen:blocked;\
+         type:query:ok;type:day:2026-03-04;type:clock:14:30",
     );
     assert_eq!(
         typed["script"]["missed"],
         serde_json::json!(["type:frozen:blocked"]),
         "{typed}"
     );
-    assert_eq!(typed["script"]["steps"], 5, "{typed}");
+    assert_eq!(typed["script"]["steps"], 6, "{typed}");
+    assert!(probe_texts(&typed).contains(&"14:30"), "{typed}");
     assert!(probe_texts(&typed).contains(&"ok"), "{typed}");
     assert!(probe_texts(&typed).contains(&"2026-03-04"), "{typed}");
 
     // Submit counts only when the field takes it, also when the handler changes nothing.
-    let refusals = [
-        "submit:frozen",
-        "submit:ghost",
-        "submit:day",
-        "submit:echo",
-        "submit:absent",
-    ];
-    let refused = run(&refusals.join(";"));
-    assert_eq!(
-        refused["script"]["missed"],
-        serde_json::json!(refusals),
-        "{refused}"
+    check_refusals(
+        run,
+        &[
+            "submit:frozen",
+            "submit:ghost",
+            "submit:day",
+            "submit:echo",
+            "submit:absent",
+        ],
     );
-    assert_eq!(refused["script"]["steps"], 0, "{refused}");
-    for metric in ["median_ms", "p95_ms", "max_ms"] {
-        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
-    }
     let sent = run("submit:frozen;submit:query;submit:quiet;submit:query");
     assert_eq!(
         sent["script"]["missed"],
@@ -399,50 +467,22 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
-    // Stop the development session even when a step panics.
-    struct Session(std::process::Child);
-    impl Drop for Session {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let sock = app.join("control.sock");
-    let session = Session(
-        Command::new(&host.executable)
-            .args(["--exact-background", "--exact-control-socket"])
-            .arg(&sock)
-            .spawn()
-            .unwrap(),
-    );
-    let call = |test_id: &str| -> serde_json::Value {
-        use std::io::{BufRead, BufReader, Write};
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut stream = loop {
-            match std::os::unix::net::UnixStream::connect(&sock) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(50))
-                }
-                Err(e) => panic!("connect {}: {e}", sock.display()),
-            }
-        };
-        let timeout = Some(Duration::from_secs(10));
-        stream.set_read_timeout(timeout).unwrap();
-        stream.set_write_timeout(timeout).unwrap();
-        writeln!(stream, r#"{{"op":"submit","testId":"{test_id}"}}"#).unwrap();
-        let mut line = String::new();
-        BufReader::new(stream).read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    };
-    let replies = ["frozen", "ghost", "echo", "absent", "quiet", "query"].map(call);
-    drop(session);
     // The control socket returns the same result as the script.
+    let replies = control_replies(
+        &host.executable,
+        [
+            r#"{"op":"submit","testId":"frozen"}"#,
+            r#"{"op":"submit","testId":"ghost"}"#,
+            r#"{"op":"submit","testId":"echo"}"#,
+            r#"{"op":"submit","testId":"absent"}"#,
+            r#"{"op":"submit","testId":"quiet"}"#,
+            r#"{"op":"submit","testId":"query"}"#,
+        ],
+    );
     let ok = replies.iter().map(|r| r["ok"].as_bool());
     let expected = [false, false, false, false, true, true].map(Some);
     assert!(ok.eq(expected), "{replies:?}");
-    let texts = replies[5]["texts"].as_array().unwrap();
-    assert!(texts.contains(&serde_json::json!("Sent 1")), "{replies:?}");
+    assert!(probe_texts(&replies[5]).contains(&"Sent 1"), "{replies:?}");
 
     // An already mounted target must not yield to the queued callback.
     let misses = [
@@ -486,16 +526,7 @@ final class Typist: ExactNativeInstance {
     assert!(probe_texts(&late).contains(&"Resume"), "{late}");
 
     // A burst counts and times only accepted presses, then the script continues.
-    let refused = run("bench-press:locked:3;bench-press:absent:2");
-    assert_eq!(
-        refused["script"]["missed"],
-        serde_json::json!(["bench-press:locked:3", "bench-press:absent:2"]),
-        "{refused}"
-    );
-    assert_eq!(refused["script"]["steps"], 0, "{refused}");
-    for metric in ["median_ms", "p95_ms", "max_ms"] {
-        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
-    }
+    check_refusals(run, &["bench-press:locked:3", "bench-press:absent:2"]);
     let bursts = [
         "bench-press:once:3",
         "bench-press:playtest",
@@ -920,6 +951,8 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       input value=query input=edit submit=send aria-label="Query" testId="query" width=120 height=24
       input value=query input=edit aria-label="Locked" testId="locked" disabled=true width=120 height=24
       input value=query input=edit aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
+      column inert=true:
+        input value=query input=edit aria-label="Inert" testId="inert" width=120 height=24
       input value=query aria-label="Shown" testId="shown" width=120 height=24
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       text `echo:${query}` testId="echo"
@@ -943,22 +976,16 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     };
 
     // A worker post does not report these refusals, so the host checks each target.
-    let refusals = [
-        "type:locked:blocked",
-        "type:fixed:blocked",
-        "type:shown:blocked",
-        "type:echo:blocked",
-    ];
-    let refused = run(&refusals.join(";"));
-    assert_eq!(
-        refused["script"]["missed"],
-        serde_json::json!(refusals),
-        "{refused}"
+    let refused = check_refusals(
+        run,
+        &[
+            "type:locked:blocked",
+            "type:fixed:blocked",
+            "type:inert:blocked",
+            "type:shown:blocked",
+            "type:echo:blocked",
+        ],
     );
-    assert_eq!(refused["script"]["steps"], 0, "{refused}");
-    for metric in ["median_ms", "p95_ms", "max_ms"] {
-        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
-    }
     assert!(probe_texts(&refused).contains(&"echo:"), "{refused}");
 
     let typed = run("type:locked:blocked;type:query:ok;type:query:ok");

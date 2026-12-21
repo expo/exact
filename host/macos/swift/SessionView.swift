@@ -11,6 +11,12 @@ func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
   }
 }
 
+func macFieldAllowsEditing(_ flags: UInt32) -> Bool {
+  let edits = SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange
+  return flags & SceneFlag.fieldReadonly == 0
+    && (flags & SceneFlag.fieldPolicy == 0 || flags & edits != 0)
+}
+
 /// One session owns the window's page and its single tracking area (LLP 1252 D3).
 final class SessionView: SessionViewBase {
   var session: UnsafeMutableRawPointer?
@@ -557,25 +563,6 @@ final class SessionView: SessionViewBase {
     return node.kind == SceneKind.field.rawValue && appSearchField(self, node.node) != nil
   }
 
-  // A worker accepts text before its engine drops an edit, so refuse targets a person could not
-  // type into. The engine reads text into fields and date and time inputs. As in its AppKit
-  // editor, a field with a policy is editable only when marked so or with an edit handler.
-  func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
-    let kinds: [SceneKind] = [.field, .date, .time]
-    let edits = SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange
-    guard let session, let snapshot, let node = snapshot.node(nodeId),
-      kinds.contains(where: { $0.rawValue == node.kind }),
-      node.flags & SceneFlag.fieldReadonly == 0,
-      node.flags & SceneFlag.fieldPolicy == 0 || node.flags & edits != 0,
-      acceptsMacEditor(node, snapshot)
-    else { return false }
-    let target = ExactSceneTarget(
-      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(session, target, value, snapshot) else { return false }
-    take()
-    return true
-  }
-
   @discardableResult func focusMacNodeById(_ nodeId: UInt32, notifyEngine: Bool) -> Bool {
     if let focused = focusAppSearchField(self, nodeId, notifyEngine) { return focused }
     guard let snapshot, let node = snapshot.node(nodeId),
@@ -840,12 +827,26 @@ final class SessionView: SessionViewBase {
     return anyWorldFound && allWorldsCaptured && macWorldSnapshotSupported()
   }
 
-  private func nodeByTestId(_ tid: String) -> UInt32? {
+  func nodeByTestId(_ tid: String) -> UInt32? {
     guard macosHasTestIdentifiers else { return nil }
     for (id, value) in testIds where value == tid {
       if views[id] != nil || appSearchField(self, id) != nil { return id }
     }
     return nil
+  }
+
+  // A worker can accept a post and later drop the edit. Check the displayed target first.
+  func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
+    guard let session, let snapshot, let node = snapshot.node(nodeId),
+      node.kind == SceneKind.field.rawValue || node.kind == SceneKind.date.rawValue
+        || node.kind == SceneKind.time.rawValue,
+      macFieldAllowsEditing(node.flags), acceptsMacEditor(node, snapshot)
+    else { return false }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
+    guard postAppText(session, target, value, snapshot) else { return false }
+    take()
+    return true
   }
 
   func runProbeScriptAsync(
