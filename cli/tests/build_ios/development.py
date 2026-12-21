@@ -24,10 +24,11 @@ NAME = "Apple Development: José Test (ABC1234567)"
 PHONE = "TEST-PHONE"
 ID = "org.example.test"
 DOMAIN = "com.apple.developer.associated-domains"
+SIGN_IN = "com.apple.developer.applesignin"
 GROUPS = "keychain-access-groups"
 TASK = "get-task-allow"
 REQUIRED = {dev.APP: dev.PREFIX + ID, dev.TEAM: "$(TeamIdentifier)", TASK: True,
-            GROUPS: [dev.PREFIX + ID], DOMAIN: ["applinks:example.org"]}
+            GROUPS: [dev.PREFIX + ID], DOMAIN: ["applinks:example.org"], SIGN_IN: ["Default"]}
 
 
 def tool(name, *args, data=b""):
@@ -97,6 +98,7 @@ extendedKeyUsage = codeSigning
             "Entitlements": {
                 dev.APP: PREFIX + ".org.example.*", GROUPS: [PREFIX + ".*", "com.apple.token"],
                 TASK: True, dev.TEAM: TEAM, DOMAIN: "*", "aps-environment": "development",
+                SIGN_IN: ["Default"],
             },
             "ExpirationDate": cls.now + datetime.timedelta(days=2),
             "Name": "Test", "ProvisionedDevices": [PHONE], "TeamIdentifier": [TEAM],
@@ -252,7 +254,8 @@ class Signing(Identity):
         for key, value in [(TASK, False), (TASK, 1), (dev.TEAM, PREFIX), (dev.APP, TEAM + ".*"),
                            (dev.APP, PREFIX + ".org.other.*"), (dev.APP, "*"),
                            (GROUPS, [TEAM + ".*"]), (GROUPS, "*"), (DOMAIN, ["example.org"]),
-                           (DOMAIN, {"unknown": True}), (DOMAIN, ["*", 1])]:
+                           (DOMAIN, {"unknown": True}), (DOMAIN, ["*", 1]),
+                           (SIGN_IN, "Default"), (SIGN_IN, ["*"]), (SIGN_IN, [])]:
             for replacement in [{key: value}, {}]:
                 allowed = self.profile["Entitlements"].copy()
                 del allowed[key]
