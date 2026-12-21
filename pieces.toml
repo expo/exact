@@ -4147,6 +4147,7 @@ grow = [
   [78, "Bound accessible list updates during passive scrolling and reconcile pending actions (LLP 1231.000 D3)."],
   [100, "Place the caret and drag a selection in the displayed single-line field layout (LLP 1231.000 D3)."],
   [40, "Skip the ground only beneath a full viewport of opaque rows with pixel-aligned edges (LLP 1231.000 D3)."],
+  [433, "Compose single-line edits on Wayland without publishing provisional text (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

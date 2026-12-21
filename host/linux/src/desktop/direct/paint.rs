@@ -70,6 +70,7 @@ impl Model {
         if self.held != Some(Hit::Control(e.target)) {
             return;
         }
+        self.dirty |= e.cancel_mark();
         if let Some(i) = self
             .fields
             .borrow()
@@ -93,12 +94,18 @@ impl Model {
     ) -> Result<(), String> {
         let editor = self.editor.as_ref().filter(|e| e.target == c.target);
         label.set_single_paragraph_mode(true);
-        label.set_text(editor.map_or(&c.title, |e| &e.value));
+        let (cursor, anchor, visible) = match editor {
+            Some(e) => e.layout_text(&label),
+            None => {
+                label.set_text(&c.title);
+                (0, 0, false)
+            }
+        };
         let (_, logical) = label.pixel_extents();
         let mut x = r.x + 8;
         let y = r.y + (r.h - logical.height()).div_euclid(2) - logical.y();
         if let Some(e) = editor {
-            let at = label.cursor_pos(e.cursor as i32).0.x() / pango::SCALE;
+            let at = label.cursor_pos(cursor as i32).0.x() / pango::SCALE;
             let width = (r.w - 18).max(0);
             let end = (logical.width() - width).max(0);
             let scroll = e
@@ -108,10 +115,10 @@ impl Model {
                 .clamp((at - width).max(0), at.max(0));
             e.scroll.set(scroll);
             x -= scroll;
-            if e.anchor != e.cursor {
+            if anchor != cursor {
                 if let Some(line) = label.line_readonly(0) {
-                    let a = e.anchor.min(e.cursor) as i32;
-                    let b = e.anchor.max(e.cursor) as i32;
+                    let a = anchor.min(cursor) as i32;
+                    let b = anchor.max(cursor) as i32;
                     for range in line.x_ranges(a, b).chunks_exact(2) {
                         let left = range[0] / pango::SCALE;
                         let right = range[1] / pango::SCALE;
@@ -123,7 +130,11 @@ impl Model {
                     }
                 }
             }
-            fill(ctx, Rect::new(x + at, y, 1, logical.height()), 0x202020ff)?;
+            let caret = Rect::new(x + at, y, 1, logical.height());
+            e.caret.set(caret);
+            if visible {
+                fill(ctx, caret, 0x202020ff)?;
+            }
         }
         color(ctx, 0x202020ff);
         ctx.move_to(x as f64, y as f64);

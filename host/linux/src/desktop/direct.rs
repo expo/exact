@@ -7,6 +7,7 @@ use std::{
     task::{Context, Poll, Wake, Waker},
 };
 mod access;
+mod composition;
 mod display;
 mod first;
 pub(super) use first::First;
@@ -92,7 +93,7 @@ pub(super) fn run(
         }
         launch(font, channels)
     });
-    let result = display::run(connection, &mut host, name);
+    let result = display::run(connection, &mut host, name, options.text_input);
     let _ = host.input.send(Action::End);
     drop(host);
     let worker = task.join().map_err(|_| "application thread panicked")?;
@@ -214,13 +215,54 @@ impl Model {
     }
 }
 
-pub(super) fn supports(p: &exact_plan::Plan) -> bool {
-    use exact_schema::NodeType;
+impl Options {
+    pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan) {
+        self.direct = supports(p);
+        self.text_input = self.direct
+            && p.nodes
+                .iter()
+                .any(|n| n.node_type == exact_schema::NodeType::TextInput as u8);
+    }
+}
+
+fn supports(p: &exact_plan::Plan) -> bool {
+    use exact_schema::{NodeType, PropId};
     p.router.is_none()
         && p.routes.is_empty()
         && p.timers.is_empty()
         && p.keyframes.is_empty()
         && p.nodes.iter().all(|n| {
+            if n.node_type == NodeType::TextInput as u8 {
+                // Only ordinary single-line editors may share surrounding text.
+                return n.bindings.iter().all(|id| {
+                    let b = p.binding(id);
+                    if b.kind != exact_plan::BindingKind::Prop {
+                        return true;
+                    }
+                    match PropId::from_wire(b.id) {
+                        Some(PropId::Type) => {
+                            exact_core_plan::literal_value(p, &b)
+                                .as_ref()
+                                .and_then(|v| v.as_str())
+                                == Some("text")
+                        }
+                        Some(
+                            PropId::SemanticTag
+                            | PropId::Editable
+                            | PropId::Autocomplete
+                            | PropId::Maxlength
+                            | PropId::InputMode
+                            | PropId::Autofocus
+                            | PropId::Autocorrect
+                            | PropId::Spellcheck
+                            | PropId::Autocapitalize
+                            | PropId::TextReplacement
+                            | PropId::EnterKeyHint,
+                        ) => false,
+                        _ => true,
+                    }
+                });
+            }
             if n.node_type == NodeType::Control as u8 {
                 return n.bindings.iter().any(|id| {
                     let b = p.binding(id);
@@ -234,13 +276,7 @@ pub(super) fn supports(p: &exact_plan::Plan) -> bool {
             }
             matches!(
                 NodeType::from_wire(n.node_type),
-                Some(
-                    NodeType::View
-                        | NodeType::Text
-                        | NodeType::Pressable
-                        | NodeType::TextInput
-                        | NodeType::List
-                )
+                Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::List)
             )
         })
 }
