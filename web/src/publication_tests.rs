@@ -155,3 +155,22 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
         }
     }
 }
+
+#[test]
+fn markdown_publication_selects_marker_styles_once_per_document() {
+    let publish = |text: &str| {
+        crate::expr_tests::build(&format!(
+            "component App:\n  view:\n    text {text:?} markup=\"markdown\""
+        ))
+        .unwrap()
+    };
+    assert!(!publish("## Title").contains("::marker"));
+    let ordinary = publish("- one\n- two\n\n1. three\n2. four");
+    assert_eq!(ordinary.matches("::marker").count(), 1);
+    assert!(!ordinary.contains("<li style="));
+    assert!(!ordinary.contains("<li value="));
+    assert!(!ordinary.contains("<script"));
+    let quoted = publish("> - one\n> - two");
+    assert!(quoted.contains("list-style-position:inside"));
+    assert!(!quoted.contains("color-mix("));
+}
