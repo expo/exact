@@ -838,7 +838,9 @@ pub(crate) fn call(
             match f {
                 Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
                 Depth => format!("{router}.stack.length"),
-                _ if router == "nav" => "routeTop()".into(),
+                // An inlined local can also print as nav. Use the short
+                // read only when the projection supplies it.
+                _ if router == "nav" && operations(plan).top => "routeTop()".into(),
                 _ => format!("{router}.stack.at(-1)"),
             }
         }

@@ -57,6 +57,17 @@ fn reads_top_through_a_router_alias() {
 }
 
 #[test]
+fn reads_top_through_an_inlined_action_local() {
+    let app = source("title")
+        .replace("  state shown", "  state title = \"before\"\n  state shown")
+        .replace(
+            "shown = true",
+            "shown = true\n    let history = nav\n    title = top(history).name",
+        );
+    press(&app, "/", "home", "/", false);
+}
+
+#[test]
 fn reads_selected_tab() {
     press(&source("nav.tab"), "/", "home", "/", false);
 }
