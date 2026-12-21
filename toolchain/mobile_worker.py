@@ -110,13 +110,19 @@ def device_product(app, work, dest, meta):
     receipt = json.loads(result.stdout)
     product = Path(receipt["result"]["bundle"])
     release.inventory(product)
+    revisions = {ROOT / a["path"]: a["revision"] for a in receipt["artifacts"]}
+    if meta["product"] == "ios":
+        path = product.with_name("entitlements.plist")
+        data = path.read_bytes()
+        check(revisions.get(path) == "sha256:" + release.digest(data),
+              "Rebuild the device app with an entitlements.plist that matches the build receipt.")
+        meta[release.KEYCHAIN] = plistlib.loads(data).get(release.KEYCHAIN, [])
     record = product.with_name(release.EXPRESSION_RECORD)
-    for artifact in receipt["artifacts"]:
-        if ROOT / artifact["path"] == record:
-            archived = dest / record.name
-            shutil.copyfile(record, archived)
-            check(artifact["revision"] == "sha256:" + release.sha(archived),
-                  "expression record differs from the build receipt")
+    if record in revisions:
+        archived = dest / record.name
+        shutil.copyfile(record, archived)
+        check(revisions[record] == "sha256:" + release.sha(archived),
+              "expression record differs from the build receipt")
     copied = work / "Payload" / product.name
     shutil.copytree(product, copied)
     info = copied / "Info.plist"

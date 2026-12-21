@@ -22,6 +22,7 @@ LIB = "lib/arm64-v8a/libexact_android.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+KEYCHAIN = "keychain-access-groups"
 EXPRESSION_RECORD = "linked-expressions.json"
 
 
@@ -424,10 +425,12 @@ def profile_grants(profile, meta):
         grants[APPLE_SIGN_IN] = ["Default"]
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
-    if permissions.get("keychain-access-groups"):
-        check(any(g in (identifier, team + ".*") for g in permissions["keychain-access-groups"]),
-              "unexpected keychain group")
-        grants["keychain-access-groups"] = [identifier]
+    if meta[KEYCHAIN]:
+        groups = permissions.get(KEYCHAIN)
+        check(isinstance(groups, list) and (identifier in groups or team + ".*" in groups),
+              f"The profile does not allow {KEYCHAIN} for {identifier}. Regenerate the distribution "
+              "profile with the Keychain Sharing capability or remove the module that requests it.")
+        grants[KEYCHAIN] = [identifier]
     return grants
 
 
@@ -498,10 +501,8 @@ def distribution(app, meta):
     allowed = profile_grants(profile, meta)
     check_app_grants(ent, team, meta["id"])
     if allowed is not None:
-        if meta.get("push"):
-            check(ent.get("aps-environment") == "production", "missing production aps-environment")
-        if meta.get("apple_sign_in"):
-            check(ent.get(APPLE_SIGN_IN) == allowed[APPLE_SIGN_IN], f"missing or incorrect {APPLE_SIGN_IN}")
+        for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
+            check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
               "unexpected entitlement on signed application")
     with tempfile.TemporaryDirectory() as tmp:
@@ -692,6 +693,10 @@ def approve(app, root, approval, platform, version, build):
           "version or build number differs from worker")
     fields = {"schema", "files", "id", "name", "version", "build", "source", "platform",
               "product", "rehearsal", "compiler", "native", "plan"}
+    if meta["product"] == "ios":
+        fields.add(KEYCHAIN)
+        check(meta.get(KEYCHAIN) in ([], ["$(AppIdentifierPrefix)" + meta["id"]]),
+              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
     if platform == "android":
         world = android_world(app)
         check(world == meta.get("world"), "worker world differs from app.json")
