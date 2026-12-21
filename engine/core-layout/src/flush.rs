@@ -126,9 +126,11 @@ impl CoreLayoutDriver {
                     Err(title) => joined = title,
                 }
             }
+            // AppKit reports the whole cell. A missing glyph clears that measurement,
+            // leaving only the title even when the requested symbol has a point size.
             let symbol_extent = symbol
                 .and_then(|child| self.nodes.find(&slot_key(child)))
-                .filter(|meta| meta.text.starts_with("symbol:"))
+                .filter(|meta| !cfg!(exact_host_appkit) && meta.text.starts_with("symbol:"))
                 .map_or(0, |meta| font_size(meta.kind, &meta.style).units.max(0));
             let leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
