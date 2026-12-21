@@ -5,7 +5,7 @@ use crate::invalid_payload as bad;
 use crate::macho::{
     self, has_native_magic, verify_slice, visit_slices, MachoPolicy, CPU_TYPE_ARM64,
 };
-use crate::{Component, Refusal, Result, Target};
+use crate::{Component, Component::*, Refusal, Result, Target};
 use std::{
     collections::BTreeMap,
     fs,
@@ -65,10 +65,7 @@ fn is_metadata_path(rel: &str) -> bool {
 }
 
 fn is_android_so_path(rel: &str) -> bool {
-    let name = Path::new(rel)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("");
+    let name = rel.rsplit('/').next().unwrap();
     name.ends_with(".so") || name.contains(".so.")
 }
 
@@ -109,6 +106,8 @@ struct Template {
     ledger_path: Option<PathBuf>,
 }
 
+type Claims<'a> = (Vec<&'a str>, bool);
+
 impl AppleManifest {
     /// Reads template paths as the stamper does. It refuses an empty template list.
     fn read(bytes: &[u8], rel: &str) -> Result<Self> {
@@ -135,13 +134,7 @@ impl AppleManifest {
     /// The digests templates claim for this executable and whether any holds it
     /// as a resource. The stamper copies nothing beside a template, so the template rule
     /// stops there. No pack publishes a signature directory anywhere.
-    fn claims(
-        &mut self,
-        src: &Path,
-        rel: &str,
-        directory: bool,
-        device: bool,
-    ) -> Result<(Vec<&str>, bool)> {
+    fn claims(&mut self, src: &Path, rel: &str, dir: bool, device: bool) -> Result<Claims<'_>> {
         let path = Path::new(rel);
         let refuse = || bad(rel, "reserved iOS host entry", REMOVE_CODE);
         let seal = Path::new(&rel.to_ascii_lowercase()).ends_with("_codesignature");
@@ -149,15 +142,14 @@ impl AppleManifest {
         let mut ledger = false;
         for host in &mut self.hosts {
             // Only the exact archive name can satisfy a ledger reference.
-            if !directory && host.ledger_path.as_deref() == Some(path) {
+            if !dir && host.ledger_path.as_deref() == Some(path) {
                 ledger = true;
                 host.ledger_path = None;
             }
             if let Ok(inside) = path.strip_prefix(&host.bundle_dir) {
-                if !macho::ios_template_source(src, inside, directory, device) {
-                    return Err(refuse());
-                }
+                macho::ios_template_source(src, inside, dir, device).ok_or_else(refuse)?;
                 if inside == host.executable_name {
+                    macho::ios_executable_path(inside, rel)?;
                     listed.push(host.executable_sha256.as_str());
                 } else {
                     resource |= inside.file_name().is_some();
@@ -255,19 +247,16 @@ fn swift_metadata_matches(name: &str, bytes: &[u8], simulator: bool) -> bool {
             return false;
         };
         let triple = bytes[start..].split(|b| *b == 0).next().unwrap();
+        let mut declared = bytes[..start].windows(module.len());
         return bytes.starts_with(b"\xe2\x9c\xa8\x0e")
-            && bytes[..start]
-                .windows(module.len())
-                .any(|s| s == module.as_bytes())
+            && declared.any(|s| s == module.as_bytes())
             && std::str::from_utf8(triple).is_ok_and(target_ok);
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    let Some(flags) = text
-        .lines()
-        .find_map(|line| line.strip_prefix("// swift-module-flags: "))
-    else {
+    let prefix = "// swift-module-flags: ";
+    let Some(flags) = text.lines().find_map(|line| line.strip_prefix(prefix)) else {
         return false;
     };
     let argument = |flag: &str| {
@@ -300,11 +289,8 @@ pub fn verify_directory(
     if let Some(modules) = checked.modules {
         modules.verify(checked.host, target)?;
     }
-    if matches!(
-        component,
-        Component::AndroidHost | Component::IosHost | Component::IosDevHost | Component::IosSimHost
-    ) && checked.mobile < required
-    {
+    let mobile = matches!(component, AndroidHost | IosHost | IosDevHost | IosSimHost);
+    if mobile && checked.mobile < required {
         return Err(bad(
             &root.display().to_string(),
             "mobile archive is missing a required native binary",
@@ -322,7 +308,7 @@ fn managed_command(rel: &str, target: &str) -> bool {
         ("rust/bin/cargo", "rust-lld")
     };
     let matches = |name: &str| rel == name || windows && rel.eq_ignore_ascii_case(name);
-    matches(crate::component_entry(Component::ManagedRust, target))
+    matches(crate::component_entry(ManagedRust, target))
         || matches(cargo)
         || (rel
             .rsplit('/')
@@ -362,8 +348,8 @@ fn verify_walk(
         .map(|entry| entry.map(|e| e.path()))
         .collect::<std::io::Result<Vec<_>>>()
         .map_err(unreadable)?;
-    let device = component == Component::IosDevHost;
-    let apple_dev = device || component == Component::IosSimHost;
+    let device = component == IosDevHost;
+    let apple_dev = device || component == IosSimHost;
     // Visit the inventory first, through the same link checks as the rest of the pack.
     let manifest = apple_dev.then(|| root.join("apple/manifest.json"));
     let first = |path: &Path| manifest.as_ref().is_some_and(|m| m.starts_with(path));
@@ -402,28 +388,26 @@ fn verify_walk(
         }
         let read_all = || fs::read(&path).map_err(|e| read_err(rel, e));
         match component {
-            Component::AndroidHost => {
+            AndroidHost => {
                 let is_elf = is_android_so_path(rel)
                     || matches!(read_prefix::<4>(&path, rel)?, (m, 4) if &m == b"\x7fELF");
                 if is_elf {
                     verify_android_so(&read_all()?, rel)?;
                     checked.mobile += 1;
                 } else if !is_metadata_path(rel) {
-                    return Err(bad(
-                        rel,
-                        "unrecognized non-metadata file in android-host payload",
-                        "stage only verified AArch64 .so libraries and allowed metadata files",
-                    ));
+                    let detail = "unrecognized non-metadata file in android-host payload";
+                    let fix =
+                        "stage only verified AArch64 .so libraries and allowed metadata files";
+                    return Err(bad(rel, detail, fix));
                 }
             }
-            Component::IosHost => {
-                if !is_metadata_path(rel) {
-                    verify_ios_binary(&read_all()?, rel, rel.ends_with(".a"))?;
-                    checked.mobile += 1;
-                }
+            IosHost if is_metadata_path(rel) => {}
+            IosHost => {
+                verify_ios_binary(&read_all()?, rel, rel.ends_with(".a"))?;
+                checked.mobile += 1;
             }
-            Component::IosDevHost | Component::IosSimHost => {
-                let simulator = component == Component::IosSimHost;
+            IosDevHost | IosSimHost => {
+                let simulator = component == IosSimHost;
                 if rel.starts_with("apple/modules/") {
                     let kit = checked.modules.get_or_insert_default();
                     kit.add(rel, &read_all()?, simulator)?;
@@ -451,30 +435,21 @@ fn verify_walk(
                     verify_ios_unsigned_binary(&read_all()?, rel, simulator)?;
                 }
             }
-            Component::Core
-            | Component::AndroidBuilder
-            | Component::MacosHost
-            | Component::Javascript
-            | Component::WebBake
-            | Component::ManagedRust => {
+            Core | AndroidBuilder | MacosHost | Javascript | WebBake | ManagedRust => {
                 let windows = target == Target::WindowsX64.tag();
-                let is_bin = if component == Component::ManagedRust {
-                    managed_command(rel, target)
-                } else if component == Component::WebBake {
-                    rel == crate::component_entry(component, target)
-                } else {
-                    rel.starts_with("bin/")
+                let is_bin = match component {
+                    ManagedRust => managed_command(rel, target),
+                    WebBake => rel == crate::component_entry(component, target),
+                    _ => rel.starts_with("bin/"),
                 };
-                if matches!(component, Component::ManagedRust | Component::WebBake)
+                if matches!(component, ManagedRust | WebBake)
                     && is_bin
                     && strict_host
                     && !crate::archive_executable(&path, &meta, target)
                 {
-                    return Err(bad(
-                        rel,
-                        "toolchain command lacks executable permission",
-                        "stage the executable with its execute bits set",
-                    ));
+                    let detail = "toolchain command lacks executable permission";
+                    let fix = "stage the executable with its execute bits set";
+                    return Err(bad(rel, detail, fix));
                 }
                 if is_bin
                     && (strict_host || windows || {
@@ -483,23 +458,17 @@ fn verify_walk(
                     })
                 {
                     let bytes = read_all()?;
-                    if windows
-                        && path
-                            .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
-                    {
+                    let ext = path.extension().unwrap_or_default();
+                    if windows && ext.eq_ignore_ascii_case("dll") {
                         verify_windows_image(&bytes, rel, true)?;
                     } else {
                         verify_host_executable(&bytes, target, rel)?;
                     }
-                } else if component != Component::ManagedRust && is_android_so_path(rel) {
+                } else if component != ManagedRust && is_android_so_path(rel) {
                     verify_android_so(&read_all()?, rel)?;
                 }
             }
-            Component::Browser
-            | Component::WebMotion
-            | Component::GameEngine
-            | Component::DebugSymbols => {}
+            Browser | WebMotion | GameEngine | DebugSymbols => {}
         }
     }
     Ok(())

@@ -301,19 +301,7 @@ pub fn assemble(
     } else {
         // Compilation can outlive the pack we opened. Stage the exact bytes we checked.
         verified.stage_resources(Some(&bundle_path))?;
-        // codesign seals the decomposed path with one separator per component.
-        // The archive lookup above still uses the exact spelling in the manifest.
-        let name = &mut plist_opts.executable_name;
-        if name.contains('/') || !name.is_ascii() {
-            let inside = verified
-                .executable_path
-                .strip_prefix(&verified.bundle_dir)
-                .unwrap();
-            let output = exact_toolchain_api::macho::ios_bundle_path(inside, false);
-            *name = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
-                .normalize(output.to_str().unwrap())
-                .into_owned();
-        }
+        plist_opts.executable_name = verified.stamped_executable;
         let executable = bundle_path.join(&plist_opts.executable_name);
         write_file_mode(&executable, &verified.executable, true)?;
     }

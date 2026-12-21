@@ -105,7 +105,7 @@ fn library(sdk: SdkTarget, sections: &[&str]) -> Vec<u8> {
     bytes
 }
 
-enum Input {
+enum Input<'a> {
     /// The pack as built.
     Clean,
     /// These bytes with mode 0644.
@@ -115,7 +115,7 @@ enum Input {
     /// Bytes made for the row's SDK, with mode 0644.
     Made(fn(SdkTarget) -> Vec<u8>),
     /// Executable as listed in the pack and as sealed by the signer.
-    Executable(&'static str, &'static str),
+    Executable(&'a str, &'a str),
     Directory,
     /// A link to the template's executable.
     Link,
@@ -168,7 +168,7 @@ fn ledger(root: &Path, manifest: &mut Value, host: usize, file: &str, listed: &s
 /// A place is a path inside the template, or after `@/` beside it. Without a
 /// place the input replaces the executable. An answer pair gives the catalogue
 /// first and the stamper second.
-const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
+const ROWS: &[(&str, &str, Input<'static>, &str, Mark)] = &[
     ("clean", "", Clean, "YY YY", Worked),
     (
         "granted",
@@ -859,6 +859,7 @@ fn build(root: &Path, sdk: SdkTarget, place: &str, input: &Input) {
     };
     match (input, made) {
         (Directory, _) => fs::create_dir_all(&path).unwrap(),
+        (Executable(..), _) if !place.is_empty() => write(&path, b"data", 0o644),
         #[cfg(unix)]
         (Link, _) => std::os::unix::fs::symlink("Hello", &path).unwrap(),
         (Runnable(_), Some(bytes)) if !place.is_empty() => write(&path, &bytes, 0o751),
@@ -885,7 +886,118 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
     fs::write(app.path().join("app.json"), identity).unwrap();
     let mut wrong = Vec::new();
     let mut rows = 0;
-    for (name, place, input, answers, mark) in ROWS {
+    // The first pair decomposes to 255 UTF-8 bytes. The last byte in each
+    // longer input distinguishes the byte limit from the UTF-16 limit.
+    let nfc = "Å".repeat(85);
+    let nfd = "A\u{30a}".repeat(85);
+    let over = format!("{nfc}a");
+    let full = format!("{}a", "Å".repeat(127));
+    let leaf = "a".repeat(248);
+    let parent = "b".repeat(255);
+    #[cfg(target_os = "macos")]
+    let angstrom = "\u{212b}".repeat(128);
+    #[cfg(target_os = "macos")]
+    let ring = "Å".repeat(128);
+    #[cfg(target_os = "macos")]
+    let long_nfd = format!("{nfd}a");
+    let boundaries: &[(&str, &str, Input, &str, Mark)] = &[
+        ("leaf_limit", "", Executable(&leaf, &leaf), "YY YY", Worked),
+        (
+            "leaf_over",
+            "",
+            Executable(&format!("{leaf}a"), ""),
+            "NN NN",
+            Plain,
+        ),
+        ("leaf_nfd_limit", "", Executable(&nfc, &nfd), "YY YY", Plain),
+        ("leaf_nfd_over", "", Executable(&over, ""), "NN NN", Plain),
+        ("leaf_nfc_limit", "", Executable(&full, ""), "NN NN", Plain),
+        (
+            "parent_limit",
+            "",
+            Executable(&format!("{parent}/H"), &format!("{parent}/H")),
+            "YY YY",
+            Worked,
+        ),
+        (
+            "parent_nfd_limit",
+            &format!("{nfc}/data"),
+            Executable(&format!("{nfc}/H"), &format!("{nfd}/H")),
+            "YY YY",
+            Plain,
+        ),
+        (
+            "parent_nfd_over",
+            "",
+            Executable(&format!("{over}/H"), ""),
+            "NN NN",
+            Plain,
+        ),
+        (
+            "parent_nfc_limit",
+            "",
+            Executable(&format!("{full}/H"), ""),
+            "NN NN",
+            Plain,
+        ),
+        (
+            "resource_nfd_limit",
+            &format!("Resources/{nfd}/{nfd}"),
+            Data(b"data"),
+            "YY YY",
+            Plain,
+        ),
+        (
+            "resource_nfc_limit",
+            &format!("Resources/{full}/{full}"),
+            Data(b"data"),
+            "YY YY",
+            Plain,
+        ),
+        (
+            "mixed_exclusions",
+            "",
+            Executable("Å/éÅ", "Å/e\u{301}Å"),
+            "YY YY",
+            Plain,
+        ),
+        // Only a volume that accepts components over 255 UTF-8 bytes can hold these inputs.
+        #[cfg(target_os = "macos")]
+        (
+            "angstrom",
+            "",
+            Executable(&angstrom, &angstrom),
+            "YY YY",
+            Worked,
+        ),
+        #[cfg(target_os = "macos")]
+        (
+            "long_nfd",
+            "",
+            Executable(&long_nfd, &long_nfd),
+            "YY YY",
+            Worked,
+        ),
+        #[cfg(target_os = "macos")]
+        ("ring", "", Executable(&ring, ""), "NN NN", Plain),
+        #[cfg(target_os = "macos")]
+        (
+            "parent_ring",
+            "",
+            Executable(&format!("{ring}/H"), ""),
+            "NN NN",
+            Plain,
+        ),
+        #[cfg(target_os = "macos")]
+        (
+            "resource_ring",
+            &format!("Resources/{ring}/{ring}"),
+            Data(b"data"),
+            "YY YY",
+            Plain,
+        ),
+    ];
+    for (name, place, input, answers, mark) in ROWS.iter().chain(boundaries) {
         if !include(name) {
             continue;
         }
@@ -951,6 +1063,14 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
                 if let Executable(_, output) = input {
                     let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
                     let entry = format!("<key>CFBundleExecutable</key><string>{output}</string>");
+                    // The ledger records the directory spelling even on a folding volume.
+                    if !place.is_empty() {
+                        let sibling = Path::new(output).with_file_name("data");
+                        let key = format!("resource:{}", sibling.display());
+                        if result.product.ledger.get(&key) != Some(&4) {
+                            wrong.push(format!("{name} {sdk:?}: missing {key}"));
+                        }
+                    }
                     if !plist.contains(&entry)
                         || result.product.executable.as_os_str() != bundle.join(output)
                         || fs::read(bundle.join(output)).unwrap() != plain(sdk)
@@ -972,12 +1092,27 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
                         wrong.push(format!("{name} {sdk:?}: Resources prevents ad hoc signing"));
                     } else if let Data(bytes) = input {
                         assert_eq!(fs::read(bundle.join(flat)).unwrap(), *bytes);
+                        let key = format!("resource:{flat}");
+                        assert_eq!(result.product.ledger[&key], bytes.len() as u64);
                     }
                 }
             }
             if let Err(refusal) = packed {
                 assert_eq!(refusal.code, "toolchain.payload-invalid", "{name}");
                 let remedy = refusal.remedy.expect(name);
+                if let Executable(listed, _) = input {
+                    let limit = match *name {
+                        "leaf_over" | "leaf_nfc_limit" | "ring" => "248 UTF-16",
+                        "parent_ring" => "255 UTF-16",
+                        _ => "255 UTF-8",
+                    };
+                    assert!(
+                        refusal.reason.contains(&format!("Hello.app/{listed}:")),
+                        "{name}: {}",
+                        refusal.reason
+                    );
+                    assert!(remedy.contains(limit), "{name}: {remedy}");
+                }
                 match *name {
                     "ledger_missing" => assert!(
                         refusal.reason.starts_with("apple/missing.json:")

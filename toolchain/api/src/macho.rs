@@ -44,7 +44,7 @@ pub fn names_file(path: &Path) -> bool {
 
 /// A flat iOS bundle holds its resources at the root. A top-level Resources
 /// directory makes codesign look for nested code among the other files.
-pub fn ios_bundle_path(inside: &Path, directory: bool) -> &Path {
+fn ios_bundle_path(inside: &Path, directory: bool) -> &Path {
     let mut parts = inside.iter();
     let first = parts.next().unwrap_or_default();
     let rest = parts.as_path();
@@ -55,25 +55,64 @@ pub fn ios_bundle_path(inside: &Path, directory: bool) -> &Path {
     }
 }
 
+/// Apple file system decomposition leaves these ranges intact, including U+212B.
+pub fn ios_signing_name(name: &str) -> String {
+    let keep = |c: char| matches!(c as u32, 0x2000..=0x2fff | 0xf900..=0xfaff | 0x2f800..=0x2faff);
+    let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
+    let mut out = String::with_capacity(name.len());
+    for part in name.split_inclusive(keep) {
+        let plain = part.trim_end_matches(keep);
+        out.push_str(&nfd.normalize(plain));
+        out.push_str(&part[plain.len()..]);
+    }
+    out
+}
+
+/// Check the confined executable path as codesign will see it. Its temporary
+/// sibling adds ".cstemp" to the leaf. A component that fits on Linux must
+/// still fit after decomposition, even when packing on a Mac.
+pub fn ios_executable_path(inside: &Path, entry: &str) -> crate::Result<String> {
+    let raw = ios_bundle_path(inside, false).to_string_lossy();
+    if raw.len() <= 248 && raw.is_ascii() {
+        return Ok(raw.into_owned());
+    }
+    let output = ios_signing_name(&raw);
+    for (i, (src, dst)) in raw.rsplit('/').zip(output.rsplit('/')).enumerate() {
+        let fix = match (i, dst.encode_utf16().count()) {
+            (0, 249..) => "shorten the executable to 248 UTF-16 units after decomposition",
+            (_, 256..) => "shorten the directory to 255 UTF-16 units after decomposition",
+            _ if src.len() <= 255 && dst.len() > 255 => {
+                "shorten the component to 255 UTF-8 bytes after decomposition for Linux"
+            }
+            _ => continue,
+        };
+        let detail = format!("component {src:?} is too long");
+        return Err(bad(entry, detail, fix));
+    }
+    Ok(output)
+}
+
 /// Check each entry before copying. A resource lifted to the root must have
 /// its own name there, distinct from the executable and the files we stamp.
-pub fn ios_template_source(src: &Path, inside: &Path, directory: bool, device: bool) -> bool {
+pub fn ios_template_source<'a>(
+    src: &Path,
+    inside: &'a Path,
+    directory: bool,
+    device: bool,
+) -> Option<&'a Path> {
     let output = ios_bundle_path(inside, directory);
     let lifted = output != inside;
     if lifted && output.parent() == Some(Path::new("")) {
-        let Some(root) = src.ancestors().nth(2) else {
-            return false;
-        };
+        let root = src.ancestors().nth(2)?;
         let name = output.as_os_str();
-        let free = std::fs::read_dir(root).is_ok_and(|mut entries| {
-            entries.all(|entry| entry.is_ok_and(|e| !e.file_name().eq_ignore_ascii_case(name)))
-        });
+        let mut entries = std::fs::read_dir(root).ok()?;
+        let free = entries.all(|e| e.is_ok_and(|e| !e.file_name().eq_ignore_ascii_case(name)));
         // A volume may also treat two Unicode spellings as the same entry.
         if !free || root.join(name).symlink_metadata().is_ok() {
-            return false;
+            return None;
         }
     }
-    allowed(output, directory, device, lifted)
+    allowed(output, directory, device, lifted).then_some(output)
 }
 
 /// Check a path in the assembled bundle before signing it.

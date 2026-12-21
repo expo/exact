@@ -2,7 +2,7 @@
 
 use crate::StampError;
 use exact_toolchain_api::macho::{
-    confined, executable_bit, ios_bundle_path, ios_resource, ios_template_source,
+    confined, executable_bit, ios_resource, ios_signing_name, ios_template_source,
 };
 pub use exact_toolchain_api::macho::{ios_template_entry, reserved_ios_entry};
 use std::fmt::Display;
@@ -145,17 +145,24 @@ pub(crate) fn copy_dir_confined(
         let meta = metadata(&src)?;
         let output = if let Some(host) = template {
             let inside = src.strip_prefix(&host.bundle_dir).unwrap_or(&src);
-            if !ios_template_source(&src, inside, meta.is_dir(), host.device()) {
-                return Err(refuse());
-            }
+            let output = ios_template_source(&src, inside, meta.is_dir(), host.device())
+                .ok_or_else(refuse)?;
             if src == host.executable_path {
                 continue;
             }
-            ios_bundle_path(inside, meta.is_dir())
+            output
         } else {
             &src
         };
-        let dst = to.map(|dir| dir.join(output.file_name().unwrap_or_default()));
+        let dst = to.map(|dir| {
+            let name = output.file_name().unwrap_or_default();
+            // A sibling resource may create the executable's parent first.
+            if !name.is_ascii() && template.is_some_and(|h| h.executable_path.starts_with(&src)) {
+                dir.join(ios_signing_name(name.to_str().unwrap()))
+            } else {
+                dir.join(name)
+            }
+        });
         if meta.is_dir() {
             copy_dir_confined(&src, dst.as_deref(), template)?;
         } else if meta.is_file() {

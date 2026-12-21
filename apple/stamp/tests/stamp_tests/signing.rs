@@ -426,6 +426,28 @@ const ROWS: &[&str] = &[
     "single_separator",
     "exe_nfc",
     "exe_nfd",
+    "leaf_limit",
+    "leaf_over",
+    "leaf_nfd_limit",
+    "leaf_nfd_over",
+    "leaf_nfc_limit",
+    "parent_limit",
+    "parent_nfd_limit",
+    "parent_nfd_over",
+    "parent_nfc_limit",
+    "resource_nfd_limit",
+    "resource_nfc_limit",
+    "mixed_exclusions",
+    #[cfg(target_os = "macos")]
+    "angstrom",
+    #[cfg(target_os = "macos")]
+    "long_nfd",
+    #[cfg(target_os = "macos")]
+    "ring",
+    #[cfg(target_os = "macos")]
+    "parent_ring",
+    #[cfg(target_os = "macos")]
+    "resource_ring",
     "ledger_shared",
     "ledger_case",
     "ledger_nfc",
