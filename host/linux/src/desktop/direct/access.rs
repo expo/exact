@@ -80,23 +80,10 @@ impl Field {
                 .map(|ch| ch.len_utf8() as u8)
                 .collect::<Vec<_>>(),
         );
-        // Word queries narrow both the start and the requested position to
-        // one byte. Keep long runs whole so later positions cannot wrap.
-        if text.character_lengths().len() <= u8::MAX as usize {
-            use unicode_segmentation::UnicodeSegmentation;
-            let mut starts = Vec::new();
-            let mut offset = 0;
-            let mut previous = false;
-            for cluster in self.value.graphemes(true) {
-                let word = interaction::word_cluster(cluster);
-                if word && !previous && offset != 0 {
-                    starts.push(offset as u8);
-                }
-                previous = word;
-                offset += cluster.chars().count();
-            }
-            text.set_word_starts(starts);
-        }
+        text.set_word_starts(interaction::word_starts(
+            &self.value,
+            text.character_lengths().len(),
+        ));
         node.push_child(self.run);
         if !node.is_disabled() {
             node.add_action(Request::SetTextSelection);

@@ -1,5 +1,6 @@
 use super::*;
 use exact_engine_api::ScrollPosition;
+use unicode_segmentation::GraphemeCursor;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(super) enum Hit {
@@ -705,8 +706,50 @@ impl Model {
     }
 }
 
-pub(super) fn word_cluster(cluster: &str) -> bool {
-    cluster.chars().any(char::is_alphanumeric)
+// A word step first crosses separators, then one run of letters and
+// numbers. Inspect only the clusters between the caret and the stop.
+fn advance(value: &str, point: &mut GraphemeCursor, left: bool, word: bool) -> usize {
+    let mut in_word = false;
+    loop {
+        let edge = point.cur_cursor();
+        let step = if left {
+            point.prev_boundary(value, 0)
+        } else {
+            point.next_boundary(value, 0)
+        };
+        let Some(i) = step.expect("whole text") else {
+            break edge;
+        };
+        if !word {
+            break i;
+        }
+        let cluster = &value[i.min(edge)..i.max(edge)];
+        if cluster.chars().any(char::is_alphanumeric) {
+            in_word = true;
+        } else if in_word {
+            break edge;
+        }
+    }
+}
+
+pub(super) fn word_starts(value: &str, mut chars: usize) -> Vec<u8> {
+    let mut starts = Vec::new();
+    // The reader narrows both start and query offsets to a byte.
+    if chars <= u8::MAX as usize {
+        let mut end = value.len();
+        while end != 0 {
+            let mut point = GraphemeCursor::new(end, value.len(), true);
+            let start = advance(value, &mut point, true, true);
+            if start == 0 {
+                break;
+            }
+            chars -= value[start..end].chars().count();
+            starts.push(chars as u8);
+            end = start;
+        }
+        starts.reverse();
+    }
+    starts
 }
 
 // An input method or an assistive client can place the caret inside a
@@ -719,7 +762,6 @@ fn key_range(
     shift: bool,
     control: bool,
 ) -> (usize, usize) {
-    use unicode_segmentation::GraphemeCursor;
     let delete = matches!(key, 0xff08 | 0xffff);
     let rtl = control && !delete && pango::find_base_dir(value) == pango::Direction::Rtl;
     let left = matches!(key, 0xff51 | 0xff08) ^ rtl;
@@ -751,29 +793,7 @@ fn key_range(
         }
         point.set_cursor(if left { after } else { before });
     }
-    // A word step first crosses separators, then one run of letters and
-    // numbers. Inspect only the clusters between the caret and the stop.
-    let mut in_word = false;
-    let to = loop {
-        let edge = point.cur_cursor();
-        let step = if left {
-            point.prev_boundary(value, 0)
-        } else {
-            point.next_boundary(value, 0)
-        };
-        let Some(i) = step.expect("whole text") else {
-            break edge;
-        };
-        if !control {
-            break i;
-        }
-        let cluster = &value[i.min(edge)..i.max(edge)];
-        if word_cluster(cluster) {
-            in_word = true;
-        } else if in_word {
-            break edge;
-        }
-    };
+    let to = advance(value, &mut point, left, control);
     if delete {
         (cursor.min(to), cursor.max(to))
     } else {
