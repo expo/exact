@@ -966,8 +966,10 @@ While editing the filter, Ctrl+A and Ctrl+C act on its text.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
-8,192 pixels per side and 4,194,304 pixels in total. The dimensions
-above the preview include rotation and describe the original image.
+8,192 pixels per side and 4,194,304 pixels in total. Files also
+accepts sequential JPEGs up to 16,777,216 pixels in grayscale or
+RGB. The dimensions above the preview include rotation and describe
+the original image.
 Select the file with the arrows and press Enter. Press Enter again
 or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
@@ -1031,6 +1033,12 @@ when reopening the preview. When you resize the window, the painter
 uses bilinear filtering for scaled stills, including thumbnails.
 It weights colours by alpha so transparent pixels leave no fringe.
 At the original size it copies pixels directly.
+
+For user-selected local files, enable `local-photos` and construct
+the preview with `PicturePreview::local_files()`. Large sequential
+JPEGs can then decode at a reduced size for the preview and each
+thumbnail. Keep reads on the directory worker. Embedded images
+and `PicturePreview::default()` keep the ordinary pixel limit.
 
 For groups of up to four thumbnails, call `begin_thumbnails` with
 `Answer::key()` before dispatch. On the serial worker, call
