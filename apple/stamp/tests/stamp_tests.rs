@@ -96,6 +96,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             host_bytes: exec_bytes.len() as u64,
             core_admission_digest: (engine == "core")
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
+            scroll_policy: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -304,6 +305,62 @@ fn plan_grants_include_only_reachable_clipboard_writes() {
 }
 
 #[test]
+fn loaded_scroll_policies_require_a_capable_template() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.ports","name":"Ports"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let current = HostPackManifest::default_for(sdk);
+        let mut prior = serde_json::to_value(&current).unwrap();
+        prior["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("scroll_policy");
+        let prior = serde_json::from_value(prior).unwrap();
+        for (manifest, supported) in [(&current, true), (&prior, false)] {
+            let request = ClassifyRequest {
+                app_dir: app.path(),
+                overrides: Default::default(),
+                sdk,
+                host_target: Target::LinuxX64,
+                host_env: HostEnvironment::default(),
+                development_host: Some(DevelopmentHost {
+                    manifest,
+                    part_pin: None,
+                }),
+            };
+            for declaration in [
+                "",
+                r#"-exact-scroll-content-inset="12px 0 -3px""#,
+                r#"-exact-scroll-inset-adjustment="never""#,
+                r#"-exact-scroll-indicator-adjustment="none""#,
+                r#"-exact-scroll-vertical-indicator-insets="1px 2px""#,
+                r#"-exact-scroll-horizontal-indicator-insets="3px 4px""#,
+            ] {
+                let source = format!("component App\n  view\n    scroll height=200 {declaration}\n      text \"Row\"\n");
+                fs::write(app.path().join("app.contract"), source).unwrap();
+                let result = classify(&request).unwrap();
+                let accepted = supported || declaration.is_empty();
+                assert_eq!(
+                    result.stampable, accepted,
+                    "{sdk:?} {declaration} {:?}",
+                    result.native_reasons
+                );
+                assert_eq!(
+                    result
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.kind == "scroll_policy_unlinked"),
+                    !accepted
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_end_placement_and_wakelock_require_a_per_app_host() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -340,11 +397,6 @@ fn seeded_end_placement_and_wakelock_require_a_per_app_host() {
                 "start",
                 r#"-exact-layout-margins="12""#,
                 Some("view_margins_unlinked"),
-            ),
-            (
-                "start",
-                r#"-exact-scroll-content-inset="12px""#,
-                Some("scroll_policy_unlinked"),
             ),
             (
                 "start",

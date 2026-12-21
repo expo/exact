@@ -17,15 +17,23 @@ pub struct InsetReaders {
 pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
     use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
     let mut result = InsetReaders {
-        routed: plan.router.is_some()
-            && plan
-                .bindings
-                .iter()
-                .any(|b| b.is_prop(PropId::NavigationBack)),
         controller: geometry_observations(plan, false),
         regions: geometry_observations(plan, true),
         ..Default::default()
     };
+    for binding in plan.bindings.iter() {
+        if binding.kind != exact_plan::BindingKind::Prop {
+            continue;
+        }
+        result.routed |= plan.router.is_some() && binding.is_prop(PropId::NavigationBack);
+        if exact_schema::safe_area::SCROLL_PROPERTIES
+            .iter()
+            .any(|&key| binding.is_prop(key))
+        {
+            result.controller = true;
+            result.scroll_credit |= binding.is_prop(PropId::ScrollContentInset);
+        }
+    }
     // A transparent bar clears only its own named scroller, even without CSS padding.
     if result.routed
         && plan.nodes.iter().any(|node| {

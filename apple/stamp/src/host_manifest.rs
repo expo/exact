@@ -162,6 +162,9 @@ pub struct HostTemplate {
     pub host_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_admission_digest: Option<String>,
+    /// The template applies the loaded plan's scroll policy against its mounted controller.
+    #[serde(default)]
+    pub scroll_policy: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -398,6 +401,7 @@ impl HostPackManifest {
                 executable_sha256: "0".repeat(64),
                 host_bytes: 0,
                 core_admission_digest: admission,
+                scroll_policy: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,
