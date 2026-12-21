@@ -23,11 +23,13 @@ named `arena`:
 }
 ```
 
-List each surface at most once. `exact check` and `exact build ios` reject
-duplicates. `exact check ios` and `exact build ios` also reject names missing
-from `worlds`. They report `check.finding` at the first undeclared name in
-`apple.twoFingerWorlds`. The build checks this even with `--plan`.
-Surfaces outside the list keep their single primary pointer.
+Each name in `apple.twoFingerWorlds` must be a key in `worlds`. Surfaces
+outside the list keep their single primary pointer.
+
+`exact check` rejects duplicate entries. `exact check ios` and the iOS build
+also reject undeclared surfaces and report `check.finding` at the first
+undeclared name. Run `exact build ios --plan` to check the list without
+signing the app.
 
 ## Read the contacts in a tick
 
