@@ -4,14 +4,19 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, let scene = host.snapshot,
       let control = host.views.values.compactMap({ $0 as? SceneSelectView }).first,
       let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
+      let swap = scene.order.first(where: { scene.name($0) == "Swap keys" }),
       let hours = scene.order.first(where: { scene.name($0) == "Hours" })
     else { fatalError("missing pickup controls") }
     window.layoutIfNeeded()
     let popup = control.popup
     func check(_ row: Int, _ value: String) {
+      let expected = "Destination " + value
       guard popup.indexOfSelectedItem == row,
-        scene.order.contains(where: { scene.text($0).utf8.elementsEqual(("Destination " + value).utf8) })
-      else { fatalError("expected selection \(row) and destination \(value)") }
+        scene.order.contains(where: { scene.text($0).utf8.elementsEqual(expected.utf8) })
+      else {
+        fatalError(
+          "expected row \(row) with key \(Array(value.utf8)), got row \(popup.indexOfSelectedItem)")
+      }
     }
     func choose(_ row: Int) {
       popup.selectItem(at: row)
@@ -50,8 +55,13 @@ extension ExactMacAppDelegate {
     precondition(!control.selectValueFromScript("park"))
     precondition(!control.selectValueFromScript("Museum"))
     check(1, "east")
-    precondition(control.selectValueFromScript("\u{304b}\u{3099}"))
-    check(6, "\u{304b}\u{3099}")
+    let decomposed = "\u{304b}\u{3099}"
+    precondition(control.selectValueFromScript(decomposed))
+    check(6, decomposed)
+    precondition(host.performAccessiblePress(swap))
+    check(5, decomposed)
+    choose(6)
+    check(6, "\u{304c}")
     choose(3)
     check(3, "")
     choose(0)

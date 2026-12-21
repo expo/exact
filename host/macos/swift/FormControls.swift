@@ -114,9 +114,10 @@ final class SceneSelectView: MacFormView {
     let title: String, value: String
     let enabled: Bool
 
+    func hasValue(_ key: String) -> Bool { value.utf8.elementsEqual(key.utf8) }
+
     static func == (lhs: Choice, rhs: Choice) -> Bool {
-      lhs.enabled == rhs.enabled && lhs.title == rhs.title
-        && lhs.value.utf8.elementsEqual(rhs.value.utf8)
+      lhs.enabled == rhs.enabled && lhs.title == rhs.title && lhs.hasValue(rhs.value)
     }
   }
 
@@ -157,7 +158,7 @@ final class SceneSelectView: MacFormView {
       }
     }
     let value = snapshot.text(nodeId)
-    if let index = choices.firstIndex(where: { $0.value.utf8.elementsEqual(value.utf8) })
+    if let index = choices.firstIndex(where: { $0.hasValue(value) })
       ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first,
       popup.indexOfSelectedItem != index
     {
@@ -167,7 +168,7 @@ final class SceneSelectView: MacFormView {
 
   func selectValueFromScript(_ value: String) -> Bool {
     guard popup.isEnabled,
-      let index = choices.firstIndex(where: { $0.enabled && $0.value.utf8.elementsEqual(value.utf8) })
+      let index = choices.firstIndex(where: { $0.enabled && $0.hasValue(value) })
     else { return false }
     popup.selectItem(at: index)
     selectionChanged()
