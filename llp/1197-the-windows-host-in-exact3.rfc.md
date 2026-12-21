@@ -37,7 +37,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the caption on the window thread. Use **Exact** for absent, empty,
   null-containing or oversized titles. Limit titles to 4,096 UTF-8
   bytes. [Check a changing Unicode title](../host/windows/tests/desktop/mod.rs).
-  Give Chat history a fixed title. In Files show the path within the
+  Give Chat history a fixed title. Local Chat can show the latest
+  request status in fixed words. Keep the title neutral in history,
+  review and export. Report a [complete answer](../host/windows/tests/loopback.rs)
+  only after the request succeeds, including while minimized. Never
+  put message text or a model name in the title.
+  In Files show the path within the
   chosen folder. In Sheet flag unsaved changes while at least one
   edit remains applied.
 - **Application functions.** A packaged display can bind a trusted
@@ -574,6 +579,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - Forward Delete to the display as a key. Keep native editing in
+    the input. **Clear** or Delete in Sheet clears the applied sources
+    in the whole selection as one edit. Leave the draft and selection
+    intact. Skip empty rectangles. Use the existing byte counts to
+    detect a selection containing only separators. In TypeScript
+    remove earlier fills from the cleared cells. [Check](../host/windows/tests/sheet/app.rs)
+    recalculation, undo and redo after clearing a column and undo
+    after clearing a filled grid larger than the export limit.
   - **Fill down** or Ctrl+D in the grid copies the applied sources
     of the top row through a selection of at least two rows.
     **Fill right** or Ctrl+R copies the left column through at least
@@ -3997,6 +4010,14 @@ dismissal against the picker window itself.
     replace a task marker. Keep the selection and restore the full
     source, including check marks, on undo. Reuse the field's
     captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
+  - In Markdown documents, add next and previous heading to Search.
+    Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
+    its line and wrap once. Ignore key repeats. Use the [shared heading
+    marker](../markdown/src/block.rs) for levels 1 through 6 outside
+    quotes, fenced code and tables. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
+    Reveal the heading with the caret after the marker. Keep the
+    document and undo history intact. With no other heading, keep
+    the selection and signal the miss as for Find.
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent

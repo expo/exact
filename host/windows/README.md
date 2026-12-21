@@ -247,6 +247,11 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+Check the window title while working in another app. **Replying**
+changes to **Reply ready** when a complete answer arrives. After
+Stop, a failed request or an invalid answer, look for **Reply incomplete**.
+The title contains no message text or model name.
+
 To watch an answer arrive, choose **Stream off** during Review.
 Check that it reads **Stream on**, then choose **Send once**.
 The choice lasts until you change it or choose **Models**. Use
@@ -470,6 +475,11 @@ Select B2 and enter `=20+20` in **New value or formula**. Press Tab
 and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
+
+To clear several cells, select a range, row or column. Choose **Clear**
+or press Delete in the grid. Ctrl+Z restores the whole selection,
+including formulas and cells outside the view. The draft stays intact.
+Inside the input, Delete edits the draft.
 
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
@@ -889,6 +899,11 @@ the heading. To format several lines, select them and choose
 **Bulleted list**, **Numbered list** or **Block quote** from Format.
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
+
+Jump to the next heading with Ctrl+Page Down or the previous one with
+Ctrl+Page Up. Both commands are on the Search menu. They skip the
+current line and wrap around. The caret lands after the heading marker.
+Headings inside quotes, code and table rows are skipped.
 
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.

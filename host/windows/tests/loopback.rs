@@ -348,6 +348,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     press(&mut app, "send");
     app.host.press(button).unwrap();
     assert!(app.host.find("send").is_none());
+    assert_eq!(app.host.title(), Some("Replying — Local Chat"));
     let (peer, body) = request(&listener, "POST /api/chat HTTP/1.1");
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
@@ -365,6 +366,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         peer,
         r#"{"done":true,"message":{"role":"assistant","content":"Ocha"}}"#,
     );
+    assert_eq!(app.host.title(), Some("Reply ready — Local Chat"));
     assert_eq!(app.host.text("reply").as_deref(), Some("Ocha"));
     assert!(
         app.host.find("new-message").is_none(),
@@ -381,6 +383,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     press(&mut app, "review");
     assert!(app.host.find("copy-reply").is_none());
     assert!(app.host.find("save-reply").is_none());
+    assert_eq!(app.host.title(), Some("Local Chat"));
     assert!(app.host.find("previous").is_none());
     press(&mut app, "include");
     assert_eq!(app.host.text("previous").as_deref(), Some(question));
@@ -786,6 +789,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         .unwrap();
     };
     let mut live = start(&mut app, true);
+    assert_eq!(app.host.title(), Some("Replying — Local Chat"));
     fragment(&mut live, "お", false);
     wait(&mut app, "first character", &|app| {
         app.host.text("partial").as_deref() == Some("お")
@@ -800,6 +804,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     wait(&mut app, "last fragment", &|app| {
         app.host.text("partial").as_deref() == Some("お茶!")
     });
+    assert_eq!(app.host.title(), Some("Replying — Local Chat"));
     for name in ["reply", "save-reply", "copy-reply", "export-chat"] {
         assert!(app.host.find(name).is_none());
     }
@@ -807,6 +812,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     wait(&mut app, "completed reply", &|app| {
         app.host.find("reply").is_some()
     });
+    assert_eq!(app.host.title(), Some("Reply ready — Local Chat"));
     keep(&mut app, "お茶!");
     assert_eq!(app.host.field_text(face.field.node), "Next draft");
     let mut live = start(&mut app, false);
@@ -818,6 +824,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     wait(&mut app, "stop", &|app| {
         app.host.find("uncertain").is_some()
     });
+    assert_eq!(app.host.title(), Some("Reply incomplete — Local Chat"));
     assert_eq!(app.host.text("partial").as_deref(), Some("Incomplete"));
     drop(live);
     for suffix in [false, true] {
@@ -832,6 +839,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         });
         assert!(app.host.find("copy-reply").is_none());
         assert_eq!(app.host.text("partial").as_deref(), Some("Incomplete"));
+        assert_eq!(app.host.title(), Some("Reply incomplete — Local Chat"));
         preview(&mut app, "save-chat");
         assert_eq!(app.host.text("answer-0").as_deref(), Some("お茶!"));
         assert!(app.host.find("answer-1").is_none());
@@ -851,6 +859,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         peer,
         r#"{"message":{"role":"assistant","content":"Ordinary"},"done":true}"#,
     );
+    assert_eq!(app.host.title(), Some("Reply ready — Local Chat"));
     keep(&mut app, "Ordinary");
 
     let at_end = |app: &Display<Session>| {
