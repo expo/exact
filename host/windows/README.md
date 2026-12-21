@@ -208,6 +208,11 @@ Choose **Remove previous exchange** to send only the draft. Only
 the latest exchange is eligible. It needs a complete reply and all
 three messages together must fit within 10,000 UTF-16 units.
 
+The answer opens below a one-line preview of your question. Choose
+**Read question** to see the full text and **Read reply** to return.
+Page Up and Page Down move through the focused text. A reply can
+arrive while you type without taking focus from the draft.
+
 Use **Older**, **Newer** and **Latest** to read earlier replies
 without losing your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting

@@ -403,6 +403,12 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     press(&mut app, "older");
     assert_eq!(app.host.text("question").as_deref(), Some(question));
     assert_eq!(app.host.text("reply").as_deref(), Some("Ocha"));
+    press(&mut app, "switch-part");
+    assert!(app.host.find("reply").is_none());
+    assert!(app.host.find("save-reply").is_none());
+    press(&mut app, "latest");
+    assert_eq!(app.host.text("reply").as_deref(), Some("Green tea"));
+    press(&mut app, "older");
     for name in ["copy-reply", "save-reply"] {
         let (x, y) = point(&app, name);
         app.dispatch(Input::Down(x, y), |f, _| Ok(f)).unwrap();
@@ -483,6 +489,53 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     press(&mut app, "back");
     press(&mut app, "model-1");
     assert!(app.host.find("older").is_none());
+
+    let prompt = "Which leaves should I pick?\n".repeat(100);
+    let edit = draft.replace(0..draft.units(), &prompt).unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    press(&mut app, "review");
+    assert_eq!(app.host.text("outgoing").unwrap(), prompt);
+    press(&mut app, "send");
+    let (peer, body) = request(&listener, "POST /api/chat HTTP/1.1");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["messages"][0]["content"],
+        prompt
+    );
+    let pane = |app: &Display<Session>| app.host.presented().unwrap().scrollers[0];
+    let port = pane(&app).port;
+    app.dispatch(Input::Wheel(port.x + 10, port.y + 10, 96.), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(pane(&app).offset, 96.);
+    let edit = draft.replace(0..draft.units(), "Third").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    let focus = app.host.focus();
+    reply(
+        &mut app,
+        peer,
+        r#"{"done":true,"message":{"role":"assistant","content":"The newest two."}}"#,
+    );
+    assert_eq!(app.host.focus(), focus);
+    assert_eq!(app.host.text("reply").as_deref(), Some("The newest two."));
+    assert!(
+        pane(&app).content <= pane(&app).port.h as f32 + 1.,
+        "short answer below the fold"
+    );
+    assert_eq!(pane(&app).offset, 0.);
+    press(&mut app, "switch-part");
+    assert_eq!(app.host.text("question").unwrap(), prompt);
+    assert!(app.host.find("copy-reply").is_none());
+    app.dispatch(Input::Stroke("PageDown", Held::default(), false), |f, _| {
+        Ok(f)
+    })
+    .unwrap();
+    assert!(pane(&app).offset > 0.);
+    press(&mut app, "switch-part");
+    assert_eq!(pane(&app).offset, 0.);
+    assert_eq!(app.host.text("reply").as_deref(), Some("The newest two."));
+    assert_eq!(app.host.field_text(face.field.node), "Third");
+    press(&mut app, "back");
+    press(&mut app, "model-1");
+
     let envelope = serde_json::json!({"messages": [
         {"role":"user","content":"Third"},
         {"role":"assistant","content":""}
