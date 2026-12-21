@@ -260,6 +260,15 @@ struct AppHandle {
     plan_bytes: Vec<u8>,
 }
 
+#[cfg(any(test, exact_core_product))]
+pub(super) fn decode_app(
+    bytes: &[u8],
+) -> Result<std::sync::Arc<exact_core_engine::ExactApp>, String> {
+    use crate::core_product::Measurer;
+    Box::<dyn exact_engine_api::StyledPlatform>::load(bytes, false)
+        .map(exact_core_engine::ExactApp::from_input)
+}
+
 /// # Safety
 /// `bytes` is readable for `len`. Release with `exact_app_destroy`.
 #[no_mangle]
@@ -270,12 +279,9 @@ pub unsafe extern "C" fn exact_app_create(bytes: *const u8, len: usize) -> *mut 
     let slice = slice::from_raw_parts(bytes, len);
     #[cfg(exact_core_product)]
     {
-        let Ok(input) =
-            crate::core_product::decode::<{ exact_plan::table_id::ALL_MASK }>(slice, false)
-        else {
+        let Ok(app) = decode_app(slice) else {
             return ptr::null_mut();
         };
-        let app = exact_core_engine::ExactApp::new(exact_core_plan::IntoPlan::into_plan(input));
         Box::into_raw(Box::new(AppHandle {
             app,
             #[cfg(exact_host_appkit)]

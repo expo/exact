@@ -101,13 +101,12 @@ pub(super) const COLUMN: Column = if cfg!(all(
 };
 
 pub(super) fn product(
-    plan: impl exact_core_plan::IntoPlan,
+    plan: exact_core_plan::PlanInput,
     id: u64,
     measure: impl Measurer,
     viewport: Viewport,
 ) -> Result<Interim, String> {
     let links = LINKS.in_column(COLUMN);
-    let plan = plan.into_input();
     let host = HostInputs {
         viewport,
         platform: measure.for_plan(plan.plan()),
