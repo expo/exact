@@ -34,8 +34,8 @@ mod code;
 pub use code::bubbling_keys;
 pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
-    closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
-    has_press_action, literal_numbers, optional_displays,
+    closed_string_words, closed_values, closed_words, display_toggles, external_slot,
+    fixed_template, has_press_action, literal_numbers, optional_displays, value_expr,
 };
 mod computed;
 pub mod paint;

@@ -13,6 +13,7 @@ use exact_core_plan::{
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
+mod android_animation;
 mod android_url;
 #[cfg(test)]
 mod android_url_tests;
@@ -521,7 +522,6 @@ fn emit_for_with_sites(
     if android && has("command.openURL") && !exact_core_plan::ANDROID_URL_BRIDGE {
         return Err("Android openURL requires --cfg exact_android_open_url".into());
     }
-    native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
@@ -636,7 +636,13 @@ fn emit_for_with_sites(
         host,
         paint_gaps,
     )
-    .unwrap_or_else(|| ("None".into(), false));
+    .unwrap_or_else(|| {
+        if android {
+            paint_gaps.extend(native::computed_animations(p));
+        }
+        ("None".into(), false)
+    });
+    native::require_presenters(p, native_target, paint_gaps)?;
     if host == AdmissionHost::UIKit && !paint_gaps.is_empty() {
         return Err(native::paint_refusal(p, paint_gaps));
     }
@@ -859,6 +865,7 @@ fn style_entries(
         &METRIC_COLUMNS
     };
     let mut arms = BTreeSet::new();
+    let mut animations = android_animation::Arms::default();
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
@@ -1111,6 +1118,11 @@ fn style_entries(
             }
         }
         let mut arm = |v: &Value, d: Declaration| -> Option<()> {
+            if host == AdmissionHost::AndroidCanvas
+                && matches!(d, Declaration::KeyframeAnims(_) | Declaration::EmptyAnim(_))
+            {
+                animations.insert(p, &b, v);
+            }
             let expr = render_decl(d)?;
             for (alias, guard) in style::guards(p, &b, v, &mut theme_inputs)? {
                 arms.insert((
@@ -1243,6 +1255,9 @@ fn style_entries(
             }
             arm(&v, d)?;
         }
+    }
+    if open_paint && host == AdmissionHost::AndroidCanvas {
+        paint_gaps.retain(|&id| !animations.covers(p, id));
     }
     if !styled {
         return None;

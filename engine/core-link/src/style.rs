@@ -956,6 +956,15 @@ fn height_inputs(p: &Plan, b: &BindingsRow, v: &Value) -> Option<String> {
     Some(guard)
 }
 
+pub(super) fn guard_words<'a>(p: &'a Plan, raw: &'a str) -> (&'a str, Option<&'a str>) {
+    let resolved = super::theme_fixed_literal(p, raw);
+    // Both layout and paint pass the base name to the column reader.
+    let word = resolved
+        .filter(|name| exact_kernel_style::style::scale::is_base(name))
+        .unwrap_or(raw);
+    (word, resolved.filter(|&s| s != word))
+}
+
 // A token can resolve to another binding's literal. Sort aliases after all
 // authored values so the literal keeps its own declaration.
 pub(super) fn guards(
@@ -981,15 +990,12 @@ pub(super) fn guards(
         s => {
             let raw = s.as_str()?;
             // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved = super::theme_fixed_literal(p, raw).filter(|_| id != StyleId::Display);
-            // Both layout and paint pass the base name to the column reader.
-            // Share its arm with direct uses instead of emitting one per alias.
-            let raw = resolved
-                .filter(|name| exact_kernel_style::style::scale::is_base(name))
-                .unwrap_or(raw);
-            alias = resolved
-                .filter(|&s| s != raw)
-                .map(|resolved| (true, format!("v.as_str() == Some({resolved:?})")));
+            let (raw, resolved) = if id == StyleId::Display {
+                (raw, None)
+            } else {
+                guard_words(p, raw)
+            };
+            alias = resolved.map(|s| (true, format!("v.as_str() == Some({s:?})")));
             format!("v.as_str() == Some({raw:?})")
         }
     };

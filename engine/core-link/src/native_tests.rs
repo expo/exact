@@ -185,7 +185,7 @@ fn android_links_refuse_missing_canvas_effects() {
         ))
         .unwrap();
         for target in android_targets() {
-            let message = require_presenters(&plan, Some(target)).expect_err(style);
+            let message = require_presenters(&plan, Some(target), &[]).expect_err(style);
             assert!(message.contains(reason), "{style} received {message}");
         }
     }
@@ -246,6 +246,54 @@ fn android_product_requires_closed_keyframe_choices() {
 }
 
 #[test]
+fn android_reads_both_interpolated_delays_from_shared_animation_arms() {
+    let source = r#"keyframes wiggle:
+  from rotate="0deg"
+  to rotate="10deg"
+
+component App:
+  state taps = 0
+  state open = false
+  state delay = 1200
+  view:
+    main padding=80 opacity=(1 - taps / 100):
+      text `Taps ${taps}`
+      button press=add:
+        text "Tap"
+      button press=show:
+        text "Show"
+      view animation=(delay == 1200 ? "wiggle 5000ms ease-in-out 1200ms infinite" : "wiggle 5000ms ease-in-out 1400ms infinite")
+      if open:
+        text "Opened"
+        view width=40 height=40 animation=`wiggle 5000ms ease-in-out ${delay}ms infinite`
+  action add:
+    taps = taps + 1
+    delay = 2600 - delay
+  action show:
+    open = true
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert!(android_presenter_refusals(&plan).next().is_none());
+    for target in android_targets() {
+        let (links, _) = emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+        assert!(links.contains("dynamic_bound_with"));
+        for delay in [1200, 1400] {
+            assert!(links.contains(&format!("wiggle 5000ms ease-in-out {delay}ms infinite")));
+        }
+    }
+    for broken in [
+        source.replace("2600 - delay", "delay + 200"),
+        source.replace("1400ms", "1500ms"),
+        source.replace(" opacity=(1 - taps / 100)", ""),
+    ] {
+        let plan = contract::compile(&broken).unwrap();
+        let issue = android_presenter_refusals(&plan).next().unwrap();
+        assert_eq!(issue.key, "host.android.animation");
+        assert_eq!(issue.sites.len(), 1);
+    }
+}
+
+#[test]
 fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
     for (fixture, refusal) in [
         (
@@ -274,7 +322,7 @@ fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
                 emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
             assert!(!links.contains("AnimEntry"), "{fixture}");
         }
-        let refused = require_presenters(&plan, None).unwrap_err();
+        let refused = require_presenters(&plan, None, &[]).unwrap_err();
         assert!(refused.contains(refusal), "{fixture}: {refused}");
         if refusal == "Table::KeyframeAnim" {
             let links = emit_uikit(&plan, false, false, true, false).unwrap();

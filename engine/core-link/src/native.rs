@@ -399,9 +399,37 @@ const REFRESH_REPAIR: &str =
 
 /// Android check and the APK linker must reject the same missing presenters.
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPresenterRefusal> {
+    let mut gaps = Vec::new();
+    if computed_animations(p).next().is_some() {
+        let styles = super::style_entries(
+            p,
+            &exact_core_plan::bound_overflows(p).0,
+            &mut BTreeSet::new(),
+            exact_core_plan::unread_rows(p),
+            super::style_choices(p),
+            false,
+            false,
+            super::dynamic(StyleColumn::Web),
+            AdmissionHost::AndroidCanvas,
+            &mut gaps,
+        );
+        if styles.is_none() {
+            gaps.extend(computed_animations(p));
+        }
+    }
+    android_refusals(p, &gaps)
+}
+
+pub(super) fn computed_animations(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
+    super::animation_bindings(p).filter(|&id| super::literal_value(p, &p.binding(id)).is_none())
+}
+
+fn android_refusals(
+    p: &Plan,
+    paint_gaps: &[BindingsId],
+) -> impl Iterator<Item = AndroidPresenterRefusal> {
     use exact_core_plan::{
-        binding_closed_values, guarded_forms, presentation::transition_text, AdmissionSite,
-        BindingKey,
+        binding_closed_values, presentation::transition_text, AdmissionSite, BindingKey,
     };
     use exact_kernel_style::StyleId;
     use exact_motion::{Property, Transitions};
@@ -425,6 +453,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
     }
+    for &id in paint_gaps {
+        if matches!(
+            p.binding(id).style_id(),
+            Some(StyleId::Animation | StyleId::ExitAnimation)
+        ) {
+            record(Gap::OpenAnimation, AdmissionSite::Binding(id));
+        }
+    }
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
         if b.kind != exact_plan::BindingKind::Style {
@@ -443,16 +479,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
             });
             if known.is_none() {
                 record(Gap::OpenTransition, site);
-            }
-        } else if matches!(
-            b.style_id(),
-            Some(StyleId::Animation | StyleId::ExitAnimation)
-        ) {
-            // The product omits playback, but mounting a view still reads the selected value.
-            if super::literal_value(p, &b).is_none()
-                && guarded_forms::<{ super::STYLE_CHOICES }>(p, &b, super::parse_style).is_none()
-            {
-                record(Gap::OpenAnimation, site);
             }
         } else if super::predicates::border_pattern(p, &b) {
             record(Gap::BorderPattern, site);
@@ -475,7 +501,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
             ),
             Gap::OpenAnimation => (
                 "host.android.animation".into(),
-                "Android cannot determine every value of this animation at build time.".into(),
+                "The Android product cannot read every value of this animation.".into(),
                 "Use a complete literal animation string in each branch, including the delay, or omit the property.".into(),
             ),
             Gap::BorderPattern => (
@@ -499,7 +525,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
 }
 
 /// Check that the selected native target can present every admitted style and control.
-pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
+pub(super) fn require_presenters(
+    p: &Plan,
+    target: Option<NativeTarget>,
+    paint_gaps: &[BindingsId],
+) -> Result<(), String> {
     use exact_core_plan::presentation::rotates;
 
     let scene = target.and_then(|t| t.scene_admission).is_some();
@@ -511,7 +541,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     } else if !scene && exact_core_plan::uses_text_selection(p) {
         "selectable paragraphs require a native Apple text presenter"
     } else if host == Some(AdmissionHost::AndroidCanvas) {
-        if let Some(issue) = android_presenter_refusals(p).next() {
+        if let Some(issue) = android_refusals(p, paint_gaps).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
         return check_android_commands(p, true, true).map_err(String::from);

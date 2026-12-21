@@ -68,8 +68,8 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web, iOS, macOS, Android and Linux refuse a computed delay such as one calculated from a row's index.
-- Android checks entry and exit animations and press feedback (`:active` or `-exact-press-opacity`). It shows the resting styles and runs the press action without playing those effects.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web can resolve a delay at build time, including one read from state that never changes. A delay that changes at runtime produces `web.static-required`. iOS and macOS refuse interpolated delays.
+- Android checks entry and exit animations but shows the resting styles. It runs the press action without playing press feedback (`:active` or `-exact-press-opacity`). An interpolated animation needs a dynamic paint reader and a matching complete string for every possible value of the same property in the app. To avoid depending on other views, choose between complete strings in the binding itself.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
 
 ## Exit and layout animations
@@ -96,9 +96,10 @@ component Banner:
 
 | Style | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `-exact-exit-animation` | Refused | Yes | Yes | Not yet | Refused |
-| `-exact-layout-transition` | Refused | Yes | Yes | Yes | Refused |
+| `-exact-exit-animation` | Ignored | Yes | Yes | Ignored | Refused |
+| `-exact-layout-transition` | Ignored | Yes | Yes | Yes | Refused |
 
+- On ordinary web elements, both declarations pass the check with `web.motion-ignored`. Removal and layout changes take effect immediately.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - Android plays a layout transition only on an element with no children, such as the `box` above, and refuses it elsewhere with `value.style.layout_transition`. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
 

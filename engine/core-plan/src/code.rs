@@ -661,7 +661,7 @@ mod domain {
     }
 
     #[inline]
-    pub(crate) fn value_expr(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Code> {
+    pub fn value_expr(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Code> {
         let mut expr = b.expr;
         for _ in 0..8 {
             let Some(derive_id) = direct(&p.code_at(expr), Opcode::LoadDerive) else {
@@ -768,7 +768,7 @@ mod domain {
     }
 
     // Persisted or host-supplied state can start outside the authored choices.
-    pub(crate) fn external_slot(p: &Plan, slot: SlotsId) -> bool {
+    pub fn external_slot(p: &Plan, slot: SlotsId) -> bool {
         p.surface == "terminal" || host_supplied(p, slot)
     }
 
@@ -805,7 +805,8 @@ mod domain {
 }
 
 pub use domain::{display_toggles, literal_numbers, optional_displays};
-pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
+pub use domain::{external_slot, value_expr};
+pub(crate) use domain::{local_display_guard, values as binding_values};
 
 /// A slot can belong to an enclosing instance. Late slots and the route
 /// hold do not supply an ordinary state value when a guard first runs.
