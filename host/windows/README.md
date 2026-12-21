@@ -209,6 +209,13 @@ Previous, Next and automatic playback follow the new order.
 **Restore order** returns to the opening order and keeps the current
 track and time.
 
+With at least three tracks, choose **Shuffle** or press Ctrl+H
+in the queue. The playing or paused track moves to the top.
+Every other track follows in a new order, including any you already
+played. Shuffle changes the order once. Repeat all uses this same
+order each time. You can still move tracks or restore the original
+order.
+
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
 file. To reopen, select the new playlist and its tracks together.
@@ -1169,11 +1176,19 @@ window and repeat to pick up changes on disk.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home
-and End. Check the file name and line, then choose **Open note**.
-The editor opens at the first matching line or at the start for a
-name match. An open editor keeps its lock. If another window holds
-the lock or the file changed, the search closes without opening a
-replacement. Close the other editor and search again.
+and End. Press Enter again to open the first matching line, or the
+start of the file for a name match.
+
+To read the saved copy first, choose **Preview** or press Ctrl+R
+from the results. Left and Right visit matches in this note. Page Up
+and Page Down scroll the text without changing the chosen match.
+Press Escape to return to the results with that line selected.
+Editing the search starts over at the first result.
+
+**Open note** in either view starts the editor at the chosen line.
+An open editor keeps its lock. If another window holds the lock or
+the file changed, the search closes without opening a replacement.
+Close the other editor and search again.
 
 The optional `note-search` feature packages the
 [search view](../../apps/notes/document/search.contract) with Notes.
