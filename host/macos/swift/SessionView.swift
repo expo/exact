@@ -557,6 +557,25 @@ final class SessionView: SessionViewBase {
     return node.kind == SceneKind.field.rawValue && appSearchField(self, node.node) != nil
   }
 
+  // A worker accepts text before its engine drops an edit, so refuse targets a person could not
+  // type into. The engine reads text into fields and date and time inputs. As in its AppKit
+  // editor, a field with a policy is editable only when marked so or with an edit handler.
+  func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
+    let kinds: [SceneKind] = [.field, .date, .time]
+    let edits = SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange
+    guard let session, let snapshot, let node = snapshot.node(nodeId),
+      kinds.contains(where: { $0.rawValue == node.kind }),
+      node.flags & SceneFlag.fieldReadonly == 0,
+      node.flags & SceneFlag.fieldPolicy == 0 || node.flags & edits != 0,
+      acceptsMacEditor(node, snapshot)
+    else { return false }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
+    guard postAppText(session, target, value, snapshot) else { return false }
+    take()
+    return true
+  }
+
   @discardableResult func focusMacNodeById(_ nodeId: UInt32, notifyEngine: Bool) -> Bool {
     if let focused = focusAppSearchField(self, nodeId, notifyEngine) { return focused }
     guard let snapshot, let node = snapshot.node(nodeId),
@@ -877,10 +896,9 @@ final class SessionView: SessionViewBase {
             timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
           case "submit": timed { deliverAppFieldSubmit(self, id) }
           case "type":
-            guard let session, let snapshot, let node = snapshot.node(id) else { return false }
-            let target = ExactSceneTarget(
-              revision: snapshot.header.revision, node: id, generation: node.generation)
-            timed { if postAppText(session, target, value ?? "", snapshot) { take() } }
+            let start = CFAbsoluteTimeGetCurrent()
+            guard postScriptText(id, value ?? "") else { return false }
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
           case "focus": return focusMacNodeById(id, notifyEngine: true)
           case "blur":
             _ = window?.makeFirstResponder(self)

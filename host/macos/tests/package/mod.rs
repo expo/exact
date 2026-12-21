@@ -214,6 +214,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state ready = false
   state label = "Ready"
   state query = ""
+  state day = "2026-01-01"
   action play:
     playing = true
   action receive(value: string):
@@ -226,10 +227,13 @@ fn seeded_probe_waits_only_for_the_named_mount() {
       button "Locked" testId="locked" disabled=true press=step
       input bind=query aria-label="Query" testId="query" width=120 height=24
       input bind=query aria-label="Frozen" testId="frozen" disabled=true width=120 height=24
+      input bind=query aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
+      input type="date" bind=day aria-label="Day" testId="day"
       sample-panel phase=playing message=receive width=50 height=50
       if ready:
         button "Step" testId="Step" press=step
       text label testId="label"
+      text query testId="echo"
 "#,
     )
     .unwrap();
@@ -274,6 +278,37 @@ final class Panel: ExactNativeInstance {
     );
     assert_eq!(focus["script"]["steps"], 2);
     assert_eq!(focus["focused_test_id"], "query", "{focus}");
+
+    // Text counts only for an enabled editor. Refusals add no timing.
+    let refusals = [
+        "type:frozen:blocked",
+        "type:fixed:blocked",
+        "type:label:blocked",
+        "type:absent:blocked",
+    ];
+    let typed = run(&refusals.join(";"));
+    assert_eq!(
+        typed["script"]["missed"],
+        serde_json::json!(refusals),
+        "{typed}"
+    );
+    assert_eq!(typed["script"]["steps"], 0, "{typed}");
+    for metric in ["median_ms", "p95_ms", "max_ms"] {
+        assert_eq!(typed["script"][metric].as_f64(), Some(0.0), "{typed}");
+    }
+    assert!(!probe_texts(&typed).contains(&"blocked"), "{typed}");
+    // Clearing, repeating the current value and a date input still count.
+    let typed = run(
+        "type:query:ok;type:query:ok;type:query:;type:frozen:blocked;type:query:ok;type:day:2026-03-04",
+    );
+    assert_eq!(
+        typed["script"]["missed"],
+        serde_json::json!(["type:frozen:blocked"]),
+        "{typed}"
+    );
+    assert_eq!(typed["script"]["steps"], 5, "{typed}");
+    assert!(probe_texts(&typed).contains(&"ok"), "{typed}");
+    assert!(probe_texts(&typed).contains(&"2026-03-04"), "{typed}");
 
     // An already mounted target must not yield to the queued callback.
     let misses = [
@@ -695,4 +730,73 @@ fn process_identity_survives_refresh_windows_and_runtime_replacement() {
     assert!(!valid(&first, &first));
     first[2] = next[2].clone();
     assert!(!valid(&first, &next));
+}
+
+#[test]
+#[ignore = "packages a release app whose engine runs on a worker thread"]
+fn seeded_worker_probe_misses_text_a_person_cannot_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.workertype","name":"WorkerType"}}"#,
+    )
+    .unwrap();
+    let source = r#"component App:
+  state query = ""
+  state rows = range(40)
+  action edit(value: string):
+    query = value
+  view:
+    column width="100%" height="100%":
+      input value=query input=edit aria-label="Query" testId="query" width=120 height=24
+      input value=query input=edit aria-label="Locked" testId="locked" disabled=true width=120 height=24
+      input value=query input=edit aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
+      input value=query aria-label="Shown" testId="shown" width=120 height=24
+      text `echo:${query}` testId="echo"
+      list virtualized=true width="100%" height=200:
+        for i in rows key=i:
+          row width="100%" height=40:
+            text `Row ${i}`
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let plan = contract::compile(source).unwrap();
+    let config = exact_macos::MacosAppConfig::load(app).unwrap();
+    assert!(exact_macos::build::select_for_plan(&plan, &config, true).worker_engine);
+    let built = build_app(
+        app,
+        &release_in(workspace_root().join("target/macos-worker-type")),
+    )
+    .unwrap();
+    let run = |script: &str| {
+        run_with_probe_and_script(&built.executable, &app.join("report"), Some(script))
+    };
+
+    // A worker post does not report these refusals, so the host checks each target.
+    let refusals = [
+        "type:locked:blocked",
+        "type:fixed:blocked",
+        "type:shown:blocked",
+        "type:echo:blocked",
+    ];
+    let refused = run(&refusals.join(";"));
+    assert_eq!(
+        refused["script"]["missed"],
+        serde_json::json!(refusals),
+        "{refused}"
+    );
+    assert_eq!(refused["script"]["steps"], 0, "{refused}");
+    for metric in ["median_ms", "p95_ms", "max_ms"] {
+        assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
+    }
+    assert!(probe_texts(&refused).contains(&"echo:"), "{refused}");
+
+    let typed = run("type:locked:blocked;type:query:ok;type:query:ok");
+    assert_eq!(
+        typed["script"]["missed"],
+        serde_json::json!(["type:locked:blocked"]),
+        "{typed}"
+    );
+    assert_eq!(typed["script"]["steps"], 2, "{typed}");
+    assert!(probe_texts(&typed).contains(&"echo:ok"), "{typed}");
 }
