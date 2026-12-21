@@ -313,34 +313,6 @@ pub fn panel_commands(
     Some(commands)
 }
 
-#[cfg(not(any(exact_core_product, exact_core_no_std)))]
-fn check_modal_targets(
-    plan: &Plan,
-    admission: &mut crate::Admission,
-    site: &mut impl FnMut(crate::AdmissionSite, &str),
-) {
-    use crate::sites::{dialog_block, literal_text};
-    let Some(calls) = panel_commands(plan, true).filter(|c| !c.is_empty()) else {
-        return;
-    };
-    let names: alloc::collections::BTreeSet<_> = calls.iter().map(|c| c.target).collect();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let ordinary = |b: BindingsRow| {
-            !b.is_prop(PropId::AccessibilityRole)
-                || crate::code::word_domain::<true>(plan, &b, |s| !is_alertdialog_role(s))
-        };
-        if literal_text(plan, &node, PropId::Id).is_some_and(|id| names.contains(id))
-            && !dialog_block(plan, &node)
-            && node_bindings(plan, &node).all(ordinary)
-            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::Popover))
-        {
-            let key = "command.showModal.target";
-            admission.count_str(key, 1, false);
-            site(crate::AdmissionSite::Node(NodesId(index as u32)), key);
-        }
-    }
-}
-
 #[inline]
 pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
     has_popover && !is_alertdialog
@@ -724,10 +696,6 @@ pub(crate) fn check_dialog_bindings(
     admission: &mut crate::Admission,
     _site: &mut impl FnMut(crate::AdmissionSite, &str),
 ) {
-    #[cfg(not(exact_core_product))]
-    if sheet_host && admission.used.contains_key("prop.popover") {
-        check_modal_targets(plan, admission, _site);
-    }
     #[cfg(not(exact_native))]
     if admission.used.contains_key("prop.navigationDetent")
         || admission.used.contains_key("prop.navigationGrabber")
@@ -735,6 +703,29 @@ pub(crate) fn check_dialog_bindings(
         for node in plan.nodes.iter() {
             for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
                 check_sheet(plan, &node, &binding, sheet_host, admission);
+            }
+        }
+    }
+    #[cfg(not(exact_core_product))]
+    if sheet_host && admission.used.contains_key("prop.popover") {
+        use crate::sites::{dialog_block, literal_text};
+        let Some(calls) = panel_commands(plan, true).filter(|c| !c.is_empty()) else {
+            return;
+        };
+        let names: alloc::collections::BTreeSet<_> = calls.iter().map(|c| c.target).collect();
+        for (index, node) in plan.nodes.iter().enumerate() {
+            let ordinary = |b: BindingsRow| {
+                !b.is_prop(PropId::AccessibilityRole)
+                    || crate::code::word_domain::<true>(plan, &b, |s| !is_alertdialog_role(s))
+            };
+            if literal_text(plan, &node, PropId::Id).is_some_and(|id| names.contains(id))
+                && !dialog_block(plan, &node)
+                && node_bindings(plan, &node).all(ordinary)
+                && node_bindings(plan, &node).any(|b| b.is_prop(PropId::Popover))
+            {
+                let key = "command.showModal.target";
+                admission.count_str(key, 1, false);
+                _site(crate::AdmissionSite::Node(NodesId(index as u32)), key);
             }
         }
     }

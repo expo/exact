@@ -69,38 +69,6 @@ where
         Some((node, scene.item(node)?.node.generation))
     }
 
-    #[cfg(exact_invokers)]
-    fn collect_openers(&mut self) {
-        use DialogAction::{Show, ShowModal, Toggle};
-        let dialogs = &mut self.view.dialogs;
-        let scene = self.view.scene.snapshot();
-        let generation = |id| scene.item(id).map(|s| s.node.generation);
-        let opening = |source: (u32, u32)| {
-            let (inv, _) = scene.row::<exact_scene::Invocation>(source.0)?;
-            let target = inv.target;
-            let is = |action| inv.command == exact_scene::dialog_command(action);
-            if generation(source.0) != Some(source.1) || !(is(ShowModal) || is(Show) || is(Toggle))
-            {
-                return None;
-            }
-            let action = if is(ShowModal) { ShowModal } else { Show };
-            let popover = (action == Show).then_some(PopoverTarget {
-                generation: generation(target)?,
-                source: Some(source),
-            });
-            Some(DialogCommand {
-                target,
-                action,
-                popover,
-            })
-        };
-        for cmd in dialogs.openers.drain(..).filter_map(opening) {
-            if !dialogs.pending.iter().any(|c| c.target == cmd.target) {
-                dialogs.pending.push(cmd);
-            }
-        }
-    }
-
     pub(super) fn collect_dialog_commands(&mut self) {
         let Some(session) = self.session.as_mut().filter(|_| self.view.dialogs.selected) else {
             return;
@@ -151,7 +119,32 @@ where
         self.collect_dialog_commands();
         #[cfg(exact_invokers)]
         if !self.view.dialogs.openers.is_empty() {
-            self.collect_openers();
+            use DialogAction::{ShowModal, Toggle};
+            let scene = self.view.scene.snapshot();
+            let dialogs = &mut self.view.dialogs;
+            for source in dialogs.openers.drain(..) {
+                let Some((inv, _)) = scene.row::<exact_scene::Invocation>(source.0) else {
+                    continue;
+                };
+                let is = |action| inv.command == exact_scene::dialog_command(action);
+                if !(is(ShowModal) || is(Show) || is(Toggle))
+                    || scene.item(source.0).map(|s| s.node.generation) != Some(source.1)
+                    || dialogs.pending.iter().any(|c| c.target == inv.target)
+                {
+                    continue;
+                }
+                let Some(target) = scene.item(inv.target) else {
+                    continue;
+                };
+                dialogs.pending.push(DialogCommand {
+                    target: inv.target,
+                    action: if is(ShowModal) { ShowModal } else { Show },
+                    popover: (!is(ShowModal)).then_some(PopoverTarget {
+                        generation: target.node.generation,
+                        source: Some(source),
+                    }),
+                });
+            }
         }
         if !self.has_pending_dialog_commands() {
             return;
