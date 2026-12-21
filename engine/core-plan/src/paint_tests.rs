@@ -576,6 +576,7 @@ fn computed_position_checks_each_choice_before_selecting_stacking() {
         (r#""static""#, mixed, true),
         (r#""static""#, r#"(raised ? "static" : "static")"#, false),
         (r#""static""#, r#"(raised ? "static" : "relative")"#, true),
+        (r#""static""#, r#"(raised ? "static" : "sticky")"#, true),
         (mixed, r#""relative""#, true),
         (positioned, r#""absolute""#, false),
         (r#""relative""#, mixed, false),
