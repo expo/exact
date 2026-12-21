@@ -1187,7 +1187,13 @@ mod entry {
         let edit = draft.replace(0..0, "海🦊").unwrap().unwrap();
         let submit = targets.submit(field, shown, edit.revision);
         app.dispatch(FieldFocus(true), show).unwrap();
-        app.deliver(targets.edit(edit), show).unwrap();
+        let mut pending = None;
+        let mut input = Some(submit);
+        let event = app
+            .sample(targets.edit(edit), &mut pending, || input.take())
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        let submit = pending.unwrap();
         assert!(app.input_face().unwrap().1 > shown);
         let mut replaced = field;
         replaced.generation += 1;
@@ -1211,6 +1217,106 @@ mod entry {
         app.deliver(targets.edit(clear), show).unwrap();
         app.deliver(targets.submit(field, shown, 1), show).unwrap();
         assert_eq!(app.host.text("result").as_deref(), Some("海🦊"));
+    }
+
+    #[test]
+    fn seeded_queued_draft_edits_preserve_every_splice_and_the_next_target() {
+        let source = r#"component App:
+  state query = ""
+  state pressed = false
+  action update(value: string):
+    query = value
+  action choose:
+    pressed = true
+  view:
+    column:
+      input value=query input=update aria-label="Filter" maxlength=80 height=38
+      button "Choose" press=choose height=28
+      text query testId="result"
+      if pressed:
+        text "Pressed" testId="pressed"
+"#;
+        let mut app = Display::with_calls(
+            contract::compile(source).unwrap(),
+            App,
+            (360, 200),
+            96,
+            || {},
+        )
+        .unwrap();
+        let show = |f, _| Ok(f);
+        app.dispatch(Expose, show).unwrap();
+        let targets = app.targets();
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let mut edit =
+            |range, text: &str| targets.edit(draft.replace(range, text).unwrap().unwrap());
+        let first = edit(0..0, "海");
+        let mut input = [
+            edit(1..1, "🦊"),
+            edit(0..1, "茶"),
+            edit(3..3, "葉"),
+            targets.capture(Down(10, 50)),
+            targets.capture(Up(10, 50)),
+        ]
+        .into_iter();
+        let mut pending = None;
+        let event = app.sample(first, &mut pending, || input.next()).unwrap();
+        let mut frames = 0;
+        app.deliver(event, |f, _| {
+            frames += 1;
+            Ok(f)
+        })
+        .unwrap();
+        assert_eq!(app.host.text("result").as_deref(), Some("茶🦊葉"));
+        assert_eq!(app.host.field_text(face.field.node), "茶🦊葉");
+        assert!((1..=2).contains(&frames));
+        app.deliver(pending.take().unwrap(), show).unwrap();
+        app.deliver(input.next().unwrap(), show).unwrap();
+        assert!(app.host.find("pressed").is_none());
+        for event in [Down(10, 50), Up(10, 50)] {
+            app.dispatch(event, show).unwrap();
+        }
+        assert!(app.host.find("pressed").is_some());
+    }
+
+    #[test]
+    fn seeded_queued_draft_stops_at_eight_and_keeps_the_first_other_message() {
+        let plan = contract::compile(SOURCE).unwrap();
+        let mut app = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+        let show = |f, _| Ok(f);
+        app.dispatch(Expose, show).unwrap();
+        let targets = app.targets();
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let mut input = (0..9).map(|i| targets.edit(draft.replace(i..i, "a").unwrap().unwrap()));
+        let mut pending = None;
+        let event = app
+            .sample(input.next().unwrap(), &mut pending, || input.next())
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaa");
+        assert!(pending.is_none());
+        app.deliver(input.next().unwrap(), show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaaa");
+
+        let next = draft.replace(9..9, "b").unwrap().unwrap();
+        let mut marked = draft.replace(10..10, "c").unwrap().unwrap();
+        marked.composing = true;
+        let mut input = Some(targets.edit(marked));
+        let event = app
+            .sample(targets.edit(next), &mut pending, || input.take())
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaaab");
+        let composing = pending.take().unwrap();
+        let event = app
+            .sample(composing, &mut pending, || {
+                panic!("read through composition")
+            })
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaaabc");
     }
 
     #[test]
@@ -1249,7 +1355,13 @@ mod entry {
             .unwrap();
         assert!(display.host.find("Tea").is_some());
         assert!(display.deliver(targets.edit(second.clone()), show).is_err());
-        display.deliver(targets.edit(first), show).unwrap();
+        let mut pending = None;
+        let mut input = Some(exact_windows::Targets::default().edit(second.clone()));
+        let event = display
+            .sample(targets.edit(first), &mut pending, || input.take())
+            .unwrap();
+        display.deliver(event, show).unwrap();
+        display.deliver(pending.unwrap(), show).unwrap();
         assert!(display.host.find("Tea").is_none());
         assert!(display.host.find("海").is_some());
         display.deliver(targets.edit(second), show).unwrap();
