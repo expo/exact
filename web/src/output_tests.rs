@@ -1141,6 +1141,33 @@ assert.equal(routeURL('/a%252Fb/search').params.ws,'a%2Fb');
 }
 
 #[test]
+fn seeded_capture_redirect_escapes_fail_check_and_publication() {
+    let manifest = r#"{"app":{"id":"test.paths","name":"Paths"}}"#;
+    for pattern in [
+        "/%zz/:a",
+        "/old/:a/%",
+        "/%FF/:a",
+        "/%2F/:a",
+        "/%5C/:a",
+        "/%00/:a",
+    ] {
+        let row = format!(r#"redirect "{pattern}" -> lookup"#);
+        let source = crate::external_paths_tests::source(&row, None);
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 1, "{pattern}");
+        assert!(!dir.path().join("out").exists());
+        let checked = contract::check_path(&dir.path().join("app.contract"));
+        let error = &checked.diagnostics[0].error;
+        assert_eq!(error.id, "route-pattern", "{error:?}");
+        let line = source.lines().nth(error.span.line as usize - 1).unwrap();
+        assert_eq!(line.trim(), row);
+        let name = format!("redirect {pattern}");
+        assert!(error.message.contains(&name), "{error:?}");
+        assert!(built.findings[0].message.contains(&error.message));
+    }
+}
+
+#[test]
 fn static_redirects_match_the_source_spelling_before_route_decoding() {
     let source = r#"routes nav:
   root "/" render=build:
@@ -1152,6 +1179,8 @@ fn static_redirects_match_the_source_spelling_before_route_decoding() {
   redirect "/old%00path" -> home
   redirect "/old%FF" -> home
   redirect "/old%zz" -> home
+  redirect "/kept%zz/:id/.." -> home
+  redirect "/%25zz/:id" -> item
   redirect "/old%2Bpath" -> home
   redirect "/old|path" -> home
 component App:
@@ -1163,7 +1192,7 @@ component App:
         &manifest,
         source,
         r#"
-for (const path of ['/old%2Fpath', '/old%5Cpath', '/old%00path', '/old%FF', '/old%zz',
+for (const path of ['/old%2Fpath', '/old%5Cpath', '/old%00path', '/old%FF', '/old%zz', '/kept%zz/',
     '/old%2Bpath', '/old|path', '/old%7Cpath']) {
   assert.deepEqual(await serve(path+'?from=old'), {status:302, redirect:'/home?from=old'}, path);
 }
@@ -1171,6 +1200,9 @@ for (const path of ['/old%2fpath', '/old+path', '/old%2bpath', '/old%7cpath',
     '/a/%2e%2e/old%2Fpath', '/a/%2e%2e/routes.json']) {
   assert.equal((await serve(path)).status, 404, path);
 }
+assert.equal((await serve('/home')).status, 200);
+assert.equal((await serve('/%zz/book')).status, 404);
+assert.deepEqual(await serve('/%25zz/book?q=1'), {status:302, redirect:'/items/book?q=1'});
 assert.deepEqual(await serve('/%61%20%62/%78'), {status:308, redirect:'/a%20b/x'});
 "#,
     );

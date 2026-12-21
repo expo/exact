@@ -32,7 +32,7 @@ pub(crate) struct Case {
     reviewed: bool,
 }
 
-fn source(row: &str, shell: Option<bool>) -> String {
+pub(crate) fn source(row: &str, shell: Option<bool>) -> String {
     if shell.is_none() {
         return format!(
             r#"routes nav:
@@ -94,6 +94,7 @@ fn reviewed() -> Vec<Case> {
         case(&format!("redirect \"{from}\" -> lookup"), &[], entries)
     };
     vec![
+        redirect("/%zz/:a", &[(false, "/lookup")]),
         redirect("/old/../de", &[(false, "/de")]),
         redirect("/.", &[(false, "/")]),
         redirect(
@@ -491,6 +492,7 @@ pub(crate) fn differential(cases: &[Case]) -> Counts {
         };
         let Some(digits) = digits else {
             unloaded += 1;
+            disagreements.push(format!("{} | host could not load the table", case.row));
             continue;
         };
         router += case.shell.map_or(0, |_| case.entries.len());
