@@ -7,6 +7,9 @@
 use crate::{BusId, Rendered};
 use exact_game_core::math::ln;
 
+mod band;
+pub use band::BandLevel;
+
 /// Summary of what a deterministic [`Rendered`] audio window actually produced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioFacts {
