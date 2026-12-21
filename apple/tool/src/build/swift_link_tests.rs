@@ -458,17 +458,21 @@ fn blur_links_only_the_renderers_the_product_can_use() {
     }
 }
 
+fn emitted(hooks: SwiftHooks) -> String {
+    let mut out = String::new();
+    hooks.emit(&mut out);
+    out
+}
+
 #[test]
 fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
     let applier = include_str!("../../../swift/ApplierApply.swift");
     assert!(applier.contains("retireVideo(self, view, keepingDisplay: departing)"));
     for video in [false, true] {
-        let mut out = String::new();
-        SwiftHooks {
+        let out = emitted(SwiftHooks {
             video,
             ..SwiftHooks::default()
-        }
-        .emit(&mut out);
+        });
         let hook = out.lines().find(|line| line.contains("func retireVideo("));
         assert_eq!(hook.is_some(), video);
         if let Some(hook) = hook {
@@ -479,17 +483,14 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
 
 #[test]
 fn list_and_symbol_hooks_follow_grouped_rows_and_images() {
-    use super::super::swift_hooks::SwiftHooks;
     for images in [false, true] {
         for grouped_rows in [false, true] {
-            let mut out = String::new();
-            SwiftHooks {
+            let out = emitted(SwiftHooks {
                 images,
                 appearance: true,
                 grouped_rows,
                 ..SwiftHooks::default()
-            }
-            .emit(&mut out);
+            });
             assert_eq!(
                 out.contains("func listSymbolConfiguration"),
                 images && !grouped_rows
@@ -502,16 +503,13 @@ fn list_and_symbol_hooks_follow_grouped_rows_and_images() {
 
 #[test]
 fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
-    use super::super::swift_hooks::SwiftHooks;
     for colour_scopes in [false, true] {
         for window_host in [false, true] {
-            let mut out = String::new();
-            SwiftHooks {
+            let out = emitted(SwiftHooks {
                 colour_scopes,
                 window_host,
                 ..SwiftHooks::default()
-            }
-            .emit(&mut out);
+            });
             let root = out
                 .lines()
                 .find(|line| line.contains("func routeScopeRoot"));
@@ -530,13 +528,11 @@ fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
 #[test]
 fn button_and_select_construct_only_their_own_system_controls() {
     for (button, select_control) in [(true, false), (false, true), (true, true), (false, false)] {
-        let mut links = String::new();
-        SwiftHooks {
+        let links = emitted(SwiftHooks {
             button,
             select_control,
             ..SwiftHooks::default()
-        }
-        .emit(&mut links);
+        });
         for (class, enabled) in [("Button", button), ("Select", select_control)] {
             assert_eq!(
                 links.contains(&format!("return Scene{class}.self")),
@@ -553,14 +549,8 @@ fn button_and_select_construct_only_their_own_system_controls() {
 
 #[test]
 fn only_a_product_with_a_switch_reaches_scene_switch() {
-    use super::super::swift_hooks::SwiftHooks;
-    let links = |hooks: SwiftHooks| {
-        let mut out = String::new();
-        hooks.emit(&mut out);
-        out
-    };
-    assert!(!links(SwiftHooks::default()).contains("SceneSwitch"));
-    let switch = links(SwiftHooks {
+    assert!(!emitted(SwiftHooks::default()).contains("SceneSwitch"));
+    let switch = emitted(SwiftHooks {
         switch_control: true,
         ..SwiftHooks::default()
     });
@@ -568,7 +558,7 @@ fn only_a_product_with_a_switch_reaches_scene_switch() {
         switch.contains("let control = SceneSwitch()") && switch.contains("syncSwitchFace(id)")
     );
     assert!(!switch.contains(".colourscope"));
-    let accented = links(SwiftHooks {
+    let accented = emitted(SwiftHooks {
         switch_control: true,
         colour_scopes: true,
         ..SwiftHooks::default()
@@ -895,13 +885,11 @@ fn simulator_provider_retains_file_id_and_line() {
 fn navigation_observers_follow_module_selection_without_pulling_in_views() {
     for (native_views, app_modules) in [(false, false), (false, true), (true, false), (true, true)]
     {
-        let mut swift = String::new();
-        SwiftHooks {
+        let swift = emitted(SwiftHooks {
             native_views,
             app_modules,
             ..SwiftHooks::default()
-        }
-        .emit(&mut swift);
+        });
         assert_eq!(
             swift.matches("func projectNativeNavigationItem(").count(),
             usize::from(native_views || app_modules),
@@ -1297,8 +1285,7 @@ fn forma_accent_reaches_the_window_only_for_themed_or_stampable_hosts() {
         assert!(hosts.radio_segments);
         assert_eq!(hosts.app_accent, accent);
         let expected = resident || dynamic || accent.is_some();
-        let mut links = String::new();
-        hosts.emit(&mut links);
+        let links = emitted(hosts);
         for read in [
             "ExactAccentColor",
             "window.tintColor =",
@@ -1344,13 +1331,11 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
         .unwrap();
         let selected = sources.iter().any(|s| s.ends_with("RadioSegments.swift"));
         assert_eq!(selected, hosts.radio_segments);
-        let mut links = String::new();
-        SwiftHooks {
+        let links = emitted(SwiftHooks {
             radio_segments: selected,
             scroll_touch: true,
             ..Default::default()
-        }
-        .emit(&mut links);
+        });
         assert_eq!(links.contains("struct RadioGroups"), !selected);
         assert_eq!(
             links.contains("extension RadioSegments: SceneTapTarget"),
@@ -1405,8 +1390,7 @@ fn only_observed_editors_link_selection_beside_a_search_field() {
             assert!(linked("SearchField.swift"));
             assert_eq!(linked("TextArea.swift"), editor == "textarea");
             assert_eq!(linked("TextAreaSelection.swift"), observed);
-            let mut links = String::new();
-            hooks.emit(&mut links);
+            let links = emitted(hooks);
             assert_eq!(links.contains("struct TextAreaSelections"), !observed);
             assert_eq!(links.contains("extension SearchClear"), observed);
             assert_eq!(links.contains("r.selection_change"), observed);
@@ -1452,8 +1436,7 @@ fn only_search_inputs_select_the_search_editor() {
         let mut sources = Vec::new();
         hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
         hooks.select_editors(false, true, &mut sources);
-        let mut links = String::new();
-        hooks.emit(&mut links);
+        let links = emitted(hooks);
         let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
         assert!(links.contains("func applyTextInputHints("));
         assert_eq!(linked("SearchField.swift"), selected, "{ty}");
