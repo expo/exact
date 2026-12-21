@@ -525,8 +525,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut updates = Vec::new();
         let mut dynamic = Vec::new();
         let mut labels = Vec::new();
-        let reader = self.core.reader();
-        for (_, slot) in preorder(&reader, roots) {
+        // Limit the reader to the walk so the turn can reclaim the old projection.
+        for (_, slot) in preorder(&self.core.reader(), roots) {
             let resolved = self
                 .mounted_context(slot)
                 .filter(|(id, _)| id.0 != crate::lists::VIEW);
