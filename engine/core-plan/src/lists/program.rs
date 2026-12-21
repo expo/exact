@@ -494,14 +494,10 @@ fn expand<'a>(
         let item = item?;
         let mut name = String::new();
         for part in template {
-            let digits;
-            let text = match part {
-                Part::Text(s) => s.as_ref(),
+            let text: &str = match part {
+                Part::Text(s) => s,
                 Part::Item => item,
-                Part::Index => {
-                    digits = rows.len().to_string();
-                    &digits
-                }
+                Part::Index => &rows.len().to_string(),
             };
             bytes = bytes.checked_sub(text.len())?;
             name.push_str(text);
