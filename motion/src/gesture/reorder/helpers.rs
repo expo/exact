@@ -50,12 +50,7 @@ impl ReorderSession {
         } else {
             None
         };
-        let gap = resolve_gap(
-            target,
-            content_y,
-            same_list.then_some(drag),
-            cur_before,
-        );
+        let gap = resolve_gap(target, content_y, same_list.then_some(drag), cur_before);
         let resolved = gap.is_some();
         let new_before = gap.flatten();
         let before_changed = drag.target_before_key.as_deref() != new_before;
