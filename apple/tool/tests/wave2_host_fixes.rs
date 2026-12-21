@@ -925,25 +925,20 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let bin = tmp.path().join("chrome_bar_items");
 
     fs::write(&harness_path, CHROME_BAR_ITEMS_HARNESS).unwrap();
-    let badge_path = repo_root().join("apple/swift/ChromeBadge.swift");
-    let arr_bar_path = repo_root().join("apple/swift/ArrangementBar.swift");
-    let readout_path = repo_root().join("apple/swift/ChromeReadout.swift");
-    let control_path = repo_root().join("apple/swift/Control.swift");
-    let identifiers = repo_root().join("apple/swift/NoTestIdentifiers.swift");
+    let badge_path = swift.join("ChromeBadge.swift");
+    let support = [
+        "Shortcuts.swift",
+        "ArrangementBar.swift",
+        "ChromeReadout.swift",
+        "Control.swift",
+        "NoTestIdentifiers.swift",
+    ]
+    .map(|file| swift.join(file));
     let compile_chrome = |a: &Path, b: &Path, out: &Path| {
-        compile_swift(
-            &[
-                a,
-                b,
-                &arr_bar_path,
-                &readout_path,
-                &control_path,
-                &identifiers,
-                &harness_path,
-            ],
-            &["TEXT_STYLES", "BUTTON"],
-            out,
-        );
+        let mut files = vec![a, b];
+        files.extend(support.iter().map(PathBuf::as_path));
+        files.push(&harness_path);
+        compile_swift(&files, &["TEXT_STYLES", "BUTTON"], out);
     };
     compile_chrome(&chrome_path, &badge_path, &bin);
 
@@ -990,14 +985,8 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         compile_chrome,
         |bin| run_on_sim(&sim, bin),
     );
-    let sources = [
-        chrome_path.as_path(),
-        badge_path.as_path(),
-        arr_bar_path.as_path(),
-        readout_path.as_path(),
-        control_path.as_path(),
-        identifiers.as_path(),
-    ];
+    let mut sources = vec![chrome_path.as_path(), badge_path.as_path()];
+    sources.extend(support.iter().map(PathBuf::as_path));
     bar_title_arrangement::verify(
         &repo_root(),
         tmp.path(),

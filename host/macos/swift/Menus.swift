@@ -535,18 +535,13 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   func dispatchShortcut(_ chord: MacKeyChord) -> Bool {
-    guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot else {
-      return false
-    }
+    guard let nodes = shortcutIndex[chord], let host else { return false }
     if let editor = macInputWindow(host)?.firstResponder as? NSTextView,
       chord.belongsToEditor || (chord.formatsMarkdown && macEditsMarkdown(editor))
     {
       return false
     }
     for id in nodes {
-      guard let node = snapshot.node(id), !snapshot.inert(id),
-        (node.flags & SceneFlag.disabled) == 0
-      else { continue }
       if host.performAccessiblePress(id, shortcut: host.isWindowKey) { return true }
     }
     return false
@@ -650,6 +645,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
+      return snapshot.acceptsTarget(id, generation: node.generation)
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
   }

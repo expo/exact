@@ -148,6 +148,22 @@ extension ExactMacAppDelegate {
     precondition(registry.liveCount == 4)
     precondition(registry.findWindow(sessionId: 6, targetId: nil) === compose)
     checkMinimum(compose)
+    window.resignKey()
+    compose.becomeKey()
+    let share = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+      windowNumber: compose.windowNumber, context: nil, characters: "S",
+      charactersIgnoringModifiers: "S", isARepeat: false, keyCode: 1)!
+    let bar = NSApp.mainMenu!
+    guard bar.performKeyEquivalent(with: share), let panel = compose.sessionView?.snapshot,
+      panel.order.contains(where: { panel.text($0) == "Shared 1" })
+    else { fatalError("the menu bar missed the toolbar shortcut") }
+    _ = bar.performKeyEquivalent(with: share)
+    guard !compose.performKeyEquivalent(with: share),
+      panel.order.contains(where: { panel.text($0) == "Shared 1" })
+    else { fatalError("disabled toolbar shortcut fired") }
+    compose.resignKey()
+    window.becomeKey()
     compose.styleMask = [.borderless, .resizable]
     checkMinimum(compose)
     let settingsBefore = app.items.first { $0.keyEquivalent == "," }!
