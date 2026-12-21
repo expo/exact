@@ -621,25 +621,25 @@ component DuoLab:
         display=(current.name == "note" ? "none" : "flex")
         padding-left=(twoAcross ? "env(viewport-segment-left 1 0)" : "0px")
         button role="tab" aria-controls="panel-fold" aria-selected=(nav.tab == "fold") press=selectTab("fold") testId="tab-fold" flex=1:
-          image "symbol:book"
+          image "symbol:book" alt=""
           text "Fold"
         button role="tab" aria-controls="panel-panes" aria-selected=(nav.tab == "panes") press=selectTab("panes") testId="tab-panes" flex=1:
-          image "symbol:layers"
+          image "symbol:layers" alt=""
           text "Panes"
         button role="tab" aria-controls="panel-images" aria-selected=(nav.tab == "images") press=selectTab("images") testId="tab-images" flex=1:
-          image "symbol:photo"
+          image "symbol:photo" alt=""
           text "Images"
         button role="tab" aria-controls="panel-reflow" aria-selected=(nav.tab == "reflow") press=selectTab("reflow") testId="tab-reflow" flex=1:
-          image "symbol:document"
+          image "symbol:document" alt=""
           text "Reflow"
         button role="tab" aria-controls="panel-combos" aria-selected=(nav.tab == "combos") press=selectTab("combos") testId="tab-combos" flex=1:
-          image "symbol:layers"
+          image "symbol:layers" alt=""
           text "Combos"
         button role="tab" aria-controls="panel-keyboard" aria-selected=(nav.tab == "keyboard") press=selectTab("keyboard") testId="tab-keyboard" flex=1:
-          image "symbol:icon.keyboard"
+          image "symbol:icon.keyboard" alt=""
           text "Keyboard"
         button role="tab" aria-controls="panel-arrangement" aria-selected=(nav.tab == "arrangement") press=selectTab("arrangement") testId="tab-arrangement" flex=1:
-          image "symbol:icon.split"
+          image "symbol:icon.split" alt=""
           text "Arrange"
 
 component Facts:

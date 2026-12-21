@@ -1212,7 +1212,7 @@ fn emit_checked(
         && page.active.node(
             plan,
             site,
-            tag == "a",
+            tag,
             node.props.str(PropId::Text) == Some(""),
             crate::active::form(plan),
             census,

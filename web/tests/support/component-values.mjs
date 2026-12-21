@@ -49,6 +49,37 @@ component Bar:
   });
 }
 
+export async function imageAlternatives(publish, visit) {
+  const html = publish('image-alternatives', `component App:
+  state label = "Sunrise"
+  action change:
+    label = (label == "" ? "Sunset" : "")
+  view:
+    main:
+      image "/sky.svg" alt=label
+      image "symbol:star" alt=label
+      button "Change" press=change
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const change = page.getByRole('button', {name: 'Change'});
+    const images = page.getByRole('img');
+    expect(await page.getByRole('img', {name: 'Sunrise'}).count()).toBe(2);
+    await change.click();
+    expect(await images.count()).toBe(0);
+    expect(await page.locator('img').getAttribute('alt')).toBe('');
+    expect(await page.locator('svg').getAttribute('aria-hidden')).toBe('true');
+    await change.click();
+    expect(await page.getByRole('img', {name: 'Sunset'}).count()).toBe(2);
+    expect(await page.locator('img').getAttribute('alt')).toBe('Sunset');
+  }, path => {
+    if (path === '/sky.svg') {
+      return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>',
+        {headers: {'content-type': 'image/svg+xml'}});
+    }
+  });
+}
+
 export async function functionIcons(build, visit) {
   const {result, out} = build('function-icons', `fn choose(n: number) -> string = n == 25 ? "symbol:icon.sunrise" : "symbol:icon.moon"
 type Viewport = { width: number, prefersReducedMotion: bool }
@@ -66,9 +97,9 @@ component App:
   view:
     column width=viewport.width:
       image (n == 25 ? "symbol:icon.mark" : "symbol:icon.moon") width=24 height=24 color=tint alt="Mark"
-      image choose(n) width=100 height=30 color=tint testId="bar"
+      image choose(n) alt="Sky" width=100 height=30 color=tint testId="bar"
       image (n == 25 ? "/preview.png" : "symbol:icon." + name) alt="Preview" testId="preview"
-      image ("symbol:" + (n == 25 ? "close" : "xmark")) testId="alias"
+      image ("symbol:" + (n == 25 ? "close" : "xmark")) alt="Close" testId="alias"
       button "Unknown icon" press=reject
       input aria-label="Tint" value=tint input=edit
       text \`\${n}\` translate=(n == 25 ? "-50%" : "2px -50%") testId="label"

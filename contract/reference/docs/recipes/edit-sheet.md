@@ -55,10 +55,10 @@ component EditLift
     column navigationKey=`${route}` navigationPresentation="modal" position="absolute" inset=0
       header display="flex" align-items="center" justify-content="space-between" padding="8px 16px"
         button id="back" press=cancel aria-label="Cancel"
-          image "symbol:close"
+          image "symbol:close" alt=""
         text lift.name role="heading"
         button press=save(lift.id, n) disabled=(n < 1) buttonStyle="bordered-prominent" aria-label="Save" testId="save"
-          image "symbol:checkmark"
+          image "symbol:checkmark" alt=""
       list listStyle="inset-grouped" flex=1 min-height=0
         section
           row

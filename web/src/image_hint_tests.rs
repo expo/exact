@@ -21,7 +21,7 @@ fn publish(attrs: &str, stateful: bool) -> Result<String, String> {
     std::fs::write(
         dir.path().join("app.contract"),
         format!(
-            "component Hints\n{state}  view\n    column\n      image {source} {attrs}{button}\n"
+            "component Hints\n{state}  view\n    column\n      image {source} alt=\"Hero\" {attrs}{button}\n"
         ),
     )
     .unwrap();
@@ -125,7 +125,7 @@ fn seeded_eager_hero_emitted_lazy_and_unsaid_priority_are_refused() {
         .unwrap();
         std::fs::write(
             dir.path().join("app.contract"),
-            "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
+            "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" alt=\"Hero\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
         )
         .unwrap();
         let res = crate::build_unmeasured(&crate::Build {

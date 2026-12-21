@@ -740,11 +740,11 @@ fn runs(
             } else {
                 0
             };
-            let aria_hidden =
-                crate::projection::props::binding(plan, site, PropId::AccessibilityElementsHidden)
-                    .and_then(|b| crate::expr::constant(plan, b.expr, &Default::default()))
-                    == Some(Value::Bool(true));
-            if can_show && marked(plan, &row) && !bottom(plan, &row) && !aria_hidden {
+            if can_show
+                && marked(plan, &row)
+                && !bottom(plan, &row)
+                && !crate::projection::props::always_hidden(plan, site)
+            {
                 state |= 1;
             }
         } else {

@@ -10,6 +10,71 @@ fn cold_viewport_answers_only_open_gates() {
 }
 
 #[test]
+fn image_alternatives_are_required_before_publication() {
+    let source = r#"component App:
+  view:
+    main:
+      image "/image.svg"
+      image "symbol:add"
+      image "/photo.png" aria-hidden=false
+      Badge()
+      Badge()
+component Badge:
+  view:
+    image "symbol:star"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    let expected = [(4, 7), (5, 7), (6, 7), (11, 5)];
+    assert_eq!(findings.len(), expected.len(), "{findings:?}");
+    for (location, finding) in expected.into_iter().zip(findings) {
+        assert_eq!(finding.id, "web.input-invalid");
+        let range = finding.range.unwrap();
+        assert_eq!(range.file, "app.contract");
+        assert_eq!((range.line, range.column), location);
+        assert!(source[range.start..range.end].starts_with("image"));
+        let fix = &finding.fixes[0].title;
+        assert!(fix.contains(r#"alt="…""#) && fix.contains(r#"alt="""#));
+    }
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 1, "{:?}", built.findings);
+    assert!(!request.out.exists());
+}
+
+#[test]
+fn image_alternatives_can_be_decorative_or_bound() {
+    let source = r#"component App:
+  state label = "Sunrise"
+  action change:
+    label = "Sunset"
+  view:
+    main:
+      image "/image.svg" alt=""
+      image "symbol:add" alt=""
+      image "/sky.png" alt=label
+      image "symbol:star" aria-label="Favorite"
+      image "symbol:close" aria-hidden=true
+      text "Sunset" id="caption"
+      image "/sunset.png" aria-labelledby="caption"
+      button "Change" press=change
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    let images = |tag| {
+        html.split(tag)
+            .skip(1)
+            .map(|s| s.split('>').next().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let files = images("<img ");
+    let symbols = images("<svg ");
+    assert!(files[0].contains(r#"alt="""#));
+    assert!(files[1].contains(r#"alt="Sunrise""#));
+    assert!(symbols[0].contains(r#"aria-hidden="true""#));
+    assert!(symbols[1].contains(r#"aria-label="Favorite""#));
+    assert!(symbols[2].contains(r#"aria-hidden="true""#));
+}
+
+#[test]
 fn native_shell_props_publish_the_authored_tree() {
     use crate::expr_tests::build;
 

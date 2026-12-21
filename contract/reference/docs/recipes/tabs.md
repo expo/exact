@@ -54,7 +54,7 @@ component App
           button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
             testId=`tab-${t.name}` flex=1 min-height=0 padding=0 position="relative" appearance="none"
             display="flex" flex-direction="column" align-items="center" justify-content="center"
-            image (t.name == "today" ? "symbol:calendar" : "symbol:chart")
+            image (t.name == "today" ? "symbol:calendar" : "symbol:chart") alt=""
             text (t.name == "today" ? "Today" : "History")
             if t.name == "history"
               row position="absolute" top=2 right=16 aria-label=`${count}` testId="badge"

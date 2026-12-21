@@ -45,7 +45,7 @@ component Guests
                 text "Done"
             else
               button press=startAdding aria-label="Add Guest" testId="start-adding"
-                image "symbol:add"
+                image "symbol:add" alt=""
           list id="guests" listStyle="inset-grouped" flex=1 min-height=0
             section
               row

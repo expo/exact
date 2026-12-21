@@ -700,7 +700,7 @@ fn changing_modes_refuse_incompatible_binding_shapes_by_name() {
         (
             "tint_color",
             "ink",
-            "\n      image \"symbol:add\" -exact-tint-color=\"ink\"",
+            "\n      image \"symbol:add\" alt=\"Add\" -exact-tint-color=\"ink\"",
             "theme\n  ink = currentcolor\n    when density=roomy: #123456\n",
         ),
         (

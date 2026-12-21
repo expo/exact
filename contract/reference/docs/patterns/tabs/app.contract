@@ -67,7 +67,7 @@ component App:
                     button press=toggle(e.params.id)
                       aria-label=(saved.includes(e.params.id) ? "Remove from Saved" : "Save")
                       testId=`save-${t.name}`
-                      image (saved.includes(e.params.id) ? "symbol:bookmark-fill" : "symbol:bookmark")
+                      image (saved.includes(e.params.id) ? "symbol:bookmark-fill" : "symbol:bookmark") alt=""
                   if e.name == "places" || (e.name == "saved" && saved.length > 0):
                     input type="search"
                       value=(t.name == "saved" ? savedQuery : placesQuery)
@@ -98,7 +98,7 @@ component App:
                             column flex=1 min-width=0 gap=2 padding-top=4 padding-bottom=4:
                               text p.name
                               text p.area font="-exact-subheadline" color="-exact-secondary-label"
-                            image "symbol:forward-chevron"
+                            image "symbol:forward-chevron" alt=""
                 else:
                   list id=`content-${e.id}` listStyle="inset-grouped" flex=1 min-height=0:
                     for p in places.filter(x => x.id == e.params.id) key=p.id:
@@ -116,7 +116,7 @@ component App:
           press=pick("places")
           testId="tab-places"
           flex=1
-          image "symbol:home"
+          image "symbol:home" alt=""
           text "Places"
         button role="tab"
           aria-controls="panel-saved"
@@ -124,7 +124,7 @@ component App:
           press=pick("saved")
           testId="tab-saved"
           flex=1
-          image "symbol:bookmark"
+          image "symbol:bookmark" alt=""
           text "Saved"
           if saved.length > 0:
             row background-color="-exact-system-red" border-radius=12:

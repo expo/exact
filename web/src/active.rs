@@ -75,6 +75,7 @@ pub(crate) struct Active {
     handlers: BTreeMap<(u32, u32), Handler>,
     slots: BTreeMap<u32, Expr>,
     empty_text: BTreeSet<u32>,
+    symbol_labels: BTreeSet<u32>,
     derive_guards: Option<Vec<DeriveGuard>>,
     guards_by_slot: BTreeMap<u32, Vec<usize>>,
     /// Managed text inputs, each with its literal starting value when it has one.
@@ -108,7 +109,7 @@ pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
                 return false;
             }
         }
-        probe.node(plan, NodesId(site as u32), false, false, form, &mut census);
+        probe.node(plan, NodesId(site as u32), "", false, form, &mut census);
         if !census.refusals.is_empty() {
             return false;
         }
@@ -210,7 +211,7 @@ pub(crate) fn form(plan: &Plan) -> bool {
             {
                 return false;
             }
-            let marked = active.node(plan, NodesId(id as u32), false, false, true, &mut census);
+            let marked = active.node(plan, NodesId(id as u32), "", false, true, &mut census);
             if !census.refusals.is_empty() || marked && node.arm.is_some() {
                 return false;
             }
@@ -224,7 +225,7 @@ impl Active {
         &mut self,
         plan: &Plan,
         site: NodesId,
-        anchor: bool,
+        tag: &str,
         empty: bool,
         form: bool,
         census: &mut crate::census::Census,
@@ -256,7 +257,7 @@ impl Active {
                     *slot = Some(literal);
                 }
             }
-            match self.binding(plan, &binding) {
+            match self.binding(plan, &binding, node.node_type == NodeType::Image as u8) {
                 Ok(Some((PropId::Src, _))) if node.node_type != NodeType::WebView as u8 => {
                     census.refuse(&owner, "active src outside a preview frame");
                 }
@@ -266,6 +267,9 @@ impl Active {
                 Ok(Some((prop, value))) => {
                     if empty && prop == PropId::Text {
                         self.empty_text.insert(site.0);
+                    }
+                    if tag == "svg" && prop == PropId::AccessibilityLabel {
+                        self.symbol_labels.insert(site.0);
                     }
                     self.bindings.insert((site.0, prop), value);
                     marked = true;
@@ -283,7 +287,7 @@ impl Active {
             census.refuse(&owner, why);
         }
         for id in node.handlers.iter() {
-            if crate::snapshot::navigation(plan, site, anchor) {
+            if crate::snapshot::navigation(plan, site, tag == "a") {
                 census.record(format!("handler {}", id.0), "markup");
                 continue;
             }
@@ -303,6 +307,7 @@ impl Active {
         &mut self,
         plan: &Plan,
         binding: &exact_plan::BindingsRow,
+        image: bool,
     ) -> Result<Option<(PropId, Expr)>, String> {
         // Static expressions are rendered by the runner.
         let body = match lower(plan, binding.expr) {
@@ -324,14 +329,16 @@ impl Active {
             | PropId::ImageSource
             | PropId::Src
             | PropId::AccessibilityInvalid
+            | PropId::AccessibilityLabel
             | PropId::Refreshing
             | PropId::AccessibilityPressed),
         ) = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
+            .filter(|&prop| image || prop != PropId::AccessibilityLabel)
         else {
             return Err(
-                "active binding beyond text, input value, image or preview source, \
+                "active binding beyond text, input value, image source or alt, preview source, \
                  refreshing, aria-invalid, or aria-pressed"
                     .into(),
             );
@@ -796,7 +803,16 @@ impl Active {
                     // The plan already converts Boolean ARIA states to their string tokens.
                     attribute_writer =
                         "function attr(n,k,v){if(n.getAttribute(k)!==v)n.setAttribute(k,v)}";
-                    js.push_str(&format!("attr(n{node},'{name}',{});", value.js()));
+                    let label = *prop == PropId::AccessibilityLabel;
+                    let symbol = label && self.symbol_labels.contains(node);
+                    let name = if label && !symbol { "alt" } else { name };
+                    if symbol
+                        && crate::projection::props::artwork::hide_when_empty(plan, *node as usize)
+                    {
+                        js.push_str(&format!("{{const v={};attr(n{node},'{name}',v);attr(n{node},'aria-hidden',String(v===''))}}", value.js()));
+                    } else {
+                        js.push_str(&format!("attr(n{node},'{name}',{});", value.js()));
+                    }
                 } else if compact_form {
                     text_writer = "function text(n,v){if(n.data!==v)n.data=v}";
                     js.push_str(&format!("text(n{node}.firstChild,{});", value.js()));

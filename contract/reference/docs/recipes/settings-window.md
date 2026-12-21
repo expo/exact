@@ -22,7 +22,7 @@ component App
   view
     main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
       link href="/settings" aria-keyshortcuts="Meta+," aria-label="Settings" testId="open-settings"
-        image "symbol:settings"
+        image "symbol:settings" alt=""
       for e in stack(nav) key=e.id
         if e.name == "home"
           column navigationKey=`${e.id}` position="absolute" inset=0 padding=16

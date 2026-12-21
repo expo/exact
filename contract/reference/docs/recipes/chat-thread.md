@@ -49,7 +49,7 @@ component Chat
               border="none" background-color="transparent"
             button press=post disabled=(draft.trim() == "" || pending(sent)) buttonStyle="filled" margin="4px 0"
               retainFocus=true aria-label="Send" testId="send"
-              image "symbol:send"
+              image "symbol:send" alt=""
 ```
 
 ```ts

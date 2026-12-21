@@ -96,7 +96,7 @@ component App:
             header display="flex" align-items="center" padding="8px 16px":
               text "Starter" role="heading" aria-level=1 flex=1
               button press=openAdd aria-label="Add Expense" testId="add-expense":
-                image "symbol:add"
+                image "symbol:add" alt=""
             scroll id="content" refresh=reload refreshing=pending(summary) flex=1 min-height=0:
               // Two columns on a wide window, one on a phone: each is `flex="1 1 320px"` in a
               // wrapping row, so as many 320-point columns as fit share the width. The summary
@@ -154,10 +154,10 @@ component App:
             // centres the title. Each symbol's name is its word on the web and the Mac.
             header display="flex" align-items="center" justify-content="space-between" padding="8px 16px":
               button id="back" press=back aria-label="Cancel" testId="add-cancel":
-                image "symbol:close"
+                image "symbol:close" alt=""
               text "New Expense" role="heading"
               button press=save buttonStyle="bordered-prominent" aria-label="Save" disabled=(saveHint != "") testId="save":
-                image "symbol:checkmark"
+                image "symbol:checkmark" alt=""
             list id="add-form" listStyle="inset-grouped" flex=1 min-height=0:
               section:
                 row:

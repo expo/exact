@@ -52,7 +52,7 @@ component Tea
                 button press=choose(m) disabled=running testId=`min-${m}`
                   text `${m} min`
                   if minutes == m
-                    image "symbol:checkmark"
+                    image "symbol:checkmark" alt="Selected"
 ```
 
 ```contract-test

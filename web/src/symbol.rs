@@ -11,6 +11,11 @@ pub(crate) struct Symbol {
     mask: Option<String>,
 }
 
+pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
+    !has_prop(plan, site, PropId::AccessibilityRole)
+        && !has_prop(plan, site, PropId::AccessibilityElementsHidden)
+}
+
 impl Symbol {
     pub(crate) fn attributes(
         &self,
@@ -23,8 +28,7 @@ impl Symbol {
             && props
                 .str(PropId::AccessibilityLabel)
                 .is_none_or(str::is_empty)
-            && !role
-            && !has_prop(plan, site, PropId::AccessibilityElementsHidden);
+            && hide_when_empty(plan, site);
         let mark = props
             .str(PropId::ImageSource)
             .and_then(|source| crate::grouped::symbol_mark(plan, site, source))

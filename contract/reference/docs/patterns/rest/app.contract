@@ -120,7 +120,7 @@ component App:
               button popovertarget="persona-menu" aria-label=`Signed in as ${nameOf(people, persona)}` testId="persona":
                 text nameOf(people, persona)
               button press=openAdd aria-label="Add Item" testId="add-item":
-                image "symbol:add"
+                image "symbol:add" alt=""
             // Never show another persona's retained rows while this one loads or fails.
             if !sameOwner:
               if pending(lib):
@@ -173,7 +173,7 @@ component App:
                       // A status is a badge, not coloured text: `some("-exact-system-orange")` for Full.
                       if it.locked:
                         Badge(label="Locked", tint=none)
-                      image "symbol:forward-chevron"
+                      image "symbol:forward-chevron" alt=""
         if e.name == "item":
           column navigationKey=`${e.id}` navigationScroll="item-detail" position="absolute" inset=0:
             if sameOwner:
@@ -199,14 +199,14 @@ component App:
             // centres the title. Each symbol's name is its word on the web and the Mac.
             header display="flex" align-items="center" justify-content="space-between" padding="8px 16px":
               button id="back" press=back aria-label="Cancel" testId="add-cancel":
-                image "symbol:close"
+                image "symbol:close" alt=""
               text "New Item" role="heading"
               button press=save
                 buttonStyle="bordered-prominent"
                 aria-label="Save"
                 testId="add-save"
                 disabled=(draftTitle.trim() == "" || pending(added))
-                image "symbol:checkmark"
+                image "symbol:checkmark" alt=""
             list id="add-form" listStyle="inset-grouped" flex=1 min-height=0:
               section:
                 // Red is the server's refusal, in the field's row under the field; why Save is disabled is the footer.

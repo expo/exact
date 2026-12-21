@@ -30,7 +30,7 @@ component App
             header display="flex" align-items="center"
               text "Inbox" role="heading" aria-level=1 flex=1
               link href="/compose" target="compose" aria-label="New Message" testId="new-message"
-                image "symbol:compose"
+                image "symbol:compose" alt=""
             text (draft == "" ? "No draft" : `Draft: ${draft}`) testId="draft-line"
         if e.name == "compose"
           column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12

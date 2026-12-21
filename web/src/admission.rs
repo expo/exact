@@ -179,7 +179,20 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-fn authored_hatches(
+// An empty alt deliberately marks decoration. A hidden image needs no
+// alternative only when it stays hidden across state changes (LLP 1172.024 V11).
+fn image_alternative(plan: &Plan, site: usize) -> bool {
+    use crate::projection::props;
+    use exact_kernel_style::PropId;
+
+    props::has_prop(plan, site, PropId::AccessibilityLabel)
+        || props::binding(plan, site, PropId::AccessibilityLabelledBy).is_some_and(|b| {
+            crate::plan::literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
+        })
+        || props::always_hidden(plan, site)
+}
+
+fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
     map: &contract::SourceMap,
@@ -187,7 +200,25 @@ fn authored_hatches(
     census: &mut crate::census::Census,
 ) {
     use crate::projection::props;
+    use exact_kernel_style::NodeType;
+
+    let mut missing = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
+        if node.node_type == NodeType::Image as u8
+            && !image_alternative(plan, site)
+            && map
+                .node(site)
+                .is_none_or(|location| missing.insert(location))
+        {
+            census.record_refusal(
+                format!("node:{site}"),
+                refusal(
+                    crate::diagnostic::INPUT,
+                    "This image has no text alternative",
+                    r#"Describe the image with `alt="…"` or mark it as decorative with `alt=""`"#,
+                ),
+            );
+        }
         for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
@@ -229,7 +260,7 @@ pub(crate) fn admit(
     style_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    authored_hatches(plan, manifest, map, app, census);
+    authored_nodes(plan, manifest, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =

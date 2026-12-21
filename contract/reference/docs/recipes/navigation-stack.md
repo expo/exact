@@ -78,13 +78,13 @@ column navigationKey=`${e.id}` navigationScroll="notes-list" position="absolute"
   header display="flex" align-items="center"
     text "Notes" role="heading" aria-level=1 flex=1
     button press=openAdd aria-label="Add Note" testId="add-note"
-      image "symbol:add"
+      image "symbol:add" alt=""
   list id="notes-list" listStyle="inset-grouped" flex=1 min-height=0
     section
       for n in lib key=n.id
         link href=path("note", n.id) testId=`note-${n.id}`
           text n.title
-          image "symbol:forward-chevron"
+          image "symbol:forward-chevron" alt=""
 ```
 
 <!-- check: route note -->
@@ -108,10 +108,10 @@ which a swipe down presses. On the web: a dialog, its actions below.
 column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="add-form" position="absolute" inset=0
   header display="flex" align-items="center" justify-content="space-between"
     button id="close" press=back aria-label="Cancel"
-      image "symbol:close"
+      image "symbol:close" alt=""
     text "New Note" role="heading"
     button press=save buttonStyle="bordered-prominent" aria-label="Save" testId="add-save"
-      image "symbol:checkmark"
+      image "symbol:checkmark" alt=""
   list id="add-form" listStyle="inset-grouped" flex=1 min-height=0
     section
       row
