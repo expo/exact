@@ -431,6 +431,56 @@ fn click(display: &mut Display<Table>, id: &str) {
 }
 
 #[test]
+fn seeded_edit_a_formula_from_the_grid() {
+    let (mut app, wake) = open_with_wake("2\t=A1*3");
+    click(&mut app, "B1");
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("6"));
+    assert!(
+        app.host.find("edit-cell").is_some(),
+        "offer Edit beside the source"
+    );
+    app.dispatch(Input::Stroke("F2", Held::default(), false), |f, _| Ok(f))
+        .unwrap();
+    let (revision, edit) = app.take_replacement().expect("F2 requests a native edit");
+    assert_eq!(revision, 0);
+    assert_eq!(edit.text, "=A1*3");
+    assert_eq!(edit.range, Some([0, 256]));
+    assert_eq!(edit.selection, display::ReplacementSelection::End);
+    assert!(app.take_replacement().is_none());
+    let (face, shown) = app.input_face().unwrap();
+    assert_eq!(app.host.field_text(face.field.node), "");
+    assert_eq!(app.host.title(), Some("Sheet"));
+
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let mut write = |range, value: &str| {
+        let edit = draft.replace(range, value).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    };
+    write(0..0, &edit.text);
+    write(4..5, "5");
+    assert!(app.host.find("keep-draft").is_some());
+    click(&mut app, "edit-cell");
+    assert!(app.take_replacement().is_none());
+    assert_eq!(app.host.field_text(face.field.node), "=A1*5");
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("6"));
+    click(&mut app, "apply");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("10"));
+    assert_eq!(app.host.focus(), app.host.find("selection"));
+    click(&mut app, "A1");
+    click(&mut app, "edit-cell");
+    let (revision, edit) = app.take_replacement().unwrap();
+    assert_eq!((revision, edit.text.as_str()), (2, "2"));
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("6"));
+    click(&mut app, "row-1");
+    app.dispatch(Input::Stroke("F2", Held::default(), false), |f, _| Ok(f))
+        .unwrap();
+    assert!(app.take_replacement().is_none());
+}
+
+#[test]
 fn seeded_enter_after_moving_keeps_the_new_cell() {
     let mut display = open("Tea\t2\nBread\t3\nTotal\t5");
     click(&mut display, "B2");
@@ -455,6 +505,7 @@ fn seeded_enter_after_moving_keeps_the_new_cell() {
     }
     for stop in [
         "selection",
+        "edit-cell",
         "export",
         "copy",
         "toggle",
