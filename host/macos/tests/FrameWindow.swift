@@ -158,5 +158,16 @@ MainActor.assumeIsolated {
   }
   precondition(host.wakes == 6 && host.arms == 0)
   precondition(host.takes == beforeTimer + (macCoreOffMain ? 0 : 1))
+  if macCoreOffMain {
+    // The accepted arm is hidden until the worker publishes the next one.
+    precondition(host.clock.activeTimer === pending && !pending.isCancelled)
+    host.draining = true
+    host.next = macHostNowMs() + 30_000
+    host.take()
+    precondition(host.clock.activeTimer === pending && host.arms == 1)
+    host.next = nil
+    host.take()
+    precondition(host.arms == 0)
+  }
   precondition(pending.isCancelled && host.clock.activeTimer == nil)
 }

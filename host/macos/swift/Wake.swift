@@ -109,16 +109,14 @@ final class MacWakeHost {
     let accepted = postAppWake(session, tok, now)
     if let tok { releaseAppDeadlineArm(tok) }
     // Worker admission only queues the turn. Publication wakes the presenter.
-    guard accepted && !macCoreOffMain else { return rearm(host) }
+    if macCoreOffMain { return rearm(host, queued: accepted) }
+    guard accepted else { return rearm(host) }
     host.take()
     // A turn can end before take() queries the next deadline.
-    if armedAt == nil {
-      stopDisplayLink()
-      stopTimer()
-    }
+    if armedAt == nil { cancel() }
   }
 
-  func rearm(_ host: SessionView) {
+  func rearm(_ host: SessionView, queued: Bool = false) {
     guard let session = host.session else { return cancel() }
     let canPace: Bool
     if framePaced, let window = host.window {
@@ -132,7 +130,11 @@ final class MacWakeHost {
     var leeway = 0.0
     var token: OpaquePointer?
     let now = macHostNowMs()
-    guard queryAppDeadline(session, now, &at, &leeway, &token) else { return cancel() }
+    guard queryAppDeadline(session, now, &at, &leeway, &token) else {
+      // The fired one-shot stays dormant until the worker publishes its next deadline.
+      if queued && timer != nil { return }
+      return cancel()
+    }
     let delayMs = max(0, at - now)
     let wantLink = canPace && delayMs <= 25.0
     if let prevAt = armedAt, abs(prevAt - at) < 0.01,
