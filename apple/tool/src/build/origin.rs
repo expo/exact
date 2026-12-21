@@ -56,9 +56,8 @@ fn check_files(plan: &Plan, dir: &Path) -> std::result::Result<(), String> {
         .find(|(path, _)| path == "module.contract")
         .expect("storage has a contract")
         .1;
-    if !schema.split_whitespace().eq(standard.split_whitespace()) {
-        return Err("Account files require the standard local/storage interface.".into());
-    }
+    reject_if!(!schema.split_whitespace().eq(standard.split_whitespace()) =>
+        "Account files require the standard local/storage interface.");
     Ok(())
 }
 
@@ -200,13 +199,10 @@ pub(super) fn select_collection(
 
 impl Origin {
     pub(super) fn check_view(&self, styled: bool, scrolling: bool) -> Result<()> {
-        if !scrolling {
-            return Err("An origin collection requires scroll reports.".into());
-        }
+        reject_if!(!scrolling => "An origin collection requires scroll reports.");
         // AccountOriginStartup passes measureText. OriginStartup needs measureStyledText.
-        if self.account.is_none() && !styled {
-            return Err("Origin qualification requires styled text.".into());
-        }
+        reject_if!(self.account.is_none() && !styled =>
+            "Origin qualification requires styled text.");
         Ok(())
     }
 
