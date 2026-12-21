@@ -90,11 +90,14 @@ pub(crate) fn emit_with_updates(
 func workerLabelText(_ owner: WorkerCoreTextMeasurer, _ text: String, _ whitespace: UInt32) -> String? {
   normalizeMacWhitespace(text, whitespace: whitespace)
 }
+func workerAlphabeticEnd(_: WorkerCoreTextMeasurer, _ p: ExactSceneMeasureParagraph) -> Bool {
+  MacTextBox.endsAtBaseline(p)
+}
 func workerSingleLabel(
   _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont, _ spacing: Float,
-  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
+  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?, _ alphabetic: Bool
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? {
-  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight)
+  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight, alphabetic: alphabetic)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
@@ -531,29 +534,23 @@ struct MacDocumentMotion {
 
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
         else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
-    swift.push_str(
-        r#"struct MacTextStyleExtra {
-  let clamp, overflow, decoration, numeric: UInt32
-  let spacing: Float
-  let lineHeightSet: UInt32
-  let lineHeight: Float
-  let slant, whitespace, family: UInt32
+    swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
+        else r#"struct MacTextBox {
+  var ink: CALayer? { nil }
+  static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
+  static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
+  func apply(_ view: SceneTextView, _ row: ExactSceneTextStyle?) {}
 }
-"#,
-    );
-    swift_sources!(swift; selected.typography => [r#"func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> MacTextStyleExtra {
-  MacTextStyleExtra(
-    clamp: row.clamp, overflow: row.overflow, decoration: row.decoration, numeric: row.numeric,
-    spacing: row.spacing, lineHeightSet: row.line_height_set, lineHeight: row.line_height,
-    slant: row.slant, whitespace: row.whitespace, family: row.family)
-}
-"#] else r#"@inline(__always) func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> MacTextStyleExtra {
-  MacTextStyleExtra(
-    clamp: 0, overflow: 0, decoration: 0, numeric: 0,
-    spacing: 0, lineHeightSet: 0, lineHeight: 0, slant: 0, whitespace: 0, family: 0)
+"#);
+    swift_sources!(swift; selected.typography => ["typealias MacTextStyleExtra = ExactSceneTextStyle\n"]
+        else r#"struct MacTextStyleExtra {
+  let clamp: UInt32 = 0, overflow: UInt32 = 0, decoration: UInt32 = 0, numeric: UInt32 = 0
+  let line_height_set: UInt32 = 0, slant: UInt32 = 0, whitespace: UInt32 = 0, family: UInt32 = 0
+  let spacing: Float = 0, line_height: Float = 0
 }
 "#);
     hooks! { swift, selected.typography;
+        "snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> MacTextStyleExtra" => "row", "MacTextStyleExtra()";
         "macTextDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any]" => ["{ textDecoration(raw) }"], "[:]";
         "macWhitespaceIsPre(_ raw: UInt32) -> Bool" =>
             "raw == SceneKernelWhiteSpace.prewrap.rawValue || raw == SceneKernelWhiteSpace.pre.rawValue", "false";

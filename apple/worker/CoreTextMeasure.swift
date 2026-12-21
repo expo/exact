@@ -205,7 +205,8 @@ final class WorkerCoreTextMeasurer {
         }
         let short = normalized.count <= Self.labelLimit
         var cacheKey: LabelKey?
-        if normalized.count <= Self.previewLimit {
+        let alphabetic = workerAlphabeticEnd(self, paragraph)
+        if !alphabetic && normalized.count <= Self.previewLimit {
           var hash = Hasher()
           hash.combine(bytes: UnsafeRawBufferPointer(normalized))
           let font = FontKey(
@@ -255,7 +256,8 @@ final class WorkerCoreTextMeasurer {
         let ctFont = resolveFont(run.style)
         let label = attributed(text, ctFont, run.style.spacing)
         if let measured = workerSingleLabel(
-          self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH)
+          self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH,
+          alphabetic)
         {
           return store(measured.metrics, advance: measured.singleLineAdvance)
         }
@@ -444,8 +446,12 @@ func measureWorkerCoreText(
 }
 @inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
 { nil }
+@inline(__always) private func workerAlphabeticEnd<T: AnyObject>(
+  _: T, _: ExactSceneMeasureParagraph
+) -> Bool { false }
 @inline(__always) private func workerSingleLabel<T: AnyObject>(
-  _: T, _: String, _: CFAttributedString, _: CTFont, _: Float, _: CGFloat, _: Int, _: CGFloat?
+  _: T, _: String, _: CFAttributedString, _: CTFont, _: Float, _: CGFloat, _: Int, _: CGFloat?,
+  _: Bool
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? { nil }
 @inline(__always) private func workerTextFrame<T: AnyObject>(
   _: T, _ text: CFAttributedString, _ width: CGFloat, _: Int

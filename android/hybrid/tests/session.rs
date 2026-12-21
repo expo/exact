@@ -59,6 +59,45 @@ fn single_line_labels_select_android_typography_without_a_font_or_line_height() 
     }
 }
 
+#[test]
+fn alphabetic_end_uses_the_last_visible_baseline() {
+    let source = r#"component App:
+  view:
+    column text-box-edge="text alphabetic":
+      text "Daily goal" width=160 font-size=40 testId="plain"
+      text "Daily goal" width=160 font-size=40 text-box-trim="trim-end" testId="wrapped"
+      text "Daily goal" width=240 font-size=40 text-box-trim="trim-end" testId="wide"
+      text "Daily goal" width=96 font-size=40 text-box-trim="trim-end" line-clamp=2 testId="limited"
+"#;
+    let mut session = Session::boot(
+        &compile_plan(source),
+        1,
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    // FixedMeasure puts the first baseline at 40 and advances 50 per line.
+    for (id, height) in [
+        ("plain", 100.),
+        ("wrapped", 90.),
+        ("wide", 40.),
+        ("limited", 90.),
+    ] {
+        assert_eq!(
+            mirror.nodes[&mirror.by_test_id(id).unwrap()].frame[3],
+            height,
+            "{id}"
+        );
+    }
+}
+
 #[cfg(exact_typography)]
 #[test]
 fn spacing_reaches_the_canvas_and_clears_on_a_style_only_update() {

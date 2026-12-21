@@ -3,6 +3,11 @@ import CoreText
 import Foundation
 import QuartzCore
 
+enum SceneKernelTextBoxTrim: UInt32 { case none, trimstart, trimend, trimboth }
+enum SceneKernelTextBoxEdge: UInt32 {
+  case auto, text, cap, ex, textalphabetic, capalphabetic, exalphabetic
+}
+
 struct ExactSceneMetrics {
   var width: Float = 0
   var height: Float = 0
@@ -10,6 +15,8 @@ struct ExactSceneMetrics {
 }
 
 struct ExactSceneTextStyle {
+  var trim: UInt32 = 0
+  var edge: UInt32 = 0
   var weight: UInt32 = 0
   var size: Float = 14
   var spacing: Float = 0
@@ -32,6 +39,8 @@ struct ExactSceneMeasureStrut {
 }
 
 struct ExactSceneMeasureParagraph {
+  var trim: UInt32 = 0
+  var edge: UInt32 = 0
   var strut = ExactSceneMeasureStrut()
   var whitespace: UInt32 = 0
   var clamp: UInt32 = 0
@@ -298,8 +307,51 @@ private func renderUncroppedTextRGBA(
 }
 
 @MainActor
+private func checkAlphabeticEnd() {
+  let text = "Daily goal"
+  let bytes = Array(text.utf8)
+  var run = ExactSceneMeasureRun()
+  run.text_count = UInt32(bytes.count)
+  run.style.size = 40
+  var paragraph = ExactSceneMeasureParagraph()
+  paragraph.strut.size = run.style.size
+  paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
+  paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
+  for (width, count) in [(160, 2), (240, 1)] {
+    let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: width, height: 140))
+    view.wantsLayer = true
+    for height: CGFloat? in [nil, 56] {
+      paragraph.strut.line_height_set = height == nil ? 0 : 1
+      paragraph.strut.line_height = Float(height ?? 0)
+      var result = ExactSceneMetrics()
+      measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &result)
+      view.configure(
+        text: text, font: .systemFont(ofSize: 40), lightInk: 0, darkInk: 0, hasInk: false,
+        alignment: .center, decoration: 0, spacing: 0, lineHeight: height, clamp: 0,
+        ellipsis: false, whitespace: 0)
+      let label = view.label!
+      view.setFrameSize(NSSize(width: CGFloat(width), height: CGFloat(result.height)))
+      let origins = view.textLines(label, view.readerText(label)).1
+      precondition(origins.count == count)
+      precondition(
+        abs(CGFloat(result.height) - origins.last!.y) < 0.01,
+        "height \(result.height), drawn baselines \(origins)")
+      precondition(abs(CGFloat(result.baseline) - origins.first!.y) < 0.01)
+      view.textBox.apply(view, ExactSceneTextStyle(trim: paragraph.trim, edge: paragraph.edge))
+      view.updateLayer()
+      let ink = view.textBox.ink!
+      precondition(ink.contents != nil && ink.frame.height > view.bounds.height)
+      view.textBox.apply(view, nil)
+      view.updateLayer()
+      precondition(ink.superlayer == nil && view.layer?.contents != nil)
+    }
+  }
+}
+
+@MainActor
 private func checkIdleLayerParity() {
   _ = NSApplication.shared
+  checkAlphabeticEnd()
   let rect = NSRect(x: 0, y: 0, width: 640, height: 240)
   let window = ParityWindow(
     contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)

@@ -1,0 +1,50 @@
+import AppKit
+
+struct MacTextBox {
+  private(set) var ink: CALayer?
+
+  static func alphabetic(_ trim: UInt32, _ edge: UInt32) -> Bool {
+    let cut = SceneKernelTextBoxTrim(rawValue: trim)
+    guard cut == .trimend || cut == .trimboth else { return false }
+    switch SceneKernelTextBoxEdge(rawValue: edge) {
+    case .textalphabetic, .capalphabetic, .exalphabetic: return true
+    default: return false
+    }
+  }
+
+  static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool {
+    alphabetic(p.trim, p.edge)
+  }
+
+  static func trim(
+    _ result: inout ExactSceneMetrics, _ frame: CTFrame, _ height: CGFloat, _ lineHeight: CGFloat?,
+    _ clamp: Int
+  ) {
+    let lines = CTFrameGetLines(frame)
+    let count = min(CFArrayGetCount(lines), clamp > 0 ? clamp : Int.max)
+    guard count > 0 else { return }
+    func baseline(_ i: Int) -> CGFloat {
+      if let lineHeight {
+        let line = unsafeBitCast(CFArrayGetValueAtIndex(lines, i), to: CTLine.self)
+        return CGFloat(i) * lineHeight + macLineMetrics(line, lineHeight).baseline
+      }
+      var origin = CGPoint.zero
+      CTFrameGetLineOrigins(frame, CFRange(location: i, length: 1), &origin)
+      return height - origin.y
+    }
+    let first = baseline(0)
+    result.height = Float(count == 1 ? first : baseline(count - 1))
+    result.baseline = clampBaseline(first, height: result.height)
+  }
+
+  // Only the ink extends below the box. Leave paint, hits and accessibility on the view.
+  @MainActor mutating func apply(_ view: SceneTextView, _ row: ExactSceneTextStyle?) {
+    let trimmed = row.map { Self.alphabetic($0.trim, $0.edge) } ?? false
+    guard trimmed != (ink != nil) else { return }
+    ink?.removeFromSuperlayer()
+    ink = trimmed ? CALayer() : nil
+    if let ink { view.layer?.addSublayer(ink) }
+    view.layer?.contents = nil
+    view.invalidateDisplay()
+  }
+}
