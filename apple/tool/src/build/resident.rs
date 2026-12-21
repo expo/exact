@@ -60,7 +60,7 @@ impl Resident {
             origin::Target::Resident,
             |errors| contract::format_compile_errors(&errors).into(),
         )?;
-        check_swift(app, &manifest, &plan)?;
+        check_native_inputs(app, &manifest, &plan)?;
         Ok((manifest, plan, map))
     }
     fn preflight_plan(session: &str, app: &Path) -> Result<(exact_plan::Plan, Option<PathBuf>)> {
@@ -182,12 +182,14 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_swift(
+pub(super) fn check_native_inputs(
     app: &Path,
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    reject_if!(exact_apple_stamp::plist::associated_domains(manifest).next().is_some() =>
+        "The resident host cannot embed host.ios.associatedDomains. Use exact build ios --sdk simulator on macOS with Xcode.");
     let packages = plan.package_extensions();
     if packages.values().any(|id| id.starts_with("local/")) {
         let selected = native_views::local::ios(plan, app)?;

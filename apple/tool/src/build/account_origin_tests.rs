@@ -873,3 +873,47 @@ fn account_sharing_and_copy_use_the_current_mount() {
     assert!(swift.contains("= exact_account_view_acknowledge_host_commands"));
     assert!(swift.contains("= exact_account_view_take_host_commands"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn associated_domains_reach_the_simulator_and_device_signers() {
+    use exact_apple_stamp::SdkTarget::{Device, Simulator};
+    use serde_json::json;
+
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path();
+    let manifest = json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"associatedDomains":["applinks:example.org","webcredentials:example.org"]}}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        "component Test:\n  view:\n    text \"Test\"\n",
+    )
+    .unwrap();
+    let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
+    assert!(refusal.to_string().contains("exact build ios"), "{refusal}");
+    let app = contract::Manifest::read(dir).unwrap();
+    let packages = native_views::local::Packages::default();
+    let grants = |sdk, dev| packages.ios_entitlements(&app, "org.example.test", sdk, dev, false);
+    let simulator = grants(Simulator, true);
+    let mut args = Vec::new();
+    let sections =
+        swift_link::entitle_simulator(&mut args, &out.path().join("Test.app"), true, &simulator)
+            .unwrap();
+    let inputs = json!({
+        "manifest": app.json,
+        "link": args,
+        "simulator": simulator.plist(false),
+        "device": grants(Device, true),
+        "release": grants(Device, false).plist(false),
+    });
+    let status = std::process::Command::new("/usr/bin/python3")
+        .arg("-IB")
+        .arg(root().join("cli/tests/build_ios/development.py"))
+        .arg("domains")
+        .arg(inputs.to_string())
+        .status()
+        .unwrap();
+    sections.remove().unwrap();
+    assert!(status.success());
+}
