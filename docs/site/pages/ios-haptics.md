@@ -72,10 +72,13 @@ supported iPhone.
 
 ## Build, updates, and fallback
 
-Bindings require a per-app native iOS build whose embedded plan has a haptic
-action, press cue (`-exact-press-haptic`), gesture, or game world; omit
-`apple.haptics` if the embedded app has none of those cue sources. A compatible
-delivered plan can reuse the binary's bindings. An over-the-air update that
+The embedded plan needs a haptic action, press cue (`-exact-press-haptic`),
+gesture, or game world. Omit `apple.haptics` if the app has none of those cue
+sources. A development host with `haptic_patterns` can stamp bindings for
+actions, press cues, and gestures. Game worlds and release builds require a
+per-app link.
+
+A compatible delivered plan can reuse the binary's bindings. An over-the-air update that
 adds a haptic action uses UIKit when the installed host accepts the plan (a
 statically linked Core build may still need a new binary if the action uses
 code the embedded plan did not link).
@@ -89,10 +92,10 @@ cargo run -p exact-apple-tool -- build simulator core --app apple-gestures
 ```
 
 Use `simulator` in place of `device` to inspect the bundle on a Mac (iOS
-Simulator has no haptic hardware). The shared Simulator host supports haptic
-actions and press cues; gestures, drag handles (`heightDragFor`,
-`transformDragFor`), reorder lists, and declared game worlds require a
-standalone build.
+Simulator has no haptic hardware). The interactive launcher supports haptic
+actions and press cues. For gestures, drag handles (`heightDragFor`,
+`transformDragFor`), and reorder lists, use a standalone build or stamp a
+Simulator host with `gesture_bridge` and `haptic_patterns`.
 
 Unbound cues, unsupported hardware (including missing audio capability when a
 bound pattern uses audio), an overfull pending queue (32 queued cues), and

@@ -2,6 +2,30 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn seeded_apple_gestures_needs_the_stock_pattern_reader() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-gestures");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let mut host = HostPackManifest::default_for(sdk);
+        let plan = classify_template(&app, sdk, &host);
+        assert!(
+            plan.stampable && !plan.module_link,
+            "{sdk:?} {:?}",
+            plan.native_reasons
+        );
+
+        host.hosts[0].haptic_patterns = false;
+        let plan = classify_template(&app, sdk, &host);
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan.native_reasons.iter().any(|reason| {
+            reason.kind == "haptic_patterns_unsupported"
+                && reason.key.as_deref() == Some("/apple/haptics")
+                && reason.detail.contains("impact-rigid")
+                && reason.detail.contains("haptics/snap.ahap")
+        }));
+    }
+}
+
+#[test]
 fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
     let app = TempDir::new().unwrap();
     let mut manifest = json!({
