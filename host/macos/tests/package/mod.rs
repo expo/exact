@@ -533,15 +533,24 @@ final class Typist: ExactNativeInstance {
     assert!(probe_texts(&late).contains(&"Resume"), "{late}");
 
     // A burst counts and times only accepted presses, then the script continues.
-    check_refusals(run, &["bench-press:locked:3", "bench-press:absent:2"]);
+    check_refusals(
+        run,
+        &[
+            "bench-press:locked:3",
+            "bench-press:absent:2",
+            "bench-press:absent:9223372036854775807",
+        ],
+    );
     let bursts = [
         "bench-press:once:3",
         "bench-press:playtest",
         "bench-press:playtest:0",
         "bench-press:playtest:-1",
+        "bench-press:playtest:1.5",
+        "bench-press:playtest:5001",
     ];
     let burst = run(&format!(
-        "{};bench-press:playtest:2;press:playtest",
+        "{};bench-press:playtest:5000;press:playtest",
         bursts.join(";")
     ));
     assert_eq!(
@@ -549,7 +558,7 @@ final class Typist: ExactNativeInstance {
         serde_json::json!(bursts),
         "{burst}"
     );
-    assert_eq!(burst["script"]["steps"], 4, "{burst}");
+    assert_eq!(burst["script"]["steps"], 5002, "{burst}");
 }
 
 #[test]
