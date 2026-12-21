@@ -151,7 +151,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, stem: &str, out: &mut
     {source}
     var last: Data?
     for await result in stream {{
-      try Task.checkCancellation()
+      try Swift.Task.checkCancellation()
       let sample = try {output}
       guard publish(sample) else {{ throw CancellationError() }}
       last = sample

@@ -432,14 +432,15 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
         fs::write(
             dir.join("module.contract"),
             format!(
-                "{READING_TYPES}module:
+                "{READING_TYPES}type Task = {{ title: string }}
+module:
   requires media.camera
   requires auth.redirect
   async read(default: string) -> string
   async echo(value: bytes) -> bytes
   async reading(self: number?) -> Reading
   async report(input: Report) -> Report
-  stream progress: string latest-value
+  stream current: Task latest-value
   view tap-view:
     prop class: string
     event changed(value: string)
@@ -516,7 +517,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     }
     let reads = (module as! OneModule).pending
     var heldReads = reads.stream.makeAsyncIterator()
-    let stale = Task { @MainActor in
+    let stale = Swift.Task { @MainActor in
       defer { reads.continuation.finish() }
       return try await LocalOneInvoke(module, "reading", context, Data(#"{"self":-1}"#.utf8))
     }
@@ -566,7 +567,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     let started=AsyncStream<Void>.makeStream()
     var pending: ExactSDKReply<String>?
     var revoked = 0
-    let task = Task { @MainActor in
+    let task = Swift.Task { @MainActor in
       try await owner.withSDKResult(request, facility: "reader") { (reply: ExactSDKReply<String>) in
         pending = reply
         started.continuation.yield(())
@@ -623,11 +624,13 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     stopped.finish(flushing:false)
     stopped.flush()
     precondition(samples == ["second","third"])
-    let terminal=try await LocalOneInvoke(module, "progress", context,Data()) { sample in
-      samples.append(String(decoding:sample,as:UTF8.self))
+    var published: Data?
+    let terminal = try await LocalOneInvoke(module, "current", context, Data()) { sample in
+      published = sample
       return true
     }
-    precondition(samples.last == #""last""# && terminal == Data(#""last""#.utf8))
+    let expected = Data(#"{"title":"last"}"#.utf8)
+    precondition(published == expected && terminal == expected)
     let mount = NativeMount()
     var received = [String]()
     func show(_ name: String, _ generation: UInt32) {

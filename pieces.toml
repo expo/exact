@@ -4206,6 +4206,7 @@ grow = [
   [14, "Refresh the cached text transform after a fractional window resize and check reuse at whole scales (LLP 1231.000 D3)."],
   [75, "Restore a surviving field after the window regains keyboard focus and expose the window focus to assistive clients (LLP 1231.000 D3)."],
   [24, "Choose the direct Wayland presenter per window in builds with command support and verify that command windows stay on GTK (LLP 1231.000 D3)."],
+  [327, "Transfer plain text without blocking Wayland input and refuse stale pastes after a field or selection change (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
