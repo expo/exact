@@ -9,6 +9,7 @@ use exact_apple_tool::{
     build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
 };
+use exact_core_plan::{presentation, BindingKey};
 use exact_plan::Plan;
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -191,7 +192,7 @@ selection_flags! {
         transport: true,
         clock: true,
         frame_timers: true,
-        heading: true,
+        heading: true => "macosHasHeading",
         test_identifiers: true => "macosHasTestIdentifiers",
         router: true => "macosHasRouter",
         route_sheets: true,
@@ -421,11 +422,7 @@ pub(crate) fn select_with_modules(
         || s.screen_insets
         || selection::appkit_viewport(plan);
     s.mouse_press = plan.takes_mouse_record();
-    let has_style = |id: StyleId| {
-        plan.bindings
-            .iter()
-            .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == id as u16)
-    };
+    let has_style = |id| plan.bindings.iter().any(|b| b.is_style(id));
     s.wheel = handles(&[Wheel]);
     s.history_swipe = handles(&[Historyswipe]);
     s.pointer = s.wheel
@@ -622,7 +619,7 @@ pub(crate) fn select_with_modules(
     s.scroll_indicators = selection::scroll_indicators(plan);
     s.scroll_positions = has_props(&[PropId::ScrollLeft, PropId::ScrollTop]);
     s.pinned_headers = s.scroll && selection::pinned_headers(plan);
-    s.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+    s.grouped_rows = presentation::has_grouped_rows(plan);
     s.native_chain = selection::native_chain(plan);
     s.opening_cover = s.worker_engine
         && s.viewport
@@ -647,7 +644,10 @@ pub(crate) fn select_with_modules(
     ]);
     s.vector_metrics = s.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan);
     s.frame_timers = plan.timers.iter().any(|t| t.frame);
-    s.heading = selection::heading(plan);
+    let heading = exact_scene::Role::Heading.name();
+    s.heading = plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && b.direct_text(plan).is_none_or(|r| r == heading)
+    });
     s.route_inspectors = !plan.route_inspectors.is_empty();
     s.route_sheets = s.router && selection::route_sheets(plan);
     if s.route_sheets {
@@ -672,8 +672,7 @@ pub(crate) fn select_with_modules(
     s.local_drops = selection::local_drops(plan);
     s.spring_links = has_prop(PropId::Springload);
     s.gradient = exact_core_link::plan_uses_gradient(plan);
-    s.paragraph_links =
-        markdown_reader && exact_core_plan::presentation::uses_paragraph_links(plan);
+    s.paragraph_links = markdown_reader && presentation::uses_paragraph_links(plan);
     s.inline_paragraphs = markdown_reader || selection::inline_paragraphs(plan);
     s.prewarm_reader = s.webview && config.prewarm_reader;
     s.reader_messages = crate::reader::listeners(plan, exact_plan::EventKind::Message);
