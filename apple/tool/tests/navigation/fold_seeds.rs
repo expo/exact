@@ -13,8 +13,14 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 86] {
+) -> [(PathBuf, &'static str, bool); 87] {
     [
+        (
+            "fixed_sheet_presenter",
+            "if previous != size { sampleSheetPresenter(self) }",
+            "sampleSheetPresenter(self)",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
         ("split_bar_origin", "frameY = y.frameY", "frameY = x.frameY", "moving below the bar lost the reader"),
         ("wrong_bar_move", "abs(released - moved) < scroll.halfPixel", "true", "a partial bar move changed the reader"),
         ("lost_bar_offset", "shift.y = released", "shift.y = 0", "moving below the bar lost the reader"),
@@ -729,9 +735,27 @@ pub fn compile_seeds(
             "page ran ahead of a pending display resize",
         ),
         (
+            "late_back",
+            "!postedPops.isEmpty,",
+            "false,",
+            "Back committed the previous page width",
+        ),
+        (
+            "early_sidebar",
+            "guard idle else { return }",
+            "if layout, resizingWindow { return report.deliver(content) }\n    guard idle else { return }",
+            "returning sidebar published before column placement",
+        ),
+        (
+            "old_columns",
+            "host.layoutEntries(containersOnly: true)",
+            "",
+            "detail used its old column at transition completion",
+        ),
+        (
             "late_owner",
-            "OwnerReport.forContent(content).deliver(content)",
-            "host.scheduleOwnerReport(content)",
+            "  OwnerReport.forContent(content).deliver(content)\n}",
+            "  host.scheduleOwnerReport(content)\n}",
             "rotation waited for the next turn",
         ),
         (
@@ -784,27 +808,81 @@ pub fn compile_seeds(
         ),
         (
             "deferred_sheet_viewport",
-            " || sheetBoundsPending(host)",
+            " || (host.modals.boundsUpdatePending && frontSheet(host) != nil)",
             "",
             "viewport blocked the next sheet layout",
         ),
         (
             "idle_sheet_viewport",
-            "guard host.modals.boundsUpdatePending,",
-            "guard true,",
+            "host.modals.boundsUpdatePending &&",
+            "true &&",
             "unrelated viewport forced a sheet acknowledgement",
         ),
         (
             "retired_sheet_viewport",
             "entry.modal_group == group,",
             "",
-            "retired page forced a viewport acknowledgement",
+            "viewport sampled an inactive or unchanged sheet",
         ),
         (
             "detached_sheet_viewport",
-            "return settledSheet(nav)",
+            "return settledSheet(nav) ? content : nil",
+            "return content",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
+        (
+            "premature_sheet_presenter",
+            "last == (content.bounds.size, content.safeAreaInsets)",
+            "last.0 == content.bounds.size",
+            "viewport advanced a pending sheet inset",
+        ),
+        (
+            "late_sheet_presenter",
+            "host.scheduleOwnerReport(content, withParent: true)",
+            "host.scheduleOwnerReport(content)",
+            "viewport missed the front sheet sample",
+        ),
+        (
+            "repeat_sheet_publication",
+            "if withParent { return }",
+            "",
+            "viewport and sheet did not publish together",
+        ),
+        (
+            "late_presenting_page",
+            "sampleSheetPresenter(self)",
+            "()",
+            "presenter published before its child",
+        ),
+        (
+            "unrelated_presenting_page",
+            "presenter === controller || presenter === controller.navigationController",
+            "presenter === controller || controller.navigationController == nil",
+            "unrelated owner resampled the sheet",
+        ),
+        (
+            "unchanged_held_sheet",
+            "else if resizedSheet, frontSheet(self) === content",
+            "else if frontSheet(self) === content",
+            "unchanged sheet requested another update",
+        ),
+        (
+            "missed_held_sheet",
+            "modals.heldSheetLayout = content",
+            "modals.heldSheetLayout = nil",
+            "acknowledgement postponed the measured sheet",
+        ),
+        (
+            "duplicate_held_sheet",
+            "host.modals.heldSheetLayout = nil",
+            "()",
+            "sheet reused the same measurement twice",
+        ),
+        (
+            "detached_held_sheet",
+            "return frontSheet(host) === content",
             "return true",
-            "detached sheet forced a viewport acknowledgement",
+            "acknowledgement accepted a detached sheet",
         ),
         (
             "window_depth",
