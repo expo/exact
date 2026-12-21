@@ -1195,6 +1195,22 @@ fn the_command_line_and_the_script_refuse_what_they_cannot_read() {
     );
 }
 
+#[test]
+fn a_script_refuses_a_key_no_binding_can_name() {
+    let fix = "fix: name each key by its code, with its capitals, as a binding does";
+    for step in [
+        "key Bogus down",
+        "key keyd up",
+        "key GamepadSouth down",
+        "held key Bogus",
+    ] {
+        // An unbound key that Exact knows stays accepted.
+        let why = held::script(&format!("0 key KeyQ down\n# a typo\n3 {step}")).unwrap_err();
+        let refused = format!("script line 3: `3 {step}` refused; {fix}");
+        assert!(why.starts_with(&refused), "{why}");
+    }
+}
+
 /// A display whose device compiles no source: it keeps each frame it is shown and
 /// the manifest it was given.
 /// What the display was shown, and the manifest it was given.

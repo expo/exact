@@ -4,7 +4,7 @@ use crate::world::{Display, Event, Shown, Time, World, VIEW};
 use crate::{Command, Options, Run, Seed};
 use exact_game_core::Tick;
 use exact_game_core::{data, Game, InputEvent, InputKind, Owner, Player, PointerPhase as Phase};
-use exact_game_input::PointerButton;
+use exact_game_input::{Control, PointerButton};
 use exact_game_render_core::LookReport;
 use exact_game_session::{GamepadAxis as Axis, GamepadButton as PadButton, Held, Pad};
 use exact_gpu_device::{Command as GpuCommand, Frame, Span};
@@ -25,15 +25,23 @@ pub enum Line {
 
 const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up`, `pointer <x> <y> down|move|up|cancel`, `lock granted|lost`, `motion <x> <y>`, `wheel <x> <y>`, `pad <index> joined <player>|left`, `pad <index> button <Name> down|up`, `pad <index> axis <Name> <value>`, `focus lost|gained`, `size <W>x<H> <scale>`, `args <hex>` or `draw <phase>`. At the first tick, before any steps, you can also write `held key <Code>`, `held button <Name>`, `held pad <index> joined <player>`, `held pad <index> button <Name>` or `held pad <index> axis <Name> <value>`";
 
+const KEY: &str = "name each key by its code, with its capitals, as a binding does: `KeyA`, `Digit1`, `ArrowLeft` or `Space`";
+
 fn control(words: &[&str]) -> Option<Held> {
     Some(match *words {
-        ["key", code] => Held::Key(code.into()),
+        ["key", code] => Held::Key(key(code)?),
         ["button", name] => Held::Button(PointerButton::parse(name)?),
         ["pad", i, "joined", p] => Held::Pad(i.parse().ok()?, Player(p.parse().ok()?)),
         ["pad", i, "button", b] => Held::PadButton(i.parse().ok()?, PadButton::parse(b)?),
         ["pad", i, "axis", a, v] => Held::PadAxis(i.parse().ok()?, Axis::parse(a)?, axis(v)?),
         _ => return None,
     })
+}
+
+/// A key code a binding can name. A host passes on other codes too, but no action
+/// can be bound to them, so in a script such a name is a typo.
+fn key(code: &str) -> Option<String> {
+    matches!(Control::parse(code), Ok(Control::Key(_))).then(|| code.into())
 }
 
 fn line(n: usize, words: &[&str]) -> Option<Line> {
@@ -43,7 +51,7 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
     let names = ["down", "move", "up", "cancel"];
     let phase = |w| names.iter().position(|n| *n == w);
     let event = match *words {
-        ["key", code, d] => Event::Key(code.into(), down(d)?),
+        ["key", code, d] => Event::Key(key(code)?, down(d)?),
         ["lock", "granted"] => Event::PointerLock(true),
         ["lock", "lost"] => Event::PointerLock(false),
         ["motion", x, y] => Event::Motion([signed(x)?, signed(y)?]),
@@ -105,7 +113,11 @@ pub fn script(text: &str) -> Result<Vec<(u64, Line)>, String> {
         };
         let Some((tick, line)) = tick.parse().ok().zip(line(n + 1, words)) else {
             let (n, text) = (n + 1, text.trim());
-            return Err(format!("script line {n}: `{text}` refused; fix: {GRAMMAR}"));
+            let fix = match *words {
+                ["key", code, _] | ["held", "key", code] if key(code).is_none() => KEY,
+                _ => GRAMMAR,
+            };
+            return Err(format!("script line {n}: `{text}` refused; fix: {fix}"));
         };
         if out.last().is_some_and(|(last, _)| *last > tick) {
             return Err(format!("script line {}: fix: order lines by tick", n + 1));
