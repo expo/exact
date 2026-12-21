@@ -6,6 +6,40 @@ use exact_macos::{
 use std::path::Path;
 
 #[test]
+fn single_archive_links_paint_order_and_its_matching_session_constructor() {
+    let config = MacosAppConfig::defaults_for("badge");
+    for (style, stacking) in [
+        ("", false),
+        (r#" position="absolute" top=0 left=0"#, true),
+        (" opacity=0.5", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column position="relative":
+      box height=80
+      column height=40:
+        text "Badge"{style}
+"#
+        ))
+        .unwrap();
+        let (selected, args) =
+            exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_core_no_std")),
+            !stacking,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("exact_session_create_styled("),
+            stacking,
+            "{style}"
+        );
+    }
+}
+
+#[test]
 fn seeded_popup_is_linked_only_for_a_plan_with_choices() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();

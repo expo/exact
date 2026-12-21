@@ -67,6 +67,7 @@ component LocalChat:
   derive editable = !busy && model != ""
   derive canReview = editable && !exporting && draft.trim() != ""
   derive complete = sent && !busy && !failed(response) && answer.trim() != ""
+  derive replyTitle = busy ? "Replying — Local Chat" : complete ? "Reply ready — Local Chat" : "Reply incomplete — Local Chat"
   derive canStart = complete && !exporting && age == 0 && !reviewing && !edited && draft == question
   derive previousLength = question.length + answer.length
   derive fits = previousLength + draft.length <= 10000
@@ -192,7 +193,7 @@ component LocalChat:
       send result = catalogue()
   view:
     column width="100%" height="100%" padding=16 gap=12 box-sizing="border-box" background-color="light-dark(#f5f6fb, #171822)":
-      head title="Local Chat"
+      head title=(sent && age == 0 && !exporting && !reviewing ? replyTitle : "Local Chat")
       row height=36 align-items="center" gap=10 flex-shrink=0:
         column justify-content="center" gap=4 width=26 height=26:
           column width=22 height=10 border-radius=5 background-color="light-dark(#514ab7, #bfb8ff)"

@@ -989,7 +989,10 @@ fn window(
         && options.gesture.is_none()
         && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
     {
-        if let Ok(display) = wayland_client::Connection::connect_to_env() {
+        if let Some(display) = wayland_client::Connection::connect_to_env()
+            .ok()
+            .and_then(direct::prepare)
+        {
             return direct::run(display, &name, options, launch);
         }
     }
