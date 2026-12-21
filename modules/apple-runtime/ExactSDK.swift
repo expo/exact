@@ -10,10 +10,8 @@ import ObjectiveC
   public typealias ExactPresenter = UIViewController
 #endif
 
-// Module types and fields start with a letter. They can shadow Swift itself
-// in a generated binding, but cannot shadow these names.
-public typealias _ExactResultEncoder = Swift.Encoder
-
+// Record types and fields start with a letter, so none can shadow this type
+// in a generated binding.
 public struct _ExactUnsafeInteger: LocalizedError {
   public let message: String
   public var errorDescription: String? { message }

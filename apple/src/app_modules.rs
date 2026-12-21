@@ -9,7 +9,8 @@ use exact_plan::{Plan, Value};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-type Finish = Box<dyn FnOnce(Option<Result<Vec<u8>, String>>) + Send>;
+pub(crate) type ModuleResult = Result<Vec<u8>, CallFailure>;
+type Finish = Box<dyn FnOnce(Option<ModuleResult>) + Send>;
 
 #[cfg(feature = "ibex-carrier")]
 pub(crate) struct Nested<C> {
@@ -79,25 +80,41 @@ pub(crate) fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
-/// The Swift host sends JSON on success and an optional public reason on failure.
+pub(crate) fn decode_value(
+    shape: &Shape,
+    body: &[u8],
+) -> Result<Vec<u8>, (CallFailureKind, String)> {
+    std::str::from_utf8(body)
+        .map_err(|e| (CallFailureKind::BadArguments, e.to_string()))
+        .and_then(|text| {
+            exact_js_value::from_json_text(text, shape)
+                .map(|value| value.to_bytes())
+                .map_err(|e| (CallFailureKind::BadArguments, e))
+        })
+}
+
+/// Only the integer check carries a public message. Provider errors carry at most a category.
 pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> {
     if success {
         return Ok(body);
     }
-    let reason = std::str::from_utf8(body)
-        .ok()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("native provider declined the request");
-    Err(CallFailure::new(CallFailureKind::Unavailable, reason))
-}
-
-pub(crate) fn decode_value(shape: &Shape, body: &[u8]) -> Result<Vec<u8>, CallFailure> {
-    std::str::from_utf8(body)
-        .map_err(|e| e.to_string())
-        .and_then(|text| exact_js_value::from_json_text(text, shape))
-        .map(|value| value.to_bytes())
-        .map_err(|message| CallFailure::new(CallFailureKind::BadArguments, message))
+    if let Some(message) = body
+        .strip_prefix(b"unsafeInteger\0")
+        .and_then(|text| std::str::from_utf8(text).ok())
+        .filter(|text| !text.is_empty())
+    {
+        return Err(CallFailure::new(CallFailureKind::Unavailable, message));
+    }
+    let (kind, code) = match body {
+        b"busy" => (CallFailureKind::Unavailable, Some("busy")),
+        b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
+        _ => (CallFailureKind::Unavailable, None),
+    };
+    Err(CallFailure::with_source_code(
+        kind,
+        "native provider declined the request",
+        code.map(str::to_owned),
+    ))
 }
 
 type Ticket = <CoreEngine as Engine>::Capability;
@@ -208,7 +225,10 @@ impl Pending<Ticket> {
                     && plan.str(m.declared) == nested.request.operation
                     && nested.request.package.starts_with("local/")
             }) else {
-                (nested.complete.send)(Some(Err("unlinked app operation".into())));
+                (nested.complete.send)(Some(Err(CallFailure::new(
+                    CallFailureKind::UnknownSource,
+                    "unlinked app operation",
+                ))));
                 continue;
             };
             ready.push((
@@ -236,10 +256,11 @@ impl Pending<Ticket> {
             let (args, shape) = match wire(plan, row, &bytes) {
                 Ok(result) => result,
                 Err(message) => {
+                    let failure = CallFailure::new(CallFailureKind::BadArguments, message);
                     if let Some(finish) = complete {
-                        (finish.send)(Some(Err(message)));
+                        (finish.send)(Some(Err(failure)));
                     } else {
-                        rejections.push((capability, message));
+                        rejections.push((capability, failure));
                     }
                     continue;
                 }
@@ -265,14 +286,8 @@ impl Pending<Ticket> {
                 args,
             });
         }
-        for (capability, message) in rejections {
-            let _ = engine.deliver(
-                &capability,
-                Reply::Called(Err(CallFailure::new(
-                    CallFailureKind::BadArguments,
-                    message,
-                ))),
-            );
+        for (capability, failure) in rejections {
+            let _ = engine.deliver(&capability, Reply::Called(Err(failure)));
         }
 
         changes
@@ -313,9 +328,12 @@ impl Pending<Ticket> {
         if !live(engine, &request.capability, request.complete.as_ref()) {
             return Verdict::Dropped;
         }
-        let value = result.and_then(|body| decode_value(&request.shape, body.as_ref()));
+        let value = result.and_then(|body| {
+            decode_value(&request.shape, body.as_ref())
+                .map_err(|(kind, message)| CallFailure::new(kind, message))
+        });
         if let Some(finish) = request.complete.take() {
-            (finish.send)(Some(value.map_err(|e| e.message)));
+            (finish.send)(Some(value));
             return Verdict::Idle;
         }
 

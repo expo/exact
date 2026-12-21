@@ -1,6 +1,7 @@
 import Foundation
 
 import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
@@ -68,8 +69,8 @@ extension SessionView {
         host.requests.removeValue(forKey: id)
         return
       }
-      let result: Data
       let success: Bool
+      let result: Data
       do {
         result = try await invokeAppModule(host, target, context, arguments) {
           [weak self] sample in
@@ -84,12 +85,16 @@ extension SessionView {
           return accepted
         }
         success = true
-      } catch let refusal as _ExactUnsafeInteger {
-        result = Data(refusal.message.utf8)
-        success = false
       } catch {
-        result = Data()
         success = false
+        // Only the adapter can supply a public message. Provider errors carry a category at most.
+        switch error {
+        case let refusal as _ExactUnsafeInteger:
+          result = Data("unsafeInteger\0\(refusal.message)".utf8)
+        case ModuleCallError.busy: result = Data("busy".utf8)
+        case ModuleCallError.invalidArgument: result = Data("invalidArgument".utf8)
+        default: result = Data()
+        }
       }
       guard !Task.isCancelled, let self, self.session == session,
         AppModuleHost.attached(to: self) === host,
@@ -116,9 +121,7 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
     guard exact_app_modules_live(session, ticket) else { continue }
     let success = accepted && apply()
     let unit: StaticString = "null"
-    if exact_app_modules_reply(
-      session, ticket, success, unit.utf8Start, success ? unit.utf8CodeUnitCount : 0)
-    {
+    if exact_app_modules_reply(session, ticket, success, unit.utf8Start, unit.utf8CodeUnitCount) {
       changed = true
     }
   }

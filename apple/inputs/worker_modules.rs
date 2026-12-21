@@ -196,7 +196,7 @@ worker_ffi! {
     }
 
     /// # Safety
-    /// Main owns this live session. The result or refusal is readable until return.
+    /// Main owns this live session. The result or refusal code is readable until return.
     unsafe fn exact_worker_app_modules_reply(
         &mut session,
         id: u64,
