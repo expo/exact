@@ -397,6 +397,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the selected files. Only the window's map resolves a track ID.
     Pass the bytes to [MediaSource.CreateFromStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream).
     Never interpret a Contract source as a path or URL.
+  - **Play next** moves an existing queue entry immediately after the
+    current track. Key the list by track ID. Keep the same media load,
+    clock and pause state when the current position changes. Restore
+    the opening order by ID. Titles can repeat. [Check](../host/windows/tests/player/app.rs)
+    a move from each side of the playing row, automatic advance, media
+    keys and restoration while paused.
   - Keep one [MediaPlayer](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplayer)
     on a worker for the window. Give the worker the latest committed
     track and a single pending wake. Preserve a load across pause and

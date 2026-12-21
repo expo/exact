@@ -93,9 +93,15 @@ Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
 queue. Once the duration appears, press Left or Right to move ten
 seconds back or forward. The buttons work while paused too. Player
 aims for the start or the last full second near the ends. The decoder
-can land nearby. Select a row to play it. Playback continues while minimized
+can land nearby. Select a track title to play it. Playback continues while minimized
 and stops at the end of the queue. If Windows cannot decode a track,
 choose another row or press Play to retry.
+
+To change the order without interrupting playback, choose **Play next**
+beside a track. It moves to the spot marked **Up next**. Previous,
+Next and automatic playback follow the new order. **Restore order**
+returns to the order the files opened in and keeps the current track
+and time. Closing the window discards the changes.
 
 With Player active, try the play, pause, previous and next keys on your
 keyboard. Player responds when Windows sends the command to its window.
