@@ -334,6 +334,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   JSON value. Before reading the body, refuse any Content-Type field
   naming NDJSON, JSON sequences or server-sent events. A single
   streamed record can otherwise look like a complete exchange.
+- **Taskbar attention for a local question.** A packaged form may
+  request one taskbar flash after an explicit choice for this send.
+  Capture the boolean consent state on the admitted POST ticket.
+  Consume that ticket once. Require a successful terminal HTTP status,
+  an accepted delivery and a true completion derive in Contract.
+  A fragment, history navigation or title change cannot trigger it.
+  [Check](../host/windows/tests/loopback.rs) ordinary and streamed
+  replies, cancellation and a second review.
+  Require the same minimized interval on the worker and window
+  thread. Confirm the window is still minimized and outside the
+  foreground. Use [FlashWindowEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-flashwindowex)
+  with [FLASHW_TRAY](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-flashwinfo)
+  and a count of one. Restore and close cancel queued and active
+  requests. Keep message text out of the request.
 - **Local question.** [LocalForm](../host/windows/chat/local.rs)
   adds one fixed JSON POST path at that same origin. Use the live
   mutation owner from LLP 1172.000 E12. Require its named source,
