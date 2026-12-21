@@ -179,6 +179,35 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
 }
 
 #[test]
+fn route_table_readers_link_only_with_the_loaded_route_table() {
+    // A fixed product compiles the inset reader out; an unused alias still references it.
+    for loaded_routes in [false, true] {
+        let (header, swift) = emit(
+            true,
+            LinkSelection {
+                native: true,
+                navigation: true,
+                core_in_app: true,
+                loaded_routes,
+                ..Default::default()
+            },
+        );
+        for name in ["inset_readers", "sheet_preferences", "route_stops"] {
+            assert_eq!(
+                header.contains(&format!("exact_clock_shown_{name}(")),
+                loaded_routes,
+                "{name}"
+            );
+            assert_eq!(
+                swift.contains(&format!("let exact_session_{name} = ")),
+                loaded_routes,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dialog_products_select_their_constructor_and_acknowledgement_together() {
     let compile = |path| contract::compile_path(&crate::root().join(path)).unwrap();
     let ordinary = compile("apple/tool/tests/navigation_forms/dialog_commands.contract");
