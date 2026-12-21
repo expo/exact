@@ -285,6 +285,8 @@ fn seeded_stale_search_result_does_not_create_a_lock_in_a_replacement_folder() {
     let path = notes.join("Budget.md");
     fs::write(&path, "Train fare").unwrap();
     let selected = exact_windows_form::SelectedNote::read(&path).unwrap();
+    // Windows keeps the directory in place while it contains an open file.
+    fs::rename(&path, folder.path().join("Original.md")).unwrap();
     fs::rename(&notes, folder.path().join("Archive")).unwrap();
     fs::create_dir(&notes).unwrap();
     fs::write(&path, "Train fare").unwrap();
