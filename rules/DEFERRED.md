@@ -27,6 +27,9 @@ Without one of the two, a reviewer refuses the change.
 
 ## Platforms
 
+- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
+  refuses an image without a text alternative or a declaration of decoration.
+  Apply the same refusal on every host after the beta.
 - **watchOS and tvOS app hosts.** They follow the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -99,6 +102,10 @@ Without one of the two, a reviewer refuses the change.
 
 ## Authoring and verification
 
+- **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
+  Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
+  roles (LLP 1172.011 E6). Extend the check to each other host once its
+  accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   Both arms remain subject to target admission in the beta. Reopen selection
   after beta once every reader shares one resolved tree, both arms pass the
@@ -156,6 +163,16 @@ Without one of the two, a reviewer refuses the change.
   profile. Shop’s native modules are the beta consumer. Physical iPhone
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
+
+- **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
+  The panel granted this narrow beta waiver under the owner's delegation
+  on 2026-12-20. Owner ratification is pending. It is not yet the owner
+  waiver required by LLP 1207 D8. A Contract action may `send` a
+  non-durable mutation whose TypeScript source uses `exact:http` only
+  for origins in the app's `net.fetch` grants. The engine never retries
+  the write automatically. The waiver ends when an actor can own request
+  issuance and recovery. Move the same `exact:http` import into the actor
+  and app code that reconciles before retrying will keep working.
 
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,

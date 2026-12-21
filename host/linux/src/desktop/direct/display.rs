@@ -1,12 +1,12 @@
 use super::{Model, ONE};
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
     wl_shm_pool, wl_surface, wl_touch,
 };
-use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle, WEnum};
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle, WEnum};
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
@@ -32,21 +32,6 @@ fn ready(waiting: usize, wheel: bool, feedback: bool, reply: bool) -> bool {
     waiting == 0 || waiting == 1 && (wheel || feedback && reply)
 }
 
-#[test]
-fn seeded_click_combines_focus_and_reply_without_stalling() {
-    assert!(defer_focus(true, 0, false, false));
-    assert!(!defer_focus(false, 0, false, false));
-    assert!(!defer_focus(true, 1, false, false));
-    assert!(!defer_focus(true, 0, true, false));
-    assert!(!defer_focus(true, 0, false, true));
-    assert!(ready(1, false, true, true));
-    assert!(!ready(1, false, false, true));
-    assert!(!ready(1, false, true, false));
-    assert!(ready(1, true, false, false));
-    assert!(ready(0, false, true, false));
-    assert!(!ready(2, true, true, true));
-}
-
 /// What the seat reported, in the order it did, until the loop gives it to the session.
 pub(super) enum Input {
     Resize(u32, u32),
@@ -70,6 +55,7 @@ pub(super) enum Input {
 /// A third slot lets one input frame follow a pending commit without reusing busy storage.
 struct Buffers {
     pages: memmap2::MmapMut,
+    last: Option<(usize, i32)>,
     size: (u32, u32),
     each: [(wl_buffer::WlBuffer, bool); 3],
 }
@@ -105,25 +91,42 @@ struct Surface {
     closed: bool,
 }
 
+pub(in crate::desktop) struct Display {
+    globals: GlobalList,
+    queue: EventQueue<Surface>,
+    compositor: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    base: xdg_wm_base::XdgWmBase,
+}
+
+// Decide before starting the worker. Retain the negotiated objects so
+// presenting the first surface never needs another registry round trip.
+pub(in crate::desktop) fn prepare(connection: Connection) -> Option<Display> {
+    let (globals, queue) = registry_queue_init(&connection).ok()?;
+    let handle = queue.handle();
+    Some(Display {
+        compositor: globals.bind(&handle, 4..=6, ()).ok()?,
+        shm: globals.bind(&handle, 1..=1, ()).ok()?,
+        base: globals.bind(&handle, 1..=1, ()).ok()?,
+        globals,
+        queue,
+    })
+}
+
 pub(super) fn run(
-    connection: Connection,
+    display: Display,
     host: &mut Model,
     name: &str,
     text_input: bool,
 ) -> Result<(), String> {
-    let refused = |what: &str, why: &dyn std::fmt::Display| {
-        format!("{what}: {why}; start the app under a Wayland compositor, with WAYLAND_DISPLAY set")
-    };
-
-    let (globals, mut queue) = registry_queue_init::<Surface>(&connection)
-        .map_err(|e| refused("the display gave no globals", &e))?;
+    let Display {
+        globals,
+        mut queue,
+        compositor,
+        shm,
+        base,
+    } = display;
     let handle = queue.handle();
-    let missing = |e| refused("the compositor lacks a global this host needs", &e);
-    // From version 6 the compositor says the density it prefers for the surface.
-    let compositor: wl_compositor::WlCompositor =
-        globals.bind(&handle, 4..=6, ()).map_err(missing)?;
-    let shm: wl_shm::WlShm = globals.bind(&handle, 1..=1, ()).map_err(missing)?;
-    let base: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=1, ()).map_err(missing)?;
     // A display with no seat shows the app and sends it no input. From version 3 a
     // device that leaves the seat can be let go.
     let seat: Option<wl_seat::WlSeat> = globals.bind(&handle, 3..=5, ()).ok();
@@ -373,7 +376,12 @@ impl Surface {
             // released buffers. Replacing the pool also replaces the mapping.
             let pages = unsafe { memmap2::MmapMut::map_mut(&file) }
                 .map_err(|e| format!("could not map the window buffers: {e}"))?;
-            if let Some(old) = self.buffers.replace(Buffers { pages, size, each }) {
+            if let Some(old) = self.buffers.replace(Buffers {
+                pages,
+                size,
+                each,
+                last: None,
+            }) {
                 for (buffer, _) in old.each {
                     buffer.destroy();
                 }
@@ -384,7 +392,11 @@ impl Surface {
             return Ok(());
         };
         let page = &mut buffers.pages[free * bytes..(free + 1) * bytes];
-        host.write(page)?;
+        // The layout slots describe only the last committed buffer.
+        let prior = buffers.last.and_then(|(index, top)| {
+            (free == index && host.passive_scroll && host.ack.is_none()).then_some(top)
+        });
+        buffers.last = host.write(page, prior)?.map(|top| (free, top));
         buffers.each[free].1 = true;
         if let Some(view) = &self.viewport {
             view.set_destination(host.viewport.0 as i32, host.viewport.1 as i32);
@@ -671,3 +683,7 @@ dispatch!(wl_touch::WlTouch, (), |state, _, event, _| {
         _ => return,
     });
 });
+
+#[cfg(test)]
+#[path = "display_tests.rs"]
+mod tests;
