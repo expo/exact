@@ -2,18 +2,6 @@ use super::*;
 use crate::{export, tests::all_targets, Target};
 use serde_json::{json, Value as Json};
 
-fn words() -> BTreeSet<&'static str> {
-    HOSTS
-        .iter()
-        .flat_map(|host| {
-            host.keywords
-                .iter()
-                .chain(host.conflicts.iter().flat_map(|(_, names)| names.iter()))
-                .copied()
-        })
-        .collect()
-}
-
 fn fixture() -> ModuleSchema {
     let field = json!({"name":"sample", "type":{"kind":"int", "min":0}});
     let flag = json!({"kind":"named","name":"Flag"});
@@ -36,7 +24,7 @@ fn fixture() -> ModuleSchema {
 #[test]
 fn every_host_name_keeps_its_wire_key_or_has_a_field_diagnostic() {
     let original = serde_json::to_value(fixture()).unwrap();
-    for word in words().into_iter().chain(["_", "foo-bar"]) {
+    for word in host_identifiers().into_iter().chain(["_", "foo-bar"]) {
         for (pointer, path, code) in [
             (
                 "/operations/0/args/0/name",
@@ -142,32 +130,51 @@ fn every_host_name_keeps_its_wire_key_or_has_a_field_diagnostic() {
 
 // Keep every legal use in the compiler input, even when the same name is
 // reserved in another position. Each package has its own type namespace.
-fn compiler_case(word: &str, i: usize) -> ModuleSchema {
-    let mut schema = fixture();
-    schema.package_id = format!("local/meter{i}");
-    let op = &mut schema.operations[0];
-    let shape = &mut schema.shapes[0];
-    let assign = |name: &mut String, at| {
-        if conflict(word, at).is_none() {
-            *name = word.to_owned();
-        }
-    };
-    assign(&mut shape.name, Type);
-    assign(&mut shape.fields[0].name, Field);
-    assign(&mut op.name, Operation);
-    assign(&mut op.args[0].name, Argument);
-    assign(&mut schema.enums[0].members[0], Case);
-    op.result = TypeRef::Named {
-        name: shape.name.clone(),
-    };
-    schema.validate().unwrap();
-    schema
+fn compiler_cases() -> impl Iterator<Item = (usize, &'static str, ModuleSchema)> {
+    let words = host_identifiers();
+    // Offset the enum names so the two type declarations never shadow each other.
+    let mut enums = Vec::from_iter(words.iter().copied());
+    enums.rotate_left(1);
+    words
+        .into_iter()
+        .zip(enums)
+        .enumerate()
+        .map(|(i, (word, variant))| {
+            let mut schema = fixture();
+            schema.package_id = format!("local/meter{i}");
+            let op = &mut schema.operations[0];
+            let shape = &mut schema.shapes[0];
+            let assign = |name: &mut String, at| {
+                if conflict(word, at).is_none() {
+                    *name = word.to_owned();
+                }
+            };
+            assign(&mut shape.name, Type);
+            assign(&mut shape.fields[0].name, Field);
+            assign(&mut op.name, Operation);
+            assign(&mut op.args[0].name, Argument);
+            assign(&mut schema.enums[0].members[0], Case);
+            op.result = TypeRef::Named {
+                name: shape.name.clone(),
+            };
+            if conflict(variant, Type).is_none() {
+                schema.enums[0].name = variant.into();
+                let ty = TypeRef::Named {
+                    name: variant.into(),
+                };
+                shape.fields[1].ty = ty.clone();
+                schema.published_values[0].ty = ty.clone();
+                schema.streams[0].item = ty.clone();
+                schema.views[0].events[0].payload = ty;
+            }
+            schema.validate().unwrap();
+            (i, word, schema)
+        })
 }
 
 #[test]
 fn keyword_spellings_are_confined_to_source_identifiers() {
-    for (i, word) in words().into_iter().enumerate() {
-        let schema = compiler_case(word, i);
+    for (_, word, schema) in compiler_cases() {
         let op = &schema.operations[0];
         let arg = &op.args[0].name;
         let case = &schema.enums[0].members[0];
@@ -180,6 +187,11 @@ fn keyword_spellings_are_confined_to_source_identifiers() {
         assert!(swift.contains(&format!("invalidArgument(field: {arg:?},")));
         assert!(kt.contains(&format!("require({} >= 0L)", kotlin(arg))));
         assert!(kt.contains(&format!("\"{arg}: below minimum 0\"")));
+        let flag = &schema.enums[0].name;
+        if TYPESCRIPT.keywords.contains(&flag.as_str()) {
+            assert!(ts.contains(&format!("type ${flag} = ")));
+            assert!(ts.contains(&format!("stateOfMeter: ${flag};")));
+        }
         if TYPESCRIPT.keywords.contains(&word) {
             assert!(ts.contains(&format!("function ${word}(${word}: number)")));
             assert!(ts.contains(&format!("export {{ ${word} as {word} }};")));
@@ -233,8 +245,7 @@ func check<R: Codable, A: Decodable>(_ record: R.Type, _ args: A.Type,
 "#,
     );
     let mut rust = String::new();
-    for (i, word) in words().into_iter().enumerate() {
-        let schema = compiler_case(word, i);
+    for (i, _, schema) in compiler_cases() {
         let file = format!("Meter{i}.kt");
         fs::write(
             dir.join(&file),
@@ -249,9 +260,10 @@ func check<R: Codable, A: Decodable>(_ record: R.Type, _ args: A.Type,
         let member = &schema.enums[0].members[0];
         let package = format!("exact.modules.local_meter{i}");
         let class = kotlin(&record.name);
+        let flag = kotlin(&schema.enums[0].name);
         writeln!(
             kt,
-            r#"    val value{i} = {package}.{class}(1L, {package}.Flag.values().single())
+            r#"    val value{i} = {package}.{class}(1L, {package}.{flag}.values().single())
     check(value{i}.javaClass.getDeclaredField("{field}").name == "{field}")
     check(value{i}.stateOfMeter.wire == "{member}")"#
         )
@@ -274,7 +286,8 @@ answer{i}.then(value => value.{field}.toFixed());"#,
         let code = generate_swift6(&schema, "core", "ExactModules")
             .unwrap()
             .content;
-        let shape = swift_member(&schema.shapes[0].name);
+        let shape = swift_member(&record.name);
+        let flag = swift_member(&schema.enums[0].name);
         let args = args_name(&schema, op);
         let body = code.split_once("import ExactModules").unwrap().1;
         writeln!(
@@ -283,7 +296,7 @@ answer{i}.then(value => value.{field}.toFixed());"#,
 {body}
 }}
 extension Meter{i}.{shape}: Codable {{}}
-extension Meter{i}.Flag: Codable {{}}
+extension Meter{i}.{flag}: Codable {{}}
 extension Meter{i}.{args}: Decodable {{}}
 extension Meter{i} {{
     static func verify() throws {{

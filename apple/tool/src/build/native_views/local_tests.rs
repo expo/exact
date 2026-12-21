@@ -2,7 +2,10 @@
 mod cache;
 #[path = "device_provider_tests.rs"]
 mod device;
+#[path = "name_tests.rs"]
+mod names;
 use super::*;
+use names::meter_bindings;
 
 const READING_TYPES: &str = "type default = { self: number? }
 type Report = {
@@ -72,21 +75,6 @@ component App:
     manifest["apple"]["permissions"]["NSPhotoLibraryUsageDescription"] = "Read a test album".into();
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
     crate::admit_ios_plan(&plan, root, false).unwrap();
-}
-
-fn meter_bindings(contract: &str) -> String {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let dir = root.join("modules/meter");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(root.join("app.json"), r#"{"packages":["local/meter"]}"#).unwrap();
-    fs::write(dir.join("module.contract"), contract).unwrap();
-    let schema = local::interface(root, "local/meter").unwrap();
-    let mut bindings = codegen::generate_swift6(&schema, "core", "ExactModules")
-        .unwrap()
-        .content;
-    super::super::calls::adapter(&schema, "LocalMeter", "Meter", &mut bindings);
-    bindings
 }
 
 #[test]

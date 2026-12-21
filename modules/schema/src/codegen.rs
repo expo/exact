@@ -324,8 +324,8 @@ fn native_package(
 }
 
 pub(crate) mod names;
+pub use names::{host_identifiers, swift_label, swift_member};
 use names::{kotlin, rust, ts};
-pub use names::{swift_label, swift_member};
 
 /// Generates Swift 6 (`-swift-version 6`) strict-concurrency typed stubs importing
 /// `module_alias` (`ExactModules` or `ExactModules_<ToolchainABI>`) for one slice, with the
