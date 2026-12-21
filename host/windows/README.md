@@ -367,6 +367,11 @@ In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
 `$A$2` stay fixed. A reference beyond the table gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
+To add a similar display shortcut, declare `aria-keyshortcuts="Control+D"`
+on a visible button. The display accepts Control with A through Z
+and checks each modifier. It leaves Ctrl+Alt letters to Windows for
+AltGr input. The native field handles its own editing shortcuts.
+
 To change several cells, select one starting cell. Replace the input
 with tab-separated rows or type a column using Enter between rows.
 For example, start at B2, enter 50, press Enter and enter 27. Check

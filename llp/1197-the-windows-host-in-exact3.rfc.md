@@ -185,6 +185,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
   Send `ArrowLeft` with Alt for Alt+Left. Only the dedicated Back
   key sends `BrowserBack` (LLP 1231 D10).
+  On the display, map Control with A through Z to a lowercase
+  [key name](../host/windows/src/win32/keys.rs). Preserve Shift.
+  Leave Control with Alt to Windows for layouts that use AltGr.
+  The native editor retains its own input handling.
   Leave other unrecognized
   system keys to the default window procedure. Accept the zero-argument
   `preventDefault()` command handled by the shared display. A keydown
