@@ -65,8 +65,9 @@ pub(crate) fn format_checked_in<E: From<SyntaxError>>(
     if let Some(err) = errors.into_iter().next() {
         return Err(SyntaxError::from(err).into());
     }
-    let (file, tokens, events) = parse_tokens(src, tokens, normalize, true)?;
+    let (file, mut tokens, events) = parse_tokens(src, tokens, normalize, true)?;
     check(&file)?;
+    shorten_provides(&file, &mut tokens);
     let cst = crate::cst_build::build_cst(src, &raw, events);
     let lines: Vec<&str> = src.lines().collect();
     let mut layout = Layout::new(&tokens, &lines, &cst);
@@ -108,6 +109,34 @@ pub(crate) fn format_checked_in<E: From<SyntaxError>>(
         .into());
     }
     Ok(out)
+}
+
+/// Drop only the `name =` prefix of a component's `name = name`. Keeping the
+/// last token preserves the trailing comment. Parentheses extend the expression
+/// range beyond the identifier even when the AST is still a single name.
+fn shorten_provides(file: &File, tokens: &mut Vec<Token>) {
+    let mut prefixes = file
+        .components
+        .iter()
+        .flat_map(|c| &c.provides)
+        .filter_map(|binding| {
+            let crate::Expr::Ident(name, value) = &binding.expr else {
+                return None;
+            };
+            (name == &binding.name
+                && *value != binding.span
+                && file.names.expression(&binding.expr) == Some((*value, *value)))
+            .then_some(binding.span..*value)
+        })
+        .peekable();
+    if prefixes.peek().is_some() {
+        tokens.retain(|token| {
+            prefixes.next_if(|prefix| prefix.end == token.span);
+            !prefixes
+                .peek()
+                .is_some_and(|prefix| prefix.contains(&token.span))
+        });
+    }
 }
 
 /// Compare two parsed [`File`]s for semantic AST equality, ignoring purely positional

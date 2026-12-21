@@ -95,6 +95,8 @@ A block colon ends the element header, even when indented attributes follow it. 
 
 ### D3. Explicit Equivalence & Refusal Gates (`W1`, `W4`, `P11`, `P13`)
 
+In a component's `provide:` block, both formatter modes shorten `coins = coins` to `coins` when the entire expression is the same identifier. A preview requires an explicit assignment, so its bindings keep `=`.
+
 When a style needs module scope, both formatting commands resolve imports before and after rewriting. They compare the authored syntax trees without expanding the imported declarations into the file. A missing or private style stops the rewrite.
 
 Every conversion is verified against the pre-cutover legacy parser **before** the legacy parser is deleted:

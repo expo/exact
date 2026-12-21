@@ -136,6 +136,20 @@ fn round_trip(path: &Path, ahead: &super::ahead::Ahead) -> String {
                 formatted.lines().count()
             )
         }
+        // The Windows host compiles the UI before binding the streaming manifest (LLP 1016.000).
+        Err(error) if name == "apps/local-chat/app.contract" => {
+            assert_eq!(error.id, "ndjson-post-target", "{error}");
+            let after = contract::compile_path_source(path, &formatted).unwrap_err();
+            assert_eq!(error, after, "{name}: the target refusal changed");
+            let plan = contract::compile(&src).unwrap();
+            let formatted_plan = contract::compile(&formatted).unwrap();
+            assert_eq!(
+                plan.encode(),
+                formatted_plan.encode(),
+                "{name}: the plan changed"
+            );
+            format!("{name}: byte-identical plan and unchanged target refusal")
+        }
         Err(error)
             if name == "contract/corpus/origin-collection.contract"
                 || name == "contract/corpus/origin-collection-set.contract" =>
