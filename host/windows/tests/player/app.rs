@@ -199,6 +199,74 @@ fn seeded_player_advances_and_rejects_a_late_end() {
 }
 
 #[test]
+fn seeded_playlist_can_only_order_the_files_that_were_chosen() {
+    let root = tempfile::tempdir().unwrap();
+    let file = |name: &str| root.path().join(name);
+    let [list, intro, clip, other] = ["Mix.M3U8", "Intro.wav", "夜 空.MP4", "other.mp3"].map(file);
+    for path in [&intro, &clip, &other] {
+        std::fs::write(path, [0; 8]).unwrap();
+    }
+    let chosen = [intro.clone(), list.clone(), clip.clone()];
+    std::fs::write(&list, "\u{feff}夜 空.MP4\r\nIntro.wav\r\n").unwrap();
+    let queue = Playlist::open(&chosen).unwrap();
+    assert_eq!(queue.rows.len(), 2);
+    assert_eq!(queue.rows[0].1, "夜 空");
+    assert_eq!(queue.rows[1].1, "Intro");
+    assert!(Playlist::open(std::slice::from_ref(&list)).is_err());
+    for name in ["#EXTINF.wav", "A%20B.wav", " Intro.wav"] {
+        let selected = file(name);
+        std::fs::write(&selected, [0; 8]).unwrap();
+        std::fs::write(&list, name).unwrap();
+        assert!(Playlist::open(&[list.clone(), selected]).is_err());
+    }
+    std::fs::write(&list, "夜 空.MP4\nIntro.wav").unwrap();
+    assert!(Playlist::open(&[list.clone(), intro.clone()]).is_err());
+    for extra in [&list, &intro, &other] {
+        let mut paths = chosen.to_vec();
+        paths.push(extra.clone());
+        assert!(Playlist::open(&paths).is_err());
+    }
+    for body in [
+        "Intro.wav",
+        "Intro.wav\nIntro.wav",
+        "Intro.wav\nother.mp3",
+        "../Intro.wav\n夜 空.MP4",
+        "\\\\host\\Intro.wav\n夜 空.MP4",
+        "https://example.org/Intro.wav\n夜 空.MP4",
+        "#EXTM3U\nIntro.wav\n夜 空.MP4",
+        "Intro.wav\n\n夜 空.MP4",
+        "intro.wav\n夜 空.MP4",
+        "Intro.wav\0\n夜 空.MP4",
+    ] {
+        std::fs::write(&list, body).unwrap();
+        assert!(Playlist::open(&chosen).is_err(), "{body}");
+    }
+    std::fs::write(&list, [255]).unwrap();
+    assert!(Playlist::open(&chosen).is_err());
+    std::fs::write(&list, vec![b' '; 65537]).unwrap();
+    assert!(Playlist::open(&chosen).err().unwrap().contains("64 KiB"));
+}
+
+#[test]
+fn seeded_playlist_document_does_not_take_a_track_slot() {
+    let root = tempfile::tempdir().unwrap();
+    let list = root.path().join("Mix.m3u8");
+    let mut paths = vec![list.clone()];
+    let mut names = Vec::new();
+    for i in 0..=32 {
+        let name = format!("{i}.mp3");
+        let path = root.path().join(&name);
+        std::fs::write(&path, [0; 8]).unwrap();
+        paths.push(path);
+        names.push(name);
+        if i >= 31 {
+            std::fs::write(&list, names.join("\n")).unwrap();
+            assert_eq!(Playlist::open(&paths).is_ok(), i == 31);
+        }
+    }
+}
+
+#[test]
 fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("test.wav");
