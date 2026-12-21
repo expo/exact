@@ -49,7 +49,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -114,7 +114,7 @@ beforeAll(async () => {
         'row height=(position == 0 && metrics.width < 400 ? 96 : (growRow && position == 6 ? 108 : (position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)))) gap=8');
       authored = once(authored, 'height=96 flex=1', 'height="100%" flex=1');
     }
-    if (selection === '-variable-baked') {
+    if (selection === '-variable-baked' || selection === '-sibling-measured-baked') {
       authored = once(authored,'row height=96 gap=8',
         'row height=(position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)) gap=8');
       authored = once(authored, 'height=96 flex=1', 'height="100%" flex=1');
@@ -1094,23 +1094,25 @@ async function edgeRearm(page) {
 const countBindings = html => once(html, 'bindingCache=new Map()',
   'bindingCache=new Map(),bindings=window.bindingCount=()=>bindingCache.size');
 
-test('a cold sibling opens a windowed list with the current rows', async () => {
-  const key = 'element-release-sibling-baked';
-  const [home, detail] = published(key);
-  expect(detail).toContain('regionPaths=');
-  documents.set(key + '-probe', [home, countBindings(detail)]);
-  await withPage('element', 'release', async page => {
-    await page.getByTestId('more').click();
-    await page.getByTestId('show').click();
-    await page.getByTestId('row-0').waitFor();
-    expect((await mounted(page)).length, 'only the opening band is mounted').toBeLessThan(12);
-    await page.evaluate(() => { location.hash = 'row-95'; });
-    await fragmentLanding(page, 'row-95');
-    expect(await page.evaluate(() => window.bindingCount()), 'search releases unmounted bindings').toBeLessThan(96);
-    await page.getByTestId('card-190').click();
-    expect(await page.getByTestId('card-190').innerText()).toBe('Selected');
-  }, '-sibling-baked-probe', undefined, 'detail');
-});
+for (const [heightKind, suffix] of [['fixed', '-sibling-baked'], ['measured', '-sibling-measured-baked']]) {
+  test(`a cold sibling opens a windowed list after appending rows with ${heightKind} heights`, async () => {
+    const key = 'element-release' + suffix;
+    const [home, detail] = published(key);
+    expect(detail).toContain('regionPaths=');
+    documents.set(key + '-probe', [home, countBindings(detail)]);
+    await withPage('element', 'release', async page => {
+      await page.getByTestId('more').click();
+      await page.getByTestId('show').click();
+      await page.getByTestId('row-0').waitFor();
+      expect((await mounted(page)).length, 'only the opening band is mounted').toBeLessThan(12);
+      await page.evaluate(() => { location.hash = 'row-95'; });
+      await fragmentLanding(page, 'row-95');
+      expect(await page.evaluate(() => window.bindingCount()), 'search releases unmounted bindings').toBeLessThan(96);
+      await page.getByTestId('card-190').click();
+      expect(await page.getByTestId('card-190').innerText()).toBe('Selected');
+    }, suffix + '-probe', undefined, 'detail');
+  });
+}
 
 async function fragments(page, port) {
   if(!await page.evaluate(()=>location.hash))await page.evaluate(()=>{location.hash='row-839';});

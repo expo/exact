@@ -3,10 +3,11 @@ import { once } from './differential.mjs';
 
 export function fragmentSource(source, selection, port) {
   const stable = selection === '-fragment-stable-baked';
-  if (stable || selection === '-sibling-baked') {
+  const sibling = selection.startsWith('-sibling-');
+  if (stable || sibling) {
     source = once(source, 'key=position - prepended:', 'key=position:');
   }
-  if (selection === '-sibling-baked') {
+  if (sibling) {
     // A large detail view selects separate templates for the two routes.
     return once(source, '      else:', [
       '        button press=append testId="more":',
