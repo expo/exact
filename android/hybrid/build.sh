@@ -114,15 +114,19 @@ host_tool() (
 )
 android_recipe() {
     # The version script's contents matter. Its absolute producer path does not.
-    python3 -I - "$stage" "$1" "$links" "$profile" "$rustflags" "$cargo_feature_flags" <<'PYEOF'
+    python3 -I - "$stage" "$1" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
 import sys
 stage = Path(sys.argv[1])
 key = sha256()
 key.update(b"product" if sys.argv[3] else b"dynamic")
-for arg in sys.argv[4:]:
+for arg in sys.argv[4:-1]:
     key.update(arg.encode() + b"\0")
+# Preserve the published API 29 host recipes.
+minimum = sys.argv[-1]
+if minimum != "29":
+    key.update(b"min-sdk=" + minimum.encode() + b"\0")
 if sys.argv[3]:
     key.update(sha256(Path(sys.argv[3]).read_bytes()).digest())
 for path in (stage / "jni.map", Path(sys.argv[2])):
@@ -243,11 +247,6 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}"
 build_tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
 ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
-api_level="29"
-if [ -n "$world_game" ]; then
-    api_level="33"
-fi
-clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
@@ -299,7 +298,10 @@ require_build_tools() {
 }
 require_ndk() {
     [ -x "$clang" ] && return
-    echo "No Android NDK in $sdk/ndk has aarch64-linux-android$api_level-clang; run sdkmanager 'ndk;27.1.12297006'" >&2
+    echo "The Android NDK lacks aarch64-linux-android$api_level-clang. Set host.android.minSdkVersion to a supported API or install an NDK for API $api_level." >&2
+    if [ "$api_level" -le 35 ]; then
+        echo "Run sdkmanager 'ndk;27.1.12297006'" >&2
+    fi
     exit 2
 }
 require_kotlin() {
@@ -332,7 +334,11 @@ nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
-    stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
+    stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
+api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
+: "${api_level:?Update exact-android-tool to report the app minimum API}"
+clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
+[ "$installed" = 1 ] || require_ndk
 if [ -f "$nv_stage/src/ExactModules.json" ]; then
     cp "$nv_stage/src/ExactModules.json" "$stage/assets/"
 fi
@@ -681,10 +687,9 @@ sysroot=""
 if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sysroot 2>/dev/null || true); fi
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
-[ "$installed" = 1 ] || require_ndk
 if [ "$installed" = 1 ]; then
     if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
-        echo "No verified Android library for selection $selection ($profile) and these native links. Select a toolchain release with this host." >&2
+        echo "No verified Android library for selection $selection ($profile, minimum API $api_level) and these native links. Select a toolchain release with this host." >&2
         exit 1
     fi
 elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
@@ -1019,16 +1024,16 @@ if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
 fi
 printf '%s\0' "$@" > "$stage/kt-sources.list"
 
-# The only app inputs used to compile the Android host are its selected features.
-# A class hit restores both jars together. It never restores providers, SDKs, R or DEX.
+# Only the DEX depends on the minimum API. A class hit restores both host jars
+# together and never restores providers, SDKs, R or DEX.
 host_product() {
     EXACT_HOST_CACHE="${storage:-$root/target/android}" python3 -I - "$1" "$2" "$stage" "$nv_stage" "$root" "$kotlinc" \
-        "$kotlin_compiler_cp" "$kotlin_stdlib" "$android_jar" "$r8_jar" <<'PYEOF'
+        "$kotlin_compiler_cp" "$kotlin_stdlib" "$android_jar" "$r8_jar" "$api_level" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
 import os, shutil, sys, tempfile
 
-kind, mode, stage, modules, root, runner, compiler_cp, stdlib, android, r8 = sys.argv[1:]
+kind, mode, stage, modules, root, runner, compiler_cp, stdlib, android, r8, minimum = sys.argv[1:]
 stage, modules, root = Path(stage), Path(modules), Path(root)
 if any(os.getenv(k) for k in ("JAVACMD", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
                                "JDK_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER",
@@ -1067,6 +1072,8 @@ for language in ["kt", "java"]:
         inputs.extend(Path(os.fsdecode(p)) for p in sources.read_bytes().split(b"\0") if p)
 
 key = sha256(kind.encode())
+if kind == "dex":
+    key.update(minimum.encode())
 for path in inputs:
     key.update(os.fsencode(path) + b"\0")
     digest = sha256()
@@ -1320,14 +1327,14 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, game, cleartext = sys.argv[1:]
+source, output, package, label, game, cleartext, minimum = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
+xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if game:
-    xml = xml.replace('android:minSdkVersion="29"', 'android:minSdkVersion="33"')
     xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
