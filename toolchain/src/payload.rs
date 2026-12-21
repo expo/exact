@@ -73,9 +73,6 @@ fn u16_le(b: &[u8], at: usize) -> Option<u16> {
 fn u32_le(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
-fn u32_be(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
 fn u64_le(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
@@ -781,65 +778,41 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
     if bytes.len() < 32 {
         return Err(bad(path, "truncated 64-bit Mach-O header", fix));
     }
-    let magic_be = u32_be(bytes, 0).unwrap();
-    let le = match magic_be {
-        0xCFFA_EDFE => true,
-        0xFEED_FACF => false,
+    let word = match bytes[..4] {
+        [0xcf, 0xfa, 0xed, 0xfe] => u32::from_le_bytes,
+        [0xfe, 0xed, 0xfa, 0xcf] => u32::from_be_bytes,
         _ => return Err(bad(path, "not a 64-bit Mach-O binary", fix)),
     };
-    let r32 = |at: usize| {
-        if le {
-            u32_le(bytes, at)
-        } else {
-            u32_be(bytes, at)
-        }
-    };
-    let cputype = r32(4).unwrap();
+    let read = |data: &[u8], at: usize| word(data[at..at + 4].try_into().unwrap());
+    let cputype = read(bytes, 4);
     if cputype != CPU_TYPE_ARM64 {
-        return Err(bad(
-            path,
-            format!("Mach-O cputype 0x{cputype:08x} is not ARM64"),
-            fix,
-        ));
+        let detail = format!("Mach-O cputype 0x{cputype:08x} is not ARM64");
+        return Err(bad(path, detail, fix));
     }
-    let ncmds = r32(16).unwrap() as usize;
-    let sizeofcmds = r32(20).unwrap() as usize;
-    let cmds_end = 32usize
-        .checked_add(sizeofcmds)
-        .filter(|&end| end <= bytes.len())
+    let mut commands = bytes[32..]
+        .get(..read(bytes, 20) as usize)
         .ok_or_else(|| bad(path, "Mach-O load commands exceed file bounds", fix))?;
-    if policy == MachoPolicy::MacHost {
-        return Ok(());
-    }
-    let (want_platform, reject_code_signature, rust_device_object) = match policy {
-        MachoPolicy::IosArchiveOrBinary => (PLATFORM_IOS, false, false),
-        MachoPolicy::IosUnsigned { simulator, object } => {
-            if object && r32(12) != Some(MH_OBJECT) {
-                return Err(bad(path, "expected a relocatable Mach-O object", REPACK));
-            }
-            (
-                if simulator {
-                    PLATFORM_IOSSIMULATOR
-                } else {
-                    PLATFORM_IOS
-                },
-                true,
-                !simulator && object && path == "apple/modules/libExactSession.a",
-            )
-        }
-        MachoPolicy::MacHost => unreachable!(),
+    let (simulator, object) = match policy {
+        MachoPolicy::MacHost => return Ok(()),
+        MachoPolicy::IosArchiveOrBinary => (false, false),
+        MachoPolicy::IosUnsigned { simulator, object } => (simulator, object),
     };
+    if object && read(bytes, 12) != MH_OBJECT {
+        return Err(bad(path, "expected a relocatable Mach-O object", REPACK));
+    }
+    let rust_device_object = !simulator && object && path == "apple/modules/libExactSession.a";
     let mut found_platform = false;
-    let mut pos = 32usize;
-    for _ in 0..ncmds {
-        if pos + 8 > cmds_end {
+    for _ in 0..read(bytes, 16) {
+        if commands.len() < 8 {
             return Err(bad(path, "truncated Mach-O load command", fix));
         }
-        let cmd = r32(pos).unwrap();
-        let cmdsize = r32(pos + 4).unwrap() as usize;
-        if cmdsize < 8 || pos.checked_add(cmdsize).is_none_or(|end| end > cmds_end) {
+        let cmd = read(commands, 0);
+        let cmdsize = read(commands, 4) as usize;
+        if !(8..=commands.len()).contains(&cmdsize) {
             return Err(bad(path, "invalid Mach-O load command size", fix));
         }
+        let (command, rest) = commands.split_at(cmdsize);
+        commands = rest;
         if cmd == LC_VERSION_MIN_MACOSX {
             return Err(bad(
                 path,
@@ -847,7 +820,7 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
                 "compile with the matching iOS SDK and target triple",
             ));
         }
-        if reject_code_signature && cmd == LC_CODE_SIGNATURE {
+        if policy != MachoPolicy::IosArchiveOrBinary && cmd == LC_CODE_SIGNATURE {
             return Err(bad(
                 path,
                 "prebuilt iOS host binary carries LC_CODE_SIGNATURE",
@@ -861,7 +834,7 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
             if !rust_device_object
                 || found_platform
                 || cmdsize != 16
-                || !(0x0007_0000..0x000C_0000).contains(&r32(pos + 8).unwrap())
+                || !(0x0007_0000..0x000C_0000).contains(&read(command, 8))
             {
                 return Err(bad(path, "unexpected LC_VERSION_MIN_IPHONEOS", fix));
             }
@@ -874,30 +847,28 @@ fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()
             if cmdsize < 12 {
                 return Err(bad(path, "truncated LC_BUILD_VERSION command", fix));
             }
-            let platform = r32(pos + 8).unwrap();
-            if platform != want_platform {
-                let (expected_label, remedy) = if want_platform == PLATFORM_IOS {
-                    (
-                        "iOS=2",
-                        "compile for iphoneos (aarch64-apple-ios), not macOS or iOS Simulator",
-                    )
-                } else {
-                    (
-                        "iOS Simulator=7",
-                        "compile for iphonesimulator (aarch64-apple-ios-sim), not macOS or iOS device",
-                    )
-                };
-                return Err(bad(
-                    path,
-                    format!(
-                        "iOS payload carries LC_BUILD_VERSION platform {platform} (expected {expected_label})"
-                    ),
-                    remedy,
-                ));
+            let platform = read(command, 8);
+            let (expected, label, remedy) = if simulator {
+                (
+                    PLATFORM_IOSSIMULATOR,
+                    "iOS Simulator=7",
+                    "compile for iphonesimulator (aarch64-apple-ios-sim), not macOS or iOS device",
+                )
+            } else {
+                (
+                    PLATFORM_IOS,
+                    "iOS=2",
+                    "compile for iphoneos (aarch64-apple-ios), not macOS or iOS Simulator",
+                )
+            };
+            if platform != expected {
+                let detail = format!(
+                    "iOS payload carries LC_BUILD_VERSION platform {platform} (expected {label})"
+                );
+                return Err(bad(path, detail, remedy));
             }
             found_platform = true;
         }
-        pos += cmdsize;
     }
     if !found_platform {
         return Err(bad(
