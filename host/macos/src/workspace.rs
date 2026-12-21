@@ -1,6 +1,6 @@
 //! Manifest opt-ins for the native document workspace (LLP 1115.002).
 use crate::MacosAppConfig;
-use exact_apple_tool::{reject_if, selection::appkit::workspace_columns};
+use exact_apple_tool::reject_if;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -43,7 +43,7 @@ impl MacosAppConfig {
     }
 
     pub(crate) fn workspace_columns(&self, plan: &Plan) -> Result<Vec<String>, String> {
-        use exact_core_plan::{node_bindings, BindingKey};
+        use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
         use exact_schema::{NodeType, PropId};
         use NodeType::{Control, TextInput, View};
         let Some(w) = &self.workspace else {
