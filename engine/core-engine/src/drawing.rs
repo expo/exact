@@ -538,12 +538,16 @@ where
         }
     }
 
-    fn wrap_ordinary(&mut self, cap: Capability, target: &str) -> DrawingCapability {
+    fn wrap_ordinary(&mut self, cap: Capability, _target: &str) -> DrawingCapability {
         #[cfg(exact_app_calls)]
-        self.resources.issued(cap.info().ticket, target);
-        #[cfg(not(exact_app_calls))]
-        let _ = target;
+        self.resources.issued(cap.ticket(), _target);
         DrawingCapability(Door::Ordinary(cap, self.incarnation.stamp().clone()))
+    }
+
+    /// An app call belongs to both its drawing instance and the underlying Core session.
+    pub fn accepts_reply(&self, capability: &DrawingCapability) -> bool {
+        matches!(&capability.0, Door::Ordinary(cap, stamp)
+            if stamp == self.incarnation.stamp() && self.core.check_reply_admitted(cap).is_ok())
     }
 
     fn committed_inputs(&mut self) {
@@ -1110,13 +1114,11 @@ where
                 if cap.info().session == self.core.view.scene.session()
                     && incarnation != self.incarnation.stamp()
                 {
-                    return self
-                        .core
-                        .record_external_delivery(cap.info().ticket, Verdict::StaleGeneration);
+                    return self.record_external_delivery(cap.ticket(), Verdict::StaleGeneration);
                 }
                 let verdict = self.core.deliver(cap, reply);
                 #[cfg(exact_app_calls)]
-                self.resources.settled(cap.info().ticket);
+                self.resources.settled(cap.ticket());
                 self.committed_inputs();
                 verdict
             }
@@ -1285,16 +1287,6 @@ where
 
     fn take_canvas_revision(&mut self) -> Result<Option<CanvasPublication>, String> {
         self.publish_canvas(false, Engine::take_revision)
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreDrawing<true, EDITS, ROUTES, SELECT>
-{
-    /// An app call belongs to both its drawing instance and the underlying Core session.
-    pub fn accepts_reply(&self, capability: &DrawingCapability) -> bool {
-        matches!(&capability.0, Door::Ordinary(cap, stamp)
-            if stamp == self.incarnation.stamp() && self.core.accepts_reply(cap))
     }
 }
 
