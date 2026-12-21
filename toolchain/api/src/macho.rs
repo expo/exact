@@ -42,10 +42,47 @@ pub fn names_file(path: &Path) -> bool {
     path.file_name().is_some() && !raw.ends_with(b"/") && !raw.ends_with(b"/.")
 }
 
-/// Whether a reusable template may hold an entry at `inside`, a path within its bundle.
-/// A directory may not stand where the stamper writes a file. A device build signs
-/// each entry of `Frameworks` as a framework, which only a per-app link supplies.
+/// A flat iOS bundle holds its resources at the root. A top-level Resources
+/// directory makes codesign look for nested code among the other files.
+pub fn ios_bundle_path(inside: &Path, directory: bool) -> &Path {
+    let mut parts = inside.iter();
+    let first = parts.next().unwrap_or_default();
+    let rest = parts.as_path();
+    if first.eq_ignore_ascii_case("Resources") && (directory || rest.file_name().is_some()) {
+        rest
+    } else {
+        inside
+    }
+}
+
+/// Check each entry before copying. A resource lifted to the root must have
+/// its own name there, distinct from the executable and the files we stamp.
+pub fn ios_template_source(src: &Path, inside: &Path, directory: bool, device: bool) -> bool {
+    let output = ios_bundle_path(inside, directory);
+    let lifted = output != inside;
+    if lifted && output.parent() == Some(Path::new("")) {
+        let Some(root) = src.ancestors().nth(2) else {
+            return false;
+        };
+        let name = output.as_os_str();
+        let free = std::fs::read_dir(root).is_ok_and(|mut entries| {
+            entries.all(|entry| entry.is_ok_and(|e| !e.file_name().eq_ignore_ascii_case(name)))
+        });
+        // A volume may also treat two Unicode spellings as the same entry.
+        if !free || root.join(name).symlink_metadata().is_ok() {
+            return false;
+        }
+    }
+    allowed(output, directory, device, lifted)
+}
+
+/// Check a path in the assembled bundle before signing it.
 pub fn ios_template_entry(inside: &Path, directory: bool, device: bool) -> bool {
+    allowed(inside, directory, device, false)
+}
+
+// A device build signs each entry of Frameworks as a framework. Only a per-app link supplies them.
+fn allowed(inside: &Path, directory: bool, device: bool, lifted: bool) -> bool {
     let mut names = inside.iter().map(|name| name.to_string_lossy());
     let first = names.next().unwrap_or_default().to_ascii_lowercase();
     let nested = names.next().is_some();
@@ -60,8 +97,9 @@ pub fn ios_template_entry(inside: &Path, directory: bool, device: bool) -> bool 
             | "vectors.bin"
             | "exact-cohort.json"
     );
-    !inside.file_name().is_some_and(reserved_ios_entry)
-        && !(directory && !nested && stamped)
+    !(directory && first == "resources")
+        && !inside.file_name().is_some_and(reserved_ios_entry)
+        && !((directory || lifted) && !nested && stamped)
         && !(device && first == "frameworks" && (nested || !directory))
 }
 
@@ -84,13 +122,15 @@ pub fn ios_resource(bytes: &[u8], executable: bool) -> bool {
         && !bytes.starts_with(b"#!")
 }
 
-// Entry width and byte order of the architecture table.
-fn fat_format(bytes: &[u8]) -> Option<(usize, bool)> {
+// Entry width and field readers for each architecture table format.
+type FatFormat = (usize, fn([u8; 4]) -> u32, fn([u8; 8]) -> u64);
+
+fn fat_format(bytes: &[u8]) -> Option<FatFormat> {
     match magic(bytes)? {
-        0xcafe_babe => Some((20, true)),
-        0xbeba_feca => Some((20, false)),
-        0xcafe_babf => Some((32, true)),
-        0xbfba_feca => Some((32, false)),
+        0xcafe_babe => Some((20, u32::from_be_bytes, u64::from_be_bytes)),
+        0xbeba_feca => Some((20, u32::from_le_bytes, u64::from_le_bytes)),
+        0xcafe_babf => Some((32, u32::from_be_bytes, u64::from_be_bytes)),
+        0xbfba_feca => Some((32, u32::from_le_bytes, u64::from_le_bytes)),
         _ => None,
     }
 }
@@ -102,18 +142,8 @@ pub fn visit_slices<E>(
     invalid: impl Fn(&'static str) -> E,
     mut visit: impl FnMut(u32, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
-    let Some((width, big)) = fat_format(bytes) else {
+    let Some((width, word, long)) = fat_format(bytes) else {
         return visit(CPU_TYPE_ARM64, bytes);
-    };
-    let word = if big {
-        u32::from_be_bytes
-    } else {
-        u32::from_le_bytes
-    };
-    let long = if big {
-        u64::from_be_bytes
-    } else {
-        u64::from_le_bytes
     };
     let header = bytes
         .get(..8)

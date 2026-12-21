@@ -58,14 +58,10 @@ fn u64_le(b: &[u8], at: usize) -> Option<u64> {
 }
 
 fn is_metadata_path(rel: &str) -> bool {
-    Path::new(rel)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            METADATA_EXTENSIONS
-                .iter()
-                .any(|m| ext.eq_ignore_ascii_case(m))
-        })
+    let ext = Path::new(rel).extension().unwrap_or_default();
+    METADATA_EXTENSIONS
+        .iter()
+        .any(|name| ext.eq_ignore_ascii_case(name))
 }
 
 fn is_android_so_path(rel: &str) -> bool {
@@ -109,6 +105,7 @@ struct AppleManifest {
 struct Template {
     bundle_dir: PathBuf,
     executable_name: PathBuf,
+    executable_sha256: String,
     ledger_path: Option<PathBuf>,
 }
 
@@ -119,11 +116,9 @@ impl AppleManifest {
         let mut manifest: Self = serde_json::from_slice(bytes).map_err(|e| bad(rel, e, fix))?;
         for host in &mut manifest.hosts {
             if !macho::names_file(&host.executable_name) {
-                return Err(bad(
-                    rel,
-                    format!("invalid executable name {:?}", host.executable_name),
-                    "name the executable file without a trailing slash or dot component",
-                ));
+                let reason = format!("invalid executable name {:?}", host.executable_name);
+                let fix = "name the executable file without a trailing slash or dot component";
+                return Err(bad(rel, reason, fix));
             }
             let paths = [&mut host.bundle_dir, &mut host.executable_name];
             for path in paths.into_iter().chain(&mut host.ledger_path) {
@@ -137,27 +132,43 @@ impl AppleManifest {
         Ok(manifest)
     }
 
-    /// How many templates list the entry as their executable, and whether any holds it
+    /// The digests templates claim for this executable and whether any holds it
     /// as a resource. The stamper copies nothing beside a template, so the template rule
     /// stops there. No pack publishes a signature directory anywhere.
-    fn claims(&mut self, rel: &str, directory: bool, device: bool) -> Result<(usize, bool)> {
+    fn claims(
+        &mut self,
+        src: &Path,
+        rel: &str,
+        directory: bool,
+        device: bool,
+    ) -> Result<(Vec<&str>, bool)> {
         let path = Path::new(rel);
         let refuse = || bad(rel, "reserved iOS host entry", REMOVE_CODE);
         let seal = Path::new(&rel.to_ascii_lowercase()).ends_with("_codesignature");
-        let (mut listed, mut resource) = (0, false);
+        let (mut listed, mut resource) = (Vec::new(), false);
+        let mut ledger = false;
         for host in &mut self.hosts {
             // Only the exact archive name can satisfy a ledger reference.
             if !directory && host.ledger_path.as_deref() == Some(path) {
+                ledger = true;
                 host.ledger_path = None;
             }
             if let Ok(inside) = path.strip_prefix(&host.bundle_dir) {
-                if !macho::ios_template_entry(inside, directory, device) {
+                if !macho::ios_template_source(src, inside, directory, device) {
                     return Err(refuse());
                 }
-                let executable = inside == host.executable_name;
-                listed += usize::from(executable);
-                resource |= !executable && inside.file_name().is_some();
+                if inside == host.executable_name {
+                    listed.push(host.executable_sha256.as_str());
+                } else {
+                    resource |= inside.file_name().is_some();
+                }
             }
+        }
+        if ledger {
+            let bytes = fs::read(src).map_err(|e| read_err(rel, e))?;
+            let fix = "regenerate the ledger as a JSON map of names to byte counts";
+            serde_json::from_slice::<BTreeMap<String, u64>>(&bytes)
+                .map_err(|e| bad(rel, e, fix))?;
         }
         seal.then(refuse).map_or(Ok((listed, resource)), Err)
     }
@@ -201,11 +212,7 @@ impl ModuleKit {
         } else if name.ends_with(".o") {
             verify_slice(CPU_TYPE_ARM64, bytes, path, policy)?;
         } else if !swift_metadata_matches(name, bytes, simulator) {
-            return Err(bad(
-                path,
-                "expected matching ARM64 Swift module metadata",
-                REPACK,
-            ));
+            return Err(bad(path, "expected matching ARM64 Swift metadata", REPACK));
         }
         self.files.insert(name.to_owned(), crate::digest(bytes));
         Ok(())
@@ -222,9 +229,7 @@ impl ModuleKit {
             || index.commit != host.commit
             || !crate::hex(&host.commit, 40)
         {
-            return Err(invalid(
-                "module ABI, commit or target differs from the host",
-            ));
+            return Err(invalid("module ABI, commit or target mismatch"));
         }
         if self.files.len() != IOS_MODULE_INPUTS.len() || index.files != self.files {
             return Err(invalid("incomplete or mismatched module kit inventory"));
@@ -235,16 +240,12 @@ impl ModuleKit {
 
 fn swift_metadata_matches(name: &str, bytes: &[u8], simulator: bool) -> bool {
     let (module, extension) = name.split_once('.').unwrap();
+    let suffix = if simulator { "-simulator" } else { "" };
     let target_ok = |triple: &str| {
-        let Some(ios) = triple.strip_prefix("arm64-apple-ios") else {
-            return false;
-        };
-        let Some(version) = ios.strip_suffix(if simulator { "-simulator" } else { "" }) else {
-            return false;
-        };
-        version
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        let ios = triple.strip_prefix("arm64-apple-ios");
+        let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        ios.and_then(|s| s.strip_suffix(suffix))
+            .is_some_and(|v| v.split('.').all(numeric))
     };
     if extension == "swiftmodule" {
         // In a serialized Swift module the module name precedes the target.
@@ -315,27 +316,19 @@ pub fn verify_directory(
 
 fn managed_command(rel: &str, target: &str) -> bool {
     let windows = target == Target::WindowsX64.tag();
-    let matches = |name: &str| {
-        if windows {
-            rel.eq_ignore_ascii_case(name)
-        } else {
-            rel == name
-        }
+    let (cargo, linker) = if windows {
+        ("rust/bin/cargo.exe", "rust-lld.exe")
+    } else {
+        ("rust/bin/cargo", "rust-lld")
     };
-    if matches(crate::component_entry(Component::ManagedRust, target))
-        || matches(if windows {
-            "rust/bin/cargo.exe"
-        } else {
-            "rust/bin/cargo"
-        })
-    {
-        return true;
-    }
-    let linker = if windows { "rust-lld.exe" } else { "rust-lld" };
-    rel.rsplit('/')
-        .next()
-        .is_some_and(|file| file.eq_ignore_ascii_case(linker))
-        && matches(&format!("rust/lib/rustlib/{target}/bin/{linker}"))
+    let matches = |name: &str| rel == name || windows && rel.eq_ignore_ascii_case(name);
+    matches(crate::component_entry(Component::ManagedRust, target))
+        || matches(cargo)
+        || (rel
+            .rsplit('/')
+            .next()
+            .is_some_and(|file| file.eq_ignore_ascii_case(linker))
+            && matches(&format!("rust/lib/rustlib/{target}/bin/{linker}")))
 }
 
 fn read_err(rel: &str, e: std::io::Error) -> Refusal {
@@ -348,17 +341,11 @@ fn read_err(rel: &str, e: std::io::Error) -> Refusal {
 
 fn read_prefix<const N: usize>(path: &Path, rel: &str) -> Result<([u8; N], usize)> {
     use std::io::Read;
-    let mut file = fs::File::open(path).map_err(|e| read_err(rel, e))?;
-    let (mut buf, mut filled) = ([0u8; N], 0usize);
-    while filled < N {
-        match file.read(&mut buf[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(read_err(rel, e)),
-        }
-    }
-    Ok((buf, filled))
+    let fail = |e| read_err(rel, e);
+    let file = fs::File::open(path).map_err(fail)?;
+    let mut buf = [0; N];
+    let n = std::io::copy(&mut file.take(N as u64), &mut &mut buf[..]).map_err(fail)?;
+    Ok((buf, n as usize))
 }
 
 fn verify_walk(
@@ -383,24 +370,22 @@ fn verify_walk(
     paths.sort_unstable_by(|a, b| (!first(a), a).cmp(&(!first(b), b)));
     for path in paths {
         let name = crate::archive_name(root, &path).map_err(|e| {
-            bad(
-                &path.display().to_string(),
-                e.reason,
-                "use relative UTF-8 archive paths without colons or backslashes",
-            )
+            let fix = "use relative UTF-8 archive paths without colons or backslashes";
+            bad(&path.to_string_lossy(), e.reason, fix)
         })?;
         let rel = name.as_str();
         let meta = fs::symlink_metadata(&path).map_err(|e| read_err(rel, e))?;
         if crate::is_link(&meta) {
-            return Err(bad(
-                rel,
-                "symlink or reparse point is forbidden in a toolchain payload",
-                "copy the target regular file instead of staging a symlink",
-            ));
+            let fix = "copy the target regular file instead of staging a symlink";
+            return Err(bad(rel, "symlink or reparse point in payload", fix));
+        }
+        if !meta.is_dir() && !meta.is_file() {
+            let fix = "stage only regular files before packing";
+            return Err(bad(rel, "non-regular file in payload", fix));
         }
         let (listed, held) = match apple_dev {
-            true => checked.host.claims(rel, meta.is_dir(), device)?,
-            false => (0, false),
+            true => checked.host.claims(&path, rel, meta.is_dir(), device)?,
+            false => (Vec::new(), false),
         };
         if apple_dev && rel == "apple/modules" {
             if !meta.is_dir() {
@@ -414,13 +399,6 @@ fn verify_walk(
             }
             verify_walk(component, root, &path, target, strict_host, checked)?;
             continue;
-        }
-        if !meta.is_file() {
-            return Err(bad(
-                rel,
-                "non-regular file is forbidden in a toolchain payload",
-                "stage only regular files before packing",
-            ));
         }
         let read_all = || fs::read(&path).map_err(|e| read_err(rel, e));
         match component {
@@ -453,18 +431,24 @@ fn verify_walk(
                     checked.host = AppleManifest::read(&read_all()?, rel)?;
                 } else if rel.ends_with(".swiftmodule") || rel.ends_with(".swiftinterface") {
                     return Err(bad(rel, "Swift module outside the module kit", REPACK));
-                } else if listed != 0 || !resource(&path, &meta, rel, held)? {
+                } else if !listed.is_empty() {
                     if held {
-                        let fix = if listed == 0 { REMOVE_CODE } else { SEPARATE };
-                        return Err(bad(rel, "unlisted code in iOS host", fix));
+                        return Err(bad(rel, "unlisted code in iOS host", SEPARATE));
                     }
-                    let policy = if listed == 0 {
-                        MachoPolicy::IosUnsigned { simulator }
-                    } else {
-                        MachoPolicy::IosTemplate { simulator }
-                    };
-                    verify_macho(&read_all()?, rel, policy, false)?;
-                    checked.mobile += listed;
+                    let bytes = read_all()?;
+                    let policy = MachoPolicy::IosTemplate { simulator };
+                    verify_macho(&bytes, rel, policy, false)?;
+                    let digest = crate::digest(&bytes);
+                    if listed.iter().any(|&sha| sha != digest) {
+                        let fix = "set executable_sha256 to the SHA-256 of the unsigned executable";
+                        return Err(bad(rel, "stale digest in apple/manifest.json", fix));
+                    }
+                    checked.mobile += listed.len();
+                } else if !resource(&path, &meta, rel, held)? {
+                    if held {
+                        return Err(bad(rel, "unlisted code in iOS host", REMOVE_CODE));
+                    }
+                    verify_ios_unsigned_binary(&read_all()?, rel, simulator)?;
                 }
             }
             Component::Core
@@ -797,11 +781,8 @@ fn verify_bsd_archive(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<(
             .map_err(|_| bad(path, "non-UTF-8 archive member size", fix))?
             .trim();
         let member_size: usize = size_str.parse().map_err(|_| {
-            bad(
-                path,
-                format!("invalid archive member size {size_str:?}"),
-                fix,
-            )
+            let reason = format!("invalid archive member size {size_str:?}");
+            bad(path, reason, fix)
         })?;
         let data_start = pos + 60;
         let data_end = data_start

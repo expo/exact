@@ -114,6 +114,8 @@ enum Input {
     Runnable(&'static [u8]),
     /// Bytes made for the row's SDK, with mode 0644.
     Made(fn(SdkTarget) -> Vec<u8>),
+    /// Executable as listed in the pack and as sealed by the signer.
+    Executable(&'static str, &'static str),
     Directory,
     /// A link to the template's executable.
     Link,
@@ -197,6 +199,7 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         "NN NN",
         Plain,
     ),
+    ("plist_code", "Info.plist", Made(plain), "NN NN", Plain),
     ("disguised", "Data/Info.plist", Made(plain), "NN NN", Plain),
     (
         "signed",
@@ -291,7 +294,43 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         Plain,
     ),
     ("bundle", "Art.bundle/a.txt", Data(b"abc"), "YY YY", Worked),
-    // Ad hoc signing refuses a top-level `Resources` directory. Neither check signs.
+    // A top-level Resources directory changes how codesign interprets the bundle.
+    (
+        "resources_file",
+        "Resources",
+        Data(b"file"),
+        "YY YY",
+        Worked,
+    ),
+    ("empty_resources", "Resources/a", Directory, "YY YY", Plain),
+    (
+        "resource_collision",
+        "Resources/Hello",
+        Data(b"x"),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "resource_case",
+        "Resources/hello",
+        Data(b"x"),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "resource_plan",
+        "Resources/hello.plan",
+        Data(b"x"),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "resource_nested",
+        "Resources/Resources/x",
+        Data(b"x"),
+        "NN NN",
+        Plain,
+    ),
     (
         "resources",
         "Resources/Art.bundle/a.txt",
@@ -501,6 +540,42 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         Plain,
     ),
     (
+        "ledger_missing",
+        "",
+        Edit(|_, m| m["hosts"][0]["ledger_path"] = "apple/missing.json".into()),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "ledger_digest",
+        "",
+        Edit(|root, m| {
+            let path = "apple/ledger.json";
+            m["hosts"][0]["ledger_path"] = path.into();
+            let stale = serde_json::json!({"executable_sha256": "0".repeat(64)});
+            fs::write(root.join(path), stale.to_string()).unwrap();
+        }),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "stale_digest",
+        "",
+        Edit(|_, m| m["hosts"][0]["executable_sha256"] = "0".repeat(64).into()),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "shared_digest",
+        "",
+        Edit(|root, m| {
+            spare(root, m, None, "Hello");
+            m["hosts"][1]["executable_sha256"] = "0".repeat(64).into();
+        }),
+        "NY NY",
+        Stricter("The catalogue checks each digest even when two templates share the file."),
+    ),
+    (
         "ledger_shared",
         "",
         Edit(|r, m| ledger(r, m, 0, "ledger.json", "./ledger.json")),
@@ -547,6 +622,41 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         "",
         Edit(|r, m| ledger(r, m, 0, "ledger.json", "spare")),
         "NN NN",
+        Plain,
+    ),
+    (
+        "exe_resources",
+        "",
+        Executable("Resources/bin/Hello", "bin/Hello"),
+        "YY YY",
+        Plain,
+    ),
+    (
+        "single_separator",
+        "",
+        Executable("bin/Hello", "bin/Hello"),
+        "YY YY",
+        Plain,
+    ),
+    (
+        "double_separator",
+        "",
+        Executable("bin//Hello", "bin/Hello"),
+        "YY YY",
+        Plain,
+    ),
+    (
+        "exe_nfc",
+        "",
+        Executable("Héllo", "He\u{301}llo"),
+        "YY YY",
+        Plain,
+    ),
+    (
+        "exe_nfd",
+        "",
+        Executable("He\u{301}llo", "He\u{301}llo"),
+        "YY YY",
         Plain,
     ),
     (
@@ -737,7 +847,10 @@ fn build(root: &Path, sdk: SdkTarget, place: &str, input: &Input) {
     };
     let main = made.clone().filter(|_| place.is_empty());
     let main = main.unwrap_or_else(|| plain(sdk));
-    write(&bundle.join("Hello"), &main, 0o755);
+    if let Executable(listed, _) = input {
+        host.executable_name = listed.to_string();
+    }
+    write(&bundle.join(&host.executable_name), &main, 0o755);
     host.executable_sha256 = sha256_hex(&main);
     host.host_bytes = main.len() as u64;
     let path = match place.strip_prefix("@/") {
@@ -828,16 +941,60 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
                 assert!(!bundle.exists(), "{name}: {refusal}");
             } else if matches!(input, Clean) {
                 // A template directory may not take the name of a file the stamper wrote.
-                for entry in fs::read_dir(bundle).unwrap() {
+                for entry in fs::read_dir(&bundle).unwrap() {
                     let written = entry.unwrap().file_name();
                     let free = ios_template_entry(Path::new(&written), true, false);
                     assert_eq!(free, written == "Hello", "{written:?}");
                 }
             }
+            if let Ok(result) = &stamped {
+                if let Executable(_, output) = input {
+                    let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+                    let entry = format!("<key>CFBundleExecutable</key><string>{output}</string>");
+                    if !plist.contains(&entry)
+                        || result.product.executable.as_os_str() != bundle.join(output)
+                        || fs::read(bundle.join(output)).unwrap() != plain(sdk)
+                        || result
+                            .product
+                            .ledger
+                            .contains_key(&format!("resource:{output}"))
+                    {
+                        wrong.push(format!(
+                            "{name} {sdk:?}: expected one executable at {output}"
+                        ));
+                    }
+                }
+                if *place == "Resources" {
+                    assert_eq!(fs::read(bundle.join(place)).unwrap(), b"file");
+                }
+                if let Some(flat) = place.strip_prefix("Resources/") {
+                    if bundle.join("Resources").exists() {
+                        wrong.push(format!("{name} {sdk:?}: Resources prevents ad hoc signing"));
+                    } else if let Data(bytes) = input {
+                        assert_eq!(fs::read(bundle.join(flat)).unwrap(), *bytes);
+                    }
+                }
+            }
             if let Err(refusal) = packed {
                 assert_eq!(refusal.code, "toolchain.payload-invalid", "{name}");
+                let remedy = refusal.remedy.expect(name);
+                match *name {
+                    "ledger_missing" => assert!(
+                        refusal.reason.starts_with("apple/missing.json:")
+                            && remedy.contains("ledger_path")
+                    ),
+                    "ledger_digest" => assert!(
+                        refusal.reason.starts_with("apple/ledger.json:")
+                            && remedy.contains("byte counts")
+                    ),
+                    "stale_digest" | "shared_digest" => assert!(
+                        refusal.reason.contains("Hello.app/Hello:")
+                            && remedy.contains("executable_sha256")
+                    ),
+                    _ => {}
+                }
                 // A refusal that names an entry to remove admits the pack without it.
-                if refusal.remedy.expect(name).starts_with("remove this entry") {
+                if remedy.starts_with("remove this entry") {
                     let entry = pack.join(refusal.reason.split(": ").next().unwrap());
                     if entry.is_dir() {
                         fs::remove_dir_all(entry).unwrap();
