@@ -630,6 +630,21 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To find a formula, start with the grid in [Market.tsv](../../apps/sheet/Market.tsv).
+Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
+D2 should be selected. Find searches the text shown in cells, including
+columns off screen. It ignores case. Press F3 or Shift+F3 in the grid
+to move between matches. Both directions wrap.
+
+Ctrl+F also works in **New value or formula**. Escape leaves Find
+after a miss. F3 and Shift+F3 also work in either editor. While an
+input method is composing text, finish the composition first.
+
+Escape in the grid restores the selection you had before searching.
+If you had a draft, **Back to** also takes you there. Click a cell or
+move with the arrows to choose a new destination. Only applying the
+draft changes the table.
+
 To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
 Select B2 and hold Shift while pressing Down four times. Choose
 **Sort rows**. Check that the panel says **Sort A2:G6 by B**. Leave
@@ -966,12 +981,21 @@ While editing the filter, Ctrl+A and Ctrl+C act on its text.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
-8,192 pixels per side and 4,194,304 pixels in total. The dimensions
-above the preview include rotation and describe the original image.
+8,192 pixels per side and 4,194,304 pixels in total. Files also
+accepts sequential JPEGs up to 16,777,216 pixels in grayscale or
+RGB. The dimensions above the preview include rotation and describe
+the original image.
 Select the file with the arrows and press Enter. Press Enter again
 or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
+
+In an image preview, choose **Expand** or press Ctrl+Enter. Left and
+Right move through pictures on the filtered page. Home and End jump
+to the first and last picture on that page. You can move past an
+unreadable file. Press Escape to return to the list or the matching
+group in Photos. Files reloads that group's thumbnails when you
+return. Press Escape again to hide the preview.
 
 In a text preview, choose **Expand** or press Ctrl+Enter. Page Down,
 Page Up, Home, End and the vertical arrows now scroll the text.
@@ -1020,7 +1044,16 @@ Bind the key to one `image` with explicit dimensions and
 `object-fit="contain"`, as in [Files](../../apps/files/app.contract).
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
-when reopening the preview.
+when reopening the preview. When you resize the window, the painter
+uses bilinear filtering for scaled stills, including thumbnails.
+It weights colours by alpha so transparent pixels leave no fringe.
+At the original size it copies pixels directly.
+
+For user-selected local files, enable `local-photos` and construct
+the preview with `PicturePreview::local_files()`. Large sequential
+JPEGs can then decode at a reduced size for the preview and each
+thumbnail. Keep reads on the directory worker. Embedded images
+and `PicturePreview::default()` keep the ordinary pixel limit.
 
 For groups of up to four thumbnails, call `begin_thumbnails` with
 `Answer::key()` before dispatch. On the serial worker, call
@@ -1093,6 +1126,14 @@ must assign the argument directly to the bound state, before any reset.
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
 
+For two independent editors, enable `paired-fields` and set
+`const INPUTS: usize = 2;` in the display's `Sources` implementation.
+Give each field its own string and input action. Place both in fixed,
+separate areas outside any scrolling or conditional content. Each
+keeps its own text selection and undo history. In
+[Sheet](../../apps/sheet/app.contract), Enter in the single-line
+Find field runs a search without editing the multiline draft.
+
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
@@ -1136,8 +1177,8 @@ initial string. Enter inserts a line break. Tab leaves the field.
 
 ### Load text into a live editor
 
-Enable `range-text` for a display with one editable field. Give the
-field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
+Enable `range-text` and give the target field a unique `id`.
+[Sheet](../../apps/sheet/app.contract) uses
 `setRangeText("draft", active.source, 0, 4096, "end")` to replace
 the entire draft. The last offset is the field's maximum length.
 Windows clamps both UTF-16 offsets to the current text. An offset
@@ -1176,11 +1217,19 @@ window and repeat to pick up changes on disk.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home
-and End. Check the file name and line, then choose **Open note**.
-The editor opens at the first matching line or at the start for a
-name match. An open editor keeps its lock. If another window holds
-the lock or the file changed, the search closes without opening a
-replacement. Close the other editor and search again.
+and End. Press Enter again to open the first matching line, or the
+start of the file for a name match.
+
+To read the saved copy first, choose **Preview** or press Ctrl+R
+from the results. Left and Right visit matches in this note. Page Up
+and Page Down scroll the text without changing the chosen match.
+Press Escape to return to the results with that line selected.
+Editing the search starts over at the first result.
+
+**Open note** in either view starts the editor at the chosen line.
+An open editor keeps its lock. If another window holds the lock or
+the file changed, the search closes without opening a replacement.
+Close the other editor and search again.
 
 The optional `note-search` feature packages the
 [search view](../../apps/notes/document/search.contract) with Notes.
