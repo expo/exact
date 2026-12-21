@@ -1191,7 +1191,7 @@ pub(crate) fn tree_difference(
 
 fn git(root: &Path, args: &[&str], deadline: Option<Instant>) -> Result<String, String> {
     let args: Vec<&str> = ["git"].iter().chain(args).copied().collect();
-    Ok(capture(root, &args, &[], deadline)?.trim().to_string())
+    Ok(capture(root, &args, &[], deadline)?.trim_end().to_string())
 }
 
 fn private_index(
@@ -1272,21 +1272,25 @@ impl Snapshot {
         Ok(Self { temporary, _live, source_index: root.join(index), work, extra: BTreeSet::new() })
     }
 
-    fn index_git(
-        &self,
-        root: &Path,
-        index: &Path,
-        args: &[&str],
-        deadline: Option<Instant>,
-    ) -> Result<String, String> {
-        let command: Vec<_> = ["git", "-c", "core.splitIndex=false"]
-            .into_iter()
-            .chain(args.iter().copied())
-            .collect();
-        self.work.capture(root, &command, &[("GIT_INDEX_FILE", index)], deadline)
-    }
-
     fn read(&self, root: &Path, deadline: Option<Instant>) -> Result<SnapshotTrees, String> {
+        use crate::tree::{git_path, git_text, path_list};
+        let run = |index: &Path, args: &[&str], input: &[u8]| {
+            let env = [("GIT_INDEX_FILE", index)];
+            let config = [
+                "git",
+                "--literal-pathspecs",
+                "-c",
+                "core.splitIndex=false",
+                "-c",
+                "core.filemode=true",
+            ];
+            let command = [config.as_slice(), args].concat();
+            self.work.git(root, &command, &env, deadline, input).map(git_text)
+        };
+        let git = |index: &Path, args: &[&str]| run(index, args, &[]);
+        let remove = |index: &Path, paths: &BTreeSet<String>| {
+            run(index, &["update-index", "--force-remove", "-z", "--stdin"], &path_list(paths))
+        };
         let sparse = ["git", "config", "--bool", "--default=false", "--get", "core.sparseCheckout"];
         if self.work.capture(root, &sparse, &[], deadline)?.trim() == "true" {
             return Err("sparse checkout hides inputs; run git sparse-checkout disable".into());
@@ -1298,11 +1302,11 @@ impl Snapshot {
                 std::io::copy(&mut source, &mut copy).map_err(|e| e.to_string())?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.index_git(root, &staged, &["read-tree", "--empty"], deadline)?;
+                git(&staged, &["read-tree", "--empty"])?;
             }
             Err(e) => return Err(e.to_string()),
         }
-        let flags = self.index_git(root, &staged, &["ls-files", "-v", "-z"], deadline)?;
+        let flags = git(&staged, &["ls-files", "-v", "-z"])?;
         let hidden: Vec<_> = flags
             .split('\0')
             .filter(|p| p.as_bytes().first().is_some_and(|b| b.is_ascii_lowercase() || *b == b'S'))
@@ -1316,7 +1320,7 @@ impl Snapshot {
         if !hidden.is_empty() {
             return Err(format!("index flags hide inputs; clear them: {}", hidden.join("; ")));
         }
-        let indexed = self.index_git(root, &staged, &["write-tree"], deadline).map_err(|e| {
+        let indexed = git(&staged, &["write-tree"]).map_err(|e| {
             if e.starts_with(crate::process::MACHINE_LIMIT) {
                 e
             } else {
@@ -1330,83 +1334,49 @@ impl Snapshot {
             fs::copy(&staged, &index).map_err(|e| e.to_string())?;
         }
         let mut ignored = BTreeSet::new();
-        if !self.extra.is_empty() {
-            let mut args = vec![
-                "--literal-pathspecs",
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "-z",
-                "--",
-            ];
-            args.extend(self.extra.iter().map(String::as_str));
-            // The ordinary index supplies ignore status even after the receipt index caches these files.
-            ignored.extend(
-                self.index_git(root, &staged, &args, deadline)?
-                    .split_terminator('\0')
-                    .map(str::to_string),
-            );
+        // ls-files cannot read pathspecs from stdin. Limit each batch by bytes,
+        // and use the ordinary index even after the receipt index caches these files.
+        let mut extra = self.extra.iter().peekable();
+        while extra.peek().is_some() {
+            let mut args =
+                vec!["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"];
+            let mut bytes = 0;
+            for path in extra.by_ref() {
+                args.push(path);
+                bytes += path.len() + 1;
+                if bytes >= 64 * 1024 {
+                    break;
+                }
+            }
+            ignored.extend(git(&staged, &args)?.split_terminator('\0').map(str::to_owned));
         }
         // Git builds may ignore subsecond stat fields. Compare them ourselves before
         // trusting any cached object id, including when mtime was restored by a writer.
-        let listing = self.index_git(root, &index, &["ls-files", "--debug", "-z"], deadline)?;
+        let listing = git(&index, &["ls-files", "--debug", "-z"])?;
         let dirty = crate::tree::stat_changes(root, &listing, ignored.clone())?;
         if !dirty.is_empty() {
-            let mut args = vec!["update-index", "--force-remove", "--"];
-            args.extend(dirty.iter().map(String::as_str));
-            self.index_git(root, &index, &args, deadline)?;
-            let names: String = dirty
-                .iter()
-                .filter(|p| root.join(p).symlink_metadata().is_ok())
-                .map(|p| format!("{p}\0"))
-                .collect();
+            remove(&index, &dirty)?;
+            let present =
+                dirty.iter().filter(|p| root.join(git_path(p)).symlink_metadata().is_ok());
+            let names = path_list(present);
             if !names.is_empty() {
-                let list = self.temporary.path().join("dirty");
-                std::fs::write(&list, names).map_err(|e| e.to_string())?;
-                let add_args = [
-                    "-c",
-                    "core.filemode=true",
-                    "--literal-pathspecs",
-                    "add",
-                    "-f",
-                    "--pathspec-from-file",
-                    list.to_str().ok_or("non UTF-8 temporary path")?,
-                    "--pathspec-file-nul",
-                ];
-                self.index_git(root, &index, &add_args, deadline)?;
+                let add = ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"];
+                run(&index, &add, &names)?;
             }
             self.hash_counts(root, dirty.iter().map(String::as_str));
         }
-        let others = self.index_git(
-            root,
-            &index,
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-            deadline,
-        )?;
+        let others = git(&index, &["ls-files", "--others", "--exclude-standard", "-z"])?;
         self.hash_counts(root, others.split_terminator('\0'));
-        let add_all = [
-            "-c",
-            "core.filemode=true",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.ignorestat=false",
-            "add",
-            "-A",
-            "--",
-            ".",
-        ];
-        self.index_git(root, &index, &add_all, deadline)?;
-        let receipt = self.index_git(root, &index, &["write-tree"], deadline)?.trim().to_string();
+        let add_all =
+            ["-c", "core.fsmonitor=false", "-c", "core.ignorestat=false", "add", "-A", "--", "."];
+        git(&index, &add_all)?;
+        let receipt = git(&index, &["write-tree"])?.trim().to_string();
         let working = if ignored.is_empty() {
             receipt.clone()
         } else {
             fs::copy(&index, &staged).map_err(|e| e.to_string())?;
-            let mut args = vec!["update-index", "--force-remove", "--"];
-            args.extend(ignored.iter().map(String::as_str));
-            self.index_git(root, &staged, &args, deadline)?;
-            self.index_git(root, &staged, &["write-tree"], deadline)?.trim().to_string()
+            remove(&staged, &ignored)?;
+            git(&staged, &["write-tree"])?.trim().to_string()
         };
         // Use the receipt tree listing (shared via Work::listing cache) so every tracked,
         // unignored, and declared ignored symlink (120000) resolves its target without
@@ -1424,7 +1394,7 @@ impl Snapshot {
     fn hash_counts<'a>(&self, root: &Path, paths: impl IntoIterator<Item = &'a str>) {
         self.work.add(|c| {
             for name in paths {
-                if let Ok(m) = root.join(name).symlink_metadata() {
+                if let Ok(m) = root.join(crate::tree::git_path(name)).symlink_metadata() {
                     c.file_content_reads += 1;
                     c.bytes_hashed += m.len();
                 }

@@ -1,6 +1,6 @@
 //! Added lines are checked for conflict markers, pinned Rust formatting, and Swift formatting.
 use crate::process::{capture_unless, stopped, MACHINE_LIMIT};
-use crate::tree::Inputs;
+use crate::tree::{git_path, Inputs};
 use crate::units::Units;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -10,13 +10,14 @@ use std::time::Instant;
 
 /// Without `--color never`, rustfmt colours its diff whenever `TERM` names a colour terminal, even
 /// into a file, and no hunk line then starts with `-` or `+`.
-pub(super) const SCRIPT: &str = r#"exec rustfmt "+$0" --color never --edition "$1" --check < "$2""#;
+pub(super) const SCRIPT: &str =
+    r#"exec rustfmt "+$0" --color never --edition "$1" --check < "$EXACT_LOOP_FILE""#;
 
 /// Formats a Swift file into a temporary copy in the batch's directory and emits unified
 /// zero-context hunks against the original file. On platforms without Swift tooling, prints a
 /// single marker line and exits 0.
 pub(super) const SWIFT_SCRIPT: &str = r#"set -e
-file=$0
+file=$EXACT_LOOP_FILE
 tmp=$(mktemp "$EXACT_LOOP_SCRATCH/XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 if command -v swift-format >/dev/null 2>&1; then
@@ -85,8 +86,7 @@ fn batch(
             return commands.iter().map(|_| Err(format!("temporary directory: {e}"))).collect()
         }
     };
-    let tools: Vec<_> =
-        tools.iter().copied().chain([("EXACT_LOOP_SCRATCH", scratch.path())]).collect();
+    let scratch = ("EXACT_LOOP_SCRATCH", scratch.path());
     let (next, stop) = (AtomicUsize::new(0), OnceLock::new());
     let results: Vec<_> = commands.iter().map(|_| OnceLock::new()).collect();
     let work = || loop {
@@ -96,7 +96,8 @@ fn batch(
             Some(stop) => Err(String::clone(stop)),
             None => {
                 let stop = || stop.get().cloned();
-                capture_unless(file.parent().unwrap(), args, &tools, deadline, stop, None)
+                let env = [tools, &[scratch, ("EXACT_LOOP_FILE", file)]].concat();
+                capture_unless(file.parent().unwrap(), args, &env, deadline, stop, None)
             }
         };
         if let Some(e) = result.as_ref().err().filter(|e| stopped(e)) {
@@ -129,9 +130,21 @@ pub(super) fn refusals_with(
     work: &crate::work::Work,
     tools: &[(&str, &Path)],
 ) -> Result<Vec<(String, usize, &'static str, String)>, String> {
-    let diff =
-        ["git", "diff-tree", "-r", "-p", "-U0", "--no-renames", "--no-color", base, tree, "--"];
-    let diff = work.capture_lossy(root, &diff, &[], deadline)?;
+    let args = [
+        "git",
+        "diff-tree",
+        "-r",
+        "-z",
+        "--numstat",
+        "-p",
+        "-U0",
+        "--no-renames",
+        "--no-color",
+        base,
+        tree,
+        "--",
+    ];
+    let diff = work.capture(root, &args, &[], deadline)?;
     let added = additions(&diff)?;
     let mut refusals = Vec::new();
     for (&file, lines) in &added {
@@ -152,8 +165,8 @@ pub(super) fn refusals_with(
         .collect();
     let mut commands = Vec::new();
     for &(file, _) in &swift {
-        let name = Path::new(file).file_name().unwrap().to_str().ok_or("non UTF-8 file name")?;
-        commands.push((root.join(file), vec!["sh", "-c", SWIFT_SCRIPT, name]));
+        let name = file.rsplit('/').next().unwrap();
+        commands.push((root.join(git_path(file)), vec!["sh", "-c", SWIFT_SCRIPT, name]));
     }
     for ((file, lines), text) in
         swift.into_iter().zip(captures(&commands, tools, deadline, workers))
@@ -204,8 +217,9 @@ pub(super) fn refusals_with(
         let Some(package) = units.owner(file).map(|name| &units.packages[name]) else { continue };
         let edition = package.edition.as_str();
         // From the file's directory, rustfmt reads the configuration that applies to it.
-        let name = Path::new(file).file_name().unwrap().to_str().ok_or("non UTF-8 file name")?;
-        commands.push((root.join(file), vec!["sh", "-c", SCRIPT, channel, edition, name]));
+        let name = file.rsplit('/').next().unwrap();
+        commands
+            .push((root.join(git_path(file)), vec!["sh", "-c", SCRIPT, channel, edition, name]));
         rust.push((file, lines, edition));
     }
     for ((file, lines, edition), text) in
@@ -278,20 +292,21 @@ fn unified_old_lines(diff: &str) -> BTreeSet<usize> {
 }
 
 fn additions(diff: &str) -> Result<BTreeMap<&str, BTreeMap<usize, &str>>, String> {
-    let (mut added, mut file, mut at) = (BTreeMap::<_, BTreeMap<_, _>>::new(), None, 0);
-    for line in diff.lines() {
+    // Patch headers quote some names. The NUL-delimited counts give the
+    // exact path for each added line, including names with tabs and newlines.
+    let (stats, patch) = diff.split_once("\0\0").unwrap_or(("", diff));
+    let mut paths = stats
+        .split_terminator('\0')
+        .filter_map(|row| {
+            let mut fields = row.splitn(3, '\t');
+            let count: usize = fields.next()?.parse().ok()?; // Binary rows use a dash.
+            Some(std::iter::repeat_n(fields.nth(1)?, count))
+        })
+        .flatten();
+    let (mut added, mut at) = (BTreeMap::<_, BTreeMap<_, _>>::new(), 0);
+    for line in patch.lines() {
         if line.starts_with("diff --git ") {
-            file = None;
-        } else if let Some(raw) = line.strip_prefix("+++ ").filter(|_| file.is_none()) {
-            file = if raw == "/dev/null" {
-                None
-            } else {
-                Some(
-                    raw.strip_prefix("b/")
-                        .ok_or_else(|| format!("{raw}: use a plain path"))?
-                        .trim_end_matches('\t'),
-                )
-            };
+            at = 0;
         } else if let Some(hunk) = line.strip_prefix("@@ -") {
             let new = hunk.split(' ').nth(1).unwrap_or_default().trim_start_matches('+');
             at = new
@@ -300,10 +315,14 @@ fn additions(diff: &str) -> Result<BTreeMap<&str, BTreeMap<usize, &str>>, String
                 .unwrap_or_default()
                 .parse()
                 .map_err(|_| "invalid added-line hunk")?;
-        } else if let (Some(name), Some(text)) = (file, line.strip_prefix('+')) {
+        } else if let Some(text) = line.strip_prefix('+').filter(|_| at > 0) {
+            let name = paths.next().ok_or("missing added-line path")?;
             added.entry(name).or_default().insert(at, text);
             at += 1;
         }
+    }
+    if paths.next().is_some() {
+        return Err("missing added-line hunk".into());
     }
     Ok(added)
 }

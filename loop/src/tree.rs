@@ -5,6 +5,47 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+// Git paths never contain an empty component. Reserve %// followed by two hex
+// digits for each invalid byte so distinct names stay distinct in text keys.
+pub(crate) fn git_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|error| {
+        let mut text = String::new();
+        for chunk in error.as_bytes().utf8_chunks() {
+            text.push_str(chunk.valid());
+            for byte in chunk.invalid() {
+                text.push_str(&format!("%//{byte:02x}"));
+            }
+        }
+        text
+    })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn git_path(name: &str) -> &Path {
+    Path::new(name)
+}
+
+#[cfg(unix)]
+pub(crate) fn git_path(name: &str) -> std::borrow::Cow<'_, Path> {
+    use std::os::unix::ffi::OsStringExt;
+    let Some((prefix, tail)) = name.split_once("%//") else { return Path::new(name).into() };
+    let mut bytes = prefix.as_bytes().to_vec();
+    for part in tail.split("%//") {
+        bytes.push(u8::from_str_radix(&part[..2], 16).unwrap());
+        bytes.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(bytes)).into()
+}
+
+pub(crate) fn path_list<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for name in paths {
+        bytes.extend_from_slice(git_path(name).as_os_str().as_encoded_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
 pub(crate) struct Input {
     bytes: std::sync::OnceLock<Result<Vec<u8>, String>>,
     root: std::rc::Rc<PathBuf>,
@@ -51,29 +92,13 @@ pub(crate) fn prefetch<'a>(inputs: impl IntoIterator<Item = &'a Input>) -> Resul
         inputs.into_iter().filter(|i| i.bytes.get().is_none() && seen.insert(&i.fingerprint)),
     );
     let Some(first) = pending.first() else { return Ok(()) };
-    let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let (names, output) = (temporary.path().join("names"), temporary.path().join("blobs"));
     let mut oids = String::with_capacity(pending.len() * 41);
     for input in &pending {
         oids.push_str(&input.oid);
         oids.push('\n');
     }
-    fs::write(&names, oids).map_err(|e| e.to_string())?;
-    first.work.add(|c| c.git_subprocesses += 1);
-    first.work.capture(
-        &first.root,
-        &[
-            "sh",
-            "-c",
-            "exec git cat-file --batch < \"$1\" > \"$2\"",
-            "gate-blobs",
-            names.to_str().ok_or("non UTF-8 temporary path")?,
-            output.to_str().ok_or("non UTF-8 temporary path")?,
-        ],
-        &[],
-        first.deadline,
-    )?;
-    let bytes = fs::read(output).map_err(|e| e.to_string())?;
+    let args = ["git", "cat-file", "--batch"];
+    let bytes = first.work.git(&first.root, &args, &[], first.deadline, oids.as_bytes())?;
     let mut rest = bytes.as_slice();
     for input in pending {
         let end = rest.iter().position(|b| *b == b'\n').ok_or("truncated blob header")?;
@@ -96,11 +121,13 @@ pub(crate) type Inputs = BTreeMap<String, Input>;
 pub(crate) type LinkTargets = BTreeMap<String, Result<String, String>>;
 
 pub(crate) fn resolve_link(root: &Path, name: &str) -> Result<String, String> {
-    let resolved =
-        root.join(name).canonicalize().map_err(|e| format!("{name}: resolve source link: {e}"))?;
+    let resolved = root
+        .join(git_path(name))
+        .canonicalize()
+        .map_err(|e| format!("{name}: resolve source link: {e}"))?;
     let relative =
         resolved.strip_prefix(root).map_err(|_| format!("{name}: link escapes the repository"))?;
-    relative.to_str().map(str::to_string).ok_or_else(|| format!("{name}: link target is not UTF-8"))
+    Ok(git_text(relative.as_os_str().as_encoded_bytes().to_vec()))
 }
 
 pub(crate) fn inventory(root: &Path, deadline: Option<Instant>) -> Result<Inputs, String> {
@@ -124,7 +151,7 @@ pub(crate) fn inventory_with(
             return Err(format!("{name}: gate inputs must be regular files; materialize the link or submodule before running the gate"));
         };
         let link = if mode == "120000" {
-            let target = fs::read_link(root.join(name)).map_err(|e| e.to_string())?;
+            let target = fs::read_link(root.join(git_path(name))).map_err(|e| e.to_string())?;
             Some((target, resolve_link(root, name)?))
         } else {
             None
@@ -176,7 +203,7 @@ pub(crate) fn stat_changes(
         }
         listing = tail;
         #[cfg(unix)]
-        let clean = fs::symlink_metadata(root.join(name)).is_ok_and(|m| {
+        let clean = fs::symlink_metadata(root.join(git_path(name))).is_ok_and(|m| {
             use std::os::unix::fs::MetadataExt;
             count == 10
                 && fields[..9]

@@ -362,6 +362,57 @@ fn a_worktree_deletion_and_its_index_removal_invalidate_the_reader() {
 }
 
 #[test]
+fn dirty_paths_keep_their_git_bytes() {
+    let repo = fixture(false);
+    let root = repo.directory.path();
+    let name = "-dirty path\n[*]";
+    repo.write(name, "staged");
+    repo.commit();
+    repo.write(name, "working");
+    // The index accepts arbitrary bytes even on filesystems that require UTF-8.
+    repo.command(&[
+        "sh",
+        "-c",
+        r#"blob=$(git rev-parse HEAD:Cargo.toml) &&
+           printf '100644 %s\tleaf/\376\000100644 %s\tleaf/\377\000' "$blob" "$blob" |
+           git update-index -z --index-info"#,
+    ]);
+    let listing =
+        process::capture(root, &["git", "ls-files", "-z", "--", "leaf"], &[], None).unwrap();
+    let names: Vec<_> = listing.split_terminator('\0').map(str::to_owned).collect();
+    assert!(crate::tree::path_list(&names).ends_with(b"leaf/\xfe\0leaf/\xff\0"));
+    let staged = process::capture(root, &["git", "write-tree"], &[], None).unwrap();
+    let verdict = all(&repo);
+    assert_eq!(verdict.changed, [name]);
+    assert_eq!(process::capture(root, &["git", "write-tree"], &[], None).unwrap(), staged);
+    repo.command(&["git", "add", "-A"]);
+    let working = process::capture(root, &["git", "write-tree"], &[], None).unwrap();
+    assert_eq!(verdict.tree.as_deref(), Some(working.trim()));
+}
+
+#[test]
+fn ignored_paths_larger_than_argv_keep_the_candidate_tree() {
+    let repo = fixture(false);
+    let root = repo.directory.path();
+    let head = process::capture(root, &["git", "rev-parse", "HEAD^{tree}"], &[], None).unwrap();
+    all(&repo);
+    // Exceed the usual 1 MiB macOS and 2 MiB Linux argument limits.
+    let directory = root.join("leaf/target").join("x".repeat(200)).join("y".repeat(200));
+    fs::create_dir_all(&directory).unwrap();
+    for i in 0..3500 {
+        fs::write(directory.join(format!("-{i:0200} space\n[*]")), "ignored").unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        fs::write(directory.join(std::ffi::OsStr::from_bytes(b"\xff")), "ignored").unwrap();
+    }
+    let verdict = all(&repo);
+    assert_eq!(reuse(&verdict), [false, true]);
+    assert_eq!(verdict.tree.as_deref(), Some(head.trim()));
+}
+
+#[test]
 fn a_declared_ignored_input_does_not_change_the_candidate_tree() {
     let repo = fixture(false);
     let input = "target/source/input.txt";
