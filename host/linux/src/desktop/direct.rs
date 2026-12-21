@@ -17,6 +17,7 @@ mod paint;
 mod tests;
 use interaction::{Editor, Hit, Placed};
 const ONE: u32 = 120;
+const LINE_HEIGHT: i32 = 34;
 
 struct Signal(UnixStream);
 impl Wake for Signal {
@@ -39,7 +40,7 @@ pub(super) fn run(
     let (input, events) = mpsc::channel();
     let (frames, pages) = unbounded();
     let font = text::Font {
-        row: 34.,
+        row: LINE_HEIGHT as f32,
         round: true,
         description: "Sans 10".into(),
     };
