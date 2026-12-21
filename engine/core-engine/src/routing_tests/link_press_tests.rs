@@ -1,38 +1,44 @@
 use super::*;
 
-/// The window a press asks for: none, an unnamed new one, or the named one to reuse.
-fn opened(intents: &[WindowIntent]) -> Option<Option<(&str, bool)>> {
-    match intents {
-        [] => None,
-        [WindowIntent::Open {
-            target_id, reuse, ..
-        }] => Some(target_id.as_deref().map(|id| (id, *reuse))),
-        other => panic!("more than one intent: {other:?}"),
-    }
-}
-
 #[test]
 fn pressing_an_internal_link_uses_the_nearest_navigate_handler_or_the_router() {
-    // A window name opens a window only under AppKit. Other hosts navigate in place.
-    let editor = Some(Some(("exact:window:editor", true)));
-    let named = |in_place| match cfg!(exact_host_appkit) {
-        true => ("/", editor),
-        false => (in_place, None),
+    let open = |target_id: Option<&str>, reuse| {
+        Some(WindowIntent::Open {
+            url: "/item/1".into(),
+            target_id: target_id.map(str::to_owned),
+            reuse,
+            issued_epoch: 0,
+        })
+    };
+    let named = |in_place| {
+        if cfg!(exact_host_appkit) {
+            ("/", open(Some("exact:window:editor"), true))
+        } else {
+            (in_place, None)
+        }
     };
     for (binding, target, (expected, window)) in [
         ("", "", ("/item/1", None)),
         ("navigate=follow", r#"target="_self""#, ("/item/2", None)),
-        ("navigate=follow", r#"target="_blank""#, ("/", Some(None))),
+        (
+            "navigate=follow",
+            r#"target="_blank""#,
+            ("/", open(None, false)),
+        ),
         ("", r#"target="_TOP""#, ("/item/1", None)),
         ("navigate=follow", r#"target="_parent""#, ("/item/2", None)),
         ("", r#"target="editor""#, named("/item/1")),
         ("navigate=follow", r#"target="editor""#, named("/item/2")),
+        ("", "target=editor", named("/item/1")),
+        ("", "target=reserved", ("/item/1", None)),
     ] {
         let plan = contract::compile(&format!(
             r#"routes nav:
   home "/"
   item "/item/:id"
 component App:
+  state editor = "editor"
+  state reserved = "window-2"
   action follow(url: string):
     nav = push(nav, "/item/2")
   view:
@@ -47,6 +53,6 @@ component App:
         assert_eq!(h.engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(h.engine.run(), Verdict::Accepted, "{case}");
         assert_eq!(h.engine.url(), expected, "{case}");
-        assert_eq!(opened(&h.engine.take_window_intents()), window, "{case}");
+        assert_eq!(h.engine.take_window_intents(), window.as_slice(), "{case}");
     }
 }
