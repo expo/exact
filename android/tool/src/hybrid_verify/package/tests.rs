@@ -1,5 +1,6 @@
 use super::*;
 use crate::windows_host as android;
+use std::cell::RefCell;
 use std::process::Command;
 
 fn prepare_stage(sdk: &Sdk, stage: &Path) {
@@ -684,6 +685,20 @@ fn seeded_source_and_relink_require_exact_nonempty_paths_at_staging() {
     }
 }
 
+thread_local! {
+    static SIGNING: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
+    SIGNING.with_borrow_mut(|calls| calls.push("keytool"));
+    crate::build::development_key(sdk, key, days)
+}
+
+pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf> {
+    SIGNING.with_borrow_mut(|calls| calls.push("apksigner"));
+    crate::build::sign_aligned(sdk, dir, key)
+}
+
 #[test]
 #[ignore = "requires the SDK, JDK and Hello packs at API 29 and 30"]
 fn relinking_hello_requires_restage_when_the_minimum_changes() {
@@ -694,6 +709,8 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let config = app.join("app.json");
     let default: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     let output = app.join("signed.apk");
+    let mut stale_calls = Vec::new();
+    SIGNING.take();
     for (api, name) in [
         (29, "EXACT_ANDROID_HELLO_STAGE"),
         (30, "EXACT_ANDROID_HELLO_STAGE_30"),
@@ -712,13 +729,16 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
             package_hybrid_to(Some(&pack), &app, &output, Some(&plan), Some(&assets))
         };
         build(api).unwrap();
+        assert_eq!(SIGNING.take(), ["keytool", "apksigner"]);
         let original = fs::read(&output).unwrap();
         let changed = if api == 29 { 30 } else { 29 };
         let error = build(changed).unwrap_err();
+        stale_calls.extend(SIGNING.take().into_iter().map(|tool| (api, changed, tool)));
         assert!(
             error.contains("Restage") && error.contains(&format!("API {changed}")),
             "{error}"
         );
         assert_eq!(fs::read(&output).unwrap(), original);
     }
+    assert!(stale_calls.is_empty(), "{stale_calls:?}");
 }

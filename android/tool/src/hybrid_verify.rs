@@ -27,7 +27,7 @@ use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
-const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
+pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
@@ -471,7 +471,7 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
-fn dex_entry_index(name: &str) -> Option<usize> {
+pub(crate) fn dex_entry_index(name: &str) -> Option<usize> {
     if name == "classes.dex" {
         return Some(1);
     }
@@ -601,7 +601,7 @@ fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<
     Ok(())
 }
 
-fn order_dex<T>(dex: &mut [(usize, T)]) -> Result<()> {
+pub(crate) fn order_dex<T>(dex: &mut [(usize, T)]) -> Result<()> {
     dex.sort_by_key(|item| item.0);
     if dex.is_empty() || dex.iter().enumerate().any(|(i, item)| item.0 != i + 1) {
         return Err(

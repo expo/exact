@@ -16,6 +16,34 @@ const BASE: [&str; 3] = [
     "--cfg=exact_no_scene_colours",
 ];
 
+pub(crate) fn check_host_api<'a>(
+    entries: impl Iterator<Item = Result<crate::verify::Entry<'a>>>,
+    min_sdk: u32,
+    from_jars: bool,
+) -> Result<()> {
+    use crate::hybrid_verify::{dex_entry_index, order_dex, HYBRID_LIB};
+    let mut library = None;
+    let mut dex = Vec::new();
+    for item in entries {
+        let item = item?;
+        if item.name == HYBRID_LIB {
+            if library.replace(item.data).is_some() {
+                return Err(format!("Duplicate {HYBRID_LIB}. Restage the Android host."));
+            }
+        } else if let Some(index) = dex_entry_index(item.name) {
+            dex.push((index, item.data));
+        }
+    }
+    let lib = library.ok_or("Missing Android library. Restage the host pack.")?;
+    check_native_api(lib, crate::verify::elf(lib)?, min_sdk)?;
+    order_dex(&mut dex)?;
+    let mut classes = std::collections::HashSet::new();
+    for &(_, bytes) in &dex {
+        crate::game::collect_dex_classes(bytes, &mut classes)?;
+    }
+    check_host_dex(&classes, &dex, min_sdk, from_jars)
+}
+
 pub(crate) fn check_host_dex(
     dex_classes: &std::collections::HashSet<String>,
     dex: &[(usize, &[u8])],

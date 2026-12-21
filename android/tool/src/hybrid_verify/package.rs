@@ -1,9 +1,13 @@
 use super::*;
 use crate::activity::{manifest_link, write_manifest};
-use crate::build::{align, development_key, io, sign_aligned};
+use crate::build::{align, io};
+#[cfg(not(test))]
+use crate::build::{development_key, sign_aligned};
 use crate::sdk::tool_path;
 use exact_core_plan::presentation::literals::text_interface;
 use exact_plan::Plan;
+#[cfg(test)]
+use tests::{development_key, sign_aligned};
 
 #[cfg(windows)]
 pub fn package_hybrid(stage: &Path, app: &Path) -> Result<HybridSizes> {
@@ -37,6 +41,12 @@ pub fn package_hybrid_to(
         )?;
     }
     let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
+    if stage.is_some() {
+        let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
+        let archive = hybrid_directory(Cursor::new(&apk))?;
+        let entries = archive.entries(&apk, None, INVALID_ZIP);
+        crate::windows_host::check_host_api(entries, expected.min_sdk, from_host_jars)?;
+    }
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
     let opts = HybridVerifyOptions {
