@@ -463,6 +463,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - Within one calculation, retain at most one completed summary
+    per pair of column endpoints. Reuse it for an equal rectangle
+    or extend it down from the same first row. Visit new cells in
+    row order. Count each read against the existing budget. Never
+    publish a partial result after an error or use a summary to
+    cross the reference depth limit. [Check running totals and
+    averages](../host/windows/tests/sheet/app.rs) through row 512,
+    an edit and undo.
   - Keep a replacement draft in a native textarea. Start at one
     selected cell or fill a selected rectangle of the same shape.
     A selected range starts at its top left in either selection

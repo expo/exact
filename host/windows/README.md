@@ -338,6 +338,12 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+For a running total, keep the first row fixed and extend the range
+by one row at a time. For example, put `=SUM(D2:D2)` in E2 and
+`=SUM(D2:D3)` in E3. A daily average in F3 can reuse the same
+range with `=AVERAGE(D2:D3)`. Each recalculation starts fresh, so
+an edit to D2 changes both columns.
+
 To change several cells, select one starting cell. Replace the input
 with tab-separated rows or type a column using Enter between rows.
 For example, start at B2, enter 50, press Enter and enter 27. Check
