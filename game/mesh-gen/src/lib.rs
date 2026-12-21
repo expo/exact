@@ -854,7 +854,7 @@ impl MeshBuilder {
                 return Err(format!("vertex {i} normal is not unit length ({nlen})"));
             }
         }
-        for (t, tri) in self.indices.chunks_exact(3).enumerate() {
+        for (t, tri) in self.indices.as_chunks::<3>().0.iter().enumerate() {
             if tri[0] >= n_verts || tri[1] >= n_verts || tri[2] >= n_verts {
                 return Err(format!("triangle {t} has out-of-bounds index {tri:?}"));
             }

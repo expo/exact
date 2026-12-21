@@ -77,7 +77,7 @@ pub(crate) fn encode(pose: &Pose) -> [u8; POSE_BYTES] {
 
 pub(crate) fn decode(bytes: &[u8]) -> Pose {
     let mut f = [0.0f32; 10];
-    for (field, bytes) in f.iter_mut().zip(bytes.chunks_exact(4)) {
+    for (field, bytes) in f.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *field = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     }
     Pose {

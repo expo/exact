@@ -315,11 +315,16 @@ pub fn draw_scenes(
     }
     let read = device::draw(&mut gpu, &frames);
     let scenes = read.chunks(2).map(|pair| {
-        let half = pair[1].chunks_exact(2);
+        let half = pair[1].as_chunks::<2>().0.iter();
         let float: Vec<f32> = half
             .map(|h| device::half(u16::from_le_bytes([h[0], h[1]])))
             .collect();
-        float.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect()
+        float
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| [p[0], p[1], p[2]])
+            .collect()
     });
     Some(scenes.collect())
 }
