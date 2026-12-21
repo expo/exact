@@ -86,8 +86,16 @@ cargo build --release -p exact-windows --features player --bin exact-player
 ```
 
 Select WAV, MP3 or MP4 files in the dialog, or pass the paths
-on the command line. Player reads up to 32 files totaling at most
-64 MiB at launch. Later edits take effect the next time you open them.
+on the command line. Choose up to 32 files. At 64 MiB total or less,
+Player takes snapshots at launch. Later edits take effect the next time
+you open the files.
+
+For larger selections, choose **Yes** in **Play from disk** to stream
+up to 64 GiB in total. Choose **No** to exit. Use local files on a
+drive with a letter. Close editors first. Player keeps the files open
+and blocks new writers until you close it. Renaming a file or putting a
+different file at the same path leaves playback on the original file.
+Avoid junctions, symbolic links and files stored only in the cloud.
 
 To open a saved order, choose one UTF-8 `.m3u8` file **together with**
 all the tracks it lists. In the picker, hold Ctrl to add individual
@@ -143,6 +151,13 @@ Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
 in a `keydown` action to set the state directly.
+
+To read directly from local files, implement `Sources::media` and return
+`MediaFiles::Selected` with private IDs mapped to
+[LocalTrack](src/win32/stream.rs) handles. Check the combined size
+before launching the window. The [Player adapter](player/main.rs)
+shows how to offer this choice when the selection exceeds a snapshot
+budget. Keep the same IDs while changing the order in Contract.
 
 Set `Sources::MEDIA_TIME` to receive `timeupdate` and `durationchange`
 on either audio or video. Both pass seconds to a Contract action.
@@ -231,6 +246,11 @@ model name, port and message. **Send once** submits just that message
 by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
+
+Check the window title while working in another app. **Replying**
+changes to **Reply ready** when a complete answer arrives. After
+Stop, a failed request or an invalid answer, look for **Reply incomplete**.
+The title contains no message text or model name.
 
 To watch an answer arrive, choose **Stream off** during Review.
 Check that it reads **Stream on**, then choose **Send once**.
@@ -455,6 +475,11 @@ Select B2 and enter `=20+20` in **New value or formula**. Press Tab
 and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
+
+To clear several cells, select a range, row or column. Choose **Clear**
+or press Delete in the grid. Ctrl+Z restores the whole selection,
+including formulas and cells outside the view. The draft stays intact.
+Inside the input, Delete edits the draft.
 
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
@@ -681,15 +706,15 @@ the field to search the new folder. In Photos, return to **List** to
 reach the search controls.
 
 Click a folder to enter it or a file to see its byte count.
-Right-click a row for **Open folder**, **Copy name** and **Refresh**.
-Only folders allow **Open folder**. Files cannot change your files.
+Right-click a row to open a folder or preview a file. The menu also
+offers **Copy name** and **Refresh**. Files cannot change your files.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
 8,192 pixels per side and 4,194,304 pixels in total. The dimensions
 above the preview include rotation and describe the original image.
-From the keyboard, select the file with the arrows, press Tab to reach
-**Preview** and press Enter. Escape or **Hide** closes the preview.
+Select the file with the arrows and press Enter. Press Enter again
+or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
@@ -731,8 +756,8 @@ in that order. See [Chat](../../apps/chat/app.contract) for the
 resource gate and the loading and error states.
 
 Use Up and Down to select a row. Home and End jump to the first and
-last rows on the page. Enter opens the selected folder or clears a
-file selection. Ctrl+C copies the display name. Press Shift+F10 or
+last rows on the page. Enter opens the selected folder or toggles
+the file preview. Ctrl+C copies the display name. Press Shift+F10 or
 the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages
@@ -874,6 +899,11 @@ the heading. To format several lines, select them and choose
 **Bulleted list**, **Numbered list** or **Block quote** from Format.
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
+
+Jump to the next heading with Ctrl+Page Down or the previous one with
+Ctrl+Page Up. Both commands are on the Search menu. They skip the
+current line and wrap around. The caret lands after the heading marker.
+Headings inside quotes, code and table rows are skipped.
 
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.

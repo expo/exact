@@ -113,8 +113,9 @@ pub(super) fn compile_for_build_in(
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
     match compiled {
         PortCompiled::Ordinary(plan, map) => {
-            let plan = fixed_answers(map.compiled_app_root(), plan)
+            let mut plan = fixed_answers(map.compiled_app_root(), plan)
                 .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
+            crate::admit::select_scroll_views(&mut plan, &map);
             Ok(((plan, map), None))
         }
         PortCompiled::Collection(compiled) => select_collection(source, target, compiled, qualify)

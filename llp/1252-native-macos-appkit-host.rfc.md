@@ -89,7 +89,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
        - The exact `cargo rustc --release --lib --target <triple> --crate-type staticlib` flag tuple (`--cfg exact_core_product`, `EXACT_CORE_LINKS`, `--cfg exact_no_scene_colours`, plus plan-selected `exact_typography`, `exact_native`, `exact_scene_admission`, `exact_canvas_images`, `exact_vectors`, `exact_tier2_text` + `--features tier2-text`),
        - The matching generated `(Scene.h, Scene.swift)` pair (`scene_headers(...)`) and `ExglWire.swift` when `tier2_text`,
        - The matching C-ABI prefix (`exact_session_` for plain `session`/`transport`, `exact_clock_shown_` for `shown`/`inputs`) and generated `Links.swift` / `Bridge.h` shims so plain `press(session, target)` vs captured `press(session, target, authority, &queued)` never mismatch at link or call time.
-   - **Minimal `hello` `no_std` proof:** When `!development && !images && !tier2 && !gestures && catalogue == "rust" && piece == "session"`, pass `--cfg exact_core_no_std` + `profile.release.panic="abort"` with deployment target `MACOSX_DEPLOYMENT_TARGET=14.0` (`arm64-apple-macos14.0` in `swiftc`) and link against `Links.swift`'s plain `exact_session_create` constructor (since `exact_core_no_std` omits `text.rs`/`window.rs`/`drive.rs`, `apple/src/lib.rs:27-50`).
+   - **Minimal release session.** A plain `rust` session such as `apps/hello` uses `--cfg exact_core_no_std` and `profile.release.panic="abort"` when all selected engine and host entries support it (LLP 1190 C8). UIKit and AppKit read `PAINT_ORDER` from the generated links’ property mask. When set, link the standard library for the kernel’s stacking rules. A positioned child alone need not set this bit. AppKit uses `exact_session_create` for the minimal session and `exact_session_create_styled` for the full session. Both target macOS 14.0 (`MACOSX_DEPLOYMENT_TARGET=14.0` and `arm64-apple-macos14.0` in `swiftc`).
    - **Style column:** Keep `Column::Web` (`apple/src/core_product.rs:37`) in Slice 1a for layout parity with existing Core link tests; evaluate `StyleColumn::Mac` explicitly in Slice 1b/2 when native Mac form controls enter.
 3. **Unmask captured `scroll_quiet` under `exact_core_product`:**
    - Remove the `#[cfg(exact_core_product)] { false }` stub in `apple/inputs/captured.rs:525-529` (which exports `exact_clock_shown_scroll_quiet` on the `inputs` archive selected for scrolling/list apps, matching iOS `swift_link.rs:381-391`) and `apple/inputs/entries.rs:59-63`, forwarding directly to `e.engine.scroll_quiet_interval(node)` (`engine/core-engine/src/input.rs:984-999`). Quiet-band queries on macOS are strictly routed through captured `inputs` recipes (never expected on plain `session`/`transport` archives).
@@ -316,7 +316,7 @@ release window and a virtualized list on the worker.
 
 4. **Layer-backed bitmap-free AppKit views + `Revision::replaces` recycling + responsive scrolling safety:**
    - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous`, and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
-   - Labels, images, videos and fields share the box renderer's border geometry. Keep uniform paint on the backing layer. Draw separate edges above the content, including after an image moves between its own view and a backdrop. A painted label can reuse its glyph bitmap across an edge or background change. Adding or removing the paint can change glyph placement and still requires a fresh draw. Clear stale edges and masks before displaying different content. The list video exercise checks the bottom two device pixels at 2× on a playing and paused clip, a symbol and a label. It checks an unmarked row after scrolling and the first visible clip after remount.
+   - Labels, images, videos and fields share the box renderer's border geometry. Use the full box for paint. Lay out label text and selectable paragraphs inside the padding and border. Clip glyphs and inline link targets to this content box. Painted labels without insets keep their centered placement. Keep uniform paint on the backing layer. Draw separate edges above the content, including after an image moves between its own view and a backdrop. A painted label can reuse its glyph bitmap when only the border or background color changes. Adding or removing the paint can change glyph placement and still requires a fresh draw. Clear stale edges and masks before displaying different content. The list video exercise checks the bottom two device pixels at 2× on a playing and paused clip, a symbol and a label. It checks an unmarked row after scrolling and the first visible clip after remount.
    - A box or text view with a background transition reads the destination in `updateLayer()` after AppKit coalesces pending display work. Use the backing layer or its separate fill, including the shape layer for per-corner radii. Keep the initial paint immediate and reverse from the displayed color. Reuse clears the previous generation’s timing and fill history. A transform row can enable or cancel a background transition without changing the paint. Reconfigure the box or label whenever either the old or new policy includes the background.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
    - **`RowRecycle` (`Revision::replaces`, `LLP 1251.000`):** On incremental non-whole revisions with `replaces` under a retained list parent (excluding `Kind::Field` rows per `scene/tables/scene.json`), detach, reset (`control`, `image`, `scroll`, `text`, `hover`, `accessibility`), and adopt existing `NSView` subtrees directly so steady-state warmed row replacements create `0` new `NSView`s (`created == 0` for compatible warmed rows on both scroll and full-dataset swap).
@@ -2654,13 +2654,11 @@ natural alignment. Compare the resulting pixels at 1× and 2× in
 In §8 worker builds, a scroll view can reuse a short label's immutable
 image. The key includes the text, font, alignment, decoration, spacing,
 line height, clamp, ellipsis, resolved foreground color, exact point size,
-backing scale and bitmap color space. A painted label can center its
-glyphs within padding, so it bypasses this list cache. Strings over
-64 UTF-8 bytes also bypass the list cache. Charge each image its actual
-row stride times its height,
-including padding. Each scroll view retains at most 128 images. Images
-up to 64 KiB share a 2 MiB allowance. Hiding or recycling the scroll
-view releases the cache.
+content insets, backing scale and bitmap color space. Painted labels
+and strings over 64 UTF-8 bytes bypass this list cache. Charge each
+image its actual row stride times its height, including padding.
+Each scroll view retains at most 128 images. Images up to 64 KiB share
+a 2 MiB allowance. Hiding or recycling the scroll view releases the cache.
 
 Live scrolling cancels eviction. After settlement or any cache hit or
 insertion at rest, one timer drops the shared images after 2.5 seconds
@@ -3064,11 +3062,16 @@ becomes one space. Pre-line keeps the break and trims the spaces
 around it. Pre and pre-wrap keep spacing and convert line endings to
 LF. Return the original string when its UTF-8 bytes need no changes.
 Measure pre and nowrap at intrinsic width. Clip each line at the
-available edge. Pre starts a new line only at an explicit break.
+content edge. Pre starts a new line only at an explicit break.
 Nowrap displays one line. Include clipping in the bitmap key so a
 change between pre-wrap and pre redraws identical text. The list font
 windows compare the second line with a standalone line after a long
 first line and check that switching back restores the wrapped pixels.
+
+The row cache check compares a 60-point label with a 140-point label
+inset by 12 and 68 points, with and without an ellipsis. At 1× and 2×,
+the label width tests check the inline link target and toggle padding
+on a selectable label with a two-point border.
 
 After whitespace handling, compare and hash the exact UTF-8 bytes
 for label updates, row bitmaps and measured text (LLP 1250.001 D1).

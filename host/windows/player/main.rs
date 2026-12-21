@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 use exact_plan::{Plan, Value};
-use exact_windows::{Answer, AudioFile, AudioFiles, Calls, PlaylistNames, Sources};
+use exact_windows::{Answer, AudioFile, Calls, MediaFiles, PlaylistNames, Sources};
 use std::{collections::HashMap, path::PathBuf};
 
 #[cfg(test)]
@@ -17,18 +17,17 @@ fn plan() -> Result<Plan, String> {
 }
 
 struct Playlist {
-    files: AudioFiles,
+    files: MediaFiles,
     names: Option<PlaylistNames>,
     rows: Vec<(String, String, &'static str)>,
 }
 
 impl Playlist {
-    fn open(paths: &[PathBuf]) -> Result<Self, String> {
+    fn choose(paths: &[PathBuf], confirm: impl FnOnce() -> bool) -> Result<Option<Self>, String> {
         let paths = selected_tracks(paths)?;
         let prefix = getrandom::u64().map_err(|e| e.to_string())?;
-        let mut remaining = MAX_BYTES;
         let mut rows = Vec::new();
-        let mut files = HashMap::new();
+        let mut tracks = Vec::new();
         for (i, path) in paths.iter().enumerate() {
             let ext = path.extension().unwrap_or_default();
             let (format, mime) = if ext.eq_ignore_ascii_case("wav") {
@@ -40,26 +39,69 @@ impl Playlist {
             } else {
                 return Err("Choose WAV, MP3 or MP4 files.".into());
             };
-            let bytes =
-                exact_windows::snapshot(path, remaining, "Choose at most 64 MiB of media.")?;
-            remaining -= bytes.len() as u64;
             let title = path.file_stem().unwrap_or_default().to_string_lossy();
             let id = format!("{prefix:x}-{i}");
-            files.insert(
-                id.clone(),
-                AudioFile {
-                    mime,
-                    bytes: bytes.into(),
-                },
-            );
+            tracks.push((id.clone(), *path, mime));
             rows.push((id, title.into_owned(), format));
         }
-        Ok(Self {
-            files: files.into(),
+        let files = if let Some(files) = snapshots(&tracks)? {
+            files
+        } else if confirm() {
+            selected_files(&tracks)?
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            files,
             names: PlaylistNames::new(&paths),
             rows,
-        })
+        }))
     }
+}
+
+type Track<'a> = (String, &'a std::path::Path, &'static str);
+
+fn snapshots(tracks: &[Track]) -> Result<Option<MediaFiles>, String> {
+    let mut remaining = MAX_BYTES;
+    let mut files = HashMap::new();
+    for &(ref id, path, mime) in tracks {
+        let Some(bytes) = exact_windows::bounded_snapshot(path, remaining)? else {
+            return Ok(None);
+        };
+        remaining -= bytes.len() as u64;
+        files.insert(
+            id.clone(),
+            AudioFile {
+                mime,
+                bytes: bytes.into(),
+            },
+        );
+    }
+    Ok(Some(MediaFiles::Snapshots(files.into())))
+}
+
+#[cfg(windows)]
+fn selected_files(tracks: &[Track]) -> Result<MediaFiles, String> {
+    let mut remaining = 64u64 << 30;
+    let mut files = HashMap::new();
+    for &(ref id, path, mime) in tracks {
+        let track = exact_windows::LocalTrack::open(path, mime).map_err(|e| {
+            format!(
+                "Cannot hold {} for reading. Close any writer and choose a local file. {e}",
+                path.display()
+            )
+        })?;
+        remaining = remaining
+            .checked_sub(track.size())
+            .ok_or("Choose at most 64 GiB of media.")?;
+        files.insert(id.clone(), track);
+    }
+    Ok(MediaFiles::Selected(files.into()))
+}
+
+#[cfg(not(windows))]
+fn selected_files(_: &[Track]) -> Result<MediaFiles, String> {
+    Err("Local media streams require Windows.".into())
 }
 
 // Playlist text can reorder a grant. It never becomes a path.
@@ -109,8 +151,8 @@ impl Sources for Playlist {
         self.names.as_ref()
     }
 
-    fn audio(&self) -> Option<&AudioFiles> {
-        Some(&self.files)
+    fn media(&self) -> Option<MediaFiles> {
+        Some(self.files.clone())
     }
 }
 
@@ -155,7 +197,19 @@ fn launch() -> Result<(), String> {
             return Ok(());
         }
     }
-    exact_windows::run_with_calls(plan()?, Playlist::open(&paths)?)
+    let selection = Playlist::choose(&paths, || {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        unsafe {
+            MessageBoxW(None,
+                w!("This selection exceeds 64 MiB. Play directly from the local files?\n\nOther apps may be unable to edit these files until you close Player. Choose up to 64 GiB in total."),
+                w!("Play from disk"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES
+        }
+    })?;
+    if let Some(queue) = selection {
+        exact_windows::run_with_calls(plan()?, queue)?;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

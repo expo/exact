@@ -1,6 +1,12 @@
 use super::*;
 use exact_windows::{AudioEvent, Display, Held, Input};
 
+impl Playlist {
+    fn open(paths: &[PathBuf]) -> Result<Self, String> {
+        Self::choose(paths, || false)?.ok_or_else(|| "Selection too large".into())
+    }
+}
+
 #[test]
 fn seeded_video_frames_belong_to_the_active_clip() {
     use display::Picture;
@@ -274,18 +280,13 @@ fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
     let paths = std::slice::from_ref(&file);
     let queue = Playlist::open(paths).unwrap();
     std::fs::write(&file, b"changed").unwrap();
-    assert!(queue.audio().unwrap().get("test.wav").is_none());
-    assert_eq!(
-        queue
-            .audio()
-            .unwrap()
-            .values()
-            .next()
-            .unwrap()
-            .bytes
-            .as_ref(),
-        b"original"
-    );
+    let files = match queue.media().unwrap() {
+        MediaFiles::Snapshots(files) => files,
+        #[cfg(windows)]
+        _ => panic!("a small file must remain a snapshot"),
+    };
+    assert!(files.get("test.wav").is_none());
+    assert_eq!(files.values().next().unwrap().bytes.as_ref(), b"original");
     std::fs::File::create(&file)
         .unwrap()
         .set_len(MAX_BYTES + 1)
@@ -482,3 +483,6 @@ fn seeded_media_keys_and_auto_advance_reveal_the_playing_row() {
     key(&mut app, "MediaPlayPause");
     current(&app, 30, true);
 }
+
+#[cfg(windows)]
+mod stream;
