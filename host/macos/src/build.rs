@@ -746,11 +746,8 @@ fn build_compiled(
         let mut links_source = selected
             .core_links(plan, reuse_host || share)
             .map_err(|raw| crate::admit::link_refusal(raw).message)?;
-        exact_apple_tool::build::select_code(
-            &mut links_source,
-            delivery_json.is_some(),
-            ibc.as_deref().filter(|_| options.release && !use_pack),
-        );
+        let fixed_ibc = ibc.as_deref().filter(|_| options.release && !use_pack);
+        exact_apple_tool::build::select_code(&mut links_source, delivery_json.is_some(), fixed_ibc);
         if share {
             layers = decision
                 .as_ref()

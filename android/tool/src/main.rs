@@ -15,11 +15,9 @@ fn run() -> Result<()> {
             println!("Android preflight passed");
         }
         [command, directory] if command == "game" => {
-            let sizes = build_game(Path::new(directory))?;
-            println!(
-                "{} {sizes:?}",
-                Path::new(directory).join("game.apk").display()
-            );
+            let directory = Path::new(directory);
+            let sizes = build_game(directory)?;
+            println!("{} {sizes:?}", directory.join("game.apk").display());
         }
         [command, product, directory] if command == "build" => {
             let product = match product.to_str() {
