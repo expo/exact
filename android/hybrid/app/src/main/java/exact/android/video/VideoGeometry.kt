@@ -175,7 +175,8 @@ internal fun projectMediaGeometry(
     var localClipT = 0f
     var localClipR = node.shownWidth
     var localClipB = effH
-    if (node.kind != KIND_VIDEO && (node.isScrollable || node.clipEnabled)) {
+    val poster = node.kind != KIND_VIDEO
+    if (poster && (node.isScrollable || node.clipEnabled)) {
         val scroll = node.isScrollable
         val x = if (scroll) node.scrollX else node.clipX
         val y = if (scroll) scene.shownScrollY(node) else node.clipY
@@ -213,11 +214,12 @@ internal fun projectMediaGeometry(
         val inv = VideoAffine2D()
         if (m.invertTo(inv)) {
             inv.mapRectBounds(visLeft, visTop, visRight, visBottom, bounds)
-            localClipL = max(localClipL, bounds[0])
-            localClipT = max(localClipT, bounds[1])
-            localClipR = min(localClipR, bounds[2])
-            localClipB = min(localClipB, bounds[3])
-            if (localClipR <= localClipL || localClipB <= localClipT) return null
+            localClipL = bounds[0].coerceIn(localClipL, localClipR)
+            localClipT = bounds[1].coerceIn(localClipT, localClipB)
+            localClipR = bounds[2].coerceIn(localClipL, localClipR)
+            localClipB = bounds[3].coerceIn(localClipT, localClipB)
+            // Player lifetime follows the root intersection even when its local crop is empty.
+            if (poster && (localClipR <= localClipL || localClipB <= localClipT)) return null
         }
     }
 
