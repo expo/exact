@@ -20,6 +20,7 @@ pub(super) struct Editor {
     pub value: String,
     pub cursor: usize,
     pub anchor: usize,
+    pub scroll: std::cell::Cell<i32>,
 }
 
 fn inside(r: Rect, x: f32, y: f32) -> bool {
@@ -279,6 +280,7 @@ impl Model {
                     value: c.title.clone(),
                     cursor,
                     anchor: cursor,
+                    scroll: std::cell::Cell::new(0),
                 });
             }
         }
@@ -344,6 +346,7 @@ impl Model {
             let was_dirty = self.dirty;
             let previous = self.focused;
             self.focus(hit);
+            self.point_field(x, false);
             if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
                 // Pointer focus in a compiled list has no focus ring. A duplicate
                 // commit here would postpone a changed selection by one refresh.
