@@ -48,6 +48,32 @@ fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
 }
 
 #[test]
+fn seeded_return_to_the_same_photo_group_restores_pixels() {
+    let (root, mut app, _, wait) = listing(&["frame.png".into()]);
+    let red = sample_pixels(1, 1, &[255, 0, 0, 255]);
+    fs::write(root.path().join("frame.png"), red).unwrap();
+    press(&mut app, "photos");
+    settle(&mut app, &wait);
+    let middle = |app: &Display<DirectoryCalls>| {
+        let page = app.host.presented().unwrap();
+        let tile = app.host.find("tile-0").unwrap();
+        let rect = page.controls.iter().find(|c| c.node == tile).unwrap().rect;
+        page.frame
+            .pixel(rect.x + rect.w / 2, rect.y + rect.h / 2)
+            .unwrap()
+    };
+    let first = middle(&app);
+    assert_eq!(first, 0xffff0000);
+    press(&mut app, "preview");
+    settle(&mut app, &wait);
+    press(&mut app, "expand");
+    key(&mut app, "Escape", Held::default());
+    key(&mut app, "Escape", Held::default());
+    settle(&mut app, &wait);
+    assert_eq!(middle(&app), first);
+}
+
+#[test]
 fn seeded_expanded_photo_blends_neighbouring_columns() {
     let (root, mut app, _, wait) = listing(&["bands.png".into()]);
     let png = sample_pixels(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]);

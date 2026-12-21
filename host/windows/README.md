@@ -977,7 +977,8 @@ In an image preview, choose **Expand** or press Ctrl+Enter. Left and
 Right move through pictures on the filtered page. Home and End jump
 to the first and last picture on that page. You can move past an
 unreadable file. Press Escape to return to the list or the matching
-group in Photos. Press it again to hide the preview.
+group in Photos. Files reloads that group's thumbnails when you
+return. Press Escape again to hide the preview.
 
 In a text preview, choose **Expand** or press Ctrl+Enter. Page Down,
 Page Up, Home, End and the vertical arrows now scroll the text.

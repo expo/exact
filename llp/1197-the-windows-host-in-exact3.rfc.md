@@ -346,6 +346,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Thumbnails.** A press on **Photos** requests up to four matching
   pictures in filtered page order, starting with the group containing
   the selected picture. Changing groups issues a fresh request.
+  Retire the group when the expanded viewer replaces the thumbnails.
+  Returning to Photos requests the visible group again, even when
+  the selection stayed in the group. Unmounting a thumbnail releases
+  its pixels, so its previous key cannot restore it.
   Selecting a tile, scrolling and resizing read no files.
   Left and Right step through pictures on the filtered page across
   group boundaries. With a preview open, request the adjacent preview
