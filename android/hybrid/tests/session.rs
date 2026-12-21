@@ -84,11 +84,16 @@ fn alphabetic_end_uses_the_last_visible_baseline() {
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     // FixedMeasure puts the first baseline at 40 and advances 50 per line.
+    let descent = if cfg!(any(exact_text_box, not(exact_native))) {
+        10.
+    } else {
+        0.
+    };
     for (id, height) in [
         ("plain", 100.),
-        ("wrapped", 90.),
-        ("wide", 40.),
-        ("limited", 90.),
+        ("wrapped", 100. - descent),
+        ("wide", 50. - descent),
+        ("limited", 100. - descent),
     ] {
         assert_eq!(
             mirror.nodes[&mirror.by_test_id(id).unwrap()].frame[3],
