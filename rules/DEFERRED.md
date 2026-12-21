@@ -27,6 +27,9 @@ Without one of the two, a reviewer refuses the change.
 
 ## Platforms
 
+- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
+  refuses an image without a text alternative or a declaration of decoration.
+  Apply the same refusal on every host after the beta.
 - **watchOS and tvOS app hosts.** They follow the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
