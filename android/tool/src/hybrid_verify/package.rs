@@ -48,7 +48,9 @@ pub fn package_hybrid_to(
 
 /// Return whether D8 compiled the payload so verification can check unshrunk classes.
 fn assemble(sdk: &Sdk, stage: &Path, dir: &Path, assets: Option<&Path>) -> Result<bool> {
-    let from_host_jars = crate::use_host_jars(stage);
+    use crate::HostCode;
+    let code = crate::host_code(stage)?;
+    let from_host_jars = !matches!(code, HostCode::Dex);
     let payload = dir.join("payload");
     let step = "stage hybrid APK inputs";
     io(fs::create_dir(&payload), step)?;
@@ -56,10 +58,14 @@ fn assemble(sdk: &Sdk, stage: &Path, dir: &Path, assets: Option<&Path>) -> Resul
     io(fs::copy(host, dir.join("host.so")), step)?;
     if from_host_jars {
         let stage = io(std::path::absolute(stage), "resolve host JAR paths")?;
-        let jars = tool_path(&stage)?;
+        let stage = tool_path(&stage)?;
+        let jars = if let HostCode::Kotlin(lib) = code {
+            compile_kotlin(sdk, &stage.join("kotlin"), dir, &tool_path(&lib)?)?
+        } else {
+            crate::HOST_JARS.map(|name| stage.join(name))
+        };
         run(
-            sdk.dex(dir, HYBRID_MIN_SDK, "payload")
-                .args(crate::HOST_JARS.map(|name| jars.join(name))),
+            sdk.dex(dir, HYBRID_MIN_SDK, "payload").args(jars),
             "compile Android host DEX",
         )?;
     } else {
@@ -97,6 +103,70 @@ fn assemble(sdk: &Sdk, stage: &Path, dir: &Path, assets: Option<&Path>) -> Resul
     check_hybrid_entries(&dir.join("unsigned.apk"))?;
     align(sdk, dir)?;
     Ok(from_host_jars)
+}
+
+fn compile_kotlin(sdk: &Sdk, src: &Path, dir: &Path, lib: &Path) -> Result<[PathBuf; 2]> {
+    let mut sources = Vec::new();
+    let stub = src.join("Tier2HostStub.kt").is_file();
+    for entry in io(fs::read_dir(src), "list Kotlin sources")? {
+        let file = io(entry, "read Kotlin source")?.path();
+        if file.extension().is_some_and(|ext| ext == "kt")
+            && !(stub && file.ends_with("Tier2Shaper.kt"))
+            && file.is_file()
+        {
+            sources.push(file);
+        }
+    }
+    sources.sort();
+    let runtime = lib.join("kotlin-stdlib.jar");
+    let cp = std::env::join_paths([&sdk.jar, &runtime]).map_err(|e| e.to_string())?;
+    let compiler = std::env::join_paths([lib.join("*")]).map_err(|e| e.to_string())?;
+    run(
+        sdk.command(&sdk.javac.with_file_name("java.exe"))
+            .current_dir(dir)
+            .arg("-cp")
+            .arg(compiler)
+            .args([
+                "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+                "-jvm-target",
+                "17",
+                "-no-stdlib",
+                "-no-reflect",
+                "-classpath",
+            ])
+            .arg(cp)
+            .args(["-d", "classes"])
+            .args(sources),
+        "compile Android host Kotlin",
+    )?;
+    let classes = dir.join("classes/exact/android");
+    for name in compile_only_classes(src) {
+        let file = classes.join(format!("{name}.class"));
+        if io(file.try_exists(), "check Kotlin stub")? {
+            io(fs::remove_file(file), "remove Kotlin stub")?;
+        }
+    }
+    run(
+        sdk.command(&sdk.javac.with_file_name("jar.exe"))
+            .current_dir(dir)
+            .args(["cf", "app-classes.jar", "-C", "classes", "."]),
+        "archive Android host classes",
+    )?;
+    Ok(["app-classes.jar".into(), runtime])
+}
+
+fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
+    let placement = src.join("PlacementStub.kt").is_file();
+    let commands =
+        src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
+    "ImageEventsStubKt images/ImageResultsStubKt SettingsStubKt ScrollSnapStubKt
+        orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
+        ExactPickerHostStubKt FieldCommandsStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        ExactLocalCallsStubKt ExactWallClockStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt"
+        .split_whitespace()
+        .chain(placement.then_some("PlacementStub"))
+        .chain(placement.then_some("PlacementNative"))
+        .chain(commands.then_some("SceneCommandsKt"))
 }
 
 fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {

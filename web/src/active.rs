@@ -267,7 +267,7 @@ impl Active {
                     *slot = Some(literal);
                 }
             }
-            match self.binding(plan, &binding) {
+            match self.binding(plan, &node, &binding) {
                 Ok(Some((PropId::Src, _))) if node.node_type != NodeType::WebView as u8 => {
                     census.refuse(&owner, "active src outside a preview frame");
                 }
@@ -313,6 +313,7 @@ impl Active {
     fn binding(
         &mut self,
         plan: &Plan,
+        node: &exact_plan::NodesRow,
         binding: &exact_plan::BindingsRow,
     ) -> Result<Option<(PropId, Expr)>, String> {
         // Static expressions are rendered by the runner.
@@ -332,16 +333,22 @@ impl Active {
             | PropId::Value
             | PropId::ImageSource
             | PropId::Src
+            | PropId::AccessibilityLabel
+            | PropId::Title
             | PropId::AccessibilityInvalid
             | PropId::Refreshing
             | PropId::AccessibilityPressed),
         ) = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
+            .filter(|id| {
+                !matches!(id, PropId::AccessibilityLabel | PropId::Title)
+                    || crate::projection::props::dialog(plan, node)
+            })
         else {
             return Err(
                 "active binding beyond text, input value, image or preview source, \
-                 refreshing, aria-invalid, or aria-pressed"
+                 refreshing, dialog aria-label or title, aria-invalid, or aria-pressed"
                     .into(),
             );
         };
