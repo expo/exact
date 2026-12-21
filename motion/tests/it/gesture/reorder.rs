@@ -75,6 +75,51 @@ fn commits(evs: &[GestureProgramEvent]) -> Vec<GestureCommit> {
 }
 
 #[test]
+fn lifted_row_crosses_half_a_row_plus_hysteresis_in_either_direction() {
+    for delta in [-44., -30., 30., 44.] {
+        let mut engine = Engine::new();
+        let mut rt = GestureRuntime::new();
+        let reorder = rt.reorder_mut();
+        let (list, handles) = make_list(
+            10,
+            "rows",
+            None,
+            0.,
+            0.,
+            320.,
+            370.,
+            0.,
+            5,
+            0..5,
+            74.,
+            100,
+            200,
+            &["a", "b", "c", "d", "e"],
+        );
+        reorder.sync_lists(vec![list], handles, &mut engine, 0.);
+        reorder.step_pointer_root(
+            1,
+            PointerPhase::Down,
+            20.,
+            185.,
+            0.,
+            &[202],
+            8.,
+            &mut engine,
+        );
+        let y = 185. + delta;
+        reorder.step_pointer_root(1, PointerPhase::Move, 20., y, 0.05, &[], 8., &mut engine);
+        let (_, events) =
+            reorder.step_pointer_root(1, PointerPhase::Up, 20., y, 0.1, &[], 8., &mut engine);
+        assert_eq!(
+            commits(&events).len(),
+            usize::from(delta.abs() > 42.),
+            "drag by {delta}"
+        );
+    }
+}
+
+#[test]
 fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
     let mut engine = Engine::new();
     let mut rt = GestureRuntime::new();
@@ -161,14 +206,14 @@ fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
     assert_eq!(rt.reorder().phase(), ReorderPhase::Dragging);
     assert!(!evs.is_empty(), "expected lift haptic");
 
-    // Hysteresis check: moving to content_y = 85 (just 1px past b's midpoint 84, inside 5px hysteresis)
+    // Hysteresis check: moving to content_y = 57 (just 1px past the first boundary at 56, inside 5px hysteresis)
     // must NOT flip gap yet!
     let (h_evs, count, _, _) = allocations::measure(|| {
         let (_, events) = rt.reorder_mut().step_pointer_root(
             1,
             PointerPhase::Move,
             20.0,
-            185.0,
+            157.0,
             0.14,
             &[],
             8.0,
@@ -183,7 +228,7 @@ fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
         "hysteresis must suppress 1px midpoint jitter"
     );
 
-    // Move clearly past row 2 ("c", mid=140 + 5 = 145 -> screen y = 250 -> content_y = 150)
+    // Move clearly past row 2 ("c", boundary=112 + 5 = 117 -> screen y = 250 -> content_y = 150)
     // so target_before_key becomes Some("d") and rows 101 ("b") & 102 ("c") displace by -56!
     let (_, m_evs) = rt.reorder_mut().step_pointer_root(
         1,
@@ -1221,7 +1266,7 @@ fn virtualized_source_uses_its_known_successor_after_an_index_shift() {
         );
         reorder.sync_lists(vec![next], more, &mut engine, 0.06);
         let (_, events) =
-            reorder.step_pointer_root(1, PointerPhase::Up, 20., 10., 0.08, &[], 8., &mut engine);
+            reorder.step_pointer_root(1, PointerPhase::Up, 20., -10., 0.08, &[], 8., &mut engine);
         assert_eq!(
             commits(&events).len(),
             expected,
