@@ -1087,7 +1087,7 @@ pub(crate) fn expression_scoped(
     };
     let value = value.as_str();
     let mut out = expression(plan, code, id, value, tag, ns)?;
-    if id == PropId::Destructive && tag == "button" && !destructive::uses_ink(plan, site) {
+    if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
     }
     if id == PropId::AccessibilityRole && value == "\"alertdialog\"" {
@@ -1353,7 +1353,7 @@ pub(crate) fn attribute_at(
         return Ok(String::new());
     }
     let mut out = attribute_with_plan(Some(plan), id, value, tag, ns, &ids.names)?;
-    if id == PropId::Destructive && tag == "button" && !destructive::uses_ink(plan, site) {
+    if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(" data-exact-own-ink");
     }
     if id == PropId::AccessibilityRole && value.as_str() == Some("alertdialog") {

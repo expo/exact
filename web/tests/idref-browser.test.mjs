@@ -375,7 +375,7 @@ ${live ? `  state tick = 0
 ` : ''}  view:
     column:
       button "Clear"${destructive ? ' destructive=true' : ''} testId="ink"${live ? ' press=advance' : ''}
-      button "Remove" color="#102030" destructive=${live === 'branch' ? '(tick == 0)' : 'true'} testId="custom"
+      button "Remove" color="#102030" destructive=${live === 'branch' ? '(tick == 1)' : 'true'} testId="custom"
       text ${live ? 'tick.toString()' : '"Static"'}
 ${live === 'branch' ? `      if tick == 1:
         list listStyle="grouped":
@@ -403,11 +403,15 @@ test('destructive ink follows dark, light and system schemes without changing do
           if (branch) await click('ink');
           const groupedColor = branch && await evaluate(`getComputedStyle(${query('grouped')}).color`);
           await open(out, {ready});
-          expect(await ink('custom')).toEqual(['true','rgb(16, 32, 48)']);
+          expect(await ink('custom')).toEqual([branch ? 'false' : 'true','rgb(16, 32, 48)']);
           if (live) {
             await click('ink');
-            expect(await ink('custom')).toEqual([branch ? 'false' : 'true','rgb(16, 32, 48)']);
-            if (branch) expect(await ink('grouped')).toEqual(['true',groupedColor]);
+            expect(await ink('custom')).toEqual(['true','rgb(16, 32, 48)']);
+          }
+          if (branch) {
+            expect(await ink('grouped')).toEqual(['true',groupedColor]);
+            await click('ink');
+            expect(await ink('custom')).toEqual(['false','rgb(16, 32, 48)']);
           }
           const [r,g,b] = palette[manifest ?? preference].slice(1).match(/../g).map(byte=>parseInt(byte,16));
           expect(await evaluate(`[getComputedStyle(document.documentElement).colorScheme,getComputedStyle(${query('ink')}).color]`),
@@ -486,7 +490,7 @@ component App:
       else:
         text "Other"
 `;
-  const rule = 'button[data-destructive=true]:enabled';
+  const rule = 'button[data-destructive=true]:enabled{';
   await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:'dark'}]});
   const read = (dir, file) => readFileSync(join(dir,file),'utf8');
   const sheets = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m=>m[1]);
