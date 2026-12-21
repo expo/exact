@@ -473,6 +473,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - In a settled sheet, **Edit** or F2 loads the active cell's source
+    into the draft and puts the caret at the end. Require a single
+    cell and room for another revision. Preserve a different nonempty
+    draft until the user clears or applies it. A native edit revokes
+    permission to replace an applied draft. Only **Apply** changes
+    the table. [Check](../host/windows/tests/sheet/app.rs) that a
+    formula edit recalculates on Apply and undoes in one step.
   - Recalculate the snapshot and applied prefix in TypeScript. Typing
     into the draft issues no calculation. Disable copying while a result
     is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
@@ -606,6 +613,18 @@ In Files both Enter and **Search folder** request names. Ignore a
 pending read or an unchanged name search.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
+
+For a single editable field, `range-text` opts into `setRangeText`
+(LLP 1258.001 D3). Resolve one unique ID in
+the projected scene. The action can request one replacement and
+cannot also request focus. Pass the last accepted draft revision
+to the window thread with the field placement. Discard a request
+for an older draft, a busy store or a composition. Clamp explicit
+UTF-16 offsets to the text length. Reject reversed ranges, split
+surrogates, unsupported line breaks and overlong results before
+changing selection. Focus on success. Publish changed text once
+through the input action. The command and its selection form
+[one undo step](../host/windows/editor/tests/history.rs).
 Outside the editor, send Ctrl+F through desktop key handling. Files
 and Chat request focus in Contract. Reserve space beside Chat's field
 for the match count. [Check its bounds](../host/windows/tests/chat/app.rs)

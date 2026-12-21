@@ -202,6 +202,8 @@ impl Entry {
         if edit.revision != self.accepted + 1 {
             return Err("out of order input edit".into());
         }
+        #[cfg(feature = "range-text")]
+        host.take_replacement();
         let mut units: Vec<_> = host.field_text(field.node).encode_utf16().collect();
         let range = edit.replaced;
         let limit = self.face.max_length.unwrap() as usize;
@@ -237,6 +239,16 @@ impl Targets {
 }
 
 impl<C: Sources> Display<C> {
+    /// Take the request once, with the last draft revision accepted by this window.
+    #[cfg(feature = "range-text")]
+    pub fn take_replacement(&mut self) -> Option<(u64, Box<display::TextReplacement>)> {
+        let (node, edit) = self.host.take_replacement()?;
+        let entry = self.view.entry.as_ref()?;
+        entry
+            .matches(&self.host, node)
+            .then_some((entry.accepted, edit))
+    }
+
     /// Get the input's initial draft and current bounds after presentation.
     pub fn input_face(&self) -> Option<(Face, u64)> {
         let mut face = self.view.entry.as_ref()?.face.clone();
