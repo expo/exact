@@ -3,7 +3,7 @@ use crate::control_emission::pick;
 use crate::events::Template;
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
+use exact_plan::{ArmsId, Code, Opcode, RegionKind, RegionsId, Stdlib, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "region_cold.rs"]
 mod cold;
@@ -455,6 +455,22 @@ pub(crate) fn top(runner: &DevStyleSnapshot) -> Result<Value, String> {
     runner.route_top_value().ok_or_else(|| "region top".into())
 }
 
+pub(crate) fn fixed_entry(
+    runner: &DevStyleSnapshot,
+    opening: Option<String>,
+) -> Result<String, String> {
+    let mut entry = String::new();
+    exact_data_seam::encoding::value_json(&top(runner)?, &mut entry);
+    let entry = crate::sanitize::escape_inline_script(&entry);
+    let (opening, update) = match opening {
+        Some(opening) => (opening, "routeEntry[2]=coldAddress.url;"),
+        None => (String::new(), ""),
+    };
+    Ok(format!(
+        "{opening}const routeEntry={entry};{update}const routeTop=()=>routeEntry;let nav;"
+    ))
+}
+
 fn route_name(runner: &DevStyleSnapshot) -> Result<String, String> {
     let Value::Record(fields) = top(runner)? else {
         return Err("region entry".into());
@@ -631,18 +647,71 @@ fn false_reads(
     known.then_some(reads)
 }
 
+fn pruned(plan: &Plan) -> bool {
+    plan.facts.route_arms.is_some()
+        || !plan.baked_arms().is_empty()
+        || !crate::bindings::dead_length_arms(plan).is_empty()
+}
+
+fn selected_arm(plan: &Plan, id: ArmsId, region: RegionsId) -> bool {
+    plan.baked_arm(id)
+        && plan
+            .route_arm(region.0)
+            .is_none_or(|n| plan.region(region).arms.iter().nth(n) == Some(id))
+}
+
+// A definition and each slot fill have separate root arms. Follow calls from
+// the document, then from each reached carrier, once per route selection.
+fn excluded_def_arms(plan: &Plan) -> BTreeSet<ArmsId> {
+    if plan.component_defs.is_empty() || !pruned(plan) {
+        return BTreeSet::new();
+    }
+    let bodies = plan.component_defs.iter().map(|d| d.arm);
+    let fills = plan.component_use_frames.iter().filter_map(|f| f.slot_arm);
+    let mut calls: BTreeMap<_, Vec<_>> = bodies.chain(fills).map(|arm| (arm, Vec::new())).collect();
+    let mut pending = Vec::new();
+    let dead = crate::bindings::dead_length_arms(plan);
+    let mut link = |site, target| {
+        let mut root = None;
+        for (arm, region) in plan.arm_path(plan.caller_arm(site)) {
+            if dead.contains(&arm) || !selected_arm(plan, arm, region) {
+                return;
+            }
+            root = Some(arm);
+        }
+        match root.and_then(|arm| calls.get_mut(&arm)) {
+            Some(children) => children.push(target),
+            None => pending.push(target),
+        }
+    };
+    for site in &plan.component_uses {
+        link(site, plan.component_def(site.def).arm);
+    }
+    for frame in &plan.component_use_frames {
+        if let Some(arm) = frame.slot_arm {
+            link(plan.component_use(frame.use_id), arm);
+        }
+    }
+    while let Some(arm) = pending.pop() {
+        if let Some(children) = calls.remove(&arm) {
+            pending.extend(children);
+        }
+    }
+    calls.into_keys().collect()
+}
+
 pub(crate) fn included(
     plan: &Plan,
     parent: Option<exact_plan::NodesId>,
-    arm: Option<exact_plan::ArmsId>,
+    arm: Option<ArmsId>,
 ) -> bool {
+    let excluded = plan
+        .facts
+        .excluded_def_arms
+        .get_or_init(|| excluded_def_arms(plan));
     let visible = |arm| {
-        plan.arm_path(arm).all(|(id, region)| {
-            plan.baked_arm(id)
-                && plan
-                    .route_arm(region.0)
-                    .is_none_or(|n| plan.region(region).arms.iter().nth(n) == Some(id))
-        })
+        plan.arm_path(arm)
+            .all(|(id, region)| !excluded.contains(&id) && selected_arm(plan, id, region))
     };
     // A component use can also inherit its caller's arm.
     visible(arm)
@@ -651,11 +720,17 @@ pub(crate) fn included(
             outer == arm || visible(outer)
         })
 }
+
+pub(crate) fn emitted_node(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    !pruned(plan)
+        || included(plan, node.parent, node.arm) && !crate::bindings::dead_length_site(plan, node)
+}
+
 fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
     let cold = plan.facts.cold_region.is_some();
     plan.nodes
         .iter()
-        .filter(|n| included(plan, n.parent, n.arm))
+        .filter(|n| emitted_node(plan, n))
         .flat_map(|n| n.handlers.iter())
         .map(|h| plan.handler(h).event)
         .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
@@ -664,6 +739,9 @@ pub(crate) fn handlers(plan: &Plan) -> Vec<exact_plan::EventKind> {
     handler_events(plan).collect()
 }
 pub(crate) fn handler_count(plan: &Plan) -> usize {
+    if !pruned(plan) {
+        return plan.handlers.len();
+    }
     *plan
         .facts
         .route_handlers

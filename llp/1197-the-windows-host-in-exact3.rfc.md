@@ -20,7 +20,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
-- **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. The loose-plan preview checks at load and has no update channel.
+- **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row
@@ -84,8 +84,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
-  Keep separate keys for regular files. Only **Preview** and
-  **Photos** request their contents. Read through the same document grant and directory
+  Keep separate keys for regular files. Read contents only for
+  **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
   handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
   decoding. Strip one leading byte order mark. Reject control characters
   except tabs and line endings. Render plain text. Close the preview
@@ -102,6 +102,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   either filter. Keep the text in the editor and label the list as
   unfiltered. The next edit filters the page, even if the read is
   still pending. Enter can submit the retained text for the new folder.
+  **Find in .md and .txt** searches the contents of immediate files.
+  Select matching extensions before sorting. Page the names before
+  reading any text. On the worker, apply the same 12 KiB text checks
+  as Preview to one file at a time. Never search a partial file.
+  Match a literal substring of a single line after lowercasing both
+  strings. Show the first matching line number and up to 160 source
+  characters. Mark omitted ends. Count hits and skipped entries per
+  page and keep Next available on an empty page with more names.
+  Only submitting a text search, changing its page or refreshing it
+  starts a scan. Preview reopens the selected result.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -295,6 +305,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close.
+  Offer **New message** on the latest complete exchange only while
+  the draft still holds the untouched sent question. Hide it during
+  review. Clear the native draft with one reversible replacement
+  (D2). Preserve the exchange and send nothing.
+  Offer separate presses to copy or save the displayed assistant
+  text alone. Bind the buttons to the displayed pair so a held press
+  cannot cross a change of reply. Exclude pending and incomplete
+  replies and the review screen. Require the respective output grant
+  in the same packaged manifest. Suggest a fixed Markdown filename.
+  Refuse nulls and replies over 20,000 UTF-16 units so the whole
+  answer fits the 64 KiB output limit even at three bytes per unit.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -456,6 +477,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - In a settled sheet, **Edit** or F2 loads the active cell's source
+    into the draft and puts the caret at the end. Require a single
+    cell and room for another revision. Preserve a different nonempty
+    draft until the user clears or applies it. A native edit revokes
+    permission to replace an applied draft. Only **Apply** changes
+    the table. [Check](../host/windows/tests/sheet/app.rs) that a
+    formula edit recalculates on Apply and undoes in one step.
   - Recalculate the snapshot and applied prefix in TypeScript. Typing
     into the draft issues no calculation. Disable copying while a result
     is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
@@ -578,6 +606,16 @@ the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
+
+Outside animation, sample up to eight consecutive plain edits already
+queued for one window, field generation, displayed frame and draft
+base. Require consecutive revisions. Run each input action in order.
+The engine can defer intermediate frames behind its first unshown
+revision. Stop sampling on composition, a pending deadline or request,
+or any other message. Keep the next message with its original target
+and frame. [Check the final text and reject a stale press](../host/windows/tests/window.rs)
+before accepting a fresh press.
+
 An optional single-line `submit` action takes no arguments and cannot
 write the draft. On plain Enter outside composition, flush the edits
 then post `Targets::submit` in order. Skip key repeats. Require the
@@ -585,10 +623,22 @@ same window and permanently mounted field, a displayed frame, current
 focus and the exact accepted draft revision. A newer list frame may
 have arrived while typing. Keep the [host](../host/linux/src/host.rs)
 checks for enabled and inert state. Grant no button privileges.
-In Files both Enter and **Search folder** ignore a pending read or
-an unchanged term.
+In Files both Enter and **Search folder** request names. Ignore a
+pending read or an unchanged name search.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
+
+For a single editable field, `range-text` opts into `setRangeText`
+(LLP 1258.001 D3). Resolve one unique ID in
+the projected scene. The action can request one replacement and
+cannot also request focus. Pass the last accepted draft revision
+to the window thread with the field placement. Discard a request
+for an older draft, a busy store or a composition. Clamp explicit
+UTF-16 offsets to the text length. Reject reversed ranges, split
+surrogates, unsupported line breaks and overlong results before
+changing selection. Focus on success. Publish changed text once
+through the input action. The command and its selection form
+[one undo step](../host/windows/editor/tests/history.rs).
 Outside the editor, send Ctrl+F through desktop key handling. Files
 and Chat request focus in Contract. Reserve space beside Chat's field
 for the match count. [Check its bounds](../host/windows/tests/chat/app.rs)
@@ -5445,6 +5495,13 @@ without paths. Its picker runs independently so the current window can
 keep saving and handling errors. Save queues the same operation as Ctrl+S.
 Close and Ctrl+W follow the window close path. [Check the menu, queued
 edit and held close key](../host/windows/form/tests/desktop/actions.rs).
+
+For a Markdown document, add Format to the menu bar. Share the
+[field menu's captions, shortcuts and edit path](../host/windows/src/field/control/menu.rs).
+Finish pending input when the menu opens. Require focus and a writable
+selection outside composition. Bind the command to that edit target.
+Cancel it if focus, selection or text changes before dispatch. Use
+the existing undo and save paths for the edit.
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.

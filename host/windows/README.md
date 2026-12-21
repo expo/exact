@@ -190,6 +190,11 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+After a complete reply, choose **New message** to clear the sent
+text and focus the editor. Ctrl+Z restores it. The exchange stays
+visible. This action disappears if you edit the draft, browse an
+earlier reply or start another review.
+
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
 Choose **Remove previous exchange** to send only the draft. Only
@@ -201,6 +206,12 @@ without losing your draft. The window keeps up to eight earlier
 complete exchanges of at most 10,000 UTF-16 units each. Starting
 a review leaves history and shows just the draft. Choosing **Models**
 or closing the window clears the history.
+
+**Copy reply** puts just the displayed answer on the Windows
+clipboard. Clipboard history may keep a copy. **Save as .md** lets
+you choose a new file for the same text. Neither action includes
+your question or draft. Both require a complete answer of at most
+20,000 UTF-16 units without a null character.
 
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received
@@ -222,6 +233,11 @@ within 64 KiB and responses within 8 MiB. A single press can start
 one exchange while the window is idle. The host refuses automatic
 loads, query strings, credentials and custom headers. It cannot
 recover or replay a submission after interruption.
+
+To offer `copyText`, add the `copy-text` feature and grant
+`clipboard.write`. For `saveFile` with text, use `text-export` and
+grant `fs.write doc:/`. LocalForm checks both operations against the
+same packaged app.json as the request. Each needs its own press.
 
 ## Read a conversation offline
 
@@ -308,6 +324,13 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To change one number in a formula, select D2 and press F2 or click
+**Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
+Tab and Enter to apply the change. The selected cell changes only
+when you apply the draft. To load another cell, first apply or clear
+any different text you typed. In the grid, Escape reduces a range
+to one cell.
+
 To average the prices in the sample, select C8 and apply
 `=AVERAGE(C1:C7)`. The heading in C1 is skipped. Try `=MIN(C2:C7)`,
 `=MAX(C2:C7)`, `=COUNT(C2:C7)` or `=SUM(C2:C7)` in the same cell.
@@ -366,6 +389,11 @@ Press Ctrl+C or choose
 **Copy cell** or **Copy range** to copy the displayed text. Sheet
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
+
+Give a virtualized list a positive literal row estimate such as
+`estimated-item-height=42`. A state value or a computed height can
+trigger `list.estimate` before Windows opens the display. Use a fixed
+estimate even when individual rows have different heights.
 
 When building a virtualized grid, use `listStyle="none"` on the list.
 This lets the header and the rows use the same widths without a
@@ -454,6 +482,18 @@ The search skips subfolders' contents. Files shows the applied term and
 total above the list. The count below the list is for this page.
 Next, Previous and Refresh keep the search. If the last page disappears,
 Files shows the last page still available.
+
+To find a passage in notes, type the words and choose **Find in .md
+and .txt**. Files checks up to 128 names with those extensions in
+this folder per page. It reads complete UTF-8 files up to 12 KiB,
+skipping unavailable, oversized and non-text entries. The search
+matches a literal phrase on one line after lowercasing both sides.
+Each result shows the first matching line number and an excerpt.
+
+Hit and skip counts apply to this page. Try Next even if the page
+has no hits. Next, Previous and Refresh read the selected page again.
+Preview reads the file again, so its contents may have changed.
+Press Enter in the field to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
@@ -556,6 +596,11 @@ row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
 action. After assigning the input, you can set other local states to
 number, boolean or string literals. Keep those states transient.
+
+Windows runs your input action for each edit in order. During fast
+typing it can draw the result of several edits together. Enter and
+composition end the group. A click still belongs to the frame the
+user saw when they pressed the button.
 [Chat](../../apps/chat/app.contract) keys the results pane by query
 so its scroll position resets with the cursor.
 
@@ -573,6 +618,22 @@ on its search button and ignores repeated searches while waiting.
 Use a plain `textarea` to preserve line breaks when pasting text.
 Windows converts CRLF to LF before sending the edit. Use LF in the
 initial string. Enter inserts a line break. Tab leaves the field.
+
+### Load text into a live editor
+
+Enable `range-text` for a display with one editable field. Give the
+field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
+`setRangeText("draft", active.source, 0, 256, "end")` to replace
+the entire draft. The last offset is the field's maximum length.
+Windows clamps both UTF-16 offsets to the current text. An offset
+inside a surrogate pair cancels the edit.
+
+Omit the offsets and mode to replace the current selection. With
+offsets, choose `"select"`, `"start"`, `"end"` or the default
+`"preserve"`. Use one call per action and omit `focus`. A successful
+edit focuses the field. The input action receives changed text once.
+Undo in the field restores the old text and selection. A newer draft,
+an active composition or a result over `maxlength` cancels the request.
 
 ## Open a Markdown note
 
@@ -601,14 +662,16 @@ or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
 
-Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
-Right-click for inline code and strikethrough. Markdown markers stay
-visible. Ctrl+Z undoes the formatting in one step.
+Select text and open **Format** with Alt+O. Choose Bold, Italic,
+Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
+italic directly. Markdown markers stay visible. Ctrl+Z undoes the
+formatting in one step.
 
 Select several lines and press Ctrl+Shift+T to turn them into a task
 list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
-uncheck it. Both commands are also on the right-click menu.
+uncheck it. All six commands appear on both the Format menu and
+the right-click menu.
 
 Press Enter at the end of a bullet, task or numbered item to continue
 the list. The new task starts unchecked. Later numbers stay as written.

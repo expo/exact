@@ -6,7 +6,7 @@ use std::{
 };
 use windows_core::HSTRING;
 
-pub(super) unsafe fn menu(hwnd: HWND) -> Result<()> {
+pub(super) unsafe fn menu(hwnd: HWND, markdown: bool) -> Result<()> {
     use windows_core::Owned;
     let bar = Owned::new(CreateMenu()?);
     let file = Owned::new(CreatePopupMenu()?);
@@ -19,12 +19,41 @@ pub(super) unsafe fn menu(hwnd: HWND) -> Result<()> {
     }
     AppendMenuW(*bar, MF_POPUP, file.0 as usize, w!("&File"))?;
     std::mem::forget(file); // The bar now owns the submenu.
+    if markdown {
+        let format = Owned::new(CreatePopupMenu()?);
+        for (id, label) in Control::markdown_commands() {
+            AppendMenuW(*format, MF_STRING, id as usize, label)?;
+        }
+        AppendMenuW(*bar, MF_POPUP, format.0 as usize, w!("F&ormat"))?;
+        std::mem::forget(format);
+    }
     SetMenu(hwnd, Some(*bar))?;
     std::mem::forget(bar); // The window destroys the bar.
     Ok(())
 }
 
 impl Window {
+    pub(super) unsafe fn prepare_format(&self, popup: HMENU) -> Result<()> {
+        self.format_target.set(None);
+        if popup.is_invalid() || popup != GetSubMenu(GetMenu(self.hwnd), 1) {
+            return Ok(());
+        }
+        let mut enabled = MF_GRAYED;
+        if let Some(field) = self.field(GetFocus()) {
+            if !self.closing() && field.prepare_command(self)? {
+                let store = field.store();
+                if !store.is_read_only() && store.markdown()?.is_some() {
+                    self.format_target.set(store.edit_target());
+                    enabled = MF_ENABLED;
+                }
+            }
+        }
+        for (id, _) in Control::markdown_commands() {
+            let _ = EnableMenuItem(popup, id, MF_BYCOMMAND | enabled);
+        }
+        Ok(())
+    }
+
     pub(super) unsafe fn document_key(&self, msg: &MSG) -> Result<bool> {
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         if msg.message != WM_KEYDOWN
@@ -42,6 +71,7 @@ impl Window {
     }
 
     pub(super) unsafe fn document_command(&self, key: VIRTUAL_KEY) -> Result<()> {
+        let target = self.format_target.take();
         if self.closing() {
             return Ok(());
         }
@@ -66,6 +96,9 @@ impl Window {
                     MB_OK | MB_ICONWARNING,
                 );
             }
+        } else if let Some(target) = target {
+            field.finish_input(self)?;
+            field.format_selection(self, key.0.into(), target)?;
         }
         Ok(())
     }

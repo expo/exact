@@ -180,6 +180,92 @@ fn status_bar_samples_refuse_a_late_or_missing_move() {
     assert!(!follows_guide(&[], 20.));
 }
 
+#[test]
+fn status_bar_sheet_text_clears_the_local_corners() {
+    use exact_engine_api::*;
+    // Shrink the label against each side so its intrinsic size exposes that side's padding.
+    for (align, extra) in [("flex-start", 13.), ("flex-end", 7.)] {
+        let source = include_str!("system_bars.contract")
+            .replace(
+                r#"navigationPresentation="modal""#,
+                r#"navigationPresentation="modal" testId="sheet-root""#,
+            )
+            .replace(
+                r#"text "In sheet""#,
+                &format!(r#"text "In sheet" testId="sheet-label" align-self="{align}""#),
+            );
+        let mut engine = exact_apple_session::core_engine(
+            &contract::compile(&source).unwrap().encode(),
+            1,
+            Box::new(super::Measure),
+            Viewport {
+                width: 375.,
+                height: 667.,
+                font: 17.,
+            },
+        )
+        .unwrap();
+        engine.open("/info").unwrap();
+        let mut scene = exact_scene::Snapshot::default();
+        let publish = |engine: &mut exact_apple_session::CoreEngine,
+                       scene: &mut exact_scene::Snapshot| {
+            if let Some(rev) = engine.take_revision().unwrap() {
+                let ack = Acknowledgement::new(
+                    rev.header.session,
+                    rev.header.revision,
+                    rev.header.generation,
+                );
+                scene.apply(&rev).unwrap();
+                assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            }
+        };
+        publish(&mut engine, &mut scene);
+        let mut find = |test_id: &str| {
+            let Answered::Node(Some(node)) = engine
+                .sync(Question::Find {
+                    test_id: test_id.into(),
+                })
+                .unwrap()
+            else {
+                panic!("missing {test_id}")
+            };
+            node
+        };
+        let node = find("sheet-root");
+        let label = find("sheet-label");
+        let owner = ContentOwnerId {
+            node,
+            generation: scene.item(node).unwrap().node.generation,
+        };
+        let sample = OwnerSample {
+            width: 375.,
+            height: 647.,
+            cover: 1,
+            safe_area: SafeAreaInsets {
+                top: 8.,
+                left: 3.,
+                right: 5.,
+                ..Default::default()
+            },
+        };
+        let mut read = |regions| {
+            assert!(matches!(
+                engine.update_controller_regions(owner, sample, None, [16., 16.], regions),
+                Verdict::Accepted | Verdict::Idle
+            ));
+            publish(&mut engine, &mut scene);
+            let n = scene.item(label).unwrap().node;
+            [n.width, n.height]
+        };
+        let [width, height] = read(LayoutRegions::none());
+        // The page already consumed the rectangular insets. Only the remainder belongs to the text.
+        let mut regions = LayoutRegions::some([[0.; 4]; 5]);
+        regions.edges[0] = [19., 12., 0., 16.];
+        assert_eq!(read(regions), [width + extra, height + 11.]);
+        assert_eq!(read(LayoutRegions::none()), [width, height]);
+    }
+}
+
 fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
     let source = fixture(app, contract);
     let product = build::build_app_from(
