@@ -291,11 +291,10 @@ pub fn verify_directory(
     }
     let mobile = matches!(component, AndroidHost | IosHost | IosDevHost | IosSimHost);
     if mobile && checked.mobile < required {
-        return Err(bad(
-            &root.display().to_string(),
-            "mobile archive is missing a required native binary",
-            "stage the compiled library, archive or each listed host executable before packing",
-        ));
+        let reason = "mobile archive is missing a required native binary";
+        let fix =
+            "stage the compiled library, archive or each listed host executable before packing";
+        return Err(bad(&root.to_string_lossy(), reason, fix));
     }
     Ok(())
 }
@@ -318,11 +317,8 @@ fn managed_command(rel: &str, target: &str) -> bool {
 }
 
 fn read_err(rel: &str, e: std::io::Error) -> Refusal {
-    bad(
-        rel,
-        format!("cannot read payload entry: {e}"),
-        "check file and directory permissions and retry packing",
-    )
+    let fix = "check file and directory permissions and retry packing";
+    bad(rel, format!("cannot read payload entry: {e}"), fix)
 }
 
 fn read_prefix<const N: usize>(path: &Path, rel: &str) -> Result<([u8; N], usize)> {
@@ -704,28 +700,19 @@ pub fn verify_android_so(bytes: &[u8], path: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify_macho(
-    bytes: &[u8],
-    path: &str,
-    policy: MachoPolicy,
-    allow_archive_slice: bool,
-) -> Result<()> {
+fn verify_macho(bytes: &[u8], path: &str, policy: MachoPolicy, archive_slices: bool) -> Result<()> {
     use MachoPolicy::{IosArchiveOrBinary, MacHost};
     let fix = "rebuild the universal Mach-O binary with a valid ARM64 slice";
-    visit_slices(
-        bytes,
-        |detail| bad(path, detail, fix),
-        |cpu, slice| {
-            if cpu != CPU_TYPE_ARM64 && matches!(policy, MacHost | IosArchiveOrBinary) {
-                return Ok(());
-            }
-            if allow_archive_slice && slice.starts_with(b"!<arch>\n") {
-                verify_bsd_archive(slice, path, policy)
-            } else {
-                verify_slice(cpu, slice, path, policy)
-            }
-        },
-    )
+    let check = |cpu, slice: &[u8]| {
+        if cpu != CPU_TYPE_ARM64 && matches!(policy, MacHost | IosArchiveOrBinary) {
+            Ok(())
+        } else if archive_slices && slice.starts_with(b"!<arch>\n") {
+            verify_bsd_archive(slice, path, policy)
+        } else {
+            verify_slice(cpu, slice, path, policy)
+        }
+    };
+    visit_slices(bytes, |detail| bad(path, detail, fix), check)
 }
 
 fn verify_bsd_archive(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()> {
