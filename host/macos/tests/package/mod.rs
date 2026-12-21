@@ -349,7 +349,12 @@ final class Typist: ExactNativeInstance {
     assert!(probe_texts(&typed).contains(&"2026-03-04"), "{typed}");
 
     // Submit counts only when the field takes it, also when the handler changes nothing.
-    let refusals = ["submit:frozen", "submit:absent"];
+    let refusals = [
+        "submit:frozen",
+        "submit:day",
+        "submit:echo",
+        "submit:absent",
+    ];
     let refused = run(&refusals.join(";"));
     assert_eq!(
         refused["script"]["missed"],
@@ -849,16 +854,20 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     .unwrap();
     let source = r#"component App:
   state query = ""
+  state sent = 0
   state rows = range(40)
   action edit(value: string):
     query = value
+  action send:
+    sent = sent + 1
   view:
     column width="100%" height="100%":
-      input value=query input=edit aria-label="Query" testId="query" width=120 height=24
+      input value=query input=edit submit=send aria-label="Query" testId="query" width=120 height=24
       input value=query input=edit aria-label="Locked" testId="locked" disabled=true width=120 height=24
       input value=query input=edit aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
       input value=query aria-label="Shown" testId="shown" width=120 height=24
       text `echo:${query}` testId="echo"
+      text `Sent ${sent}` testId="sent"
       list virtualized=true width="100%" height=200:
         for i in rows key=i:
           row width="100%" height=40:
@@ -904,4 +913,15 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     );
     assert_eq!(typed["script"]["steps"], 2, "{typed}");
     assert!(probe_texts(&typed).contains(&"echo:ok"), "{typed}");
+
+    // The host checks for an enabled handler before the worker accepts the post.
+    let refusals = ["submit:locked", "submit:shown", "submit:echo"];
+    let sent = run(&format!("{};submit:query", refusals.join(";")));
+    assert_eq!(
+        sent["script"]["missed"],
+        serde_json::json!(refusals),
+        "{sent}"
+    );
+    assert_eq!(sent["script"]["steps"], 1, "{sent}");
+    assert!(probe_texts(&sent).contains(&"Sent 1"), "{sent}");
 }
