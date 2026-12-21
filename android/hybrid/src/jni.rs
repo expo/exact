@@ -1125,6 +1125,22 @@ session_jni!(Java_exact_android_DialogNative_dismissDialog(
     _env, session: &mut Session,
     dialog_node: JInt,
     generation: JInt,
+    light_dismiss: JBoolean,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    u8::from(session.dismiss_dialog(
+        dialog_node as u32,
+        generation as u32,
+        light_dismiss != 0,
+        now_ms.max(0) as u64,
+    ))
+});
+
+#[cfg(all(exact_native, exact_popovers))]
+session_jni!(Java_exact_android_PopoverNative_dismissPopover(
+    _env, session: &mut Session,
+    dialog_node: JInt,
+    generation: JInt,
     outside_target: JInt,
     now_ms: JLong,
 ) -> JBoolean, fallback(0) {

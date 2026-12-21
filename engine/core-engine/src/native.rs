@@ -732,6 +732,34 @@ use menus::POPOVER_ERR;
 const HOST_POPOVERS: bool = cfg!(any(exact_host_appkit, exact_android_canvas));
 const UIKIT_BAR_MENUS: bool = !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
 
+#[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    super::CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    /// The scene carries the modal policy. Only a popover opening uses HTML mode defaults.
+    pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
+        let props = self
+            .view
+            .last
+            .as_ref()
+            .and_then(|frame| frame.dialogs.parts.get(&row.node))
+            .and_then(|(props, _)| props.carried());
+        let Some(props) = props else {
+            return row.closedby;
+        };
+        if props.get(PropId::Closedby as u16).is_some() {
+            return row.closedby;
+        }
+        let light = |s: &str| {
+            s.is_empty() || s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("hint")
+        };
+        match props.get(PropId::Popover as u16) {
+            Some(Value::Str(mode)) if mode.with_str(light) => 2,
+            _ => 0,
+        }
+    }
+}
+
 impl Dialogs {
     pub fn entry(
         host: &HostRow,
@@ -768,20 +796,12 @@ impl Dialogs {
                 } else {
                     0
                 }
-            } else if let Some(mode) = popover {
-                if cfg!(all(exact_android_canvas, exact_dialogs))
+            } else if has_popover {
+                if cfg!(exact_android_canvas)
+                    && matches!(popover, Some(Value::Str(mode)) if *mode == "auto")
                     && prop(PropId::Closedby).is_none()
                 {
-                    // HTML treats the empty value as auto and unknown keywords as manual.
-                    let light_dismiss = |s: &str| {
-                        s.is_empty()
-                            || s.eq_ignore_ascii_case("auto")
-                            || s.eq_ignore_ascii_case("hint")
-                    };
-                    closes = match mode {
-                        Value::Str(s) if s.with_str(light_dismiss) => 2,
-                        _ => 0,
-                    };
+                    closes = 2;
                 }
                 3
             } else {

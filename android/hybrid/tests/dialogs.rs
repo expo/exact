@@ -143,39 +143,70 @@ mod dialog_tests {
 
     #[cfg(all(exact_android_canvas, exact_hrefs))]
     #[test]
-    fn a_manual_popover_leaves_the_page_interactive_and_ignores_back() {
+    fn opening_the_same_dialog_as_a_modal_or_a_popover_controls_input_and_back() {
         let (mut session, mut scene) = boot_popovers(
             r#"component App:
   state count = 0
   action inc:
     count = count + 1
+  action show:
+    showModal("d")
   view:
     main:
-      button "Open" popovertarget="manual" testId="open"
+      button "Show" press=show testId="show"
+      button "Command" commandfor="d" command="show-modal" testId="command"
+      button "Toggle" popovertarget="d" testId="toggle"
       button "Count" press=inc testId="count"
       text `Pressed ${count}` testId="result"
-      column id="manual" popover="manual" aria-label="Panel":
-        button "Hide" popovertarget="manual" popovertargetaction="hide" testId="hide"
+      dialog id="d" popover="manual" aria-label="Panel":
+        button "Hide" popovertarget="d" popovertargetaction="hide" testId="close"
 "#,
         );
-        let open = scene.by_test_id("open").unwrap();
-        assert!(session.press(scene.revision, open, scene.nodes[&open].generation, 1));
-        pump_all(&mut session, &mut scene);
-        let panel = scene.dialogs.as_ref().unwrap().open_stack[0];
-        let count = scene.by_test_id("count").unwrap();
-        session.press_or_external_href(scene.revision, count, scene.nodes[&count].generation, 2);
-        pump_all(&mut session, &mut scene);
-        assert_eq!(
-            scene.texts_under(scene.by_test_id("result").unwrap()),
-            ["Pressed 1"]
-        );
-        assert!(!session.dismiss_dialog(panel, scene.nodes[&panel].generation, true, 3));
-        pump_all(&mut session, &mut scene);
-        assert_eq!(scene.dialogs.as_ref().unwrap().open_stack, [panel]);
-        let hide = scene.any_by_test_id("hide")[0];
-        assert!(session.press(scene.revision, hide, scene.nodes[&hide].generation, 4));
-        pump_all(&mut session, &mut scene);
-        assert!(scene.dialogs.as_ref().unwrap().open_stack.is_empty());
+        let id = |name: &str| scene.any_by_test_id(name)[0];
+        let (count, result, close) = (id("count"), id("result"), id("close"));
+        let mut presses = 0;
+        for (step, path) in ["show", "toggle", "command"].into_iter().enumerate() {
+            let now = 4 * step as u64;
+            let open = scene.by_test_id(path).unwrap();
+            assert!(session.press(scene.revision, open, scene.nodes[&open].generation, now));
+            pump_all(&mut session, &mut scene);
+            let row = &scene.dialogs.as_ref().unwrap().dialogs[0];
+            let (node, generation) = (row.node, row.generation);
+            let popover = path == "toggle";
+            assert_eq!(row.popover, popover, "{path}");
+            assert_eq!(row.closedby, u8::from(!popover), "{path}");
+            assert!(row.open);
+            session.press_or_external_href(
+                scene.revision,
+                count,
+                scene.nodes[&count].generation,
+                now + 1,
+            );
+            pump_all(&mut session, &mut scene);
+            presses += u32::from(popover);
+            assert_eq!(
+                scene.texts_under(result),
+                [format!("Pressed {presses}")],
+                "{path}"
+            );
+            assert_eq!(
+                session.dismiss_dialog(node, generation, true, now + 2),
+                !popover,
+                "{path}"
+            );
+            pump_all(&mut session, &mut scene);
+            if popover {
+                assert_eq!(scene.dialogs.as_ref().unwrap().open_stack, [node]);
+                assert!(session.press(
+                    scene.revision,
+                    close,
+                    scene.nodes[&close].generation,
+                    now + 3
+                ));
+                pump_all(&mut session, &mut scene);
+            }
+            assert!(scene.dialogs.as_ref().unwrap().open_stack.is_empty());
+        }
     }
 
     #[cfg(exact_android_canvas)]
@@ -1284,6 +1315,8 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         );
     }
     assert!(build_sh.contains("--has-dialogs"));
+    assert!(build_sh.contains("--has-popovers"));
+    assert!(build_sh.contains("--cfg exact_popovers"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
     assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
     assert!(build_sh.contains("jni-dialogs.map"));

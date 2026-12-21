@@ -50,7 +50,7 @@ internal object DialogNative {
         handle: Long,
         dialogNode: Int,
         generation: Int,
-        outsideTarget: Int,
+        lightDismiss: Boolean,
         nowMs: Long,
     ): Boolean
 }
@@ -98,13 +98,15 @@ internal class ExactDialogHost(
         val kind: Int,
         val commanded: Boolean,
         val closedby: Int,
-        val open: Boolean,
+        val presentation: Int,
         val grabber: Int = GRABBER_AUTO,
         val title: String,
         val detents: String = "",
         val message: String,
         val actions: List<AlertActionSpec>,
     ) {
+        val open get() = presentation != 0
+        val popover get() = POPOVERS && presentation == 2
         fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0)
     }
 
@@ -336,7 +338,11 @@ internal class ExactDialogHost(
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
-                DialogNative.dismissDialog(h, dialogNode, gen, outsideTarget, nowMsProvider())
+                if (POPOVERS && outsideTarget != 0) {
+                    dismissPopover(h, dialogNode, gen, outsideTarget, nowMsProvider())
+                } else {
+                    DialogNative.dismissDialog(h, dialogNode, gen, true, nowMsProvider())
+                }
                 onDrainOwner()
             }
         }
@@ -350,7 +356,7 @@ internal class ExactDialogHost(
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
-                DialogNative.dismissDialog(h, dialogNode, gen, 0, nowMsProvider())
+                DialogNative.dismissDialog(h, dialogNode, gen, true, nowMsProvider())
             }
             val settle = onDrainOwnerAndSettle
             if (settle != null) {
@@ -392,6 +398,7 @@ internal class ExactDialogHost(
             cardHeightPx = h,
             density = density,
             centered = record.spec.kind == 3,
+            popover = record.spec.popover,
         )
         card.pivotX = frame.pivotXPx
         card.pivotY = frame.pivotYPx
@@ -400,7 +407,7 @@ internal class ExactDialogHost(
         card.translationX = frame.txPx
         card.translationY = frame.tyPx
         record.predictiveBackTransformed = true
-        if (record.spec.kind == 1 && record.dialog.isShowing && abs(frame.dimAmount - record.lastDimAmount) >= 0.015f) {
+        if (!record.spec.popover && record.dialog.isShowing && abs(frame.dimAmount - record.lastDimAmount) >= 0.015f) {
             record.lastDimAmount = frame.dimAmount
             record.dialog.window?.setDimAmount(frame.dimAmount)
         }
@@ -511,7 +518,7 @@ internal class ExactDialogHost(
             }
             val promptField = isNativeAlert(spec.kind) && hasEditableDescendant(spec.node)
             val keep = held.spec.generation == spec.generation &&
-                held.spec.kind == spec.kind &&
+                held.spec.kind == spec.kind && held.spec.popover == spec.popover &&
                 (!held.isAlert || (!themeChanged && held.hasPromptField == promptField && sameAlertShape(held.spec, spec)))
             if (!keep) {
                 rebuildFrom = minOf(rebuildFrom, i)
@@ -784,15 +791,6 @@ internal class ExactDialogHost(
         }
     }
 
-    // ACTION_OUTSIDE is in the popover window. Hit-test in the receiving canvas
-    // so the owner can distinguish the popover’s own invoker from another control.
-    private fun ExactCanvasView.outsidePressTarget(event: MotionEvent): Int {
-        val origin = IntArray(2)
-        getLocationOnScreen(origin)
-        val density = resources.displayMetrics.density
-        return hitTest((event.rawX - origin[0]) / density, (event.rawY - origin[1]) / density).pressableId
-    }
-
     private fun installOutsideTouchInterceptor(dialog: Dialog, record: PresentedDialog) {
         val win = dialog.window ?: return
         val base = win.callback ?: return
@@ -802,7 +800,7 @@ internal class ExactDialogHost(
                 if (presented[spec.node] === record && spec.closedby == 2 &&
                     record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
                 ) {
-                    if (spec.kind == 3 && event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    if (POPOVERS && spec.popover && event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
                         val parent = presented[record.restoreParentDialogId]?.sheetCanvas ?: hostCanvas()
                         dispatchDismissDialog(spec.node, spec.generation, parent.outsidePressTarget(event))
                         return true
@@ -1161,7 +1159,7 @@ internal class ExactDialogHost(
             spec = spec,
             sheetCanvas = sheetCanvas,
             sheetCard = card,
-            sheetBackdrop = backdrop.takeIf { spec.kind == 1 },
+            sheetBackdrop = backdrop.takeUnless { spec.popover },
             sheetFieldHost = sheetFields,
             detentState = detentState,
             restoreParentDialogId = restore.parentDialogId,
@@ -1222,7 +1220,7 @@ internal class ExactDialogHost(
         )
         dialog.window?.let { win ->
             win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            if (spec.kind == 3) {
+            if (POPOVERS && spec.popover) {
                 // Android delivers the original gesture to the window below the card.
                 win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 win.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
@@ -1349,7 +1347,7 @@ internal class ExactDialogHost(
                 lp.height = targetH
                 lp.gravity = gravity
                 card.layoutParams = lp
-                if (spec.kind == 3) record.dialog.window?.setLayout(wPx, targetH)
+                if (POPOVERS && spec.popover) record.dialog.window?.setLayout(wPx, targetH)
                 record.lastCardW = wPx
                 record.lastCardH = targetH
                 record.lastCardGravity = gravity

@@ -199,7 +199,7 @@ internal fun decodeDialogTail(
         val kind = buf.get().toInt() and 0xFF
         val commanded = buf.get().toInt() != 0
         val closedby = buf.get().toInt() and 0xFF
-        val open = buf.get().toInt() != 0
+        val presentation = buf.get().toInt()
         val grabber = buf.get().toInt() and 0xFF
         check(grabber <= GRABBER_HIDDEN) { "invalid EXDG dialog grabber $grabber" }
         val title = readDialogUtf8(buf)
@@ -235,7 +235,7 @@ internal fun decodeDialogTail(
                 kind = kind,
                 commanded = commanded,
                 closedby = closedby,
-                open = open,
+                presentation = presentation,
                 grabber = grabber,
                 title = title,
                 detents = detents,
@@ -302,10 +302,12 @@ internal fun computeSheetPredictiveBackFrame(
     cardHeightPx: Float,
     density: Float,
     centered: Boolean,
+    popover: Boolean = false,
 ): ExactDialogHost.Companion.SheetFrame {
     val eased = easeSheetProgress(rawProgress)
     val w = cardWidthPx.coerceAtLeast(1f)
     val h = cardHeightPx.coerceAtLeast(1f)
+    val dim = ExactDialogHost.DEFAULT_SHEET_DIM * (1f - 0.35f * eased)
     return if (centered) {
         val edgeSign = if (swipeEdge == 1) -1f else 1f
         ExactDialogHost.Companion.SheetFrame(
@@ -315,7 +317,7 @@ internal fun computeSheetPredictiveBackFrame(
             tyPx = 0f,
             pivotXPx = w * 0.5f,
             pivotYPx = h * 0.5f,
-            dimAmount = 0f,
+            dimAmount = if (popover) 0f else dim,
         )
     } else {
         ExactDialogHost.Companion.SheetFrame(
@@ -325,7 +327,7 @@ internal fun computeSheetPredictiveBackFrame(
             tyPx = min(48f * density, h * 0.12f) * eased,
             pivotXPx = w * 0.5f,
             pivotYPx = h,
-            dimAmount = ExactDialogHost.DEFAULT_SHEET_DIM * (1f - 0.35f * eased),
+            dimAmount = dim,
         )
     }
 }
