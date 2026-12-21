@@ -296,14 +296,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Treat model names as untrusted text. No retry
   without another press. [Check](../host/windows/tests/loopback.rs)
   the offline start, grant, path, key handler, redirect, size limit
-  and retry.
+  and retry. The GET and the default local question expect one
+  JSON value. Before reading the body, refuse any Content-Type field
+  naming NDJSON, JSON sequences or server-sent events. A single
+  streamed record can otherwise look like a complete exchange.
 - **Local question.** [LocalForm](../host/windows/chat/local.rs)
   adds one fixed JSON POST path at that same origin. Use the live
   mutation owner from LLP 1172.000 E12. Require its named source,
   exact method and URL, one press, the standard JSON headers and
   a nonempty encoded body of at most 64 KiB. Allow one pending
-  operation per window. Keep the GET limits on time and reply size.
-  Let an on-wire POST finish within the process. Never deliver to
+  operation per window. Keep the GET limits on single replies.
+  Let an on-wire single reply finish within the process. Never deliver to
   a retired window. This transient exchange has no durable effect
   guarantee. Keep operations that need a warning across restarts
   on their own path under LLP 1231.000 D16.
@@ -323,6 +326,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   warning about the latest request. Leave history on review. Never
   take outgoing context from history. Forget it on return to the
   model list or close.
+  Keep the waiting message in view above a long question. Open
+  each answer at its start below a single line of the question.
+  Let the reader return to the full question. Give the reading
+  pane focus on an explicit switch. Leave draft focus alone
+  when a reply arrives. Offer reply actions only while reading it.
   Offer **New message** on the latest complete exchange only while
   the draft still holds the untouched sent question. Hide it during
   review. Clear the native draft with one reversible replacement
@@ -342,12 +350,24 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
   units or JSON over 64 KiB. Offer a separate press to save the
   complete preview as plain text in a new JSON file. Never replay it.
-  Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
+  Default to [a single reply](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
   journal and never replay or retry automatically. [Check the body,
   duplicate press, draft and malformed replies](../host/windows/tests/loopback.rs).
-  Streaming needs separate admission under LLP 1172.000 E14.
+- **Live replies.** Offer streaming during Review under LLP 1016.000 D5
+  and LLP 1172.000 E14. Keep the choice until another toggle or
+  a return to Models. A toggle sends nothing. Show the answer as
+  records arrive and allow edits to the next draft. Follow the latest
+  streamed reply under LLP 1172.002.001 D4. Keep the same scroll
+  through completion. Let the reader scroll away and keep that place.
+  Open previous exchanges and single replies at the top. Stop and
+  window close disconnect. Use a one-minute idle limit. Require assistant
+  records, at most 20,000 UTF-16 units in total, one final `done`
+  and a clean end before offering a reply for reuse. Preserve and
+  label incomplete text. Exclude it from history, clipboard, files
+  and subsequent requests. Check the open socket, interruption,
+  malformed data, late records and a return to single replies.
 - **Copy a value.** A packaged display can link `copy-text`. Require
   the embedding's `clipboard.write` grant before admitting the
   one-argument `copyText` command. Keep the loose display closed.
@@ -524,16 +544,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
   - **Fill down** or Ctrl+D in the grid copies the applied sources
-    of the top row through a selection of at least two rows. Keep
-    the draft and selection. Record the rectangle as one edit and
-    ignore an immediate repeat. In formulas advance relative rows
-    by the destination offset. Accept a dollar sign before either
-    coordinate to fix it. Preserve case, spaces and literal text.
+    of the top row through a selection of at least two rows.
+    **Fill right** or Ctrl+R copies the left column through at least
+    two columns. Keep the draft and selection. Record the rectangle
+    and direction as one edit and ignore an immediate repeat. Advance
+    relative references by the row or column offset. A dollar sign
+    before either coordinate fixes it. Preserve case, spaces and
+    literal text. Translate Z to AA on the next step. Such a reference
+    remains outside the table and evaluates to `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
     before calculation. [Check](../host/windows/tests/sheet/app.rs)
-    overlapping fills, a full grid, export, reopening and undo.
+    overlapping fills on both axes, a full grid, export, reopening,
+    the length limit at Z and undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
@@ -578,7 +602,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   on the presenter. Until that interface exists, the Windows trial stamps
   messages with a per-window counter and cancels ambiguous input on change.
   A failed present publishes nothing. Each tally presenter keeps one frame
-  in flight and queues up to 256 messages. Overflow ends the trial explicitly
+  in flight and queues up to 256 ordinary messages. A display with
+  fields reserves additional space for small edits under D2.
+  Overflow ends the trial explicitly
   so losing a release cannot leave a button armed. Verify under
   separate 200 ms engine and presenter stalls, including a scroll, DPI change,
   capture loss, resize and focus transfer.
@@ -663,6 +689,15 @@ the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
+
+Use [one ordered queue](../host/windows/src/win32/input.rs) per display
+with fields. Reserve 4,096 places for edits outside composition that
+insert at most four UTF-8 bytes. A burst filling the largest empty field
+one character at a time then leaves all 256 ordinary places available.
+Charge composition and larger edits to ordinary input. Keep both
+limits independent across windows. Return a place on removal or
+failed submission. [Check](../host/windows/tests/alarm.rs) ordering,
+overflow, concurrent producers and recovery of each place.
 
 Outside animation, sample up to eight consecutive plain edits already
 queued for one window, field generation, displayed frame and draft
@@ -3162,9 +3197,16 @@ region, even for a key handled by TSF. It may cover a resize or scale change.
 of the focused name field. Type A and require the mark to survive while
 the caret advances. Deliver `WM_PAINT` and require the focus color to
 return. Move focus away and back during resize. Check the inner stroke
-and the caret again. Keep the two UTF-16 units of the emoji in separate
-input calls for timing. Report the time spent waiting for the second
-unit separately when diagnosing a slow edit.
+and the caret again. Once the resized page places the field,
+[deliver its pending paint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatewindow).
+The wider field must retain the caret rectangle measured just after
+typing `AB` and the collapsed selection at offset 2. Undo the edit
+and restore the original width. Require the initial rectangle and
+offset 0.
+
+Keep the two UTF-16 units of the emoji in separate input calls for
+timing. Report the time spent waiting for the second unit separately
+when diagnosing a slow edit.
 
 With the [installed Japanese IME](../host/windows/tests/japanese.rs),
 type か, convert it to カ with F7 and commit with Enter. Clear the mark
@@ -3911,6 +3953,12 @@ dismissal against the picker window itself.
     delimiters. Preserve the selection on undo and redo. Ignore
     formatting during composition and refuse the whole edit when
     the markers would exceed the field limit.
+  - In the document Format menu, offer heading levels 1 through 3,
+    bulleted and numbered lists and block quotes. Apply the shared
+    paragraph command to the selected lines. A heading or list can
+    replace a task marker. Keep the selection and restore the full
+    source, including check marks, on undo. Reuse the field's
+    captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter at the end of a Markdown list item,
     apply the shared newline command to the current line alone.
     Continue bullets, unchecked tasks and numbering. Leave subsequent
