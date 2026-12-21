@@ -90,13 +90,16 @@ extension FoldHostProbeMain {
     host.top = 12
     page.safeAreaInsetsDidChange()
     check(probe_owner_calls() == before, "sheet reported insets against the old bounds")
+    var immediate = false
+    host.nextTake = { immediate = flushOwnerLayout(host, Revision()) }
     page.bounds.size.height += 60
     page.setNeedsLayout()
     page.layoutIfNeeded()
     check(probe_owner_calls() == before + 1, "sheet resize waited for the next turn")
     check(probe_owner().height == Float(page.bounds.height), "sheet resize kept its old height")
     check(probe_owner().safe_area.top == 12, "sheet resize lost the new inset")
-    check(!host.modals.resizingSheet, "sheet resize escaped layout")
+    check(immediate, "sheet acknowledgement waited for the run loop")
+    check(!flushOwnerLayout(host, Revision()), "sheet resize escaped layout")
     page.host = nil
   }
 }

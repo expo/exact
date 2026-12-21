@@ -624,6 +624,12 @@ pub fn compile_seeds(
             "sheet reported insets against the old bounds",
         ),
         (
+            "late_sheet_ack",
+            " || host.modals.resizingSheet",
+            "",
+            "sheet acknowledgement waited for the run loop",
+        ),
+        (
             "window_depth",
             "content.bounds.intersection(content.convert(rect, from: host)).height",
             "content.convert(content.bounds, to: host).intersection(rect).height",
