@@ -4,7 +4,7 @@
 //! No checked-in file is formatted: source snapshots use their original
 //! path for import and asset resolution.
 
-use contract_syntax::fmt::format;
+use contract_syntax::fmt::{format, format_canonical};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -106,11 +106,16 @@ fn round_trip(path: &Path, ahead: &super::ahead::Ahead) -> String {
     let src = std::fs::read_to_string(path).unwrap();
     let formatted = format(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
     assert_eq!(shape(&src), shape(&formatted), "{name}: the tree changed");
-    assert_eq!(
-        format(&formatted).unwrap(),
-        formatted,
-        "{name}: not idempotent"
-    );
+    // Run the same comparison as `exact fmt --check` on each first pass.
+    let canonical = format_canonical(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+    for (mode, once) in [(false, &formatted), (true, &canonical)] {
+        let twice = contract::format_source_at(path, once, mode, |_| Ok(()))
+            .unwrap_or_else(|e| panic!("{name} after formatting: {e}"));
+        assert_eq!(
+            &twice, once,
+            "{name}: fmt --check failed (canonical={mode})"
+        );
+    }
     let over = src.lines().filter(|l| l.chars().count() > 100).count();
     let still_over = formatted
         .lines()

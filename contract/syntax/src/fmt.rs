@@ -111,32 +111,38 @@ pub(crate) fn format_checked_in<E: From<SyntaxError>>(
     Ok(out)
 }
 
-/// Drop only the `name =` prefix of a component's `name = name`. Keeping the
-/// last token preserves the trailing comment. Parentheses extend the expression
-/// range beyond the identifier even when the AST is still a single name.
+/// Keep the last name and its trailing comment. Normalization can turn
+/// `saved.ok` into `saved` and move the root component ahead of its siblings.
+/// Check the authored tokens and apply the edits in source order.
 fn shorten_provides(file: &File, tokens: &mut Vec<Token>) {
-    let mut prefixes = file
+    let mut prefixes: Vec<_> = file
         .components
         .iter()
         .flat_map(|c| &c.provides)
         .filter_map(|binding| {
-            let crate::Expr::Ident(name, value) = &binding.expr else {
+            let start = tokens
+                .binary_search_by_key(&binding.span, |t| t.span)
+                .ok()?;
+            let [_, eq, value, end, ..] = &tokens[start..] else {
                 return None;
             };
-            (name == &binding.name
-                && *value != binding.span
-                && file.names.expression(&binding.expr) == Some((*value, *value)))
-            .then_some(binding.span..*value)
+            (eq.kind == TokenKind::Punct("=")
+                && matches!(&value.kind, TokenKind::Ident(name) if name == &binding.name)
+                && matches!(end.kind, TokenKind::Newline | TokenKind::Punct(";")))
+            .then_some(binding.span..value.span)
         })
-        .peekable();
-    if prefixes.peek().is_some() {
-        tokens.retain(|token| {
-            prefixes.next_if(|prefix| prefix.end == token.span);
-            !prefixes
-                .peek()
-                .is_some_and(|prefix| prefix.contains(&token.span))
-        });
+        .collect();
+    if prefixes.is_empty() {
+        return;
     }
+    prefixes.sort_unstable_by_key(|prefix| prefix.start);
+    let mut prefixes = prefixes.into_iter().peekable();
+    tokens.retain(|token| {
+        prefixes.next_if(|prefix| prefix.end == token.span);
+        !prefixes
+            .peek()
+            .is_some_and(|prefix| prefix.contains(&token.span))
+    });
 }
 
 /// Compare two parsed [`File`]s for semantic AST equality, ignoring purely positional

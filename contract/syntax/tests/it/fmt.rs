@@ -472,6 +472,44 @@ preview "Wallet":
     let expected = src
         .replace("coins=coins //", "coins //")
         .replace("gems = gems; points = points", "gems; points");
+    assert_provides(src, &expected);
+}
+
+#[test]
+fn provides_shorten_in_one_pass_when_the_root_is_declared_last() {
+    let src = r#"app Root uses []
+
+component Child:
+  state a = 1
+  provide:
+    a = a
+  view:
+    text "child"
+
+component Root:
+  state b = 2
+  provide:
+    b = b
+  view:
+    Child()
+"#;
+    let expected = src.replace("a = a", "a").replace("b = b", "b");
+    assert_provides(src, &expected);
+}
+
+#[test]
+fn provides_preserve_a_mutation_outcome_read() {
+    let src = r#"component App:
+  mutation saved as shape string
+  provide:
+    saved = saved.ok // keep
+  view:
+    text "hello"
+"#;
+    assert_provides(src, src);
+}
+
+fn assert_provides(src: &str, expected: &str) {
     for print in [format, contract_syntax::fmt::format_canonical] {
         let formatted = print(src).unwrap();
         assert_eq!(formatted, expected);
