@@ -137,6 +137,16 @@ impl Model {
     }
 }
 
+// Compiled row backgrounds and selection colors are opaque. At fractional
+// scales a shared edge can still blend with the previous buffer contents.
+fn covers(view: Rect, scale: u32, clip: Rect, top: i32, height: i32, count: usize) -> bool {
+    scale % ONE == 0
+        && clip == view
+        && top >= 0
+        && height > 0
+        && (top as usize + view.h as usize) <= count.saturating_mul(height as usize)
+}
+
 pub(super) struct Slot {
     layout: pango::Layout,
     run: text::Run,
@@ -189,6 +199,25 @@ impl Model {
             }
         }
         Ok(())
+    }
+    fn covered(&self) -> bool {
+        let [p] = self.placed.as_slice() else {
+            return false;
+        };
+        let c = &self.frame.controls[p.index];
+        let Some(data) = c.port.as_ref().and_then(|port| port.program.as_ref()) else {
+            return false;
+        };
+        let (w, h) = self.viewport;
+        p.rect == p.clip
+            && covers(
+                Rect::new(0, 0, w as i32, h as i32),
+                self.scale,
+                p.clip,
+                self.top(c.target),
+                data.height,
+                data.rows.len(),
+            )
     }
     fn base(&self, ctx: &Canvas) -> Result<(), String> {
         let (w, h) = self.frame.size;
@@ -261,7 +290,10 @@ impl Model {
             }
             return ctx.status().map_err(|e| e.to_string());
         }
-        self.base(ctx)?;
+        let covered = self.covered();
+        if !covered {
+            self.base(ctx)?;
+        }
         self.fields.borrow_mut().clear();
         for p in &self.placed {
             if p.clip.w <= 0 || p.clip.h <= 0 {
@@ -272,7 +304,7 @@ impl Model {
             ctx.save().map_err(|e| e.to_string())?;
             path(ctx, p.clip);
             ctx.clip();
-            if let Some(bg) = c.background {
+            if let Some(bg) = c.background.filter(|_| !covered) {
                 fill(
                     ctx,
                     r,
@@ -356,4 +388,16 @@ fn seeded_field_hit_uses_bytes_and_the_whole_cluster() {
     assert_eq!(cursor_byte(value, 1, 0), None);
     assert_eq!(cursor_byte(value, 8, 1), None);
     assert_eq!(cursor_byte(value, -1, 0), None);
+}
+
+#[test]
+fn seeded_list_cover_requires_every_pixel() {
+    let port = Rect::new(0, 0, 300, 120);
+    let cover = |scale, clip, top, rows| covers(port, scale, clip, top, 48, rows);
+    assert!(cover(ONE, port, 24, 3));
+    assert!(cover(2 * ONE, port, 0, 3));
+    assert!(!cover(ONE, port, 25, 3));
+    assert!(!cover(ONE, port, 0, 2));
+    assert!(!cover(ONE, Rect::new(1, 0, 299, 120), 0, 3));
+    assert!(!cover(ONE * 5 / 4, port, 0, 3));
 }

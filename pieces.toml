@@ -4146,6 +4146,7 @@ grow = [
   [51, "Combine focus feedback with a button action in one frame and bound the wait with a compositor callback (LLP 1231.000 D3)."],
   [78, "Bound accessible list updates during passive scrolling and reconcile pending actions (LLP 1231.000 D3)."],
   [100, "Place the caret and drag a selection in the displayed single-line field layout (LLP 1231.000 D3)."],
+  [40, "Skip the ground only beneath a full viewport of opaque rows with pixel-aligned edges (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
