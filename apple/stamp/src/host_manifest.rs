@@ -165,6 +165,8 @@ pub struct HostTemplate {
     /// The template applies the loaded plan's scroll policy against its mounted controller.
     #[serde(default)]
     pub scroll_policy: bool,
+    #[serde(default)]
+    pub view_margins: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -402,6 +404,7 @@ impl HostPackManifest {
                 host_bytes: 0,
                 core_admission_digest: admission,
                 scroll_policy: true,
+                view_margins: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

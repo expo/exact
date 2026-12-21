@@ -3901,6 +3901,7 @@ grow = [
   [163, "Serialize bounded seeks on the current Windows media load and invalidate clock reads and frames across a seek (LLP 1197 D1)."],
   [12, "Check clipboard and chosen-document grants against the packaged manifest of a local form (LLP 1197 D1)."],
   [22, "Share Markdown commands and validate the edit target for both Windows menus (LLP 1197 D6)."],
+  [79, "Search one page of small local text files through the existing directory grant and return bounded excerpts (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -4143,6 +4144,7 @@ grow = [
   [1968, "Present ordinary Linux lists and local collections on a direct Wayland surface with keyboard input, accessible controls and a compiled opening frame (LLP 1231.000 D3)."],
   [20, "Resolve the named media element for an opted-in desktop fastSeek command (LLP 1197 D1)."],
   [51, "Combine focus feedback with a button action in one frame and bound the wait with a compositor callback (LLP 1231.000 D3)."],
+  [78, "Bound accessible list updates during passive scrolling and reconcile pending actions (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

@@ -735,16 +735,17 @@ fn classify_plan(
             "This host lacks the UIKit scroll policy writer. Update the host pack or build from source.",
         );
     }
-    if uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
-        || uses_any_prop(
-            plan,
-            &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
-        )
+    if !template.view_margins
+        && (uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
+            || uses_any_prop(
+                plan,
+                &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
+            ))
     {
         contract_reason(
             reasons,
             "view_margins_unlinked",
-            "View margins require a per-app UIKit link.",
+            "This host lacks the UIKit margin writers. Update the host pack or build from source.",
         );
     }
     if system_bars(plan) {

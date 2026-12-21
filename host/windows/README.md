@@ -378,6 +378,11 @@ Press Ctrl+C or choose
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
 
+Give a virtualized list a positive literal row estimate such as
+`estimated-item-height=42`. A state value or a computed height can
+trigger `list.estimate` before Windows opens the display. Use a fixed
+estimate even when individual rows have different heights.
+
 When building a virtualized grid, use `listStyle="none"` on the list.
 This lets the header and the rows use the same widths without a
 platform list inset shifting the cells.
@@ -465,6 +470,18 @@ The search skips subfolders' contents. Files shows the applied term and
 total above the list. The count below the list is for this page.
 Next, Previous and Refresh keep the search. If the last page disappears,
 Files shows the last page still available.
+
+To find a passage in notes, type the words and choose **Find in .md
+and .txt**. Files checks up to 128 names with those extensions in
+this folder per page. It reads complete UTF-8 files up to 12 KiB,
+skipping unavailable, oversized and non-text entries. The search
+matches a literal phrase on one line after lowercasing both sides.
+Each result shows the first matching line number and an excerpt.
+
+Hit and skip counts apply to this page. Try Next even if the page
+has no hits. Next, Previous and Refresh read the selected page again.
+Preview reads the file again, so its contents may have changed.
+Press Enter in the field to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this

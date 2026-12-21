@@ -177,7 +177,13 @@ pub(super) fn run(connection: Connection, host: &mut Model, name: &str) -> Resul
         use std::io::Read;
         queue.flush().map_err(|e| lost(&e))?;
         let woken = &host.woken;
-        let wait = state.held.map(|(_, at)| {
+        let deadline = state
+            .held
+            .map(|(_, at)| at)
+            .into_iter()
+            .chain(host.access_deadline())
+            .min();
+        let wait = deadline.map(|at| {
             let left = at.saturating_duration_since(Instant::now());
             rustix::time::Timespec {
                 tv_sec: left.as_secs() as _,
