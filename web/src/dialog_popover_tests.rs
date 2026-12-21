@@ -32,7 +32,7 @@ fn misplaced(script: &str, admitted: bool) -> Vec<&'static str> {
 /// A dialog a refused turn can open, beside `view`.
 fn source(view: &str) -> String {
     format!(
-        "component App\n  state count = 0\n  action reveal\n    count = count + 1\n    showModal(\"confirm\")\n  view\n    column\n      button press=reveal testId=\"reveal\"\n        text \"Reveal\"\n      dialog id=\"confirm\" max-width=\"none\" max-height=\"none\"\n        text \"Confirm\"\n{view}"
+        "component App\n  state count = 0\n  action reveal\n    count = count + 1\n    showModal(\"confirm\")\n  view\n    column\n      button press=reveal testId=\"reveal\"\n        text \"Reveal\"\n      dialog id=\"confirm\" aria-label=\"Confirm\" max-width=\"none\" max-height=\"none\"\n        text \"Confirm\"\n{view}"
     )
 }
 
@@ -124,7 +124,7 @@ fn seeded_popover_stack_refuses_a_forced_fact() {
 #[test]
 fn a_prop_dialog_id_folds_for_close_as_for_show_modal() {
     let page = published(
-        "component App\n  view\n    Confirm(id=\"confirm\")\ncomponent Confirm\n  props\n    id: string\n  action open\n    showModal(id)\n  action dismiss\n    close(id)\n  view\n    column\n      button press=open\n        text \"Open\"\n      dialog id=id\n        button press=dismiss\n          text \"Close\"\n",
+        "component App\n  view\n    Confirm(id=\"confirm\")\ncomponent Confirm\n  props\n    id: string\n  action open\n    showModal(id)\n  action dismiss\n    close(id)\n  view\n    column\n      button press=open\n        text \"Open\"\n      dialog id=id aria-label=\"Confirm\"\n        button press=dismiss\n          text \"Close\"\n",
         false,
         None,
     );

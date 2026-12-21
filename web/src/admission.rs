@@ -179,7 +179,7 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-fn authored_hatches(
+fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
     map: &contract::SourceMap,
@@ -188,6 +188,16 @@ fn authored_hatches(
 ) {
     use crate::projection::props;
     for (site, node) in plan.view_nodes() {
+        if props::dialog(plan, &node) && !props::dialog_named(plan, site) {
+            census.record_refusal(
+                format!("node:{site}"),
+                refusal(
+                    crate::diagnostic::INPUT,
+                    "This dialog has no accessible name. A heading alone does not name the dialog.",
+                    r#"Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog"#,
+                ),
+            );
+        }
         for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
@@ -229,7 +239,7 @@ pub(crate) fn admit(
     style_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    authored_hatches(plan, manifest, map, app, census);
+    authored_nodes(plan, manifest, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =
@@ -475,3 +485,56 @@ fn reject(
 #[cfg(test)]
 #[path = "../tests/support/hatch-plan.rs"]
 mod hatch_plan_tests;
+
+#[test]
+fn dialogs_need_a_name_even_with_a_heading() {
+    let source = r#"component App:
+  view:
+    main:
+      dialog:
+        h2 "Delete note?"
+      column role="alertdialog" aria-label=" ":
+        text "Save changes?"
+      view role="DIALOG" aria-labelledby=""
+      dialog role="alertdialog" gap=4:
+        text "Discard changes?"
+        button "Cancel"
+      dialog aria-labelledby="heading":
+        h2 "Settings" id="heading"
+      dialog role="alertdialog":
+        text "Remove item?"
+        button "Cancel"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let findings = check_source(&request.app.join("app.contract"), source);
+    let mut lines = Vec::new();
+    for finding in &findings {
+        assert_eq!(finding.id, "web.input-invalid", "{finding:?}");
+        assert!(finding.message.contains("accessible name"), "{finding:?}");
+        assert!(finding.fixes[0].title.contains("aria-labelledby"));
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(range.file, "app.contract");
+        assert_eq!(range.column, 7);
+        lines.push(range.line);
+    }
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 6, 8, 9], "{findings:?}");
+}
+
+#[test]
+fn a_dialog_label_can_follow_state() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state title = "Edit note"
+  action rename:
+    title = "New note"
+  view:
+    main:
+      button "New" press=rename
+      dialog aria-label=title
+"#,
+    )
+    .unwrap();
+    assert!(html.contains(r#"aria-label="Edit note""#));
+    assert!(html.contains("'aria-label'"));
+}
