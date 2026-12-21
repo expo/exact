@@ -247,6 +247,11 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+Check the window title while working in another app. **Replying**
+changes to **Reply ready** when a complete answer arrives. After
+Stop, a failed request or an invalid answer, look for **Reply incomplete**.
+The title contains no message text or model name.
+
 To watch an answer arrive, choose **Stream off** during Review.
 Check that it reads **Stream on**, then choose **Send once**.
 The choice lasts until you change it or choose **Models**. Use
