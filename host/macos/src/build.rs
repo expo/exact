@@ -26,6 +26,7 @@ use exact_apple_tool::{
     },
     reject_if, root, run_swift, sdk_tool, selection, strings,
 };
+use exact_diag::{ids, Diagnostic, Range};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
@@ -77,9 +78,25 @@ fn compile_mapped_app(
     } else {
         compile(&mut session)
     };
-    match result
-        .map_err(|errors| BuildError::Admission(contract::format_compile_errors(&errors)))?
-    {
+    match result.map_err(|errors| {
+        let findings = errors
+            .into_iter()
+            .map(|e| {
+                if let Some(finding) = e.module_finding() {
+                    return finding;
+                }
+                let mut finding = Diagnostic::new(ids::CHECK_FINDING, e.to_string());
+                finding.range = e.file.as_deref().and_then(|file| {
+                    let name = file.strip_prefix(app_dir).ok()?;
+                    let text = fs::read_to_string(file).ok()?;
+                    let (start, end) = contract::edits::span_byte_range(&text, e.span)?;
+                    Some(Range::in_text(name.to_string_lossy(), &text, start, end))
+                });
+                finding
+            })
+            .collect();
+        BuildError::Source(findings)
+    })? {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             crate::admit::select_scroll_views(&mut plan, &map);
             Ok((plan, map, None, None))
@@ -342,6 +359,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
 #[derive(Debug)]
 pub enum BuildError {
     Admission(String),
+    Source(Vec<Diagnostic>),
     AppleSignIn,
     EntitlementsConflict(PathBuf, SigningConflict),
     Presentation(Box<PresentationFailure>),
@@ -400,6 +418,7 @@ impl std::fmt::Display for BuildError {
                 path.display()
             ),
             Self::Admission(message) | Self::Tool(message) => f.write_str(message),
+            Self::Source(errors) => f.write_str(&errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("\n")),
             Self::Presentation(failure) => {
                 for (idx, refusal) in failure.refusals.iter().enumerate() {
                     if idx > 0 {
@@ -589,7 +608,13 @@ pub fn build_artifacts(
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
-    let mut config = MacosAppConfig::load(&app_dir).map_err(BuildError::Admission)?;
+    let mut config = MacosAppConfig::load(&app_dir).map_err(|reason| {
+        let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
+        finding.range = fs::read_to_string(app_dir.join("app.json"))
+            .ok()
+            .and_then(|text| crate::workspace::workspace_range(&text, "host.macos.manifest"));
+        BuildError::Source(vec![finding])
+    })?;
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }
@@ -626,7 +651,9 @@ fn build_compiled(
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
-    config.validate_workspace(plan)?;
+    if let Err(refusal) = config.workspace_columns(plan) {
+        return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
+    }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(!use_pack && origin.is_none(), !options.release)?;

@@ -100,6 +100,23 @@ func workerTextFrame(
 "#]);
     }
     updates::emit(&mut swift, delivery, ibex, framed);
+    if delivery && selected.archive_plan.mac_table {
+        header.push_str(
+            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+        );
+        swift.push_str(r#"
+func deliverySessionRefusal(_ plan: Data) -> String? {
+  guard let json = Bundle.main.object(forInfoDictionaryKey: "ExactWorkspace") as? String,
+    let options = try? JSONDecoder().decode(MacWorkspace.Options.self, from: Data(json.utf8))
+  else { return "Missing workspace settings" }
+  var ids = ([options.rows] + macTableIDs).joined(separator: "\0")
+  let matches = withDecodedPlanBytes(plan) { bytes in
+    ids.withUTF8 { exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) }
+  }
+  return matches == true ? nil : "The update must match the installed workspace table columns"
+}
+"#);
+    }
     crate::launch::emit(&selected.launch, &mut swift);
     let settings = selected.archive_plan.root_settings && !selected.origin;
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);

@@ -1354,11 +1354,11 @@ pub fn foreground_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
-#[cfg(not(exact_core_product))]
+#[cfg(any(not(exact_core_product), exact_mac_table))]
 pub fn workspace_columns(
     p: &Plan,
     table: NodesId,
-) -> Result<alloc::vec::Vec<alloc::string::String>, &'static str> {
+) -> Result<alloc::vec::Vec<alloc::string::String>, (NodesId, &'static str)> {
     use crate::sites::{enclosing_row, literal_text};
     use alloc::vec::Vec;
     let root = p.node(table);
@@ -1380,16 +1380,19 @@ pub fn workspace_columns(
         .parent
         .filter(|&id| p.node(id).node_type == NodeType::ScrollView as u8)
     else {
-        return Err("name a scroll or a table directly inside a scroll");
+        return Err((table, "name a scroll or a table directly inside a scroll"));
     };
     if tag(table) != Some("table") || children(scroll) != [table] {
-        return Err("give the workspace table its own scroll");
+        return Err((table, "give the workspace table its own scroll"));
     }
     let &[head, body] = children(table) else {
-        return Err("supply one thead and one tbody");
+        return Err((table, "supply one thead and one tbody"));
     };
-    let (&[header], &[row]) = (children(head), children(body)) else {
-        return Err("supply one header row and one keyed body row template");
+    let &[header] = children(head) else {
+        return Err((head, "supply one header row in thead"));
+    };
+    let &[row] = children(body) else {
+        return Err((body, "supply one keyed row template in tbody"));
     };
     if tag(head) != Some("thead")
         || tag(body) != Some("tbody")
@@ -1408,12 +1411,15 @@ pub fn workspace_columns(
                 && region.key.len != 0
         })
     {
-        return Err("use a fixed thead and a keyed for directly inside tbody");
+        return Err((
+            table,
+            "use a fixed thead and a keyed for directly inside tbody",
+        ));
     }
     let headers = children(header);
     let cells = children(row);
     if headers.is_empty() || cells.len() != headers.len() {
-        return Err("give each header one matching body cell");
+        return Err((row, "give each header one matching body cell"));
     }
     let buttons = |cell| {
         let mut count = 0;
@@ -1422,7 +1428,7 @@ pub fn workspace_columns(
             let node = p.node(child);
             if crate::has_press_action(p, &node) {
                 if node.parent != Some(cell) || !crate::sites::press_handler(p, &node) {
-                    return Err("put each button directly inside its cell");
+                    return Err((child, "put each button directly inside its cell"));
                 }
                 count += 1;
             }
@@ -1441,20 +1447,20 @@ pub fn workspace_columns(
                 || node_bindings(p, &cell)
                     .any(|b| b.is_prop(PropId::ColSpan) || b.is_prop(PropId::RowSpan))
             {
-                return Err("use fixed th and td cells without spans");
+                return Err((id, "use fixed th and td cells without spans"));
             }
         }
         let name = literal_text(p, &p.node(th), PropId::Id)
             .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control) && !ids.contains(s))
-            .ok_or("give each th a distinct, nonempty literal id")?;
+            .ok_or((th, "give each th a distinct, nonempty literal id"))?;
         ids.push(name);
         if buttons(th)? > 1 {
-            return Err("give a sortable th a single button");
+            return Err((th, "give a sortable th a single button"));
         }
         actions += buttons(td)?;
     }
     if actions != 1 {
-        return Err("put one selection button in a body cell");
+        return Err((row, "put one selection button in a body cell"));
     }
     Ok(ids.into_iter().map(alloc::string::String::from).collect())
 }

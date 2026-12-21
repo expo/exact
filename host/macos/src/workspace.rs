@@ -1,5 +1,5 @@
 //! Manifest opt-ins for the native document workspace (LLP 1115.002).
-use crate::MacosAppConfig;
+use crate::{admit::keyed, MacosAdmissionRefusal, MacosAppConfig};
 use exact_apple_tool::reject_if;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
@@ -39,17 +39,26 @@ impl WorkspaceConfig {
 
 impl MacosAppConfig {
     pub fn validate_workspace(&self, plan: &Plan) -> Result<(), String> {
-        self.workspace_columns(plan).map(drop)
+        self.workspace_columns(plan)
+            .map(drop)
+            .map_err(|r| r.message)
     }
 
-    pub(crate) fn workspace_columns(&self, plan: &Plan) -> Result<Vec<String>, String> {
+    pub(crate) fn workspace_columns(
+        &self,
+        plan: &Plan,
+    ) -> Result<Vec<String>, MacosAdmissionRefusal> {
         use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
         use exact_schema::{NodeType, PropId};
         use NodeType::{Control, TextInput, View};
         let Some(w) = &self.workspace else {
             return Ok(Vec::new());
         };
-        let mut missing = w.validate()?;
+        let mut missing = w.validate().map_err(|e| keyed("host.macos.workspace", e))?;
+        let at = |node, message| MacosAdmissionRefusal {
+            sites: [exact_core_plan::AdmissionSite::Node(node)].into(),
+            ..keyed("host.macos.workspace", message)
+        };
         let mut columns = Vec::new();
         for (index, node) in plan.nodes.iter().enumerate() {
             let property = |prop| {
@@ -60,16 +69,18 @@ impl MacosAppConfig {
             let Some(id) = property(PropId::TestId) else {
                 continue;
             };
+            let site = exact_plan::NodesId(index as u32);
             if !missing.remove(id) {
                 reject_if!(w.identifiers().any(|name| name == id) =>
-                    "host.macos.workspace testId {id:?} occurs more than once");
+                    at(site, format!("host.macos.workspace testId {id:?} occurs more than once")));
                 continue;
             }
             let kind = NodeType::from_wire(node.node_type);
             let ty = property(PropId::Type);
             let (valid, description) = if w.rows == id {
-                columns = workspace_columns(plan, exact_plan::NodesId(index as u32))
-                    .map_err(|e| format!("host.macos.workspace.rows {id:?}: {e}"))?;
+                columns = workspace_columns(plan, site).map_err(|(node, e)| {
+                    at(node, format!("host.macos.workspace.rows {id:?}: {e}"))
+                })?;
                 continue;
             } else if w.panes.iter().any(|s| s == id) {
                 (kind == Some(View), "pane")
@@ -84,13 +95,73 @@ impl MacosAppConfig {
                 )
             };
             reject_if!(!valid =>
-                "host.macos.workspace testId {id:?} requires a {description}, found {kind:?} {ty:?}");
+                at(site, format!("host.macos.workspace testId {id:?} requires a {description}, found {kind:?} {ty:?}")));
         }
         if let Some(id) = missing.first() {
-            return Err(format!(
-                "host.macos.workspace references missing literal testId {id:?}"
+            let key = if id == &w.rows {
+                "host.macos.workspace.rows"
+            } else {
+                "host.macos.workspace"
+            };
+            return Err(keyed(
+                key,
+                format!("host.macos.workspace references missing literal testId {id:?}"),
             ));
         }
         Ok(columns)
     }
+}
+
+/// Resolve a missing reference or a malformed workspace against the manifest itself.
+pub(crate) fn workspace_range(text: &str, key: &str) -> Option<exact_diag::Range> {
+    use serde_json::value::RawValue;
+    use std::collections::BTreeMap;
+    let mut value = text;
+    for part in ["host", "macos", "workspace"] {
+        let obj: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+        value = obj.get(part)?.get();
+    }
+    if key == "host.macos.workspace.rows" {
+        let fields: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+        value = fields.get("rows")?.get();
+    } else if key == "host.macos.manifest" {
+        match serde_json::from_str::<WorkspaceConfig>(value) {
+            Ok(config) => {
+                config.validate().err()?;
+            }
+            Err(error) => {
+                value = invalid_field(value, error).unwrap_or(value);
+            }
+        };
+    }
+    let range = text.substr_range(value)?;
+    Some(exact_diag::Range::in_text(
+        "app.json",
+        text,
+        range.start,
+        range.end,
+    ))
+}
+
+fn invalid_field(value: &str, error: serde_json::Error) -> Option<&str> {
+    // Serde stops at the end of an unknown key or inside a mistyped value.
+    let offset = value
+        .split_inclusive('\n')
+        .take(error.line().saturating_sub(1))
+        .map(str::len)
+        .sum::<usize>()
+        + error.column();
+    let fields: std::collections::BTreeMap<&str, &serde_json::value::RawValue> =
+        serde_json::from_str(value).ok()?;
+    for (name, field) in fields {
+        let key = value.substr_range(name)?;
+        if key.end + 1 == offset {
+            return value.get(key.start - 1..offset);
+        }
+        let span = value.substr_range(field.get())?;
+        if (span.start..=span.end).contains(&offset) {
+            return Some(field.get());
+        }
+    }
+    None
 }
