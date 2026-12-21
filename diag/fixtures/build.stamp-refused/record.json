@@ -2,7 +2,7 @@
   "id": "build.stamp-refused",
   "class": "finding",
   "severity": "error",
-  "message": "app is not stampable onto prebuilt iOS development host: manifest_native_binary: `worlds` requires a native iOS binary",
+  "message": "app is not stampable onto prebuilt iOS development host: world_unlinked: the host lacks the `worlds` game code; build on macOS with the world crates",
   "range": null,
   "lost": "No iOS development bundle was stamped.",
   "expected": null,

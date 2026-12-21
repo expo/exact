@@ -53,6 +53,55 @@ fn write_hello_app(dir: &Path, app_json: serde_json::Value) {
     .unwrap();
 }
 
+#[test]
+fn a_named_world_is_not_a_linked_canvas() {
+    let app = TempDir::new().unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        for (worlds, declared) in [
+            (serde_json::json!({}), false),
+            (serde_json::json!({"world": "chronobounce"}), true),
+            (serde_json::json!({"world": "exact-game-plant-life"}), true),
+        ] {
+            write_hello_app(
+                app.path(),
+                serde_json::json!({
+                    "app": {"id": "org.example.game", "name": "Game"}, "worlds": worlds
+                }),
+            );
+            fs::write(
+                app.path().join("app.contract"),
+                "component Game:\n  view:\n    canvas surface=world() width=100 height=100\n",
+            )
+            .unwrap();
+            let result = classify(&ClassifyRequest {
+                app_dir: app.path(),
+                overrides: Default::default(),
+                sdk,
+                host_target: Target::LinuxX64,
+                host_env: HostEnvironment::default(),
+                development_host: Some(DevelopmentHost {
+                    manifest: &host,
+                    part_pin: None,
+                }),
+            })
+            .unwrap();
+            assert!(!result.stampable);
+            assert!(result
+                .native_reasons
+                .iter()
+                .any(|r| r.kind == "canvas_surface"));
+            assert_eq!(
+                result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "world_unlinked" && r.key.as_deref() == Some("/worlds")),
+                declared
+            );
+        }
+    }
+}
+
 fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> HostPackManifest {
     let host_id = match sdk {
         SdkTarget::Device => "dev-device",

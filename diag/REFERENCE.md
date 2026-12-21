@@ -2181,7 +2181,7 @@ Failing input:
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
-    app is not stampable onto prebuilt iOS development host: manifest_native_binary: `worlds` requires a native iOS binary
+    app is not stampable onto prebuilt iOS development host: world_unlinked: the host lacks the `worlds` game code; build on macOS with the world crates
     lost      No iOS development bundle was stamped.
     fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
