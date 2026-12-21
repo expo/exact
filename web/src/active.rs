@@ -1006,6 +1006,41 @@ fn visit(
     }
     plan.facts.bodies.set(bodies);
 }
+
+/// Follow the operations that a published turn can run. A declaration by
+/// itself adds no work, except for derives checked at settlement.
+pub(crate) fn visit_turns(plan: &Plan, mut inspect: impl FnMut(&[Instruction])) {
+    let mut roots = crate::regions::codes(plan);
+    roots.extend(plan.all_timer_codes());
+    roots.extend(plan.route_guards.iter().map(|g| g.predicate));
+    roots.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+    roots.extend(plan.resources.iter().flat_map(|r| resource_inputs(plan, r)));
+    roots.extend(
+        plan.view_nodes()
+            .flat_map(|(_, node)| crate::drawing::codes(plan, &node)),
+    );
+    roots.extend(plan.derives.iter().enumerate().filter_map(|(id, d)| {
+        (plan.facts.test_hooks || crate::derive::validates(plan, id as u32)).then_some(d.body)
+    }));
+    visit(plan, roots, |ops, pending| {
+        inspect(ops);
+        for op in ops {
+            let id = op.args[0] as usize;
+            match op.op {
+                Opcode::LoadSlot | Opcode::StoreSlot
+                    if plan.router != Some(exact_plan::SlotsId(id as u32)) =>
+                {
+                    pending.push(plan.slots[id].init);
+                }
+                Opcode::Send => {
+                    pending.extend(plan.mutations[id].then.map(|a| plan.action(a).body))
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;

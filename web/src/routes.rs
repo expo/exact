@@ -27,7 +27,7 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::fragment_link;
-pub(crate) use moves::{moves_router, operations, Operations};
+pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_split.rs"]
@@ -350,7 +350,9 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || !plan.query_params.is_empty()
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
-            || crate::static_pages::is_scalar_session(plan))
+            || crate::static_pages::is_scalar_session(plan)
+            || operations(plan).moves
+            || operations(plan).store)
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -593,7 +595,10 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
         || crate::drawing::Drawings::any_surface(plan)
         || crate::window_mode::enabled(plan)
         || crate::app_data::esm::enabled(plan)
-        || enabled(plan) && operations(plan).depth && operations(plan).needs_stack
+        || enabled(plan) && {
+            let ops = operations(plan);
+            ops.moves || ops.store || ops.record || ops.tab || ops.stack
+        }
         || (plan.router.is_some()
             && !expanded(plan)
             && !plan.resources.is_empty()
@@ -866,9 +871,7 @@ fn joined_fact(plan: &Plan) -> bool {
     if plan.handlers.is_empty() {
         return false;
     }
-    let retained = plan.slots.len() > 1
-        || !plan.mutations.is_empty()
-        || crate::route_scroll::back_or_select(plan);
+    let retained = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
     expanded(plan) && client(plan) && retained
         || split::selected(plan)
         || crate::route_window::enabled(plan)
@@ -885,11 +888,14 @@ fn joined_fact(plan: &Plan) -> bool {
                 })
 }
 
-/// A visit frame and several roots are linked only by plans that use them.
+/// A single stack needs the indexed router fields only when the app reads them.
 pub(crate) fn expanded(plan: &Plan) -> bool {
-    plan.slots.iter().any(|s| s.owner.is_some())
-        || multiple_roots(plan)
-        || crate::route_scroll::back_or_select(plan)
+    let ops = operations(plan);
+    retained(plan) || ops.tab || ops.record
+}
+
+pub(crate) fn retained(plan: &Plan) -> bool {
+    plan.slots.iter().any(|s| s.owner.is_some()) || multiple_roots(plan) || back_or_select(plan)
 }
 fn first_root(plan: &Plan) -> Option<usize> {
     let root = plan.routes.iter().position(|r| r.tab).unwrap_or(0);
