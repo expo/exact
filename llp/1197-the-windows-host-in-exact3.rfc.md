@@ -82,6 +82,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   call. Keep each binding and its captured state local to the window.
   [Check missing exports, invalid bytecode, the source partition and
   typed delivery](../host/windows/tests/window.rs).
+  Launch Chat and Sheet with one explicit path or show a
+  [single-file picker](../host/windows/src/win32/choose.rs) when
+  there are no paths. Cancel before starting the worker. Reject
+  multiple paths. Use the same snapshot checks for a choice and
+  an argument. Reserve multiple selection for apps that accept
+  it. Both modes can [read the dialog results](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileopendialog-getresults)
+  after the dialog succeeds.
+  Run the picker and the window in the same single-threaded
+  apartment. Closing the dialog must leave the apartment active
+  so UI Automation can still reach the editing controls.
+  [Check the handoff and final release](../host/windows/tests/desktop/mod.rs).
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
