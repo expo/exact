@@ -265,12 +265,10 @@ import UIKit
       }
       withAnimationsEnabled(animate) { childPresenter.dismiss(animated: animate) { retrySelf() } }
       if !animate && fullScreen.presentingViewController == nil {
-        retrySelf()
-      } else if fullScreen.presentingViewController != nil && !fullScreen.isBeingDismissed {
-        waitAndRetry(
-          fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
+        return retrySelf()
       }
-      return
+      guard fullScreen.presentingViewController != nil, !fullScreen.isBeingDismissed else { return }
+      return waitAndRetry(fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
     }
     if !animate { beforeSyncDismiss?() }
     // Dismissing through the presenter removes the group as well as its children.
@@ -433,6 +431,9 @@ import UIKit
       if index >= kept {
         guard let host, presentModal(nav, from: host, animated: animated, retry: retry) else {
           stalled = true
+          func keep(_ group: UInt32) {
+            if !next.contains(group), navigation[group] != nil { next.append(group) }
+          }
           if nav.presentingViewController == nil {
             if registered != nil {
               navigation.removeValue(forKey: item.group)
@@ -442,13 +443,8 @@ import UIKit
             }
             nav.setViewControllers([], animated: false)
           }
-          for group in shown[kept...] where !next.contains(group) && navigation[group] != nil {
-            next.append(group)
-          }
-          for group in desired[index...].map(\.group)
-          where !next.contains(group) && navigation[group] != nil {
-            next.append(group)
-          }
+          shown[kept...].forEach(keep)
+          desired[index...].map(\.group).forEach(keep)
           break
         }
       }

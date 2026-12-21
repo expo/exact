@@ -115,6 +115,15 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
+For a packaged document with several functions, list both sets of
+names in [build.rs](build.rs). Sheet uses
+`script("sheet", ["tableText"], ["calculate", "sortRows"])`.
+Keep all three names in the product's `SOURCES`. The document
+worker answers `tableText` from the snapshot and calls both exports
+in the same verified module. Use `array.at(index)` to read a
+computed index. To reorder a slice, use `splice` with the reordered
+elements. The compiler rejects writes through dynamic property keys.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
@@ -188,11 +197,13 @@ you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
 
-To change the order without interrupting playback, choose **Play next**
-beside a track. It moves to the spot marked **Up next**. Previous,
-Next and automatic playback follow the new order. **Restore order**
-returns to the order the files opened in and keeps the current track
-and time.
+To move a track, click or Tab to **Ctrl + ↑ ↓** beside its title.
+Press Ctrl+Up or Ctrl+Down once per position. The focus follows
+the track. You can even move the playing track without restarting it.
+To put another track immediately after it, choose **Play next**.
+Previous, Next and automatic playback follow the new order.
+**Restore order** returns to the opening order and keeps the current
+track and time.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
@@ -604,6 +615,21 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
+Select B2 and hold Shift while pressing Down four times. Choose
+**Sort rows**. Check that the panel says **Sort A2:G6 by B**. Leave
+the heading out of the selection. Choose **Ascending**. Vase and
+Bowl should come first in their original order. Tray stays last
+because its count is blank. Move across to G to check the batches.
+Ctrl+Z undoes the sort in one step.
+
+Select two or more cells in one column of a table without formulas.
+Sorting moves complete rows across all columns in that span. Numbers
+come first, then text, then blanks. The direction applies within
+the number and text groups. Equal keys keep their order. Press
+Escape to cancel. Editing the draft also cancels the choice.
+Sorting leaves the draft and the original file alone.
+
 To clear several cells, select a range, row or column. Choose **Clear**
 or press Delete in the grid. Ctrl+Z restores the whole selection,
 including formulas and cells outside the view. The draft stays intact.
@@ -676,8 +702,10 @@ Press Escape to return to one starting cell.
 Paste a rectangle in the input. Each row needs the same
 number of columns. One final line break ends the last row. The
 entire replacement, including tabs and line breaks, must fit in
-256 UTF-16 units. A longer paste leaves the previous draft intact.
-Check the draft before applying it.
+4,096 UTF-16 units after Windows converts CRLF to LF. For example,
+512 rows of seven digits each fit with a line break after every row.
+A longer paste leaves the previous draft intact. Check the destination
+and draft before applying it. Each cell still has a 256-unit limit.
 
 To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
@@ -689,6 +717,9 @@ one step. The table must still fit in 512 rows, 26 columns and
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
 draft. A new change after Undo drops the redo history.
+Sheet reserves 256 UTF-16 units for each edit. Larger pastes can
+share another 32,768 units in this window. If a paste needs more
+space, undo a large paste or save a copy and reopen it.
 
 Apply the draft before choosing **Save a copy** or pressing
 Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
@@ -710,7 +741,7 @@ Click a column letter or press Ctrl+Space in the grid to select the
 whole column. Click a row number or press Shift+Space for the whole
 row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
-If the draft would exceed 256 UTF-16 units, select a smaller range.
+If the draft would exceed 4,096 UTF-16 units, select a smaller range.
 
 Sheet shows up to six columns at a time. Use the arrows beside the
 column letters to browse without moving the selection. Choose **Show**
@@ -730,6 +761,9 @@ Press Ctrl+C or choose
 **Copy cell** or **Copy range** to copy the displayed text. Sheet
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
+When copying several rows of one column, Sheet adds a final line
+break if the last cell is empty. Pasting the column then clears
+the corresponding cell at the destination.
 
 Give a virtualized list a positive literal row estimate such as
 `estimated-item-height=42`. A state value or a computed height can
@@ -757,7 +791,11 @@ Count every row at the width of the widest row. A table can span
 12 columns at 512 rows or all 26 columns at 236 rows. Press End to
 reach the last cell even when its column starts outside the view.
 Omit null characters. The original file stays unchanged.
-Sheet recalculates after each applied change.
+Each change recalculates every formula. For example, if you edit
+K512 and the first formula is in L512, the worker returns just row
+512. [Contract](../../apps/sheet/app.contract) keeps the first 511
+rows. [TypeScript](../../apps/sheet/app.ts) still reads the complete
+input and edit history so formulas and exports see the whole table.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -828,7 +866,7 @@ Changing order clears the selection and keeps your filter and search.
 For text searches, it reads the files on the new first page.
 Back restores the parent folder's page and order.
 
-Press Ctrl+F or click **Filter this page** and type part of a name. The
+Press Ctrl+F or click **Filter names** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
 search term shows the first match, even after End. Paging and Refresh
 keep the filter active. Press Ctrl+A and Backspace in the
@@ -840,6 +878,19 @@ The search skips subfolders' contents. Files shows the applied term and
 total above the list. The count below the list is for this page.
 Next, Previous and Refresh keep the search. If the last page disappears,
 Files shows the last page still available.
+
+In a folder with 129 to 8,192 items, choose **All names** or press
+Ctrl+G. In a name search choose **All matches**. Filter the list
+with Ctrl+F. In the list, use Home, End or the up and down arrows.
+Click a name or choose **Show on page** to reveal it without opening
+it. Escape returns to the page. If you typed a filter it still applies.
+
+The [worker](files/main.rs) reads names without fetching file details
+or replacing the page's keys. [Contract](../../apps/files/app.contract)
+filters the names locally. Revealing an entry reads its current page
+and selects the exact name. A new file with that name can take the
+place of the old one. Use pages for larger folders or when the names
+exceed 1 MiB including four bytes per name.
 
 To find a passage in notes, type the words and choose **Find in .md
 and .txt**. Files checks up to 128 names with those extensions in
@@ -863,6 +914,19 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+To copy a list of names, select a row with an arrow. Hold Shift and
+press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+matching rows on the current page, up to 128. Check the count and
+choose **Copy names** or press Ctrl+C. Paste into a text editor to
+see one name per line in list order. Clipboard history can keep a
+copy. If the list exceeds 21,845 UTF-16 units including line breaks,
+select fewer rows.
+
+Press Escape or choose **Clear** to drop the range. A plain arrow
+returns to one row. Right-click selects only the row under the
+pointer. Filtering, changing pages and Refresh clear the range.
+While editing the filter, Ctrl+A and Ctrl+C act on its text.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
@@ -901,6 +965,15 @@ operate on the same collection. Consume each step with `preventDefault()`.
 Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
+
+For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
+the id of its focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Its root updates the cursor synchronously, so
+End followed by Left selects the cell beside the last one even
+when both keys arrive on the same frame. Each handler must keep
+the same grid and focus target. The display checks the queue once.
+It can take two identical arrows or Home or End followed by an
+arrow. A field or a competing shortcut keeps ordinary dispatch.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -975,8 +1048,10 @@ must assign the argument directly to the bound state, before any reset.
 
 ```text
   state query = ""
+  state cursor = 0
   action filterPage(value: string):
     query = value
+    cursor = 0
   view:
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
@@ -1027,7 +1102,7 @@ initial string. Enter inserts a line break. Tab leaves the field.
 
 Enable `range-text` for a display with one editable field. Give the
 field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
-`setRangeText("draft", active.source, 0, 256, "end")` to replace
+`setRangeText("draft", active.source, 0, 4096, "end")` to replace
 the entire draft. The last offset is the field's maximum length.
 Windows clamps both UTF-16 offsets to the current text. An offset
 inside a surrogate pair cancels the edit.
@@ -1104,6 +1179,12 @@ the heading. To format several lines, select them and choose
 **Bulleted list**, **Numbered list** or **Block quote** from Format.
 Headings and lists replace existing list markers, including checked
 boxes. Ctrl+Z restores them in one step.
+
+Press Ctrl+G or choose **Search → Go to heading** for the document
+outline. It opens at the current section. Compare duplicate titles
+by their parent and line number. Use Home, End, Page Up, Page Down
+and the arrows. Press Enter or double-click a row to jump. Press
+Escape to keep the selection. Long titles have a 160-character preview.
 
 Jump to the next heading with Ctrl+Page Down or the previous one with
 Ctrl+Page Up. Both commands are on the Search menu. They skip the

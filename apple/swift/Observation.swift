@@ -106,14 +106,11 @@ func rect(_ r: CGRect) -> [Double] {
       #if ACCEPTANCE
         if readSceneAdmission(controller, name) { return }
       #endif
-      guard
-        !probeOrientation(
-          controller,
-          write: { sample in
-            stop()
-            writeRecord(name, sample)
-          })
-      else { return }
+      let rotating = probeOrientation(controller) { sample in
+        stop()
+        writeRecord(name, sample)
+      }
+      if rotating { return }
       let freeing = CommandLine.arguments.contains("--free-first") && controller.sessions.count == 2
       if freeing && before.isEmpty {
         // Both sessions are written, then held until the check has captured them on screen.
@@ -210,8 +207,8 @@ func rect(_ r: CGRect) -> [Double] {
         ticks = 0
         viewportSampleStart = CACurrentMediaTime()
         switch step {
-        case .portrait:
-          viewportSample = .unchanged
+        case .portrait, .inset:
+          viewportSample = step == .portrait ? .unchanged : .repeated
           session.safeAreaInsetsDidChange()
         case .unchanged:
           viewportSample = .landscape
@@ -224,9 +221,6 @@ func rect(_ r: CGRect) -> [Double] {
         case .plain:
           viewportSample = .inset
           controller.additionalSafeAreaInsets.top += 11
-        case .inset:
-          viewportSample = .repeated
-          session.safeAreaInsetsDidChange()
         case .repeated:
           link?.invalidate()
           link = nil

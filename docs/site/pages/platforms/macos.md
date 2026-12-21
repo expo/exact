@@ -4,7 +4,23 @@ Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` 
 
 ## Install the tools
 
-On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. `exact setup` reports `macos ready` once it finds Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
+On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
+
+`exact setup` and `exact build macos` look for Xcode's macOS SDK in the selected developer directory. Run `xcode-select -p` to see which directory is active. If it prints `/Library/Developer/CommandLineTools`, setup reports `macos unavailable` and names that directory, even if Xcode is installed.
+
+To select Xcode for one command, prefix it with `DEVELOPER_DIR`. Use the same prefix when you run `exact build macos`.
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer exact setup
+```
+
+To make Xcode the system default, run the following command. A nonempty `DEVELOPER_DIR` overrides this default.
+
+```sh
+sudo xcode-select -s /Applications/Xcode.app
+```
+
+`exact setup` reports `macos ready` when it finds Xcode's macOS SDK in the selected directory.
 
 ## Run the app
 
@@ -79,6 +95,16 @@ REPORT="$report" bun -e '
   }
 '
 ```
+
+## Export a prepared file
+
+`exact check macos` refuses both `saveFile` (copy an existing file) and `showSaveFilePicker` (choose a destination). For **Save As**, use the [deck module and Contract button](ios.md#export-a-prepared-file) and implement `exportDeck` in `modules/deck/macos/Deck.swift`.
+
+Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://developer.apple.com/documentation/appkit/nssavepanel/beginsheetmodal%28for%3Acompletionhandler%3A%29) on the active window. Set `nameFieldStringValue` to `args.suggestedName` before presenting the sheet.
+
+A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` off the main thread and wait for the write to finish before returning `true` and releasing the prepared file.
+
+Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
 
 ## Known limits
 

@@ -26,7 +26,7 @@ impl Document {
     pub fn new(plan: &Plan, input: impl Snapshot) -> Result<Self, String> {
         let native = Self::NAMES
             .iter()
-            .filter(|&&s| s != super::EXPORT)
+            .filter(|&&s| s == super::INPUT || s == "embeddedPicture")
             .map(|&s| String::from(s))
             .collect();
         #[cfg(feature = "embedded-pictures")]
@@ -58,6 +58,8 @@ impl Document {
 }
 
 impl Sources for Document {
+    #[cfg(feature = "paired-arrows")]
+    const ROOT_GRID: Option<&'static str> = super::ROOT_GRID;
     const TEXT_EXPORT: bool = true;
     const SINGLE_INPUT: bool = true;
     const NAMES: &'static [&'static str] = super::SOURCES;

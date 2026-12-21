@@ -574,7 +574,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     // W1 seed 3b: reverting ModalChain.present stall handling to drop tracking and strip
     // viewControllers on a still-presented controller MUST fail reorder_revert_race.
     let modal_reorder_seed_src = modal_src.replacen(
-        "          if nav.presentingViewController == nil {\n            if registered != nil {\n              navigation.removeValue(forKey: item.group)\n              outlets.removeValue(forKey: item.group)\n              reportedBounds.removeValue(forKey: item.group)\n              onDisplaced?(item.group, nav)\n            }\n            nav.setViewControllers([], animated: false)\n          }\n          for group in shown[kept...] where !next.contains(group) && navigation[group] != nil {\n            next.append(group)\n          }",
+        "          if nav.presentingViewController == nil {\n            if registered != nil {\n              navigation.removeValue(forKey: item.group)\n              outlets.removeValue(forKey: item.group)\n              reportedBounds.removeValue(forKey: item.group)\n              onDisplaced?(item.group, nav)\n            }\n            nav.setViewControllers([], animated: false)\n          }\n          shown[kept...].forEach(keep)",
         "          if registered != nil {\n            navigation.removeValue(forKey: item.group)\n            outlets.removeValue(forKey: item.group)\n            reportedBounds.removeValue(forKey: item.group)\n          }\n          nav.setViewControllers([], animated: false)",
         1,
     );
