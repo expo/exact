@@ -29,25 +29,23 @@ describe('the page store interface', () => {
     ]);
   });
 
-  test('keep captures matching settings before awaiting the save, in one blob, and nothing of the devices', async () => {
-    // A key and a contact the page holds: the world holds their actions, and a save holds nothing of the devices (LLP 1183.000 F5).
-    const writes = [], held = new Set(['KeyD']), contacts = new Map([[7, { view: 0, position: [10, 20] }]]);
+  test('normal and interrupted keeps write the world and settings without device state', async () => {
+    const writes = [], interrupted = [], save = Uint8Array.of(1, 2, 3);
     const storage = {
-      status: {}, get: async () => undefined, put: async (name, bytes) => writes.push([name, bytes]),
-      drop: async () => {}, close() {}, interruptedPut: async () => {},
+      get: async () => undefined,
+      put: async (name, bytes) => writes.push([name, unpack(bytes)]),
+      interruptedPut: async (name, bytes) => interrupted.push([name, unpack(bytes)]),
     };
-    let answer;
-    const request = () => new Promise(resolve => { answer = resolve; });
-    const kept = await page({ KeyD: 'right' }, { save: 'save', settings: 'settings' }, storage);
-    const controls = kept.controls({ request, release() {}, held, contacts, stop() {} });
-    const pending = controls.keep();
-    await Promise.resolve();
-    answer(Uint8Array.of(1, 2, 3));
-    await pending;
-    assert.equal(writes.length, 1);
-    const stored = unpack(writes[0][1]);
-    assert.deepEqual(stored.resume, { settings: { keys: { KeyD: 'right' }, volumes: {} } });
+    const keys = { KeyD: 'right' };
+    const kept = await page(keys, { save: 'save', settings: 'settings' }, storage);
+    // Supply the old host's inputs to catch either path copying them again (LLP 1183.000 F5).
+    const held = new Set(['KeyD']), contacts = new Map([[7, { view: 0, position: [10, 20] }]]);
+    const controls = kept.controls({ request: async () => save, held, contacts, stop() {} });
+    await controls.keep();
+    assert.deepEqual(writes, [['save', { save, resume: { settings: { keys, volumes: {} } } }]]);
     await assert.rejects(controls.keep('settings'), /save and settings names are distinct/);
+    await controls.stopDuringKeep();
+    assert.deepEqual(interrupted, writes);
   });
 
   test('the settings inside a save win over a separately written older snapshot', async () => {
