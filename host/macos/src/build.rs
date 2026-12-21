@@ -175,9 +175,9 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     let chrome = s.has_window_registry();
     let shadow = s.box_shadow && s.native_hints;
     let rules = chrome || s.has_menu_host() || s.field || s.field_keys;
+    sources.extend(rules.then(|| dir.join("WorkspaceRules.swift")));
+    sources.extend(s.workspace.then(|| work.join("Workspace.swift")));
     for (enabled, name) in [
-        (rules, "WorkspaceRules"),
-        (s.workspace, "Workspace"),
         (s.workspace, "Documents"),
         (calls, "Calls"),
         (s.scroll, "Scroll"),
@@ -254,6 +254,13 @@ fn write_host_headers(
         |file: &str, text: &str| fs::write(work.join(file), text).map_err(|e| e.to_string());
     write("Scene.h", c)?;
     write("Scene.swift", swift_scene)?;
+    if selected.workspace {
+        // Keep the selected reader in the same file as the private table class.
+        let mut workspace = include_str!("../swift/Workspace.swift").to_owned();
+        exact_apple_tool::swift_sources!(workspace; plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
+            else include_str!("../swift/WorkspaceList.swift"));
+        write("Workspace.swift", &workspace)?;
+    }
     if selected.tier2 {
         write("ExglWire.swift", exact_scene::EXGL_SWIFT)?;
     }

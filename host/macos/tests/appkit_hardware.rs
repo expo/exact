@@ -1330,6 +1330,9 @@ fn build_window_fixture(
         compile.arg(path);
     }
     compile.args([work.join("Links.swift"), work.join("Scene.swift")]);
+    if selected.workspace {
+        compile.arg(work.join("Workspace.swift"));
+    }
     let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
     let chrome = selected.nav_chrome
         || selected.material
@@ -1350,7 +1353,6 @@ fn build_window_fixture(
         (selected.field, "DragDrop"),
         (selected.field, "Field"),
         (selected.recipient_fields, "Recipients"),
-        (selected.workspace, "Workspace"),
         (selected.workspace, "Documents"),
         (selected.router, "Router"),
         (selected.dialogs, "Dialogs"),
@@ -1463,6 +1465,28 @@ mod select;
 
 #[path = "buttons/mod.rs"]
 mod buttons;
+
+#[test]
+#[ignore = "sorts a keyed Contract table in an AppKit workspace window"]
+fn seeded_workspace_table_headers() {
+    let home = exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words"),
+        &workspace_root().join("target/macos-words"),
+        "Words",
+        include_str!("words/Window.swift"),
+        false,
+    );
+    let report = fs::read_to_string(home.path().join("report.json")).unwrap();
+    eprintln!("{report}");
+    for i in 0..5 {
+        let path = format!("sort-{i}.png");
+        fs::copy(
+            home.path().join(&path),
+            workspace_root().join("target/macos-words").join(path),
+        )
+        .unwrap();
+    }
+}
 
 mod cold_boot;
 mod geometry;

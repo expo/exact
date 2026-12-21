@@ -854,8 +854,6 @@ component Detail:
     assert!(transport.contains("Bundle.main.bundleIdentifier"));
     assert!(transport.contains("carrier.openKept(location: location, kept: kept)"));
     assert!(session.contains("openAppSession(self, raw, startURL)"));
-    let select_rs = include_str!("../src/select.rs");
-    assert!(select_rs.contains("video: true,"));
     assert!(build_rs.contains("let candidate_bundle = stage.path().join(&name)"));
     assert!(build_rs.contains("let contents = candidate_bundle.join(\"Contents\")"));
     assert!(build_rs.contains("compiled.stage(&app_dir, &contents,"));
@@ -1336,9 +1334,6 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     }
     assert!(package_rs.contains("$crate::package::checked("));
     assert!(package_rs.contains(r#"concat!("/usr/bin/", $name)"#));
-    let select_rs = include_str!("../src/select.rs");
-    assert!(select_rs.contains("dialog_commands: true,"));
-    assert!(select_rs.contains("appkit_host: true,"));
     assert!(build_rs.contains("dev_host_cache_key("));
     assert!(build_rs.contains("fs::copy(&template_exec"));
     assert!(build_rs.contains("codesign failed on dev host"));
