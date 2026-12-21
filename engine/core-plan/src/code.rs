@@ -905,6 +905,15 @@ mod scalar {
                 return None;
             }
             let arg = step.args[0];
+            // A jump into Field could supply a different record on the stack.
+            let mut field_kind = |fields: exact_plan::FieldsRange| {
+                let field = ops.next()?.ok()?;
+                if field.op != Op::Field || joins.contains_key(&field.pc) {
+                    return None;
+                }
+                let id = fields.iter().nth(field.args[0] as usize)?;
+                Some(plan.type_(plan.field(id).ty).kind)
+            };
             let kind = match step.op {
                 Op::Bool => Kind::Bool,
                 Op::Str => Kind::String,
@@ -917,23 +926,22 @@ mod scalar {
                     }
                     row.kind
                 }
+                Op::LoadResource if rotation => {
+                    let resource = plan.resources.get(arg as usize)?;
+                    let row = plan.type_(resource.ty);
+                    if plan.str(resource.source) != "exactViewport" || row.kind != Kind::Record {
+                        return None;
+                    }
+                    field_kind(row.fields)?
+                }
                 Op::LoadItem | Op::LoadBound | Op::LoadIndex => {
                     let project = |item| {
                         let row = plan.type_(item);
-                        if step.op != Op::LoadItem || row.kind != Kind::Record {
-                            return Some(row.kind);
+                        if step.op == Op::LoadItem && row.kind == Kind::Record {
+                            field_kind(row.fields)
+                        } else {
+                            Some(row.kind)
                         }
-                        // Only the item read may reach this projection. A jump into
-                        // Field could put a different record on the stack.
-                        let field = ops.next()?.ok()?;
-                        if field.op != Op::Field
-                            || joins.contains_key(&field.pc)
-                            || field.args[0] >= u64::from(row.fields.len)
-                        {
-                            return None;
-                        }
-                        let id = exact_plan::FieldsId(row.fields.start + field.args[0] as u32);
-                        Some(plan.type_(plan.field(id).ty).kind)
                     };
                     frame_input::<COMPONENTS>(plan, arm, step.op, arg, &mut checked_input, project)?
                 }

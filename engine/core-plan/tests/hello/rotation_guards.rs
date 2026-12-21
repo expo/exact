@@ -24,6 +24,38 @@ fn check(plan: &Plan, host: AdmissionHost, accepts: bool) {
 }
 
 #[test]
+fn rotation_checks_the_viewport_field_and_keeps_angles_closed() {
+    use exact_plan::{bytecode::instructions, Opcode};
+    let source = r#"type Screen = { prefersReducedMotion: bool, width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive wide = screen.width >= 600
+  view:
+    text("A", rotate=wide ? "-90deg" : "90deg")
+"#;
+    let mut plan = compile(source);
+    let product = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(product.contains("with_rotation::<true, false>()"));
+    let body = plan.derives[0].body;
+    let field = instructions(plan.code(body))
+        .map(Result::unwrap)
+        .find(|i| i.op == Opcode::Field)
+        .unwrap();
+    for host in [UIKit, AndroidCanvas] {
+        check(&plan, host, true);
+    }
+    // The first field is Boolean. The third is outside the viewport record.
+    for index in [0, 2] {
+        plan.code.to_mut()[body.offset as usize + field.pc + 1] = index;
+        check(&plan, UIKit, false);
+    }
+    let open = compile(&source.replace(r#"wide ? "-90deg" : "90deg""#, "screen.width"));
+    check(&open, UIKit, false);
+    let request = compile(&source.replace("exactViewport()", "fetchScreen()"));
+    check(&request, UIKit, false);
+}
+
+#[test]
 fn rotation_checks_text_guards_and_both_angles() {
     let source = |guard| ARROW.replace("query.trim().isEmpty()", guard);
     for guard in [
