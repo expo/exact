@@ -45,8 +45,9 @@ shutdown can still lose work.
 
 ## Follow the Windows colour scheme
 
-Enable `system-theme` for a packaged display. Files, Player, Sheet and
-Chat already enable it. Put the light colour first in `light-dark()`.
+Enable `system-theme` for a packaged display. The native form host,
+Files, Player, Sheet and Chat already enable it. Put the light colour
+first in `light-dark()`.
 For example, Sheet uses `background-color="light-dark(#f4f6f9, #171e28)"`.
 Check the foreground and background together. A local
 `color-scheme="light"` keeps a subtree light.
@@ -55,8 +56,11 @@ With the app open, change the Windows app mode in **Settings →
 Personalization → Colors**. The display follows the new mode without
 reloading the document. Windows draws the title bar. A dark input or
 textarea uses the desktop Field and FieldText colours. Changing the
-scheme keeps the native editor and its draft. Contrast themes need
-separate testing.
+scheme keeps the native editor and its draft. In Notes, try switching
+modes with a few words selected. The page, labels and editing surface
+should change together. Native toolbar buttons and menus keep the
+colours Windows gives them. In a contrast theme the form uses the
+system window and text colours.
 
 ## Adjust a value on a slider
 
@@ -546,8 +550,12 @@ Copy and Save note take only the message text.
 
 Press Ctrl+F and type part of a message. The search covers the
 whole conversation, including text beyond the previews. It ignores
-case. Press Ctrl+A and Backspace to clear the field. Tab returns to
-the conversation.
+case. The count beside the field is the number of matching messages.
+Above the selected message, see a passage and its position among the
+matches in that message. Press Enter in the field or choose **Next**
+to see the next passage. At the last match, both wrap to the first.
+Copy and Save note still use the entire message. Press Ctrl+A and
+Backspace to clear the field. Tab returns to the conversation.
 
 Use Up and Down to move between matches. Home and End jump to the
 first and last match. F5 switches between all messages and assistant
@@ -570,7 +578,7 @@ Ctrl+F starts a new search.
 Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse the
 conversation. **Back to results** or Ctrl+Enter takes you back to the
-same match. Editing the search starts a new search with the same
+same passage. Editing the search starts a new search with the same
 reply filter.
 
 Ctrl+C copies the full selected message.
@@ -648,6 +656,18 @@ To average the prices in the sample, select C8 and apply
 Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
+
+Open [Restock.tsv](../../apps/sheet/Restock.tsv). In E2,
+`=IF(B2<C2,C2-B2,0)` orders only the missing pencils. Change B2
+from 6 to 14 and apply. E2 drops to zero and the total in F6 falls
+from 52 to 28. Press Ctrl+Z in the grid to undo.
+
+`IF` takes a test and two numeric expressions. Compare numbers with
+`=`, `<>`, `<`, `<=`, `>` or `>=`. A number alone is false at zero.
+Only the chosen expression reads cells. For example,
+`=IF(B2=0,0,C2/B2)` skips division when B2 is zero. Sheet checks the
+syntax of both expressions. Comparisons use the underlying numbers
+before display rounding. Use whole units for exact comparisons.
 
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
@@ -914,6 +934,15 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+In a folder with more than 128 items, press End to select the last
+row on the first page. Press Down for the first row on the next page.
+Press Up to go back. Check the name before pressing Enter. The
+contents of the folder can change between pages.
+
+The arrows also cross pages after **Search folder**. While filtering
+one page or reading text search results, use Ctrl+Page Down and
+Ctrl+Page Up to change pages.
 
 To copy a list of names, select a row with an arrow. Hold Shift and
 press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
