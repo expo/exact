@@ -149,6 +149,81 @@ fn seeded_range_functions_skip_headings_and_blanks_but_keep_zero_and_errors() {
 }
 
 #[test]
+fn seeded_fill_right_shifts_columns_then_fills_down_from_the_applied_formula() {
+    let original = "5\t10\t20\t30\n7\t=SUM($A$1:a$1)+$A2\t\t\n8\tA1\t\t\n9\t=Z1\t\t";
+    let (mut app, rx) = open_with_wake(original);
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    click(&mut app, "D4");
+    for key in ["ArrowLeft", "ArrowLeft", "ArrowUp", "ArrowUp"] {
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+    }
+    assert_eq!(app.host.text("range").as_deref(), Some("B2:D4"));
+    app.dispatch(Input::Stroke("r", ctrl, true), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(app.host.title(), Some("Sheet"));
+    app.dispatch(Input::Stroke("r", ctrl, false), |f, _| Ok(f))
+        .unwrap();
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("42"));
+    assert_eq!(app.host.text("value-D3").as_deref(), Some("A1"));
+    assert_eq!(app.host.text("value-D4").as_deref(), Some("#REF!"));
+    let filled = export(&mut app);
+    assert!(filled.contains("\t=SUM($A$1:c$1)+$A2\n"));
+    assert!(filled.ends_with("\t=Z1\t=AA1\t=AB1"));
+    click(&mut app, "fill-right");
+    settle(&mut app, &rx);
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), original);
+    click(&mut app, "redo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), filled);
+    click(&mut app, "D2");
+    app.dispatch(Input::Stroke("ArrowDown", shift, false), |f, _| Ok(f))
+        .unwrap();
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-D3").as_deref(), Some("43"));
+    assert_eq!(
+        open(&export(&mut app)).host.text("value-D3").as_deref(),
+        Some("43")
+    );
+}
+
+#[test]
+fn seeded_fill_right_checks_reference_growth_before_changing_a_whole_row() {
+    let data = format!(
+        "{}\n=A1*$A$1\t",
+        (1..=26)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("\t")
+    );
+    let (mut app, rx) = open_with_wake(&data);
+    click(&mut app, "row-2");
+    click(&mut app, "fill-right");
+    settle(&mut app, &rx);
+    assert!(export(&mut app).ends_with("\t=Z1*$A$1"));
+
+    let data = format!("={}Z1\t{}", " ".repeat(253), "2\t".repeat(24));
+    let mut app = open(&data);
+    click(&mut app, "row-1");
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:Z1"));
+    assert!(app.host.find("fill-limit").is_some());
+    click(&mut app, "fill-right");
+    assert_eq!(app.host.title(), Some("Sheet"));
+    assert_eq!(app.host.unanswered(), 0);
+}
+
+#[test]
 fn seeded_fill_down_moves_only_relative_rows_and_undoes_the_rectangle() {
     let original = "5\t\t\t\n2\t=SUM($A$2:a2)\t=$A2*A$1\tA2\n7\t99\t\told\n3\t\t\t";
     let (mut app, rx) = open_with_wake(original);
