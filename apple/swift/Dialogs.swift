@@ -537,6 +537,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           if clipped != rect { wasClipped = true }
           if !wasClipped {
             popover.sourceView = nil
+            popover.sourceRect = .null
             popover.sourceItem = anchor
           } else {
             popover.sourceItem = nil
