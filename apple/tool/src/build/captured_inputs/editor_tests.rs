@@ -7,6 +7,45 @@ fn links(entries: FieldEntries) -> (Vec<PathBuf>, String, String) {
 }
 
 #[test]
+fn only_a_submit_pad_with_a_possible_next_hint_needs_the_title() {
+    for (attributes, expected) in [
+        (
+            r#"inputmode="numeric" enterkeyhint="next" submit=advance"#,
+            true,
+        ),
+        (
+            r#"inputmode="decimal" enterkeyhint=(last ? "done" : "next") submit=advance"#,
+            true,
+        ),
+        (r#"type="number" enterkeyhint="next" submit=advance"#, true),
+        (
+            r#"inputmode="numeric" enterkeyhint="done" submit=advance"#,
+            false,
+        ),
+        (r#"inputmode="numeric" enterkeyhint="next""#, false),
+        (r#"enterkeyhint="next" submit=advance"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = false
+  action advance:
+    last = true
+  view:
+    column:
+      input aria-label="Quantity" {attributes}
+      input aria-label="Total" inputmode="decimal" submit=advance
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            crate::selection::next_on_pad(&plan),
+            expected,
+            "{attributes}"
+        );
+    }
+}
+
+#[test]
 fn uikit_focus_commands_bind_only_the_core_turn_and_revision_drains() {
     for (action, attribute, expected) in [
         ("focus(\"search\")", "", true),
