@@ -2271,6 +2271,17 @@
       "seeds": [
         "always-masks-paint",
         "flattens-corners",
+        "rejects-rounded-pill"
+      ],
+      "infrastructure": false,
+      "find": "    if solidDirect, let view = views[id], view is SceneBox || view is UILabel,\n",
+      "replace": "    if solidDirect, !seeded(\"always-masks-paint\"), !seeded(\"flattens-corners\"),\n      !seeded(\"rejects-rounded-pill\"), let view = views[id], view is SceneBox || view is UILabel,\n"
+    },
+    {
+      "file": "Style.swift",
+      "seeds": [
+        "always-masks-paint",
+        "flattens-corners",
         "rejects-rounded-pill",
         "unmasks-scaled-ring"
       ],

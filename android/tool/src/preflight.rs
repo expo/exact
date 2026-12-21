@@ -12,9 +12,22 @@ pub fn hybrid_preflight(from_source: bool) -> Result<()> {
 
 const STAGED_HOST: &str = "unstripped/libexact_android.so";
 
+const HOST_JARS: [&str; 2] = ["app-classes.jar", "kotlin-stdlib.jar"];
+
+fn use_host_jars(dir: &Path) -> bool {
+    // A broken link or unreadable directory must block fallback to stale classes.
+    let absent = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    cfg!(windows) && dir.join("dex").symlink_metadata().is_err_and(absent)
+}
+
 /// Inspect a trusted stage without invoking any tools or opening an output.
 pub fn check_stage(dir: &Path) -> Result<()> {
-    for file in ["unsigned.apk", "dex/classes.dex", STAGED_HOST] {
+    let code = if use_host_jars(dir) {
+        &HOST_JARS[..]
+    } else {
+        &["dex/classes.dex"]
+    };
+    for file in ["unsigned.apk"].iter().chain(code).chain([&STAGED_HOST]) {
         if !dir.join(file).is_file() {
             return Err(format!("Missing {file} in the Android host pack."));
         }
