@@ -241,6 +241,11 @@ and the packaged app.json with an exact `net.fetch` origin grant.
 Use 127.0.0.1, an explicit decimal port and path segments made of
 ASCII letters, digits, hyphens or underscores.
 
+Return one JSON value per GET or POST. The loopback worker refuses
+NDJSON, JSON sequences and server-sent events at the response headers.
+Even a single complete row on a stream fails the exchange. A failed
+POST may have reached the service.
+
 For a transient question, enable `local-form`. Put a permanent
 input or textarea in the view. Give [LocalForm](chat/local.rs)
 the read endpoint and one distinct POST URL on the same origin.
