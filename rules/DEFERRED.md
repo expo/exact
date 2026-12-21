@@ -278,7 +278,7 @@ Without one of the two, a reviewer refuses the change.
   the owner’s delegation, the panel issued a beta waiver pending owner
   ratification. The web publisher accepts and ignores `-exact-exit-animation`
   and `-exact-layout-transition` on ordinary elements. The waiver closes
-  when web playback lands. Pull request 7479 tracks playback.
+  when web playback lands.
 
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
