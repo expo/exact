@@ -151,7 +151,7 @@ extension FoldHostProbeMain {
     page.setNeedsLayout()
     page.layoutIfNeeded()
     check(probe_owner_calls() == settled, "unchanged sheet layout reentered the session")
-    host.acknowledgement = 1
+    host.acknowledgement = pendingObserver()
     page.bounds.size.width -= 10
     page.setNeedsLayout()
     page.layoutIfNeeded()
