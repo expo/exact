@@ -78,6 +78,7 @@ final class SessionView: UIView {
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
+  weak var selectionSource: UITextField?
   var cancellations = 0
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
@@ -151,6 +152,8 @@ func exact_session_native_decision(
   _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
 ) -> Bool { false }
 
+@MainActor func selectionObserver(_ field: UITextField) -> SessionView? { searchFieldOwner(field) }
+
 extension SessionView: UITextFieldDelegate {
   func remove(_ id: UInt32) { views.removeValue(forKey: id) }
   func testIdentifier(_ id: UInt32) -> String { "search" }
@@ -160,7 +163,8 @@ extension SessionView: UITextFieldDelegate {
   func fieldFace(_ id: UInt32) {}
   func textInputDidBegin(_ input: UITextField) {}
   func textInputDidEnd(_ input: UITextField) {}
-  func textFieldDidChangeSelection(_ field: UITextField) {}
+  func textInputDidChangeSelection(_ field: UITextField) {}
+  func observe(_ field: UITextField) { selectionSource = field }
   func edit(_ field: UITextField) {
     edits.append(field.text ?? "")
     fieldValues[UInt32(field.tag)] = field.text
@@ -186,6 +190,8 @@ func checkSearchClear() {
   let controller = source.navigationItem.searchController!
   let bar = controller.searchBar
   let field = bar.searchTextField
+  field.delegate?.textFieldDidChangeSelection?(field)
+  precondition(host.selectionSource === field, "header search lost the selection callback")
   let events = bar.delegate!
   // Moving the sheet between stops must update the retained native editor.
   for disabled in [true, false] {
@@ -198,6 +204,10 @@ func checkSearchClear() {
       applySearchGate(field, scene, scene.node(12)!)
       precondition(field.isEnabled == (live && !disabled), "search input ignored coverage")
       precondition(field.accessibilityElementsHidden == !live, "search exposure ignored coverage")
+      if disabled && live {
+        field.isEnabled = true
+        precondition(!field.isEnabled, "sidebar enabled a disabled search field")
+      }
     }
   }
   let reference = UISearchController(searchResultsController: nil)
@@ -247,11 +257,15 @@ func checkSearchClear() {
   enter("next")
   dismiss()
   precondition(host.cancellations == 2 && field.text == "next", "an old clear swallowed Cancel")
+  scene.searchFlags = 6
+  applySearchGate(field, scene, scene.node(12)!)
   let forwarder = field.delegate!
   scene.generation += 1
   prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
   precondition(field.delegate !== forwarder && host.views[12] !== field)
   precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
+  field.isEnabled = true
+  precondition(field.isEnabled, "retired editor still enforced its disabled state")
   scene.fields = []
   host.applySearchRemoval(scene)
   precondition(
@@ -337,9 +351,12 @@ private final class EdgeChange {
   drain()
   host.reports.removeAll()
   for view in [results, pane.view!] {
-    let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange
-    edge?.send()
-    edge?.send()
+    guard let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange else {
+      preconditionFailure(
+        view === results ? "missing results observer" : "missing arrangement observer")
+    }
+    edge.send()
+    edge.send()
   }
   precondition(host.reports.isEmpty, "pane reentered layout from a trait callback")
   drain()
