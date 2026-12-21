@@ -743,6 +743,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - Evaluate `IF(test, yes, no)` with numeric arguments. The test
+    accepts one arithmetic expression or two joined by `=`, `<>`,
+    `<`, `<=`, `>` or `>=`. Zero alone is false. Compare finite
+    values before display rounding. Parse the whole conditional
+    before any reads. Count nested calls against the same syntax
+    depth of 24. Evaluate the test and only the chosen branch.
+    A skipped reference may fall outside the table. Never read
+    its value or update an aggregate from it. Fill translates
+    references in all three arguments. [Check skipped errors,
+    active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
   - Offer to sum two or more selected cells in one column or row.
     Name the destination immediately below or to the right. Require
     empty source text there and an empty draft. Keep fill, copy and

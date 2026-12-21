@@ -657,6 +657,18 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+Open [Restock.tsv](../../apps/sheet/Restock.tsv). In E2,
+`=IF(B2<C2,C2-B2,0)` orders only the missing pencils. Change B2
+from 6 to 14 and apply. E2 drops to zero and the total in F6 falls
+from 52 to 28. Press Ctrl+Z in the grid to undo.
+
+`IF` takes a test and two numeric expressions. Compare numbers with
+`=`, `<>`, `<`, `<=`, `>` or `>=`. A number alone is false at zero.
+Only the chosen expression reads cells. For example,
+`=IF(B2=0,0,C2/B2)` skips division when B2 is zero. Sheet checks the
+syntax of both expressions. Comparisons use the underlying numbers
+before display rounding. Use whole units for exact comparisons.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
