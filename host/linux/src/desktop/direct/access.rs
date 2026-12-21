@@ -4,7 +4,28 @@ use accesskit::{
     Action as Request, ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate,
 };
 use accesskit_unix::Adapter;
-use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct ScrollUpdates {
+    next: Option<Instant>,
+    pending: bool,
+}
+
+impl ScrollUpdates {
+    fn deadline(&self) -> Option<Instant> {
+        self.next.filter(|_| self.pending)
+    }
+
+    fn publish(&mut self, passive: bool, now: Instant) -> bool {
+        self.pending = passive && self.next.is_some_and(|at| now < at);
+        if self.pending {
+            return false;
+        }
+        self.next = passive.then(|| now + Duration::from_millis(32));
+        true
+    }
+}
 
 const ROOT: NodeId = NodeId(1);
 #[derive(Clone)]
@@ -28,7 +49,8 @@ impl accesskit::DeactivationHandler for Notify {
 
 pub(super) struct Bridge {
     adapter: Adapter,
-    requests: Receiver<Option<ActionRequest>>,
+    updates: ScrollUpdates,
+    requests: mpsc::Receiver<Option<ActionRequest>>,
     seen: HashMap<Hit, NodeId>,
     next: u64,
     name: String,
@@ -41,6 +63,7 @@ impl Bridge {
         adapter.update_window_focus_state(true);
         Self {
             adapter,
+            updates: ScrollUpdates::default(),
             requests,
             seen: HashMap::new(),
             next: ROOT.0 + 1,
@@ -55,7 +78,13 @@ impl Bridge {
             self.seen.insert(to, id);
         }
     }
-    pub fn publish(&mut self, model: &Model) {
+    pub fn publish(&mut self, model: &Model, passive: bool) {
+        if !self
+            .updates
+            .publish(passive && !self.seen.is_empty(), Instant::now())
+        {
+            return;
+        }
         let Self {
             adapter,
             seen,
@@ -63,7 +92,9 @@ impl Bridge {
             name,
             ..
         } = self;
+        let mut active = false;
         adapter.update_if_active(|| {
+            active = true;
             let mut root = Node::new(Role::Window);
             root.set_label(name.clone());
             let (w, h) = model.viewport;
@@ -143,16 +174,34 @@ impl Bridge {
                 focus,
             }
         });
+        if !active {
+            seen.clear();
+        }
     }
 }
 impl Model {
+    pub fn access_deadline(&self) -> Option<Instant> {
+        self.bridge.as_ref()?.updates.deadline()
+    }
     pub fn accessibility(&mut self) {
+        if self
+            .access_deadline()
+            .is_some_and(|at| Instant::now() >= at)
+        {
+            self.publish_access(true);
+        }
         while let Some(request) = self
             .bridge
             .as_ref()
             .and_then(|b| b.requests.try_recv().ok())
         {
+            // Reconcile row identities before resolving a request from a previous
+            // viewport. A button that has scrolled out cannot accept the action.
+            if self.dirty || self.access_deadline().is_some() {
+                self.publish_access(false);
+            }
             let Some(r) = request else {
+                self.passive_scroll = false;
                 if self.frame.size != (0, 0) {
                     self.dirty = true;
                 }
@@ -194,4 +243,23 @@ impl Model {
             }
         }
     }
+}
+
+#[test]
+fn seeded_scroll_updates_never_postpone_the_last_viewport() {
+    let mut updates = ScrollUpdates::default();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    assert!(updates.publish(true, start));
+    assert_eq!(updates.deadline(), None);
+    for ms in [1, 8, 16, 31] {
+        assert!(!updates.publish(true, at(ms)));
+        assert_eq!(updates.deadline(), Some(at(32)));
+    }
+    assert!(updates.publish(true, at(32)));
+    assert_eq!(updates.deadline(), None);
+    assert!(!updates.publish(true, at(33)));
+    assert!(updates.publish(false, at(34)));
+    assert_eq!(updates.deadline(), None);
+    assert!(updates.publish(true, at(35)));
 }
