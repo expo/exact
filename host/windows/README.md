@@ -1212,9 +1212,10 @@ two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
 Pick a local folder of Markdown notes. Notes reads only the top level.
 It lists names in order and accepts up to 32 entries with a `.md`
-extension, including `.MD`. For a larger folder, press Ctrl+Shift+F
-in the editor or choose **Search → Find in notes** to pick individual
-files in the same folder.
+extension, including `.MD`. If there are more entries or no readable
+notes, use **Choose files** to pick individual notes. You can also
+start with individual files by pressing Ctrl+Shift+F in the editor
+or choosing **Search → Find in notes**.
 
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Either way, search

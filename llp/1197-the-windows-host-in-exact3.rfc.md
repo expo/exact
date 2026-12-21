@@ -6042,10 +6042,12 @@ Accept up to 32 chosen files in one local folder, or let the user
 choose a single folder. For a folder, list direct names in order
 from the pinned directory. Fail the whole selection if the listing
 is incomplete. Count names ending in the Markdown extension `.md`
-regardless of ASCII case. Above 32, offer the individual picker
-shortcut without reading a body. Otherwise open those names from
-the same directory handle. Never descend into a subfolder or keep
-a grant for another visit.
+regardless of ASCII case. Above 32, read no bodies. Otherwise open
+the names from the same directory handle. Never descend into a
+subfolder or keep a grant for another visit. If a folder yields no
+selectable notes, **Choose files** can close the results and start
+a fresh individual picker. Require an explicit choice. Cancellation
+must not start another picker.
 
 Read each regular UTF-8 Markdown file once on a worker, up to
 16 KiB with its signature.
