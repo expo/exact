@@ -370,9 +370,6 @@ read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls
 if [ "$has_bundle_version" = "1" ]; then
     has_wall_clock=1
 fi
-if [ "$has_text_box" = 1 ]; then
-    has_font_typography=1
-fi
 if [ "$material_sp" != 0 ]; then
     has_font_typography=1
     cp "$root/android/hybrid/app/src/material/WindowFont.kt" "$stage/WindowFont.kt"
@@ -395,10 +392,6 @@ has_scene_admission=0
 if [ "$has_color_scheme" = "1" ] || [ "$has_accent_color" = "1" ]; then
     has_scene_admission=1
 fi
-has_predictive_back="0"
-if [ "$has_routes" = "1" ]; then
-    has_predictive_back="1"
-fi
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -416,6 +409,7 @@ if [ "$material_sp" != 0 ]; then
     rustflags="--cfg exact_material_type $rustflags"
 fi
 if [ "$has_text_box" = 1 ]; then
+    has_font_typography=1
     rustflags="--cfg exact_text_box $rustflags"
 fi
 if [ "$has_images" = "1" ]; then
@@ -457,7 +451,7 @@ fi
 if [ "$has_field_sizing" = "1" ]; then
     rustflags="--cfg exact_field_sizing $rustflags"
 fi
-if [ "$has_predictive_back" = "1" ]; then
+if [ "$has_routes" = "1" ]; then
     rustflags="--cfg exact_back_fence $rustflags"
 fi
 if [ "$has_colour_roles" = "1" ]; then
@@ -642,10 +636,8 @@ fi
 if [ "$has_tier2" = "1" ]; then
     link_extra_flags="$link_extra_flags --tier2"
 fi
-# The emitter admits the plan in the device's selection (native tables, typography,
-# image nodes, and Tier-2 inline drivers when the plan uses them): a plain host build
-# links no native table and the product refuses every plan with a native property at
-# boot. Each selection builds in its own directory, apart from the other host builds' flags.
+# The emitter must admit the same native properties as the device or boot fails.
+# Each selection builds in its own directory to isolate compiler flags.
 link_cfg="--cfg exact_android_canvas --cfg exact_native"
 if [ "$has_placement" = "1" ]; then
     link_cfg="$link_cfg --cfg exact_android_placement"
@@ -919,7 +911,7 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
         continue
     fi
-    if [ "$has_predictive_back" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
+    if [ "$has_routes" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
         continue
     fi
     if [ -f "$nv_stage/src/ExactProtocol.kt" ] && [ "$base" = ExactProtocolStub.kt ]; then
@@ -991,7 +983,7 @@ fi
 if [ "$has_field_sizing" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fields/GrowingField.kt"
 fi
-if [ "$has_predictive_back" = "1" ]; then
+if [ "$has_routes" = "1" ]; then
     for pbf in "$root"/android/hybrid/app/src/main/java/exact/android/predictiveback/*.kt; do
         set -- "$@" "$pbf"
     done
