@@ -383,6 +383,47 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
 }
 
 #[test]
+fn seeded_wider_cells_hold_the_selection_draft_and_undo_history() {
+    let (mut app, rx) = open_with_wake("1\t2\t3\t4\t5\t6\t7\t8\n2\t3\t4\t5\t6\t7\t8\t=SUM(A$1:G2)");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let edit = draft.replace(0..0, "9").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    app.dispatch(Input::Stroke("End", shift, false), |f, _| Ok(f))
+        .unwrap();
+    click(&mut app, "toggle");
+    assert!(
+        app.host.find("width").is_some(),
+        "long formulas are clipped"
+    );
+    click(&mut app, "width");
+    assert_eq!(app.host.text("columns").as_deref(), Some("F–H"));
+    assert!(app.host.find("E2").is_none());
+    let node = app.host.find("value-H2").unwrap();
+    assert!(app.host.snapshot().item(node).unwrap().node.width > 160.);
+    assert_eq!(app.host.text("value-H2").as_deref(), Some("=SUM(A$1:G2)"));
+    click(&mut app, "prev-columns");
+    assert_eq!(app.host.text("columns").as_deref(), Some("D–F"));
+    click(&mut app, "show-active");
+    assert_eq!(app.host.text("columns").as_deref(), Some("F–H"));
+    click(&mut app, "width");
+    assert_eq!(app.host.text("columns").as_deref(), Some("C–H"));
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:H2"));
+    assert_eq!(app.host.field_text(face.field.node), "9");
+    assert_eq!(app.host.unanswered(), 0);
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.title(), Some("Sheet"));
+    assert_eq!(app.host.text("result").as_deref(), Some("63"));
+}
+
+#[test]
 fn seeded_wide_sheet_keeps_global_addresses_and_ranges_while_browsing() {
     let row = format!("1\t2\t3\t4\t5\t6\t=SUM(A1:F1){}=G1*2", "\t".repeat(19));
     let (mut app, rx) = open_with_wake(&vec![row; 118].join("\n"));
