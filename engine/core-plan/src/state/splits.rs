@@ -25,10 +25,20 @@ struct PaneBounds {
     height: Option<i32>,
 }
 
-fn projected_bounds(column: &ColumnRect, in_outlet: bool) -> Option<PaneBounds> {
+// Fixed products keep their non-generic column callbacks in the plan crate.
+#[cfg(exact_core_product)]
+const DESKTOP: bool = false;
+
+fn projected_bounds<#[cfg(not(exact_core_product))] const DESKTOP: bool>(
+    column: &ColumnRect,
+) -> Option<PaneBounds> {
     let units = |px: u32| i32::try_from(px.saturating_mul(64)).unwrap_or(i32::MAX);
-    (column.visible && column.width_px > 0).then(|| PaneBounds {
-        left: if in_outlet { units(column.x_px) } else { 0 },
+    (column.visible && column.width_px > 0 || DESKTOP).then(|| PaneBounds {
+        left: if cfg!(exact_host_appkit) || DESKTOP {
+            units(column.x_px)
+        } else {
+            0
+        },
         width: units(column.width_px),
         height: None,
     })
@@ -490,18 +500,6 @@ const PANE_PROPS: [StylePropId; 8] = [
     StylePropId::HEIGHT,
 ];
 
-fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
-    let Some(idx) = route_one_based.checked_sub(1) else {
-        return false;
-    };
-    let Some(route) = plan.routes.get(idx as usize) else {
-        return false;
-    };
-    plan.str(route.detents)
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .any(|w| w == "fit-content")
-}
-
 fn set_pane_bounds(
     turn: &mut Turn<'_>,
     saved: &mut BTreeMap<SlotId, SavedPane>,
@@ -515,6 +513,10 @@ fn set_pane_bounds(
     let pane = saved.entry(slot).or_default();
     let previous = pane.overrides();
     let previous_size = pane.container();
+    #[cfg(not(exact_core_product))]
+    if hidden_column(pane.bounds) != hidden_column(bounds) {
+        turn.set_covered(slot, hidden_column(bounds))?;
+    }
     pane.bounds = bounds;
     pane.compact_width = compact_width;
     if pane.container() != previous_size {
@@ -546,7 +548,7 @@ fn set_placeholder_bounds(
     set_pane_bounds(turn, saved, slot, bounds, None)
 }
 
-pub(super) fn stage_columns(
+pub(super) fn stage_columns<#[cfg(not(exact_core_product))] const DESKTOP: bool>(
     plan: &Plan,
     state: &mut super::State,
     changes: &BTreeMap<usize, Value>,
@@ -566,6 +568,8 @@ pub(super) fn stage_columns(
     if needs_pane_styles {
         if let Some(geom) = state.split_geometry {
             *before = Some(state.split_saved_styles.clone());
+            #[cfg(not(exact_core_product))]
+            let route_columns = route_columns::<DESKTOP>;
             route_columns(plan, state, staged_router, turn, geom)?;
         }
     }
@@ -587,13 +591,15 @@ pub(super) fn apply_column_styles(
     (link.operations.columns)(plan, state, router_override, turn, geom)
 }
 
-pub(super) fn route_columns(
+pub(super) fn route_columns<#[cfg(not(exact_core_product))] const DESKTOP: bool>(
     plan: &Plan,
     state: &mut super::State,
     router_override: Option<&Value>,
     turn: &mut Turn<'_>,
     geom: ViewportGeometry,
 ) -> Result<(), CoreFault> {
+    #[cfg(not(exact_core_product))]
+    let projected_bounds = projected_bounds::<DESKTOP>;
     let has_splits = !plan.route_splits.is_empty();
     let has_modal_bounds = !state.split_saved_styles.modal_bounds.is_empty();
     let saved = &mut state.split_saved_styles.saved;
@@ -618,7 +624,7 @@ pub(super) fn route_columns(
     {
         return Ok(());
     }
-    let Some((table, link)) = &state.routes else {
+    let Some((table, _)) = &state.routes else {
         return Ok(());
     };
     let routes = table.as_ref().borrow();
@@ -770,7 +776,7 @@ pub(super) fn route_columns(
                 active
                     .columns
                     .get(usize::from(c))
-                    .and_then(|column| projected_bounds(column, link.operations.outlet_columns))
+                    .and_then(projected_bounds)
             };
             for item in &projected[active.active_start..active.active_end] {
                 if item.modal_group.is_none() {
@@ -800,4 +806,31 @@ pub(super) fn route_columns(
         set_placeholder_bounds(turn, saved, slot, placeholder_bounds)?;
     }
     Ok(())
+}
+
+pub(super) type LayoutColumns = fn(
+    &Plan,
+    &mut super::State,
+    Option<&Value>,
+    &mut Turn<'_>,
+    ViewportGeometry,
+) -> Result<(), CoreFault>;
+
+// Only the desktop painter retains a hidden column's zero width. A compact
+// visit has no bounds and keeps its authored layout.
+#[cfg(not(exact_core_product))]
+fn hidden_column(bounds: Option<PaneBounds>) -> bool {
+    bounds.is_some_and(|b| b.width == 0)
+}
+
+fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
+    let Some(idx) = route_one_based.checked_sub(1) else {
+        return false;
+    };
+    let Some(route) = plan.routes.get(idx as usize) else {
+        return false;
+    };
+    plan.str(route.detents)
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .any(|w| w == "fit-content")
 }

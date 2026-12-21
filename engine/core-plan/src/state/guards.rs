@@ -3,7 +3,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use exact_core::{CoreFault, Turn};
-use exact_core_eval::routes::{self, Entry, Routes, ViewportGeometry};
+use exact_core_eval::routes::{self, Entry, Routes};
 use exact_core_eval::Step;
 use exact_plan::{Plan, Value};
 
@@ -21,14 +21,7 @@ pub struct RouteOps {
     pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, bool) -> Option<GuardWrites>,
     pub(super) reset: fn(&Routes, &Value, &Value) -> bool,
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
-    pub(super) outlet_columns: bool,
-    pub(super) columns: fn(
-        &Plan,
-        &mut State,
-        Option<&Value>,
-        &mut Turn<'_>,
-        ViewportGeometry,
-    ) -> Result<(), CoreFault>,
+    pub(super) columns: super::splits::LayoutColumns,
     pub(super) stage_columns: fn(
         &Plan,
         &mut State,
@@ -40,7 +33,7 @@ pub struct RouteOps {
 }
 
 impl RouteOps {
-    pub(crate) const fn selected<const DATA: bool, const OUTLET: bool>() -> &'static Self {
+    pub(crate) const fn selected<const DATA: bool, const DESKTOP: bool>() -> &'static Self {
         const {
             &Self {
                 #[cfg(not(exact_core_product))]
@@ -53,9 +46,14 @@ impl RouteOps {
                 guards: evaluate_active_and_tabs::<DATA>,
                 reset: committed_reset,
                 windows: prepare_windows,
-                outlet_columns: OUTLET,
+                #[cfg(exact_core_product)]
                 columns: super::splits::route_columns,
+                #[cfg(not(exact_core_product))]
+                columns: super::splits::route_columns::<DESKTOP>,
+                #[cfg(exact_core_product)]
                 stage_columns: super::splits::stage_columns,
+                #[cfg(not(exact_core_product))]
+                stage_columns: super::splits::stage_columns::<DESKTOP>,
             }
         }
     }
