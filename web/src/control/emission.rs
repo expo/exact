@@ -61,6 +61,7 @@ pub(crate) fn routed_payload(index: u32, body: &str) -> String {
     format!("{{const p{index}={PAYLOAD};{body}}}")
 }
 
+#[derive(Default)]
 pub(crate) struct RowHooks {
     pub attrs: String,
     pub artwork: &'static str,
@@ -102,48 +103,17 @@ pub(crate) struct RowHooks {
     pub click: &'static str,
 }
 
-impl Default for RowHooks {
-    fn default() -> Self {
+impl RowHooks {
+    pub(crate) fn plain() -> Self {
         Self {
-            attrs: String::new(),
-            artwork: "",
-            record: String::new(),
-            binding: String::new(),
-            rebind: None,
-            listeners: String::new(),
-            retire: String::new(),
-            retired_events: false,
-            root_capture: false,
-            client_shell: false,
-            menu_pointer: false,
-            layout_pan: false,
-            retain_events: false,
-            control_dispatch: None,
-            window_rows: false,
-            window_items: false,
-            window_reach: false,
-            window_measured_reach: (false, false),
-            window_scroll: false,
-            window_margin: (false, None),
             contained_reach: true,
             row_input: true,
-            unbound_multi_input: false,
-            settle_cancelled_input: false,
-            text_input: false,
-            ordered: false,
-            route_blur: false,
-            control_drop: false,
-            native_views: false,
-            after_patch: "",
-            mount: "",
-            stable_focus: false,
             press: "node._press(e)",
             click: "if(row.tag!=='input')",
+            ..Self::default()
         }
     }
-}
 
-impl RowHooks {
     pub(crate) fn placement(&self) -> &'static str {
         if self.stable_focus {
             "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);"
@@ -217,7 +187,7 @@ impl RowHooks {
 
 #[cfg(test)]
 pub(crate) fn row_runtime() -> String {
-    RowHooks::default()
+    RowHooks::plain()
         .runtime(
             "",
             "if(row.tag!=='input')node.onclick=row.press?node._door:null;",
