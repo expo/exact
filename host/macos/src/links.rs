@@ -211,9 +211,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
 "#] else r#"@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 "#);
-    if selected.origin || selected.captured.is_none() {
-        swift.push_str(appkit::DIRECT_INPUTS);
-    }
+    swift_sources!(swift; selected.origin || selected.captured.is_none() => [appkit::DIRECT_INPUTS]);
     if selected.origin {
         return appkit::origin(
             header,
@@ -374,10 +372,9 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             }
         }
     }
-    let install = if calls.is_empty() {
-        "true".into()
-    } else {
-        calls.join(" && ")
+    let install = match calls.as_slice() {
+        [] => "true".into(),
+        inputs => inputs.join(" && "),
     };
     swift.push_str(&format!(
         "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {install} }}\n"
