@@ -106,13 +106,11 @@ final class MacWakeHost {
   private func fireArmed(_ host: SessionView, now: Double) {
     guard let session = host.session else { return cancel() }
     let tok = disarm(keepTimer: true)
-    let ran = postAppWake(session, tok, now)
+    let accepted = postAppWake(session, tok, now)
     if let tok { releaseAppDeadlineArm(tok) }
-    if ran {
-      host.take()
-    } else {
-      rearm(host)
-    }
+    // Worker admission only queues the turn. Publication wakes the presenter.
+    guard accepted && !macCoreOffMain else { return rearm(host) }
+    host.take()
     // A turn can end before take() queries the next deadline.
     if armedAt == nil {
       stopDisplayLink()
