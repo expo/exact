@@ -191,7 +191,7 @@ pub(super) struct PaneStyleState {
 }
 
 impl PaneStyleState {
-    #[inline]
+    // A route write can replace authored styles without changing the viewport.
     pub(super) fn any_saved_pane_overwritten(&self, turn: &Turn<'_>) -> bool {
         self.saved.iter().any(|(&slot, entry)| {
             turn.layout_parent(slot).is_none()
@@ -475,7 +475,7 @@ fn retain_edges(depths: &mut [i32; 4], mask: u8) {
     }
 }
 
-#[inline]
+// A nested split uses the nearest outlet, which need not be the primary one.
 fn enclosing_outlet(turn: &Turn<'_>, mut id: SlotId, outlets: &[SlotId]) -> Option<SlotId> {
     while let Some(parent) = turn.layout_parent(id) {
         if outlets.contains(&parent) {
@@ -824,16 +824,22 @@ pub(super) fn apply_column_styles(
     (link.operations.columns)(plan, state, router_override, turn, geom)
 }
 
-// Only the shared Linux and Windows painter links the inline callbacks.
+// Keep the native callbacks local to the plan crate. Only the Linux and Windows
+// painter links the outlet callbacks, including in hostless tests on macOS.
 macro_rules! column_layout {
     ($($callback:item)*) => {
         const DESKTOP: bool = false;
         $($callback)*
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "windows",
+            all(target_os = "macos", not(exact_host_appkit))
+        ))]
         mod outlet {
             use super::super::RouteOps;
             use super::*;
             const DESKTOP: bool = true;
-            $(#[inline] $callback)*
+            $($callback)*
 
             impl crate::Links {
                 /// The Linux and Windows painter mounts entries directly in the outlet.
