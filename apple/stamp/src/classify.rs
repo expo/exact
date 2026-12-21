@@ -728,11 +728,11 @@ fn classify_plan(
             contract_reason(reasons, kind, message);
         }
     }
-    if uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
+    if !template.scroll_policy && uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
         contract_reason(
             reasons,
             "scroll_policy_unlinked",
-            "Authored scroll insets require a per-app UIKit link.",
+            "This host lacks the UIKit scroll policy writer. Update the host pack or build from source.",
         );
     }
     if uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
