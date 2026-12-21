@@ -1181,6 +1181,8 @@ fn static_redirects_match_the_source_spelling_before_route_decoding() {
   redirect "/old%zz" -> home
   redirect "/kept%zz/:id/.." -> home
   redirect "/%25zz/:id" -> item
+  redirect "/old%20name//:x" -> home
+  redirect "/raw space//:a" -> home
   redirect "/old%2Bpath" -> home
   redirect "/old|path" -> home
 component App:
@@ -1203,6 +1205,8 @@ for (const path of ['/old%2fpath', '/old+path', '/old%2bpath', '/old%7cpath',
 assert.equal((await serve('/home')).status, 200);
 assert.equal((await serve('/%zz/book')).status, 404);
 assert.deepEqual(await serve('/%25zz/book?q=1'), {status:302, redirect:'/items/book?q=1'});
+assert.deepEqual(await serve('/old%20name//book?q=1'), {status:302, redirect:'/home?q=1'});
+assert.deepEqual(await serve('/raw%20space//book?q=1'), {status:302, redirect:'/home?q=1'});
 assert.deepEqual(await serve('/%61%20%62/%78'), {status:308, redirect:'/a%20b/x'});
 "#,
     );

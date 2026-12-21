@@ -518,12 +518,18 @@ fn compile_loaded_lowered_with_holes(
                 }
                 for row in &routes.redirects {
                     let from = &row.from_pattern;
-                    if from.contains('%') {
-                        // The static host decodes only redirects whose canonical source has a capture.
-                        let path = exact_route::canonical(from);
-                        if path.contains("/:") && invalid(&path) {
-                            return Err(refuse(&format!("redirect {from}"), row.span));
-                        }
+                    if !from.contains('%') {
+                        continue;
+                    }
+                    // The host matches literal redirects by spelling. In a capture
+                    // pattern, empty literals between slashes are significant.
+                    let path = exact_route::canonical(from);
+                    if path.contains("/:")
+                        && path
+                            .split('/')
+                            .any(|part| part.contains('%') && invalid(&format!("/{part}")))
+                    {
+                        return Err(refuse(&format!("redirect {from}"), row.span));
                     }
                 }
             }
