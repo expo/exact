@@ -68,7 +68,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. All hosts refuse a computed delay such as one calculated from a row's index.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web, iOS, macOS, Android and Linux refuse a computed delay such as one calculated from a row's index.
 - Android checks entry and exit animations and press feedback (`:active` or `-exact-press-opacity`). It shows the resting styles and runs the press action without playing those effects.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
 
