@@ -4,8 +4,10 @@
 //! out: the last of `overflow`, `overflow-x` and `overflow-y` wins per axis,
 //! and beside a scrolling axis, `visible` computes to `auto` and `clip`
 //! computes to `hidden`.
-use contract_syntax::{Attr, Expr};
-use exact_kernel_style::NodeType;
+use crate::values::style_input;
+use contract_syntax::{Attr, Expr, Node};
+use exact_kernel_style::{NodeType, StyleId};
+use exact_plan::{BindingKind, NodesId, Plan};
 
 /// One way the rows can come out: each axis's computed value, `None` where
 /// a computed expression decides it.
@@ -19,23 +21,60 @@ pub(crate) struct Overflow<'a>(Vec<Case<'a>>);
 /// Keep the layout rows of a plain box and let the host own its scroll offset.
 /// A hidden axis alone can make the other axis compute to auto. Only an
 /// explicit scrolling value on every branch selects a scroll view.
-pub(crate) fn node_type(tag: &crate::tags::Tag, attrs: &[Attr]) -> NodeType {
+pub(crate) fn node_type(
+    tag: &crate::tags::Tag,
+    attrs: &[Attr],
+    children: &[Node],
+    parent: Option<(&Plan, NodesId)>,
+) -> NodeType {
     if tag.node_type != NodeType::View
         || !tag.fixed_props.is_empty()
         || !attrs.iter().any(|a| a.name.starts_with("overflow"))
-        || attrs.iter().any(|a| a.name == "popover")
     {
         return tag.node_type;
     }
     let scrolls = |value| matches!(value, Some("auto" | "scroll"));
-    if Overflow::declared(attrs, "visible")
+    if Overflow::declared(attrs, "visible", style_input)
         .into_iter()
         .all(|(x, y)| scrolls(x) || scrolls(y))
+        && scroll_compatible(attrs, children, parent)
     {
         NodeType::ScrollView
     } else {
         tag.node_type
     }
+}
+
+/// A single plan serves every host. Keep the view if a host relies on its
+/// layout, paint or presenter, including the root that owns a window title.
+fn scroll_compatible(attrs: &[Attr], children: &[Node], parent: Option<(&Plan, NodesId)>) -> bool {
+    // A panel that switches between block and none needs flow boxes for
+    // both the panel and its direct children.
+    if let Some((plan, id)) = parent {
+        if plan.node(id).bindings.iter().any(|id| {
+            let b = plan.binding(id);
+            b.kind == BindingKind::Style
+                && b.id == StyleId::Display as u16
+                && !exact_plan::is_literal(plan, plan.code(b.expr))
+        }) {
+            return false;
+        }
+    }
+    attrs.iter().all(|a| match a.name.as_str() {
+        "popover" | "glassGroup" | "background-image" | "user-select" | "outline"
+        | "outline-style" => false,
+        "flex-direction" | "flexDirection" => arms(style_input(&a.value)).is_some_and(|values| {
+            values
+                .iter()
+                .all(|v| matches!(v, None | Some("row" | "column" | "initial")))
+        }),
+        "display" => matches!(style_input(&a.value), Expr::Str(..)),
+        // Android can animate a painted leaf, but a scroll view owns a port.
+        "rotate" | "-exact-layout-transition" => !children.is_empty(),
+        _ => true,
+    }) && !children
+        .iter()
+        .any(|n| matches!(n, Node::Element { tag, .. } if tag == "head"))
 }
 
 /// A literal `overflow`'s x and y values: `"hidden auto"` is x hidden and y
@@ -63,7 +102,11 @@ fn arms(e: &Expr) -> Option<Vec<Option<&str>>> {
 impl<'a> Overflow<'a> {
     /// The rows `attrs` declare, over `y`: a scroller's `scroll`, else
     /// `visible` (x is `visible`).
-    fn declared(attrs: impl IntoIterator<Item = &'a Attr>, y: &'a str) -> Vec<Case<'a>> {
+    fn declared(
+        attrs: impl IntoIterator<Item = &'a Attr>,
+        y: &'a str,
+        input: impl Fn(&'a Expr) -> &'a Expr,
+    ) -> Vec<Case<'a>> {
         let mut cases: Vec<Case<'a>> = vec![(Some("visible"), Some(y))];
         for a in attrs {
             let (to_x, to_y) = match a.name.as_str() {
@@ -72,7 +115,7 @@ impl<'a> Overflow<'a> {
                 "overflow-y" | "overflowY" => (false, true),
                 _ => continue,
             };
-            let Some(arms) = arms(crate::values::style_input(&a.value)) else {
+            let Some(arms) = arms(input(&a.value)) else {
                 for case in &mut cases {
                     if to_x {
                         case.0 = None;
@@ -108,7 +151,9 @@ impl<'a> Overflow<'a> {
             _ => v,
         };
         Overflow(
-            Self::declared(attrs, y)
+            // Only node selection inspects enum arguments. Admission keeps
+            // a prop unresolved so it cannot imply a second scrolling axis.
+            Self::declared(attrs, y, std::convert::identity)
                 .into_iter()
                 .map(|(x, y)| (computed(x, y), computed(y, x)))
                 .collect(),
@@ -262,7 +307,8 @@ mod tests {
 
     #[test]
     fn only_plain_boxes_that_always_scroll_change_kind() {
-        let kind = |name, attrs: &[Attr]| node_type(&crate::tags::tag(name).unwrap(), attrs);
+        let kind =
+            |name, attrs: &[Attr]| node_type(&crate::tags::tag(name).unwrap(), attrs, &[], None);
         let always = row("overflow-x", choice("auto", "scroll"));
         let sometimes = row("overflow-x", choice("auto", "hidden"));
         assert_eq!(kind("row", &[sometimes]), NodeType::View);

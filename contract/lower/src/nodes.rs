@@ -1371,8 +1371,9 @@ impl Lowerer<'_> {
                 }
             }
         }
+        let owner = parent.map(|id| (self.b.plan(), id));
         let id = self.b.node(
-            crate::overflow::node_type(&t, expanded) as u8,
+            crate::overflow::node_type(&t, expanded, children, owner) as u8,
             parent,
             arm,
             order,
