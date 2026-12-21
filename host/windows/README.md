@@ -319,6 +319,13 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To change one number in a formula, select D2 and press F2 or click
+**Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
+Tab and Enter to apply the change. The selected cell changes only
+when you apply the draft. To load another cell, first apply or clear
+any different text you typed. In the grid, Escape reduces a range
+to one cell.
+
 To average the prices in the sample, select C8 and apply
 `=AVERAGE(C1:C7)`. The heading in C1 is skipped. Try `=MIN(C2:C7)`,
 `=MAX(C2:C7)`, `=COUNT(C2:C7)` or `=SUM(C2:C7)` in the same cell.
@@ -601,6 +608,22 @@ on its search button and ignores repeated searches while waiting.
 Use a plain `textarea` to preserve line breaks when pasting text.
 Windows converts CRLF to LF before sending the edit. Use LF in the
 initial string. Enter inserts a line break. Tab leaves the field.
+
+### Load text into a live editor
+
+Enable `range-text` for a display with one editable field. Give the
+field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
+`setRangeText("draft", active.source, 0, 256, "end")` to replace
+the entire draft. The last offset is the field's maximum length.
+Windows clamps both UTF-16 offsets to the current text. An offset
+inside a surrogate pair cancels the edit.
+
+Omit the offsets and mode to replace the current selection. With
+offsets, choose `"select"`, `"start"`, `"end"` or the default
+`"preserve"`. Use one call per action and omit `focus`. A successful
+edit focuses the field. The input action receives changed text once.
+Undo in the field restores the old text and selection. A newer draft,
+an active composition or a result over `maxlength` cancels the request.
 
 ## Open a Markdown note
 

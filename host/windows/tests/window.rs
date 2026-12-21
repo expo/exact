@@ -991,6 +991,62 @@ mod entry {
           text item height=32 testId=item
 "#;
     #[test]
+    fn seeded_native_replacement_needs_a_linked_unique_editor() {
+        let source = r#"component App:
+  state query = ""
+  action update(value: string):
+    query = value
+  action fill:
+    setRangeText("query", "Tea")
+  view:
+    column:
+      button "Fill" press=fill testId="fill" height=32
+      input id="query" value=query input=update aria-label="Filter" maxlength=80 height=38
+"#;
+        let boot = |source: &str| {
+            Display::with_calls(
+                contract::compile(source).unwrap(),
+                App,
+                (360, 200),
+                96,
+                || {},
+            )
+        };
+        #[cfg(not(feature = "range-text"))]
+        assert!(boot(source).err().unwrap().contains("setRangeText"));
+        #[cfg(feature = "range-text")]
+        {
+            for command in ["setRangeText(\"query\", \"second\")", "focus(\"fill\")"] {
+                let repeated = source.replace("  view:", &format!("    {command}\n  view:"));
+                assert!(boot(&repeated).err().unwrap().contains("one setRangeText"));
+            }
+            for (source, accepted) in [
+                (source.replace("id=\"query\"", "id=\"other\""), false),
+                (
+                    source.replace("testId=\"fill\"", "id=\"query\" testId=\"fill\""),
+                    false,
+                ),
+                (source.to_owned(), true),
+            ] {
+                let mut app = boot(&source).unwrap();
+                app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+                app.host.press(app.host.find("fill").unwrap()).unwrap();
+                assert_eq!(app.take_replacement().is_some(), accepted);
+                if accepted {
+                    app.host.press(app.host.find("fill").unwrap()).unwrap();
+                    let (face, shown) = app.input_face().unwrap();
+                    let mut draft =
+                        exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+                    let edit = draft.replace(0..0, "Coffee").unwrap().unwrap();
+                    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+                    assert!(app.take_replacement().is_none());
+                    assert_eq!(app.host.field_text(face.field.node), "Coffee");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn seeded_input_error_names_the_field_and_assignment_order() {
         let source = SOURCE
             .replace("  action update", "  state row = 1\n  action update")

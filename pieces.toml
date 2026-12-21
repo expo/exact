@@ -3822,6 +3822,7 @@ grow = [
   [71, "Apply shared Markdown commands as one reversible Windows edit with the intended selection (LLP 1197 D2)."],
   [4, "Expose task list and completion edits in the Windows Markdown field (LLP 1197 D2)."],
   [40, "Continue one short Markdown list item with a bounded parse and an atomic text store edit (LLP 1197 D2)."],
+  [66, "Apply one UTF-16 replacement to the accepted Windows draft and restore its selection on undo and redo (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3902,6 +3903,7 @@ grow = [
   [12, "Check clipboard and chosen-document grants against the packaged manifest of a local form (LLP 1197 D1)."],
   [22, "Share Markdown commands and validate the edit target for both Windows menus (LLP 1197 D6)."],
   [79, "Search one page of small local text files through the existing directory grant and return bounded excerpts (LLP 1197 D1)."],
+  [92, "Route one setRangeText command to the live Windows field and reject competing requests before launch (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -4145,6 +4147,7 @@ grow = [
   [20, "Resolve the named media element for an opted-in desktop fastSeek command (LLP 1197 D1)."],
   [51, "Combine focus feedback with a button action in one frame and bound the wait with a compositor callback (LLP 1231.000 D3)."],
   [78, "Bound accessible list updates during passive scrolling and reconcile pending actions (LLP 1231.000 D3)."],
+  [33, "Resolve an opted-in desktop replacement against the unique editable field in the projected scene (LLP 1197 D2)."],
   [100, "Place the caret and drag a selection in the displayed single-line field layout (LLP 1231.000 D3)."],
   [40, "Skip the ground only beneath a full viewport of opaque rows with pixel-aligned edges (LLP 1231.000 D3)."],
 ]

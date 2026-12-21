@@ -102,7 +102,8 @@ text-export = [
     "windows/Win32_UI_Shell_Common",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
-sheet = ["fields", "script-file", "list-seek", "text-export"]
+range-text = ["fields", "display/range-text"]
+sheet = ["range-text", "script-file", "list-seek", "text-export"]
 list-seek = ["display/list-seek"]
 shortcut-menu = ["display/shortcut-menu"]
 chat = ["fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
