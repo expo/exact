@@ -643,9 +643,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let links = self.native.copied();
+            let (tables, rows) = (&mut next.tables, &next.rows);
             next.dialogs
-                .publish(&mut next.tables, links, numbers, &next.rows, &reader, core)?;
+                .publish(tables, self.native.copied(), numbers, rows, &reader, core)?;
         }
         Ok(next)
     }
