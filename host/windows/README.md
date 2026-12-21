@@ -630,6 +630,17 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To find a formula, start with the grid in [Market.tsv](../../apps/sheet/Market.tsv).
+Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
+D2 should be selected. Find searches the text shown in cells, including
+columns off screen. It ignores case. Press F3 or Shift+F3 in the grid
+to move between matches. Both directions wrap.
+
+Escape in the grid restores the selection you had before searching.
+If you had a draft, **Back to** also takes you there. Click a cell or
+move with the arrows to choose a new destination. Only applying the
+draft changes the table.
+
 To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
 Select B2 and hold Shift while pressing Down four times. Choose
 **Sort rows**. Check that the panel says **Sort A2:G6 by B**. Leave
@@ -1111,6 +1122,14 @@ must assign the argument directly to the bound state, before any reset.
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
 
+For two independent editors, enable `paired-fields` and set
+`const INPUTS: usize = 2;` in the display's `Sources` implementation.
+Give each field its own string and input action. Place both in fixed,
+separate areas outside any scrolling or conditional content. Each
+keeps its own text selection and undo history. In
+[Sheet](../../apps/sheet/app.contract), Enter in the single-line
+Find field runs a search without editing the multiline draft.
+
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
@@ -1154,8 +1173,8 @@ initial string. Enter inserts a line break. Tab leaves the field.
 
 ### Load text into a live editor
 
-Enable `range-text` for a display with one editable field. Give the
-field a unique `id`. [Sheet](../../apps/sheet/app.contract) uses
+Enable `range-text` and give the target field a unique `id`.
+[Sheet](../../apps/sheet/app.contract) uses
 `setRangeText("draft", active.source, 0, 4096, "end")` to replace
 the entire draft. The last offset is the field's maximum length.
 Windows clamps both UTF-16 offsets to the current text. An offset

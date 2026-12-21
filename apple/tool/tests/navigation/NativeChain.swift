@@ -60,6 +60,7 @@ final class ProbeSnapshot {
 // The fold probe uses page views without presenting a navigation controller.
 struct ProbeSheets {
   var resizingSheet = false
+  weak var heldSheetLayout: UIView?
   var boundsUpdatePending = false
   var order: [UInt32] = []
   func group(of nav: UINavigationController) -> UInt32? { nil }

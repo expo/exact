@@ -24,10 +24,12 @@ private final class OwnerReport {
       current.route == mount.route, acceptsOwner(host, current.route),
       host.snapshot?.node(mount.node)?.generation == mount.generation
     else { return }
-    lastLayout = (content.bounds.size, content.safeAreaInsets)
+    let layout = (content.bounds.size, content.safeAreaInsets)
+    let resizedSheet = current.modal_group != 0 && (lastLayout.map { $0 != layout } ?? false)
+    lastLayout = layout
     host.reportContentOwner(
       content, rect: host.entryContent(current), node: mount.node, generation: mount.generation,
-      session: session, withParent: withParent, publish: publish)
+      session: session, withParent: withParent, resizedSheet: resizedSheet, publish: publish)
     // A bottom inset can change without moving the route or resizing its content.
     refreshFitOwner(host, mount.node)
   }
@@ -75,6 +77,13 @@ private final class OwnerReport {
 @MainActor func sampleSheetPresenter(_ host: SessionView) {
   guard readsNativeHierarchy(host), let content = frontSheet(host) else { return }
   host.scheduleOwnerReport(content, withParent: true)
+}
+
+// A window revision can still be held when UIKit delivers the last sheet layout.
+@MainActor func consumeSheetLayout(_ host: SessionView) -> Bool {
+  guard let content = host.modals.heldSheetLayout else { return false }
+  host.modals.heldSheetLayout = nil
+  return frontSheet(host) === content
 }
 
 @MainActor func flushWindowOwner(_ host: SessionView) {
@@ -180,7 +189,7 @@ extension SessionView {
 
   func reportContentOwner(
     _ content: UIView, rect: CGRect, node: UInt32, generation: UInt32,
-    session: UnsafeMutableRawPointer, withParent: Bool = false,
+    session: UnsafeMutableRawPointer, withParent: Bool = false, resizedSheet: Bool = false,
     publish: @MainActor (SessionView) -> Void = { $0.take() }
   ) {
     let bounds = content.bounds
@@ -209,8 +218,12 @@ extension SessionView {
       sampleSheetPresenter(self)
     }
     let measured = sampleViewGeometry(self)
-    if result > 0, acknowledgement != nil, isPushing(controller) {
-      pendingPushOwner = controller
+    if result > 0, acknowledgement != nil {
+      if isPushing(controller) {
+        pendingPushOwner = controller
+      } else if resizedSheet, frontSheet(self) === content {
+        modals.heldSheetLayout = content
+      }
     }
     if result > 0 || measured { publish(self) }
     // Cover can change only the inset terms, with no new scene to take.

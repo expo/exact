@@ -253,7 +253,7 @@ struct Port {
     #[cfg(feature = "player")]
     media_keys: bool,
     #[cfg(feature = "fields")]
-    child: std::cell::OnceCell<crate::field::Control>,
+    children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -263,10 +263,12 @@ impl Drop for Port {
     fn drop(&mut self) {
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
         #[cfg(feature = "fields")]
-        if let Some(control) = self.child.get() {
+        if self.children[0].get().is_some() {
             unsafe {
-                SetWindowLongPtrW(control.hwnd.0, GWLP_USERDATA, 0);
-                DestroyWindow(control.hwnd.0);
+                for control in self.controls() {
+                    SetWindowLongPtrW(control.hwnd.0, GWLP_USERDATA, 0);
+                    DestroyWindow(control.hwnd.0);
+                }
                 UnregisterClassW(w!("ExactField"), GetModuleHandleW(null()));
             }
         }
@@ -352,7 +354,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         #[cfg(feature = "player")]
         media_keys: C::MEDIA_KEYS && app.calls.media().is_some(),
         #[cfg(feature = "fields")]
-        child: Default::default(),
+        children: Default::default(),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -412,7 +414,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             }
             _ => {
                 #[cfg(feature = "fields")]
-                if C::SINGLE_INPUT {
+                if C::INPUTS != 0 {
                     match port.field_key(&msg) {
                         Ok(true) => continue,
                         Ok(false) => (),
@@ -940,7 +942,7 @@ fn engine<C: crate::Sources>(
                 }
             }
             #[cfg(feature = "fields")]
-            if C::SINGLE_INPUT && !minimized {
+            if C::INPUTS != 0 && !minimized {
                 entry::publish(handle, &mut display)?;
             }
             #[cfg(feature = "before-unload")]
