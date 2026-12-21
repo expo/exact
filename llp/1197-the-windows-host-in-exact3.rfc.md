@@ -440,7 +440,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   expand beyond the limit even when its source fits.
 - **Audio.** A packaged display can select `desktop-audio` for the
   built-in audio element. [Admit](../engine/core-plan/src/admission_tests.rs)
-  only a source, pause state, identifiers and end or error handlers.
+  a source, pause state, identifiers and end or error handlers by default.
   Publish a paused track unless playback is explicit. Deliver source
   and pause changes even when [no pixels change](../engine/core-engine/src/terminal_companion/tests/carried.rs).
   Check the mounted node, generation and source before dispatch.
@@ -488,6 +488,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - With `Sources::MEDIA_VOLUME`, admit `volume` and `muted` on audio and
+    video. Clamp volume to 0 through 1. Publish zero while muted and
+    preserve the authored level. Send changes even when no pixels
+    change. Apply the latest level on the worker before play, resume
+    and release of the video mute after the dimension check. Keep the
+    load, clock and pause state through level changes. Leave the system
+    mixer alone. [Check](../host/windows/tests/player/turn.rs) a mute
+    during opening and late validation of a replaced video.
   - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
     and `durationchange` on the selected media elements. Register for
     position and duration changes on the playback session before setting

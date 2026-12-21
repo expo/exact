@@ -163,11 +163,16 @@ queue. Once the duration appears, click the timeline or drag its thumb.
 Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
-Outside the timeline, Left and Right skip ten seconds.
+When neither slider has focus, Left and Right skip ten seconds.
 The timeline and buttons work while paused too. Player
 aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
+
+Use the shorter slider to set the volume for this window. The arrows
+move one percentage point at a time. Choose **Mute** or press Ctrl+M
+to silence playback. While muted, adjust the slider to choose how loud
+the next unmute will be. Both settings carry over to the next track.
 
 Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
 **Repeat one** and **Repeat off**. Repeat all returns to the first
@@ -200,6 +205,14 @@ Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
 in a `keydown` action to set the state directly.
+
+Set `Sources::MEDIA_VOLUME` to bind `volume` and `muted` on audio
+or video. Volume runs from 0 to 1 and defaults to 1. For example,
+a percentage slider can supply the level even while paused.
+
+```text
+audio track.id paused=paused volume=(level / 100) muted=muted ended=finish error=reject
+```
 
 To read directly from local files, implement `Sources::media` and return
 `MediaFiles::Selected` with private IDs mapped to
