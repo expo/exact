@@ -1063,18 +1063,11 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) func remove(_ id: UInt32) {}
 }
 "#);
-    if selected.button_face && selected.native_hints {
-        swift.push_str(
-            "func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? {\n\
-             guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }\n\
-             return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)\n\
-             }\n",
-        );
-    } else {
-        swift.push_str(
-            "@inline(__always) func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? { nil }\n",
-        );
-    }
+    swift_sources!(swift; selected.button_face && selected.native_hints => [r#"func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? {
+guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
+return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
+}
+"#] else "@inline(__always) func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? { nil }\n");
     if selected.material && selected.native_hints {
         emit_materials(swift);
     } else {
