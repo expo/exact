@@ -324,6 +324,12 @@ impl LocalGet {
         }
         let manifest: serde_json::Value =
             serde_json::from_str(&self.manifest).map_err(|e| format!("app.json: {e}"))?;
+        if manifest.get("event_streams").is_some() {
+            return Err("event_streams requires the web publisher".into());
+        }
+        if manifest.get("ndjson_posts").is_some() && !cfg!(feature = "local-stream") {
+            return Err("enable local-stream for ndjson_posts".into());
+        }
         let grant = format!("net.fetch {origin}");
         if !manifest["grants"]
             .as_array()
@@ -339,6 +345,8 @@ impl LocalGet {
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    #[cfg(feature = "local-stream")]
+    stream: Option<display::PostStream>,
     #[cfg(windows)]
     caption: bool,
     links: Links,
@@ -488,7 +496,13 @@ impl Program {
         for node in plan.nodes.iter() {
             use NodeType::*;
             match NodeType::from_wire(node.node_type) {
-                Some(View | Text | ScrollView | List | Pressable | Control) => (),
+                #[cfg(feature = "follow-end")]
+                Some(ScrollView) => {
+                    exact_core_plan::lists::plain_follow_end(&plan, &node)?;
+                }
+                #[cfg(not(feature = "follow-end"))]
+                Some(ScrollView) => (),
+                Some(View | Text | List | Pressable | Control) => (),
                 Some(Image) if pictures => (),
                 Some(Head) => {
                     if caption
@@ -565,8 +579,16 @@ impl Program {
             return Err("Windows preview does not support link targets".into());
         }
         exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+        let app = ExactApp::new(plan);
+        #[cfg(feature = "local-stream")]
+        let stream = match _calls.local_get() {
+            Some(local) => display::PostStream::from_manifest(app.plan(), &local.manifest)?,
+            None => None,
+        };
         Ok(Self {
-            app: ExactApp::new(plan),
+            app,
+            #[cfg(feature = "local-stream")]
+            stream,
             #[cfg(windows)]
             caption,
             links,
@@ -821,6 +843,22 @@ impl<C: Sources> Display<C> {
             #[cfg(feature = "loopback")]
             if !program.app.plan().fetches.is_empty() {
                 host.loopback_with(program.app.plan())?;
+                #[cfg(feature = "local-stream")]
+                if let Some(stream) = &program.stream {
+                    host.stream_with(stream.clone(), |_thread| {
+                        // Socket shutdown can leave a synchronous receive waiting for the peer.
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::io::AsRawHandle;
+                            // SAFETY: the dedicated reader owns this thread until its handle drops.
+                            unsafe {
+                                windows_sys::Win32::System::IO::CancelSynchronousIo(
+                                    _thread.as_raw_handle(),
+                                );
+                            }
+                        }
+                    })?;
+                }
             }
             host.wake_with(Box::new(move || {
                 if let Some(wake) = notify.upgrade() {
@@ -829,6 +867,12 @@ impl<C: Sources> Display<C> {
             }));
             // An answer can arrive between boot and installing the mailbox wake.
             host.settle()?;
+            host
+        };
+        #[cfg(feature = "follow-end")]
+        let host = {
+            let mut host = host;
+            host.scroll_scale(dpi as f32 / 96.);
             host
         };
         Ok(Self {
@@ -1045,6 +1089,8 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
             if view.is_none() && size != pixels {
                 return Err("scaled input needs a window viewport".into());
             }
+            #[cfg(feature = "follow-end")]
+            host.scroll_scale(pixels.1 as f32 / size.1 as f32);
             if size != host.size() {
                 host.resize(size)?;
             }

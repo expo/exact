@@ -231,6 +231,74 @@ fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
 mod turn;
 
 #[test]
+fn seeded_play_next_keeps_the_current_load_and_uses_track_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = ["Intro.wav", "Harbor.wav", "Outro.wav", "Harbor.mp3"].map(|name| {
+        let file = root.path().join(name);
+        std::fs::write(&file, [0; 8]).unwrap();
+        file
+    });
+    let queue = Playlist::open(&paths).unwrap();
+    let last = queue.rows[3].0.clone();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Input::Expose, show).unwrap();
+    let click = |app: &mut Display<Playlist>, name| {
+        let node = app.host.find(name).expect(name);
+        let rect = app
+            .host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .find(|c| c.node == node)
+            .unwrap()
+            .rect;
+        for event in [
+            Input::Down(rect.x + 6, rect.y + 6),
+            Input::Up(rect.x + 6, rect.y + 6),
+        ] {
+            app.dispatch(event, show).unwrap();
+        }
+    };
+    let key = |app: &mut Display<Playlist>, name| {
+        app.dispatch(Input::Stroke(name, Held::default(), false), show)
+            .unwrap();
+    };
+    let track =
+        |app: &Display<Playlist>| app.host.companion().audio.values().next().unwrap().clone();
+    key(&mut app, "MediaPlay");
+    let first = track(&app);
+    app.host
+        .audio_event(&first, AudioEvent::TimeUpdate(45.))
+        .unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    click(&mut app, "queue-3");
+    assert_eq!(track(&app).source, first.source);
+    assert!(!track(&app).paused);
+    assert_eq!(app.host.text("time").as_deref(), Some("0:45 / –:––"));
+    assert!(app.host.find("queue-1").is_none());
+    app.host.audio_event(&first, AudioEvent::Ended).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(track(&app).source, last);
+    assert!(!track(&app).paused);
+    key(&mut app, "MediaPause");
+    click(&mut app, "queue-0");
+    assert_eq!(track(&app).source, last);
+    assert!(track(&app).paused);
+    key(&mut app, "MediaTrackNext");
+    assert_eq!(track(&app).source, first.source);
+    key(&mut app, "MediaTrackPrevious");
+    assert_eq!(track(&app).source, last);
+    click(&mut app, "restore-order");
+    assert!(app.host.find("restore-order").is_none());
+    assert_eq!(track(&app).source, last);
+    assert!(track(&app).paused);
+    key(&mut app, "MediaTrackPrevious");
+    assert_eq!(app.host.title(), Some("Outro — Player"));
+}
+
+#[test]
 fn seeded_media_keys_and_auto_advance_reveal_the_playing_row() {
     let root = tempfile::tempdir().unwrap();
     let paths: Vec<_> = (0..32)

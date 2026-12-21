@@ -112,6 +112,8 @@ where
             presented: None,
             focus: None,
             scroll: HashMap::new(),
+            #[cfg(feature = "follow-end")]
+            follow: Default::default(),
             typed: HashMap::new(),
             prevented: false,
             posted: false,

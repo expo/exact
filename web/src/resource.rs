@@ -872,6 +872,7 @@ fn nested(
         let content = if let Some(row) = row_markup {
             row
         } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census)? {
+            census.layout_defaults.markdown.include(&markup);
             format!("children:{}", markup.rows(id))
         } else if let Some(t) = text {
             crate::live_replies::content(plan, id, t)
