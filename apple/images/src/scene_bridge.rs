@@ -335,7 +335,11 @@ impl CoreImageScene {
         t: exact_core_scene::Target,
     ) -> Result<bool, String> {
         let shown = self.producer.snapshot();
+        // UIKit may flush a callback from the acknowledged frame before confirming its replacement.
+        let pending_base =
+            self.producer.taken && t.revision != 0 && t.revision == shown.header.base;
         if !(t.revision == shown.header.revision
+            || pending_base
             || ALLOW_OLD && t.revision != 0 && t.revision < shown.header.revision)
             || shown.inert(t.node)
             || !shown.item(t.node).is_some_and(|item| {
@@ -344,15 +348,24 @@ impl CoreImageScene {
         {
             return Ok(false);
         }
-        let Some(core_tables) = engine.project_tables()? else {
-            return Ok(false);
-        };
         if ALLOW_OLD {
             return Ok(true);
         }
         if !engine.image_scroll_visible(t.node, t.generation) {
             return Ok(false);
         }
+        // Image and core revisions can advance independently. Match the displayed
+        // image frame to the core rows that produced it, including during a take.
+        if engine.current_image_frame().is_some_and(|core| {
+            core.session == shown.header.session
+                && core.generation == shown.header.generation
+                && self.inner_revision(shown.header.revision) == Some(core.revision)
+        }) {
+            return Ok(true);
+        }
+        let Some(core_tables) = engine.project_tables()? else {
+            return Ok(false);
+        };
         // Earlier actions in this flush can change an unrelated label. Check
         // the scroller and its rows in preorder without rebuilding image tables.
         let mut items = core_tables
