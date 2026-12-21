@@ -189,7 +189,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
-  With the packaged clipboard grant, copy only the selected display name.
+  In the page list, extend a selection with Shift and Up, Down,
+  Home or End. Ctrl+A selects the current filtered page. Preserve
+  native text selection in the filter. Resolve both ends by entry
+  key in the same ordered page. Reveal the active end and show the
+  selected count and page scope before copying. Clear a range on
+  Escape, filter edit, reload, navigation, sorting or mode change.
+  A plain arrow or context menu selects a single row again.
+  With the packaged clipboard grant, one explicit copy sends only
+  the selected display names in list order, one per line. Include
+  selected rows outside the viewport. Bind the range button to the
+  page revision and endpoints. Refuse the whole list above 21,845
+  UTF-16 units including LF separators. Even three UTF-8 bytes per
+  unit fit the 64 KiB limit before Windows expands line breaks.
+  [Check](../host/windows/tests/files/selection.rs) that a held
+  press or an old key cannot copy a changed selection.
   [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
 - **Open a dropped folder.** An embedding with `folder-drop` and
