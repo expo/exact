@@ -11,6 +11,7 @@ use exact_apple_tool::{
 };
 use exact_core_plan::{presentation, BindingKey};
 use exact_plan::Plan;
+use exact_schema::PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
 use exact_schema::{NodeType, PropId, StyleId};
 
 // Keep independent plan predicates beside their template defaults and Swift names.
@@ -49,10 +50,7 @@ macro_rules! selection_flags {
                     deployment_target: Some(minimum_os.to_owned()),
                     catalogue: "rust-vectors-admission-images".to_owned(),
                     piece: "inputs".to_owned(),
-                    mac_store: None,
-                    data_actor: None,
-                    mac_store_package: None,
-                    mac_store_sources: Vec::new(),
+                    ..Default::default()
                 },
                 image_events: exact_apple_tool::build::ImageEvents {
                     load: true,
@@ -175,7 +173,8 @@ selection_flags! {
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),
         opening_cover: false,
-        window_page: true,
+        window_page: true from plan.resources.iter()
+            .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true,
         accessory: true,
@@ -189,9 +188,11 @@ selection_flags! {
         textarea: true from selection::textarea(plan),
         growing_textarea: true from selection::growing_textarea(plan),
         form_controls: true from plan_uses_form_controls(plan),
-        tab_strips: true,
-        radio_strips: true,
-        choice_states: true,
+        tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
+        radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
+        choice_states: true from selection::native_property(plan, &[
+            AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
+        ]),
         vectors: true from selection::native(plan, "Svg"),
         vector_metrics: true,
         transport: true from !plan.fetches.is_empty(),
@@ -375,7 +376,6 @@ pub(crate) fn select_with_modules(
         || selection::landmarks(plan)
         || selection::colour_scopes(plan)
         || exact_core_link::plan_uses_set_scheme(plan);
-    use PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
     let has_props = |props: &[PropId]| selection::native_property(plan, props);
     let has_prop = |prop| has_props(&[prop]);
     let context_popover = has_prop(PropId::ContextPopover);
@@ -585,19 +585,8 @@ pub(crate) fn select_with_modules(
         && exact_core_plan::native_tables::opening_viewport_cover(plan);
     s.keep_running = config.window.keep_running;
     s.accessory = config.accessory;
-    s.window_page = plan
-        .resources
-        .iter()
-        .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None));
     s.image_data = images && exact_apple_tool::build::uses_image_data(plan);
     s.recipient_fields = text_input_has(PropId::Multiple);
-    s.tab_strips = plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected);
-    s.radio_strips = plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked);
-    s.choice_states = has_props(&[
-        AccessibilityChecked,
-        AccessibilityPressed,
-        AccessibilitySelected,
-    ]);
     s.vector_metrics = s.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan);
     let heading = exact_scene::Role::Heading.name();
     s.heading = plan.bindings.iter().any(|b| {
