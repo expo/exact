@@ -45,6 +45,42 @@ fn check_cost(name: &str, limits: &toml::Value, costs: &Value) {
     }
 }
 
+fn check_split_cost(app: &str, limits: &toml::Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let site = dir.path().join("site");
+    let built = publish(app, &site, false);
+    let html = std::fs::read_to_string(site.join("index.html")).unwrap();
+    let script = recorded::inline_scripts(&html);
+    let imports: Vec<_> = script
+        .split("import(\"")
+        .skip(1)
+        .map(|s| s.split_once("\")").unwrap().0)
+        .collect();
+    let [runtime, home] = imports[..] else {
+        panic!("{app} must load the runtime and the home view at entry")
+    };
+    let mut costs = json!({"loader":{"raw":script.len(),"brotli":script_brotli(&script)}});
+    for file in built.result["files"].as_array().unwrap() {
+        let role = match file["file"].as_str().unwrap() {
+            "index.html" => "document",
+            path if path == runtime => "runtime",
+            path if path == home => "home",
+            path if path.ends_with(".js") => "deferred",
+            _ => continue,
+        };
+        assert!(costs[role].is_null(), "{app} has a second {role} file");
+        costs[role] = json!({"raw":file["raw"],"brotli":file["brotli"]});
+    }
+    println!("{app} release bytes {costs}");
+    assert_eq!(
+        costs.as_object().unwrap().len(),
+        limits.as_table().unwrap().len()
+    );
+    for (role, bytes) in costs.as_object().unwrap() {
+        check_cost(&format!("{app}/{role}"), &limits[role], bytes);
+    }
+}
+
 fn script_brotli(script: &str) -> usize {
     let size = run_bun("import{brotliCompressSync,constants as c}from'node:zlib';console.log(brotliCompressSync(Buffer.from(await Bun.stdin.arrayBuffer()),{params:{[c.BROTLI_PARAM_QUALITY]:11,[c.BROTLI_PARAM_LGWIN]:22}}).length)", script.as_bytes());
     serde_json::from_slice(&size).unwrap()

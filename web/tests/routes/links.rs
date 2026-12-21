@@ -265,21 +265,7 @@ fn browser(apps: &[(&str, &str)]) {
 
 #[test]
 fn routed_state_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let result = super::publish(generate::GATES, dir.path().join("site"), false);
-    let html = fs::read_to_string(dir.path().join("site/index.html")).unwrap();
-    let script = recorded::inline_scripts(&html);
-    let script_brotli = super::script_brotli(&script);
-    let file = result.result["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["file"] == "index.html")
-        .unwrap();
-    let measured = json!({"raw":file["raw"], "brotli":file["brotli"], "script":script.len(), "script_brotli":script_brotli});
-    println!("ROUTED_STATE_BYTES={measured}");
-    let limits: toml::Value = recorded::ratchets();
-    super::check_cost("gates", &limits["routed_state"], &measured);
+    super::check_split_cost(generate::GATES, &recorded::ratchets()["routed_state"]);
 }
 
 #[test]
