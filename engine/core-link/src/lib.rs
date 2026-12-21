@@ -68,7 +68,8 @@ pub use tier2::{
 };
 
 const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
-const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | DISPLAY_CHOICES;
+const KEYWORDS: u32 = DISPLAY_CHOICES | exact_core_plan::POSITION_CHOICES;
+const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_plan::STATEFUL;
 
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
@@ -150,7 +151,8 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::SCROLL_ACTIONS
         | exact_core_plan::DELIVERED
         | exact_core_plan::UNREAD_ROWS
-        | STYLE_CHOICES
+        | exact_core_plan::GUARD_CALLS
+        | DISPLAY_CHOICES
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
@@ -234,7 +236,7 @@ const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
 
 const fn loader_paint<const ROWS: u32>() -> paint::PaintUnit {
     paint::dynamic_bound_with::<ROWS>()
-        .with_guarded_rotation::<true>()
+        .rotation_checks::<{ exact_core_plan::presentation::ROTATION_GUARDS }, true>()
         .with_scale_origin()
 }
 
@@ -757,12 +759,8 @@ fn emit_for_with_sites(
     let edges: Vec<_> = edges.into_iter().collect();
     let clipboard = native::clipboard_admission_link(p);
     use exact_plan::EventKind::{Scroll, Scrolldragstart, Scrollend};
-    let mut property_mask = layout_mask
-        | (choices & DISPLAY_CHOICES)
-        | providers
-        | rows
-        | plan::native_bar(p)
-        | plan::tabs(p);
+    let mut property_mask =
+        layout_mask | (choices & KEYWORDS) | providers | rows | plan::native_bar(p) | plan::tabs(p);
     let mut select = |bit, needed| {
         if needed {
             property_mask |= bit;
@@ -818,6 +816,7 @@ fn style_choices(p: &Plan) -> u32 {
     exact_core_plan::guard_calls(p)
         | exact_core_plan::display_toggles(p)
         | exact_core_plan::optional_displays(p)
+        | exact_core_plan::position_choices(p)
 }
 
 /// The styles reached by the plan's computed bindings, lowered before product link.
@@ -1311,8 +1310,8 @@ fn style_entries(
         (_, true) => "bind_guarded_style",
         _ => "bind_style",
     };
-    let selected_display = choices & DISPLAY_CHOICES != 0;
-    if painted_edges.is_empty() && !selected_display {
+    let selected_keywords = choices & KEYWORDS != 0;
+    if painted_edges.is_empty() && !selected_keywords {
         if computed {
             write!(out, "Some(exact_core_plan::{bind})").unwrap();
         } else {
@@ -1330,13 +1329,18 @@ fn style_entries(
         if !fields.is_empty() {
             write!(out, "{fields} => exact_core_plan::{edge}(p,b,parse), ").unwrap();
         }
-        if selected_display {
-            let display = StyleId::Display as u16;
-            write!(
-                out,
-                "{display} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse), "
-            )
-            .unwrap();
+        for (mask, id) in [
+            (DISPLAY_CHOICES, StyleId::Display),
+            (exact_core_plan::POSITION_CHOICES, StyleId::PositionType),
+        ] {
+            if choices & mask != 0 {
+                write!(
+                    out,
+                    "{} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse), ",
+                    id as u16
+                )
+                .unwrap();
+            }
         }
         write!(out, "_ => exact_core_plan::{bind}(p,b,parse) }})").unwrap();
     }
@@ -1352,7 +1356,7 @@ fn style_entries(
     }
     if !baked && !exact_core_plan::baked::mounts_any(p, &table_choices) {
         out.push_str(", baked: None");
-    } else if selected_display {
+    } else if selected_keywords {
         write!(
             out,
             ", baked: Some(exact_core_plan::baked::prepare_with::<{choices}>)"
@@ -1370,8 +1374,10 @@ fn style_entries(
     if guarded && bound_paint {
         selection |= exact_core_plan::GUARD_CALLS;
     }
-    let rotation_calls =
-        rotation == Some(true) && exact_core_plan::presentation::uses_rotation_calls(p, host);
+    let guards = match rotation {
+        Some(true) => exact_core_plan::presentation::rotation_guards(p, host),
+        _ => 0,
+    };
     let paint = if paints {
         let mut unit = match (open_paint, bound_paint, selection) {
             (true, ..) => format!("dynamic_bound_with::<{selection}>()"),
@@ -1381,8 +1387,8 @@ fn style_entries(
             (_, false, _) => format!("fixed_with::<{selection}>()"),
         };
         if let Some(choices) = rotation {
-            if rotation_calls {
-                write!(unit, ".with_guarded_rotation::<{photo}>()").unwrap();
+            if guards & !exact_core_plan::BOUND_STYLE != 0 {
+                write!(unit, ".rotation_checks::<{guards}, {photo}>()").unwrap();
             } else {
                 write!(unit, ".with_rotation::<{choices}, {photo}>()").unwrap();
             }
@@ -1445,5 +1451,5 @@ fn style_entries(
     if !math_roots.is_empty() {
         out.push('}');
     }
-    Some((out, rotation_calls))
+    Some((out, guards & exact_core_plan::GUARD_CALLS != 0))
 }
