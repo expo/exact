@@ -38,7 +38,7 @@ enum Slot {
     Claimed,
 }
 
-pub(crate) struct Watched(Mutex<Slot>);
+pub(crate) struct Watched(Mutex<Slot>, Arc<AtomicBool>);
 
 impl Watched {
     fn slot(&self) -> MutexGuard<'_, Slot> {
@@ -66,7 +66,9 @@ impl Watched {
 
     fn release(&self) -> bool {
         let mut slot = self.slot();
-        if matches!(*slot, Slot::Claimed) {
+        // The handler arms the second signal before waking the reader.
+        // Keep the result even if the reader has yet to claim it.
+        if self.1.load(Ordering::SeqCst) || matches!(*slot, Slot::Claimed) {
             return false;
         }
         *slot = Slot::Idle;
@@ -106,7 +108,8 @@ pub(crate) fn watch<G: Game>(mut options: Options<G>) -> Result<Options<G>, Stri
     };
     let mut signals = Signals::new(Vec::<i32>::new()).map_err(refused)?;
     let handle = signals.handle();
-    let watched = Arc::new(Watched(Mutex::new(Slot::Idle)));
+    let armed = Arc::new(AtomicBool::new(true));
+    let watched = Arc::new(Watched(Mutex::new(Slot::Idle), armed.clone()));
     let reader = watched.clone();
     std::thread::Builder::new()
         .spawn(move || {
@@ -116,7 +119,6 @@ pub(crate) fn watch<G: Game>(mut options: Options<G>) -> Result<Options<G>, Stri
         })
         .map_err(refused)?;
     // Until both signals are taken, either ends the process by default.
-    let armed = Arc::new(AtomicBool::new(true));
     for signal in [SIGTERM, SIGINT] {
         // The default action must be registered before the flag that arms it.
         flag::register_conditional_default(signal, armed.clone()).map_err(refused)?;

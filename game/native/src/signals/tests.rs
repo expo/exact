@@ -6,7 +6,7 @@ use crate::{live_world, offscreen_by, run_saving_on_signals, Command, Display, O
 use exact_game_core::{Game, Input, Present, Read, Registration, Settings, Sim, ViewTick, World};
 use exact_game_session::Unread;
 use exact_game_web_fixture::{Args, Drift, IDENTITY};
-use signal_hook::consts::SIGTERM;
+use signal_hook::consts::{SIGINT, SIGTERM};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -282,6 +282,47 @@ fn a_signal_during_the_second_worlds_cleanup_sees_its_save() {
     assert!(Store::reopened(&store.0) > 0, "second world\n{log}");
 }
 
+#[test]
+fn sigint_in_a_returning_consumer_preserves_the_save_result() {
+    struct Interrupt;
+    impl Drop for Interrupt {
+        fn drop(&mut self) {
+            signal_hook::low_level::raise(SIGINT).unwrap();
+        }
+    }
+
+    if let Some((_, store)) = child() {
+        let mut game = options::<Drift>(&store);
+        game.start = game.start.consumer(|_, _| {
+            let (case, store) = child().unwrap();
+            if case == "refused" {
+                // Move the open directory so the final write fails even as root.
+                std::fs::rename(&store, store.with_extension("moved")).unwrap();
+            }
+            let interrupt = Interrupt;
+            Box::new(move |_: &Sim, _: Unread<'_>| {
+                let _ = &interrupt;
+            })
+        });
+        run_saving_on_signals(game, |game| crate::ended(offscreen(game, Some(0.3))));
+    }
+
+    let test = "sigint_in_a_returning_consumer_preserves_the_save_result";
+    for case in ["saved", "refused"] {
+        let store = Store::new(case, "INT");
+        let path = store.0.join("store");
+        let (status, log) = spawn(test, case, "INT", &path);
+        if case == "refused" {
+            assert_eq!(status.code(), Some(1), "{status}\n{log}");
+            assert!(log.contains("E0741"), "{log}");
+            assert_eq!(Store::reopened(&path.with_extension("moved")), 0, "{log}");
+        } else {
+            assert_eq!(status.signal(), Some(SIGINT), "{status}\n{log}");
+            assert!(Store::reopened(&path) > 0, "{log}");
+        }
+    }
+}
+
 /// Without the entry, a signal ends a run with a store at once, and a run
 /// leaves the process's own handler in place.
 #[test]
@@ -323,7 +364,8 @@ fn a_watch_that_cannot_start_refuses_the_run() {
 /// completed run may release that claim.
 #[test]
 fn a_claimed_world_leaves_the_end_of_the_process_to_its_signal() {
-    let watched = Arc::new(Watched(Mutex::new(Slot::Idle)));
+    let armed = Arc::new(AtomicBool::new(false));
+    let watched = Arc::new(Watched(Mutex::new(Slot::Idle), armed.clone()));
     let (tx, rx) = mpsc::channel();
     let tx = Arc::new(tx);
     let events = crate::Wake::new(&tx);
@@ -331,6 +373,8 @@ fn a_claimed_world_leaves_the_end_of_the_process_to_its_signal() {
     assert!(watched.live(&events, "").is_err());
     live.settle();
     let (end, live) = watched.live(&events, "").unwrap();
+    armed.store(true, Ordering::SeqCst);
+    assert!(!watched.release(), "lost a pending signal's save");
     let Slot::Live(wake, last, _) = watched.claim() else {
         panic!("the live world was not in the slot");
     };
