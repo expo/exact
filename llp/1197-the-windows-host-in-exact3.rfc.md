@@ -102,6 +102,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
+  Show the current name order in the folder bar. Reverse the sorted
+  names before paging, including the candidate names for text search.
+  Changing order returns to the first page with the current filter
+  and search. New folders inherit the current order.
   Paging and refresh keep the submitted term and page filter.
   Opening a folder, Home, Up and **End search** start a read without
   either filter. Keep the text in the editor and label the list as
@@ -109,7 +113,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   still pending. Enter can submit the retained text for the new folder.
   **Back** requests the previous page and submitted name search using
   the current listing's parent key. Keep at most 32 parent visits in
-  Contract. Store only page numbers, name searches and page filters.
+  Contract. Store only page numbers, name orders, searches and filters.
   Apply the previous page filter only if it still matches the draft.
   Up discards one visit. Home clears the history. [Return through two
   folders](../host/windows/tests/files/folder.rs) and clamp the page

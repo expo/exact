@@ -673,6 +673,12 @@ grants unchanged. Files passes the opened directory as the new
 process's standard input handle. Its command line contains no path
 to the selected folder.
 
+Choose **A–Z** beside the folder name to reverse the order. **Z–A**
+switches back. Files sorts all names before it shows the first page.
+Changing order clears the selection and keeps your filter and search.
+For text searches, it reads the files on the new first page.
+Back restores the parent folder's page and order.
+
 Press Ctrl+F or click **Filter this page** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
 search term shows the first match, even after End. Paging and Refresh

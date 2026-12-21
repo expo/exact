@@ -3840,6 +3840,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [16, "Reverse directory names on the worker before paging for Files (LLP 1197 D1)."],
   [1, "Forward Delete to the existing display shortcut dispatcher (LLP 1197 D1)."],
   [293, "Read large local media through cancellable streams with independent cursors (LLP 1197 D1)."],
   [77, "Keep video admission with text export and restrict saved playlists to selected filenames (LLP 1197 D1)."],
