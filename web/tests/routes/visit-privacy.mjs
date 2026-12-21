@@ -205,6 +205,16 @@ async function computedType({page, frame}) {
   assert.equal(await inputValue(page, 'password'), '');
 }
 
+async function withheldScroll({page, frame}) {
+  const offsets = "[matrix.node('scroll').scrollLeft,matrix.node('public-strip').scrollLeft]";
+  assert.deepEqual(await page.evaluate(offsets), [400,0]);
+  await page.evaluate("matrix.node('public-strip').scrollLeft=80;matrix.node('scroll').scrollLeft=150");
+  await frame(page);
+  await page.reload();
+  await frame(page);
+  assert.deepEqual(await page.evaluate(offsets), [400,80], 'reload restores only the public offset from history');
+}
+
 function keyedPath(record) {
   return async ({page, frame}) => {
     await type(page, 'password', 'row-key-value');
@@ -1167,6 +1177,7 @@ export function visitPrivacyTests(test, run, record, attachProbe, deadline) {
         seed:html=>stamp(html, 'v[0]=read()[0];')}),
         error=>error.code==='ERR_ASSERTION' && error.message.split('\n',1)[0]==='computed type opts out before it resolves');
     }, deadline);
+    record(withheldScroll, mode, {fixture:'visit-keyed-records'}, `withheld scroll/${mode}`);
     for (const kind of ['focus','scroll']) {
       record(keyedPath(kind), mode, {fixture:'visit-keyed-records'}, `sensitive keyed ${kind}/${mode}`);
     }

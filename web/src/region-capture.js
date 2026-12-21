@@ -48,7 +48,8 @@ function regionCapture(event){
   depart.paths={...fields};
   const allowed=path=>!path.some(k=>privateKey.test(k));
   if(!allowed(path))Object.assign(fields,{focus:[],focusVisit:null,focusFrame:null});
-  /*scroll{*/fields.scroll={...fields.scroll,nodes:fields.scroll.nodes.filter(([p])=>allowed(p))};/*}else{*//*}scroll*/
+  /*scroll{*/const nodes=fields.scroll.nodes.filter(([p])=>allowed(p));
+  if(nodes.length!==fields.scroll.nodes.length)fields.scroll={...fields.scroll,nodes,withheld:true};/*}else{*//*}scroll*/
   /*}else{*//*}private*/
   const restore=()=>{
     if(navigation.currentEntry===entry&&regionState.depart===depart){

@@ -18,7 +18,10 @@ function savePaths(fields){
   captures.set(key,{...prior,...fields});
   const {focus/*route-scroll{*/,scroll/*}else{*//*}route-scroll*/}=fields;
   if(focus&&!publicPath(focus))fields={...fields,focus:[],focusVisit:null,focusFrame:null};
-  /*route-scroll{*/if(scroll)fields.scroll={...scroll,nodes:scroll.nodes.filter(([path])=>publicPath(path))};/*}else{*//*}route-scroll*/
+  /*route-scroll{*/if(scroll){
+    const nodes=scroll.nodes.filter(([path])=>publicPath(path));
+    if(nodes.length!==scroll.nodes.length)fields.scroll={...scroll,nodes,withheld:true};
+  }/*}else{*//*}route-scroll*/
   try{writeRecord(fields);}catch(error){
     if(prior)captures.set(key,prior);else captures.delete(key);
     throw error;

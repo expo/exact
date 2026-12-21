@@ -166,7 +166,12 @@ function placeNow(apply){
   throw error;
  }
 }
-/*}else{*//*}scroll-task*/function place(node,/*bound-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}bound-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
+/*}else{*//*}scroll-task*/function place(node,left,top){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
+ /*bound-offsets{*/if(left===undefined){
+   const declared=!saved/*private-rows{*/||saved.withheld&&!publicPath(routePath(node))/*}else{*//*}private-rows*/;
+   left=declared?node._offsets?.scrollLeft??0:0;
+   top=declared?node._offsets?.scrollTop??0:0;
+ }/*}else{*//*}bound-offsets*/
  const p=node!==window?node:document.scrollingElement,move=(a,b,n)=>a!==b&&(Math.abs(b)<=n||live&&Math.sign(b)*n!==a);
  /*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
  if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});

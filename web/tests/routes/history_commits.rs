@@ -141,7 +141,7 @@ fn publish_history_commit_matrix() {
     let expanded = include_str!("history-commits-expanded-password.contract");
     let keyed = expanded.replace(
         "      scroll width=320 height=150 overflow=\"auto\" testId=\"scroll\":\n        text \"Element content\" height=2000 width=1200",
-        "      for key in [draft] key=key:\n        scroll width=320 height=150 overflow=\"auto\" testId=\"scroll\":\n          button press=next testId=\"row-open\":\n            text \"Open\"\n          text \"Element content\" height=2000 width=1200",
+        "      scroll width=200 height=50 overflow-x=\"auto\" testId=\"public-strip\":\n        view width=600 min-width=600 height=16\n      for key in [draft] key=key:\n        scroll scrollLeft=400 width=320 height=150 overflow=\"auto\" testId=\"scroll\":\n          button press=next testId=\"row-open\":\n            text \"Open\"\n          text \"Element content\" height=2000 width=1200",
     );
     let paths = include_str!("private-paths.contract");
     let paths_focus = paths
