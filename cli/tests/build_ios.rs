@@ -17,6 +17,10 @@ fn exact_bin() -> &'static str {
 }
 
 fn make_app(dir: &Path) {
+    make_app_with_domains(dir, &["applinks:example.org"]);
+}
+
+fn make_app_with_domains(dir: &Path, domains: &[&str]) {
     fs::write(
         dir.join("app.contract"),
         "component Hello\n  view\n    text \"Hello world\"\n",
@@ -28,7 +32,7 @@ fn make_app(dir: &Path) {
             "name": "Hello",
             "short_name": "Hello",
             "app": { "id": "com.exact.hello", "name": "Hello", "version": "1.2.0" },
-            "host": { "ios": { "minimumOS": "17.0", "deviceFamily": ["iphone", "ipad"], "associatedDomains": ["applinks:example.org"] } },
+            "host": { "ios": { "minimumOS": "17.0", "deviceFamily": ["iphone", "ipad"], "associatedDomains": domains } },
             "deploy": { "store": { "ios": "0" } }
         }))
         .unwrap(),
@@ -62,13 +66,31 @@ fn macho_segment(
     segment
 }
 
-fn host_executable() -> Vec<u8> {
+fn host_executable(sdk: SdkTarget, signed: bool) -> Vec<u8> {
     const TEXT_OFFSET: usize = 512;
     const CODE: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
     let code = CODE.len() * 16;
     let size = TEXT_OFFSET + code;
     let mut bytes = Vec::new();
-    for value in [0xfeedfacfu32, 0x0100_000c, 0, 2, 2, 224, 0, 0] {
+    let platform = match sdk {
+        SdkTarget::Device => 2,
+        SdkTarget::Simulator => 7,
+    };
+    let mut commands = vec![0x32u32, 24, platform, 0, 0, 0];
+    if signed {
+        commands.extend([0x1d, 16, 0, 0]);
+    }
+    let size_of_commands = 224 + 4 * commands.len() as u32;
+    for value in [
+        0xfeedfacfu32,
+        0x0100_000c,
+        0,
+        2,
+        3 + u32::from(signed),
+        size_of_commands,
+        0,
+        0,
+    ] {
         bytes.extend(value.to_le_bytes());
     }
     bytes.extend(macho_segment(
@@ -96,6 +118,7 @@ fn host_executable() -> Vec<u8> {
         1,
         0,
     ));
+    bytes.extend(commands.into_iter().flat_map(u32::to_le_bytes));
     bytes.resize(TEXT_OFFSET, 0);
     for _ in 0..16 {
         bytes.extend(CODE);
@@ -104,7 +127,7 @@ fn host_executable() -> Vec<u8> {
 }
 
 fn make_host_pack(dir: &Path, sdk: SdkTarget) {
-    let exec_bytes = host_executable();
+    let exec_bytes = host_executable(sdk, false);
     let mut manifest = HostPackManifest::default_for(sdk);
     manifest.commit = COMMIT.into();
     let template = &mut manifest.hosts[0];
@@ -179,7 +202,7 @@ fn seeded_local_plan_requires_a_usable_host_template() {
     let mut manifest: HostPackManifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let host = &mut manifest.hosts[0];
     let mut plain = host.clone();
-    let mut bytes = host_executable();
+    let mut bytes = host_executable(SdkTarget::Device, false);
     let section = 32 + 72; // mach_header_64 and segment_command_64
     bytes[section..section + 16].copy_from_slice(b"__entitlements\0\0");
     fs::write(pack.path().join(&host.bundle_dir).join("Hello"), &bytes).unwrap();
@@ -188,7 +211,11 @@ fn seeded_local_plan_requires_a_usable_host_template() {
     plain.bundle_dir = "apple/clean/Hello.app".into();
     let bundle = pack.path().join(&plain.bundle_dir);
     fs::create_dir_all(&bundle).unwrap();
-    fs::write(bundle.join("Hello"), host_executable()).unwrap();
+    fs::write(
+        bundle.join("Hello"),
+        host_executable(SdkTarget::Device, false),
+    )
+    .unwrap();
     manifest.hosts.push(plain);
     fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     assert_eq!(plan()["result"]["host"]["host_id"], "clean");
@@ -278,7 +305,7 @@ fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
     let executable = &HostPackManifest::default_for(SdkTarget::Device).hosts[0].executable_name;
     assert_eq!(
         fs::read(bundle.join(executable)).unwrap(),
-        host_executable()
+        host_executable(SdkTarget::Device, false)
     );
     for name in [
         "entitlements.plist",
@@ -757,7 +784,7 @@ fn a_linux_host_refuses_a_missing_signer_or_an_unsigned_result() {
     let app = TempDir::new().unwrap();
     let pack = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();
-    make_app(app.path());
+    make_app_with_domains(app.path(), &[]);
     make_host_pack(pack.path(), SdkTarget::Simulator);
 
     let mut command = signed_stamp(app.path(), pack.path(), out.path());
@@ -818,7 +845,7 @@ fn a_stamped_simulator_bundle_is_signed_without_device_entitlements() {
     let app = TempDir::new().unwrap();
     let pack = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();
-    make_app(app.path());
+    make_app_with_domains(app.path(), &[]);
     make_host_pack(pack.path(), SdkTarget::Simulator);
     let mut command = signed_stamp(app.path(), pack.path(), out.path());
     command.args(["--sdk", "simulator"]);
@@ -868,6 +895,36 @@ fn a_stamped_simulator_bundle_is_signed_without_device_entitlements() {
         assert!(printed.contains("slot: CodeDirectory"), "{printed}");
         assert!(!printed.contains("get-task-allow"), "{printed}");
     }
+}
+
+#[test]
+fn associated_domains_cannot_be_signed_with_only_a_simulator_template() {
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    make_app(app.path());
+    make_host_pack(pack.path(), SdkTarget::Simulator);
+    let result = signed_stamp(app.path(), pack.path(), out.path())
+        .args(["--sdk", "simulator"])
+        .output()
+        .unwrap();
+    let env: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let reason = if cfg!(target_os = "macos") {
+        "install a toolchain"
+    } else {
+        "macOS with Xcode"
+    };
+    assert!(
+        env["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(reason),
+        "{env}"
+    );
+    assert!(!build_events(&result.stderr)
+        .iter()
+        .any(|e| e["step"] == "signing"));
+    assert!(fs::read_dir(out.path()).unwrap().next().is_none());
 }
 
 #[test]
@@ -952,21 +1009,23 @@ fn seeded_signing_inventory_refuses_signed_and_simulator_code() {
     use exact_toolchain::payload::unsigned_ios_file;
     let tmp = TempDir::new().unwrap();
     let file = tmp.path().join("binary");
-    for (platform, signature, allowed) in [(2, false, true), (7, false, false), (2, true, false)] {
-        let mut bytes = host_executable();
-        let mut commands = vec![0x32u32, 24, platform, 0, 0, 0];
-        if signature {
-            commands.extend([0x1d, 16, 0, 0]);
-        }
-        bytes[16..20].copy_from_slice(&(3 + u32::from(signature)).to_le_bytes());
-        bytes[20..24].copy_from_slice(&(224 + 4 * commands.len() as u32).to_le_bytes());
-        for (word, value) in bytes[256..].chunks_exact_mut(4).zip(commands) {
-            word.copy_from_slice(&value.to_le_bytes());
-        }
-        fs::write(&file, bytes).unwrap();
+    for (sdk, signature, allowed) in [
+        (SdkTarget::Device, false, true),
+        (SdkTarget::Simulator, false, false),
+        (SdkTarget::Device, true, false),
+    ] {
+        fs::write(&file, host_executable(sdk, signature)).unwrap();
         assert_eq!(unsigned_ios_file(&file, true), allowed);
         assert!(!unsigned_ios_file(&file, false));
     }
+}
+
+#[path = "../../apple/stamp/tests/stamp_tests/admission.rs"]
+mod admission;
+
+#[test]
+fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
+    admission::check(|_| true);
 }
 
 #[path = "build_ios/data_actor.rs"]

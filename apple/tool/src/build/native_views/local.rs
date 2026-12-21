@@ -521,8 +521,8 @@ impl Packages {
     /// Compile only the selected app code. The caller supplies the matching host
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
-        reject_if!(!self.can_register(ctx.has_exact_modules) =>
-            "the installed host requires a clipboard writer or supported local Swift providers");
+        reject_if!(!self.can_register() =>
+            "the installed host supports only local Swift providers without temporary files");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = strings(&["-Onone"]);
@@ -629,14 +629,11 @@ impl Packages {
     }
 
     pub fn can_reuse_host(&self) -> bool {
-        self.can_register(false)
+        !self.providers.is_empty() && self.can_register()
     }
 
-    fn can_register(&self, clipboard: bool) -> bool {
-        !self.temporary_files
-            && (clipboard || !self.providers.is_empty())
-            && self.legacy.is_empty()
-            && self.legacy_root.is_none()
+    fn can_register(&self) -> bool {
+        !self.temporary_files && self.legacy.is_empty() && self.legacy_root.is_none()
     }
 
     /// SwiftPM keeps its own checkout and build directory with the app.

@@ -20,7 +20,9 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
 
 final class ProbeSnapshot {
   func inert(_ id: UInt32) -> Bool { false }
-  func parent(_ id: UInt32) -> Int64 { -1 }
+  var target = CGPoint.zero
+  var parents: [UInt32: Int64] = [14: 11]
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   var entries: [ExactSceneEntry] { [] }
   var header = ExactSceneHeader()
   var generation: UInt32 = 2
@@ -35,7 +37,14 @@ final class ProbeSnapshot {
   func node(_ id: UInt32) -> ExactSceneNode? {
     var node = ExactSceneNode()
     node.generation = generation
-    node.flags = SceneFlag.scrolls
+    if id == 14 {
+      node.x = Float(target.x)
+      node.y = Float(target.y)
+      node.width = 8
+      node.height = 8
+    } else {
+      node.flags = SceneFlag.scrolls
+    }
     return node
   }
 }
