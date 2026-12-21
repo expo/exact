@@ -460,15 +460,8 @@ fn style_value(
                     span: a.span,
                     written: a.written,
                 };
-                check_style_value(
-                    cx,
-                    &side,
-                    std::slice::from_ref(row),
-                    ty,
-                    fonts,
-                    scope,
-                    shapes,
-                )?;
+                let rows = std::slice::from_ref(row);
+                check_style_value(cx, &side, rows, ty, fonts, scope, shapes)?;
             }
             return Ok(());
         }

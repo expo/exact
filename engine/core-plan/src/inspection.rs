@@ -579,15 +579,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 }
                 Err(code::ExpressionError::Shape) => emit("expression.literal-shape"),
                 Err(code::ExpressionError::Opcode(op)) => {
+                    use exact_core::scene_delta::{Field, StringProperty::NavigationBar};
                     if words
                         && matches!(
                             rule,
-                            Lower::Property(
-                                support::Field::Role
-                                    | support::Field::String(
-                                        exact_core::scene_delta::StringProperty::NavigationBar
-                                    )
-                            )
+                            Lower::Property(Field::Role | Field::String(NavigationBar))
                         )
                     {
                         let initial = state::direct(&code_at(b.expr), Opcode::LoadSlot)

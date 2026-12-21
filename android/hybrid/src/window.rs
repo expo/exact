@@ -492,7 +492,7 @@ mod boot_tests;
 mod tests {
     use crate::entries_delta::{
         columns_disjoint_for_occlusion, decode_entries_tail, encode_entries_tail,
-        extract_entries_with as extract_entries, predictive_back_enabled, EntryDeltaRow,
+        extract_entries_with, predictive_back_enabled, EntryDeltaRow,
     };
     use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
     use exact_core_plan::StyleColumn;
@@ -526,17 +526,23 @@ mod tests {
         }
     }
 
+    fn entries_for(engine: &CoreEngine, snap: &exact_scene::Snapshot) -> Vec<EntryDeltaRow> {
+        extract_entries_with(
+            snap,
+            &engine.column_rects(),
+            engine.selected_tab_orders(),
+            engine.back_top_visit(),
+        )
+    }
+
     fn take_and_apply(engine: &mut CoreEngine, snap: &mut exact_scene::Snapshot) {
         let rev = engine
             .take_revision()
             .expect("take ok")
             .expect("expected revision");
         snap.apply(&rev).expect("apply ok");
-        let ack = Acknowledgement::new(
-            rev.header.session,
-            rev.header.revision,
-            rev.header.generation,
-        );
+        let h = rev.header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
     }
 
@@ -697,12 +703,7 @@ component App
         assert_eq!((rects[0].x_px, rects[0].width_px), (0, 400));
         assert_eq!((rects[1].x_px, rects[1].width_px), (432, 400));
 
-        let entries = extract_entries(
-            &snap,
-            &rects,
-            engine.selected_tab_orders(),
-            engine.back_top_visit(),
-        );
+        let entries = entries_for(&engine, &snap);
         // Roundtrip binary delta tail encoding.
         let mut tail = Vec::new();
         encode_entries_tail(&mut tail, &entries);
@@ -733,12 +734,7 @@ component App
         // Navigating to `/inbox/42` pushes depth 2 -> Predictive Back enables!
         engine.open("/inbox/42").expect("open /inbox/42");
         take_and_apply(&mut engine, &mut snap);
-        let deep_entries = extract_entries(
-            &snap,
-            &engine.column_rects(),
-            engine.selected_tab_orders(),
-            engine.back_top_visit(),
-        );
+        let deep_entries = entries_for(&engine, &snap);
         assert!(
             predictive_back_enabled(&deep_entries),
             "Predictive Back must enable at depth > 1"
@@ -751,72 +747,47 @@ component App
         tab_engine.open("/").expect("open tabbed root");
         let mut tab_snap = exact_scene::Snapshot::default();
         take_and_apply(&mut tab_engine, &mut tab_snap);
-        let tab_entries = extract_entries(
-            &tab_snap,
-            &tab_engine.column_rects(),
-            tab_engine.selected_tab_orders(),
-            tab_engine.back_top_visit(),
-        );
+        let tab_entries = entries_for(&tab_engine, &tab_snap);
         assert!(
             !predictive_back_enabled(&tab_entries),
             "API 33+ Predictive Back must ignore inactive tabs at root depth 1"
         );
         tab_engine.open("/inbox/7").expect("open tabbed child");
         take_and_apply(&mut tab_engine, &mut tab_snap);
-        let tab_deep = extract_entries(
-            &tab_snap,
-            &tab_engine.column_rects(),
-            tab_engine.selected_tab_orders(),
-            tab_engine.back_top_visit(),
-        );
+        let tab_deep = entries_for(&tab_engine, &tab_snap);
         assert!(predictive_back_enabled(&tab_deep));
 
         // Seeded check: a placeholder entry (even if marked is_back_top) never enables Predictive Back.
-        let only_root_and_ph = vec![
-            EntryDeltaRow {
-                visit: 1,
-                node_id: 10,
-                outlet: 2,
-                col_x: 0.0,
-                col_w: 400.0,
-                order: 0,
-                modal_group: 0,
-                column: 0,
-                presentation: 0,
-                selected: true,
-                back_guarded: false,
-                is_back_top: false,
-                is_back_incoming: false,
-            },
+        let root = EntryDeltaRow {
+            visit: 1,
+            node_id: 10,
+            outlet: 2,
+            col_x: 0.0,
+            col_w: 400.0,
+            order: 0,
+            modal_group: 0,
+            column: 0,
+            presentation: 0,
+            selected: true,
+            back_guarded: false,
+            is_back_top: false,
+            is_back_incoming: false,
+        };
+        let only_root_and_ph = [
+            root,
             EntryDeltaRow {
                 visit: PLACEHOLDER_VISIT_BIT | 1,
                 node_id: 11,
-                outlet: 2,
                 col_x: 432.0,
-                col_w: 400.0,
-                order: 0,
-                modal_group: 0,
                 column: 1,
-                presentation: 0,
-                selected: true,
-                back_guarded: false,
                 is_back_top: true,
-                is_back_incoming: false,
+                ..root
             },
             EntryDeltaRow {
                 visit: 2,
                 node_id: 12,
-                outlet: 2,
-                col_x: 0.0,
-                col_w: 400.0,
-                order: 0,
-                modal_group: 0,
-                column: 0,
-                presentation: 0,
                 selected: false,
-                back_guarded: false,
-                is_back_top: false,
-                is_back_incoming: false,
+                ..root
             },
         ];
         assert!(!predictive_back_enabled(&only_root_and_ph));
