@@ -71,7 +71,7 @@ const NATIVE_VIEW_ENTRY_CLASS: &str = "exact.android.app.GeneratedExactModuleEnt
 const NATIVE_VIEW_CAPABILITY_SYMBOL: &str =
     "Java_exact_android_ExactNativeViewHost_nativeCapability";
 const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
-const HYBRID_MIN_SDK: u32 = 29;
+pub(crate) const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
 
 // In-tree worlds whose symbols reveal a second world in the surface library.

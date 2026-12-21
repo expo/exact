@@ -123,7 +123,14 @@ To change the order without interrupting playback, choose **Play next**
 beside a track. It moves to the spot marked **Up next**. Previous,
 Next and automatic playback follow the new order. **Restore order**
 returns to the order the files opened in and keeps the current track
-and time. Closing the window discards the changes.
+and time.
+
+To keep this order, choose **Save playlist** and enter a new
+`.m3u8` name. Only the filenames in their current order go into the
+file. To reopen, select the new playlist and its tracks together.
+If the tracks have duplicate names or a filename the playlist cannot
+represent, you can still play them. Use unique, plain filenames to
+enable saving. Close the window to discard unsaved changes.
 
 With Player active, try the play, pause, previous and next keys on your
 keyboard. Player responds when Windows sends the command to its window.
@@ -604,6 +611,16 @@ must match. Cancellation leaves the folder unchanged. A failed write
 shows an error. The action receives no path or success indication.
 Keep edits available for another attempt.
 
+To export a playlist, enable `player` and provide
+`Sources::playlist_names` in addition to the export grant. Construct
+[`PlaylistNames`](src/playlist.rs) from the media selection. Use
+`names()` to supply the filenames to Contract. Pass their current
+order to `saveFile` as one name per line with a suggested name
+ending in `.m3u8`. The picker opens only for a complete permutation
+of those names. On import, `order()` returns indices into the original
+selection. See [Player](player/main.rs) and its
+[save action](../../apps/player/app.contract).
+
 ## Browse a folder
 
 Build [Files](../../apps/files/app.contract) on Windows.
@@ -664,15 +681,15 @@ the field to search the new folder. In Photos, return to **List** to
 reach the search controls.
 
 Click a folder to enter it or a file to see its byte count.
-Right-click a row for **Open folder**, **Copy name** and **Refresh**.
-Only folders allow **Open folder**. Files cannot change your files.
+Right-click a row to open a folder or preview a file. The menu also
+offers **Copy name** and **Refresh**. Files cannot change your files.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
 8,192 pixels per side and 4,194,304 pixels in total. The dimensions
 above the preview include rotation and describe the original image.
-From the keyboard, select the file with the arrows, press Tab to reach
-**Preview** and press Enter. Escape or **Hide** closes the preview.
+Select the file with the arrows and press Enter. Press Enter again
+or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
@@ -714,8 +731,8 @@ in that order. See [Chat](../../apps/chat/app.contract) for the
 resource gate and the loading and error states.
 
 Use Up and Down to select a row. Home and End jump to the first and
-last rows on the page. Enter opens the selected folder or clears a
-file selection. Ctrl+C copies the display name. Press Shift+F10 or
+last rows on the page. Enter opens the selected folder or toggles
+the file preview. Ctrl+C copies the display name. Press Shift+F10 or
 the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages

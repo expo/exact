@@ -125,8 +125,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   number. Hide the selection and its actions while the entry is filtered out.
   Arrow keys move one row. Home and End reveal the first and last
   row on the page.
-  Focus the selection action so Enter opens a selected folder. With
-  the packaged clipboard grant, copy only the selected display name.
+  Focus **Open** for a folder and **Preview** for a file. Enter and
+  the first shortcut menu command open the folder or toggle the file
+  preview. Escape closes a preview and keeps the file selected.
+  With the packaged clipboard grant, copy only the selected display name.
   [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
 - **Open a dropped folder.** An embedding with `folder-drop` and
@@ -402,8 +404,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     alongside the 32 tracks. Match every entry to an exact selected
     filename once. Refuse partial matches, extras, repeats, names
     with equal uppercase forms, directives and path syntax. Open only
-    the original selected paths. Never pass playlist text to a file
-    or network API. [Check](../host/windows/tests/player/app.rs)
+    the original selected paths. Never use playlist text as a file
+    path or URL. [Check](../host/windows/tests/player/app.rs)
     unselected siblings, Unicode, extra entries and the track limit.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
@@ -606,6 +608,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   on the worker and publish only to an absent destination. No path or
   acknowledgment enters the plan. [Check the grant, focus interval,
   duplicate request and competing file](../host/windows/tests/window.rs).
+  - A media display can additionally offer `.m3u8` by registering
+    [the selected filenames](../host/windows/src/playlist.rs) for
+    this window. Require the same complete permutation on export as
+    on import. Include only filenames. Keep video, time and seek
+    support when enabling text export. Check [a saved queue with
+    video](../host/windows/tests/player/app.rs), a missing selection,
+    a stale press and an occupied filename.
 - **One application owner.** Use LLP 1172.017 E11 and LLP 1212.000 D1. The app owns shared facts and durable writes. Each session owns its router, viewport, focus, capture, scroll offsets, presentation and live edit. Navigation causes zero writes or wakes in another window. Both windows see an app-scoped write within one commit. Close A during a reply and verify that B continues without duplicate work. Keep the preview single-window until these checks pass.
 - **Input at acquisition.** Publish the displayed window, revision, target
   identities, clips and physical transform as one immutable result. Capture

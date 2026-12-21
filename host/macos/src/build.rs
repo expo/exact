@@ -701,27 +701,17 @@ fn build_compiled(
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
         Archive::Built(archive)
     } else {
-        let emit = if reuse_host || share {
-            exact_core_link::emit_appkit_development
-        } else {
-            exact_core_link::emit_appkit
-        };
-        let mut links_source = emit(
-            plan,
-            selected.archive_plan.images,
-            selected.archive_plan.tier2,
-            selected.native_hints,
-            selected.scene_admission,
-        )
-        .map_err(|e| {
-            let raw = e.to_string();
-            match format_refusal_guidance(&raw).1 {
-                Some(hint) => {
-                    format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}")
+        let mut links_source = selected
+            .core_links(plan, reuse_host || share)
+            .map_err(|e| {
+                let raw = e.to_string();
+                match format_refusal_guidance(&raw).1 {
+                    Some(hint) => {
+                        format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}")
+                    }
+                    None => format!("exact-core-link did not admit plan whole: {raw}"),
                 }
-                None => format!("exact-core-link did not admit plan whole: {raw}"),
-            }
-        })?;
+            })?;
         if delivery_json.is_some() {
             exact_core_link::enable_plan_updates(&mut links_source);
         }

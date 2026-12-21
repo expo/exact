@@ -298,6 +298,70 @@ fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
 
 mod turn;
 
+fn click(app: &mut Display<Playlist>, name: &str) {
+    let node = app.host.find(name).expect(name);
+    let rect = app
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|c| c.node == node)
+        .unwrap()
+        .rect;
+    for event in [
+        Input::Down(rect.x + 6, rect.y + 6),
+        Input::Up(rect.x + 6, rect.y + 6),
+    ] {
+        app.dispatch(event, |frame, _| Ok(frame)).unwrap();
+    }
+}
+
+#[test]
+fn seeded_save_playlist_exports_only_the_selected_filenames_in_live_order() {
+    let root = tempfile::tempdir().unwrap();
+    let [a, b, c] = ["夜 空.MP4", "Second.wav", "Third.mp3"].map(|name| {
+        let file = root.path().join(name);
+        std::fs::write(&file, [0; 8]).unwrap();
+        file
+    });
+    let open = |paths: &[PathBuf]| {
+        let mut app = Display::with_calls(
+            plan().unwrap(),
+            Playlist::open(paths).unwrap(),
+            (640, 600),
+            96,
+            || {},
+        )
+        .unwrap();
+        app.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
+        app
+    };
+    let mut app = open(&[a.clone(), b.clone(), c.clone()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.host.on_text_export(move |name, text| {
+        assert_eq!(name, "Playlist.m3u8");
+        tx.send(text.to_owned()).unwrap();
+    });
+    click(&mut app, "queue-2");
+    assert!(rx.try_recv().is_err());
+    click(&mut app, "save-playlist");
+    let text = rx.try_recv().unwrap();
+    assert_eq!(text, "夜 空.MP4\nThird.mp3\nSecond.wav\n");
+    assert!(rx.try_recv().is_err());
+    assert!(app.host.find("video").is_some());
+    let path = root.path().join("Saved.m3u8");
+    std::fs::write(&path, text).unwrap();
+    let mut again = open(&[b.clone(), path, c, a]);
+    click(&mut again, "next");
+    assert_eq!(again.host.title(), Some("Third — Player"));
+    let mut repeated = open(&[b.clone(), b]);
+    assert!(repeated.host.find("save-playlist").is_none());
+    assert!(repeated.host.find("save-limit").is_some());
+    click(&mut repeated, "next");
+    assert_eq!(repeated.host.title(), Some("Second — Player"));
+}
+
 #[test]
 fn seeded_play_next_keeps_the_current_load_and_uses_track_identity() {
     let root = tempfile::tempdir().unwrap();
@@ -311,24 +375,6 @@ fn seeded_play_next_keeps_the_current_load_and_uses_track_identity() {
     let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
     let show = |frame, _| Ok(frame);
     app.dispatch(Input::Expose, show).unwrap();
-    let click = |app: &mut Display<Playlist>, name| {
-        let node = app.host.find(name).expect(name);
-        let rect = app
-            .host
-            .presented()
-            .unwrap()
-            .controls
-            .iter()
-            .find(|c| c.node == node)
-            .unwrap()
-            .rect;
-        for event in [
-            Input::Down(rect.x + 6, rect.y + 6),
-            Input::Up(rect.x + 6, rect.y + 6),
-        ] {
-            app.dispatch(event, show).unwrap();
-        }
-    };
     let key = |app: &mut Display<Playlist>, name| {
         app.dispatch(Input::Stroke(name, Held::default(), false), show)
             .unwrap();

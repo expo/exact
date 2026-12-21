@@ -698,8 +698,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   guard let draft = (scroll?.documentView ?? view) as? MacDraftEditor else { return false }
   let policy = node.flags & SceneFlag.fieldPolicy != 0
   let enabled = !disabled && !inert
-  let editable = enabled && node.flags & SceneFlag.fieldReadonly == 0
-    && (!policy || node.flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0)
+  let editable = enabled && macFieldAllowsEditing(node.flags)
   draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0 && node.flags & SceneFlag.fieldChange != 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
