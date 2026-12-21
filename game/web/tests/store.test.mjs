@@ -29,7 +29,8 @@ describe('the page store interface', () => {
     ]);
   });
 
-  test('keep captures controls and matching settings before awaiting the save, in one blob', async () => {
+  test('keep captures matching settings before awaiting the save, in one blob, and nothing of the devices', async () => {
+    // A key and a contact the page holds: the world holds their actions, and a save holds nothing of the devices (LLP 1183.000 F5).
     const writes = [], held = new Set(['KeyD']), contacts = new Map([[7, { view: 0, position: [10, 20] }]]);
     const storage = {
       status: {}, get: async () => undefined, put: async (name, bytes) => writes.push([name, bytes]),
@@ -41,14 +42,11 @@ describe('the page store interface', () => {
     const controls = kept.controls({ request, release() {}, held, contacts, stop() {} });
     const pending = controls.keep();
     await Promise.resolve();
-    held.clear(); contacts.clear();
     answer(Uint8Array.of(1, 2, 3));
     await pending;
     assert.equal(writes.length, 1);
     const stored = unpack(writes[0][1]);
-    assert.deepEqual(stored.resume.actions, ['right']);
-    assert.deepEqual(stored.resume.contacts, [{ view: 0, position: [10, 20] }]);
-    assert.deepEqual(stored.resume.settings, { keys: { KeyD: 'right' }, volumes: {} });
+    assert.deepEqual(stored.resume, { settings: { keys: { KeyD: 'right' }, volumes: {} } });
     await assert.rejects(controls.keep('settings'), /save and settings names are distinct/);
   });
 
@@ -63,7 +61,7 @@ describe('the page store interface', () => {
     };
     const kept = await page({}, { save: 'save', settings: 'settings' }, storage);
     assert.deepEqual(kept.keys, { KeyD: 'right' });
-    assert.deepEqual(kept.controls({ request() {}, release() {}, held: new Set(), contacts: new Map(), stop() {} }).settings().volumes, { master: 800 });
+    assert.deepEqual(kept.controls({ request() {}, release() {}, stop() {} }).settings().volumes, { master: 800 });
   });
 
   async function settingsAfterKeep(seedEmbeddedWins) {
@@ -81,12 +79,12 @@ describe('the page store interface', () => {
       },
     };
     const controls = (await page({ KeyA: 'left' }, { save: 'save', settings: 'settings' }, storage))
-      .controls({ request: async () => Uint8Array.of(7, 8, 9), release() {}, held: new Set(), contacts: new Map(), stop() {} });
+      .controls({ request: async () => Uint8Array.of(7, 8, 9), release() {}, stop() {} });
     await controls.keep();
     await controls.rebind({ KeyD: 'right' });
     await controls.volume('master', 725);
     const relaunched = await page({}, { save: 'save', settings: 'settings' }, storage);
-    const settings = relaunched.controls({ request() {}, release() {}, held: new Set(), contacts: new Map(), stop() {} }).settings();
+    const settings = relaunched.controls({ request() {}, release() {}, stop() {} }).settings();
     assert.deepEqual([...relaunched.stored.save], [7, 8, 9]);
     assert.deepEqual(settings, { keys: { KeyD: 'right' }, volumes: { master: 725 } });
   }
@@ -210,7 +208,7 @@ describe('the page store interface', () => {
       assert.equal(kept.stored, null);
       assert.equal(kept.error.code, 'E0743');
       assert.deepEqual(dropped, [badName]);
-      await kept.controls({ request() { throw Error('no game'); }, release() {}, held: new Set(), contacts: new Map(), stop() {} }).forget();
+      await kept.controls({ request() { throw Error('no game'); }, release() {}, stop() {} }).forget();
       assert.deepEqual(dropped, [badName]);
       assert.equal(kept.stored, null);
     }
