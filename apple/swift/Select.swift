@@ -28,16 +28,17 @@ extension SessionView {
     let current = snapshot.text(id)
     var options: [(label: String, value: String, disabled: Bool)] = []
     for child in snapshot.children(id) {
-      let (label, explicit) = (snapshot.text(child), snapshot.name(child))
-      let value = explicit.isEmpty ? label : explicit
-      if !value.isEmpty {
-        let disabled = (snapshot.node(child)?.flags ?? 0) & SceneFlag.disabled != 0
-        options.append((label.isEmpty ? value : label, value, disabled))
-      }
+      let label = snapshot.text(child)
+      // An empty value still has a label row. Only a missing row uses the title.
+      let explicit: ExactSceneLabel? = snapshot.row(child, .label)
+      let value = explicit == nil ? label : snapshot.name(child)
+      let disabled = (snapshot.node(child)?.flags ?? 0) & SceneFlag.disabled != 0
+      options.append((label.isEmpty ? value : label, value, disabled))
     }
     select.isEnabled = node.flags & SceneFlag.disabled == 0
     let chosen =
-      options.firstIndex { $0.value == current } ?? (current.isEmpty ? options.indices.first : nil)
+      options.firstIndex { $0.value == current }
+      ?? options.firstIndex { !$0.disabled } ?? options.indices.first
     let actions = options.enumerated().map { index, option in
       UIAction(
         title: option.label, attributes: option.disabled ? .disabled : [],

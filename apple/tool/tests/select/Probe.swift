@@ -10,7 +10,8 @@ final class Snapshot {
   var options: [UInt32] = [2, 3]
   func children(_ id: UInt32) -> [UInt32] { options }
   func text(_ id: UInt32) -> String { id == 1 ? value : id == 2 ? "Landscape" : "Portrait" }
-  func name(_ id: UInt32) -> String { id == 2 ? "l" : "p" }
+  var portraitValue: String? = "p"
+  func name(_ id: UInt32) -> String { id == 2 ? "l" : portraitValue ?? "" }
   func font(_ id: UInt32) -> Float? { size }
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 1 { return select }
@@ -19,6 +20,7 @@ final class Snapshot {
     return option
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .label && (id == 2 || portraitValue != nil) { return ExactSceneLabel() as? T }
     if table == .fieldinsets { return insets as? T }
     if table == .textstyle { return style as? T }
     return table == .textcolour ? ink as? T : nil
@@ -136,7 +138,7 @@ struct Probe {
     precondition(button.titleLabel!.font.pointSize == 23)
     scene.value = "other"
     sync()
-    precondition(button.currentTitle == "other")
+    precondition(button.currentTitle == "Portrait")
     scene.options = [2]
     scene.value = "l"
     sync()
@@ -179,5 +181,17 @@ struct Probe {
       button.configuration == nil && button.configurationUpdateHandler == nil
         && button.currentTitle == nil)
     precondition(host.choices == ["p"])
+
+    scene.options = [2, 3]
+    scene.portraitValue = ""
+    sync()
+    precondition(button.currentTitle == "Portrait")
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices.last == "")
+    scene.portraitValue = nil
+    sync()
+    precondition(button.currentTitle == "Portrait", "skip the disabled first option")
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices.last == "Portrait")
   }
 }
