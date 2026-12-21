@@ -34,8 +34,9 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     if let target = request?.input.target,
       target.node != id || target.generation != node.generation || self.host !== host
     {
-      request?.picker?.dismiss(animated: false)
+      let picker = request?.picker
       request = nil
+      picker?.dismiss(animated: false)
     }
     self.host = host
     let label = snapshot.name(id)
@@ -57,8 +58,9 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    guard request?.picker === controller else { return }
-    request = nil
+    guard let request, request.picker === controller else { return }
+    self.request = nil
+    deliver(request.input, "", events: [.filecancel])
   }
 
   func documentPicker(
@@ -73,19 +75,16 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
       let result = await Task.detached(priority: .userInitiated) {
         try PickedFiles.copy(urls, under: FileManager.default.temporaryDirectory)
       }.result
-      defer {
-        if self?.request === request { self?.request = nil }
-      }
+      let current = self?.request === request
+      if current { self?.request = nil }
       switch result {
       case .failure(let error):
-        guard let self, self.request === request, self.window != nil else { return }
+        guard current, let self, self.window != nil else { return }
         self.setTitle(error.localizedDescription, for: .normal)
         UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
       case .success(let files):
-        guard self?.request === request, self?.deliver(request.input, files.payload) == true else {
-          let directory = files.directory
-          Task.detached { try? FileManager.default.removeItem(at: directory) }
-          return
+        if !current || self?.deliver(request.input, files.payload) != true {
+          Task.detached { try? FileManager.default.removeItem(at: files.directory) }
         }
       }
     }

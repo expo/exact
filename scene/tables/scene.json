@@ -6133,6 +6133,10 @@
     [
       "history-swipe",
       47
+    ],
+    [
+      "file-cancel",
+      48
     ]
   ],
   "geometry_events": [
