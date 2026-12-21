@@ -404,7 +404,7 @@ impl Markdown {
                         return None;
                     }
                     let line = crate::content(text.line(n));
-                    let (_, marker) = md::heading(&line.to_string())?;
+                    let (_, marker) = md::heading_bytes(line.bytes())?;
                     Some(text.char_to_utf16_cu(text.line_to_char(n)) + marker)
                 };
                 let mut hashes = chunk.match_indices('#');

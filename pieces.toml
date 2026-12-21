@@ -3944,6 +3944,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [16, "Hold the reading line through measurement and correct a keyed scroll once on the shared display (LLP 1197 D1)."],
   [207, "Paint a horizontal range and commit its captured or keyboard adjustment through the shared form edit path (LLP 1197 D1)."],
   [7, "Settle a beforeunload veto and explicit close on the shared display for Windows (LLP 1197 D1)."],
   [44, "Check consent and terminal success on the same local POST before signaling the window (LLP 1197 D1)."],

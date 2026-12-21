@@ -478,6 +478,32 @@ functions. Prepare the document with a conditional resource and offer
 the save button only when the result is ready. Only the new press can
 open the picker.
 
+## Choose a file at launch
+
+Enable `file-picker` on `exact-windows`. Wrap the dialog and the
+window in one call to `run_desktop`. It shows startup errors under
+the supplied title and keeps UI Automation working when the dialog
+gives way to the window.
+
+```rust
+fn main() -> Result<(), String> {
+    exact_windows::run_desktop("Sheet", || {
+        let file = exact_windows::choose_file("Open a table", ("Tables", "*.tsv;*.csv"))
+            .map_err(|error| error.to_string())?;
+        let Some(path) = file else { return Ok(()) };
+        open_table(&path)
+    })
+}
+```
+
+Cancel returns `Ok(None)`. In `open_table`, check the selected
+path and file contents just as you would a path argument.
+The filter helps people find a file. It cannot validate a file.
+
+Use `choose(title, Some(filter))` for multiple files and
+`choose(title, None)` for one folder. Both return an empty list
+on cancellation.
+
 ## Read a conversation offline
 
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
@@ -522,6 +548,14 @@ it without moving the list. Selecting another message starts at the
 top. To give each message its own scroll position in Contract, key
 the reading pane by message number and focus its scroll box.
 
+Choose **Read thread** or press Ctrl+R outside the search field
+to read consecutive messages. Clear any search and turn off
+**Replies only** first. Page Up and Page Down move through the
+text, even within one long reply. Home and End go to the beginning
+and end. **Details** opens that message for images, copying or
+export. Escape returns to the message where you started reading.
+Ctrl+F starts a new search.
+
 Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse the
 conversation. **Back to results** or Ctrl+Enter takes you back to the
@@ -563,7 +597,8 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 .\target\release\exact-sheet.exe
 ```
 
-Open the [market sample](../../apps/sheet/Market.tsv) with no arguments.
+Choose one local TSV or CSV file, or pass its path at launch.
+For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
 Select B2 and enter `=20+20` in **New value or formula**. Press Tab
 and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its

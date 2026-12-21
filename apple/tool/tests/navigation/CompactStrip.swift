@@ -15,6 +15,12 @@ private final class ResizingStrip: MountedScroll {
     host!.revealElement([(54, UInt32(tag)), (55, dx.bitPattern), (56, dy.bitPattern)])
   }
 
+  func reveal(_ x: CGFloat, _ y: CGFloat) {
+    host!.snapshot!.target = CGPoint(x: x, y: y)
+    host!.revealElement([(16, 14)])
+    FoldHostProbeMain.check(contentOffset == CGPoint(x: x, y: y), "reveal missed its target")
+  }
+
   func checkReturnToClamp(_ pixel: CGFloat, resize: (CGFloat, CGFloat, CGFloat) -> Void) {
     func roundTrip(_ action: () -> Void) -> CGFloat {
       resize(374, 565, 673)
@@ -42,6 +48,11 @@ private final class ResizingStrip: MountedScroll {
       FoldHostProbeMain.check(contentOffset.y == 33, "inspector did not return to the limit")
     }
     FoldHostProbeMain.check(command == 33, "relative command restored the old inspector row")
+    let revealed = roundTrip {
+      reveal(0, 31)
+      reveal(0, 33)
+    }
+    FoldHostProbeMain.check(revealed == 33, "reveal restored the old inspector row")
     let sideways = roundTrip {
       motion = .dragging
       contentOffset.x = pixel
@@ -229,6 +240,25 @@ extension FoldHostProbeMain {
     check(strip.contentOffset.x == 8, "relative command missed the strip")
     strip.scrollBy(2, 0)
     check(strip.contentOffset.x == 10, "strip did not return to the limit")
+    resize(375, 283)
+    strip.contentOffset.x = 54
+    resize(648, 10)
+    strip.contentOffset.x += pixel
+    host.snapshot!.target = CGPoint(x: 20, y: 4)
+    let settled = strip.originWrites
+    host.revealElement([(31, 14)])
+    check(strip.originWrites == settled, "nearest interrupted a bounce over a visible card")
+    strip.contentOffset.x = 10
+    resize(375, 54)
+    resize(648, 10)
+    strip.reveal(8, 0)
+    // Only ten of the requested hundred points fit in the inner strip.
+    parent.contentSize = strip.contentSize
+    host.snapshot!.parents[11] = 12
+    host.snapshot!.target = CGPoint(x: 100, y: 0)
+    host.revealElement([(16, 14)])
+    check(
+      strip.contentOffset.x == 10 && parent.contentOffset.x == 90, "nested reveal missed the card")
     resize(375, 283)
     // End a swipe at the same offset UIKit chose during the resize.
     for motion in [ResizingStrip.Motion.dragging, .decelerating, .tracking, .idle] {
