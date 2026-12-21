@@ -114,3 +114,48 @@ fn seeded_repeated_device_loss_during_arrival_is_refused_in_five_attempts() {
         assert_eq!(attempts, 5, "{pictures} pictures took {attempts} attempts");
     }
 }
+
+/// A timing run counts the turns its start is still being written in, which
+/// draw nothing.
+#[test]
+fn a_timing_run_counts_the_turns_its_start_arrives_in() {
+    let options = Options {
+        title: "arrival",
+        start: Start::<Drift>::new(exact_game_web_fixture::IDENTITY, DriftArgs::default()),
+        bindings: Some(exact_game_drift::bindings()),
+        size: [64.0; 2],
+    };
+    let mut session = options.start.session(None).unwrap();
+    let (catalogue, records) = pictures(64);
+    session
+        .shelve(catalogue, sprites, exact_game_2d::arrive)
+        .unwrap();
+    for (digest, record) in records {
+        session.record(digest, record).unwrap();
+    }
+    session.attach(VIEW, [64.0; 2], 1.0).unwrap();
+    session.layer_bound(SIDE * 4).unwrap();
+    let mut world = World::new(session, options.bindings, Box::new(Count::default())).unwrap();
+    world.timing = true;
+    let tick = std::time::Duration::from_nanos(16_666_667);
+    for turn in 1..=3 {
+        world.turn(tick * turn).unwrap();
+        assert!(
+            !world.session.arrived(),
+            "the start arrived in {turn} turns"
+        );
+    }
+    let (events, rx) = std::sync::mpsc::channel();
+    events.send(exact_game_native::Event::Close).unwrap();
+    let exact_game_native::Note::Closed(summary) = world.run(rx) else {
+        panic!("the world did not close");
+    };
+    let expected = std::collections::BTreeMap::from([("start arriving", 3)]);
+    assert!(
+        summary.frames == 0 && summary.turns == 3 && summary.skipped == expected,
+        "3 turns arriving counted {:?} with {} frames in {} turns",
+        summary.skipped,
+        summary.frames,
+        summary.turns
+    );
+}
