@@ -69,7 +69,7 @@ pub(crate) struct Status {
     untaken: Mutex<VecDeque<Refusal>>,
     saved: Mutex<Option<Vec<u8>>>,
     aside: Mutex<Option<Vec<u8>>>,
-    fault_sink: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    fault_sink: Mutex<Option<crate::FaultSink>>,
     #[cfg(all(target_vendor = "apple", exact_world_snapshot))]
     pub(crate) snapshot_sink: Arc<exact_gpu_metal::SnapshotSink>,
 }
@@ -85,7 +85,7 @@ impl Status {
     /// Records a refusal as the latest, and for the view to take while fewer
     /// than [`MAX_PENDING_REFUSALS`] wait. Recoverable refusals do not fire
     /// the terminal fault sink (LLP 1225.004 D4).
-    pub(crate) fn set_fault_sink(&self, sink: Option<Arc<dyn Fn(&str) + Send + Sync>>) {
+    pub(crate) fn set_fault_sink(&self, sink: Option<crate::FaultSink>) {
         *lock(&self.fault_sink) = sink;
     }
     pub(crate) fn refuse(&self, why: Refusal) {

@@ -237,7 +237,7 @@ fn render_offscreen_metal(spec: &GameSpec, bundle: &[u8]) -> (Vec<u8>, String) {
             for reply in device.poll() {
                 match reply.body {
                     ReplyBody::Committed => committed = true,
-                    ReplyBody::Readback { id, bytes, .. } if id == 0 => {
+                    ReplyBody::Readback { id: 0, bytes, .. } => {
                         last_pixels = Some(bytes);
                         got_readback = true;
                     }

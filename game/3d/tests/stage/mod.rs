@@ -390,10 +390,10 @@ pub fn on_ground(point: Vec3, sun: Vec3) -> Vec3 {
 /// middle in the float scene.
 pub fn planes(stage: Stage, turn: f32, long: f32, faults: &[SolidsFault]) -> Option<[f32; 4]> {
     let mut stage = stage;
-    for n in 0..4 {
+    for (n, item) in stage.items.iter_mut().enumerate().take(4) {
         let mut plane = Item::new(PANE, OWN + n as u32, [-6.0 + 4.0 * n as f32, 0.0, 0.0]);
         (plane.turn, plane.scale) = (turn, [1.0, 1.0, long * 0.5]);
-        stage.items[n] = plane;
+        *item = plane;
     }
     stage.count = 4;
     stage.height = 10.0;

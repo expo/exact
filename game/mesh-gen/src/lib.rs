@@ -722,7 +722,7 @@ impl MeshBuilder {
         }
         for l in 0..lobes {
             let frac = l as f32 / lobes as f32;
-            let phi = frac * TAU * 1.618_034 + rand01() * 0.75;
+            let phi = frac * TAU * core::f32::consts::GOLDEN_RATIO + rand01() * 0.75;
             let elev = (rand01() * 1.45 - 0.48).clamp(-0.52, 0.94);
             let dist = if l == 0 {
                 radius * 0.12

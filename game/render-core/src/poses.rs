@@ -99,13 +99,14 @@ struct Range {
 
 fn update_page(page: &mut ([u64; 64], u16), lo: u32, hi: u32, set: bool) -> usize {
     let mut delta = 0usize;
-    for w in (lo >> 6) as usize..=((hi - 1) >> 6) as usize {
+    let (first, last) = ((lo >> 6) as usize, ((hi - 1) >> 6) as usize);
+    for (w, word) in (first..).zip(&mut page.0[first..=last]) {
         let w_lo = (w as u32) << 6;
         let (s, e) = (lo.saturating_sub(w_lo), (hi - w_lo).min(64));
         let mask = (u64::MAX << s) & (u64::MAX >> (64 - e));
-        let old = page.0[w];
+        let old = *word;
         delta += if set { !old & mask } else { old & mask }.count_ones() as usize;
-        page.0[w] = if set { old | mask } else { old & !mask };
+        *word = if set { old | mask } else { old & !mask };
     }
     page.1 = if set {
         page.1 + delta as u16
