@@ -11,7 +11,7 @@ fn seeded_intl_static_global_member_is_a_reference() {
 #[test]
 fn browser_map_rebases_utf16_columns_after_edits() {
     let mut writer = crate::MapWriter::default();
-    writer.copy("a𐐀");
+    writer.copy("\u{feff}a𐐀");
     writer.remove(":b\r\n ");
     writer.copy("c");
     writer.remove("!");
@@ -32,8 +32,8 @@ fn browser_map_rebases_utf16_columns_after_edits() {
     assert_eq!(
         read(lines.next().unwrap()),
         [
-            (0, Some((0, 0))),
-            (1, Some((0, 1))),
+            (0, Some((0, 1))),
+            (1, Some((0, 2))),
             (3, Some((1, 1))),
             (4, None),
             (7, Some((1, 3))),
@@ -42,6 +42,19 @@ fn browser_map_rebases_utf16_columns_after_edits() {
     assert_eq!(read(lines.next().unwrap()), [(0, Some((2, 0)))]);
     assert_eq!(read(lines.next().unwrap()), [(0, Some((3, 0)))]);
     assert!(lines.next().is_none());
+}
+
+#[test]
+fn erasing_a_type_can_join_two_breaks_into_one_crlf() {
+    let mut writer = crate::MapWriter::default();
+    writer.copy("\r");
+    writer.remove("type Example = string;");
+    writer.copy("\nz");
+    let map = writer.finish("app.ts");
+    let mut offsets = [0; 5];
+    let second = map.mappings.strip_prefix(';').unwrap();
+    assert_eq!(super::decode_segment(second, &mut offsets), Some(4));
+    assert_eq!(offsets, [0, 0, 2, 0, 0]);
 }
 
 #[test]

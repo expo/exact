@@ -1,4 +1,4 @@
-//! private source positions shared by the native and web build tools.
+//! Private source positions shared by the native and web build tools.
 
 use crate::{bundle_error, BuildError};
 use std::fs;
@@ -27,9 +27,13 @@ pub struct SourceMap {
 #[derive(Default)]
 pub struct MapWriter {
     mappings: String,
-    // generated column, source index (always zero), original line and original column.
+    // Generated column, source index (always zero), original line and original column.
     position: [i64; 4],
     previous: [i64; 4],
+    has_output: bool,
+    // Erasing a type can bring a CR and LF together across two copies.
+    original_cr: bool,
+    generated_cr: bool,
 }
 
 impl MapWriter {
@@ -44,17 +48,17 @@ impl MapWriter {
     }
 
     fn advance(&mut self, text: &str, original: bool, generated: bool) {
-        let mut chars = text.chars().peekable();
-        while let Some(ch) = chars.next() {
+        for ch in text.chars() {
+            // The browser consumes one leading byte order mark before parsing.
+            let leading_mark = !self.has_output && ch == '\u{feff}';
+            self.has_output |= generated;
+            let generated = generated && !leading_mark;
             if matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
-                if ch == '\r' {
-                    chars.next_if_eq(&'\n');
-                }
-                if original {
+                if original && (ch != '\n' || !self.original_cr) {
                     self.position[2] += 1;
                     self.position[3] = 0;
                 }
-                if generated {
+                if generated && (ch != '\n' || !self.generated_cr) {
                     self.mappings.push(';');
                     self.position[0] = 0;
                     self.previous[0] = 0;
@@ -70,6 +74,12 @@ impl MapWriter {
                 if generated {
                     self.position[0] += width;
                 }
+            }
+            if original {
+                self.original_cr = ch == '\r';
+            }
+            if generated {
+                self.generated_cr = ch == '\r';
             }
         }
     }
@@ -99,16 +109,18 @@ impl MapWriter {
     }
 }
 
-// esbuild composes only our own maps. an authored directive might point
+// esbuild composes only our own maps. An authored directive might point
 // outside the staged graph, or claim a different original file.
 pub(crate) fn stage(path: &Path, js: &str, map: &SourceMap) -> Result<(), BuildError> {
+    // Give esbuild the same first column the browser sees.
+    let js = js.strip_prefix('\u{feff}').unwrap_or(js);
     let js = crate::snapshot::strip_map_directives(js)?;
     let target = path.with_extension("mjs.map");
     let name = target
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| bundle_error("missing module name"))?;
-    // esbuild treats sources as urls. carry only the staged module name
+    // esbuild treats sources as URLs. Carry only the staged module name
     // through composition, then restore the exact path from the input graph.
     let staged = serde_json::json!({
         "version": 3, "sources": [name], "names": map.names, "mappings": map.mappings
@@ -151,7 +163,7 @@ pub(crate) fn compose(
             .clone();
     }
     if !account {
-        // the local-module factory adds one line before the bundle.
+        // The local-module factory adds one line before the bundle.
         map.mappings.insert(0, ';');
     }
     *maps = vec![map];
