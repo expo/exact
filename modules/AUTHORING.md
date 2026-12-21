@@ -281,6 +281,13 @@ To use the example declaration, import
 `await describeMeter({ label: "A" })`. Use `Uint8Array` for bytes.
 Keep subscriptions, published values and view bindings in Contract.
 
+On iOS and macOS, a Swift operation can throw `ModuleCallError.busy` or
+`ModuleCallError.invalidArgument`. In an app session, check the rejected
+error's `code` in TypeScript or `Failure.code` in Contract for `busy` or
+`invalidArgument`. For example, offer a retry for `busy`. The resource,
+field and detail stay private. Other Swift errors have no TypeScript code
+and use `error` in Contract.
+
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
 `answer call "read" with "A"`. This answers every call to `read` in the
