@@ -79,7 +79,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     let signed = stage.join("signed.apk");
     fs::write(&signed, b"last good build").unwrap();
     fs::write(stage.join("app.json"), b"{").unwrap();
-    let error = package(&sdk, &stage, &stage).unwrap_err();
+    let error = package(&sdk, &stage, &stage, &signed, None).unwrap_err();
     assert!(error.contains("app.json"), "{error}");
     assert_eq!(fs::read(&signed).unwrap(), b"last good build");
     // Updating an archive can retain old code, even if the staged files have changed.
@@ -93,7 +93,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
             .status()
             .unwrap()
             .success());
-        let error = package(&sdk, &stage, &stage).unwrap_err();
+        let error = package(&sdk, &stage, &stage, &signed, None).unwrap_err();
         assert!(
             error.contains("unsigned.apk") && error.contains(entry),
             "{error}"
@@ -106,7 +106,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         stage.join("dex/classes3.dex"),
     )
     .unwrap();
-    let error = package(&sdk, &stage, &stage).unwrap_err();
+    let error = package(&sdk, &stage, &stage, &signed, None).unwrap_err();
     assert!(error.contains("contiguous"), "{error}");
     assert_eq!(fs::read(signed).unwrap(), b"last good build");
     assert_eq!(fs::read(stage.join("unsigned.apk")).unwrap(), original);
