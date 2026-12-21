@@ -225,10 +225,11 @@ extension SessionView {
       #endif
       #if NAVIGATION
         if self.barsMoving(ignoringPushes: true) { return }
-        let takePushLayout = self.isPushing(self.pendingPushOwner)
+        let takeOwnerLayout = self.pendingResizeLayout || self.isPushing(self.pendingPushOwner)
+        self.pendingResizeLayout = false
         self.pendingPushOwner = nil
       #else
-        let takePushLayout = false
+        let takeOwnerLayout = false
       #endif
       CFRunLoopObserverInvalidate(observer)
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
@@ -280,6 +281,7 @@ extension SessionView {
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       self.acknowledgement = nil
+      setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
@@ -298,14 +300,14 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
-      let tookPushLayout = takePushLayout && accepted
-      if tookPushLayout { self.take() }
+      let tookOwnerLayout = takeOwnerLayout && accepted
+      if tookOwnerLayout { self.take() }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookPushLayout { self.take() }
+        if !tookOwnerLayout { self.take() }
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT
@@ -316,6 +318,7 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
+    setViewportAck(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
     if flushOwnerLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }

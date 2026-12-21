@@ -1362,7 +1362,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
 }
 @MainActor private func prepareTabStack(_: some UIView, _: UInt32, _: [ExactSceneEntry]) {}
-private func hidesNavigationBar(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
+func hidesNavigationBar(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
 private func needsFullscreenBackdrop(_: some UIView, _: UInt32) -> Bool { false }
 private func tabBarOwnsOutletHook(_: some UIView, _: UInt32) -> Bool { false }
 private func layoutTabBarHostHook(_: some UIView) {}

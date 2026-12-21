@@ -145,6 +145,11 @@ final class SplitHost {
           continue
         }
       }
+      if nav.topViewController == nil, resizingColumns(view),
+        hidesNavigationBar(view, entries.filter { $0.column == col })
+      {
+        nav.isNavigationBarHidden = true
+      }
       nav.setViewControllers(visible, animated: false)
     }
     place(view, outlet, activeCols, frames)
@@ -281,6 +286,7 @@ final class SplitHost {
   }
 }
 
+private func resizingColumns(_: some UIView) -> Bool { false }
 private func emptyDetailFrames<T: UIView>(
   _ host: T, outlet: UInt32, searching: Bool, projected: () -> [CGRect]
 ) -> [CGRect]? { nil }

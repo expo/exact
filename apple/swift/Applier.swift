@@ -240,6 +240,7 @@ final class SessionView: UIView {
       canvasWork = CanvasView.Work()
   #endif
   #if NAVIGATION
+    var pendingResizeLayout = false
     weak var pendingPushOwner: UIViewController?
     var navigation: [UInt32: UINavigationController] = [:],
       controllers: [UInt64: UIViewController] = [:]
@@ -358,6 +359,8 @@ final class SessionView: UIView {
     @inline(__always) func keepsDepartingAttachment(_ layer: CALayer) -> Bool { false }
   #endif
   #if VIEWPORT
+    var acknowledgeViewport: SceneAckHandler?
+    var resizingWindow = false
     var rotatingFrom: CGSize?
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
 
@@ -810,6 +813,7 @@ final class SessionView: UIView {
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
+    setViewportAck(self, nil)
     settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
@@ -1050,6 +1054,8 @@ private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
+typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
+func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
 private func disposeAccess(_: some UIView) {}
 private func disposeVideoViews(_: some UIView) {}
 private func beginHatchDispose(_: some UIView) -> Bool { true }

@@ -1,5 +1,11 @@
 import UIKit
 
+typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
+
+@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
+  if let c = content as? SceneContent { view.scheduleOwnerReport(c) }
+}
+
 enum ProbeTable { case viewmargins }
 enum SceneTable: UInt32 { case controllermargins, scrollposition }
 struct Revision {
@@ -62,6 +68,13 @@ struct ProbeSheets {
 }
 
 extension SessionView {
+  func layoutEntries(containersOnly: Bool) {
+    guard containersOnly, let sidebar = controllers[43]?.viewIfLoaded else { return }
+    controllers[42]?.viewIfLoaded?.frame =
+      bounds.divided(
+        atDistance: sidebar.bounds.width, from: .minXEdge
+      ).remainder
+  }
   func finishSheetDismissal(_ group: UInt32, _ owner: (UInt64, UInt32, UInt32)) {
     fatalError("unexpected sheet dismissal")
   }
@@ -80,6 +93,147 @@ let readsVerticalBarEdge = true
     return raw.uint8Value + 1
   }
   return 0
+}
+
+extension FoldHostProbeMain {
+  static func pendingObserver() -> CFRunLoopObserver {
+    CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0) {
+      _, _ in
+    }
+  }
+
+  static func returningPage() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { FoldHost.detach(from: host) }
+    let root = SceneContent(frame: host.bounds)
+    root.tag = 7
+    root.host = host
+    let page = UIViewController()
+    page.view = root
+    host.controllers[42] = page
+    host.viewport = host.bounds.size
+    let band = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
+    root.addSubview(band)
+    host.addSubview(root)
+    probe_contain()
+    defer { probe_cover() }
+    host.scheduleOwnerReport(root)
+    drainOwnerReports()
+    check(probe_owner().width == 390, "missing initial root measurement")
+    root.removeFromSuperview()
+    window.frame.size.width = 510
+    host.frame = window.bounds
+    host.scheduleViewportUpdate()
+    drainOwnerReports()
+    check(host.viewport.width == 510, "window did not resize under the stack")
+    var committed = false
+    @MainActor func back() {
+      afterFrameCommit {
+        check(
+          root.window != nil && root.bounds.width == 510, "Back did not attach the resized root")
+        check(band.layer.presentation()?.bounds.width == 510, "Back committed the old band width")
+        committed = true
+      }
+      host.acknowledgement = pendingObserver()
+      host.addSubview(root)
+      root.frame = host.bounds
+      window.layoutIfNeeded()
+      host.acknowledgement = nil
+      if host.pendingResizeLayout { band.frame.size.width = CGFloat(probe_owner().width) }
+    }
+    Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in
+      MainActor.assumeIsolated { back() }
+    }
+    let limit = Date(timeIntervalSinceNow: 2)
+    while !committed && Date() < limit {
+      _ = RunLoop.main.run(mode: .default, before: limit)
+    }
+    check(committed, "Back never committed")
+    drainOwnerReports()
+  }
+
+  static func windowTransition() {
+    let screen = ScreenController()
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
+    screen.view.frame = window.bounds
+    window.addSubview(screen.view)
+    let host = SessionView(frame: window.bounds)
+    screen.sessions = [host]
+    screen.view.addSubview(host)
+    defer { FoldHost.detach(from: host) }
+    let page = SceneContent(frame: host.bounds)
+    page.tag = 7
+    page.host = host
+    let detail = UIViewController()
+    detail.view = page
+    host.controllers[42] = detail
+    host.addSubview(page)
+    host.viewport = host.bounds.size
+    probe_contain()
+    defer { probe_cover() }
+    drainOwnerReports()
+    let change = BackTransition(from: screen, to: screen, interactive: false)
+    change.transitionDuration = 0
+    let size = CGSize(width: 678, height: 466)
+    let before = probe_owner_calls()
+    let other = probe_second_calls()
+    let taken = host.takes
+    @MainActor func holdRevision() {
+      let observer = pendingObserver()
+      host.acknowledgement = observer
+      setViewportAck(host) { current, _ in
+        check(current === observer, "resize acknowledged a different revision")
+        host.acknowledgement = nil
+        setViewportAck(host, nil)
+      }
+    }
+    holdRevision()
+    host.nextTake = {
+      check(host.acknowledgement == nil, "the hinge report blocked the window")
+      holdRevision()
+      // The new projection adds a column and narrows the detail.
+      let sidebar = SceneContent(frame: CGRect(x: 0, y: 0, width: 220, height: 466))
+      sidebar.tag = 8
+      sidebar.host = host
+      let primary = UIViewController()
+      primary.view = sidebar
+      host.controllers[43] = primary
+      host.entryByNode[8] = ProbeEntry(visit: 43)
+      host.addSubview(sidebar)
+      host.scheduleOwnerReport(sidebar)
+      host.nextTake = {
+        check(host.acknowledgement == nil, "the window revision blocked the column measurements")
+      }
+    }
+    var completed = false
+    DispatchQueue.main.async {
+      screen.viewWillTransition(to: size, with: change)
+      _ = change.animate(alongsideTransition: nil) { _ in
+        check(host.viewport == size, "window waited past the resize transition")
+        check(
+          probe_owner_calls() == before + 1 && probe_owner().width == 458,
+          "detail used its old column at transition completion")
+        check(probe_second_calls() == other + 1, "new column waited past transition completion")
+        check(host.takes == taken + 2, "the column measurements need one shared publication")
+        completed = true
+      }
+      window.frame.size = size
+      screen.view.frame = window.bounds
+      host.frame = window.bounds
+      host.scheduleOwnerReport(page)
+      host.scheduleViewportUpdate()
+      window.layoutIfNeeded()
+      change.animations.forEach { $0(change) }
+      change.completions.forEach { $0(change) }
+    }
+    drainOwnerReports()
+    check(completed, "the resize coordinator missed completion")
+    check(
+      probe_owner_calls() == before + 1 && probe_second_calls() == other + 1,
+      "the queued callback repeated a consumed measurement")
+  }
 }
 
 extension FoldHostProbeMain {
@@ -635,6 +789,8 @@ extension FoldHostProbeMain {
   }
 
   static func unchangedPlacement() {
+    returningPage()
+    windowTransition()
     windowPadding()
     let old = CGSize(width: 466, height: 678)
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
@@ -649,9 +805,10 @@ extension FoldHostProbeMain {
     probe_set_sample_result(1)
     resize()
     check(host.restoredPlacements == [old], "unchanged placement kept the temporary window size")
-    host.nextTake = { [weak host] in host?.acknowledgement = 1 }
+    let pending = pendingObserver()
+    host.nextTake = { [weak host] in host?.acknowledgement = pending }
     resize()
-    check(host.acknowledgement == 1, "resize did not take the new scene")
+    check(host.acknowledgement === pending, "resize did not take the new scene")
     check(host.restoredPlacements == [old], "pending scene replayed an old placement")
     host.acknowledgement = nil
     host.rotatingFrom = old

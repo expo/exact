@@ -1010,7 +1010,25 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     }
   }
 #endif
+@MainActor func setViewportAck(_ host: SessionView, _ handler: SceneAckHandler?) {
+  host.acknowledgeViewport = handler
+}
+
+private func flushResizedPages(_: some UIView) {}
+@MainActor func resizingColumns(_ view: SessionView) -> Bool { view.resizingWindow }
+
 extension SessionView {
+  func flushWindowResize() {
+    guard viewportUpdatePending, !applyingFieldRevision else { return }
+    // The hinge can still hold a revision. Moving bars and dialogs can defer it.
+    acknowledgeViewport?(acknowledgement, .beforeWaiting)
+    guard acknowledgement == nil, session != nil else { return }
+    resizingWindow = true
+    defer { resizingWindow = false }
+    publishPendingViewport()
+    flushResizedPages(self)
+  }
+
   var viewportCover: Bool {
     session.map(exact_session_viewport_cover) ?? false
   }
