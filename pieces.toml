@@ -3935,6 +3935,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [7, "Settle a beforeunload veto and explicit close on the shared display for Windows (LLP 1197 D1)."],
   [86, "Follow the measured end of a growing passage until the reader scrolls away (LLP 1172.002.001 D4)."],
   [300, "Bound loopback POST replies by record and settle a stopped reader on the owning display (LLP 1016.000 D5)."],
   [28, "Refuse a streamed reply before buffering a single JSON exchange over loopback (LLP 1197 D1)."],
