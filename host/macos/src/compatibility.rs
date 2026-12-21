@@ -17,14 +17,7 @@ pub(super) fn requirements(
     worlds: bool,
 ) -> (bool, Value) {
     let plan = &app.plan;
-    let mut required = select::select_with_modules(
-        plan,
-        config,
-        false,
-        app.packages.local_views(),
-        app.packages.calls,
-    )
-    .capabilities();
+    let mut required = app.select_modules(config, false).capabilities();
     for (selected, binding) in [
         (app.packages.selected(), "packages"),
         (!app.resources.is_empty(), "resources"),
