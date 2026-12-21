@@ -64,15 +64,15 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         r#"{"app":{"id":"com.exact.test","name":"Test"}}"#,
     )
     .unwrap();
-    let plan = Plan::decode(bytes).unwrap();
+    check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
-    let error = link(&sdk, &stage, &stage, dir.path(), &plan).unwrap_err();
+    let error = link(&sdk, &stage, dir.path()).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, &stage, dir.path(), &plan).unwrap();
+    link(&sdk, &stage, dir.path()).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -81,7 +81,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(path, b"replacement").unwrap();
     }
     fs::write(resources.join(HYBRID_PLAN), bytes).unwrap();
-    assert!(!assemble(&sdk, &stage, dir.path(), Some(&resources)).unwrap());
+    assert!(!assemble(&sdk, Some(&stage), dir.path(), Some(&resources)).unwrap());
     let apk = dir.path().join("aligned.apk");
     let list = Command::new(&sdk.zip)
         .args(["list", "-v"])
@@ -115,7 +115,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     let signed = stage.join("signed.apk");
     fs::write(&signed, b"last good build").unwrap();
     fs::write(stage.join("app.json"), b"{").unwrap();
-    let error = package_hybrid_to(&stage, &stage, &signed, None, None).unwrap_err();
+    let error = package_hybrid_to(Some(&stage), &stage, &signed, None, None).unwrap_err();
     assert!(error.contains("app.json"), "{error}");
     assert_eq!(fs::read(&signed).unwrap(), b"last good build");
     // Updating an archive can retain old code, even if the staged files have changed.
@@ -129,7 +129,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
             .status()
             .unwrap()
             .success());
-        let error = package_hybrid_to(&stage, &stage, &signed, None, None).unwrap_err();
+        let error = package_hybrid_to(Some(&stage), &stage, &signed, None, None).unwrap_err();
         assert!(
             error.contains("unsigned.apk") && error.contains(entry),
             "{error}"
@@ -142,10 +142,61 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         stage.join("dex/classes3.dex"),
     )
     .unwrap();
-    let error = package_hybrid_to(&stage, &stage, &signed, None, None).unwrap_err();
+    let error = package_hybrid_to(Some(&stage), &stage, &signed, None, None).unwrap_err();
     assert!(error.contains("contiguous"), "{error}");
     assert_eq!(fs::read(signed).unwrap(), b"last good build");
     assert_eq!(fs::read(stage.join("unsigned.apk")).unwrap(), original);
+}
+
+fn hello_plan(app: &Path, body: &str) -> Plan {
+    let entry = app.join("app.contract");
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello"}}"#,
+    )
+    .unwrap();
+    fs::write(&entry, format!("component Hello:\n  view:\n    {body}\n")).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "android").unwrap()
+    else {
+        panic!("expected an ordinary plan");
+    };
+    plan
+}
+
+#[test]
+fn seeded_source_build_accepts_only_the_fixed_hello_interface() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |body: &str| check_resource_plan(None, &hello_plan(dir.path(), body));
+    check(r#"text "Edited""#).unwrap();
+    for body in [
+        r#"text "Edited" width=80"#,
+        "column:\n      text \"Edited\"",
+    ] {
+        assert!(check(body).unwrap_err().contains("Hello"), "{body}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
+fn source_build_packages_hello_from_checkout() {
+    let (sdk, root) = crate::hybrid_sdk(true).unwrap();
+    crate::windows_host::check_source(&root.unwrap(), &sdk).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let plan = hello_plan(app, r#"text "Hello from source""#);
+    let assets = app.join("staged resources");
+    fs::create_dir_all(assets.join("assets")).unwrap();
+    let bytes = plan.encode();
+    fs::write(assets.join(HYBRID_PLAN), &bytes).unwrap();
+    let apk = app.join("app.apk");
+    let sizes = package_hybrid_to(None, app, &apk, Some(&plan), Some(&assets)).unwrap();
+    assert_eq!(sizes.plan, bytes.len() as u64);
+    if let Some(output) = std::env::var_os("EXACT_ANDROID_TEST_APK") {
+        let mut file = fs::File::create_new(output).unwrap();
+        std::io::copy(&mut fs::File::open(apk).unwrap(), &mut file).unwrap();
+    }
 }
 
 #[test]
@@ -287,7 +338,7 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
     }
     let assemble_stage = |dir: &Path| {
         fs::copy(stage.join("unsigned.apk"), dir.join("unsigned.apk")).unwrap();
-        assemble(&sdk, &stage, &tool_path(dir)?, None)
+        assemble(&sdk, Some(&stage), &tool_path(dir)?, None)
     };
     let scratch = tempfile::tempdir_in(&home).unwrap();
     assert!(assemble_stage(scratch.path()).unwrap());
@@ -308,7 +359,7 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
     let output = home.join("app.apk");
     fs::write(&output, b"last good build").unwrap();
     fs::write(stage.join("app.json"), b"{").unwrap();
-    let error = package_hybrid_to(&stage, &stage, &output, None, None).unwrap_err();
+    let error = package_hybrid_to(Some(&stage), &stage, &output, None, None).unwrap_err();
     assert!(error.contains("app.json"), "{error}");
     assert_eq!(fs::read(output).unwrap(), b"last good build");
     assert!(!stage.join("dex").exists());
@@ -405,7 +456,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
     let scratch = tempfile::tempdir().unwrap();
     let compile = |dir: &Path| {
         fs::copy(stage.join("unsigned.apk"), dir.join("unsigned.apk")).unwrap();
-        assemble(&sdk, &stage, &tool_path(dir)?, None)
+        assemble(&sdk, Some(&stage), &tool_path(dir)?, None)
     };
     assert!(compile(scratch.path()).unwrap());
     let dex = scratch.path().join("payload");
