@@ -410,6 +410,8 @@ macro_rules! native_readers {
             pub(crate) media_time: bool,
             #[cfg(feature = "desktop-audio")]
             pub(crate) media_seek: bool,
+            #[cfg(feature = "desktop-audio")]
+            pub(crate) media_volume: bool,
             #[cfg(feature = "text-export")]
             pub(crate) text_export: bool,
             #[cfg(feature = "range-text")]
@@ -447,6 +449,8 @@ macro_rules! native_readers {
                     media_time: false,
                     #[cfg(feature = "desktop-audio")]
                     media_seek: false,
+                    #[cfg(feature = "desktop-audio")]
+                    media_volume: false,
                     #[cfg(feature = "text-export")]
                     text_export: false,
                     #[cfg(feature = "range-text")]
@@ -563,6 +567,13 @@ impl NativeTables {
     #[cfg(feature = "desktop-audio")]
     pub const fn with_media_seek(mut self, enabled: bool) -> Self {
         self.media_seek = enabled && self.media_time;
+        self
+    }
+
+    /// The presenter applies volume and muted to its own decoder.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_media_volume(mut self, enabled: bool) -> Self {
+        self.media_volume = enabled && self.desktop_audio;
         self
     }
 
@@ -1259,18 +1270,17 @@ pub fn scroll_edges(
     edges
 }
 
-/// A fixed multiline editor is the only owner of the UIKit selection callback.
-/// Dynamic tags can become a different control while retaining the handler.
-pub(super) fn is_textarea(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    node.node_type == crate::vocab::NodeType::TextInput as u8
-        && crate::sites::literal_text(plan, node, crate::vocab::PropId::SemanticTag)
-            == Some("textarea")
+/// Sizing always requires a textarea. Selection also accepts single-line editors
+/// when the product links field events.
+pub(super) fn editor(plan: &Plan, node: &NodesRow, single_line: bool) -> bool {
+    node.node_type == NodeType::TextInput as u8
+        && (single_line
+            || crate::sites::literal_text(plan, node, PropId::SemanticTag) == Some("textarea"))
 }
 
 /// Whether `node_type` is a `<scroll>` or `<list>` node eligible for pull-to-refresh.
 pub fn is_refresh_owner(node_type: u8) -> bool {
-    node_type == crate::vocab::NodeType::ScrollView as u8
-        || node_type == crate::vocab::NodeType::List as u8
+    node_type == NodeType::ScrollView as u8 || node_type == NodeType::List as u8
 }
 
 /// Whether `node` binds a non-`None` `refreshing=` prop.
@@ -1306,10 +1316,11 @@ pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, tables: &Nati
     (tables.desktop_video || is_audio(plan, n))
         && node_bindings(plan, &n).all(|b| {
             b.kind != BindingKind::Prop
-                || matches!(
-                    crate::vocab::PropId::from_wire(b.id),
-                    Some(SemanticTag | Src | Paused | Id | TestId)
-                )
+                || match crate::vocab::PropId::from_wire(b.id) {
+                    Some(SemanticTag | Src | Paused | Id | TestId) => true,
+                    Some(Volume | Muted) => tables.media_volume,
+                    _ => false,
+                }
         })
         && n.handlers.iter().all(|id| match plan.handler(id).event {
             Ended | Error => true,

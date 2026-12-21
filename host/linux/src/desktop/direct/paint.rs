@@ -22,6 +22,17 @@ fn ring(ctx: &Canvas, r: Rect) -> Result<(), String> {
     path(ctx, Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2));
     ctx.stroke().map_err(|e| e.to_string())
 }
+// Balance the opposite inset when there is room to keep the title centered.
+#[cfg(feature = "wayland-routes")]
+fn header_title(bar: Rect, back: i32) -> Rect {
+    let width = if bar.w >= 3 * back {
+        bar.w - 2 * back
+    } else {
+        bar.w - back
+    };
+    Rect::new(back, 0, width, bar.h)
+}
+
 fn layout(ctx: &Canvas) -> pango::Layout {
     let layout = create_layout(ctx);
     layout.set_font_description(Some(&pango::FontDescription::from_string("Sans 10")));
@@ -38,13 +49,13 @@ fn caption(ctx: &Canvas, layout: &pango::Layout, r: Rect) {
 }
 
 pub(super) struct Field {
-    layout: pango::Layout,
+    pub(super) layout: pango::Layout,
     x: i32,
     y: i32,
 }
 
 // Pango identifies a cluster by its byte index and a trailing character count.
-fn cursor_byte(value: &str, index: i32, trailing: i32) -> Option<usize> {
+pub(super) fn cursor_byte(value: &str, index: i32, trailing: i32) -> Option<usize> {
     let mut tail = value.get(usize::try_from(index).ok()?..)?.chars();
     for _ in 0..usize::try_from(trailing).ok()? {
         tail.next()?;
@@ -195,7 +206,7 @@ impl Model {
         let (cursor, anchor, visible) = match editor {
             Some(e) => e.layout_text(&label),
             None => {
-                label.set_text(&c.title);
+                label.set_text(self.field_value(c));
                 (0, 0, false)
             }
         };
@@ -474,10 +485,41 @@ impl Model {
             w as i32 * 4,
         )
         .map_err(|e| e.to_string())?;
-        ctx.set_source_surface(image, 0., 0.)
+        ctx.set_source_surface(image, 0., f64::from(self.bar_height()))
             .map_err(|e| e.to_string())?;
         ctx.paint().map_err(|e| e.to_string())
     }
+    #[cfg(feature = "wayland-routes")]
+    fn draw_header(&self, ctx: &Canvas) -> Result<(), String> {
+        let w = self.viewport.0 as i32;
+        let h = self.bar_height();
+        let bar = Rect::new(0, 0, w, h);
+        fill(ctx, bar, 0xf1f2f4ff)?;
+        let label = layout(ctx);
+        let draw = |text: &str, r: Rect| {
+            ctx.save().map_err(|e| e.to_string())?;
+            path(ctx, r);
+            ctx.clip();
+            label.set_width(r.w.saturating_mul(pango::SCALE));
+            label.set_text(text);
+            caption(ctx, &label, r);
+            ctx.restore().map_err(|e| e.to_string())
+        };
+        let mut title = bar;
+        if let Some((hit, rect)) = self.back_button() {
+            fill(ctx, rect, 0xe0e6efff)?;
+            draw("Back", rect)?;
+            if self.focused == Some(hit) {
+                ring(ctx, rect)?;
+            }
+            title = header_title(bar, rect.w);
+        }
+        if !title.is_empty() {
+            draw(self.frame.title.as_deref().unwrap_or(&self.name), title)?;
+        }
+        Ok(())
+    }
+
     fn draw(&self, ctx: &Canvas, covered: bool, overlap: Option<(i32, i32)>) -> Result<(), String> {
         if let Some(first) = &self.first {
             color(ctx, 0xffffffff);
@@ -497,6 +539,10 @@ impl Model {
         }
         if !covered {
             self.base(ctx)?;
+        }
+        #[cfg(feature = "wayland-routes")]
+        if self.routed {
+            self.draw_header(ctx)?;
         }
         self.fields.borrow_mut().clear();
         for p in &self.placed {
@@ -557,7 +603,12 @@ impl Model {
         }
         ctx.status().map_err(|e| e.to_string())
     }
-    pub fn write(&self, page: &mut [u8], previous: Option<i32>) -> Result<Option<i32>, String> {
+    pub fn write(
+        &self,
+        page: &mut [u8],
+        previous: Option<i32>,
+        damage: Option<Rect>,
+    ) -> Result<Option<i32>, String> {
         let (w, h) = self.physical()?;
         if page.len() != (w as usize) * (h as usize) * 4 {
             return Err("buffer size mismatch".into());
@@ -588,6 +639,10 @@ impl Model {
         }
         .map_err(|e| e.to_string())?;
         let ctx = Canvas::new(&surface).map_err(|e| e.to_string())?;
+        if let Some(area) = damage {
+            path(&ctx, area);
+            ctx.clip();
+        }
         ctx.scale(
             w as f64 / self.viewport.0 as f64,
             h as f64 / self.viewport.1 as f64,

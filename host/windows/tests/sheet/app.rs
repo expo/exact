@@ -2,8 +2,14 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
+#[path = "conditions.rs"]
+mod conditions;
+#[path = "history.rs"]
+mod history;
 #[path = "../document/retry.rs"]
 mod retry;
+#[path = "sort.rs"]
+mod sort;
 
 fn open(text: &str) -> Display<Table> {
     open_with_wake(text).0
@@ -17,7 +23,10 @@ fn open_with_wake(text: &str) -> (Display<Table>, mpsc::Receiver<()>) {
 }
 
 fn open_snapshot(input: Source) -> (Display<Table>, mpsc::Receiver<()>) {
-    let plan = plan().unwrap();
+    start(plan().unwrap(), input)
+}
+
+fn start(plan: Plan, input: Source) -> (Display<Table>, mpsc::Receiver<()>) {
     let calls = Table::new(&plan, input).unwrap();
     let (tx, rx) = mpsc::channel();
     let mut display = Display::with_calls(plan, calls, (640, 480), 96, move || {
@@ -523,6 +532,7 @@ fn seeded_running_totals_still_bound_unshared_reads_and_deep_references() {
     chain.push_str("\t\t=SUM(A1:A1)");
     let app = open(&chain);
     assert_eq!(app.host.text("value-C1").as_deref(), Some("#LIMIT!"));
+    assert_eq!(app.host.text("value-C2").as_deref(), Some("1"));
 }
 
 #[test]
@@ -908,7 +918,7 @@ fn seeded_edit_a_formula_from_the_grid() {
     let (revision, edit) = app.take_replacement().expect("F2 requests a native edit");
     assert_eq!(revision, 0);
     assert_eq!(edit.text, "=A1*3");
-    assert_eq!(edit.range, Some([0, 256]));
+    assert_eq!(edit.range, Some([0, 4096]));
     assert_eq!(edit.selection, display::ReplacementSelection::End);
     assert!(app.take_replacement().is_none());
     let (face, shown) = app.input_face().unwrap();
@@ -1148,11 +1158,12 @@ fn seeded_select_all_copies_unmounted_rows_without_mounting_them() {
         .on_copy(move |text| copy.send(text.to_owned()).unwrap());
     click(&mut app, "column-F");
     assert_eq!(app.host.text("range").as_deref(), Some("F1:F512"));
-    assert!(app.host.find("paste-limit").is_some());
+    assert!(app.host.find("range-limit").is_none());
     click(&mut app, "copy");
     assert_eq!(out.try_recv().unwrap(), vec!["🦊"; 512].join("\n"));
     click(&mut app, "all");
     assert_eq!(app.host.text("range").as_deref(), Some("A1:L512"));
+    assert!(app.host.find("range-limit").is_some());
     assert!(app.host.presented().unwrap().controls.len() < 192);
     click(&mut app, "copy");
     assert!(out.try_recv().unwrap() == input);
@@ -1460,4 +1471,20 @@ fn seeded_replacements_keep_column_positions_in_ragged_rows() {
     settle(&mut app, &rx);
     assert_eq!(app.host.text("value-C2").as_deref(), Some("3"));
     assert_eq!(app.host.text("address").as_deref(), Some("C2"));
+}
+
+#[test]
+fn seeded_sheet_launch_chooses_only_without_a_path() {
+    let name = std::path::PathBuf::from("朝の表.CSV");
+    let select = || Ok(Some(name.clone()));
+    assert_eq!(
+        file::one_path(std::iter::empty(), select).unwrap(),
+        Some(name.clone())
+    );
+    let explicit = || panic!("unexpected picker");
+    assert_eq!(
+        file::one_path([name.clone()].into_iter(), explicit).unwrap(),
+        Some(name.clone())
+    );
+    assert!(file::one_path([name.clone(), name].into_iter(), explicit).is_err());
 }

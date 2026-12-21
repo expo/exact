@@ -19,6 +19,7 @@ fn plan() -> Result<Plan, String> {
 struct Playlist {
     files: MediaFiles,
     names: Option<PlaylistNames>,
+    seed: u32,
     rows: Vec<(String, String, &'static str)>,
 }
 
@@ -54,6 +55,7 @@ impl Playlist {
         Ok(Some(Self {
             files,
             names: PlaylistNames::new(&paths),
+            seed: getrandom::u32().map_err(|e| e.to_string())?,
             rows,
         }))
     }
@@ -144,6 +146,7 @@ impl Sources for Playlist {
     const VIDEO: bool = true;
     const MEDIA_TIME: bool = true;
     const MEDIA_SEEK: bool = true;
+    const MEDIA_VOLUME: bool = true;
     const SYSTEM_PLAYBACK: bool = true;
     const SYSTEM_TRACKS: bool = true;
 
@@ -175,7 +178,10 @@ impl Calls for Playlist {
                 ])
             })
             .collect();
-        answer.give(Ok(Value::record(vec![Value::list(tracks)])));
+        answer.give(Ok(Value::record(vec![
+            Value::list(tracks),
+            Value::Number(self.seed.into()),
+        ])));
     }
 }
 
@@ -214,14 +220,5 @@ fn launch() -> Result<(), String> {
 
 #[cfg(windows)]
 fn main() -> Result<(), String> {
-    use windows::core::{w, HSTRING};
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
-    launch().inspect_err(|error| unsafe {
-        MessageBoxW(
-            None,
-            &HSTRING::from(error.as_str()),
-            w!("Player"),
-            MB_ICONERROR,
-        );
-    })
+    exact_windows::run_desktop("Player", launch)
 }

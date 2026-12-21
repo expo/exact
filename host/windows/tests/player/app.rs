@@ -8,6 +8,144 @@ impl Playlist {
 }
 
 #[test]
+fn seeded_expand_keeps_the_paused_picture_and_restores_the_playing_row() {
+    let root = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..20)
+        .map(|i| {
+            let path = root.path().join(format!("Scene {i}.mp4"));
+            std::fs::write(&path, [0; 8]).unwrap();
+            path
+        })
+        .collect();
+    let queue = Playlist::open(&paths).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    let key = |app: &mut Display<Playlist>, key, control| {
+        let held = Held {
+            control,
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke(key, held, false), show).unwrap();
+    };
+    let current =
+        |app: &Display<Playlist>| app.host.companion().audio.values().next().unwrap().clone();
+    app.dispatch(Input::Expose, show).unwrap();
+    key(&mut app, "MediaTrackPrevious", false);
+    click(&mut app, "play-19");
+    key(&mut app, "MediaPause", false);
+    let clip = current(&app);
+    assert!(clip.paused);
+    app.host
+        .audio_event(&clip, AudioEvent::DurationChange(63.))
+        .unwrap();
+    app.host
+        .audio_event(&clip, AudioEvent::TimeUpdate(9.))
+        .unwrap();
+    app.host.pictures_with(Box::new(|_| {
+        Some(display::Picture {
+            width: 16,
+            height: 9,
+            pixels: vec![0xb825caff; 16 * 9],
+        })
+    }));
+    app.dispatch(Input::Tick, show).unwrap();
+    let area = |app: &Display<Playlist>| {
+        app.host
+            .presented()
+            .unwrap()
+            .frame
+            .pixels
+            .iter()
+            .filter(|&&p| p == 0xffb825ca)
+            .count()
+    };
+    let visible = |app: &Display<Playlist>, name: &str| {
+        let node = app.host.find(name).expect(name);
+        assert!(
+            app.host.presented().unwrap().controls.iter().any(|c| {
+                c.node == node
+                    && c.rect.h > 0
+                    && c.rect.y >= c.clip.y
+                    && c.rect.y + c.rect.h <= c.clip.y + c.clip.h
+            }),
+            "{name} clipped"
+        );
+    };
+    let small = area(&app);
+    assert!(small > 50_000);
+    key(&mut app, "e", true);
+    assert!(area(&app) > 2 * small);
+    assert!(app.host.find("play-19").is_none());
+    for name in ["expand", "timeline", "volume", "toggle", "next", "repeat"] {
+        visible(&app, name);
+    }
+    assert_eq!(app.host.focus(), app.host.find("expand"));
+    app.dispatch(Input::Resize((960, 720), 96), show).unwrap();
+    assert!(area(&app) > 5 * small);
+    assert_eq!(current(&app), clip);
+    assert_eq!(app.host.text("time").as_deref(), Some("0:09 / 1:03"));
+    key(&mut app, "Escape", false);
+    assert_eq!(area(&app), small);
+    visible(&app, "play-19");
+    assert_eq!(current(&app), clip);
+    click(&mut app, "expand");
+    assert!(app.host.find("play-19").is_none());
+    key(&mut app, "MediaTrackNext", false);
+    visible(&app, "play-0");
+    assert_ne!(current(&app).source, clip.source);
+    assert_eq!(area(&app), small);
+}
+
+#[test]
+fn seeded_volume_survives_mute_and_track_changes_without_seeking() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = ["Night.wav", "Day.mp4"].map(|name| root.path().join(name));
+    for path in &paths {
+        std::fs::write(path, [0; 8]).unwrap();
+    }
+    let queue = Playlist::open(&paths).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Input::Expose, show).unwrap();
+    let playback = |app: &Display<Playlist>| {
+        let companion = app.host.companion();
+        let track = companion.audio.values().next().unwrap();
+        (track.clone(), companion.audio_volume[&track.node])
+    };
+    let (audio, level) = playback(&app);
+    assert_eq!(level, 1.);
+    let (x, y) = center(&app, "volume");
+    for event in [Input::Down(x, y), Input::Up(x, y)] {
+        app.dispatch(event, show).unwrap();
+    }
+    assert_eq!(playback(&app), (audio.clone(), 0.5));
+    let mute = Input::Stroke(
+        "m",
+        Held {
+            control: true,
+            ..Held::default()
+        },
+        false,
+    );
+    app.dispatch(mute, show).unwrap();
+    assert_eq!(playback(&app), (audio, 0.));
+    app.dispatch(Input::Stroke("PageDown", Held::default(), false), show)
+        .unwrap();
+    assert_eq!(app.host.text("percent").as_deref(), Some("40%"));
+    click(&mut app, "play-1");
+    let (clip, level) = playback(&app);
+    assert!(!clip.paused);
+    assert_eq!(level, 0.);
+    app.host
+        .audio_event(&clip, AudioEvent::TimeUpdate(12.))
+        .unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    click(&mut app, "mute");
+    assert_eq!(playback(&app), (clip, 0.4));
+    assert_eq!(app.host.text("time").as_deref(), Some("0:12 / –:––"));
+}
+
+#[test]
 fn seeded_video_frames_belong_to_the_active_clip() {
     use display::Picture;
     let root = tempfile::tempdir().unwrap();
@@ -81,10 +219,42 @@ fn seeded_video_frames_belong_to_the_active_clip() {
         .unwrap();
     assert!(track(&app).paused);
     assert!(painted(&app));
+    let (x, y) = center(&app, "timeline");
+    let stroke = |app: &mut Display<Playlist>, key| {
+        app.dispatch(Input::Stroke(key, Held::default(), false), show)
+            .unwrap();
+    };
+    seeks.borrow_mut().clear();
+    for event in [Input::Down(x, y), Input::Drag(x + 100), Input::Drag(x)] {
+        app.dispatch(event, show).unwrap();
+    }
+    assert!(seeks.borrow().is_empty());
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    let paused = track(&app);
+    assert!(paused.paused);
+    assert_eq!(*seeks.borrow(), [(clip.node, 32.)]);
+    for _ in 0..20 {
+        stroke(&mut app, "ArrowRight");
+    }
+    assert_eq!(seeks.borrow().len(), 1);
+    app.host
+        .audio_event(&paused, AudioEvent::TimeUpdate(31.))
+        .unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(*seeks.borrow(), [(clip.node, 32.), (clip.node, 52.)]);
+    app.host
+        .audio_event(&paused, AudioEvent::TimeUpdate(51.))
+        .unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(app.host.text("time").as_deref(), Some("0:51 / 1:03"));
+    assert_eq!(seeks.borrow().len(), 2);
     app.dispatch(Input::Stroke(" ", Held::default(), false), show)
         .unwrap();
+    app.dispatch(Input::Down(x, y), show).unwrap();
     app.host.audio_event(&clip, AudioEvent::Ended).unwrap();
     app.dispatch(Input::Tick, show).unwrap();
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert_eq!(seeks.borrow().len(), 2);
     assert!(!painted(&app));
     assert_eq!(app.host.title(), Some("Outro — Player"));
     assert!(app.host.find("back10").is_none());
@@ -299,7 +469,7 @@ fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
 
 mod turn;
 
-fn click(app: &mut Display<Playlist>, name: &str) {
+fn center(app: &Display<Playlist>, name: &str) -> (i32, i32) {
     let node = app.host.find(name).expect(name);
     let rect = app
         .host
@@ -310,10 +480,12 @@ fn click(app: &mut Display<Playlist>, name: &str) {
         .find(|c| c.node == node)
         .unwrap()
         .rect;
-    for event in [
-        Input::Down(rect.x + 6, rect.y + 6),
-        Input::Up(rect.x + 6, rect.y + 6),
-    ] {
+    (rect.x + rect.w / 2, rect.y + rect.h / 2)
+}
+
+fn click(app: &mut Display<Playlist>, name: &str) {
+    let (x, y) = center(app, name);
+    for event in [Input::Down(x, y), Input::Up(x, y)] {
         app.dispatch(event, |frame, _| Ok(frame)).unwrap();
     }
 }
@@ -356,9 +528,11 @@ fn seeded_save_playlist_exports_only_the_selected_filenames_in_live_order() {
     let mut again = open(&[b.clone(), path, c, a]);
     click(&mut again, "next");
     assert_eq!(again.host.title(), Some("Third — Player"));
-    let mut repeated = open(&[b.clone(), b]);
+    let mut repeated = open(&[b.clone(), b.clone(), b]);
+    click(&mut repeated, "shuffle");
     assert!(repeated.host.find("save-playlist").is_none());
     assert!(repeated.host.find("save-limit").is_some());
+    assert_eq!(center(&repeated, "repeat").0, center(&app, "repeat").0);
     click(&mut repeated, "next");
     assert_eq!(repeated.host.title(), Some("Second — Player"));
 }
@@ -396,6 +570,9 @@ fn seeded_repeat_retires_the_finished_load_even_with_one_track() {
         assert!(!wrapped.paused);
         assert_ne!(wrapped, first);
         click(&mut app, "next");
+        if count == 2 {
+            click(&mut app, "expand");
+        }
         let before = track(&app);
         send(&mut app, AudioEvent::TimeUpdate(5.));
         let ctrl = Held {
@@ -410,6 +587,7 @@ fn seeded_repeat_retires_the_finished_load_even_with_one_track() {
         assert_eq!(app.host.text("time").as_deref(), Some("0:05 / –:––"));
         send(&mut app, AudioEvent::Ended);
         let after = track(&app);
+        assert_eq!(app.host.find("play-0").is_none(), count == 2);
         assert_eq!(after.source, before.source);
         assert_ne!(after, before);
         assert!(!after.paused);
@@ -425,6 +603,163 @@ fn seeded_repeat_retires_the_finished_load_even_with_one_track() {
         assert_eq!(app.host.text("status").as_deref(), Some("Finished"));
         assert!(track(&app).paused);
     }
+}
+
+#[test]
+fn seeded_move_changes_the_saved_queue_without_restarting_the_track() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = ["Tide.wav", "Tide.mp3", "Rain.wav"].map(|name| {
+        let path = root.path().join(name);
+        std::fs::write(&path, [0; 8]).unwrap();
+        path
+    });
+    let queue = Playlist::open(&paths).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 600), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Input::Expose, show).unwrap();
+    click(&mut app, "toggle");
+    let playing = app.host.companion().audio.values().next().unwrap().clone();
+    app.host
+        .audio_event(&playing, AudioEvent::TimeUpdate(19.))
+        .unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.host
+        .on_text_export(move |_, text| tx.send(text.to_owned()).unwrap());
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    let step = |key| Input::Stroke(key, ctrl, false);
+    click(&mut app, "play-0");
+    app.dispatch(step("ArrowDown"), show).unwrap();
+    app.dispatch(Input::Stroke("Tab", Held::default(), false), show)
+        .unwrap();
+    for ignored in [
+        step("ArrowUp"),
+        Input::Stroke("ArrowDown", ctrl, true),
+        Input::Stroke(
+            "ArrowDown",
+            Held {
+                shift: true,
+                ..ctrl
+            },
+            false,
+        ),
+    ] {
+        app.dispatch(ignored, show).unwrap();
+        assert_eq!(app.host.focus(), Some(app.host.find("move-0").unwrap()));
+    }
+    let old = app.targets().capture(step("ArrowDown"));
+    app.dispatch(step("ArrowDown"), show).unwrap();
+    assert_eq!(app.host.focus(), app.host.find("move-1"));
+    app.deliver(old, show).unwrap();
+    click(&mut app, "save-playlist");
+    assert_eq!(rx.try_recv().unwrap(), "Tide.mp3\nTide.wav\nRain.wav\n");
+    click(&mut app, "move-1");
+    app.dispatch(step("ArrowDown"), show).unwrap();
+    app.dispatch(step("ArrowDown"), show).unwrap();
+    assert_eq!(app.host.focus(), app.host.find("move-2"));
+    app.dispatch(step("ArrowUp"), show).unwrap();
+    assert_eq!(app.host.focus(), app.host.find("move-1"));
+    assert_eq!(app.host.text("time").as_deref(), Some("0:19 / –:––"));
+    app.host.audio_event(&playing, AudioEvent::Ended).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(app.host.title(), Some("Rain — Player"));
+}
+
+#[test]
+fn seeded_shuffle_uses_the_seed_and_step_on_the_full_queue() {
+    let root = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..MAX_TRACKS)
+        .map(|i| {
+            let path = root.path().join(format!("Scene {i:02}.wav"));
+            std::fs::write(&path, [0; 8]).unwrap();
+            path
+        })
+        .collect();
+    let orders = |seed| {
+        let mut queue = Playlist::open(&paths).unwrap();
+        queue.seed = seed;
+        let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.host
+            .on_text_export(move |_, text| tx.send(text.to_owned()).unwrap());
+        app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        let mut result = Vec::new();
+        for _ in 0..3 {
+            click(&mut app, "shuffle");
+            click(&mut app, "save-playlist");
+            let text = rx.try_recv().unwrap();
+            let mut names: Vec<_> = text.lines().collect();
+            assert_eq!(names[0], "Scene 00.wav");
+            names.sort_unstable();
+            assert_eq!(
+                names,
+                paths
+                    .iter()
+                    .map(|path| path.file_name().unwrap().to_str().unwrap())
+                    .collect::<Vec<_>>()
+            );
+            assert!(!result.contains(&text));
+            result.push(text);
+            click(&mut app, "restore-order");
+        }
+        result
+    };
+    let first = orders(0);
+    assert_eq!(first, orders(0));
+    assert_ne!(first[0], orders(u32::MAX)[0]);
+}
+
+#[test]
+fn seeded_shuffle_advances_the_same_load_and_restores_the_opening_order_by_id() {
+    let root = tempfile::tempdir().unwrap();
+    let names = ["Harbor.wav", "Rain.wav", "Harbor.mp3"];
+    let paths = names.map(|name| {
+        let path = root.path().join(name);
+        std::fs::write(&path, [0; 8]).unwrap();
+        path
+    });
+    let queue = Playlist::open(&paths).unwrap();
+    let next = queue.rows[2].0.clone();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    let current =
+        |app: &Display<Playlist>| app.host.companion().audio.values().next().unwrap().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.host
+        .on_text_export(move |_, text| tx.send(text.to_owned()).unwrap());
+    app.dispatch(Input::Expose, show).unwrap();
+    click(&mut app, "toggle");
+    let playing = current(&app);
+    app.host
+        .audio_event(&playing, AudioEvent::TimeUpdate(18.))
+        .unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    app.dispatch(Input::Stroke("h", ctrl, false), show).unwrap();
+    app.dispatch(Input::Stroke("h", ctrl, true), show).unwrap();
+    assert_eq!(app.host.text("time").as_deref(), Some("0:18 / –:––"));
+    assert_eq!(current(&app).source, playing.source);
+    assert!(!current(&app).paused);
+    click(&mut app, "save-playlist");
+    assert_eq!(rx.try_recv().unwrap(), "Harbor.wav\nHarbor.mp3\nRain.wav\n");
+    app.host.audio_event(&playing, AudioEvent::Ended).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(current(&app).source, next);
+    click(&mut app, "toggle");
+    click(&mut app, "shuffle");
+    assert!(current(&app).paused);
+    assert_eq!(current(&app).source, next);
+    click(&mut app, "restore-order");
+    assert_eq!(current(&app).source, next);
+    assert!(current(&app).paused);
+    click(&mut app, "save-playlist");
+    assert_eq!(rx.try_recv().unwrap(), names.join("\n") + "\n");
 }
 
 #[test]
@@ -522,6 +857,27 @@ fn seeded_media_keys_and_auto_advance_reveal_the_playing_row() {
         control: true,
         ..Held::default()
     };
+    click(&mut app, "move-0");
+    let down = (1..32).map(|i| ("ArrowDown", i));
+    let up = (0..31).rev().map(|i| ("ArrowUp", i));
+    for (key, index) in down.chain(up) {
+        app.dispatch(Input::Stroke(key, ctrl, false), show).unwrap();
+        let grip = app
+            .host
+            .find(&format!("move-{index}"))
+            .expect("grip on moved row");
+        assert_eq!(app.host.focus(), Some(grip), "move to {index}");
+        assert!(
+            app.host
+                .presented()
+                .unwrap()
+                .controls
+                .iter()
+                .any(|c| { c.node == grip && c.rect.intersect(c.clip) == c.rect }),
+            "grip outside viewport at {index}"
+        );
+        assert_eq!(app.host.title(), Some("Part 0 — Player"));
+    }
     app.dispatch(Input::Stroke("ArrowLeft", ctrl, false), show)
         .unwrap();
     current(&app, 31, true);

@@ -95,6 +95,7 @@ fn check_damaged_bundle(build_image: bool) {
         identifier: "test.sample".into(),
         signed: true,
         hardened_runtime: false,
+        entitlements_path: None,
         catalogue: String::new(),
         piece: String::new(),
         no_std: false,
@@ -104,6 +105,16 @@ fn check_damaged_bundle(build_image: bool) {
         plan_digest: String::new(),
     };
     let dmg = dir.path().join("Sample.dmg");
+    let external = MacosProduct {
+        signed: false,
+        entitlements_path: Some(dir.path().join("Sample.entitlements.plist")),
+        ..product.clone()
+    };
+    let why = package_dmg(&external, &plist, Some("Example")).unwrap_err();
+    assert!(
+        why.contains("Developer ID") && why.contains("--unsigned"),
+        "{why}"
+    );
     if build_image {
         let package = package_dmg(&product, dir.path(), None).unwrap();
         assert_eq!(package.dmg, dmg);
@@ -533,15 +544,24 @@ final class Typist: ExactNativeInstance {
     assert!(probe_texts(&late).contains(&"Resume"), "{late}");
 
     // A burst counts and times only accepted presses, then the script continues.
-    check_refusals(run, &["bench-press:locked:3", "bench-press:absent:2"]);
+    check_refusals(
+        run,
+        &[
+            "bench-press:locked:3",
+            "bench-press:absent:2",
+            "bench-press:absent:9223372036854775807",
+        ],
+    );
     let bursts = [
         "bench-press:once:3",
         "bench-press:playtest",
         "bench-press:playtest:0",
         "bench-press:playtest:-1",
+        "bench-press:playtest:1.5",
+        "bench-press:playtest:5001",
     ];
     let burst = run(&format!(
-        "{};bench-press:playtest:2;press:playtest",
+        "{};bench-press:playtest:5000;press:playtest",
         bursts.join(";")
     ));
     assert_eq!(
@@ -549,7 +569,7 @@ final class Typist: ExactNativeInstance {
         serde_json::json!(bursts),
         "{burst}"
     );
-    assert_eq!(burst["script"]["steps"], 4, "{burst}");
+    assert_eq!(burst["script"]["steps"], 5002, "{burst}");
 }
 
 #[test]
@@ -1020,6 +1040,118 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     );
     assert_eq!(sent["script"]["steps"], 1, "{sent}");
     assert!(probe_texts(&sent).contains(&"Sent 1"), "{sent}");
+}
+
+#[test]
+#[ignore = "drives a packaged AppKit alert whose cancel handler keeps it open"]
+fn seeded_probe_misses_a_close_request_no_open_dialog_receives() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.probeclose","name":"ProbeClose"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state cancels = 0
+  state closes = 0
+  action block:
+    cancels = cancels + 1
+    preventDefault()
+  action closed:
+    closes = closes + 1
+  view:
+    column:
+      text "Heading" testId="heading"
+      text `cancels:${cancels}|closes:${closes}` testId="state"
+      button commandfor="confirm" command="show-modal" testId="open":
+        text "Open"
+      button commandfor="pinned" command="show-modal" testId="open-pinned":
+        text "Open pinned"
+      button commandfor="note" command="show-modal" testId="open-note":
+        text "Open note"
+      dialog id="confirm" role="alertdialog" aria-label="Discard?" cancel=block close=closed testId="confirm":
+        text "Unsaved work."
+        button commandfor="confirm" command="close" testId="done":
+          text "Done"
+      dialog id="pinned" aria-label="Pinned" closedby="none" cancel=block close=closed testId="pinned":
+        text "Pinned."
+        button commandfor="pinned" command="close":
+          text "OK"
+      dialog id="note" aria-label="Note" close=closed testId="note":
+        text "Note."
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-probe-close");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let run = |script: &str| {
+        run_with_probe_and_script(&host.executable, &app.join("report"), Some(script))
+    };
+    let state = |probe: &serde_json::Value, expected: &str| {
+        assert!(probe_texts(probe).contains(&expected), "{probe}");
+    };
+
+    // Neither a label nor a closed dialog can receive the request.
+    let refused = run("request-close:heading;request-close:confirm;request-close:absent");
+    assert_eq!(
+        refused["script"]["missed"],
+        serde_json::json!([
+            "request-close:heading",
+            "request-close:confirm",
+            "request-close:absent"
+        ]),
+        "{refused}"
+    );
+    assert_eq!(refused["script"]["steps"], 0, "{refused}");
+    state(&refused, "cancels:0|closes:0");
+
+    // An open dialog that refuses to close still received the request.
+    let guarded =
+        run("request-close:heading;press:open;request-close:confirm;request-close:confirm");
+    assert_eq!(
+        guarded["script"]["missed"],
+        serde_json::json!(["request-close:heading"]),
+        "{guarded}"
+    );
+    assert_eq!(guarded["script"]["steps"], 3, "{guarded}");
+    assert_eq!(guarded["dialogs_open"], 1, "{guarded}");
+    state(&guarded, "cancels:2|closes:0");
+
+    // A dialog with `closedby="none"` takes no close request.
+    let pinned = run("press:open-pinned;request-close:pinned");
+    assert_eq!(
+        pinned["script"]["missed"],
+        serde_json::json!(["request-close:pinned"]),
+        "{pinned}"
+    );
+    assert_eq!(pinned["script"]["steps"], 1, "{pinned}");
+    assert_eq!(pinned["dialogs_open"], 1, "{pinned}");
+    state(&pinned, "cancels:0|closes:0");
+
+    // Without a `cancel` handler the request closes the dialog.
+    let allowed = run("press:open-note;request-close:note");
+    assert_eq!(
+        allowed["script"]["missed"],
+        serde_json::json!([]),
+        "{allowed}"
+    );
+    assert_eq!(allowed["script"]["steps"], 2, "{allowed}");
+    assert_eq!(allowed["dialogs_open"], 0, "{allowed}");
+    state(&allowed, "cancels:0|closes:1");
+
+    // An explicit close still dismisses the guarded dialog, which then refuses requests.
+    let closed = run("press:open;request-close:confirm;press:done;request-close:confirm");
+    assert_eq!(
+        closed["script"]["missed"],
+        serde_json::json!(["request-close:confirm"]),
+        "{closed}"
+    );
+    assert_eq!(closed["script"]["steps"], 3, "{closed}");
+    assert_eq!(closed["dialogs_open"], 0, "{closed}");
+    state(&closed, "cancels:1|closes:1");
 }
 
 #[test]

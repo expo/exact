@@ -6,6 +6,8 @@ use unicode_segmentation::GraphemeCursor;
 pub(super) enum Hit {
     Control(Target),
     Row(Target, usize),
+    #[cfg(feature = "wayland-routes")]
+    Back(u64),
 }
 
 pub(super) struct Placed {
@@ -76,6 +78,20 @@ fn page_rows(
     Some((reveal.clamp(0, max_top), row))
 }
 
+// matches_template admits a root followed by row and pressable pairs.
+// Press and focus restoration use the same mapping in either direction.
+fn mounted(controls: &[Control], owner: Target) -> impl Iterator<Item = (i32, Target)> + '_ {
+    controls[1..]
+        .chunks_exact(2)
+        .filter(move |pair| pair[0].parent == Some(owner))
+        .map(|pair| (pair[0].rect.y, pair[1].target))
+}
+
+#[cfg(feature = "wayland-routes")]
+pub(super) fn current_back(current: Option<u64>, visit: u64) -> bool {
+    current == Some(visit)
+}
+
 impl Model {
     pub fn accept(&mut self, mut frame: Frame) {
         // The only template the plan reader admits is a root list. Refuse
@@ -97,16 +113,15 @@ impl Model {
                 .iter()
                 .find(|c| c.target == target && c.enabled && !c.hidden)
         };
-        if let Some(e) = &self.suspended {
-            let revision = self.frame.edit;
-            let current = available(e.target).is_some_and(|c| {
-                c.kind == Kind::Field
-                    && resumable(e.target, &e.value, e.sent, c.target, &c.title, revision)
-            });
-            if !current {
-                self.suspended = None;
-            }
-        }
+        self.drafts.retain(|t, e| {
+            let saved = (e.target, e.value.as_str());
+            let pending = self.frame.edit < e.sent;
+            keep_draft(e.sent, self.frame.edit, self.suspended == Some(*t))
+                && available(*t).is_some_and(|c| {
+                    c.kind == Kind::Field && resumable(saved, (c.target, &c.title), pending)
+                })
+        });
+        self.suspended = self.suspended.filter(|t| self.drafts.contains_key(t));
         if let Some(edit) = self.editor.as_mut() {
             if let Some(c) = available(edit.target) {
                 if self.frame.edit >= edit.sent && c.title != edit.value {
@@ -123,6 +138,8 @@ impl Model {
         let retained = |hit: &Hit| match hit {
             Hit::Control(t) => available(*t).is_some(),
             Hit::Row(..) => true,
+            #[cfg(feature = "wayland-routes")]
+            Hit::Back(visit) => current_back(self.frame.back, *visit),
         };
         self.focused = self.focused.filter(retained);
         self.held = self.held.filter(retained);
@@ -154,30 +171,15 @@ impl Model {
                             self.handoff.take().and_then(|t| t.get().copied().flatten());
                         let previous_target = || {
                             let y = i as i32 * previous.height;
-                            let row = old
-                                .controls
-                                .iter()
-                                .find(|r| r.parent == Some(owner) && r.rect.y == y)?;
-                            Some(
-                                old.controls
-                                    .iter()
-                                    .find(|b| {
-                                        b.parent == Some(row.target) && b.kind == Kind::Pressable
-                                    })?
-                                    .target,
-                            )
+                            mounted(&old.controls, owner)
+                                .find(|(top, _)| *top == y)
+                                .map(|(_, t)| t)
                         };
                         self.focused = confirmed.or_else(previous_target).and_then(|t| {
-                            let button = controls
-                                .iter()
-                                .find(|b| b.target == t && b.enabled && !b.hidden)?;
-                            let row = controls.iter().find(|r| {
-                                Some(r.target) == button.parent && r.parent == Some(owner)
-                            })?;
-                            Some(Hit::Row(
-                                owner,
-                                (row.rect.y / port.program.as_ref()?.height) as usize,
-                            ))
+                            let height = port.program.as_ref()?.height;
+                            let (y, _) =
+                                mounted(controls, owner).find(|(_, button)| *button == t)?;
+                            Some(Hit::Row(owner, (y / height) as usize))
                         });
                     }
                     if let Some(bridge) = &mut self.bridge {
@@ -205,7 +207,8 @@ impl Model {
                 };
                 pos
             } else {
-                (0, 0, Rect::new(0, 0, w as i32, h as i32))
+                let y = self.bar_height();
+                (0, y, Rect::new(0, y, w as i32, h as i32 - y))
             };
             let mut r = c.rect;
             r.x += x;
@@ -226,6 +229,11 @@ impl Model {
         (self.offsets.get(&t).copied().unwrap_or(0.) + 1e-8) as i32
     }
     fn pick(&self, x: f32, y: f32) -> Option<Hit> {
+        if let Some((hit, rect)) = self.back_button() {
+            if inside(rect, x, y) {
+                return Some(hit);
+            }
+        }
         for p in self.placed.iter().rev() {
             let c = &self.frame.controls[p.index];
             if !inside(p.clip, x, y) || !c.enabled || c.passive {
@@ -254,22 +262,11 @@ impl Model {
             return;
         }
         let y = i as i32 * data.height;
-        let row = controls
-            .iter()
-            .find(|r| r.parent == Some(owner) && r.rect.y == y);
-        let button = row.and_then(|row| {
-            controls.iter().find(|c| {
-                c.parent == Some(row.target)
-                    && c.enabled
-                    && !c.hidden
-                    && matches!(c.kind, Kind::Button | Kind::Pressable)
-            })
-        });
-        if let Some(button) = button {
+        if let Some((_, button)) = mounted(controls, owner).find(|(top, _)| *top == y) {
             let _ = self.input.send(if data.live {
-                Action::RowPress(button.target, data.clone())
+                Action::RowPress(button, data.clone())
             } else {
-                Action::Press(button.target)
+                Action::Press(button)
             });
         } else if request {
             let maximum = (port.extent.1 - c.rect.h).max(0) as f64;
@@ -295,6 +292,12 @@ impl Model {
     }
     pub fn activate(&mut self, hit: Hit) {
         match hit {
+            #[cfg(feature = "wayland-routes")]
+            Hit::Back(visit) => {
+                if current_back(self.frame.back, visit) {
+                    let _ = self.input.send(Action::Back(visit));
+                }
+            }
             Hit::Row(owner, i) => self.row_press(owner, i, true),
             Hit::Control(t) => {
                 if let Some(e) = self.editor.as_ref().filter(|e| e.target == t) {
@@ -315,64 +318,62 @@ impl Model {
         }
         if !active {
             self.held = None;
-            self.suspended = self.change_focus(None).map(|mut e| {
-                e.mark = None;
-                Box::new(e)
-            });
-        } else if let Some(saved) = self.suspended.take() {
-            self.focus(Some(Hit::Control(saved.target)));
-            if let Some(editor) = &mut self.editor {
-                // Keep the new session. No provisional text or callbacks from
-                // the previous input method may reach it.
-                editor.value = saved.value;
-                editor.sent = saved.sent;
-                editor.cursor = saved.cursor;
-                editor.anchor = saved.anchor;
-                editor.scroll = saved.scroll;
-            }
+            self.suspended = self.editor.as_ref().map(|e| e.target);
+            self.change_focus(None);
+        } else if let Some(t) = self.suspended {
+            self.change_focus(Some(Hit::Control(t)));
+            self.suspended = None;
         }
+    }
+    pub fn field_value<'a>(&'a self, c: &'a Control) -> &'a str {
+        self.editor
+            .as_ref()
+            .filter(|e| e.target == c.target)
+            .or_else(|| self.drafts.get(&c.target))
+            .map_or(&c.title, |e| &e.value)
     }
     pub fn focus(&mut self, hit: Option<Hit>) {
         self.suspended = None;
         self.change_focus(hit);
     }
-    fn change_focus(&mut self, hit: Option<Hit>) -> Option<Editor> {
+    fn change_focus(&mut self, hit: Option<Hit>) {
         if self.focused == hit {
-            return None;
+            return;
         }
-        let old = self.editor.take();
-        if let Some(e) = &old {
+        if let Some(mut e) = self.editor.take() {
             let _ = self.input.send(Action::Editor(e.target, e.session, false));
+            // Tab can return before the worker has seen the preceding keystroke.
+            if keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target)) {
+                e.mark = None;
+                self.drafts.insert(e.target, e);
+            }
         }
         self.handoff = None;
         self.passive_scroll = false;
         self.focused = hit;
         self.dirty = self.frame.size != (0, 0);
-        if let Some(Hit::Control(t)) = hit {
-            if let Some(c) = self
-                .frame
-                .controls
-                .iter()
-                .find(|c| c.target == t && c.kind == Kind::Field)
-            {
-                self.serial += 1;
-                let _ = self.input.send(Action::Editor(t, self.serial, true));
-                let cursor = c.title.len();
-                self.editor = Some(Editor {
-                    target: t,
-                    session: self.serial,
-                    sent: 0,
-                    value: c.title.clone(),
-                    cursor,
-                    anchor: cursor,
-                    scroll: std::cell::Cell::new(0),
-                    mark: None,
-                    reset: false,
-                    caret: Default::default(),
-                });
-            }
-        }
-        old
+        let Some(Hit::Control(t)) = hit else { return };
+        let field = |c: &&Control| c.target == t && c.kind == Kind::Field;
+        let Some(c) = self.frame.controls.iter().find(field) else {
+            return;
+        };
+        self.serial += 1;
+        let _ = self.input.send(Action::Editor(t, self.serial, true));
+        let saved = self.drafts.remove(&t);
+        let (sent, value) = saved.as_ref().map_or((0, &c.title), |e| (e.sent, &e.value));
+        let resume = saved.as_ref().filter(|_| self.suspended == Some(t));
+        self.editor = Some(Editor {
+            target: t,
+            session: self.serial,
+            sent,
+            cursor: resume.map_or(value.len(), |e| e.cursor),
+            anchor: resume.map_or(value.len(), |e| e.anchor),
+            scroll: resume.map(|e| e.scroll.clone()).unwrap_or_default(),
+            value: saved.map_or_else(|| c.title.clone(), |e| e.value),
+            mark: None,
+            reset: false,
+            caret: Default::default(),
+        });
     }
     pub fn thumb_rect(&self, p: &Placed) -> Option<Rect> {
         let c = &self.frame.controls[p.index];
@@ -389,15 +390,14 @@ impl Model {
             (f64::from(r.h - thumb) * self.offsets[&c.target] / f64::from(h - r.h)).round() as i32;
         Some(Rect::new(r.x + r.w - 5, r.y + y, 5, thumb))
     }
+    fn placement(&self, target: Target) -> Option<&Placed> {
+        self.placed
+            .iter()
+            .find(|p| self.frame.controls[p.index].target == target)
+    }
     pub fn drag_thumb(&mut self, y: f32) {
         let Some((t, grab)) = self.thumb else { return };
-        let Some(p) = self
-            .placed
-            .iter()
-            .find(|p| self.frame.controls[p.index].target == t)
-        else {
-            return;
-        };
+        let Some(p) = self.placement(t) else { return };
         let Some(thumb) = self.thumb_rect(p) else {
             return;
         };
@@ -538,14 +538,12 @@ impl Model {
     }
     fn step(&mut self, reverse: bool) {
         self.keyboard_focus = true;
-        if let Some(c) = self
+        let program = self
             .frame
             .controls
             .iter()
-            .find(|c| c.port.as_ref().is_some_and(|p| p.program.is_some()))
-        {
-            let t = c.target;
-            let data = c.port.as_ref().unwrap().program.as_ref().unwrap();
+            .find_map(|c| Some((c.target, c.rect.h, c.port.as_ref()?.program.as_ref()?)));
+        if let Some((t, height, data)) = program {
             let count = data.rows.len();
             if count == 0 {
                 return;
@@ -557,7 +555,7 @@ impl Model {
                 _ => 0,
             };
             let y = i as i32 * data.height;
-            let top = self.top(t).clamp((y + data.height - c.rect.h).min(y), y);
+            let top = self.top(t).clamp((y + data.height - height).min(y), y);
             self.scroll_to(t, top as f64);
             self.focus(Some(Hit::Row(t, i)));
             return;
@@ -572,6 +570,7 @@ impl Model {
                     && matches!(c.kind, Kind::Button | Kind::Field | Kind::Pressable))
                 .then_some(Hit::Control(c.target))
             })
+            .chain(self.back_button().map(|(hit, _)| hit))
             .collect();
         let n = items.len();
         if n == 0 {
@@ -592,17 +591,13 @@ impl Model {
     // for the next window before traversal reaches the last mount.
     fn reveal(&mut self, target: Target) {
         let controls = &self.frame.controls;
-        let Some(p) = self
-            .placed
-            .iter()
-            .find(|p| controls[p.index].target == target)
-        else {
+        let Some(p) = self.placement(target) else {
             return;
         };
         let field = p.rect;
         let mut parent = controls[p.index].parent;
         while let Some(t) = parent {
-            let Some(container) = self.placed.iter().find(|q| controls[q.index].target == t) else {
+            let Some(container) = self.placement(t) else {
                 return;
             };
             let owner = &controls[container.index];
@@ -621,9 +616,18 @@ impl Model {
             parent = owner.parent;
         }
     }
-    pub fn key(&mut self, code: u32) {
+    pub fn key(&mut self, code: u32, _repeat: bool) {
         let Some(map) = &self.keyboard else { return };
         let k = map.translate(code);
+        #[cfg(feature = "wayland-routes")]
+        if self.routed && k.symbol == 0xff51 && !k.control && !k.shift && map.alt_only() {
+            if !_repeat && self.editor.as_ref().is_none_or(|e| e.mark.is_none()) {
+                if let Some((hit, _)) = self.back_button() {
+                    self.activate(hit);
+                }
+            }
+            return;
+        }
         if let Some(e) = self.editor.as_mut() {
             if e.mark.is_some() {
                 if matches!(k.symbol, 0xff0d | 0xff8d) {
@@ -670,8 +674,11 @@ impl Model {
                 return;
             }
             0xff51 | 0xff53 | 0xff08 | 0xffff => {
-                (e.anchor, e.cursor) =
-                    key_range(&e.value, e.anchor, e.cursor, k.symbol, k.shift, k.control);
+                let fields = self.fields.borrow();
+                let line = fields.get(&e.target).map(|f| &f.layout);
+                (e.anchor, e.cursor) = key_range(
+                    &e.value, e.anchor, e.cursor, k.symbol, k.shift, k.control, line,
+                );
                 if matches!(k.symbol, 0xff51 | 0xff53) || e.anchor == e.cursor {
                     return;
                 }
@@ -754,10 +761,45 @@ fn key_range(
     key: u32,
     shift: bool,
     control: bool,
+    line: Option<&pango::Layout>,
 ) -> (usize, usize) {
     let delete = matches!(key, 0xff08 | 0xffff);
-    let rtl = control && !delete && pango::find_base_dir(value) == pango::Direction::Rtl;
-    let left = matches!(key, 0xff51 | 0xff08) ^ rtl;
+    let left = matches!(key, 0xff51 | 0xff08);
+    let mut point = GraphemeCursor::new(cursor, value.len(), true);
+    if let Some(line) = line.filter(|_| !delete && !control && !value.is_ascii()) {
+        // A key can arrive before paint catches up. Preserve the displayed
+        // layout for pointer hits while shaping the current value separately.
+        let current;
+        let line = if line.text().as_str() == value {
+            line
+        } else {
+            current = pango::Layout::new(&line.context());
+            current.set_single_paragraph_mode(true);
+            current.set_text(value);
+            &current
+        };
+        if !shift && anchor != cursor {
+            let x = |i| line.cursor_pos(i as i32).0.x();
+            let to = if (x(anchor) < x(cursor)) == left {
+                anchor
+            } else {
+                cursor
+            };
+            return (to, to);
+        }
+        let direction = if left { -1 } else { 1 };
+        let (i, tail) = line.move_cursor_visually(true, cursor as i32, 0, direction);
+        // Going past either edge leaves the caret there. An older shaper
+        // may expose a stop inside a cluster. Keep the text boundary then.
+        let to = paint::cursor_byte(value, i, tail).unwrap_or(cursor);
+        point.set_cursor(to);
+        if point.is_boundary(value, 0).expect("whole text") {
+            return (if shift { anchor } else { to }, to);
+        }
+        point.set_cursor(cursor);
+    }
+    let rtl = !delete && pango::find_base_dir(value) == pango::Direction::Rtl;
+    let left = left ^ rtl;
     if anchor != cursor {
         if delete {
             return (anchor, cursor);
@@ -771,16 +813,9 @@ fn key_range(
             return (edge, edge);
         }
     }
-    let mut point = GraphemeCursor::new(cursor, value.len(), true);
     if (delete || control) && !point.is_boundary(value, 0).expect("whole text") {
-        let before = point
-            .prev_boundary(value, 0)
-            .expect("whole text")
-            .unwrap_or(0);
-        let after = point
-            .next_boundary(value, 0)
-            .expect("whole text")
-            .unwrap_or(value.len());
+        let before = advance(value, &mut point, true, false);
+        let after = advance(value, &mut point, false, false);
         if delete {
             return (before, after);
         }
@@ -794,16 +829,13 @@ fn key_range(
     }
 }
 
+fn keep_draft(sent: u64, edit: u64, suspended: bool) -> bool {
+    suspended || edit < sent
+}
+
 // A frame that predates the last edit cannot invalidate its value.
-fn resumable(
-    saved: Target,
-    value: &str,
-    sent: u64,
-    current: Target,
-    title: &str,
-    edit: u64,
-) -> bool {
-    saved == current && (edit < sent || title == value)
+fn resumable(saved: (Target, &str), current: (Target, &str), pending: bool) -> bool {
+    saved.0 == current.0 && (pending || saved.1 == current.1)
 }
 
 #[cfg(test)]

@@ -905,6 +905,7 @@ mod bar_item_seeds;
 mod shortcuts;
 
 const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
+    include_str!("../../glass/ButtonConfiguration.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -916,8 +917,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
     let chrome_src = format!(
-        "{}\nextension SessionView {{\n{}\n}}\n",
+        "{}\n{}\nextension SessionView {{\n{}\n}}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
+        include_str!("../../swift/ChromeProminence.swift"),
         &navigation[start..end]
     );
     let tmp = tempfile::tempdir().unwrap();
@@ -926,7 +928,10 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("chrome_bar_items");
 
-    fs::write(&harness_path, CHROME_BAR_ITEMS_HARNESS).unwrap();
+    let style = exact_core_plan::measured_button_style("bordered-prominent").unwrap();
+    let harness =
+        format!("let borderedProminentStyle: UInt32 = {style}\n{CHROME_BAR_ITEMS_HARNESS}");
+    fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
         "Shortcuts.swift",
@@ -993,7 +998,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         &repo_root(),
         tmp.path(),
         &stdout,
-        CHROME_BAR_ITEMS_HARNESS,
+        &harness,
         &sources,
         &mutant,
         compile_swift,
@@ -1009,6 +1014,9 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
     let header = root.join("apple/swift/HeaderSearch.swift");
+    let field = include_str!("../../swift/Field.swift");
+    let offsets = &field[field.find("extension TextInputView {").unwrap()
+        ..field.find("extension Snapshot {").unwrap()];
     let navigation = fs::read_to_string(root.join("apple/swift/Navigation.swift")).unwrap();
     let start = navigation
         .find("  private func isInteractiveTransition(")
@@ -1020,6 +1028,9 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let after = search + applier[search..].find("\n    var ancestors").unwrap();
     let text = format!(
         r#"{}
+typealias TextInputView = UITextField
+{offsets}
+{}
 extension SessionView {{
 {}
   func applySearchRemoval(_ snapshot: Snapshot) {{
@@ -1034,6 +1045,7 @@ extension SessionView {{
 @inline(__always) private func isRefreshControlHook<T: UIView>(_: T, _: UIView) -> Bool {{ false }}
 "#,
         fs::read_to_string(&source).unwrap(),
+        exact_apple_tool::build::HEADER_SELECTION,
         &navigation[start..end],
         &applier[search..after]
     );
@@ -1080,12 +1092,35 @@ extension SessionView {{
     );
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
-    for (from, failure) in [
-        ("item.flags & 8 == 0", "search replaced the keyboard"),
-        ("item.flags & 16 == 0", "search replaced autocorrection"),
+    for (from, to, failure) in [
+        (
+            "item.flags & 8 == 0",
+            "true",
+            "search replaced the keyboard",
+        ),
+        (
+            "item.flags & 16 == 0",
+            "true",
+            "search replaced autocorrection",
+        ),
+        (
+            "preserveDisabledSearch(view, disabled)",
+            "",
+            "sidebar enabled a disabled search field",
+        ),
+        (
+            "    disabledObservation = nil",
+            "",
+            "retired editor still enforced its disabled state",
+        ),
+        (
+            "exact_snapshot_native_chrome_control_exposed(scene.raw, node.node)",
+            "true",
+            "search exposure ignored coverage",
+        ),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);
-        fs::write(&changed, defaults.replace(from, "true")).unwrap();
+        fs::write(&changed, defaults.replace(from, to)).unwrap();
         let mutant = tmp.path().join("forced_defaults");
         compile_swift(&[&seed, &changed, &margins, &probe], &[], &mutant);
         let result = run_on_sim(&sim, &mutant);
@@ -1095,6 +1130,7 @@ extension SessionView {{
             "{error}"
         );
     }
+    let attached = "nav.navigationBar.window != nil";
     for (from, to, failure) in [
         (
             "self.mounted(host, self.root) === self.view",
@@ -1119,12 +1155,12 @@ extension SessionView {{
         (
             "watchOwnerEdge(view) { [weak self] in self?.report() }",
             "if !(self is ResultPane) { watchOwnerEdge(view) { [weak self] in self?.report() } }",
-            "missed or repeated pane bar edge",
+            "missing results observer",
         ),
         (
             "watchOwnerEdge(view) { [weak self] in self?.report() }",
             "if self is ResultPane { watchOwnerEdge(view) { [weak self] in self?.report() } }",
-            "missed or repeated pane bar edge",
+            "missing arrangement observer",
         ),
         (
             "_ = applyControllerMinimum(host, root, pane)",
@@ -1181,13 +1217,9 @@ extension SessionView {{
             "nav.setNavigationBarHidden(false, animated: false)",
             "dismissal changed the covered page",
         ),
+        (attached, "true", "detached bar held publication"),
         (
-            "nav.navigationBar.window != nil && ",
-            "",
-            "detached bar held publication",
-        ),
-        (
-            "nav.navigationBar.window != nil",
+            attached,
             "nav.navigationBar.window == nil",
             "visible bar released publication",
         ),

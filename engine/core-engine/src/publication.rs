@@ -1132,12 +1132,34 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
-        #[cfg(exact_native)]
-        if SELECT & exact_core_plan::CARRIED != 0 {
-            if let Some(fc) =
-                crate::carried::form_control_row(node, kind, &row.properties, &mut state)
+        #[cfg(all(feature = "painted-range", not(any(exact_native, exact_core_no_std))))]
+        if kind == Kind::Range {
+            use crate::forms::FormState;
+            if let Some(FormState::Range {
+                value, min, max, ..
+            }) = FormState::read(kind, &row.properties)
             {
-                side(sides, fc);
+                crate::carried::range_position(value, min, max, &mut state);
+            }
+        }
+        #[cfg(exact_native)]
+        {
+            // A file input can listen for cancellation without any carried properties.
+            let cancel = cfg!(any(not(exact_core_product), exact_file_cancel))
+                && kind == Kind::File
+                && self
+                    .plan
+                    .node(exact_plan::NodesId(site.declaration))
+                    .handlers
+                    .iter()
+                    .any(|id| self.plan.handler(id).event == exact_plan::EventKind::Cancel);
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel {
+                if let Some(mut fc) =
+                    crate::carried::form_control_row(node, kind, &row.properties, &mut state)
+                {
+                    fc.flags |= u32::from(cancel) << 6;
+                    side(sides, fc);
+                }
             }
         }
         #[cfg(exact_native)]

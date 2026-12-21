@@ -468,9 +468,20 @@ refuse lost matches by name, and the ordinary replay names new matches.
   An absolutely positioned CSS table can have a block `::before` in its
   anonymous cell. It needs four pixel insets, two automatic sizes and no
   preferred ratio. Normal alignment fits the content. Explicit stretch
-  fills the chosen axis subject to the table minimum. Overflow alignment
-  can shift the table, so the reader accepts only border-box size checks
-  on these pages and refuses scripted edits.
+  fills the chosen axis subject to the table minimum. Refuse an empty
+  positioned table with horizontal border spacing. The browser reserves
+  both outer spaces even when the solver has no column to size.
+
+  Pages with positioned tables can check border-box sizes without script
+  edits. In standards mode they can also check offsets on absolute children
+  of relatively positioned blocks or inline-blocks with fixed pixel sizes.
+  Require the same horizontal writing direction, four nonnegative pixel
+  insets and checks unaffected by the harness log. A table needs four
+  automatic margins so overflow alignment cannot move it. For other
+  absolute boxes without four automatic margins, require `auto`, `normal`
+  or an explicit `safe` or `unsafe` alignment on each axis. The solver
+  cannot yet distinguish `center` from `unsafe center` on overflow.
+  [CSS Position 3 §4.2](https://www.w3.org/TR/css-position-3/#abspos-margins)
   An HTML `table` can contain unstyled `tbody` groups and `tr` rows with
   equal counts of unspanned, automatically sized `td` cells. It defaults
   to border-box sizing, 2 px border spacing and 1 px cell padding.
@@ -919,6 +930,16 @@ refuse lost matches by name, and the ordinary replay names new matches.
   an author sheet supplies rules, require a single checker call. A later
   call can see a new log styled by rules absent from the reading.
 
+  Several fixed-size, relatively positioned blocks may follow a plain
+  text block on a static page. Require an unstyled root and body. Each
+  group starts with an empty float that fits within its width and height.
+  The remaining children are empty blocks or flow roots with fixed widths,
+  stretched heights and nonnegative top margins. Use whole pixels. The
+  float ends within its group, so the next group has the full width.
+  Check only the children's border-box sizes and offsets from their group.
+  A 70 px flow root fits beside a 30 px float in 100 px. At 71 px it
+  moves below the float and keeps the same stretched height.
+
   On a static page, text blocks can move a sibling flex container without
   changing its items' client sizes. Require every check to read a client
   size on a direct item of a block-level flex container directly under
@@ -1106,6 +1127,18 @@ refuse lost matches by name, and the ordinary replay names new matches.
   For body rows of inline containers alone, a script must leave expectation
   attributes unchanged and all possible check targets must satisfy the
   same geometry limits.
+
+  Plain `br` elements and empty static blocks such as horizontal rules can
+  separate rows of relatively positioned inline-blocks. Moving a row leaves
+  each child's offset from its parent's padding edge unchanged. In standards
+  mode, allow checks of absolute children's border-box sizes and local
+  offsets when their parents have fixed pixel dimensions. Apply the same
+  inset, writing direction and overflow alignment limits as for offsets on
+  pages with positioned tables.
+  The root and body must be unstyled. Exclude floats, generated boxes,
+  script edits and checks affected by the harness log. Both browser
+  documents retain the spaces and separators.
+
   A normal block directly inside the body can also group text-free inline
   containers with fixed widths and heights. In that case every check must
   measure the border-box size of a container or its direct child. This
@@ -1379,8 +1412,13 @@ origins remain unsupported.
 [CSS Overflow 3 §2.2](https://www.w3.org/TR/css-overflow-3/#scrollable) ·
 [§3.3](https://www.w3.org/TR/css-overflow-3/#overflow-propagation)
 
-The pinned profile reserves no space for scrollbars. On Linux, the launcher
-passes `--hide-scrollbars` to reproduce the geometry of overlay scrollbars.
+The pinned profile reserves no space for scrollbars. On macOS the launcher
+selects `OverlayScrollbar:mode/overlay` in Chrome so neither the system
+preference nor the pointing device changes the gutter. Hiding classic
+scrollbars on macOS still leaves a 30 px deduction for a stable root
+gutter on both edges. On Linux the launcher passes `--hide-scrollbars`
+to recover the 15 px that Chrome reserves on each scrolling axis.
+
 The live replay checks forced scrollbars on the root and the body. Even with
 `scrollbar-gutter: stable both-edges` on the root, `100vw` by `100vh` remains
 800 by 600 px. Thin overlay scrollbars also leave both client dimensions

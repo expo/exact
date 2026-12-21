@@ -1,11 +1,18 @@
 use exact_windows_form::FormPlan;
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
 use windows::Win32::{Foundation::HWND, UI::Controls::Dialogs::*};
-use windows_core::{w, PWSTR};
+use windows_core::{w, PCWSTR, PWSTR};
 
 #[cfg(test)]
 #[path = "../tests/desktop/files.rs"]
 mod tests;
+
+pub enum Document {
+    Open(PathBuf),
+    New(PathBuf),
+    #[cfg(feature = "note-search")]
+    Selected(exact_windows_form::SelectedNote, usize),
+}
 
 pub fn companion() -> Result<Option<FormPlan>, String> {
     let path = std::env::current_exe()
@@ -19,25 +26,43 @@ pub fn companion() -> Result<Option<FormPlan>, String> {
 }
 
 pub fn launch(plan: FormPlan) -> Result<(), String> {
+    let mut paths: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    #[cfg(feature = "note-search")]
+    if matches!(paths.as_slice(), [arg] if arg.as_os_str() == "--find-notes") {
+        let Some((note, caret)) = crate::collection::choose()? else {
+            return Ok(());
+        };
+        return unsafe {
+            exact_windows::with_window(Some(crate::desktop::root), |raw| {
+                crate::desktop::run(HWND(raw), plan, Some(Document::Selected(note, caret)))
+            })
+        };
+    }
     unsafe {
         exact_windows::with_window(Some(crate::desktop::root), |raw| {
             let hwnd = HWND(raw);
-            let mut paths: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-            if paths.is_empty() {
-                paths = choose(hwnd, false)?;
+            let create = matches!(paths.as_slice(), [arg] if arg.as_os_str() == "--new");
+            if create || paths.is_empty() {
+                paths = choose(hwnd, create.then(|| w!("Create a new note")))?;
             }
-            let Some(path) = distribute(paths, |path| {
-                std::process::Command::new(std::env::current_exe()?)
-                    .arg(path)
-                    .spawn()?;
-                Ok(())
-            })?
-            else {
+            let Some(path) = distribute(paths, |path| open_window(Some(path.as_os_str())))? else {
                 return Ok(());
             };
-            crate::desktop::run(hwnd, plan, Some(path))
+            let file = if create {
+                Document::New(path)
+            } else {
+                Document::Open(path)
+            };
+            crate::desktop::run(hwnd, plan, Some(file))
         })
     }
+}
+
+pub fn open_window(arg: Option<&std::ffi::OsStr>) -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .args(arg)
+        .spawn()?;
+    Ok(())
 }
 
 fn distribute(
@@ -83,14 +108,14 @@ fn selection(buffer: &[u16]) -> Vec<PathBuf> {
 }
 
 pub unsafe fn save_as(hwnd: HWND) -> Result<Option<PathBuf>, String> {
-    Ok(choose(hwnd, true)?.pop())
+    Ok(choose(hwnd, Some(w!("Save note under a new name")))?.pop())
 }
 
-unsafe fn choose(hwnd: HWND, save: bool) -> Result<Vec<PathBuf>, String> {
+unsafe fn choose(hwnd: HWND, save: Option<PCWSTR>) -> Result<Vec<PathBuf>, String> {
     let mut name = vec![0u16; 32768];
-    let (title, flags) = if save {
+    let (title, flags) = if let Some(title) = save {
         (
-            w!("Save note under a new name"),
+            title,
             OFN_DONTADDTORECENT | OFN_NODEREFERENCELINKS | OFN_NOTESTFILECREATE,
         )
     } else {
@@ -110,7 +135,7 @@ unsafe fn choose(hwnd: HWND, save: bool) -> Result<Vec<PathBuf>, String> {
         Flags: flags | OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY,
         ..Default::default()
     };
-    let accepted = if save {
+    let accepted = if save.is_some() {
         GetSaveFileNameW(&mut request)
     } else {
         GetOpenFileNameW(&mut request)
