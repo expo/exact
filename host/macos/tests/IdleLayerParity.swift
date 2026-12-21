@@ -308,30 +308,35 @@ private func renderUncroppedTextRGBA(
 
 @MainActor
 private func checkAlphabeticEnd() {
-  let text = "Daily goal"
-  let bytes = Array(text.utf8)
-  var run = ExactSceneMeasureRun()
-  run.text_count = UInt32(bytes.count)
-  run.style.size = 40
   var paragraph = ExactSceneMeasureParagraph()
-  paragraph.strut.size = run.style.size
+  paragraph.strut.size = 40
   paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
   paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
-  for (width, count) in [(160, 2), (240, 1)] {
+  for (text, width, count) in [
+    ("", 160, 0), ("Daily goal", 160, 2), ("Daily goal", 240, 1), ("Daily မြန်မာ", 130, 2),
+  ] {
+    let bytes = Array(text.utf8)
+    var run = ExactSceneMeasureRun()
+    run.text_count = UInt32(bytes.count)
+    run.style.size = paragraph.strut.size
     let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: width, height: 140))
     view.wantsLayer = true
     for height: CGFloat? in [nil, 56] {
       paragraph.strut.line_height_set = height == nil ? 0 : 1
       paragraph.strut.line_height = Float(height ?? 0)
-      var result = ExactSceneMetrics()
+      var result = ExactSceneMetrics(width: -1, height: -1, baseline: -1)
       measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &result)
+      if text.isEmpty {
+        precondition(result.width == 0 && result.height == 0 && result.baseline == 0)
+        continue
+      }
       view.configure(
         text: text, font: .systemFont(ofSize: 40), lightInk: 0, darkInk: 0, hasInk: false,
         alignment: .center, decoration: 0, spacing: 0, lineHeight: height, clamp: 0,
         ellipsis: false, whitespace: 0)
       let label = view.label!
       view.setFrameSize(NSSize(width: CGFloat(width), height: CGFloat(result.height)))
-      let origins = view.textLines(label, view.readerText(label)).1
+      let (lines, origins) = view.textLines(label, view.readerText(label))
       precondition(origins.count == count)
       precondition(
         abs(CGFloat(result.height) - origins.last!.y) < 0.01,
@@ -340,7 +345,8 @@ private func checkAlphabeticEnd() {
       view.applyTextBox(ExactSceneTextStyle(trim: paragraph.trim, edge: paragraph.edge))
       view.updateLayer()
       let ink = view.trimInk!
-      precondition(ink.contents != nil && ink.frame.height > view.bounds.height)
+      let depth = -CTLineGetImageBounds(lines[count - 1], nil).minY
+      precondition(ink.contents != nil && ink.frame.height >= view.bounds.height + depth)
       view.applyTextBox(nil)
       view.updateLayer()
       precondition(ink.superlayer == nil && view.layer?.contents != nil)

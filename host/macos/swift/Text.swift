@@ -468,6 +468,7 @@ func measureMacLabel(
   let mayNeedFallback =
     title
     && text.utf8.withContiguousStorageIfAvailable { $0.prefix(64).contains { $0 >= 128 } } == true
+  if alphabetic && text.isEmpty { return (ExactSceneMetrics(), nil) }
   if !alphabetic && !mandatory && !mayNeedFallback {
     switch macTextFit(label, width: width, clamp: clamp, lineHeight: lineHeight, spacing: spacing) {
     case .frame(let frame):
@@ -720,13 +721,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
       return
     }
-    let extra = trimInk == nil ? 0 : ceil(-label.font.descender)
-    trimInk?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + extra)
     paintBitmap(drawing, target: trimInk) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
         hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing)
-      if extra > 0 { return self.drawText(label, ink, scale, space, extra) }
+      if trimInk != nil { return self.drawText(label, ink, scale, space) }
       return appRowImage(
         self, label, ink, scale, space, { self.drawText(label, ink, scale, space) },
         centered: boxPaint != nil)
@@ -806,19 +805,17 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   }
 
   private func drawText(
-    _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ colorSpace: CGColorSpace,
-    _ extra: CGFloat = 0
+    _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ colorSpace: CGColorSpace
   ) -> CGImage? {
     autoreleasepool {
       let rect = label.contentRect(bounds)
       guard !rect.isEmpty else { return nil }
-      func bitmap(_ right: CGFloat) -> CGContext? {
+      func bitmap(_ right: CGFloat, extra: CGFloat = 0) -> CGContext? {
         let ctx = textBitmap(right, scale, colorSpace, extra)
-        if extra > 0 { ctx?.translateBy(x: 0, y: extra) }
         if label.insetSize != .zero {
           // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
           var clip = rect
-          clip.origin.y = bounds.height - rect.maxY - extra
+          clip.origin.y = bounds.height - rect.maxY
           clip.size.height += extra
           ctx?.clip(to: clip)
         }
@@ -827,7 +824,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let ascii =
         boxPaint == nil && label.decoration == 0 && label.runs.joined == nil
         && label.text.utf8.allSatisfy { (32...126).contains($0) }
-      if extra == 0, let (line, origin) = singleLineFit(label, ink, ascii: ascii) {
+      if trimInk == nil, let (line, origin) = singleLineFit(label, ink, ascii: ascii) {
         let right = ascii && origin.x == 0 ? CTLineGetImageBounds(line, nil).maxX : bounds.width
         guard let ctx = bitmap(right) else { return nil }
         (ctx.textMatrix, ctx.textPosition) = (
@@ -850,10 +847,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         limit > 0 && !truncates && ascii && (0..<limit).allSatisfy({ origins[$0].x == 0 })
         ? lines.prefix(limit).reduce(CGFloat.zero) { max($0, CTLineGetImageBounds($1, nil).maxX) }
         : bounds.width
-      guard let ctx = bitmap(right) else { return nil }
+      let extra = inkOverflow(lines, limit)
+      guard let ctx = bitmap(right, extra: extra) else { return nil }
       ctx.textMatrix = .identity
       for i in 0..<limit {
-        let (line, baseline) = (lines[i], bounds.height - origins[i].y)
+        let (line, baseline) = (lines[i], bounds.height + extra - origins[i].y)
         if i == limit - 1 && truncates {
           let start = CTLineGetStringRange(line).location
           let end = macTruncationEnd(

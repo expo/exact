@@ -142,10 +142,11 @@ func runOne(
   }
 }
 
-func caption(_ trim: Bool) -> ExactSceneMetrics {
-  runOne(cached, "Daily goal", size: 40, weight: 400, family: 0, slant: 0, spacing: 0,
+func caption(_ trim: Bool, _ text: String = "Daily goal") -> ExactSceneMetrics {
+  runOne(cached, text, size: 40, weight: 400, family: 0, slant: 0, spacing: 0,
     lh: 56, ws: 0, clamp: 0, offer: 160, trim: trim)
 }
+precondition(caption(true, "").height == 0)
 let plain = caption(false)
 let trimmed = caption(true)
 precondition(plain.height == 112 && bitsEq(plain, caption(false)))

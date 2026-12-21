@@ -37,6 +37,14 @@ class MacTextBox: MacTextBase {
     result.baseline = clampBaseline(first, height: result.height)
   }
 
+  func inkOverflow(_ lines: [CTLine], _ count: Int) -> CGFloat {
+    guard let trimInk, count > 0 else { return 0 }
+    // The final line can use a fallback face with deeper descenders.
+    let extra = max(0, ceil(-CTLineGetImageBounds(lines[count - 1], nil).minY)) + 1
+    trimInk.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + extra)
+    return extra
+  }
+
   override func clearDisplay() {
     trimInk?.contents = nil
     super.clearDisplay()
