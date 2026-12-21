@@ -30,7 +30,7 @@ contract = { path = "../../contract/cli" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-plan = { path = "../../plan" }
 
-[target.'cfg(exact_native)', 'cfg(exact_shortcuts)'.dev-dependencies]
+[target.'cfg(exact_native)'.dev-dependencies]
 exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
