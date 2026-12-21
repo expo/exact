@@ -843,6 +843,9 @@ pub(crate) fn declaration(
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
             return Ok(String::new());
         }
+        if matches!(id, StyleId::ExitAnimation | StyleId::LayoutTransition) {
+            return Ok(String::new());
+        }
         return Err(unsupported(id));
     };
     let text = value(style, id, printer, plan)?;
