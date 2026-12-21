@@ -983,12 +983,13 @@ extension SessionView {
 
   @discardableResult func deliverFieldSubmit(nodeId: UInt32) -> Bool {
     flushPendingFocusOut()
-    // Committing can replace the field. Only submit to the original generation. An engine
-    // accepts a post to a node without an enabled submit handler and drops it later.
+    // Committing can replace the field. Only submit to the original generation. An installed
+    // receiver can accept a post to a target it later drops, so check what it reads first.
     guard let generation = snapshot?.node(nodeId)?.generation,
       commitActiveFieldDraft(for: nodeId),
       let session, let snapshot, let node = snapshot.node(nodeId), node.generation == generation,
-      node.flags & SceneFlag.fieldSubmit != 0, acceptsMacEditor(node, snapshot)
+      node.flags & SceneFlag.fieldSubmit != 0, acceptsMacEditor(node, snapshot),
+      snapshot.acceptsTarget(nodeId, generation: generation)
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)

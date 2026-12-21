@@ -244,6 +244,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
       input bind=query submit=send aria-label="Frozen" testId="frozen" disabled=true width=120 height=24
       input bind=query aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
       input bind=query submit=keep aria-label="Quiet" testId="quiet" width=120 height=24
+      input bind=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day aria-label="Day" testId="day"
       if draft == "":
         input value=draft change=commit submit=send aria-label="Draft" testId="draft" width=120 height=24
@@ -359,6 +360,7 @@ final class Typist: ExactNativeInstance {
     // Submit counts only when the field takes it, also when the handler changes nothing.
     let refusals = [
         "submit:frozen",
+        "submit:ghost",
         "submit:day",
         "submit:echo",
         "submit:absent",
@@ -433,13 +435,13 @@ final class Typist: ExactNativeInstance {
         BufReader::new(stream).read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     };
-    let replies = ["frozen", "echo", "absent", "quiet", "query"].map(call);
+    let replies = ["frozen", "ghost", "echo", "absent", "quiet", "query"].map(call);
     drop(session);
     // The control socket returns the same result as the script.
     let ok = replies.iter().map(|r| r["ok"].as_bool());
-    let expected = [false, false, false, true, true].map(Some);
+    let expected = [false, false, false, false, true, true].map(Some);
     assert!(ok.eq(expected), "{replies:?}");
-    let texts = replies[4]["texts"].as_array().unwrap();
+    let texts = replies[5]["texts"].as_array().unwrap();
     assert!(texts.contains(&serde_json::json!("Sent 1")), "{replies:?}");
 
     // An already mounted target must not yield to the queued callback.
@@ -919,6 +921,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       input value=query input=edit aria-label="Locked" testId="locked" disabled=true width=120 height=24
       input value=query input=edit aria-label="Fixed" testId="fixed" readonly=true width=120 height=24
       input value=query aria-label="Shown" testId="shown" width=120 height=24
+      input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       text `echo:${query}` testId="echo"
       text `Sent ${sent}` testId="sent"
       list virtualized=true width="100%" height=200:
@@ -968,7 +971,12 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     assert!(probe_texts(&typed).contains(&"echo:ok"), "{typed}");
 
     // The host checks for an enabled handler before the worker accepts the post.
-    let refusals = ["submit:locked", "submit:shown", "submit:echo"];
+    let refusals = [
+        "submit:locked",
+        "submit:ghost",
+        "submit:shown",
+        "submit:echo",
+    ];
     let sent = run(&format!("{};submit:query", refusals.join(";")));
     assert_eq!(
         sent["script"]["missed"],
