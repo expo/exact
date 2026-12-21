@@ -575,6 +575,9 @@ pub(super) fn check_source(
                 }
             }
         } else if host == "android" {
+            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
+                refuse(message, Some("exact:http".into()), None, Default::default());
+            }
             if request.verb == "build" && request.string("host-pack").is_some() {
                 for (present, feature) in [
                     (exact_core_plan::has_app_sources(&plan), "app sources"),
