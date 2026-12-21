@@ -612,6 +612,18 @@ pub fn compile_seeds(
             "rotation waited for the next turn",
         ),
         (
+            "late_sheet_resize",
+            "sheet.detents.count > 1",
+            "sheet.detents.count > 2",
+            "sheet resize waited for the next turn",
+        ),
+        (
+            "early_sheet_insets",
+            "old != content.bounds.size",
+            "old == content.bounds.size",
+            "sheet reported insets against the old bounds",
+        ),
+        (
             "window_depth",
             "content.bounds.intersection(content.convert(rect, from: host)).height",
             "content.convert(content.bounds, to: host).intersection(rect).height",
