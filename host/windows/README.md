@@ -588,7 +588,7 @@ disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
 one step. The table must still fit in 512 rows, 26 columns and
-3,072 cells including blanks.
+6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
@@ -656,11 +656,12 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 512 rows,
-26 columns and 3,072 cells. Count missing cells in short rows too.
-For example, a table spanning A through Z can have up to 118 rows.
-Omit null characters. The original file stays
-unchanged. Sheet recalculates after each applied change.
+The preview opens up to 64 KiB, 512 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. A table can span
+12 columns at 512 rows or all 26 columns at 236 rows. Press End to
+reach the last cell even when its column starts outside the view.
+Omit null characters. The original file stays unchanged.
+Sheet recalculates after each applied change.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
