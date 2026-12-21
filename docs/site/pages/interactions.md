@@ -130,7 +130,28 @@ component Sort:
       text `Sorted by ${by}`
 ```
 
-- The web, macOS, Android and Linux draw a standalone menu like the one above. iOS refuses a standalone menu in the page body, and draws a native menu only in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`) or as a long-press context menu on a routed `link`.
+The web, macOS, Android and Linux draw the menu above. On iOS, a button in the page body opens a native pull-down when the menu is its sibling. Give the menu a unique, nonempty constant ID and exactly one opener. The opener has no `press` action. Keep the menu flat. Each item runs an action and hides the menu.
+
+You can repeat the items and show a checkmark beside the current choice with `role="menuitemradio"` and `aria-checked`. Try choosing Second, then open the menu again.
+
+```contract
+component App:
+  state picked = "First"
+  action pick(value: string):
+    picked = value
+  view:
+    main:
+      row:
+        button popovertarget="picker" aria-haspopup="menu" testId="choose":
+          text "Choose"
+        column id="picker" popover="auto" role="menu":
+          for a in ["First", "Second"] key=a:
+            button press=pick(a) popovertarget="picker" popovertargetaction="hide" role="menuitemradio" aria-checked=(a == picked) testId=a:
+              text a
+      text picked
+```
+
+- iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
 
