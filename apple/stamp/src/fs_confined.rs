@@ -2,8 +2,8 @@
 
 use crate::StampError;
 use std::fmt::Display;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{self, OpenOptions};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 fn io_err(op: &str, path: &Path, err: impl Display) -> StampError {
@@ -88,9 +88,7 @@ pub fn write_file_mode(path: &Path, bytes: &[u8], executable: bool) -> Result<()
             format!("refusing to write through symlink `{}`", path.display()),
         ));
     }
-    let mut file = File::create(path).map_err(|e| io_err("create", path, e))?;
-    file.write_all(bytes)
-        .map_err(|e| io_err("write", path, e))?;
+    fs::write(path, bytes).map_err(|e| io_err("write", path, e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -101,10 +99,21 @@ pub fn write_file_mode(path: &Path, bytes: &[u8], executable: bool) -> Result<()
     Ok(())
 }
 
-/// When copying a template, leave its executable to the caller and refuse signature files.
+/// A device link may list sibling frameworks. A reusable template lists no nested code.
+pub fn reserved_ios_entry(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "_codesignature" | "coderesources" | "embedded.mobileprovision"
+    ) || [".app", ".appex", ".xpc", ".dylib", ".plugin", ".framework"]
+        .iter()
+        .any(|s| name.ends_with(s))
+}
+
+/// Leave the main executable to the caller, which holds the verified bytes.
 pub(crate) fn copy_dir_confined(
     from: &Path,
-    to: &Path,
+    to: Option<&Path>,
     executable: Option<&Path>,
 ) -> Result<(), StampError> {
     if !metadata(from)?.is_dir() {
@@ -113,26 +122,28 @@ pub(crate) fn copy_dir_confined(
             format!("expected real directory at `{}`", from.display()),
         ));
     }
-    fs::create_dir_all(to).map_err(|e| io_err("mkdir", to, e))?;
+    if let Some(dir) = to {
+        fs::create_dir_all(dir).map_err(|e| io_err("mkdir", dir, e))?;
+    }
     for entry in sorted_entries(from)? {
         let name = entry.file_name();
         let src = entry.path();
-        if executable.is_some() && name == "_CodeSignature" {
-            return Err(StampError::new(
+        let refuse = || {
+            StampError::new(
                 "stamp.signed-template-refused",
-                format!(
-                    "prebuilt host template contains forbidden `_CodeSignature` at `{}`",
-                    src.display()
-                ),
-            ));
+                format!("Remove `{}` from the host template. Supply only the unsigned host executable and its resources.", src.display()),
+            )
+        };
+        if executable.is_some() && reserved_ios_entry(&name) {
+            return Err(refuse());
         }
         let meta = metadata(&src)?;
         if executable == Some(src.as_path()) {
             continue;
         }
-        let dst = to.join(&name);
+        let dst = to.map(|dir| dir.join(&name));
         if meta.is_dir() {
-            copy_dir_confined(&src, &dst, executable)?;
+            copy_dir_confined(&src, dst.as_deref(), executable)?;
         } else if meta.is_file() {
             let bytes = read_no_follow(&src)?;
             #[cfg(unix)]
@@ -142,7 +153,12 @@ pub(crate) fn copy_dir_confined(
             };
             #[cfg(not(unix))]
             let exec = false;
-            write_file_mode(&dst, &bytes, exec)?;
+            if executable.is_some() && (exec || !exact_toolchain_api::macho::ios_resource(&bytes)) {
+                return Err(refuse());
+            }
+            if let Some(dst) = dst {
+                write_file_mode(&dst, &bytes, exec)?;
+            }
         }
     }
     Ok(())

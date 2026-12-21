@@ -301,11 +301,7 @@ pub fn assemble(
         }
     } else {
         // Compilation can outlive the pack we opened. Stage the exact bytes we checked.
-        copy_dir_confined(
-            &verified.bundle_dir,
-            &bundle_path,
-            Some(&verified.executable_path),
-        )?;
+        verified.stage_resources(Some(&bundle_path))?;
         let executable = bundle_path.join(&plist_opts.executable_name);
         write_file_mode(&executable, &verified.executable, true)?;
     }
@@ -342,7 +338,7 @@ pub fn assemble(
     }
     let assets = req.app_dir.join("assets");
     if assets.is_dir() {
-        copy_dir_confined(&assets, &bundle_path.join("assets"), None)?;
+        copy_dir_confined(&assets, Some(&bundle_path.join("assets")), None)?;
         bake_svg_images(&bundle_path, &compiled.map)?;
     }
     copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;
@@ -590,7 +586,7 @@ fn copy_ios_resources(
         let src = join_confined(app_dir, from)?;
         let dst = join_confined(&bundle.join("Resources"), to)?;
         if src.is_dir() {
-            copy_dir_confined(&src, &dst, None)?;
+            copy_dir_confined(&src, Some(&dst), None)?;
         } else {
             write_file_mode(&dst, &read_no_follow(&src)?, false)?;
         }

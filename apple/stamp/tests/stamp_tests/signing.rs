@@ -289,6 +289,12 @@ fn seeded_simulator_template_must_leave_both_entitlement_sections_to_the_app() {
         assert_eq!(result.cohort.host_id, "plain");
         assert_eq!(result.classification.host.unwrap().host_id, "plain");
         assert_eq!(fs::read(result.executable_path).unwrap(), original);
+
+        let preferred = universal(original.clone(), &original, false, false);
+        replace_host(req, &mut m, &preferred);
+        let result = stamp(req, |_| {}).unwrap();
+        assert_eq!(result.cohort.host_id, "dev-sim");
+        assert_eq!(fs::read(result.executable_path).unwrap(), preferred);
     });
 }
 
@@ -331,4 +337,101 @@ fn seeded_malformed_load_commands_do_not_hide_a_device_signature() {
             "stamp.invalid-template"
         );
     });
+}
+
+fn universal(mut intel: Vec<u8>, arm: &[u8], wide: bool, little: bool) -> Vec<u8> {
+    const INTEL: u32 = 0x0100_0007;
+    intel[4..8].copy_from_slice(&INTEL.to_le_bytes());
+    let word = if little {
+        u32::to_le_bytes
+    } else {
+        u32::to_be_bytes
+    };
+    let field = if little {
+        u64::to_le_bytes
+    } else {
+        u64::to_be_bytes
+    };
+    let mut bytes = word(if wide { 0xcafe_babf } else { 0xcafe_babe }).to_vec();
+    bytes.extend(word(2));
+    for (cpu, offset, size) in [(INTEL, 128, intel.len()), (0x0100_000c, 512, arm.len())] {
+        bytes.extend(word(cpu));
+        bytes.extend(word(0));
+        if wide {
+            bytes.extend(field(offset));
+            bytes.extend(field(size as u64));
+            bytes.extend(field(0));
+        } else {
+            bytes.extend(word(offset as u32));
+            bytes.extend(word(size as u32));
+            bytes.extend(word(0));
+        }
+    }
+    bytes.resize(128, 0);
+    bytes.extend(intel);
+    bytes.resize(512, 0);
+    bytes.extend(arm);
+    bytes
+}
+
+#[test]
+fn seeded_universal_host_requires_a_clean_executable_in_every_slice() {
+    with_template(SdkTarget::Simulator, |req, mut m| {
+        let arm = executable(&["__text"], false);
+        for wide in [false, true] {
+            for little in [false, true] {
+                let bytes = universal(arm.clone(), &arm, wide, little);
+                replace_host(req, &mut m, &bytes);
+                let result = stamp(req, |_| {}).unwrap();
+                assert_eq!(fs::read(result.executable_path).unwrap(), bytes);
+            }
+        }
+        let mut intel = arm.clone();
+        intel[4..8].copy_from_slice(&0x0100_0007u32.to_le_bytes());
+        let mut no_arm = universal(intel.clone(), &arm, false, false);
+        no_arm[4..8].copy_from_slice(&1u32.to_be_bytes());
+        let mut truncated = universal(intel.clone(), &arm, true, false);
+        truncated.pop();
+        for invalid in [
+            intel,
+            no_arm,
+            truncated,
+            universal(executable(&[], true), &arm, false, false),
+            universal(executable(&["__ents_der"], false), &arm, true, false),
+            universal(
+                arm.clone(),
+                &executable(&["__entitlements"], false),
+                false,
+                true,
+            ),
+        ] {
+            replace_host(req, &mut m, &invalid);
+            assert_eq!(
+                stamp(req, |_| {}).unwrap_err().code,
+                "stamp.invalid-template"
+            );
+        }
+    });
+}
+
+#[test]
+fn seeded_template_refuses_unlisted_code_before_publication() {
+    for (name, bytes) in [
+        ("PlugIns/Widget.appex/Widget", executable(&[], true)),
+        (
+            "Frameworks/Kit.framework/Kit",
+            executable(&["__ents_der"], false),
+        ),
+        ("Data/icon.png", executable(&["__entitlements"], false)),
+        ("Data/Widget.ApPeX/Info.plist", b"metadata".to_vec()),
+    ] {
+        with_template(SdkTarget::Simulator, |req, m| {
+            let path = req.host_pack_dir.join(&m.hosts[0].bundle_dir).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            let err = stamp(req, |_| {}).unwrap_err();
+            assert!(err.message.contains("Remove"), "{name}: {err}");
+            assert!(!req.out_dir.join("Hello.app").exists());
+        });
+    }
 }

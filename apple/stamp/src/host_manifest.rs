@@ -243,14 +243,20 @@ pub struct VerifiedHost {
     pub unpinned_host_pack: bool,
 }
 
+impl VerifiedHost {
+    /// Planning checks the same resources without writing a bundle.
+    pub fn stage_resources(&self, to: Option<&Path>) -> Result<(), StampError> {
+        crate::fs_confined::copy_dir_confined(&self.bundle_dir, to, Some(&self.executable_path))
+    }
+}
+
 // Only a per-app link can supply Simulator entitlements. Inspect Mach-O
 // load commands, since an unsigned executable can still carry both sections.
-fn unsigned_template(bytes: &[u8]) -> Option<()> {
+fn unsigned_slice(cpu: u32, bytes: &[u8]) -> Option<()> {
     fn word(data: &[u8], at: usize) -> Option<u32> {
         Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
     }
-    // The packer links a thin, little-endian MH_EXECUTE for arm64.
-    if word(bytes, 0)? != 0xfeed_facf || word(bytes, 4)? != 0x0100_000c || word(bytes, 12)? != 2 {
+    if word(bytes, 0)? != 0xfeed_facf || word(bytes, 4)? != cpu || word(bytes, 12)? != 2 {
         return None;
     }
     let mut commands = bytes.get(32..)?.get(..word(bytes, 20)? as usize)?;
@@ -398,14 +404,20 @@ impl HostPackManifest {
                 "host executable sha256 {actual_sha} != manifest {}",
                 template.executable_sha256
             );
-            if unsigned_template(&executable).is_some() {
+            if exact_toolchain_api::macho::visit_slices(
+                &executable,
+                |_| (),
+                |cpu, bytes| unsigned_slice(cpu, bytes).ok_or(()),
+            )
+            .is_ok()
+            {
                 break (template, bundle_dir, executable_path, executable);
             }
             manifest.hosts.retain(|h| h.id != template.id);
             check!(
                 !manifest.hosts.is_empty(),
                 "stamp.invalid-template",
-                "No eligible {} template. Supply an unsigned thin arm64 host without embedded entitlements or link the app from source.",
+                "No eligible {} template. Supply an unsigned arm64 or universal host without embedded entitlements or link the app from source.",
                 sdk.as_str()
             );
         };
