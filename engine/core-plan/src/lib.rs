@@ -761,8 +761,6 @@ pub use tier2::*;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
-#[cfg(not(exact_core_product))]
-pub use state::initial_root_values;
 pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     DeliveredRegion, DELIVERED,

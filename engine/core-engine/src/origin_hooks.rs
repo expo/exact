@@ -712,23 +712,6 @@ where
         self.log.turns.get(offset..).unwrap_or_default().iter()
     }
 
-    /// Report each retained refusal once, even if a later turn in the drain succeeded.
-    pub fn report_refusals(&self, next: &mut u64, mut report: impl FnMut(String)) {
-        use Verdict::{AppRefused, CommitRefused, ReplyRefused};
-        for turn in self.call_turns(*next) {
-            let (index, verdict) = (turn.index, turn.verdict);
-            if !matches!(verdict, CommitRefused | AppRefused | ReplyRefused) {
-                continue;
-            }
-            let reason = match self.action_refusal(index) {
-                Some(action) => action.message(self.plan()),
-                None => self.refusal(index).unwrap_or_else(|| verdict.fix()).into(),
-            };
-            report(format!("Turn {index} {verdict:?}. {reason}"));
-        }
-        *next = self.next_turn_index();
-    }
-
     /// The newest kept turn record, if any.
     pub fn latest_turn(&self) -> Option<&Turn> {
         self.log.turns.last()

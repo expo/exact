@@ -462,87 +462,6 @@ pub fn check_android_commands(
 const REFRESH_REPAIR: &str =
     "Remove `refresh` and `refreshing`. Use a button to run the refresh action.";
 
-// Even a hidden animation must bind at admission. Only a product with an
-// open paint reader can defer the string lookup until the view mounts.
-fn unreadable_animations(p: &Plan) -> BTreeSet<BindingsId> {
-    use super::{literal_value, paint, parse_in, Declaration, StyleUnit, STYLE_CHOICES};
-    let mut open = BTreeSet::new();
-    let mut baked = BTreeSet::new();
-    let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
-    for (i, b) in p.bindings.iter().enumerate() {
-        if !b.is_style(StyleId::Animation) && !b.is_style(StyleId::ExitAnimation) {
-            continue;
-        }
-        let mut add = |v: exact_plan::Value| {
-            if let Some(text) = v.as_str() {
-                let (word, alias) = super::style::guard_words(p, text);
-                for key in [Some(word), alias].into_iter().flatten() {
-                    baked.insert((b.id, b.written, key.to_owned()));
-                }
-            }
-        };
-        if let Some(value) = literal_value(p, &b) {
-            add(value);
-        } else if paint::bind::<false, STYLE_CHOICES>(p, &b, parse_in::<0>).is_none() {
-            open.insert(BindingsId(i as u32));
-        } else if let Some(values) = forms(p, &b, parse_in::<0>) {
-            for (v, _) in values {
-                add(v);
-            }
-        }
-    }
-    if open.is_empty()
-        || !p.bindings.iter().any(|b| {
-            b.style_id().is_some_and(|id| {
-                supports_open_paint(AdmissionHost::AndroidCanvas, id, paint::field(id.name()))
-            }) && literal_value(p, &b).is_none()
-                && forms(p, &b, parse_in::<0>).is_none()
-        })
-    {
-        return open;
-    }
-    let missing = |b: BindingsRow, text| !baked.contains(&(b.id, b.written, text));
-    let mut refused = BTreeSet::new();
-    if let Some(values) = exact_core_plan::initial_root_values(p, &open) {
-        if open.iter().zip(values).all(|(&id, v)| {
-            v.as_str()
-                .is_some_and(|v| !missing(p.binding(id), v.to_owned()))
-        }) {
-            return refused;
-        }
-    }
-    // Mount guards, components and list rows with the engine. Preserve
-    // malformed strings too, so the lookup can identify the offending site.
-    const INITIAL: StyleUnit = StyleUnit {
-        parse: |p, b, v| match b.style_id() {
-            Some(StyleId::Animation) => Some(Declaration::EmptyAnim(false)),
-            Some(StyleId::ExitAnimation) => Some(Declaration::EmptyAnim(true)),
-            _ => parse_in::<0>(p, b, v),
-        },
-        ..super::DYNAMIC_STYLES
-    };
-    let mut links = super::dynamic(StyleColumn::Web);
-    links.styles = Some(&INITIAL);
-    let space = super::Constraints::new(390 * 64, 844 * 64);
-    if let Ok(session) = exact_core_plan::boot_selected(p, 1, space, "/", 0., links) {
-        let reader = session.reader();
-        let styles = session.style_reader();
-        for row in (0..reader.len()).filter_map(|i| reader.node_at(i)) {
-            let Some(site) = session.node_site(row.id) else {
-                continue;
-            };
-            for id in p.node(site).bindings.iter().filter(|id| open.contains(id)) {
-                let b = p.binding(id);
-                let value = styles.dynamic_string(&row, &b);
-                if value.is_some_and(|v| missing(b, v)) {
-                    refused.insert(id);
-                }
-            }
-        }
-    }
-    refused
-}
-
 /// Android check and the APK linker must reject the same missing presenters.
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPresenterRefusal> {
     use exact_core_plan::{binding_closed_values, presentation::transition_text};
@@ -553,7 +472,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
     enum Gap {
         Transition(Property),
         OpenTransition,
-        Animation,
         BorderPattern,
         Range,
         PullToRefresh,
@@ -561,9 +479,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
-    for id in unreadable_animations(p) {
-        record(Gap::Animation, AdmissionSite::Binding(id));
-    }
     for node in exact_core_plan::range_inputs(p) {
         record(Gap::Range, AdmissionSite::Node(node));
     }
@@ -603,11 +518,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
                     format!("Omit `transition` for an immediate `{name}` change. For a scale animation, keep only the `scale` entry."),
                 )
             }
-            Gap::Animation => (
-                "host.android.animation".into(),
-                "Android cannot read this animation value at launch.".into(),
-                "Use a literal animation string. For a conditional, write the complete string in each branch.".into(),
-            ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),

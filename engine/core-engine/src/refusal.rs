@@ -49,7 +49,7 @@ impl ActionRefusal {
             ActionError::Trap(trap @ Trap::Reader { .. }) => return trap.message(plan),
             ActionError::Trap(trap) => trap.message(plan),
             ActionError::NonFiniteValue { name } | ActionError::NonFiniteDerive { name } => {
-                format!("NonFiniteValue {{ name: {name:?} }}")
+                return format!("NonFiniteValue {{ name: {name:?} }}")
             }
             ActionError::MalformedStyle { binding } => {
                 return exact_core_plan::style_refusal(plan, *binding)

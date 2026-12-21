@@ -145,8 +145,6 @@ type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
-    #[cfg(all(target_os = "android", feature = "turn-diagnostics"))]
-    next_report: u64,
     pub(crate) engine: core_engine::CoreEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
@@ -461,8 +459,6 @@ impl Session {
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
             wall_clock,
-            #[cfg(all(target_os = "android", feature = "turn-diagnostics"))]
-            next_report: 0,
             error: String::new(),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
@@ -552,9 +548,7 @@ impl Session {
         let _ = self
             .loader
             .pump(&mut self.engine, &mut self.transport, now_ms);
-        #[cfg(all(target_os = "android", feature = "turn-diagnostics"))]
-        self.engine.report_refusals(&mut self.next_report, warn);
-        self.engine.forget_turns(self.engine.next_turn_index());
+        let _ = self.engine.forget_turns(self.engine.next_turn_index());
     }
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
@@ -938,18 +932,4 @@ impl Session {
 #[cfg(test)]
 mod dynamic_colours_tests;
 #[cfg(test)]
-mod refusal_tests;
-#[cfg(test)]
 mod tests;
-
-#[cfg(all(target_os = "android", feature = "turn-diagnostics"))]
-fn warn(line: String) {
-    use std::ffi::{c_char, CString};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
-    }
-    let text = CString::new(line.replace(['\0', '\r', '\n'], " ")).unwrap();
-    // Both strings stay live for the synchronous liblog call at ANDROID_LOG_WARN.
-    unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
-}
