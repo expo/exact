@@ -296,7 +296,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Treat model names as untrusted text. No retry
   without another press. [Check](../host/windows/tests/loopback.rs)
   the offline start, grant, path, key handler, redirect, size limit
-  and retry.
+  and retry. Both the GET and the local question below expect one
+  JSON value. Before reading the body, refuse any Content-Type field
+  naming NDJSON, JSON sequences or server-sent events. A single
+  streamed record can otherwise look like a complete exchange.
 - **Local question.** [LocalForm](../host/windows/chat/local.rs)
   adds one fixed JSON POST path at that same origin. Use the live
   mutation owner from LLP 1172.000 E12. Require its named source,

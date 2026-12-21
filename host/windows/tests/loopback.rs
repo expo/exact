@@ -166,6 +166,12 @@ fn seeded_loopback_requires_a_press_and_refuses_a_redirect() {
         ),
         (
             String::from(
+                "200 OK\r\nContent-Type: application/json\r\nContent-Type: Application/X-NDJSON; charset=utf-8\r\n\r\n{\"models\":[]}\n",
+            ),
+            "failed",
+        ),
+        (
+            String::from(
                 "200 OK\r\nContent-Type: application/json\r\n\r\n{\"models\":[{\"name\":\"one\",\"size\":1500000000,\"details\":{} }]}",
             ),
             "count",
@@ -190,6 +196,22 @@ fn seeded_loopback_requires_a_press_and_refuses_a_redirect() {
     assert_eq!(display.host.text("count").as_deref(), Some("1"));
     assert_eq!(display.host.text("name-0").as_deref(), Some("one"));
     assert_eq!(display.host.text("size-0").as_deref(), Some("1.5 GB"));
+
+    // A stream can stay silent. Refuse it while the server still holds the body.
+    for media in [
+        "text/event-stream",
+        "application/ndjson",
+        "application/json-seq",
+    ] {
+        display
+            .dispatch(Input::Stroke("Enter", Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+        let mut stream = receive(&listener);
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\n\r\n").unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        display.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
+        assert!(display.host.find("failed").is_some(), "{media}");
+    }
 
     display
         .dispatch(Input::Stroke("Enter", Held::default(), false), |f, _| Ok(f))
@@ -520,6 +542,22 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         std::io::ErrorKind::WouldBlock
     );
     press(&mut app, "revise");
+    press(&mut app, "review");
+    press(&mut app, "send");
+    let (mut stream, _) = request(&listener, "POST /api/chat HTTP/1.1");
+    writeln!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{}",
+        r#"{"done":true,"message":{"role":"assistant","content":"one row"}}"#,
+    )
+    .unwrap();
+    drop(stream);
+    wait(&mut app, &|app| app.host.find("waiting").is_none());
+    assert!(app.host.find("uncertain").is_some());
+    assert!(app.host.find("reply").is_none());
+    assert!(app.host.find("copy-reply").is_none());
+    assert!(app.host.find("older").is_none());
+
     for invalid in [
         r#"{"done":false,"message":{"role":"assistant","content":"partial"}}"#,
         r#"{"done":true,"message":{"role":"user","content":"echo"}}"#,
