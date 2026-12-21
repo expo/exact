@@ -273,6 +273,19 @@ changes to **Reply ready** when a complete answer arrives. After
 Stop, a failed request or an invalid answer, look for **Reply incomplete**.
 The title contains no message text or model name.
 
+For one reply, choose **Flash off** in Review. Check that it reads
+**Flash on**, send the question and minimize the window. When the
+reply is ready, Local Chat asks Windows to flash the taskbar button
+once. Restoring the window clears the request. A failed or stopped
+reply stays quiet. Each new review starts with the option off.
+
+To offer this in another packaged local form, enable `post-attention`.
+Set `Sources::POST_ATTENTION` to the names of a boolean state for
+consent and a boolean derive for a complete response. Start both
+false. Reset consent on each new review. The display checks the
+state when it admits the POST and checks the derive when it accepts
+that request's final response.
+
 To watch an answer arrive, choose **Stream off** during Review.
 Check that it reads **Stream on**, then choose **Send once**.
 The choice lasts until you change it or choose **Models**. Use
@@ -909,7 +922,7 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features documents
+cargo build --release -p exact-windows-form --features format-bar
 Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
 cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
 .\target\release\Notes.exe
@@ -938,7 +951,13 @@ original. Undo still works in the new file. If you cancel or pick a
 name that is taken, automatic saving continues in the original unless
 that file also failed to save.
 
-Select text and open **Format** with Alt+O. Choose Bold, Italic,
+Select text and choose **Bold**, **Italic** or **Code** above the
+note. Tab moves from the note to the first button. Press Enter to
+apply the command or Escape to return to the note. If space runs
+out, use the Format menu. Build with `documents` alone to omit
+the buttons.
+
+Open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
 italic directly. Markdown markers stay visible. Ctrl+Z undoes the
 formatting in one step.
