@@ -112,7 +112,8 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
         signature: block as u64,
         ..Sizes::default()
     };
-    for entry in dir.entries(bytes, Some(block), invalid) {
+    let descriptor = "APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
+    for entry in dir.entries(bytes, Some((block, descriptor)), invalid) {
         let entry = entry?;
         if !seen.insert(entry.name) {
             return Err(format!(
@@ -209,8 +210,7 @@ pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
         && half(record, 20) == 0
         && offset.checked_add(size)? == end
         // Each central directory entry needs at least its 46-byte fixed header.
-        && count * 46 <= size
-        && (count != 0 || size == 0))
+        && count * 46 <= size)
         .then_some(Directory { end, offset, count })
 }
 
@@ -232,34 +232,38 @@ impl Directory {
             .then_some(len)
     }
 
-    /// Walk the whole central directory. A signed APK ends its payload before
-    /// the signature block and forbids data descriptors.
+    /// A signed APK ends its payload before the signature block and forbids data
+    /// descriptors. The caller supplies its block size and descriptor diagnostic.
+    /// After the declared entries, report any leftover directory bytes. Callers
+    /// must see errors in the last entry before an error in the count.
     pub(crate) fn entries<'a>(
-        self,
+        &self,
         bytes: &'a [u8],
-        signature: Option<usize>,
+        signed: Option<(usize, &'static str)>,
         invalid: &'static str,
     ) -> impl Iterator<Item = Result<Entry<'a>>> {
-        let Self { end, offset, count } = self;
+        let &Self { end, offset, count } = self;
         let mut index = offset;
+        let (signature, descriptor_error) = signed.unzip();
         let payload_end = offset - signature.unwrap_or_default();
-        (1..=count).map(move |number| {
-            let row = bytes
+        (0..=count).map_while(move |number| {
+            if number == count {
+                return (index != end).then(|| Err(invalid.into()));
+            }
+            let Some(row) = bytes
                 .get(index..end)
                 .filter(|row| row.len() >= 46 && row.starts_with(b"PK\x01\x02"))
-                .ok_or(invalid)?;
-            if signature.is_some() && half(row, 8) & 8 != 0 {
-                return Err(
-                    "APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline"
-                        .into(),
-                );
+            else {
+                return Some(Err(invalid.into()));
+            };
+            if let Some(error) = descriptor_error.filter(|_| half(row, 8) & 8 != 0) {
+                return Some(Err(error.into()));
             }
-            let (item, length) = entry(bytes, payload_end, row).ok_or(invalid)?;
+            let Some((item, length)) = entry(bytes, payload_end, row) else {
+                return Some(Err(invalid.into()));
+            };
             index += length;
-            if number == count && index != end {
-                return Err(invalid.into());
-            }
-            Ok(item)
+            Some(Ok(item))
         })
     }
 }

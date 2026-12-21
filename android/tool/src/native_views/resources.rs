@@ -179,7 +179,8 @@ impl Receipt {
             modules: digest(release),
             ..Self::default()
         };
-        for item in dir.entries(bytes, None, invalid) {
+        // The compiler preview reads the declared entries only.
+        for item in dir.entries(bytes, None, invalid).take(dir.count) {
             let item = item?;
             if item.name != "AndroidManifest.xml" {
                 receipt.record(&item)?;

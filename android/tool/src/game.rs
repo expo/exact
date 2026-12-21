@@ -319,20 +319,12 @@ impl Tools for Signed<'_> {
 
     fn links(&self, library: &[u8]) -> Result<(String, String)> {
         let library = self.extract(LIBRARY, library)?;
-        let exports = run(
-            self.sdk
-                .command(&self.sdk.nm)
-                .args(["--dynamic", "--defined-only", "--format=posix"])
-                .arg(&library),
-            "read libexact_surface.so exports",
-        )?;
-        let dynamic = run(
-            self.sdk
-                .command(&self.sdk.readelf)
-                .arg("--dynamic")
-                .arg(&library),
-            "read libexact_surface.so dynamic section",
-        )?;
+        let exports = self
+            .sdk
+            .dynamic_exports(&library, "read libexact_surface.so exports")?;
+        let dynamic = self
+            .sdk
+            .dynamic_section(&library, "read libexact_surface.so dynamic section")?;
         Ok((exports, dynamic))
     }
 
@@ -465,7 +457,7 @@ fn measure(bytes: &[u8]) -> Result<Measured<'_>> {
     };
     let mut seen = Vec::with_capacity(dir.count);
     let (mut library, mut shaders): (&[u8], [&[u8]; 2]) = (&[], [&[]; 2]);
-    for entry in dir.entries(bytes, Some(block), invalid) {
+    for entry in dir.entries(bytes, Some((block, invalid)), invalid) {
         let entry = entry?;
         if seen.contains(&entry.name) {
             return Err(format!("duplicate game APK entry {}", entry.name));

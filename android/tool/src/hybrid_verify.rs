@@ -173,25 +173,16 @@ impl HybridTools for LiveTools<'_> {
 
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String> {
         let path = self.extract(entry_name, library)?;
-        run(
-            self.sdk
-                .command(&self.sdk.readelf)
-                .arg("--dynamic")
-                .arg(&path),
-            &format!("read {entry_name} dynamic section"),
-        )
+        self.sdk
+            .dynamic_section(&path, &format!("read {entry_name} dynamic section"))
     }
 
     fn exported(&self, entry_name: &str, library: &[u8]) -> Result<String> {
         let path = self.extract(entry_name, library)?;
-        run(
-            self.sdk
-                .command(&self.sdk.nm)
-                .args(["--dynamic", "--defined-only", "--format=posix"])
-                .arg(&path),
-            &format!("read {entry_name} dynamic exports"),
-        )
+        self.sdk
+            .dynamic_exports(&path, &format!("read {entry_name} dynamic exports"))
     }
+
     fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String> {
         let path = self.extract(entry_name, library)?;
         run(
@@ -709,7 +700,9 @@ pub(crate) fn verify_hybrid_with(
         .as_ref()
         .map(|w| format!("assets/{}.assets", w.spec.stem));
 
-    for item in dir.entries(bytes, Some(block), INVALID_ZIP) {
+    let descriptor =
+        "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
+    for item in dir.entries(bytes, Some((block, descriptor)), INVALID_ZIP) {
         let item = item?;
         if !seen.insert(item.name) {
             return Err(format!("duplicate hybrid APK entry {}", item.name));
@@ -718,12 +711,16 @@ pub(crate) fn verify_hybrid_with(
         match item.name {
             "AndroidManifest.xml" => sizes.resources += len,
             "resources.arsc" => {
-                item.require_stored("aapt2 -0 .arsc")?;
+                if item.method != 0 {
+                    return Err("resources.arsc must be stored uncompressed".into());
+                }
                 resources.record(&item)?;
                 sizes.resources += len;
             }
             "assets/ExactResources.json" => {
-                item.require_stored("aapt2 -0 .json")?;
+                if item.method != 0 {
+                    return Err("ExactResources.json must be uncompressed".into());
+                }
                 resource_inventory = Some(item.data);
                 sizes.resources += len;
             }
@@ -742,7 +739,12 @@ pub(crate) fn verify_hybrid_with(
                 sizes.resources += len;
             }
             MODULES => {
-                modules = Some(item.stored_asset("aapt2 -0 .json")?);
+                if item.method != 0 || item.data.is_empty() {
+                    return Err(format!(
+                        "{MODULES} must be nonempty and stored uncompressed"
+                    ));
+                }
+                modules = Some(item.data);
                 sizes.plan += len;
             }
             HYBRID_IBC => {
@@ -753,7 +755,11 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_LAUNCH_EXLS => {
-                launch_exls_bytes = Some(item.stored_asset("aapt2 -0 .exls")?);
+                item.require_stored("aapt2 -0 .exls")?;
+                if item.data.is_empty() {
+                    return Err(format!("{HYBRID_LAUNCH_EXLS} is empty (violates P9)"));
+                }
+                launch_exls_bytes = Some(item.data);
                 sizes.plan += len;
             }
             HYBRID_FONT_STACKS => {
@@ -798,7 +804,9 @@ pub(crate) fn verify_hybrid_with(
                 surface_lib = Some(item.data);
             }
             WORLD_NAME_ASSET => {
-                item.require_stored("aapt2 -0 .name")?;
+                if item.method != 0 {
+                    return Err(format!("{WORLD_NAME_ASSET} must be stored uncompressed"));
+                }
                 sizes.plan += len;
                 world_name_bytes = Some(item.data);
             }

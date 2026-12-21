@@ -1,4 +1,5 @@
 use super::*;
+use crate::activity::{manifest_link, write_manifest};
 use crate::build::{align, development_key, io, sign_aligned};
 use exact_core_plan::presentation::literals::text_interface;
 use exact_plan::Plan;
@@ -126,7 +127,8 @@ fn link(sdk: &Sdk, stage: &Path, app: &Path, dir: &Path, plan: &Plan) -> Result<
     let xml = include_str!("../../../hybrid/app/src/main/AndroidManifest.xml")
         .replace("EXACT_PACKAGE", &package)
         .replace("EXACT_APP_NAME", &label);
-    crate::activity::link_manifest(sdk, dir, &xml, &[])
+    write_manifest(dir, &xml)?;
+    run(&mut manifest_link(sdk, dir), "link Android resources").map(drop)
 }
 
 pub fn check_resource_plan(stage: &Path, plan: &Plan) -> Result<()> {
