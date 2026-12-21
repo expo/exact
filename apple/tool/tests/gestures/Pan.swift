@@ -3,9 +3,8 @@ private final class PanTouch: UITouch {
   override func location(in view: UIView?) -> CGPoint { point }
 }
 
-private final class TestPan: ScrollPolicyPan {
+private final class TestPan: LayoutPan {
   let touch = PanTouch()
-  override var numberOfTouches: Int { 1 }
   // Outside event delivery UIKit immediately returns to .possible.
   var refused = false
   override var state: UIGestureRecognizer.State {
@@ -13,7 +12,7 @@ private final class TestPan: ScrollPolicyPan {
   }
   override func location(in view: UIView?) -> CGPoint { touch.point }
   override func velocity(in view: UIView?) -> CGPoint {
-    policy == 2 ? CGPoint(x: 600, y: 1) : CGPoint(x: 1, y: 600)
+    policy & 3 == 2 ? CGPoint(x: 600, y: 1) : CGPoint(x: 1, y: 600)
   }
 }
 
@@ -21,9 +20,9 @@ private final class TestPan: ScrollPolicyPan {
   @MainActor static func checkScrollPolicy() {
     let event = UIEvent()
     for axis: UInt32 in [2, 3] {
-      let pan = TestPan(target: nil, action: nil)
+      let pan = TestPan { _ in }
       let finger = pan.touch
-      pan.policy = axis
+      pan.policy = axis | 4
       pan.touchesBegan([finger], with: event)
       let component = axis == 3 ? \CGPoint.y : \CGPoint.x
       let across = axis == 3 ? \CGPoint.x : \CGPoint.y

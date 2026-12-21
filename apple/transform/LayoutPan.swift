@@ -10,6 +10,8 @@ final class LayoutPan: ScrollPolicyPan {
 
   private var deliver: ((Sample) -> Void)?
   private var previous: CGPoint?
+  private var contact: CGPoint?
+  private weak var touchedView: UIView?
 
   init(deliver: @escaping (Sample) -> Void) {
     self.deliver = deliver
@@ -20,14 +22,33 @@ final class LayoutPan: ScrollPolicyPan {
     addTarget(self, action: #selector(changed))
   }
 
-  override func clearContact() {
-    super.clearContact()
+  func touchDown(_ point: CGPoint, on view: UIView?) {
+    guard contact == nil else { return }
+    contact = point
+    touchedView = view
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if deliver != nil, let first = touches.first {
+      touchDown(first.location(in: nil), on: first.view)
+    }
+    super.touchesBegan(touches, with: event)
+  }
+
+  override func reset() {
+    super.reset()
+    clearContact()
+  }
+
+  private func clearContact() {
+    touchedView = nil
+    contact = nil
     previous = nil
   }
 
   override func retire() {
     deliver = nil
-    super.retire()
+    clearContact()
   }
 
   @objc func changed() {
@@ -53,9 +74,14 @@ final class LayoutPan: ScrollPolicyPan {
     }
   }
 
+  func travel(to point: CGPoint) -> CGPoint? {
+    guard policy & 2 != 0, let contact else { return nil }
+    return CGPoint(x: point.x - contact.x, y: point.y - contact.y)
+  }
+
   override func accepts(_ direction: CGPoint) -> Bool {
     if policy & 3 == 0 { return layoutPanCanBegin(direction, at: touchedView, within: view) }
-    return super.accepts(direction)
+    return super.accepts(scrollDirection(direction))
   }
 
   func gestureRecognizer(
