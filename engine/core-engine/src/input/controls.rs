@@ -384,7 +384,7 @@ where
 
     #[cfg(any(
         exact_engine_development,
-        all(exact_native, any(not(exact_core_product), exact_file_input))
+        all(exact_native, any(not(exact_core_product), exact_file_cancel))
     ))]
     pub(super) fn cancel_file_pick(&mut self, id: SlotId, writes: &mut Vec<Write>) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");

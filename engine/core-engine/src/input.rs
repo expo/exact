@@ -767,7 +767,7 @@ where
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
-            #[cfg(any(not(exact_core_product), exact_file_input))]
+            #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;

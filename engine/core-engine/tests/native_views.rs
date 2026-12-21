@@ -1152,6 +1152,42 @@ fn check_picker(
 }
 
 #[test]
+fn file_cancel_needs_no_carried_properties() {
+    let plan = contract::compile(
+        r#"component App:
+  state cancelled = false
+  action stop:
+    cancelled = true
+  view:
+    input type="file" cancel=stop aria-label="Import"
+"#,
+    )
+    .unwrap();
+    let column = StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(column);
+    links.columns = None;
+    let host = HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(FixedMeasure),
+        column,
+    };
+    type Product = CoreEngine<true, true, true, { !exact_core_plan::CARRIED }>;
+    let mut engine = Product::product(plan, 1, host, links).unwrap();
+    engine.open("/").unwrap();
+    let revision = engine.take_revision().unwrap().unwrap();
+    let mut scene = Snapshot::default();
+    scene.apply(&revision).unwrap();
+    let input = scene.roots()[0];
+    assert_eq!(scene.item(input).unwrap().node.kind, Kind::File as u32);
+    assert_eq!(
+        scene
+            .row::<exact_scene::FormControl>(input)
+            .map(|r| r.0.flags),
+        Some(64)
+    );
+}
+
+#[test]
 fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order() {
     use exact_engine_api::ShownInputs;
     let plan = contract::compile(r#"component App:
@@ -1166,6 +1202,7 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     replaced = true
   view:
     column:
+      input type="file" multiple change=picked aria-label="Upload" testId="plain"
       if replaced:
         input type="file" cancel=cancelled aria-label="New draft" testId="replacement"
       else:
@@ -1200,10 +1237,9 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
 
     assert_eq!(node.kind, Kind::File as u32);
     assert_eq!(scene.row::<exact_scene::Text>(file).unwrap().1, "image/*");
-    assert_eq!(
-        scene.row::<exact_scene::FormControl>(file).unwrap().0.flags,
-        32
-    );
+    let flags = |id| scene.row::<exact_scene::FormControl>(id).unwrap().0.flags;
+    assert_eq!(flags(find("plain")), 32);
+    assert_eq!(flags(file), 32 | 64);
     let target = Target::new(scene.header.revision, file, node.generation);
     let post = |engine: &mut CoreEngine, target: Target, kind, value: &str| {
         let event = Event::Native {
