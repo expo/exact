@@ -6034,10 +6034,21 @@ another editor holding the same sidecar lock. Load the field before
 its first frame and retain its mount across saves.
 
 With `note-search`, start a separate process for **Find in notes**
-or `--find-notes`. Keep the native multi-select dialog, results and
-editor in one apartment. Accept up to 32 chosen files in one local
-folder. Follow the selected-document walk in D1. Read each regular
-UTF-8 Markdown file once on a worker, up to 16 KiB with its signature.
+(`--find-notes`) or **Open notes folder** (`--notes-folder`).
+Keep the native picker, results and editor in one apartment.
+Read nothing if the user cancels the picker. Follow the selected-document walk in D1.
+
+Accept up to 32 chosen files in one local folder, or let the user
+choose a single folder. For a folder, list direct names in order
+from the pinned directory. Fail the whole selection if the listing
+is incomplete. Count names ending in the Markdown extension `.md`
+regardless of ASCII case. Above 32, offer the individual picker
+shortcut without reading a body. Otherwise open those names from
+the same directory handle. Never descend into a subfolder or keep
+a grant for another visit.
+
+Read each regular UTF-8 Markdown file once on a worker, up to
+16 KiB with its signature.
 Count unreadable, invalid and oversized files as skipped. Hold the
 open files for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).

@@ -1209,11 +1209,18 @@ two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 
 ### Search several notes
 
-Press Ctrl+Shift+F in the editor or choose **Search → Find in notes**.
-You can also run `.\Notes.exe --find-notes`. Select up to 32 existing
-Markdown files in one local folder. Search reads their saved contents
-once. It skips unreadable files and files over 16 KiB. Close the search
-window and repeat to pick up changes on disk.
+Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
+Pick a local folder of Markdown notes. Notes reads only the top level.
+It lists names in order and accepts up to 32 entries with a `.md`
+extension, including `.MD`. For a larger folder, press Ctrl+Shift+F
+in the editor or choose **Search → Find in notes** to pick individual
+files in the same folder.
+
+To start with a picker, run `.\Notes.exe --notes-folder` for a folder
+or `.\Notes.exe --find-notes` for individual files. Either way, search
+reads saved copies once. It skips unreadable files, invalid UTF-8
+and files over 16 KiB. Close the search window and repeat to pick up
+changes on disk.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home
