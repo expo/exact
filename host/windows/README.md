@@ -189,6 +189,12 @@ Escape or choose **Show queue** to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
+Choose **Mark** or press Ctrl+B to remember the position on the
+timeline. **Go to** shows the saved time. Press Ctrl+J or choose
+that time to jump back while playing or paused. **Replace mark**
+moves it to the current position. Each track keeps one mark in
+this window, even after Shuffle. Marks stay out of saved playlists.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
