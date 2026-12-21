@@ -79,21 +79,25 @@ pub(crate) fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
-pub(crate) fn decode_value(
-    shape: &Shape,
-    body: &[u8],
-) -> Result<Vec<u8>, (CallFailureKind, String)> {
-    std::str::from_utf8(body)
-        .map_err(|e| (CallFailureKind::BadArguments, e.to_string()))
-        .and_then(|text| {
-            exact_js_value::from_json_text(text, shape)
-                .map(|value| value.to_bytes())
-                .map_err(|e| (CallFailureKind::BadArguments, e))
-        })
+/// The Swift host sends JSON on success and an optional public reason on failure.
+pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> {
+    if success {
+        return Ok(body);
+    }
+    let reason = std::str::from_utf8(body)
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("native provider declined the request");
+    Err(CallFailure::new(CallFailureKind::Unavailable, reason))
 }
 
-fn rejected(kind: CallFailureKind, message: String) -> Reply {
-    Reply::Called(Err(CallFailure::new(kind, message)))
+pub(crate) fn decode_value(shape: &Shape, body: &[u8]) -> Result<Vec<u8>, CallFailure> {
+    std::str::from_utf8(body)
+        .map_err(|e| e.to_string())
+        .and_then(|text| exact_js_value::from_json_text(text, shape))
+        .map(|value| value.to_bytes())
+        .map_err(|message| CallFailure::new(CallFailureKind::BadArguments, message))
 }
 
 type Ticket = <CoreEngine as Engine>::Capability;
@@ -264,7 +268,10 @@ impl Pending<Ticket> {
         for (capability, message) in rejections {
             let _ = engine.deliver(
                 &capability,
-                rejected(CallFailureKind::BadArguments, message),
+                Reply::Called(Err(CallFailure::new(
+                    CallFailureKind::BadArguments,
+                    message,
+                ))),
             );
         }
 
@@ -298,8 +305,7 @@ impl Pending<Ticket> {
         &mut self,
         engine: &mut CoreEngine,
         ticket: u64,
-        success: bool,
-        body: &[u8],
+        result: Result<impl AsRef<[u8]>, CallFailure>,
     ) -> Verdict {
         let Some(mut request) = self.live.remove(&ticket) else {
             return Verdict::Dropped;
@@ -307,25 +313,13 @@ impl Pending<Ticket> {
         if !live(engine, &request.capability, request.complete.as_ref()) {
             return Verdict::Dropped;
         }
-        let reply = if !success {
-            rejected(
-                CallFailureKind::Unavailable,
-                "native provider declined the request".into(),
-            )
-        } else {
-            match decode_value(&request.shape, body) {
-                Ok(bytes) => Reply::Called(Ok(bytes)),
-                Err((kind, message)) => rejected(kind, message),
-            }
-        };
+        let value = result.and_then(|body| decode_value(&request.shape, body.as_ref()));
         if let Some(finish) = request.complete.take() {
-            if let Reply::Called(value) = reply {
-                (finish.send)(Some(value.map_err(|e| e.message)));
-            }
+            (finish.send)(Some(value.map_err(|e| e.message)));
             return Verdict::Idle;
         }
 
-        engine.deliver(&request.capability, reply)
+        engine.deliver(&request.capability, Reply::Called(value))
     }
 }
 
@@ -433,7 +427,7 @@ pub unsafe extern "C" fn exact_app_modules_reply(
         std::slice::from_raw_parts(bytes, length)
     };
     let before = loaded.engine.next_turn_index();
-    let _ = pending.complete(&mut loaded.engine, ticket, success, body);
+    let _ = pending.complete(&mut loaded.engine, ticket, provider_reply(success, body));
     if before == loaded.engine.next_turn_index() {
         return false;
     }

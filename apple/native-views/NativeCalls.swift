@@ -1,6 +1,7 @@
 import Foundation
 
 import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
@@ -68,25 +69,36 @@ extension SessionView {
         host.requests.removeValue(forKey: id)
         return
       }
-      let result = try? await invokeAppModule(host, target, context, arguments) {
-        [weak self] sample in
-        guard let self, !Task.isCancelled, self.session == session,
-          AppModuleHost.attached(to: self) === host
-        else { return false }
-        let accepted = sample.withUnsafeBytes { bytes in
-          exact_app_modules_publish(
-            session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+      let result: Data
+      let success: Bool
+      do {
+        result = try await invokeAppModule(host, target, context, arguments) {
+          [weak self] sample in
+          guard let self, !Task.isCancelled, self.session == session,
+            AppModuleHost.attached(to: self) === host
+          else { return false }
+          let accepted = sample.withUnsafeBytes { bytes in
+            exact_app_modules_publish(
+              session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+          }
+          if accepted { self.take() }
+          return accepted
         }
-        if accepted { self.take() }
-        return accepted
+        success = true
+      } catch ModuleCallError.custom("unsafeInteger", let message) {
+        result = Data(message.utf8)
+        success = false
+      } catch {
+        result = Data()
+        success = false
       }
       guard !Task.isCancelled, let self, self.session == session,
         AppModuleHost.attached(to: self) === host,
         host.requests.removeValue(forKey: id) != nil
       else { return }
-      let accepted = (result ?? Data()).withUnsafeBytes { bytes in
+      let accepted = result.withUnsafeBytes { bytes in
         exact_app_modules_reply(
-          session, id, result != nil, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+          session, id, success, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
       if accepted { self.take() }
     }
@@ -105,7 +117,9 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
     guard exact_app_modules_live(session, ticket) else { continue }
     let success = accepted && apply()
     let unit: StaticString = "null"
-    if exact_app_modules_reply(session, ticket, success, unit.utf8Start, unit.utf8CodeUnitCount) {
+    if exact_app_modules_reply(
+      session, ticket, success, unit.utf8Start, success ? unit.utf8CodeUnitCount : 0)
+    {
       changed = true
     }
   }

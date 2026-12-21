@@ -49,19 +49,53 @@ pub(super) fn input(schema: &ModuleSchema, fields: &[FieldDecl]) -> String {
     }
 }
 
+// Check the original Int64. The plan represents both int and number as binary64.
+// Named records check their own fields in encode(to:).
+fn integer_predicate(ty: &TypeRef, optional: bool) -> Option<String> {
+    let inner = match ty {
+        TypeRef::Option { inner } => inner.as_ref(),
+        _ if optional => ty,
+        TypeRef::Int { .. } => return Some("$0.magnitude <= 9_007_199_254_740_991".into()),
+        TypeRef::List { item, .. } => {
+            return integer_predicate(item, false).map(|p| format!("$0.allSatisfy({{ {p} }})"))
+        }
+        _ => return None,
+    };
+    integer_predicate(inner, false).map(|p| format!("$0.map({{ {p} }}) ?? true"))
+}
+
+fn checked(ty: &TypeRef, optional: bool, value: &str) -> String {
+    match integer_predicate(ty, optional) {
+        Some(predicate) => format!("exactCheckedIntegers({value}) {{ {predicate} }}"),
+        None => value.into(),
+    }
+}
+
+pub(super) const INTEGER_CHECK: &str = r#"
+private func exactCheckedIntegers<T>(_ value: T, _ valid: (T) -> Bool) throws -> T {
+  guard valid(value) else {
+    throw ModuleCallError.custom(
+      code: "unsafeInteger",
+      message: "Module result is outside the JavaScript safe integer range. Return a decimal string instead.")
+  }
+  return value
+}
+"#;
+
 pub(super) fn encode(schema: &ModuleSchema, ty: &TypeRef) -> String {
-    let json = "JSONEncoder().encode(result)";
+    let json = format!("JSONEncoder().encode({})", checked(ty, false, "result"));
     match layout(schema, ty, 0) {
         Some(layout) => format!("ExactByteLayout{layout}.transcode({json}, toProvider: false)"),
-        None => json.to_string(),
+        None => json,
     }
 }
 
 fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
-    if !fields
-        .iter()
-        .any(|f| f.optional || matches!(f.ty, TypeRef::Option { .. }))
-    {
+    if !fields.iter().any(|f| {
+        f.optional
+            || matches!(f.ty, TypeRef::Option { .. })
+            || integer_predicate(&f.ty, false).is_some()
+    }) {
         writeln!(out, "extension {name}: Codable {{}}").unwrap();
         return;
     }
@@ -75,7 +109,8 @@ fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
     );
     for field in fields {
         let key = codegen::swift_member(&field.name);
-        writeln!(out, "    try fields.encode(self.{key}, forKey: .{key})").unwrap();
+        let value = checked(&field.ty, field.optional, &format!("self.{key}"));
+        writeln!(out, "    try fields.encode({value}, forKey: .{key})").unwrap();
     }
     out.push_str("  }\n}\n");
 }

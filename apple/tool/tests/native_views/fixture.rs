@@ -6,8 +6,40 @@ pub fn create(app: &Path, platform: &str) {
     fs::write(app.join("app.json"),r#"{"name":"Panels","app":{"id":"dev.exact.nativepanels","name":"Panels"},"packages":["local/first","local/other"]}"#).unwrap();
     fs::write(
         app.join("app.ts"),
-        r#"import { read as check } from "local/first";
+        r#"import { read as check, rowId, row } from "local/first";
 export async function lookup(): Promise<string> {
+  const ids = [
+    "9007199254740992", "9007199254740993", "-9007199254740992",
+    "-9223372036854775808", "9223372036854775807"
+  ];
+  for (const id of ids) {
+    try {
+      const value = await rowId({id});
+      return "unexpected integer " + value;
+    } catch (error) {
+      const reason = String(error);
+      if (!reason.includes("safe integer") || !reason.includes("decimal string") || reason.includes(id)) {
+        return "unexpected rejection " + error;
+      }
+    }
+    const result = await row({id, includeId:false});
+    if (result.id !== id || result.score !== 1e20 ||
+        result.revisions.join(",") !== "-9007199254740991,,9007199254740991") {
+      return "unexpected row " + JSON.stringify(result);
+    }
+  }
+  try {
+    await row({id:"9007199254740993", includeId:true});
+    return "unexpected unsafe revision";
+  } catch (error) {
+    if (!String(error).includes("safe integer")) return "unexpected rejection " + error;
+  }
+  try {
+    await rowId({id:"invalid"});
+    return "unexpected success";
+  } catch (error) {
+    if (String(error) !== "Error: native provider declined the request") return "unexpected " + error;
+  }
   return await check({label:"start"});
 }
 "#,
@@ -30,21 +62,37 @@ component App:
   view:
     column:
       tap-view label=label changed=receive width=240 height=100
-      other-view id="panel" label=(available && nested == "answer-start" && latest == "two" ? display : "waiting") width=240 height=100
+      other-view id="panel" label=(available && latest == "two" ? (nested == "answer-start" ? display : nested) : "waiting") width=240 height=100
 "#).unwrap();
     for (slug, name) in [("first", "First"), ("other", "Other")] {
         let dir = app.join("modules").join(slug);
         fs::create_dir_all(dir.join(platform)).unwrap();
         let operation = if slug == "first" {
-            "  async read(label: string) -> string\n"
+            "type Row = { id: string, score: number, revisions: option<int>[] }
+module:
+  async read(label: string) -> string
+  async rowId(id: string) -> int
+  async row(id: string, includeId: boolean) -> Row
+"
         } else {
-            "  value ready: boolean\n  stream samples: string lossless(2)\n"
+            "module:\n  value ready: boolean\n  stream samples: string lossless(2)\n"
         };
-        fs::write(dir.join("module.contract"),format!("module:\n{operation}  view tap-view:\n    prop label: string\n    event changed(value: string)\n    command highlight(amount: number) once\n")).unwrap();
+        fs::write(dir.join("module.contract"),format!("{operation}  view tap-view:\n    prop label: string\n    event changed(value: string)\n    command highlight(amount: number) once\n")).unwrap();
         let call = if slug == "first" {
             r#"func read(context: CallContext, args: LocalFirst_ReadArgs) async throws -> String {
-                "answer-" + args.label
-            }"#
+    "answer-" + args.label
+  }
+  func rowId(context: CallContext, args: LocalFirst_RowIdArgs) async throws -> Int64 {
+    guard let value = Int64(args.id) else {
+      throw ModuleCallError.custom(code: "invalidId", message: "Private provider detail")
+    }
+    return value
+  }
+  func row(context: CallContext, args: LocalFirst_RowArgs) async throws -> Row {
+    let id = Int64(args.id)!
+    let limit: Int64 = 9_007_199_254_740_991
+    return Row(id: String(id), score: 1e20, revisions: [-limit, nil, args.includeId ? id : limit])
+  }"#
         } else {
             r#"var ready: Bool { true }
   func samples(context: CallContext) -> AsyncStream<String> {
@@ -58,6 +106,7 @@ component App:
         fs::write(dir.join(platform).join("Provider.swift"),r#"import Foundation
 import ExactAppModules
 import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 #if os(macOS)
 import AppKit
 #else
@@ -89,13 +138,13 @@ final class Panel: LocalNAME_TapView {
     try check()
   }
   func check() throws {
-    if "NAME" == "Other", answer == "answer-fresh", highlighted {
+    if "NAME" == "Other", answer == "answer-fresh" || answer.hasPrefix("unexpected"), highlighted {
       #if os(macOS)
       let report = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EXACT_TEST_RESULT"]!)
       #else
       let report = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("result")
       #endif
-      try "visible".write(to: report, atomically: true, encoding: .utf8)
+      try (answer == "answer-fresh" ? "visible" : answer).write(to: report, atomically: true, encoding: .utf8)
     }
   }
 }

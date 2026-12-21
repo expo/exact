@@ -432,16 +432,9 @@ mod local_background {
                     let Some(shape) = pending.remove(&id) else {
                         continue;
                     };
-                    let decoded = if !ok {
-                        let msg = std::str::from_utf8(&body)
-                            .ok()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("native provider declined the request");
-                        Err(msg.into())
-                    } else {
-                        crate::app_modules::decode_value(&shape, &body).map_err(|(_, msg)| msg)
-                    };
+                    let decoded = crate::app_modules::provider_reply(ok, &body)
+                        .and_then(|json| crate::app_modules::decode_value(&shape, json))
+                        .map_err(|failure| failure.message);
                     let _ = job.complete(id, decoded);
                 }
             }
