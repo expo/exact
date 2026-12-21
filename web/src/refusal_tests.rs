@@ -203,6 +203,91 @@ component Target(part: string):
     }
 }
 
+const SHARED_REFERENCE: &str = r#"component App:
+  state current = "front"
+  view:
+    column:
+      for name in ["back"] key=name:
+        text name id=name
+      Field(label="back")
+      Field(label=current)
+
+component Field(label: string):
+  view:
+    column:
+      input aria-labelledby=label
+"#;
+
+#[test]
+fn shared_references_require_constant_arguments_before_static_publication() {
+    let forwarded = SHARED_REFERENCE.replace(
+        "      input",
+        "      Inner(label=label)\ncomponent Inner(label: string):\n  view:\n    column:\n      input",
+    );
+    let missing_key = SHARED_REFERENCE.replace(
+        "      Field(label=current)",
+        "      for other in [\"front\"] key=other:\n        Field(label=other)",
+    );
+    // Even if the initial state happens to name a rendered target, the
+    // argument still depends on state. Exercise both call orders.
+    let initial_match = SHARED_REFERENCE
+        .replace(
+            "Field(label=\"back\")\n      Field(label=current)",
+            "Field(label=current)\n      Field(label=\"back\")",
+        )
+        .replace("[\"back\"]", "[\"back\", \"front\"]");
+    let choice = SHARED_REFERENCE.replace(
+        "aria-labelledby=label",
+        "aria-labelledby=(label == \"back\" ? \"back\" : \"front\")",
+    );
+    let input = "input aria-labelledby=label";
+    for (source, expected) in [
+        (SHARED_REFERENCE, input),
+        (&forwarded, input),
+        (&initial_match, input),
+        (&missing_key, input),
+        (&choice, "aria-labelledby"),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        for development in [false, true] {
+            request.development = development;
+            let error = crate::regressions_tests::refused(&request, "id reference is not constant");
+            let range = error.range.unwrap();
+            assert_eq!(&source[range.start..range.end], expected);
+        }
+    }
+}
+
+#[test]
+fn static_references_follow_only_reachable_arguments_and_keep_row_keys() {
+    let other_prop = SHARED_REFERENCE
+        .replace("label=current", "label=\"back\"")
+        .replace("Field(label=", "Field(hint=current, label=")
+        .replace("Field(label:", "Field(hint: string, label:")
+        .replace("      input", "      text hint\n      input");
+    let row = SHARED_REFERENCE.replace(
+        "      Field(label=\"back\")\n      Field(label=current)",
+        "        Field(label=name)\n        Field(label=name)",
+    );
+    let same = SHARED_REFERENCE.replace(
+        "label=current",
+        "label=(current == \"back\" ? \"back\" : \"back\")",
+    );
+    let unused = SHARED_REFERENCE.replace(
+        "Field(label=current)",
+        "if false:\n        Field(label=current)",
+    );
+    for (source, count) in [(other_prop, 2), (row, 2), (same, 2), (unused, 1)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|err| panic!("{source}\n{err:?}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.matches(r#"aria-labelledby="back""#).count(), count);
+        assert_eq!(html.matches(r#" id="back""#).count(), 1);
+        assert!(!html.contains("<script"));
+    }
+}
+
 /// A combobox names its conditional listbox and computes its active option. Both refusals name
 /// the manifest key that resolves them in the browser, and the same source publishes with it.
 #[test]

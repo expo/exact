@@ -355,6 +355,8 @@ pub(crate) fn project_plan<'p>(
         page.covered = true;
     }
     let row_markup = census.row_markup.clone();
+    let mut ids = props::MountedIds::default();
+    ids.static_refs = (!live && !plan.component_defs.is_empty()).then(Default::default);
     let mut context = Context {
         runner,
         path: String::new(),
@@ -370,7 +372,7 @@ pub(crate) fn project_plan<'p>(
             .then(|| crate::routes::split::cold_root(plan, runner))
             .flatten(),
         outlet: ColdOutlet::Absent,
-        ids: props::MountedIds::default(),
+        ids,
     };
     for (index, root) in runner.roots().iter().enumerate() {
         let node = runner.view_node(*root).expect("A snapshot root exists");
@@ -992,7 +994,7 @@ fn open(
         if census.drops(&key) {
             continue;
         }
-        let attribute = || {
+        let mut attribute = || {
             props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {

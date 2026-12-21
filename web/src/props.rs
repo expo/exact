@@ -1283,7 +1283,7 @@ pub(crate) fn attribute_at(
     id: PropId,
     value: &PropValue,
     (tag, ns): (&str, &str),
-    ids: &MountedIds,
+    ids: &mut MountedIds,
 ) -> Result<String, String> {
     if tag == "input"
         && id == PropId::Type
@@ -1309,6 +1309,22 @@ pub(crate) fn attribute_at(
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
         if idref::repeated_id(plan, target).is_none() {
+            // A key template also admits keys absent from this page.
+            if !plan.component_defs.is_empty() && idref::repeated_site(plan, target) {
+                let names = ids.names.get_or_init(|| {
+                    let views = runner.view_sites_all();
+                    views
+                        .into_iter()
+                        .filter_map(|(view, site, _)| {
+                            let node = runner.view_node(view)?;
+                            Some((site.0 as usize, node.props.str(PropId::Id)?.to_owned()))
+                        })
+                        .collect()
+                });
+                if !names.contains(&(target, name.to_owned())) {
+                    return Err(idref::nonconstant());
+                }
+            }
             return Ok(name.into());
         }
         let by_site = ids.by_site.get_or_init(|| {
@@ -1337,6 +1353,14 @@ pub(crate) fn attribute_at(
         }
         if plan.facts.mounted_refs {
             return Ok(html_attribute(&format!("data-exact-ref-{name}"), text));
+        }
+        if let Some(seen) = &mut ids.static_refs {
+            if seen.insert((site, id))
+                && binding(plan, site, id)
+                    .is_some_and(|b| crate::active::dynamic_reference(plan, site, b.expr))
+            {
+                return Err(idref::nonconstant());
+            }
         }
         let resolved = text
             .split_ascii_whitespace()
