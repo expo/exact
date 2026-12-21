@@ -464,11 +464,6 @@ fn classify_manifest(
             Some(NativeBinary)
                 if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
-            Some(NativeBinary)
-                if key == "apple"
-                    && value.as_object().is_some_and(|fields| {
-                        fields.len() == 1 && fields.contains_key("haptics")
-                    }) => {}
             Some(NativeBinary) => classify_native_key(manifest, key, value, reasons),
             Some(Scoped | MetadataOnly | StampPlist | StampEntitlements) => {}
         }
@@ -517,9 +512,11 @@ fn classify_native_key(
     reasons: &mut Vec<NativeReason>,
 ) {
     let list = value.as_array();
+    let fields = value.as_object();
     let (kind, detail) = match key {
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
-        "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
+        "apple" if fields.is_some_and(|m| m.len() == 1 && m.contains_key("haptics")) => return,
+        "worlds" if fields.is_some_and(|m| m.is_empty()) => return,
         "link" | "modules" | "launch" | "widgets" | "live_activities" | "shortcuts"
         | "file_handlers" | "protocol_handlers" | "data" | "background_tasks"
             if list.is_some_and(Vec::is_empty) =>
@@ -829,14 +826,13 @@ fn classify_plan(
     }
     let core = template.engine == "core";
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
-    let link_error = |feature: &str| format!("host `{}` does not yet link {feature}", template.id);
+    let unlinked = |out: &mut Vec<NativeReason>, kind: &str, feature: &str| {
+        let detail = format!("host `{}` does not yet link {feature}", template.id);
+        contract_reason(out, kind, detail);
+    };
     if crate::vectors::needed(plan) {
         if !template.has_vector_reader() {
-            contract_reason(
-                reasons,
-                "svg_vectors_unsupported",
-                link_error("SVG vectors"),
-            );
+            unlinked(reasons, "svg_vectors_unsupported", "SVG vectors");
         } else if let Err(err) = crate::vectors::bake(plan) {
             contract_reason(
                 reasons,
@@ -847,14 +843,10 @@ fn classify_plan(
     }
     let images = template.images || linked("exact/images", "image");
     if !images && exact_core_link::plan_uses_images(plan) {
-        contract_reason(reasons, "images_unsupported", link_error("image loading"));
+        unlinked(reasons, "images_unsupported", "image loading");
     }
     if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
-        contract_reason(
-            reasons,
-            "video_unsupported",
-            link_error("native video playback"),
-        );
+        unlinked(reasons, "video_unsupported", "native video playback");
     }
     if exact_core_link::plan_uses_native_views(plan)
         && !linked("exact/native-views", "native-views")
@@ -874,17 +866,17 @@ fn classify_plan(
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }
     if exact_core_link::plan_uses_material(plan) && !linked("exact/material", "material") {
-        contract_reason(
+        unlinked(
             reasons,
             "material_unsupported",
-            link_error("native glass/material views"),
+            "native glass/material views",
         );
     }
     if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
-        contract_reason(
+        unlinked(
             reasons,
             "tab_bar_unsupported",
-            link_error("native UITabBarController projection"),
+            "native UITabBarController projection",
         );
     }
     if (exact_core_link::plan_uses_custom_fonts(plan)
@@ -892,10 +884,10 @@ fn classify_plan(
         && !template.custom_fonts
         && !linked("exact/fonts", "fonts")
     {
-        contract_reason(
+        unlinked(
             reasons,
             "custom_fonts_unsupported",
-            link_error("custom font stack registration"),
+            "custom font stack registration",
         );
     }
     for h in &plan.hatches {
