@@ -305,8 +305,7 @@ pub struct Document<'a> {
     pub elements: Vec<DomNode>,
     /// One visit list per selected element of each call: its parent, then its subtree in preorder.
     pub checked: Vec<Vec<usize>>,
-    /// Ordered script actions when the document uses `support/style-change.js` or inline
-    /// `.style.<prop> = "..."` mutations executed via `LayoutJob::txn_set_style`.
+    /// Script actions in execution order, including synchronous measurements.
     pub actions: Vec<ScriptAction>,
     pub grid_resize: Option<mutations::GridResize>,
     pub harness_tests: usize,
@@ -323,13 +322,30 @@ pub struct DomNode {
     pub parent: Option<usize>,
 }
 
+impl DomNode {
+    // Leave defaults to the control. A multiple select displays four rows
+    // when its size attribute is absent, but scripts read zero (HTML §4.10.7).
+    pub fn size_or_cols(&self) -> Option<u16> {
+        let attr = if self.name == "textarea" {
+            "cols"
+        } else {
+            "size"
+        };
+        match self.attrs.get(attr) {
+            None => Some(0),
+            Some(value) if value.bytes().all(|b| b.is_ascii_digit()) => value.parse().ok(),
+            _ => None,
+        }
+    }
+}
+
 pub enum Child {
     Element(usize),
     Text(String),
 }
 
 pub fn form_control(name: &str) -> bool {
-    matches!(name, "input" | "textarea" | "button")
+    matches!(name, "input" | "textarea" | "button" | "select")
 }
 
 pub fn hyphenated_name(name: &str) -> bool {
@@ -463,6 +479,7 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
             (_, "lang") if matches!(value, "" | "en") => (),
             ("html", "xmlns") if value == "http://www.w3.org/1999/xhtml" => (),
             ("input", "size")
+            | ("select", "multiple" | "size")
             | ("textarea", "cols")
             | ("img", "src" | "width" | "height" | "alt")
             | ("canvas" | "div", "width" | "height")
@@ -920,6 +937,7 @@ impl<'a> Document<'a> {
                     result.harness_tests = 1;
                     parsed
                 } else if let Some(parsed) = mutations::flex::auto_height(&source, &result)
+                    .or_else(|| mutations::select::measurements(&source, &result))
                     .filter(|_| when == When::Here && !setup && !style_change_loaded)
                 {
                     parsed

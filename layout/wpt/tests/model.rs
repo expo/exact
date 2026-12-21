@@ -13,7 +13,7 @@ use crate::{
     values::{self, LineHeight, Units},
     VIEWPORT,
 };
-pub(crate) use controls::field_metrics;
+pub(crate) use controls::{field_metrics, select_size};
 use exact_layout::*;
 pub(crate) use grid_tracks::grid_area_parent;
 use std::{
@@ -368,7 +368,7 @@ fn compute(
             _ => display_name(name, display),
         };
         emit("display", adapter_display);
-        if matches!(name, "table" | "button") && get("box-sizing").is_none() {
+        if matches!(name, "table" | "button" | "select") && get("box-sizing").is_none() {
             emit("box-sizing", "border-box");
         }
         if name == "td" {
@@ -982,10 +982,14 @@ pub fn convert_with_overrides(
     fieldset::prepare(doc, &styles, &mut computed)?;
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated, &tree.calc)?;
-    let mut independent_text =
-        controls::prepare(doc, &styles, &mut computed, &mut leaves, generated)?;
-    flex_percentages::prepare(doc, &styles, &computed, &mut independent_text)?;
-    independent_text.extend(containment::labels(doc, &styles, &computed, &before_boxes)?);
+    let mut independent_text = if doc.elements.iter().any(|node| node.name == "select") {
+        controls::selects(doc, &styles, &mut computed, &mut leaves, generated)?
+    } else {
+        let mut labels = controls::prepare(doc, &styles, &mut computed, &mut leaves, generated)?;
+        flex_percentages::prepare(doc, &styles, &computed, &mut labels)?;
+        labels.extend(containment::labels(doc, &styles, &computed, &before_boxes)?);
+        labels
+    };
     if let Some(labels) = flow::scroll_labels(doc, &styles, &computed, generated) {
         independent_text.extend(labels);
     } else if doc.elements.iter().any(|node| node.name == "em") {
@@ -1139,7 +1143,7 @@ impl Build<'_, '_, '_> {
             let epoch = self.tree.epoch(key);
             self.tree
                 .set_measured_leaf(key, epoch, Some(Rc::clone(leaf)))
-                .expect("fresh replaced leaf");
+                .expect("fresh measured leaf");
             // SVG shapes retain DOM indices for checker visits but the
             // measured leaf must have no layout children.
             for child in &node.children {
