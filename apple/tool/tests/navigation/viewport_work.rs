@@ -177,6 +177,7 @@ fn status_bar_samples_refuse_a_late_or_missing_move() {
     assert!(!follows_guide(&[[20., 20.], [0., 20.], [0., 0.]], 0.));
     assert!(!follows_guide(&[[0., 0.], [20., 0.], [20., 20.]], 20.));
     assert!(!follows_guide(&[[20., 20.]], 0.));
+    assert!(!follows_guide(&[[0., 62.], [0., 0.]], 0.));
     assert!(!follows_guide(&[], 20.));
 }
 
@@ -192,7 +193,7 @@ fn status_bar_sheet_text_clears_the_local_corners() {
             )
             .replace(
                 r#"text "In sheet""#,
-                &format!(r#"text "In sheet" testId="sheet-label" align-self="{align}""#),
+                &format!(r#"text "In sheet" align-self="{align}""#),
             );
         let mut engine = exact_apple_session::core_engine(
             &contract::compile(&source).unwrap().encode(),
@@ -277,12 +278,12 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
         app,
         &source,
     )?;
-    let toggle = json!({"press":"Toggle","check-safe-top":"Detail","wait-for-clock":"yes"});
+    let toggle = json!({"press":"Toggle","check-safe-top":"next","wait-for-clock":"yes"});
     let steps = [
         toggle.clone(),
         toggle,
         json!({"press":"Detail"}),
-        json!({"press":"Sheet"}),
+        json!({"press":"Sheet","check-safe-top":"sheet-label"}),
         json!({"press":"Close"}),
         json!({"press":"Home"}),
     ];
@@ -325,17 +326,23 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
     for i in [3, 4, 5] {
         check(i, &states[i]["stack"]["contentFrame"], "Sheet", "Home");
     }
-    check(4, &states[4]["sheetContentFrame"], "In sheet", "Close");
     // The walk records the transition on the checkpoint before the tap.
-    for i in 0..2 {
-        let tops: Vec<[f64; 2]> = serde_json::from_value(states[i]["safeTops"].clone()).unwrap();
-        let stack = &states[i + 1]["stack"];
-        let end = stack["contentFrame"][1].as_f64().unwrap() - stack["frame"][1].as_f64().unwrap();
+    for i in [0, 1, 3] {
+        let tops: Vec<[f64; 2]> =
+            serde_json::from_value(states[i]["safeTops"].clone()).unwrap_or_default();
+        let next = &states[i + 1];
+        let (guide, page) = if i == 3 {
+            (&next["sheetContentFrame"], &next["sheetFrame"])
+        } else {
+            (&next["stack"]["contentFrame"], &next["stack"]["frame"])
+        };
+        let end = guide[1].as_f64().unwrap() - page[1].as_f64().unwrap();
         assert!(
             follows_guide(&tops, end),
-            "{app} toggle {i}: guide and button {tops:?}, final guide {end}"
+            "{app} step {i}: guide and control {tops:?}, final guide {end}"
         );
     }
+    check(4, &states[4]["sheetContentFrame"], "In sheet", "Close");
     for label in ["Detail", "Toggle"] {
         let home = visible(0, label);
         assert_eq!(visible(2, label), home, "restoring the bars moved {label}");
