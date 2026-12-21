@@ -51,7 +51,8 @@ import UIKit
     if host.dialogues.waitingForRow === self { host.dialogues.waitingForRow = nil }
   }
 
-  override func restore(_ dialogs: DialogHost) {
+  override func restore(_ dialogs: DialogHost, superseded: Bool) {
+    guard !superseded else { return }
     dialogs.waitingForRow = nil
     guard let host, let raw = host.session, let scene = host.snapshot,
       session == (scene.header.session, scene.header.generation)
