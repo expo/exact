@@ -32,21 +32,6 @@ fn ready(waiting: usize, wheel: bool, feedback: bool, reply: bool) -> bool {
     waiting == 0 || waiting == 1 && (wheel || feedback && reply)
 }
 
-#[test]
-fn seeded_click_combines_focus_and_reply_without_stalling() {
-    assert!(defer_focus(true, 0, false, false));
-    assert!(!defer_focus(false, 0, false, false));
-    assert!(!defer_focus(true, 1, false, false));
-    assert!(!defer_focus(true, 0, true, false));
-    assert!(!defer_focus(true, 0, false, true));
-    assert!(ready(1, false, true, true));
-    assert!(!ready(1, false, false, true));
-    assert!(!ready(1, false, true, false));
-    assert!(ready(1, true, false, false));
-    assert!(ready(0, false, true, false));
-    assert!(!ready(2, true, true, true));
-}
-
 /// What the seat reported, in the order it did, until the loop gives it to the session.
 pub(super) enum Input {
     Resize(u32, u32),
@@ -70,6 +55,7 @@ pub(super) enum Input {
 /// A third slot lets one input frame follow a pending commit without reusing busy storage.
 struct Buffers {
     pages: memmap2::MmapMut,
+    last: Option<(usize, i32)>,
     size: (u32, u32),
     each: [(wl_buffer::WlBuffer, bool); 3],
 }
@@ -390,7 +376,12 @@ impl Surface {
             // released buffers. Replacing the pool also replaces the mapping.
             let pages = unsafe { memmap2::MmapMut::map_mut(&file) }
                 .map_err(|e| format!("could not map the window buffers: {e}"))?;
-            if let Some(old) = self.buffers.replace(Buffers { pages, size, each }) {
+            if let Some(old) = self.buffers.replace(Buffers {
+                pages,
+                size,
+                each,
+                last: None,
+            }) {
                 for (buffer, _) in old.each {
                     buffer.destroy();
                 }
@@ -401,7 +392,11 @@ impl Surface {
             return Ok(());
         };
         let page = &mut buffers.pages[free * bytes..(free + 1) * bytes];
-        host.write(page)?;
+        // The layout slots describe only the last committed buffer.
+        let prior = buffers.last.and_then(|(index, top)| {
+            (free == index && host.passive_scroll && host.ack.is_none()).then_some(top)
+        });
+        buffers.last = host.write(page, prior)?.map(|top| (free, top));
         buffers.each[free].1 = true;
         if let Some(view) = &self.viewport {
             view.set_destination(host.viewport.0 as i32, host.viewport.1 as i32);
@@ -688,3 +683,7 @@ dispatch!(wl_touch::WlTouch, (), |state, _, event, _| {
         _ => return,
     });
 });
+
+#[cfg(test)]
+#[path = "display_tests.rs"]
+mod tests;
