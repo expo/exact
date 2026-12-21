@@ -97,6 +97,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             core_admission_digest: (engine == "core")
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
             scroll_policy: false,
+            view_margins: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -313,13 +314,12 @@ fn loaded_scroll_policies_require_a_capable_template() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let current = HostPackManifest::default_for(sdk);
-        let mut prior = serde_json::to_value(&current).unwrap();
-        prior["hosts"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("scroll_policy");
-        let prior = serde_json::from_value(prior).unwrap();
-        for (manifest, supported) in [(&current, true), (&prior, false)] {
+        for missing in [None, Some("scroll_policy"), Some("view_margins")] {
+            let mut data = serde_json::to_value(&current).unwrap();
+            if let Some(key) = missing {
+                data["hosts"][0].as_object_mut().unwrap().remove(key);
+            }
+            let manifest = &serde_json::from_value(data).unwrap();
             let request = ClassifyRequest {
                 app_dir: app.path(),
                 overrides: Default::default(),
@@ -338,11 +338,21 @@ fn loaded_scroll_policies_require_a_capable_template() {
                 r#"-exact-scroll-indicator-adjustment="none""#,
                 r#"-exact-scroll-vertical-indicator-insets="1px 2px""#,
                 r#"-exact-scroll-horizontal-indicator-insets="3px 4px""#,
+                r#"-exact-layout-margins="12""#,
+                r#"-exact-directional-layout-margins="0 30 0 5""#,
+                r#"-exact-preserves-superview-layout-margins="true""#,
+                r#"-exact-insets-layout-margins-from-safe-area="false""#,
+                r#"-exact-respects-system-minimum-layout-margins="false""#,
             ] {
                 let source = format!("component App\n  view\n    scroll height=200 {declaration}\n      text \"Row\"\n");
                 fs::write(app.path().join("app.contract"), source).unwrap();
                 let result = classify(&request).unwrap();
-                let accepted = supported || declaration.is_empty();
+                let required = if declaration.starts_with("-exact-scroll-") {
+                    "scroll_policy"
+                } else {
+                    "view_margins"
+                };
+                let accepted = declaration.is_empty() || missing != Some(required);
                 assert_eq!(
                     result.stampable, accepted,
                     "{sdk:?} {declaration} {:?}",
@@ -352,7 +362,7 @@ fn loaded_scroll_policies_require_a_capable_template() {
                     result
                         .native_reasons
                         .iter()
-                        .any(|r| r.kind == "scroll_policy_unlinked"),
+                        .any(|r| r.kind == format!("{required}_unlinked")),
                     !accepted
                 );
             }
@@ -387,16 +397,6 @@ fn seeded_end_placement_and_wakelock_require_a_per_app_host() {
                 "start",
                 r#"orientationlock="current""#,
                 Some("orientationlock_unlinked"),
-            ),
-            (
-                "start",
-                r#"-exact-respects-system-minimum-layout-margins="false""#,
-                Some("view_margins_unlinked"),
-            ),
-            (
-                "start",
-                r#"-exact-layout-margins="12""#,
-                Some("view_margins_unlinked"),
             ),
             (
                 "start",
