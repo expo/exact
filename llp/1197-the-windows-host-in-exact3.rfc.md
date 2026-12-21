@@ -586,7 +586,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   on the presenter. Until that interface exists, the Windows trial stamps
   messages with a per-window counter and cancels ambiguous input on change.
   A failed present publishes nothing. Each tally presenter keeps one frame
-  in flight and queues up to 256 messages. Overflow ends the trial explicitly
+  in flight and queues up to 256 ordinary messages. A display with
+  fields reserves additional space for small edits under D2.
+  Overflow ends the trial explicitly
   so losing a release cannot leave a button armed. Verify under
   separate 200 ms engine and presenter stalls, including a scroll, DPI change,
   capture loss, resize and focus transfer.
@@ -671,6 +673,15 @@ the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
+
+Use [one ordered queue](../host/windows/src/win32/input.rs) per display
+with fields. Reserve 4,096 places for edits outside composition that
+insert at most four UTF-8 bytes. A burst filling the largest empty field
+one character at a time then leaves all 256 ordinary places available.
+Charge composition and larger edits to ordinary input. Keep both
+limits independent across windows. Return a place on removal or
+failed submission. [Check](../host/windows/tests/alarm.rs) ordering,
+overflow, concurrent producers and recovery of each place.
 
 Outside animation, sample up to eight consecutive plain edits already
 queued for one window, field generation, displayed frame and draft
