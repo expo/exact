@@ -1,5 +1,5 @@
-check = "cargo test -p exact-apple-tool --test navigation_phase -- --ignored --nocapture --test-threads=1 --exact painted_repairs::painted_sheet::a_painted_stack_stays_inside_its_sheet painted_repairs::painted_updates::a_refused_route_preserves_the_painted_outlet painted_repairs::painted_updates::live_and_cold_paint_states_have_the_same_native_result painted_repairs::painted_updates::paint_only_changes_reconcile_the_affected_outlet visit_dialog_follows_its_tab_and_session_dialog_stays_presented nested_dialog_retirements_deliver_each_close_once dialog_close_delivers_to_the_presented_generation field_turn::field_turns_touch_only_changed_values field_turn::field_queue_settles_editor field_turn::field_settle_respects_delivered_text field_turn::field_publication_keeps_canonical_equivalent_text dismissal::retirement_preserves_pending_dismissal field_turn::rotated_viewport_precedes_scroll_report field_turn::field_lifetime::secure_field_drafts_keep_their_capture_type"
-hourly_seconds = 1417.0
+check = "cargo test -p exact-apple-tool --test navigation_phase -- --ignored --nocapture --test-threads=1 --exact painted_repairs::painted_sheet::a_painted_stack_stays_inside_its_sheet painted_repairs::painted_updates::a_refused_route_preserves_the_painted_outlet painted_repairs::painted_updates::live_and_cold_paint_states_have_the_same_native_result painted_repairs::painted_updates::paint_only_changes_reconcile_the_affected_outlet visit_dialog_follows_its_tab_and_session_dialog_stays_presented nested_dialog_retirements_deliver_each_close_once dialog_close_delivers_to_the_presented_generation field_turn::field_turns_touch_only_changed_values field_turn::field_queue_settles_editor field_turn::field_settle_respects_delivered_text field_turn::field_publication_keeps_canonical_equivalent_text dismissal::retirement_preserves_pending_dismissal field_turn::rotated_viewport_precedes_scroll_report field_turn::field_lifetime::secure_field_drafts_keep_their_capture_type viewport_work::duo_fullscreen_clears_the_window_and_restores_the_presenter viewport_work::duo_nested_sheets_follow_the_immediate_presenter viewport_work::duo_page_sheet_keeps_the_document_allocation viewport_work::duo_form_sheet_follows_the_window_edge viewport_work::duo_sheet_detents_follow_the_live_presentation viewport_work::duo_sheet_buttons_move_the_same_controller viewport_work::duo_sheet_grabber_preserves_the_native_stop viewport_work::duo_sheet_drag_tracks_the_native_guide viewport_work::duo_sheet_scroll_expansion_follows_uikit"
+hourly_seconds = 2374.0
 
 exclusive = ["simulator"]
 simulator_slots = 1
@@ -12,8 +12,8 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "engine", "apps/apple-navigation", "apps/apple-tabs", "apps/hello/app.json"]
+paths = ["apple", "scene", "engine", "apps/apple-navigation", "apps/apple-tabs", "apps/duo-lab", "apps/hello/app.json"]
 
 requires = ["xcrun --find simctl"]
 
-reason = "Independent UIKit navigation comparisons and painted outlet checks cover scroll clips, appearance, paint-only turns, focused stacks, sheets, Back and system margins."
+reason = "Independent UIKit navigation comparisons and painted outlet checks cover scroll clips, appearance, paint-only turns, focused stacks, sheets, Back and system margins. Exercise Duo Lab presentations, sheet controls and content swipes against UIKit."
