@@ -1198,7 +1198,7 @@ component App
         // Header: magic (4) + count (4) + node (4) + gen (4) + kind (1) + commanded (1) + closedby (1) + open (1) = 20
         corrupt[20] = 3;
         assert!(
-            exact_android::dialogs::decode_dialog_tail_prefix(&corrupt).is_none(),
+            super::wire::dialogs::decode_dialog_tail_prefix(&corrupt).is_none(),
             "EXDG decoder must fail closed on invalid grabber mode"
         );
     }

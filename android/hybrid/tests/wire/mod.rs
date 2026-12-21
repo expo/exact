@@ -19,6 +19,8 @@ const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
 const VECTOR_TAIL_MAGIC: u32 = 0x4558_5643;
 const TRANSFORM_TAIL_MAGIC: u32 = 0x4558_5446;
+#[cfg(all(exact_native, exact_dialogs))]
+pub mod dialogs;
 #[cfg(all(exact_native, exact_gradients))]
 pub mod gradients;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
@@ -494,8 +496,7 @@ impl Mirror {
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == DIALOG_TAIL_MAGIC
         {
             let (tail, consumed) =
-                exact_android::dialogs::decode_dialog_tail_prefix(&bytes[r.at..])
-                    .expect("valid EXDG dialog tail");
+                dialogs::decode_dialog_tail_prefix(&bytes[r.at..]).expect("valid EXDG dialog tail");
             self.dialogs = Some(tail);
             r.at += consumed;
         }
