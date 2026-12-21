@@ -374,9 +374,8 @@ fn seeded_picture_written_a_row_a_step_is_refused() {
     }
 }
 
-/// The picture of `side` of [`records_with`] as frames write it to the device
-/// under `bound` a step and `layer` a frame, then after a rebuilt device: each
-/// time the texture writes to its pool and the mip chain they leave.
+/// Count writes and reconstruct the mip chain from upload commands on arrival
+/// and again after a device rebuild.
 fn device(side: u32, bound: u32, layer: u32, fault: Option<ArrivalFault>) -> [(u32, Vec<u8>); 2] {
     use exact_gpu_device::Command::{CreateMipTexture, WriteTexture, WriteTextureMip};
     let (catalogue, records) = records_with(true, side);
@@ -409,9 +408,13 @@ fn device(side: u32, bound: u32, layer: u32, fault: Option<ArrivalFault>) -> [(u
             .collect();
         let mut pool = None;
         let mut done = n == 1;
+        let mut writes = vec![0; levels.len()];
         loop {
             done = done || arrival.step(&mut r).unwrap();
+            assert!(arrival.written() <= bound);
             let frame = r.upload();
+            let mut frame_bytes = 0;
+            writes.fill(0);
             for c in &frame.commands {
                 let (texture, region, bytes, pitch, mip) = match c {
                     CreateMipTexture(t, desc, _) if desc.size.width == side => {
@@ -426,6 +429,8 @@ fn device(side: u32, bound: u32, layer: u32, fault: Option<ArrivalFault>) -> [(u
                     continue;
                 }
                 out.0 += 1;
+                frame_bytes += bytes.length;
+                writes[mip as usize] += 1;
                 let s = levels[mip as usize];
                 for row in 0..region.height {
                     let from = (bytes.offset + row * pitch) as usize;
@@ -434,6 +439,15 @@ fn device(side: u32, bound: u32, layer: u32, fault: Option<ArrivalFault>) -> [(u
                     chain[mip as usize][at..at + len]
                         .copy_from_slice(&frame.bytes[from..from + len]);
                 }
+            }
+            assert!(frame_bytes <= layer);
+            // When the step fits in a frame, each mip needs at most a row
+            // tail, one rectangle of whole rows and the next row's start.
+            if n == 0 && bound <= layer {
+                assert!(
+                    writes.iter().all(|&count| count <= 3),
+                    "{side} at {bound} bytes per step wrote {writes:?} rectangles by mip"
+                );
             }
             if done && !r.writing() {
                 break;
@@ -444,12 +458,10 @@ fn device(side: u32, bound: u32, layer: u32, fault: Option<ArrivalFault>) -> [(u
     read
 }
 
-/// A picture is written to the device as few rectangles as its bound allows:
-/// with room for the whole chain, one write a mip. Under smaller bounds, rows
-/// of 2,048 and 4,096 bytes and a frame bound under the step's, and after a
-/// rebuilt device, the device holds the picture's texels.
+/// A chain that fits takes one write per mip. Smaller steps and frames must
+/// preserve every texel, including when a step ends partway through a row.
 fn fits(fault: Option<ArrivalFault>) -> Result<(), String> {
-    for side in [512u32, 1024] {
+    for side in [256u32, 512, 1024] {
         let mips = side.trailing_zeros() + 1;
         let texels = pattern(texels(side));
         for (bound, layer) in [
@@ -481,7 +493,7 @@ fn a_picture_that_fits_is_written_a_mip_a_write() {
 fn seeded_picture_written_a_row_a_write_is_refused() {
     let refused = fits(Some(ArrivalFault::RowAStep));
     if cfg!(debug_assertions) {
-        assert_eq!(refused.unwrap_err(), "1023 writes of a picture of 512");
+        assert_eq!(refused.unwrap_err(), "511 writes of a picture of 256");
     } else {
         refused.unwrap();
     }
