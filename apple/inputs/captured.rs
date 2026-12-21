@@ -879,3 +879,47 @@ pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     session.finish_reading_turns();
     true
 }
+
+#[cfg(all(exact_native, any(not(exact_core_product), exact_sheet_return)))]
+mod sheet_return {
+    use super::*;
+    use exact_apple_session::ListAnchor;
+
+    #[no_mangle]
+    unsafe extern "C" fn exact_clock_shown_list_anchor(
+        raw: *mut c_void,
+        target: *const Target,
+    ) -> *mut ListAnchor {
+        let session = &mut *raw.cast::<FieldSession>();
+        session
+            .engine()
+            .ok()
+            .and_then(|e| e.engine.list_anchor(*target))
+            .map_or(ptr::null_mut(), |a| Box::into_raw(Box::new(a)))
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn exact_clock_shown_release_anchor(anchor: *mut ListAnchor) {
+        drop(Box::from_raw(anchor));
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn exact_clock_shown_resolve_anchor(
+        raw: *mut c_void,
+        anchor: *const ListAnchor,
+        target: *mut Target,
+        top: *mut f64,
+    ) -> bool {
+        let session = &mut *raw.cast::<FieldSession>();
+        let Some((mount, reveal)) = session
+            .engine()
+            .ok()
+            .and_then(|e| e.engine.resolve_list_anchor(&*anchor))
+        else {
+            return false;
+        };
+        *target = mount;
+        *top = reveal.unwrap_or(f64::NAN);
+        true
+    }
+}

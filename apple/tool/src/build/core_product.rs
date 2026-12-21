@@ -781,6 +781,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.delivery_check, "exact_delivery_check"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
+            (plan.sheet_return, "exact_sheet_return"),
             (plan.select_control, "exact_select_control"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
@@ -941,6 +942,7 @@ pub struct CoreArchivePlan {
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
+    pub sheet_return: bool,
     pub root_settings: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
