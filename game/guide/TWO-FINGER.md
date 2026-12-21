@@ -23,12 +23,11 @@ named `arena`:
 }
 ```
 
-Each entry must name a surface that `worlds` declares, and may appear once.
-JSON Schema validation (`exact check` and `exact build ios`) refuses duplicate
-entries. `exact check ios` and `exact build ios`, including `--plan`, also
-refuse an entry that does not name a surface in `worlds`, and report
-`check.finding` at that entry. Other surfaces keep their single primary
-pointer.
+List each surface at most once. `exact check` and `exact build ios` reject
+duplicates. `exact check ios` and `exact build ios` also reject names missing
+from `worlds`. They report `check.finding` at the first undeclared name in
+`apple.twoFingerWorlds`. The build checks this even with `--plan`.
+Surfaces outside the list keep their single primary pointer.
 
 ## Read the contacts in a tick
 
