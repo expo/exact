@@ -169,6 +169,13 @@ aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
+For video, choose **Expand** or press Ctrl+E to hide the queue.
+Resize the window to give the picture more room, even while paused.
+The timeline, volume and playback controls stay available. Press
+Escape or choose **Show queue** to return to the playing row.
+Changing tracks also brings the queue back. The picture scales
+from a frame of at most 960 by 540 pixels.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
@@ -1000,10 +1007,14 @@ Use UTF-8 with or without a byte order mark. Notes keeps an existing
 mark on save and Save As. Heading navigation and text selection start
 at the first character after the mark. The 16 MiB limit includes it.
 
-From a note, choose **File → Open** or press Ctrl+O. The picker runs
-in a separate process. Choose another note or type a new name. Cancel
-to keep working in the current window. **File → Close** or Ctrl+W
-closes just that window.
+From a note, choose **File → New** or press Ctrl+N. Choose an unused
+name in a local folder. Notes creates an empty Markdown file before
+you type. Closing it without typing leaves the empty file in place.
+You can also run `.\Notes.exe --new` to start at this picker.
+
+Use **File → Open** or Ctrl+O for an existing note. Both pickers run
+in a separate process. Cancel to keep working in the current window.
+**File → Close** or Ctrl+W closes just that window.
 
 Use test copies. The editor saves automatically, including on close.
 A dot before the file name means a save is pending. Choose **File → Save**
