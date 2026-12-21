@@ -681,15 +681,15 @@ the field to search the new folder. In Photos, return to **List** to
 reach the search controls.
 
 Click a folder to enter it or a file to see its byte count.
-Right-click a row for **Open folder**, **Copy name** and **Refresh**.
-Only folders allow **Open folder**. Files cannot change your files.
+Right-click a row to open a folder or preview a file. The menu also
+offers **Copy name** and **Refresh**. Files cannot change your files.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
 8,192 pixels per side and 4,194,304 pixels in total. The dimensions
 above the preview include rotation and describe the original image.
-From the keyboard, select the file with the arrows, press Tab to reach
-**Preview** and press Enter. Escape or **Hide** closes the preview.
+Select the file with the arrows and press Enter. Press Enter again
+or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
@@ -731,8 +731,8 @@ in that order. See [Chat](../../apps/chat/app.contract) for the
 resource gate and the loading and error states.
 
 Use Up and Down to select a row. Home and End jump to the first and
-last rows on the page. Enter opens the selected folder or clears a
-file selection. Ctrl+C copies the display name. Press Shift+F10 or
+last rows on the page. Enter opens the selected folder or toggles
+the file preview. Ctrl+C copies the display name. Press Shift+F10 or
 the Menu key for the shortcut menu. Escape dismisses it.
 To return to a folder's results, choose **Back** or press Alt+Left
 or Browser Back in the list. Files remembers up to 32 parent pages

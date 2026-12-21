@@ -125,8 +125,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   number. Hide the selection and its actions while the entry is filtered out.
   Arrow keys move one row. Home and End reveal the first and last
   row on the page.
-  Focus the selection action so Enter opens a selected folder. With
-  the packaged clipboard grant, copy only the selected display name.
+  Focus **Open** for a folder and **Preview** for a file. Enter and
+  the first shortcut menu command open the folder or toggle the file
+  preview. Escape closes a preview and keeps the file selected.
+  With the packaged clipboard grant, copy only the selected display name.
   [Check navigation,
   virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
 - **Open a dropped folder.** An embedding with `folder-drop` and
