@@ -125,6 +125,7 @@ func rect(_ r: CGRect) -> [Double] {
       } else if freeing {
         guard FileManager.default.fileExists(atPath: document(name + ".free").path) else { return }
         let first = controller.sessions.removeFirst()
+        controller.firstSlot += 1
         first.dispose()
         first.removeFromSuperview()
         ticks = 0
