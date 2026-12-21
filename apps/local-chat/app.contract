@@ -39,6 +39,7 @@ component LocalChat:
   state asked = false
   state model = ""
   state draft = ""
+  state edited = false
   state reviewing = false
   state includePrevious = false
   state question = ""
@@ -50,6 +51,7 @@ component LocalChat:
   derive editable = !busy && model != ""
   derive canReview = editable && draft.trim() != ""
   derive complete = sent && !busy && !failed(response) && answer.trim() != ""
+  derive canStart = complete && age == 0 && !reviewing && !edited && draft == question
   derive previousLength = question.length + answer.length
   derive fits = previousLength + draft.length <= 10000
   derive browsing = sent && !busy && !reviewing && history.length > 0
@@ -68,8 +70,12 @@ component LocalChat:
       age = index
   action edit(value: string):
     draft = value
+    edited = true
     reviewing = false
     includePrevious = false
+  action newMessage:
+    if canStart:
+      setRangeText("draft", "", 0, 4096, "end")
   action pick(name: string):
     if !busy:
       model = name
@@ -98,6 +104,7 @@ component LocalChat:
       if complete && previousLength <= 10000:
         history = [current].concat(history.slice(0, 7))
       question = draft
+      edited = false
       reviewing = false
       includePrevious = false
       sent = true
@@ -216,6 +223,8 @@ component LocalChat:
         column flex=1 min-height=0
       row height=62 gap=10 align-items="center" flex-shrink=0:
         textarea id="draft" value=draft input=edit placeholder="Write a message" aria-label="Message" maxlength=4096 testId="draft" height=62 flex=1 min-width=0
+        if canStart:
+          button "New message" press=newMessage testId="new-message" aria-label="Clear sent text and write a new message" width=128 height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#3c36a0, #dddafe)" border-radius=6
         if reviewing:
           button "Edit" press=revise testId="revise" width=110 height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
         else:

@@ -190,6 +190,11 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+After a complete reply, choose **New message** to clear the sent
+text and focus the editor. Ctrl+Z restores it. The exchange stays
+visible. This action disappears if you edit the draft, browse an
+earlier reply or start another review.
+
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
 Choose **Remove previous exchange** to send only the draft. Only
@@ -591,6 +596,11 @@ row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
 action. After assigning the input, you can set other local states to
 number, boolean or string literals. Keep those states transient.
+
+Windows runs your input action for each edit in order. During fast
+typing it can draw the result of several edits together. Enter and
+composition end the group. A click still belongs to the frame the
+user saw when they pressed the button.
 [Chat](../../apps/chat/app.contract) keys the results pane by query
 so its scroll position resets with the cursor.
 
@@ -651,6 +661,13 @@ A dot before the file name means a save is pending. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
+
+To start another version, choose **File → Save As** or press
+Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
+before you keep editing. Earlier changes may already be saved in the
+original. Undo still works in the new file. If you cancel or pick a
+name that is taken, automatic saving continues in the original unless
+that file also failed to save.
 
 Select text and open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
