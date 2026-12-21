@@ -86,8 +86,16 @@ cargo build --release -p exact-windows --features player --bin exact-player
 ```
 
 Select WAV, MP3 or MP4 files in the dialog, or pass the paths
-on the command line. Player reads up to 32 files totaling at most
-64 MiB at launch. Later edits take effect the next time you open them.
+on the command line. Choose up to 32 files. At 64 MiB total or less,
+Player takes snapshots at launch. Later edits take effect the next time
+you open the files.
+
+For larger selections, choose **Yes** in **Play from disk** to stream
+up to 64 GiB in total. Choose **No** to exit. Use local files on a
+drive with a letter. Close editors first. Player keeps the files open
+and blocks new writers until you close it. Renaming a file or putting a
+different file at the same path leaves playback on the original file.
+Avoid junctions, symbolic links and files stored only in the cloud.
 
 To open a saved order, choose one UTF-8 `.m3u8` file **together with**
 all the tracks it lists. In the picker, hold Ctrl to add individual
@@ -143,6 +151,13 @@ Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
 in a `keydown` action to set the state directly.
+
+To read directly from local files, implement `Sources::media` and return
+`MediaFiles::Selected` with private IDs mapped to
+[LocalTrack](src/win32/stream.rs) handles. Check the combined size
+before launching the window. The [Player adapter](player/main.rs)
+shows how to offer this choice when the selection exceeds a snapshot
+budget. Keep the same IDs while changing the order in Contract.
 
 Set `Sources::MEDIA_TIME` to receive `timeupdate` and `durationchange`
 on either audio or video. Both pass seconds to a Contract action.
