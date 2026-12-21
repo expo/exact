@@ -129,10 +129,10 @@ fn seeded_strip_preserves_overlap_and_rejects_large_shifts() {
                 assert!(strip.is_none());
                 continue;
             }
-            let (y, h) = strip.unwrap();
+            let (start, end) = strip.unwrap();
             for row in 0..height {
                 let old = row + delta;
-                assert_eq!((y..y + h).contains(&row), !(0..height).contains(&old));
+                assert_eq!((start..end).contains(&row), (0..height).contains(&old));
                 if (0..height).contains(&old) {
                     let line = |i: i32| (i * width * 4) as usize..((i + 1) * width * 4) as usize;
                     assert_eq!(data[line(row)], source[line(old)]);
@@ -167,4 +167,21 @@ fn seeded_strip_rejects_overhanging_or_stale_ink() {
     assert!(slot.fits(48));
     slot.layout.context().changed();
     assert!(!slot.fits(48));
+}
+
+#[test]
+fn seeded_strip_repaints_both_partial_rows() {
+    // Moving the bottom of a large glyph on screen must also redraw its top.
+    let top = Rect::new(0, -23, 800, 48);
+    let whole = Rect::new(0, 481, 800, 48);
+    let edge = Rect::new(0, 505, 800, 48);
+    assert!(!retained(None, whole));
+    let forward = Some((0, 529));
+    assert!(!retained(forward, top));
+    assert!(retained(forward, whole));
+    assert!(!retained(forward, edge));
+    let back = Some((71, 600));
+    assert!(!retained(back, Rect::new(0, 48, 800, 48)));
+    assert!(retained(back, Rect::new(0, 71, 800, 48)));
+    assert!(!retained(back, Rect::new(0, 576, 800, 48)));
 }
