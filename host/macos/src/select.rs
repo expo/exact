@@ -115,6 +115,7 @@ selection_flags! {
         geometry_observers: true,
         host_requires_std: true,
         ibex_carrier: false,
+        app_http: false,
         app_modules: false,
         app_module_views: false,
         worker_haptics: false,
@@ -142,7 +143,6 @@ selection_flags! {
     }
     swift {
         worker_engine: false,
-        app_http: false,
         typography: true => "macosHasTypography",
         custom_fonts: true,
         font_families: true,

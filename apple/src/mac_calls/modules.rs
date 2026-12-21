@@ -102,6 +102,7 @@ impl Jobs {
                 answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }
+            #[cfg(any(exact_app_http, test))]
             super::Calls::enter(&runtime.http, Interim::info(&call.capability).ticket);
             let job = ibex.start_local_answer(&call, call.capability.info().kind());
             self.resume(call.capability, job, &mut answers);

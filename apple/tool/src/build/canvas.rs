@@ -100,6 +100,10 @@ impl Configuration {
         let mut flags = prebuilt::Recipe::new(host.kind()).rust_flags(development, markdown);
         flags.pop();
         for (selected, flag) in [
+            (
+                matches!(host, Host::Standalone { app_http: true, .. }),
+                "exact_app_http",
+            ),
             (self.images, "exact_canvas_images"),
             (self.field_events, "exact_canvas_field_events"),
             (self.field_keys, "exact_key_routes"),
@@ -116,7 +120,7 @@ impl Configuration {
 
 #[derive(Clone, Copy)]
 pub(super) enum Host {
-    Standalone { ibex_carrier: bool },
+    Standalone { ibex_carrier: bool, app_http: bool },
     Resident(ResidentKind),
 }
 
@@ -205,7 +209,9 @@ fn write_shim(
     let shim = out.join("canvas-link");
     fs::create_dir_all(&shim).map_err(|e| e.to_string())?;
     let session_features: &[_] = match host {
-        Host::Standalone { ibex_carrier: true } => &["canvas-draw", "ibex-carrier"],
+        Host::Standalone {
+            ibex_carrier: true, ..
+        } => &["canvas-draw", "ibex-carrier"],
         _ => &["canvas-draw"],
     };
     let features: &[_] = if host.kind().calls() {

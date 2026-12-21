@@ -27,8 +27,8 @@ type Start =
 /// Cancels a task if it is still running and releases it.
 type Close = unsafe extern "C" fn(*mut c_void);
 
-struct Sender<C> {
-    owner: std::sync::Weak<HttpCalls<C>>,
+pub(crate) struct Sender<C> {
+    pub(crate) owner: std::sync::Weak<HttpCalls<C>>,
     start: Start,
     close: Close,
 }
@@ -43,14 +43,14 @@ pub unsafe extern "C" fn exact_http_sender_install(
     start: Start,
     close: Close,
 ) -> bool {
-    crate::mac_calls::configure(worker, move |owner| {
-        let sender = Sender {
+    crate::mac_calls::configure(
+        worker,
+        Sender {
             start,
             close,
-            owner,
-        };
-        Box::new(move |carrier| carrier.with_host_transport(Arc::new(sender)))
-    })
+            owner: Default::default(),
+        },
+    )
 }
 
 enum Message {

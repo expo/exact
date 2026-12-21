@@ -62,7 +62,7 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
             if expected {
                 assert!(swift.contains("func installIbexHTTP"));
                 let mut http = selected.clone();
-                http.app_http = true;
+                http.archive_plan.app_http = true;
                 let (linked, code) = emit_links(&http);
                 assert!(linked.contains("exact_http_sender_install"));
                 assert!(!code.contains("func installIbexHTTP"));

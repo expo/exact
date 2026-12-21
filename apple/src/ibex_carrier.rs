@@ -102,6 +102,7 @@ impl AppleIbexCarrier {
         }
     }
 
+    #[cfg(any(exact_app_http, test))]
     pub(crate) fn with_host_transport(
         mut self,
         transport: std::sync::Arc<dyn exact_js_ibex::capsec_carriers::HttpTransport>,

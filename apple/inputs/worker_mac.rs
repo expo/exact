@@ -842,7 +842,7 @@ pub(super) struct Projection {
     keys: KeyCompletion,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
-    #[cfg(exact_mac_calls)]
+    #[cfg(all(exact_mac_calls, exact_app_http))]
     pub(super) retired: Vec<Ticket>,
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
@@ -1139,26 +1139,32 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
+    #[cfg(exact_app_http)]
     let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
-    let result = exact_apple_session::mac_calls::exchange_worker_calls(raw, &retired, |answers| {
-        for (cap, reply) in answers {
-            let info = CoreEngine::info(&cap);
-            let token = WorkerCapability {
-                ticket: info.ticket,
-                info,
-                app_call: Some(cap),
-                #[cfg(exact_mac_modules)]
-                module: None,
-            };
-            s.pending_replies.push_back((token, reply));
-        }
-        if !s.pending_replies.is_empty() {
-            worker
-                .deliver_pending(&mut s.pending_replies)
-                .map_err(|e| format!("app reply refused: {e:?}"))?;
-        }
-        Ok(std::mem::take(&mut s.meta.0.lock().unwrap().appkit.calls))
-    });
+    let result = exact_apple_session::mac_calls::exchange_worker_calls(
+        raw,
+        #[cfg(exact_app_http)]
+        &retired,
+        |answers| {
+            for (cap, reply) in answers {
+                let info = CoreEngine::info(&cap);
+                let token = WorkerCapability {
+                    ticket: info.ticket,
+                    info,
+                    app_call: Some(cap),
+                    #[cfg(exact_mac_modules)]
+                    module: None,
+                };
+                s.pending_replies.push_back((token, reply));
+            }
+            if !s.pending_replies.is_empty() {
+                worker
+                    .deliver_pending(&mut s.pending_replies)
+                    .map_err(|e| format!("app reply refused: {e:?}"))?;
+            }
+            Ok(std::mem::take(&mut s.meta.0.lock().unwrap().appkit.calls))
+        },
+    );
     if let Err(error) = result {
         s.error = error;
         return false;

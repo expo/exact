@@ -10,10 +10,18 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     let remote: &[_] = &["canvas-draw", "app-calls"];
     let resident = Host::Resident(ResidentKind::CanvasCalls);
     for (host, session, development) in [
-        (Host::Standalone { ibex_carrier: true }, bundled, canvas),
+        (
+            Host::Standalone {
+                ibex_carrier: true,
+                app_http: false,
+            },
+            bundled,
+            canvas,
+        ),
         (
             Host::Standalone {
                 ibex_carrier: false,
+                app_http: false,
             },
             canvas,
             canvas,

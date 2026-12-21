@@ -424,12 +424,17 @@ fn build_at(
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
     let ibex_carrier = origin.is_none() && app_bytecode.is_some();
-    let (dedicated, session_archive) = own.select_session_archive(
+    let app_http = ibex_carrier && app_http(app_bytecode.as_deref());
+    own.config.app_http = app_http;
+    let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
         ibex_carrier,
         development.then_some(app_dir),
     );
+    if let Some(archive) = &mut session_archive {
+        archive.app_http = app_http;
+    }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
     } else if let BuildAction::PrepareAndLink(prebuild) = action {
@@ -512,7 +517,10 @@ fn build_at(
             &out,
             options,
             standalone_drawers,
-            canvas::Host::Standalone { ibex_carrier },
+            canvas::Host::Standalone {
+                ibex_carrier,
+                app_http,
+            },
             false,
             plan,
         )?)
@@ -879,7 +887,7 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
-            app_http: ibex_carrier && app_http(app_bytecode.as_deref()),
+            app_http,
             gestures,
             layout_pan,
             gesture_commits,
