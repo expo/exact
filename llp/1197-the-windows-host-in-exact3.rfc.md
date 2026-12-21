@@ -495,7 +495,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   when a reply arrives. Offer reply actions only while reading it.
   Offer **New message** on the latest complete exchange only while
   the draft still holds the untouched sent question. Hide it during
-  review. Clear the native draft with one reversible replacement
+  review. Place the command with the reading controls so a reply
+  cannot change the width of the draft or wrap its text differently.
+  Clear the native draft with one reversible replacement
   (D2). Preserve the exchange and send nothing.
   While reading a full question, allow **Use in draft** if the text
   differs and the draft is empty or still holds the untouched question

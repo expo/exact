@@ -376,10 +376,10 @@ When the first part fits, new lines stay in view as the answer grows.
 Scroll up to read earlier lines. Return to the bottom or focus the
 reply and press End to follow again. A long first part opens at the top.
 
-After a complete reply, choose **New message** to clear the sent
-text and focus the editor. Ctrl+Z restores it. The exchange stays
-visible. This action disappears if you edit the draft, browse an
-earlier reply or start another review.
+After a complete reply, choose **New message** in the reading pane.
+This clears the sent text and focuses the editor. Ctrl+Z restores
+the text. The exchange stays visible. The command disappears if
+you edit the draft, browse an earlier reply or start another review.
 
 To revise a past question, select it in **History** and choose
 **Read question**, then **Use in draft**. The draft must be empty
