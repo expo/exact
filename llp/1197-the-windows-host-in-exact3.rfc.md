@@ -568,9 +568,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   snapshot. Keep the path out of the plan. Compile and check
   [the calculation module](../apps/sheet/app.ts) against the remaining
   Contract sources. Limit the grid to 512 rows, 26 columns and
-  3,072 cells including padding to the widest row.
+  6,144 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
+  - Carry a literal's text once. Only a formula adds a result string,
+    always a number or an error. Use the source when that string is
+    empty. Keep the byte counts for copying sources and displayed
+    values separate. [Check](../host/windows/tests/sheet/app.rs) a
+    512-row table with 12 columns through a fill, offscreen copy,
+    last-cell formula, paste at the limit and undo.
   - Use the extension to declare comma or tab separation alongside
     the snapshot text. In TypeScript strip one initial byte order mark
     and split records at CRLF, LF or CR. For CSV accept quoted commas,
@@ -5759,6 +5765,16 @@ Finish pending input when the menu opens. Require focus and a writable
 selection outside composition. Bind the command to that edit target.
 Cancel it if focus, selection or text changes before dispatch. Use
 the existing undo and save paths for the edit.
+
+The optional [format bar](../host/windows/form/src/desktop/toolbar.rs)
+puts Bold, Italic and Code above the Markdown editor. Keep the single
+document writer. These native buttons invoke field commands on the
+window thread. Capture the mounted field and its edit target before
+focus leaves for a button. Discard the target on deactivation. Restore
+focus and check the target again before editing. An accessibility
+client invoking a button while the field retains focus uses the current
+selection. Hide trailing buttons that no longer fit at the selected
+text size. Keep every command on the Format menu.
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
