@@ -447,6 +447,19 @@ In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
 `$A$2` stay fixed. A reference beyond the table gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
+For a monthly forecast, put the months across row 1, quantities in row 2
+and prices in row 3. Apply `=A2*A3` to A4. Click the number 4 to select
+the row and press Ctrl+R in the grid. Each month now uses its own
+quantity and price. To see the running total, apply `=SUM($A4:A4)` to
+A5, select row 5 and choose **Fill right**. In L5 the formula reads
+`=SUM($A4:L4)`. Include all five rows in the file before opening it.
+
+Fill right copies the leftmost column of the selection across every
+selected row, including columns outside the view. In formulas, `A1`
+and `A$1` advance to the right. `$A1` and `$A$1` keep column A. A
+reference past Z appears as AA or later and gives `#REF!`. If either
+fill would take a cell past 256 characters, that command is disabled.
+
 To add a similar display shortcut, declare `aria-keyshortcuts="Control+D"`
 on a visible button. The display accepts Control with A through Z
 and checks each modifier. It leaves Ctrl+Alt letters to Windows for

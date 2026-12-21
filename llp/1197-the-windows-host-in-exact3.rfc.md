@@ -544,16 +544,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
   - **Fill down** or Ctrl+D in the grid copies the applied sources
-    of the top row through a selection of at least two rows. Keep
-    the draft and selection. Record the rectangle as one edit and
-    ignore an immediate repeat. In formulas advance relative rows
-    by the destination offset. Accept a dollar sign before either
-    coordinate to fix it. Preserve case, spaces and literal text.
+    of the top row through a selection of at least two rows.
+    **Fill right** or Ctrl+R copies the left column through at least
+    two columns. Keep the draft and selection. Record the rectangle
+    and direction as one edit and ignore an immediate repeat. Advance
+    relative references by the row or column offset. A dollar sign
+    before either coordinate fixes it. Preserve case, spaces and
+    literal text. Translate Z to AA on the next step. Such a reference
+    remains outside the table and evaluates to `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
     before calculation. [Check](../host/windows/tests/sheet/app.rs)
-    overlapping fills, a full grid, export, reopening and undo.
+    overlapping fills on both axes, a full grid, export, reopening,
+    the length limit at Z and undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
