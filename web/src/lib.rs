@@ -1194,3 +1194,5 @@ pub(crate) mod route_tests;
 mod agent_manifest_tests;
 #[cfg(test)]
 mod mode_census_tests;
+#[cfg(test)]
+mod motion_tests;

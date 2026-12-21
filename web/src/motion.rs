@@ -324,5 +324,79 @@ pub(crate) fn dynamic_style(
 }
 
 #[cfg(test)]
-#[path = "motion_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recognizer_edit_gets_a_new_wasm_target() -> std::io::Result<()> {
+        use std::{ffi::OsStr, fs};
+
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        for package in ["web/motion", "motion", "color", "num"] {
+            fs::create_dir_all(root.join(package).join("src"))?;
+            fs::write(root.join(package).join("Cargo.toml"), "")?;
+        }
+        for file in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+            fs::write(root.join(file), "")?;
+        }
+        fs::create_dir(root.join("motion/src/gesture"))?;
+        let file = root.join("motion/src/gesture/runtime.rs");
+        fs::write(&file, "old")?;
+        let (first, _) = motion_build(root, root)?;
+        fs::write(&file, "new")?;
+        let (second, cargo) = motion_build(root, root)?;
+        assert_ne!(second, first);
+        let env: BTreeMap<_, _> = cargo.get_envs().collect();
+        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+            assert_eq!(env[OsStr::new(key)], Some(second.as_os_str()), "{key}");
+        }
+        fs::write(file, "old")?;
+        assert_eq!(motion_build(root, root)?.0, first);
+        fs::write(root.join("rust-toolchain.toml"), "new pin")?;
+        assert_ne!(motion_build(root, root)?.0, first);
+        Ok(())
+    }
+
+    fn publish(name: &str, motion: bool) -> String {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join(name);
+        let result = crate::build_unmeasured(&crate::Build {
+            app: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../apps")
+                .join(name),
+            out: output.clone(),
+            development: false,
+            fragment: None,
+        });
+        let verdict = result.verdict;
+        assert_eq!(verdict, exact_op::Verdict::Pass, "{:?}", result.findings);
+        for asset in ["motion.wasm", "exact-motion.mjs"] {
+            let path = output.join(asset);
+            assert_eq!(path.exists(), motion, "{asset}");
+            assert!(!motion || path.is_file(), "{asset}");
+        }
+        std::fs::read_to_string(output.join("index.html")).unwrap()
+    }
+
+    #[test]
+    fn hello_emits_zero_motion_assets_or_script() {
+        assert!(!publish("hello", false).contains("exact-motion.mjs"));
+    }
+
+    #[test]
+    fn apple_gestures_builds_on_static_web_with_motion_runtime() {
+        let html = publish("apple-gestures", true);
+        assert!(html.contains("/exact-motion.mjs"), "{html}");
+        for gesture in [
+            "swipe(both, knee=64, commit=110, resistance=0.2)",
+            "detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)",
+        ] {
+            assert!(html.contains(gesture), "{html}");
+        }
+        assert!(
+            html.contains("data-reorderfor") || html.contains("single-list"),
+            "{html}"
+        );
+    }
+}
