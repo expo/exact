@@ -726,12 +726,25 @@ On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.
 
-For Sign in with Apple on iOS, declare `requires signin.apple` in the
-provider's `module.contract` and add `"signin.apple"` to `grants` in
+For Sign in with Apple on iOS and macOS, declare `requires signin.apple` in
+the provider's `module.contract` and add `"signin.apple"` to `grants` in
 `app.json`. When the app links that provider, Exact requests the
 [Sign in with Apple entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.applesignin)
-with the value `["Default"]`. Enable the capability for the app ID and
-use a provisioning profile that includes it when signing for a device.
+with the value `["Default"]`. Enable the capability for the app ID, and on
+iOS use a provisioning profile that includes it when signing for a device.
+
+On macOS, build an app that links that provider with
+`exact build macos --unsigned` and sign it externally. Exact refuses signed
+Mac builds and `exact dev macos`. Exact writes `<Name>.entitlements.plist`
+beside the unsigned `<Name>.app`. The signer must embed a Mac development
+or Mac App Store provisioning profile with
+`com.apple.developer.applesignin = ["Default"]`. A Developer ID profile
+cannot authorize Sign in with Apple. If the output directory holds an
+unverified plist or a non-regular entry at its digest path, the build
+refuses with
+[`build.entitlements-conflict`](../diag/REFERENCE.md#build.entitlements-conflict).
+Move the conflicting entries aside and rebuild, or choose a fresh `--out`
+directory.
 
 For these local iOS providers, use the bare grant in both `module.contract`
 and `app.json`. Put the purpose text in `apple.permissions`.
