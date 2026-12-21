@@ -323,6 +323,55 @@ fn sigint_in_a_returning_consumer_preserves_the_save_result() {
     }
 }
 
+#[test]
+fn sigint_after_settlement_overrides_the_callback_status() {
+    if let Some((failed, store)) = child() {
+        run_saving_on_signals(options::<Drift>(&store), |game| {
+            let run = |name: &str| {
+                let mut start = game.start.clone().store(store.join(name));
+                if name == failed {
+                    start = start.consumer(|_, _| {
+                        let (failed, store) = child().unwrap();
+                        std::fs::rename(store.join(failed), store.join("moved")).unwrap();
+                        Box::new(|_: &Sim, _: Unread<'_>| {})
+                    });
+                }
+                let world = Options {
+                    start,
+                    bindings: None,
+                    ..game
+                };
+                let result = offscreen(world, Some(0.2));
+                assert_eq!(result.is_err(), name == failed);
+                crate::ended(result)
+            };
+            let _ = run("first");
+            let status = run("second");
+            let watch = game.start.watch.as_ref().unwrap();
+            // Keep the reader from claiming the idle slot until the callback returns.
+            let slot = watch.slot();
+            assert!(matches!(*slot, Slot::Idle));
+            signal_hook::low_level::raise(SIGINT).unwrap();
+            assert!(watch.1.load(Ordering::SeqCst));
+            status
+        });
+    }
+
+    let test = "sigint_after_settlement_overrides_the_callback_status";
+    for (failed, saved) in [("first", "second"), ("second", "first")] {
+        let store = Store::new(failed, "INT");
+        let (status, log) = spawn(test, failed, "INT", &store.0);
+        assert_eq!(
+            status.signal(),
+            Some(SIGINT),
+            "{failed} failed: {status}\n{log}"
+        );
+        assert!(log.contains("E0741"), "{log}");
+        assert_eq!(Store::reopened(&store.0.join("moved")), 0);
+        assert!(Store::reopened(&store.0.join(saved)) > 0);
+    }
+}
+
 /// Without the entry, a signal ends a run with a store at once, and a run
 /// leaves the process's own handler in place.
 #[test]

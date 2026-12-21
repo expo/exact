@@ -102,7 +102,9 @@ impl Drop for Guard {
 /// Takes SIGTERM and SIGINT for the rest of the process. Before either is
 /// taken, it makes the pipe and the thread that read them, so a refusal
 /// changes nothing.
-pub(crate) fn watch<G: Game>(mut options: Options<G>) -> Result<Options<G>, String> {
+pub(crate) fn watch<G: Game>(
+    mut options: Options<G>,
+) -> Result<(Options<G>, Arc<AtomicBool>), String> {
     let refused = |e: std::io::Error| {
         format!("cannot watch SIGTERM and SIGINT: {e}; fix: raise the open-file limit, or start the game with exact_game_native::run, which does not save on a signal")
     };
@@ -127,7 +129,7 @@ pub(crate) fn watch<G: Game>(mut options: Options<G>) -> Result<Options<G>, Stri
     }
     armed.store(false, Ordering::SeqCst);
     options.start.watch = Some(watched);
-    Ok(options)
+    Ok((options, armed))
 }
 
 /// Preserve the signal for the parent process unless the save failed.

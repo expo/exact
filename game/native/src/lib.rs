@@ -688,9 +688,16 @@ pub fn run_saving_on_signals<G: Game>(
     run: impl FnOnce(Options<G>) -> ExitCode,
 ) -> ! {
     #[cfg(unix)]
-    let options = signals::watch(options).unwrap_or_else(|error| {
+    let (options, received) = signals::watch(options).unwrap_or_else(|error| {
         let _ = ended(Err(error));
         std::process::exit(1)
     });
-    std::process::exit(i32::from(run(options) != ExitCode::SUCCESS))
+    let status = run(options);
+    #[cfg(unix)]
+    if received.load(std::sync::atomic::Ordering::SeqCst) {
+        // The signal thread owns the exit even after the last world has settled.
+        std::thread::sleep(window::QUIT_WAIT);
+        std::process::exit(1);
+    }
+    std::process::exit(i32::from(status != ExitCode::SUCCESS))
 }
