@@ -5760,6 +5760,16 @@ selection outside composition. Bind the command to that edit target.
 Cancel it if focus, selection or text changes before dispatch. Use
 the existing undo and save paths for the edit.
 
+The optional [format bar](../host/windows/form/src/desktop/toolbar.rs)
+puts Bold, Italic and Code above the Markdown editor. Keep the single
+document writer. These native buttons invoke field commands on the
+window thread. Capture the mounted field and its edit target before
+focus leaves for a button. Discard the target on deactivation. Restore
+focus and check the target again before editing. An accessibility
+client invoking a button while the field retains focus uses the current
+selection. Hide trailing buttons that no longer fit at the selected
+text size. Keep every command on the Format menu.
+
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
 At the next opportunity, flush a sibling file, check the original content

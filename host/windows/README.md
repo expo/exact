@@ -922,7 +922,7 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features documents
+cargo build --release -p exact-windows-form --features format-bar
 Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
 cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
 .\target\release\Notes.exe
@@ -951,7 +951,13 @@ original. Undo still works in the new file. If you cancel or pick a
 name that is taken, automatic saving continues in the original unless
 that file also failed to save.
 
-Select text and open **Format** with Alt+O. Choose Bold, Italic,
+Select text and choose **Bold**, **Italic** or **Code** above the
+note. Tab moves from the note to the first button. Press Enter to
+apply the command or Escape to return to the note. If space runs
+out, use the Format menu. Build with `documents` alone to omit
+the buttons.
+
+Open **Format** with Alt+O. Choose Bold, Italic,
 Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
 italic directly. Markdown markers stay visible. Ctrl+Z undoes the
 formatting in one step.
