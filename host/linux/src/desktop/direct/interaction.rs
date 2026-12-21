@@ -109,11 +109,13 @@ impl Model {
                 self.suspended = None;
             }
         }
-        if let Some(edit) = self.editor.as_mut() {
-            if let Some(c) = controls
+        let available = |target| {
+            controls
                 .iter()
-                .find(|c| c.target == edit.target && !c.hidden && c.enabled)
-            {
+                .find(|c| c.target == target && c.enabled && !c.hidden)
+        };
+        if let Some(edit) = self.editor.as_mut() {
+            if let Some(c) = available(edit.target) {
                 if self.frame.edit >= edit.sent && c.title != edit.value {
                     edit.mark = None;
                     edit.reset = true;
@@ -125,22 +127,12 @@ impl Model {
                 self.editor = None;
             }
         }
-        if let Some(Hit::Control(t)) = self.focused {
-            if !controls
-                .iter()
-                .any(|c| c.target == t && c.enabled && !c.hidden)
-            {
-                self.focused = None;
-            }
-        }
-        if let Some(Hit::Control(t)) = self.held {
-            if !controls
-                .iter()
-                .any(|c| c.target == t && c.enabled && !c.hidden)
-            {
-                self.held = None;
-            }
-        }
+        let retained = |hit: &Hit| match hit {
+            Hit::Control(t) => available(*t).is_some(),
+            Hit::Row(..) => true,
+        };
+        self.focused = self.focused.filter(retained);
+        self.held = self.held.filter(retained);
         for c in controls {
             let Some(port) = &c.port else { continue };
             let top = self.offsets.entry(c.target).or_default();
@@ -450,14 +442,8 @@ impl Model {
             let was_dirty = self.dirty;
             let previous = self.focused;
             let extend = self.editor.as_ref().is_some_and(|e| {
-                extend_field(
-                    hit,
-                    e.target,
-                    self.touch.is_some(),
-                    self.keyboard
-                        .as_ref()
-                        .is_some_and(keyboard::Keyboard::shift),
-                )
+                let shift = self.keyboard.as_ref().is_some_and(|map| map.shift());
+                extend_field(hit, e.target, self.touch.is_some(), shift)
             });
             self.focus(hit);
             self.point_field(x, extend);

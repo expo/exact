@@ -24,18 +24,23 @@ fn keys_preserve_clusters_and_selection_edges() {
     assert_eq!(key_range("z", 1, 1, delete, false, false), (1, 1));
 }
 
+const FIELD: Target = Target {
+    visit: 1,
+    node: 2,
+    generation: 3,
+};
+const REPLACEMENT: Target = Target {
+    generation: 4,
+    ..FIELD
+};
+
 #[test]
 fn seeded_keyboard_return_checks_field_and_value() {
-    let t = Target {
-        visit: 1,
-        node: 2,
-        generation: 3,
-    };
-    let current = |target, value, serial| resumable(t, "abc", 7, target, value, serial);
-    assert!(current(t, "abc", 7));
-    assert!(current(t, "ab", 6));
-    assert!(!current(t, "", 7));
-    assert!(!current(Target { generation: 4, ..t }, "abc", 6));
+    let current = |target, value, serial| resumable(FIELD, "abc", 7, target, value, serial);
+    assert!(current(FIELD, "abc", 7));
+    assert!(current(FIELD, "ab", 6));
+    assert!(!current(FIELD, "", 7));
+    assert!(!current(REPLACEMENT, "abc", 6));
 }
 
 #[test]
@@ -118,19 +123,10 @@ fn seeded_word_keys_follow_native_boundaries_in_utf8() {
 
 #[test]
 fn seeded_shift_click_extends_only_the_current_field() {
-    let field = Target {
-        visit: 1,
-        node: 2,
-        generation: 3,
-    };
-    let hit = Some(Hit::Control(field));
-    let other = Target {
-        generation: 4,
-        ..field
-    };
-    assert!(!extend_field(hit, field, false, false));
-    assert!(!extend_field(hit, field, true, true));
-    assert!(!extend_field(hit, other, false, true));
-    assert!(!extend_field(None, field, false, true));
-    assert!(extend_field(hit, field, false, true));
+    let hit = Some(Hit::Control(FIELD));
+    assert!(!extend_field(hit, FIELD, false, false));
+    assert!(!extend_field(hit, FIELD, true, true));
+    assert!(!extend_field(hit, REPLACEMENT, false, true));
+    assert!(!extend_field(None, FIELD, false, true));
+    assert!(extend_field(hit, FIELD, false, true));
 }
