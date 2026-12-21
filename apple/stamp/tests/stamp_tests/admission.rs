@@ -510,6 +510,29 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
         Worked,
     ),
     (
+        "spare_data",
+        "",
+        Edit(|root, manifest| {
+            spare(root, manifest, Some("apple/spare/Spare.app"), "Hello");
+            let frameworks = root.join("apple/spare/Spare.app/Frameworks");
+            fs::create_dir_all(&frameworks).unwrap();
+            fs::write(frameworks.join("note.txt"), "note").unwrap();
+        }),
+        "NY YY",
+        Known("The catalogue checks every listed template. The stamper reads the selected one."),
+    ),
+    (
+        "spare_code",
+        "",
+        Edit(|root, manifest| {
+            spare(root, manifest, Some("apple/spare/Spare.app"), "Hello");
+            let spare = root.join("apple/spare/Spare.app");
+            fs::copy(spare.join("Hello"), spare.join("Extra")).unwrap();
+        }),
+        "NY NY",
+        Known("The catalogue checks every listed template. The stamper reads the selected one."),
+    ),
+    (
         "overlap",
         "",
         Edit(|root, manifest| spare(root, manifest, None, "Hello")),
