@@ -440,12 +440,12 @@ pub fn check_ios_plan(
         || selection::viewport(plan);
 
     let mut paint_gaps = Vec::new();
-    if let Err(err) = link::emit_uikit_with_sites(
+    if let Err(err) = link::emit_apple_with_sites(
         plan,
         images,
         tier2,
-        native_hints,
-        scene_admission,
+        exact_core_plan::AdmissionHost::UIKit,
+        native_hints.then_some(scene_admission),
         false,
         &mut paint_gaps,
     ) {

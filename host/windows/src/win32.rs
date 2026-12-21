@@ -253,14 +253,27 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         #[cfg(feature = "player")]
         playback: app
             .calls
-            .audio()
+            .media()
             .filter(|_| C::SYSTEM_PLAYBACK && C::MEDIA_KEYS)
             .map(|files| {
-                std::sync::Arc::new(playback::Status::new(C::SYSTEM_TRACKS, files.len()).into())
+                std::sync::Arc::new(
+                    playback::Status::new(
+                        C::SYSTEM_TRACKS,
+                        match files {
+                            crate::MediaFiles::Snapshots(items) => items.len(),
+                            crate::MediaFiles::Selected(items) => items.len(),
+                        },
+                    )
+                    .into(),
+                )
             }),
         caption: app.program.caption.then(Default::default),
         ..Default::default()
     };
+    #[cfg(feature = "player")]
+    if C::TEXT_EXPORT {
+        targets.copies.lock().unwrap().playlist = app.calls.playlist_names().cloned();
+    }
     #[cfg(not(feature = "fields"))]
     let (tx, rx) = channel(256);
     #[cfg(feature = "fields")]
@@ -272,7 +285,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         #[cfg(feature = "folder-drop")]
         folders: C::OPEN_FOLDER.map(incoming::Folders::new),
         #[cfg(feature = "player")]
-        media_keys: C::MEDIA_KEYS && app.calls.audio().is_some(),
+        media_keys: C::MEDIA_KEYS && app.calls.media().is_some(),
         #[cfg(feature = "fields")]
         child: Default::default(),
         hwnd,
@@ -293,7 +306,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         || !C::NAMES.is_empty()
         || !app.program.app.plan().fetches.is_empty();
     #[cfg(feature = "player")]
-    let notify = notify || app.calls.audio().is_some();
+    let notify = notify || app.calls.media().is_some();
     let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
@@ -582,7 +595,7 @@ fn engine<C: crate::Sources>(
     sender: Option<std::sync::Weak<Sender<Message>>>,
 ) -> Result<(), String> {
     #[cfg(feature = "player")]
-    let audio = app.calls.audio().cloned();
+    let audio = app.calls.media();
     let window = targets.clone();
     let wake = move || {
         if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
