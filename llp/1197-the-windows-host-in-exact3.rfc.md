@@ -97,9 +97,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   string to its caller. Opt in with `picker-result`. Name an initially
   empty root string. Set it only in an accept action that closes the
   window. Deliver it on a pointer release or a nonrepeated Enter or
-  Space activation after a successful close. A system close, Escape,
-  cancellation or an error cannot carry a choice. The caller checks
-  the key against its own offers before acting on it.
+  Space activation after a successful close. A packaged picker may
+  additionally bind one Ctrl+letter to one [explicit result](../host/windows/src/picker.rs).
+  Require that exact result, a lowercase ASCII letter, Ctrl alone
+  and no repeat. In a native input let the text service
+  and editor go first. Do not route a shortcut during composition or
+  after the field loses focus. A system close, Escape, cancellation
+  or an error cannot carry a choice. The caller checks the key against
+  its own offers before acting on it.
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -6071,6 +6076,14 @@ subfolder or keep a grant for another visit. If a folder yields no
 selectable notes, **Choose files** can close the results and start
 a fresh individual picker. Require an explicit choice. Cancellation
 must not start another picker.
+
+Offer **New note** (Ctrl+N) in folder results when the listing
+contains fewer than 32 Markdown names, counting skipped files.
+This leaves room for the first or next note in the same search
+limit. Close results on that command. Suggest the folder as the
+initial directory in the native New dialog. The user chooses the
+destination separately. Apply the existing new-file checks there.
+Never replace an existing note or create a file on cancellation.
 
 Read each regular UTF-8 Markdown file once on a worker, up to
 16 KiB with its signature.
