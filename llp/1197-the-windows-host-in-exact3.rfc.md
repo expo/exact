@@ -208,7 +208,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Home or End. Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
-  selected count and page scope before copying. Clear a range on
+  selected count and page scope before copying. For files, display
+  compact binary sizes and retain the byte count in the detail view.
+  If every selected row is a file, sum its page snapshot bytes before
+  rounding to tenths. Include offscreen rows. Omit the total for a
+  mixed range and never traverse folders to compute it. Clear a range on
   Escape, filter edit, reload, navigation, sorting or mode change.
   A plain arrow or context menu selects a single row again.
   With the packaged clipboard grant, one explicit copy sends only
