@@ -92,7 +92,7 @@ fn host(session: u64, source: &str) -> Host {
     assert_eq!(actor.vm.live_vm_count(), 0);
     let runtime = Runtime {
         http: Default::default(),
-        ibex: crate::ibex_carrier::AppleIbexCarrier::open(
+        ibex: exact_js_ibex::IbexAppCarrier::from_bytes(
             &plan,
             code,
             exact_js_api::EngineConfig {
@@ -288,7 +288,7 @@ fn seeded_data_actor_unknown_ticket_fails_every_parked_caller() {
     let lease = h.scope.capture();
     // Issue directly to the VM so the worker has no caller for this reply.
     let vm = &mut h.jobs.actor.vm;
-    let app = h.runtime.ibex.as_ref().unwrap().carrier().unwrap();
+    let app = h.runtime.ibex.as_ref().unwrap();
     let args = Value::list(vec![Value::str("next")]).to_bytes();
     vm.start_local_call(&vm.instance(), app, "count", &args)
         .unwrap();

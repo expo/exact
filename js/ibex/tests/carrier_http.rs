@@ -258,3 +258,31 @@ fn retirement_during_preparation_never_resumes_the_task() {
         assert!(starts.try_recv().is_err());
     }
 }
+
+#[test]
+fn a_stream_owns_the_task_and_reports_a_lost_reply_after_partial_data() {
+    use exact_js_ibex::capsec_carriers::{HttpCalls, HttpEvent};
+    use std::io::Read;
+
+    let owner = Arc::new(HttpCalls::default());
+    owner.issue(1, ());
+    let calls = Arc::downgrade(&owner);
+    HttpCalls::enter(&calls, 1);
+    let task = Arc::new(());
+    let live = Arc::downgrade(&task);
+    let pending = HttpCalls::start(&calls, || task, |_| {}).unwrap();
+    let (send, events) = std::sync::mpsc::sync_channel(3);
+    send.send(HttpEvent::Head(200, vec![])).unwrap();
+    send.send(HttpEvent::Chunk(b"partial".to_vec())).unwrap();
+    send.send(HttpEvent::End(Err("lost reply".into()))).unwrap();
+    drop(send);
+
+    let mut response = pending.response(events, &mut |_| Ok(())).unwrap();
+    assert!(live.upgrade().is_some());
+    let mut data = Vec::new();
+    let error = response.body.read_to_end(&mut data).unwrap_err();
+    assert_eq!(error.to_string(), "lost reply");
+    assert_eq!(data, b"partial");
+    drop(response);
+    assert!(live.upgrade().is_none());
+}

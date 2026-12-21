@@ -1,9 +1,11 @@
 //! Off-main app work for Apple sessions (LLP 1208, LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
-#[cfg(feature = "ibex-carrier")]
-use crate::ibex_carrier::AppleIbexCarrier;
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+use crate::url_session;
 use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
+#[cfg(feature = "ibex-carrier")]
+use exact_js_ibex::IbexAppCarrier;
 use std::{
     ffi::{c_char, c_void, CStr},
     slice,
@@ -51,7 +53,7 @@ struct Runtime {
     #[cfg(exact_mac_store)]
     store: Result<app_store::Store, String>,
     #[cfg(feature = "ibex-carrier")]
-    ibex: Result<AppleIbexCarrier, String>,
+    ibex: Result<IbexAppCarrier, String>,
 }
 
 impl Runtime {
@@ -64,7 +66,7 @@ impl Runtime {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: AppleIbexCarrier::open(plan, bytecode, exact_js_api::EngineConfig::default()),
+            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default()),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
         }
@@ -122,7 +124,7 @@ pub(crate) mod actor;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-    Configure(crate::url_session::Sender<Ticket>),
+    Configure(url_session::Sender<Ticket>),
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
@@ -190,7 +192,7 @@ impl Worker {
                         Request::Configure(sender) => {
                             runtime.http = sender.owner.clone();
                             runtime.ibex = runtime.ibex.and_then(|ibex| {
-                                ibex.with_host_transport(std::sync::Arc::new(sender))
+                                ibex.with_http_transport(std::sync::Arc::new(sender))
                             });
                             if runtime.ibex.is_err() {
                                 wake.post(true);
@@ -415,15 +417,25 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
     modules.as_ref().is_some_and(|p| !p.inbox.is_empty())
 }
 
+/// # Safety
+/// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
+/// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
+/// serializes events off the worker and waits for resume before reporting any response.
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-pub(crate) unsafe fn configure(
+#[no_mangle]
+pub unsafe extern "C" fn exact_http_sender_install(
     raw: *mut c_void,
-    mut sender: crate::url_session::Sender<Ticket>,
+    start: url_session::Start,
+    control: url_session::Control,
 ) -> bool {
-    let Some(worker) = raw.cast::<Worker>().as_mut() else {
+    let Some(worker) = raw.cast::<Worker>().as_ref() else {
         return false;
     };
-    sender.owner = std::sync::Arc::downgrade(&worker.http);
+    let sender = url_session::Sender {
+        owner: std::sync::Arc::downgrade(&worker.http),
+        start,
+        control,
+    };
     worker.requests.send(Request::Configure(sender)).is_ok()
 }
 

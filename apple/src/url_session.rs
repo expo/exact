@@ -6,56 +6,29 @@
 //! SOCKS5 keeps the original URL for TLS. For destinations that bypass proxies,
 //! the sender uses the relay port in the URL and the original authority in Host.
 use exact_js_ibex::capsec_carriers::{
-    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
+    CarrierError, HttpCalls, HttpEvent as Message, HttpRequest, HttpResponse, HttpTransport,
 };
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, SyncSender};
 
 /// Event 4 reserves the response head. Event 0 carries the status and optional location,
 /// 1 a body chunk, 2 the end and 3 a transport error. The sender reports 2 or 3 exactly once,
 /// last. A chunk returns false once the carrier has dropped the body.
 type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
 /// Prepare a suspended task, or return null after reporting event 3.
-type Start =
+pub(crate) type Start =
     unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const c_void, Event) -> *mut c_void;
 /// Resume once under the ticket lock, then cancel and release on drop.
-type Control = unsafe extern "C" fn(*mut c_void, bool);
+pub(crate) type Control = unsafe extern "C" fn(*mut c_void, bool);
 
 #[derive(Clone)]
 pub(crate) struct Sender<C> {
     pub(crate) owner: std::sync::Weak<HttpCalls<C>>,
-    start: Start,
-    control: Control,
-}
-
-/// # Safety
-/// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
-/// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
-/// serializes events off the worker and waits for resume before reporting any response.
-#[no_mangle]
-pub unsafe extern "C" fn exact_http_sender_install(
-    worker: *mut c_void,
-    start: Start,
-    control: Control,
-) -> bool {
-    crate::mac_calls::configure(
-        worker,
-        Sender {
-            start,
-            control,
-            owner: Default::default(),
-        },
-    )
-}
-
-enum Message {
-    Reserve(usize, SyncSender<()>),
-    Head(u16, Vec<(String, String)>),
-    Chunk(Vec<u8>),
-    End(Result<(), String>),
+    pub(crate) start: Start,
+    pub(crate) control: Control,
 }
 
 unsafe extern "C" fn event(
@@ -73,21 +46,15 @@ unsafe extern "C" fn event(
     let events = out.cast::<SyncSender<Message>>();
     // The serial delegate waits for admission before copying Location. Check its
     // actual length as well, even if the host omitted or undercounted the field.
-    if kind == 4 || (kind == 0 && len > 0) {
+    let reserve = |total| {
         let (allow, answer) = sync_channel(0);
-        let total = if kind == 4 {
-            len
-        } else {
-            len.saturating_add(3 + "location".len())
-        };
-        let ok = (*events).send(Message::Reserve(total, allow)).is_ok() && answer.recv().is_ok();
-        if !ok || kind == 4 {
-            return ok;
-        }
-    }
+        (*events).send(Message::Reserve(total, allow)).is_ok() && answer.recv().is_ok()
+    };
     let text = || String::from_utf8_lossy(bytes).into_owned();
     let message = match kind {
+        4 => return reserve(len),
         0 if bytes.is_empty() => Message::Head(status, vec![]),
+        0 if !reserve(len.saturating_add(3 + "location".len())) => return false,
         0 => Message::Head(status, vec![("location".into(), text())]),
         // Foundation chooses the callback size. Bound the bytes in each of the four slots.
         1 => {
@@ -113,27 +80,6 @@ unsafe impl Send for Task {}
 impl Drop for Task {
     fn drop(&mut self) {
         unsafe { (self.1)(self.0, false) }
-    }
-}
-
-/// The response body as the sender delivers it. Dropping it cancels the task.
-struct Body<C> {
-    events: Receiver<Message>,
-    chunk: std::io::Cursor<Vec<u8>>,
-    _task: PendingHop<C>,
-}
-
-impl<C> Read for Body<C> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        while self.chunk.position() == self.chunk.get_ref().len() as u64 {
-            match self.events.recv() {
-                Ok(Message::Chunk(chunk)) => self.chunk = std::io::Cursor::new(chunk),
-                Ok(Message::End(Err(error))) => return Err(std::io::Error::other(error)),
-                Ok(Message::End(Ok(()))) => return Ok(0),
-                _ => return Err(std::io::Error::other("HTTP response interrupted")),
-            }
-        }
-        self.chunk.read(buf)
     }
 }
 
@@ -208,31 +154,9 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         // retry after a lost reply (QA1941) finds no second accept.
         std::thread::Builder::new()
             .name("exact-http-relay".into())
-            .spawn(move || {
-                let _ = forward(listener, target, direct, stop);
-            })
+            .spawn(move || forward(listener, target, direct, stop))
             .map_err(io_error)?;
-        let (status, headers) = loop {
-            match received.recv() {
-                Ok(Message::Reserve(bytes, allow)) => {
-                    reserve(bytes)?;
-                    let _ = allow.send(());
-                }
-                Ok(Message::Head(status, headers)) => break (status, headers),
-                Ok(Message::End(Err(error))) => return Err(CarrierError::Transport(error)),
-                _ => return Err(error("the HTTP sender ended without a response")),
-            }
-        };
-        let body = Body {
-            events: received,
-            chunk: Default::default(),
-            _task: task,
-        };
-        Ok(HttpResponse {
-            status,
-            headers,
-            body: Box::new(body),
-        })
+        task.response(received, reserve)
     }
 }
 

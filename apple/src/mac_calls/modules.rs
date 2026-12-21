@@ -90,7 +90,7 @@ impl Jobs {
                 answers.push((call.capability, reply));
                 continue;
             }
-            let Some(ibex) = runtime.ibex.as_ref().ok().and_then(|vm| vm.carrier()) else {
+            let Ok(ibex) = &runtime.ibex else {
                 answers.push((
                     call.capability,
                     Runtime::unavailable("app worker did not start"),

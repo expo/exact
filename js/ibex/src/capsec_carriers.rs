@@ -19,6 +19,7 @@ use ibex_vm::Vm;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
 use url::Url;
 
@@ -162,6 +163,71 @@ impl<C> Drop for PendingHop<C> {
                 task.take();
             }
         }
+    }
+}
+
+/// A streaming transport reserves the response head before sending it.
+/// The body follows in bounded chunks and ends with one completion.
+pub enum HttpEvent {
+    Reserve(usize, SyncSender<()>),
+    Head(u16, Vec<(String, String)>),
+    Chunk(Vec<u8>),
+    End(Result<(), String>),
+}
+
+/// The response body as the sender delivers it. Dropping it cancels the task.
+struct HttpBody<C> {
+    events: Receiver<HttpEvent>,
+    chunk: std::io::Cursor<Vec<u8>>,
+    _task: PendingHop<C>,
+}
+
+impl<C> Read for HttpBody<C> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.chunk.position() == self.chunk.get_ref().len() as u64 {
+            match self.events.recv() {
+                Ok(HttpEvent::Chunk(chunk)) => self.chunk = std::io::Cursor::new(chunk),
+                Ok(HttpEvent::End(Err(error))) => return Err(std::io::Error::other(error)),
+                Ok(HttpEvent::End(Ok(()))) => return Ok(0),
+                _ => return Err(std::io::Error::other("HTTP response interrupted")),
+            }
+        }
+        self.chunk.read(buf)
+    }
+}
+
+impl<C: 'static> PendingHop<C> {
+    /// Keep the task live until the carrier finishes reading or refuses the response.
+    pub fn response(
+        self,
+        received: Receiver<HttpEvent>,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+        let (status, headers) = loop {
+            match received.recv() {
+                Ok(HttpEvent::Reserve(bytes, allow)) => {
+                    reserve(bytes)?;
+                    let _ = allow.send(());
+                }
+                Ok(HttpEvent::Head(status, headers)) => break (status, headers),
+                Ok(HttpEvent::End(Err(error))) => return Err(CarrierError::Transport(error)),
+                _ => {
+                    return Err(CarrierError::Transport(
+                        "the HTTP sender ended without a response".into(),
+                    ))
+                }
+            }
+        };
+        let body = HttpBody {
+            events: received,
+            chunk: Default::default(),
+            _task: self,
+        };
+        Ok(HttpResponse {
+            status,
+            headers,
+            body: Box::new(body),
+        })
     }
 }
 

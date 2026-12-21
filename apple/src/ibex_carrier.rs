@@ -102,17 +102,6 @@ impl AppleIbexCarrier {
         }
     }
 
-    #[cfg(any(exact_app_http, test))]
-    pub(crate) fn with_host_transport(
-        mut self,
-        transport: std::sync::Arc<dyn exact_js_ibex::capsec_carriers::HttpTransport>,
-    ) -> Result<Self, String> {
-        if let Some(carrier) = self.carrier {
-            self.carrier = Some(carrier.with_http_transport(transport)?);
-        }
-        Ok(self)
-    }
-
     pub fn carrier(&self) -> Option<&IbexAppCarrier> {
         self.carrier.as_ref()
     }
