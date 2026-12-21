@@ -575,14 +575,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     direction. Keep the range selected after applying the draft.
     Separate columns with tabs and rows with LF.
     Ignore one final LF. Show the destination of a rectangular paste
-    before applying it. Reject uneven rows and extensions beyond the
-    table. Apply the whole rectangle on one explicit command. Preserve
+    before applying it. Reject uneven rows. Keep **Apply** inside
+    the table. Apply the whole rectangle on one explicit command. Preserve
     formulas as entered and clear cells with empty values. Treat one
     paste as one edit for undo and redo. Ignore a paste that matches
     the entire destination. Keep up to 128 edits
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - For a rectangular paste starting at one cell and crossing a table
+    edge, offer **Expand and apply** beside the destination. Check
+    both axes and the padded cell count in Contract and TypeScript.
+    Add only the rows and columns needed. Key earlier fills by a
+    fixed stride so widening cannot move them. Recalculate with the
+    new bounds. [Undo the paste and growth together](../host/windows/tests/sheet/app.rs),
+    returning to the starting cell even if the selection has moved.
   - Forward Delete to the display as a key. Keep native editing in
     the input. **Clear** or Delete in Sheet clears the applied sources
     in the whole selection as one edit. Leave the draft and selection

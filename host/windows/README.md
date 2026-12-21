@@ -538,11 +538,18 @@ and press Up. The same two values fill B2 and B3 from top to bottom.
 The draft must have exactly as many rows and columns as the selection.
 Press Escape to return to one starting cell.
 
-Paste a rectangle that fits in the grid. Each row needs the same
+Paste a rectangle in the input. Each row needs the same
 number of columns. One final line break ends the last row. The
 entire replacement, including tabs and line breaks, must fit in
 256 UTF-16 units. A longer paste leaves the previous draft intact.
 Check the draft before applying it.
+
+To paste past the edge, select one starting cell. **Apply** stays
+disabled. Check the destination at the bottom, then choose **Expand
+and apply**. Sheet adds only the rows and columns needed for the
+paste. Ctrl+Z in the grid restores the previous size and cells in
+one step. The table must still fit in 512 rows, 26 columns and
+3,072 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
 and redo a change in the grid. Inside the input, they edit the
