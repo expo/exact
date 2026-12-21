@@ -98,11 +98,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
         } else {
             r#"[data-route-pane=""][inert]"#
         };
-        let panel = if plan_has_tabpanel(plan) {
-            r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert]))){pointer-events:none!important}"#
-        } else {
-            ""
-        };
+        let panel = pick(plan_has_tabpanel(plan), r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert]))){pointer-events:none!important}"#);
         format!(
             "@layer{{:where({covered}){{visibility:hidden}}\
              [data-route-pane]{{transition-behavior:normal!important}}\
@@ -200,11 +196,10 @@ pub(crate) fn open_document(
         )
     };
     let app_head = &page.app_head;
-    let root = if !app_head.is_empty() && !markup.contains(r#" id="exact-root""#) {
-        r#" id="exact-root""#
-    } else {
-        ""
-    };
+    let root = pick(
+        !app_head.is_empty() && !markup.contains(r#" id="exact-root""#),
+        r#" id="exact-root""#,
+    );
     let icon = if app_head.contains(r#"<link rel="icon""#) {
         ""
     } else {
