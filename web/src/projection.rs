@@ -1378,6 +1378,7 @@ fn emit_checked(
     if tag == "textarea" {
         crate::control::textarea_markup(&mut page.html, node.props.str(PropId::Value));
     } else if let Some(markup) = markup {
+        census.layout_defaults.markdown.include(&markup);
         let links = collect_links.then_some((*plan, &mut page.region_links));
         page.html
             .push_str(&markup.html(live.then_some(site.0 as usize), links));
