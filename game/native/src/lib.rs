@@ -228,13 +228,17 @@ impl Command {
             }
         }
         c.ticks = ticks.unwrap_or_default();
-        #[cfg(debug_assertions)]
-        if c.reload_stdio && (c.held || c.offscreen || c.seconds.is_some() || c.input.is_some()) {
-            return Err("reload controls its own clock and input; fix: omit --reload-stdio".into());
-        }
         let capture =
             ticks.is_some() || c.screenshot.is_some() || c.report.is_some() || c.frames.is_some();
-        if (capture || c.hash || c.save.is_some() || c.load.is_some() || c.window) && !c.held {
+        let needs_held = capture || c.hash || c.save.is_some() || c.load.is_some() || c.window;
+        let needs_live = c.seconds.is_some() || c.offscreen;
+        #[cfg(debug_assertions)]
+        if c.reload_stdio
+            && (c.held || needs_held || needs_live || c.input.is_some() || c.seed.is_some())
+        {
+            return Err("reload accepts only --size and --scale (fix: omit --reload-stdio or drop the other run options)".into());
+        }
+        if needs_held && !c.held {
             return Err(
                 "capture needs a held clock; fix: add --held and omit --seconds and --offscreen"
                     .into(),
@@ -245,7 +249,7 @@ impl Command {
                 "--input needs a run length; fix: use --held --ticks N or --seconds T".into(),
             );
         }
-        if c.held && (c.seconds.is_some() || c.offscreen) {
+        if c.held && needs_live {
             return Err(
                 "--seconds and --offscreen run a live clock; fix: drop them or --held".into(),
             );
