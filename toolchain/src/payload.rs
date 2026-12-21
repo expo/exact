@@ -109,18 +109,24 @@ struct AppleManifest {
 struct Template {
     bundle_dir: PathBuf,
     executable_name: PathBuf,
+    ledger_path: Option<PathBuf>,
 }
 
 impl AppleManifest {
     /// Reads template paths as the stamper does. It refuses an empty template list.
     fn read(bytes: &[u8], rel: &str) -> Result<Self> {
-        let fix = "rebuild the iOS host manifest with each template listed under hosts";
+        let fix = "list each template under hosts with paths relative to the pack root";
         let mut manifest: Self = serde_json::from_slice(bytes).map_err(|e| bad(rel, e, fix))?;
         for host in &mut manifest.hosts {
             if !macho::names_file(&host.executable_name) {
-                return Err(bad(rel, "expected an executable file name", fix));
+                return Err(bad(
+                    rel,
+                    format!("invalid executable name {:?}", host.executable_name),
+                    "name the executable file without a trailing slash or dot component",
+                ));
             }
-            for path in [&mut host.bundle_dir, &mut host.executable_name] {
+            let paths = [&mut host.bundle_dir, &mut host.executable_name];
+            for path in paths.into_iter().chain(&mut host.ledger_path) {
                 let named = macho::confined(path).filter(|p| p.file_name().is_some());
                 *path = named.ok_or_else(|| bad(rel, "a template path leaves the pack", fix))?;
             }
@@ -134,12 +140,16 @@ impl AppleManifest {
     /// How many templates list the entry as their executable, and whether any holds it
     /// as a resource. The stamper copies nothing beside a template, so the template rule
     /// stops there. No pack publishes a signature directory anywhere.
-    fn claims(&self, rel: &str, directory: bool, device: bool) -> Result<(usize, bool)> {
+    fn claims(&mut self, rel: &str, directory: bool, device: bool) -> Result<(usize, bool)> {
         let path = Path::new(rel);
         let refuse = || bad(rel, "reserved iOS host entry", REMOVE_CODE);
         let seal = Path::new(&rel.to_ascii_lowercase()).ends_with("_codesignature");
         let (mut listed, mut resource) = (0, false);
-        for host in &self.hosts {
+        for host in &mut self.hosts {
+            // Only the exact archive name can satisfy a ledger reference.
+            if !directory && host.ledger_path.as_deref() == Some(path) {
+                host.ledger_path = None;
+            }
             if let Ok(inside) = path.strip_prefix(&host.bundle_dir) {
                 if !macho::ios_template_entry(inside, directory, device) {
                     return Err(refuse());
@@ -286,7 +296,12 @@ pub fn verify_directory(
     component.validate_pack_target(target)?;
     let mut checked = Checked::default();
     verify_walk(component, root, root, target, strict_host, &mut checked)?;
-    let required = checked.host.hosts.len().max(1);
+    let hosts = &checked.host.hosts;
+    if let Some(path) = hosts.iter().find_map(|h| h.ledger_path.as_ref()) {
+        let fix = "match ledger_path exactly to a file in the host pack";
+        return Err(bad(&path.to_string_lossy(), "no matching ledger file", fix));
+    }
+    let required = hosts.len().max(1);
     if let Some(modules) = checked.modules {
         modules.verify(checked.host, target)?;
     }

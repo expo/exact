@@ -155,6 +155,13 @@ fn prefix(manifest: &mut Value, field: &str, with: &str) {
     *value = format!("{with}{}", value.as_str().unwrap()).into();
 }
 
+fn ledger(root: &Path, manifest: &mut Value, host: usize, file: &str, listed: &str) {
+    write(&root.join("apple").join(file), b"{}", 0o644);
+    manifest["hosts"][0]["ledger_path"] = format!("apple/{file}").into();
+    spare(root, manifest, Some("apple/spare/Spare.app"), "Hello");
+    manifest["hosts"][host]["ledger_path"] = format!("apple/{listed}").into();
+}
+
 /// Name, place, input, both answers on device and then on Simulator, and a mark.
 /// A place is a path inside the template, or after `@/` beside it. Without a
 /// place the input replaces the executable. An answer pair gives the catalogue
@@ -490,6 +497,55 @@ const ROWS: &[(&str, &str, Input, &str, Mark)] = &[
             let path = &mut manifest["hosts"][0]["bundle_dir"];
             *path = path.as_str().unwrap().replace("apple/", "Apple/").into();
         }),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "ledger_shared",
+        "",
+        Edit(|r, m| ledger(r, m, 0, "ledger.json", "./ledger.json")),
+        "YY YY",
+        Plain,
+    ),
+    (
+        "ledger_case",
+        "",
+        Edit(|r, m| ledger(r, m, 0, "ledger.json", "Ledger.json")),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "ledger_nfc",
+        "",
+        Edit(|r, m| ledger(r, m, 0, "le\u{301}dger.json", "lédger.json")),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "spare_ledger_case",
+        "",
+        Edit(|r, m| ledger(r, m, 1, "ledger.json", "Ledger.json")),
+        "NY NY",
+        Stricter("Only the catalogue checks the spare template’s ledger path."),
+    ),
+    (
+        "spare_ledger_nfc",
+        "",
+        Edit(|r, m| ledger(r, m, 1, "le\u{301}dger.json", "lédger.json")),
+        "NY NY",
+        Stricter("Only the catalogue checks the spare template’s ledger path."),
+    ),
+    (
+        "ledger_escape",
+        "",
+        Edit(|r, m| ledger(r, m, 0, "ledger.json", "../apple/ledger.json")),
+        "NN NN",
+        Plain,
+    ),
+    (
+        "ledger_directory",
+        "",
+        Edit(|r, m| ledger(r, m, 0, "ledger.json", "spare")),
         "NN NN",
         Plain,
     ),

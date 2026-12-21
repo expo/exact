@@ -126,8 +126,8 @@ pub fn prepare(
         } else {
             Vec::new()
         };
-        reject_if!(!unsigned_bundle(bundle, executable, &frameworks, verify).unwrap_or(false) =>
-            refused("bundle: supply only unsigned iOS code and its listed frameworks"));
+        unsigned_bundle(bundle, executable, &frameworks, verify)
+            .map_err(|e| refused(e.to_string()))?;
         let verified = development(json!({
             "bundle": bundle, "frameworks": frameworks, "snapshot": snapshot
         }))?;
@@ -205,7 +205,9 @@ fn unsigned_bundle(
     executable: &str,
     frameworks: &[PathBuf],
     verify: fn(&Path, bool) -> bool,
-) -> std::io::Result<bool> {
+) -> std::io::Result<()> {
+    let invalid =
+        || std::io::Error::other("bundle: supply only unsigned iOS code and its listed frameworks");
     let mut pending = vec![root.to_owned()];
     let mut code = std::collections::BTreeSet::from([root.join(executable)]);
     for path in frameworks {
@@ -221,17 +223,18 @@ fn unsigned_bundle(
                 Some(framework) => relative == framework || !reserved_ios_entry(&entry.file_name()),
                 None => ios_template_entry(relative, kind.is_dir(), true),
             };
-            if !allowed {
-                return Ok(false);
-            }
+            reject_if!(!allowed => std::io::Error::other(format!(
+                "Remove `{}` from the bundle before signing", relative.display()
+            )));
             if kind.is_dir() {
                 pending.push(path);
             } else if !kind.is_file() || !verify(&path, code.remove(&path)) {
-                return Ok(false);
+                return Err(invalid());
             }
         }
     }
-    Ok(code.is_empty())
+    reject_if!(!code.is_empty() => invalid());
+    Ok(())
 }
 
 #[cfg(test)]
