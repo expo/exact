@@ -73,6 +73,13 @@ including the presenter's and the sheet's guides separately. Allow less than
 half a point per edge. After restoring the bars and again after popping the
 detail page, both controls must return to their initial frames.
 
+A label can meet the guide and still lose its first letters to a rounded
+sheet corner. Keep the label's frame against the guide. Use the sheet's
+local corner insets (LLP 1263.000 D2) as top, left and right padding on
+the text. The page already consumes the rectangular safe area.
+`status_bar_sheet_text_clears_the_local_corners` checks the remaining
+padding at each side and its removal when the corner report goes away.
+
 After each toggle sample the top control and guide in the same page
 coordinates after each main run loop commit until the next checkpoint.
 UIKit can change its guide later than the visibility preference or leave
