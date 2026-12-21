@@ -7,6 +7,12 @@ pub fn check(product: &Product, expected: bool) -> Result<()> {
     let mut transport = false;
     for symbol in ledger::live_symbols(&map)? {
         let name = String::from_utf8_lossy(symbol);
+        if !expected {
+            assert!(
+                !name.contains("HttpCalls") && !name.contains("PendingHop"),
+                "HTTP cancellation linked into plain worker: {name}"
+            );
+        }
         delegate |= name.contains("HttpHop");
         installer |= name.contains("exact_http_sender_install");
         // The compiler can share std channel receivers across message types.

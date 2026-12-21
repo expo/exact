@@ -1171,3 +1171,53 @@ fn seeded_fs_carrier_emits_denial_sink_on_realize_path_error() {
     assert_eq!(events[0].cap, "fs.read");
     assert_eq!(events[1].cap, "fs.write");
 }
+
+#[test]
+fn redirect_status_selects_the_method_and_body_for_the_next_grant_check() {
+    for status in [301, 302, 303, 307, 308] {
+        for method in ["POST", "PUT", "HEAD"] {
+            let mut policy = AppGrantPolicy::empty();
+            policy.app = GrantSet::parse("net.fetch https://api.example.com").unwrap();
+            let session = CapSecSession::new(resolve_test_policy(policy));
+            let transport = Arc::new(MockTransport {
+                dns: BTreeMap::from([(
+                    "api.example.com".into(),
+                    vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+                )]),
+                seen_requests: Mutex::default(),
+                hops_sent: AtomicUsize::default(),
+                responder: Box::new(move |req| HttpResponse {
+                    status: if req.url.ends_with("/start") {
+                        status
+                    } else {
+                        200
+                    },
+                    headers: vec![("Location".into(), "/finish".into())],
+                    body: vec![],
+                }),
+            });
+            let carrier = ExactHttpCarrier::new(session, transport.clone());
+            let body = if method == "HEAD" { vec![] } else { vec![1; 7] };
+            carrier
+                .fetch_simple(
+                    "app",
+                    "https://api.example.com/start",
+                    method,
+                    body.clone(),
+                    4096,
+                )
+                .unwrap();
+            let calls = transport.seen_requests.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            let expected = match (status, method) {
+                (303, _) | (301 | 302, "POST") => ("GET", vec![]),
+                _ => (method, body),
+            };
+            assert_eq!(
+                (calls[1].method.as_str(), &calls[1].body),
+                (expected.0, &expected.1),
+                "{status} {method}"
+            );
+        }
+    }
+}

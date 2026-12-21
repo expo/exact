@@ -552,19 +552,36 @@ fn the_list_worker_reports_a_lost_write_without_retrying() {
 "#,
     )
     .unwrap();
-    fs::write(
-        app.path().join("app.ts"),
-        format!(
-            r#"import {{ fetch }} from "exact:http";
+    let origin = &server.origin;
+    let cases = [
+        ("POST", "item"),
+        ("PUT", "item"),
+        ("DELETE", "item"),
+        ("PATCH", "item"),
+        ("PUT", ""),
+        ("DELETE", ""),
+        ("GET", ""),
+        ("HEAD", ""),
+        ("OPTIONS", ""),
+    ];
+    let mut expected = Vec::new();
+    let mut source = format!(
+        r#"import {{ fetch }} from "exact:http";
 export const grants = "net.fetch {origin}";
 export function save(): string {{
-  try {{ return fetch("{origin}/save", "POST", "item"); }}
-  catch {{ return fetch("{origin}/status"); }}
-}}"#,
-            origin = server.origin,
-        ),
-    )
-    .unwrap();
+"#
+    );
+    for (method, body) in cases {
+        expected.push(("/save".to_owned(), json!(method), json!(body.as_bytes())));
+        expected.push((format!("/error/{method}"), json!("GET"), json!([])));
+        source.push_str(&format!(
+            r#"  try {{ return fetch("{origin}/save", "{method}", "{body}"); }}
+  catch {{ fetch("{origin}/error/{method}"); }}
+"#
+        ));
+    }
+    source.push_str("  return 'saved';\n}");
+    fs::write(app.path().join("app.ts"), source).unwrap();
     let (plan, _) = compile_app_plan(app.path()).unwrap();
     let config = exact_macos::MacosAppConfig::load(app.path()).unwrap();
     assert!(exact_macos::build::select_for_plan(&plan, &config, true).worker_engine);
@@ -577,24 +594,33 @@ export function save(): string {{
         },
     )
     .unwrap();
-    let mut child = std::process::Command::new(product.executable)
-        .arg("--exact-background")
-        .spawn()
-        .unwrap();
-    let timeout = Duration::from_secs(12);
-    let first = server.next_within(timeout).map(|(path, _)| path);
-    let second = first.as_ref().and_then(|_| server.next_within(timeout));
-    let status = second.map(|(path, mut socket)| {
-        server::Server::answer(&mut socket, 200, b"saved");
-        path
-    });
-    if child.try_wait().unwrap().is_none() {
-        child.kill().unwrap();
+    for _ in 0..3 {
+        let mut child = std::process::Command::new(&product.executable)
+            .arg("--exact-background")
+            .spawn()
+            .unwrap();
+        let mut calls = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while let Some((path, mut socket)) =
+            server.next_within(deadline.saturating_duration_since(std::time::Instant::now()))
+        {
+            let request = server.received.last().unwrap();
+            calls.push((
+                path.clone(),
+                request["method"].clone(),
+                request["body"].clone(),
+            ));
+            if path.starts_with("/error/") {
+                server::Server::answer(&mut socket, 200, b"saved");
+                if path == expected.last().unwrap().0 {
+                    break;
+                }
+            }
+        }
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+        }
+        child.wait().unwrap();
+        assert_eq!(calls, expected);
     }
-    child.wait().unwrap();
-    assert_eq!(first.as_deref(), Some("/save"));
-    assert_eq!(server.received[0]["method"], "POST");
-    assert_eq!(server.received[0]["body"], json!(b"item"));
-    assert_eq!(status.as_deref(), Some("/status"));
-    assert_eq!(server.received[1]["method"], "GET");
 }
