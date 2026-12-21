@@ -481,7 +481,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let content = SceneContent()
     content.host = host
     content.tag = Int(id)
-    content.backgroundColor = .systemBackground
+    content.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    if r.kind != 3 { content.backgroundColor = .systemBackground }
     content.accessibilityViewIsModal = r.kind == 1
     if r.kind == 1 { content.accessibilityLabel = s.name(id) }
     controller.view = content
@@ -499,35 +500,51 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       controller.popoverPresentationController?.delegate = self
       configurePopoverAnchor(for: controller, in: host, container: host)
     }
-    controller.preferredContentSize =
-      s.node(id).map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) } ?? .zero
+    updatePreferredSize(controller, id, in: s)
     return controller
   }
-  // A centered point keeps an unanchored popover on screen at regular width.
+  private func updatePreferredSize(_ controller: UIViewController, _ id: UInt32, in s: Snapshot) {
+    let size =
+      s.node(id).map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) } ?? .zero
+    if controller.preferredContentSize != size { controller.preferredContentSize = size }
+  }
+  // UIKit tracks a live source item. A clipped control needs its visible rect instead.
   private func configurePopoverAnchor(
     for controller: UIViewController, opener: SheetOpener? = nil, in host: SessionView,
     container: UIView
   ) {
     guard let popover = controller.popoverPresentationController else { return }
-    func visibleRect(_ anchor: UIView) -> CGRect {
-      guard anchor.window === container.window else { return .null }
+    if let anchor = opener?.view(in: host), anchor.window === container.window {
       var visible = anchor.bounds
+      var wasClipped = false
       for view in sequence(first: anchor, next: \.superview) {
-        if view.isHidden || view.alpha <= 0 || visible.isEmpty { return .null }
+        if view.isHidden || view.alpha <= 0 || visible.isEmpty { break }
         if view.clipsToBounds || view is UIScrollView {
-          visible = visible.intersection(view.bounds)
+          let next = visible.intersection(view.bounds)
+          if next != visible { wasClipped = true }
+          visible = next
         }
-        if view === container { return visible.intersection(container.bounds) }
+        if view === container || view.superview == nil {
+          let rect = view.convert(visible, to: container)
+          let clipped = rect.intersection(container.bounds)
+          if clipped.isEmpty { break }
+          if clipped != rect { wasClipped = true }
+          if !wasClipped {
+            popover.sourceView = nil
+            popover.sourceItem = anchor
+          } else {
+            popover.sourceItem = nil
+            popover.sourceView = container
+            popover.sourceRect = clipped
+          }
+          popover.permittedArrowDirections = .any
+          return
+        }
         visible = view.convert(visible, to: view.superview)
       }
-      return anchor.convert(anchor.bounds, to: container).intersection(container.bounds)
     }
+    popover.sourceItem = nil
     popover.sourceView = container
-    if let rect = opener?.view(in: host).map(visibleRect), !rect.isEmpty {
-      popover.sourceRect = rect
-      popover.permittedArrowDirections = .any
-      return
-    }
     popover.sourceRect = CGRect(
       x: container.bounds.midX, y: container.bounds.midY, width: 1, height: 1)
     popover.permittedArrowDirections = []
@@ -727,6 +744,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       } else if let sheet = controllers[id] as? SheetController, let r = row(id), r.kind == 1 {
         sheet.viewIfLoaded?.accessibilityLabel = s.name(id)
         if !fresh { configure(sheet, r, resized: reframed.contains(id)) }
+      } else if let controller = controllers[id], let r = row(id), r.kind == 3, !fresh,
+        reframed.contains(id), !controller.isBeingDismissed
+      {
+        updatePreferredSize(controller, id, in: s)
       }
       if fresh && row(id)?.commanded == 0 { show(id, animated: animated) }
     }
@@ -761,20 +782,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       publishRetiredStack()
       return
     }
-    guard let owner = owner() else {
-      publishRetiredStack()
-      return
+    guard let owner = owner() else { return publishRetiredStack() }
+    func captureOpener() -> SheetOpener? {
+      if fromQueue { return pendingShows[id]?.opener }
+      guard let invoker, let target = host.snapshot?.nativeTarget(invoker)?.target,
+        invokerGen == nil || invokerGen == target.generation
+      else { return nil }
+      return controller is SheetController ? sheetOpener(host, target) : SheetOpener(target)
     }
-    let opener: SheetOpener?
-    if fromQueue {
-      opener = pendingShows[id]?.opener
-    } else if let invoker, let target = host.snapshot?.nativeTarget(invoker)?.target,
-      invokerGen == nil || invokerGen == target.generation
-    {
-      opener = controller is SheetController ? sheetOpener(host, target) : SheetOpener(target)
-    } else {
-      opener = nil
-    }
+    let opener = captureOpener()
     func queueShow() {
       let generation = presentedTarget.target.generation
       if !fromQueue, let queued = pendingShows[id], queued.generation == generation {
@@ -811,6 +827,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       sheet.view.accessibilityViewIsModal = true
       configure(sheet, dialog)
     }
+    if !(controller is UIAlertController) {
+      controller.presentationController?.delegate = self
+    }
+    if dialog?.kind == 3, let s = host.snapshot {
+      updatePreferredSize(controller, id, in: s)
+    }
     if dialog?.kind == 2 || dialog?.kind == 3 {
       configurePopoverAnchor(
         for: controller, opener: opener, in: host, container: owner.viewIfLoaded ?? host)
@@ -831,8 +853,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
       }
     } else if let alert = controller as? UIAlertController {
-      owner.present(alert, animated: false) { [weak alert] in
-        if let alert { DialogHost.scheduleAlertActionDeduplication(alert) }
+      withAnimationsEnabled(animate) {
+        owner.present(alert, animated: animate) { [weak alert] in
+          if let alert { DialogHost.scheduleAlertActionDeduplication(alert) }
+        }
       }
       DialogHost.scheduleAlertActionDeduplication(alert)
     } else {
@@ -840,7 +864,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         owner.present(controller, animated: animate)
       }
     }
-    if !(controller is UIAlertController) { controller.presentationController?.delegate = self }
     if controller.presentingViewController != nil {
       removePendingShow(id)
       if pending?.1 == id { pendingCascaded = nil }
@@ -910,12 +933,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     completed: ((UInt64) -> Void)? = nil
   ) {
     let controllerId = ObjectIdentifier(controller)
+    let sheet = controller as? SheetController
     let activeEpoch: UInt64
     if let epoch {
       guard dismissEpochs[controllerId]?.epoch == epoch else { return }
       activeEpoch = epoch
     } else {
-      if let sheet = controller as? SheetController { sheet.opener?.dismissing(sheet.view) }
+      if let sheet { sheet.opener?.dismissing(sheet.view) }
       clearDismissEpoch(for: controllerId)
       nextTransition &+= 1
       activeEpoch = nextTransition
@@ -988,8 +1012,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let presentation = nextSeq
     withAnimationsEnabled(animate) {
       dismisser.dismiss(animated: animate) { [weak self] in
-        if let self, let sheet = controller as? SheetController,
-          sheet.presentingViewController == nil,
+        if let self, let sheet, sheet.presentingViewController == nil,
           self.dismissEpochs[controllerId]?.epoch == activeEpoch
         {
           let opener = sheet.opener
@@ -1215,8 +1238,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   func adaptivePresentationStyle(
     for controller: UIPresentationController, traitCollection: UITraitCollection
   ) -> UIModalPresentationStyle {
-    controller is UIPopoverPresentationController
-      ? .none : controller.adaptivePresentationStyle(for: traitCollection)
+    // Veto adaptation so popovers stay popovers in compact widths and avoid recursing
+    // through `controller.adaptivePresentationStyle(for:)` back into this delegate
+    .none
   }
 
   func presentationControllerShouldDismiss(_ presentationController: UIPresentationController)
