@@ -376,10 +376,15 @@ When the first part fits, new lines stay in view as the answer grows.
 Scroll up to read earlier lines. Return to the bottom or focus the
 reply and press End to follow again. A long first part opens at the top.
 
-After a complete reply, choose **New message** to clear the sent
-text and focus the editor. Ctrl+Z restores it. The exchange stays
-visible. This action disappears if you edit the draft, browse an
-earlier reply or start another review.
+After a complete reply, choose **New message** in the reading pane.
+This clears the sent text and focuses the editor. Ctrl+Z restores
+the text. The exchange stays visible. The command disappears if
+you edit the draft, browse an earlier reply or start another review.
+
+To revise a past question, select it in **History** and choose
+**Read question**, then **Use in draft**. The draft must be empty
+or still hold the untouched message from the latest complete exchange.
+Ctrl+Z restores the draft. Reusing a question sends nothing.
 
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
@@ -759,7 +764,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 512 rows, 26 columns and
+one step. The table must still fit in 1,024 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -834,10 +839,11 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 512 rows, 26 columns and 6,144 cells.
+The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
 Count every row at the width of the widest row. A table can span
-12 columns at 512 rows or all 26 columns at 236 rows. Press End to
-reach the last cell even when its column starts outside the view.
+six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
+at 236 rows. Press End to reach the last cell even when its column
+starts outside the view.
 Omit null characters. The original file stays unchanged.
 Each change recalculates every formula. For example, if you edit
 K512 and the first formula is in L512, the worker returns just row
@@ -1228,6 +1234,12 @@ notes, use **Choose files** to pick individual notes. You can also
 start with individual files by pressing Ctrl+Shift+F in the editor
 or choosing **Search → Find in notes**.
 
+To start a note from the folder results, press Ctrl+N or choose
+**New note**. This also works in an empty folder. The command is
+available below 32 Markdown files, including skipped files. Search
+closes. Check the folder in the save dialog and choose an unused
+name. Cancelling leaves the folder unchanged.
+
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Either way, search
 reads saved copies once. It skips unreadable files, invalid UTF-8
@@ -1258,6 +1270,13 @@ For a picker in another packaged app, enable `picker-result` and call
 the chosen key and call `close()`. Treat a missing result as cancellation.
 Validate the returned key against the original choices before using it.
 The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
+
+Pointer release, Enter and Space can return any offered key. To add
+one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
+letter and the only key the shortcut may return. In Notes the binding
+is `Some(&('n', "new"))`. The [New note button](../../apps/notes/document/search.contract)
+declares `aria-keyshortcuts="Control+N"` and returns `"new"`.
+A focused input and its text service get the key first.
 
 ### Edit and save
 
