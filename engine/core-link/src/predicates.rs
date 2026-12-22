@@ -1,6 +1,6 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
-use crate::paint::{field, PaintField::Border};
+use crate::paint::{field, PaintField};
 use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
 use exact_core_plan::{binding_literal_value, node_bindings, BindingKey};
 use exact_kernel_style::{
@@ -153,10 +153,7 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
 
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
 pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
-    use crate::paint::{
-        PaintField,
-        PaintValue::{Em, Percent, Points, Rem},
-    };
+    use crate::paint::PaintValue::{Em, Percent, Points, Rem};
     use crate::Declaration::{Clear, Paint};
 
     let zero = |b: &BindingsRow, v: &Value| match crate::style::parse(plan, b, v) {
@@ -183,10 +180,9 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
                 if button && b.is_prop(PropId::AccessibilityRole) {
                     return b.direct_text(plan).is_none_or(|role| role == "radio");
                 }
-                matches!(
-                    b.style_id().and_then(|id| field(id.name())),
-                    Some(PaintField::Corner(_))
-                ) && !all_closed::<0>(plan, &b, true, &zero)
+                let paint = b.style_id().and_then(|id| field(id.name()));
+                matches!(paint, Some(PaintField::Corner(_)))
+                    && !all_closed::<0>(plan, &b, true, &zero)
             })
     })
 }
@@ -271,7 +267,7 @@ pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
 /// Only baked colours can name a role. The release parser for open values reads sRGB pairs.
 pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
-    use exact_core_plan::paint::{field, PaintField, PaintValue::Accent};
+    use exact_core_plan::paint::PaintValue::Accent;
     use exact_core_plan::{guarded_forms, literal_value, Declaration::Paint};
     let accent = |d| matches!(d, Paint(op) if matches!(op.value, Accent(_)));
     p.bindings.iter().any(|b| {
@@ -334,7 +330,7 @@ fn edges(p: &Plan, node: &exact_plan::NodesRow) -> ([Edge; 4], Option<BindingsRo
             sides[i].style = Some(b);
         } else if let Some(i) = prop.and_then(|v| v.border_width_side()) {
             sides[i].width = Some(b);
-        } else if let Some(Border(i)) = field(id.name()) {
+        } else if let Some(PaintField::Border(i)) = field(id.name()) {
             sides[i as usize].ink = Some(b);
         }
     }
