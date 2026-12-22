@@ -137,7 +137,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
-  kinds and opaque navigation keys. Resolve only the root, current
+  modification times, kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
   Keep separate keys for regular files. Read contents only for
   **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
@@ -178,13 +178,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   names before paging, including the candidate names for text search.
   Changing name order returns to the first page with the current filter
   and search. New folders inherit the current name order.
-  In a name listing, **Largest on page** sorts the current page in
-  Contract by descending byte count. Keep name order for ties. Put
-  folders after files and unavailable entries last. Use only metadata
-  already on the page. Keep the setting through filtering, paging and
-  refresh. Reset it on a change of name order, a new folder or a text
-  search. Keep All names in name order. When toggling size order,
-  clear groups and reveal a single selection by key. Keep its preview.
+  In a name listing, sort the current page in Contract. **Largest on
+  page** uses descending byte count. **Newest on page** uses descending
+  modification time in milliseconds from the same stat result. Show
+  the date and time to the minute in UTC, including in the button name.
+  Treat zero as unknown and put those files last among files. Keep name
+  order for ties. Put folders after files and unavailable entries last.
+  Keep the page sort through filtering, paging and refresh. Reset it on
+  a change of name order, a new folder or a text search. Keep All names
+  in name order. Changing the page sort clears groups and reveals a
+  single selection by key. Keep its preview.
   [Check page boundaries, copying, history and photo order](../host/windows/tests/files/selection.rs).
   Paging and refresh keep the submitted term and page filter.
   Opening a folder, Home, Up and **End search** start a read without
@@ -6341,8 +6344,9 @@ offscreen item navigation and multiple native fields separately.
 
 [Files](../host/windows/files/main.rs) combines one permanent native edit
 control with the same opt-in button provider. Keep **Filter names** on its
-own window and expose named buttons in the parent. Include displayed
-file names, sizes and search excerpts. Leave out paths and preview bodies.
+own window and expose named buttons in the parent. Include displayed file
+names, sizes, modification times and search excerpts. Leave out paths
+and preview bodies.
 Before sending a command, reject menu tracking, disabled windows and a
 busy or composing editor. Deliver any buffered edit ahead of the command
 so a filter change can retire its target. Keep clipboard authorization
