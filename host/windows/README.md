@@ -727,7 +727,9 @@ Fill down copies the top row of the selection into the rows below.
 It works in either selection direction and across columns, including
 columns outside the view. Empty cells clear the cells below them.
 In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
-`$A$2` stay fixed. A reference beyond the table gives `#REF!`.
+`$A$2` stay fixed. For example, filling `=SUM(C1000:E1000)` down
+one row gives `=SUM(C1001:E1001)`. A reference beyond the table
+gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
 For a monthly forecast, put the months across row 1, quantities in row 2
