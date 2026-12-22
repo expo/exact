@@ -1336,3 +1336,78 @@ fn a_stretched_item_whose_only_grower_has_a_zero_percent_basis_keeps_its_layout(
         }
     }
 }
+
+#[test]
+fn a_scrolling_block_item_takes_the_fast_path_with_its_block_content() {
+    // A block that scrolls fills a column. It holds a box narrower or wider than itself,
+    // placed by its margins, and a row whose block item shrinks to a flex box, under a
+    // positioned block that does.
+    let [auto, px] = [LengthValue::Auto, LengthValue::Px(10.)];
+    for margins in [[auto, auto], [auto, px], [px, auto], [px, px]] {
+        for width in [LengthValue::Px(120.), LengthValue::Px(400.), auto] {
+            for overflow in [Overflow::Auto, Overflow::Visible] {
+                let build = || {
+                    let column = BoxStyle {
+                        flex_direction: FlexDirection::Column,
+                        size: [LengthValue::Px(300.), LengthValue::Px(100.)],
+                        ..container()
+                    };
+                    let (mut tree, root) = flat(column, &[item(10.)]);
+                    let block = |f: &dyn Fn(&mut BoxStyle)| {
+                        let mut s = BoxStyle {
+                            display: Display::Block,
+                            ..Default::default()
+                        };
+                        f(&mut s);
+                        s
+                    };
+                    let scroller = tree.insert(
+                        Some(root),
+                        block(&|s| {
+                            s.flex_grow = 1.;
+                            s.flex_basis = LengthValue::Percent(0.);
+                            s.min_size[1] = LengthValue::Px(0.);
+                            s.overflow = [overflow; 2];
+                            s.padding = [LengthValue::Px(3.); 4];
+                        }),
+                    );
+                    let sized =
+                        |w, h| block(&|s| s.size = [LengthValue::Px(w), LengthValue::Px(h)]);
+                    let placed = tree.insert(
+                        Some(scroller),
+                        block(&|s| {
+                            s.size[0] = width;
+                            s.margin = [auto, margins[1], auto, margins[0]];
+                        }),
+                    );
+                    tree.insert(Some(placed), sized(50., 80.));
+                    let mut row = sized(200., 60.);
+                    row.display = Display::Flex;
+                    row.position = Position::Relative;
+                    let row = tree.insert(Some(scroller), row);
+                    let shrunk = tree.insert(Some(row), block(&|_| ()));
+                    tree.insert(Some(shrunk), sized(70., 20.));
+                    let badge = tree.insert(
+                        Some(row),
+                        block(&|s| {
+                            s.position = Position::Absolute;
+                            s.inset[1] = LengthValue::Px(5.);
+                            s.inset[2] = LengthValue::Px(5.);
+                        }),
+                    );
+                    tree.insert(Some(badge), sized(24., 24.));
+                    (tree, root)
+                };
+                let (fast, reference, took_fast) = solve(build);
+                let case = format!("{margins:?} {width:?} {overflow:?}");
+                assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+                let scrolls = |t: &CanonicalTree| {
+                    let scrolls = t.fragments.iter().map(|f| (f.scroll.clone(), f.overflow));
+                    scrolls.collect::<Vec<_>>()
+                };
+                assert_eq!(scrolls(&fast), scrolls(&reference), "{case}");
+                assert!(took_fast, "{case}");
+            }
+        }
+    }
+}
