@@ -987,6 +987,19 @@ When the route paints the ground around its sole list, extend the native route a
 
 Use the same pixel placement for the route and its list. A difference of 0.01 point before snapping can otherwise give them different backing heights. In the default window fit, insert a 60-point control above the list and remove it without closing the sheet. The fifth row moved down 60 points, returned to its opening position, then travelled 170 points on the next upward drag on both simulators.
 
+### R125. Does the first drag match the second after a restore or a push?
+
+Restore a stack with a grouped list on top. Use the rows and gestures from R124, then drag up 180 and back 235 points. Repeat by tapping a button that pushes the list from a page with a hidden bar. Compare each path to a native grouped table. On the iOS 27.2 simulators both paths gave a 106-point opening bar on the SE and a 58-point bar on the open Duo.
+
+| Fifth row in window points | Open | Up | Partway back | Top | Up again | Top |
+|---|---:|---:|---:|---:|---:|---:|
+| SE, UIKit and release list | 334 | 164 | 240 | 334 | 164 | 334 |
+| Open Duo, UIKit and release list | 290 | 120 | 196 | 290 | 120 | 290 |
+
+Installing the stack before setting the large title put the SE row at 282 until the first return to the top. Setting the item’s mode before an animated push but enabling large titles on the bar afterward gave the same opening error. Set both before UIKit begins the transition. Without the stable frames, the next upward drag moved the row 222 points. On Duo the visible top moved from 82 to 24 and the row moved 228 points. Keep a stable native frame for both the route’s ground and the list. The accessible viewport still follows the safe edge. Both drags then moved the row 170 points. In the placement probe, change the route’s children, the list’s size and its inset policy separately. An unrelated row change must leave both frames alone.
+
+Check motion inside a sheet separately from the stops in R124. Record an upward drag of 115 points at 65 points per second. In the first 50 points of collapse compare the displacement of the large title with that of the row text. The difference in the release build stayed within a quarter point over 43 sampled frames on the SE and 42 on the open Duo. This measures alignment while both texts are visible, not rendering time.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

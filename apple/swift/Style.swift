@@ -308,11 +308,13 @@ extension SessionView {
         fullListClip(id, clip)
       else { return original }
       let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
-      guard sheet ? snapshot?.role(id) == .list : !viewportCover else { return original }
+      guard sheet || !viewportCover else { return original }
+      let wrapped = node == route || box != nil
+      if (sheet || wrapped) && snapshot?.role(id) != .list { return original }
       // A route painting its own ground sits between the list and UIKit.
       // Both need the same backing height for automatic adjustment to reach the list.
-      if node == route || box != nil {
-        guard sheet, container.tag == parent.tag, let snapshot,
+      if wrapped {
+        guard container.tag == parent.tag, let snapshot,
           let root = snapshot.node(route), let list = snapshot.node(id),
           list.frame == CGRect(origin: .zero, size: root.frame.size),
           snapshot.children(route).filter({ $0 != row.header }) == [id],
@@ -335,12 +337,12 @@ extension SessionView {
       func select(_ row: ExactSceneChrome?) {
         guard let row, row.large == 1, row.scroll != 0 else { return }
         frames.append(row.scroll)
-        if views[row.node] is SceneBox, let entry = entryByNode[row.node], entry.modal_group != 0 {
+        if views[row.node] is SceneBox {
           frames.append(row.node)
         }
       }
       func candidate(_ id: UInt32) {
-        if views[id] is SceneBox, let entry = entryByNode[id], entry.modal_group != 0 {
+        if entryByNode[id] != nil, views[id] is SceneBox {
           return select(chrome(id))
         }
         guard let list = views[id] as? SceneScroll, let parent = list.superview,
@@ -374,12 +376,9 @@ extension SessionView {
         }
       }
       // A sibling or gap can change without resizing the route itself.
-      guard !modals.order.isEmpty, !revision.nodes.isEmpty else { return }
-      for entry in entryByNode.values where entry.modal_group != 0 {
-        guard views[entry.node] is SceneBox, let row = chrome(entry.node),
-          revision.nodes.contains(where: { $0.node == entry.node || $0.node == row.scroll })
-        else { continue }
-        select(row)
+      for node in revision.nodes
+      where node.flags & SceneFlag.scrolls != 0 || entryByNode[node.node] != nil {
+        candidate(node.node)
       }
     }
   #endif
