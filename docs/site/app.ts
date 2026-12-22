@@ -2,8 +2,8 @@ import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';
-import { archivedNotice, LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias } from './constants/versions.ts';
-import { movedTarget, pageDetails, type PageInfo, sectionsOf } from './markdown-sections.ts';
+import { LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias } from './constants/versions.ts';
+import { pageDetails, type PageInfo, readPageMarkdown } from './markdown-sections.ts';
 
 export const appId = 'dev.exact.docs';
 const SEARCH_HOST = 'https://SNB9MIQMWS-dsn.algolia.net';
@@ -215,10 +215,8 @@ async function pageAt(given: string) {
   return { ...page, location: `${path}${url.search}${url.hash}` };
 }
 
-const markdownAt = (route: string, cache?: RequestCache) => textAt(`/assets/markdown/${route}.md`, cache);
-
-async function pageInfoAt(route: string, cache?: RequestCache): Promise<PageInfo> {
-  return JSON.parse(await textAt(`/assets/markdown/tools/${route}.json`, cache)) as PageInfo;
+async function pageInfoAt(route: string): Promise<PageInfo> {
+  return JSON.parse(await textAt(`/assets/markdown/tools/${route}.json`)) as PageInfo;
 }
 
 function sectionsIn(area: string, section: string) {
@@ -259,36 +257,12 @@ async function searchResults(query: string, limit: number) {
   });
 }
 
-async function readSection(path: string, route: string, section: string, origin: string, allowMoved = true): Promise<string> {
-  const banner = archivedNotice(path, origin);
-  for (const cache of ['default', 'reload'] as const) {
-    const { headings, moved, digest } = await pageInfoAt(route, cache);
-    const markdown = await markdownAt(route, cache);
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
-    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    if (hex !== digest) continue;
-    const found = sectionsOf(markdown, headings, section);
-    if (found) return banner + found;
-    const target = allowMoved ? movedTarget(moved, section) : undefined;
-    if (target) {
-      const dest = await pageAt(target.path);
-      return target.fragment
-        ? readSection(dest.path, dest.route, target.fragment, origin, false)
-        : archivedNotice(dest.path, origin) + (await markdownAt(dest.route, cache));
-    }
-    throw new Error(`No heading on ${path} is "${section}". get_page_info returns the headings of a page.`);
-  }
-  throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
-}
-
 const tools: Record<string, (path: string, text: string, count: number) => Promise<string>> = {
   search_docs: async (_path, query, limit) => JSON.stringify(await searchResults(query, limit)),
   get_page_markdown: async (given, section) => {
-    const { path, route } = await pageAt(given);
+    const page = await pageAt(given);
     const { origin } = await movedPages();
-    const resolvedOrigin = origin || new URL(import.meta.url).origin;
-    if (!section) return archivedNotice(path, resolvedOrigin) + (await markdownAt(route));
-    return readSection(path, route, section, resolvedOrigin);
+    return readPageMarkdown(page, section, origin || new URL(import.meta.url).origin, textAt, pageAt);
   },
   get_page_info: async given => {
     const { route } = await pageAt(given);

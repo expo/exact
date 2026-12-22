@@ -29,6 +29,9 @@ const guides = [
 const MOVED = {
   '14-chapter': { path: '/docs/guide/chapter', fragment: '' },
   'box-shadows': { path: '/docs/guide/chapter', fragment: 'box-shadows' },
+  options: { path: '/docs/guide/chapter', fragment: '' },
+  section: { path: '/docs/guide/chapter', fragment: '' },
+  indirect: { path: '/docs/guide', fragment: '14-chapter' },
 };
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
 const MARKDOWN = { 'Content-Type': 'text/markdown; charset=utf-8' };
@@ -546,6 +549,7 @@ test('an MCP client reads the headings of a page, one section of it, and the pag
   expect(await section(' #run-exact-dev ')).toBe(await section('run-exact-dev'));
   expect(await section('#Run exact dev')).toBe(await section('run-exact-dev'));
   expect(await section('%72un-exact-dev')).toBe(await section('run-exact-dev'));
+  expect(await section('%20%23%20run-exact-dev%20')).toBe(await section('run-exact-dev'));
   expect([await section('options'), await section('options-1')]).toEqual([first, second]);
   expect(await section('Options')).toBe(`${first}\n\n${second}`);
   expect(await section('')).toBe(FILES['/docs/guide.md'][0]);
@@ -566,6 +570,7 @@ test('an MCP client reads the headings of a page, one section of it, and the pag
     ['get_page_markdown', { path: '/docs/guide', section: '   ' }, 'get_page_info'],
     ['get_page_markdown', { path: '/docs/guide', section: 'toString' }, 'get_page_info'],
     ['get_page_markdown', { path: '/docs/guide', section: '!!!' }, 'get_page_info'],
+    ['get_page_markdown', { path: '/docs/guide', section: 'indirect' }, 'get_page_info'],
     ['get_page_markdown', { path: '/docs/guide', section: 3 }, 'section must be a string'],
     ['get_page_info', { path: '/docs/start' }, 'headings of that page are unavailable'],
     ['get_page_info', { path: '/evil' }, 'No page is at that path.'],

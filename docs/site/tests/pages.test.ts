@@ -469,8 +469,9 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
   const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
   expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
-  expect(await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' })).toStartWith('# Lengths and paint\n## Box shadows\n');
-  expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' }));
+  const shadows = await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' });
+  expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
   expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
   expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);

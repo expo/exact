@@ -1,5 +1,5 @@
-import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
-import { movedTarget, pageDetails, sectionsOf } from '../markdown-sections.ts';
+import { resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
+import { pageDetails, readPageMarkdown } from '../markdown-sections.ts';
 
 (() => {
   const mc = document.modelContext;
@@ -66,35 +66,10 @@ import { movedTarget, pageDetails, sectionsOf } from '../markdown-sections.ts';
     }));
   }
 
-  async function readSection(page, section, allowMoved = true) {
-    const data = await loadSiteData();
-    const banner = archivedNotice(page.path, data.origin || location.origin);
-    for (const cache of ['default', 'reload']) {
-      const info = JSON.parse(await textAt(`/assets/markdown/tools/${page.route}.json`, cache));
-      const markdown = await textAt(`/assets/markdown/${page.route}.md`, cache);
-      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
-      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      if (hex !== info.digest) continue;
-      const found = sectionsOf(markdown, info.headings, section);
-      if (found) return banner + found;
-      const target = allowMoved ? movedTarget(info.moved, section) : undefined;
-      if (target) {
-        const dest = await pageAt(target.path);
-        return target.fragment
-          ? readSection(dest, target.fragment, false)
-          : archivedNotice(dest.path, data.origin || location.origin) + (await textAt(`/assets/markdown/${dest.route}.md`, cache));
-      }
-      throw new Error(`No heading on ${page.path} is "${section}". get_page_info returns the headings of a page.`);
-    }
-    throw new Error(`The Markdown for ${page.path} changed while it was being read. Try again.`);
-  }
-
   async function getPageMarkdown(path, section) {
     const page = await pageAt(path || '');
     const data = await loadSiteData();
-    const banner = archivedNotice(page.path, data.origin || location.origin);
-    if (!section) return banner + (await textAt(`/assets/markdown/${page.route}.md`));
-    return readSection(page, section);
+    return readPageMarkdown(page, section, data.origin || location.origin, textAt, pageAt);
   }
 
   async function getPageInfo(path) {

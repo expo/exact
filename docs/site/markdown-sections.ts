@@ -1,3 +1,5 @@
+import { archivedNotice } from './constants/versions.ts';
+
 export type MarkdownHeading = { level: number; text: string; id: string; start: number; headingEnd: number; end: number };
 export type MovedHeading = { path: string; fragment: string };
 
@@ -27,13 +29,14 @@ export function headingSlug(text: string): string {
 
 const plain = (heading: string) => heading.replaceAll('`', '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-export function sectionSlug(section: string): string {
-  const raw = section.trim().replace(/^#/, '');
+function sectionSlug(section: string): string {
+  let decoded = section;
   try {
-    return decodeURIComponent(raw);
+    decoded = decodeURIComponent(section);
   } catch {
-    return raw;
+    // Heading text can contain a literal percent sign.
   }
+  return decoded.trim().replace(/^#\s*/, '');
 }
 
 export function movedTarget(moved: Record<string, MovedHeading> | undefined, section: string): MovedHeading | undefined {
@@ -41,7 +44,7 @@ export function movedTarget(moved: Record<string, MovedHeading> | undefined, sec
   const slug = sectionSlug(section);
   if (!slug) return undefined;
   if (Object.hasOwn(moved, slug)) return moved[slug];
-  const key = rawSlug(slug.replaceAll('`', ''));
+  const key = rawSlug(slug);
   return /[\p{L}\p{N}]/u.test(key) && Object.hasOwn(moved, key) ? moved[key] : undefined;
 }
 
@@ -62,4 +65,39 @@ export function sectionsOf(markdown: string, headings: MarkdownHeading[], sectio
     }
     return [[...parents, markdown.slice(heading.start, heading.end)].join('\n').trimEnd()];
   }).join('\n\n');
+}
+
+type Page = { path: string; route: string };
+type ReadText = (url: string, cache?: RequestCache) => Promise<string>;
+
+export async function readPageMarkdown(
+  { path, route }: Page,
+  section: string,
+  origin: string,
+  textAt: ReadText,
+  pageAt?: (path: string) => Promise<Page>,
+): Promise<string> {
+  const banner = archivedNotice(path, origin);
+  const url = `/assets/markdown/${route}.md`;
+  if (!section) return banner + (await textAt(url));
+  for (const cache of ['default', 'reload'] as const) {
+    const info: PageInfo = JSON.parse(await textAt(`/assets/markdown/tools/${route}.json`, cache));
+    const markdown = await textAt(url, cache);
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
+    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (hex !== info.digest) continue;
+    const found = sectionsOf(markdown, info.headings, section);
+    if (found) return banner + found;
+    if (pageAt) {
+      const target = movedTarget(info.moved, section);
+      if (target) {
+        const dest = await pageAt(target.path);
+        if (!target.fragment) return archivedNotice(dest.path, origin) + (await textAt(`/assets/markdown/${dest.route}.md`, cache));
+        // A bookmark names its final destination. Do not follow a second move.
+        return readPageMarkdown(dest, target.fragment, origin, textAt);
+      }
+    }
+    throw new Error(`No heading on ${path} is "${section}". get_page_info returns the headings of a page.`);
+  }
+  throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
 }
