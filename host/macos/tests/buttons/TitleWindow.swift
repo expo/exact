@@ -47,11 +47,10 @@ extension ExactMacAppDelegate {
       precondition(host.contentHit(at: center) == nil)
     }
     checkClose()
-    window.toolbar = NSToolbar(identifier: "navigation")
-    window.layoutIfNeeded()
-    precondition(host.contentHit(at: point("box")) == nil)
+    // A visible title covers the content below it.
+    window.titleVisibility = .hidden
     window.toolbarStyle = .unified
-    window.toolbar = ContentTitlebar(identifier: "content")
+    window.toolbar = NSToolbar(identifier: "content")
     window.layoutIfNeeded()
     precondition(window.toolbar?.isVisible == true)
     click("box", at: point("caption"), expecting: "-LBBPLPB")

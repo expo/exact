@@ -1,8 +1,5 @@
 import AppKit
 
-/// AppKit positions the window buttons while full-size content supplies the title bar controls.
-final class ContentTitlebar: NSToolbar {}
-
 extension NSEvent {
   // Offscreen windows can receive events with only a window number.
   func belongs(to receiver: NSWindow) -> Bool {
@@ -20,11 +17,12 @@ extension NSView {
 
   fileprivate func windowHit(at point: NSPoint) -> NSView? {
     guard let window, var root = window.contentView else { return nil }
-    // AppKit updates the layout rect before the newly attached toolbar can take hits.
-    if let bar = window.toolbar, bar.isVisible, !window.contentLayoutRect.contains(point) {
-      guard bar is ContentTitlebar, bar.items.isEmpty, window.titlebarAppearsTransparent,
-        window.styleMask.contains(.fullSizeContentView)
-      else { return nil }
+    // AppKit updates the layout rect before a newly attached toolbar's items can take hits.
+    // An empty toolbar only makes room for the window buttons. The content owns that strip.
+    if let bar = window.toolbar, bar.isVisible, !window.contentLayoutRect.contains(point),
+      !bar.items.isEmpty
+    {
+      return nil
     }
     // hitTest takes a point in the receiver's parent, here the window.
     while let parent = root.superview { root = parent }
