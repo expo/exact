@@ -73,10 +73,12 @@ export function splitDocHeadings(
       if (t.depth === 1) {
         if (!title) title = text;
       } else if (split && t.depth === 2) {
-        const anchor = docSlug(text);
-        parts.push({ title: text, anchor, tokens: [] });
+        const authored = docSlug(text);
+        const unnumbered = text.replace(/^\d+\.\s+/, '');
+        const anchor = unnumbered === text ? authored : slugger()(unnumbered);
+        parts.push({ title: unnumbered, anchor, tokens: [] });
         pageSlug = slugger();
-        anchors.set(anchor, { path: `${navPath}/${anchor}`, fragment: '' });
+        anchors.set(authored, { path: `${navPath}/${anchor}`, fragment: '' });
       } else {
         const authored = docSlug(text);
         const fragment = pageSlug(text);

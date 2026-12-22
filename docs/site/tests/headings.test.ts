@@ -42,6 +42,16 @@ test('split docs guide resolves authored #overview-2 to the destination page fra
   expect(resolveAnchor('/docs/guide', true, anchors, 'overview-3', skipped)).toEqual({ href: '/docs/guide/overview-1#overview-1', ok: true });
 });
 
+test('a numbered chapter keeps its number in the authored anchor and out of its page title and path', () => {
+  const md = '# Guide\n\n## Set up\n\n## 14. A page\n\n### Files\n\n## 2.5 Units\n';
+  const { parts, anchors } = splitDocHeadings(marked.lexer(md, { gfm: true }), '/docs/guide', true, plain);
+  expect(parts.map(p => [p.title, p.anchor])).toEqual([['Set up', 'set-up'], ['A page', 'a-page'], ['2.5 Units', '25-units']]);
+  const resolve = (anchor: string) => resolveAnchor('/docs/guide', true, anchors, anchor, new Set());
+  expect(resolve('14-a-page')).toEqual({ href: '/docs/guide/a-page', ok: true });
+  expect(resolve('files')).toEqual({ href: '/docs/guide/a-page#files', ok: true });
+  expect(resolve('a-page').ok).toBe(false);
+});
+
 test('slugger avoids empty/dash IDs, keeps numbered suffixes unique, skips H1, distinguishes camel-cased split routes, and runs in linear time', () => {
   const slug = slugger();
   // Emoji- and punctuation-only headings never become "" or "-".

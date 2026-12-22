@@ -478,6 +478,32 @@ test("sitemap.md gives each page its section's type and names what to read first
   const sitemap = await Bun.file(resolve(site, 'dist.pages/sitemap.md')).text();
   const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
   const start = latestPages.find(page => page.path === '/docs/start')!;
+test('a bookmark that moved from a split guide opens a page with its heading', async () => {
+  const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
+    movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
+  expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
+  for (const { bookmark, path, fragment } of forwarded) {
+    const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
+    expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
+  }
+});
+
+test("an article's section slugs are the IDs of its headings, in order", async () => {
+  const articles = latestPages.filter(({ path }: { path: string }) => path !== '/docs');
+  for (const { path, route } of articles) {
+    const { headings } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
+    const html = await Bun.file(resolve(site, 'dist.pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`)).text();
+    let at = 0;
+    const missing = headings.filter(({ id }: { id: string }) => {
+      const next = id ? html.indexOf(` id="${id}"`, at) : at;
+      if (next < 0) return true;
+      at = next;
+      return false;
+    });
+    expect([path, missing]).toEqual([path, []]);
+  }
+});
+
   const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
   const game = latestPages.find(page => page.path === '/docs/learn/games')!;
   expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');

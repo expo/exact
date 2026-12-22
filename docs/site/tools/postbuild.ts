@@ -315,7 +315,7 @@ function followBookmark(page: Page): string {
       let id;
       try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
       const target = moved.get(id);
-      if (target) location.replace(target.path + location.search + '#' + target.fragment);
+      if (target) location.replace(target.path + location.search + (target.fragment && '#' + target.fragment));
     }
     addEventListener('hashchange', follow);
     follow();
