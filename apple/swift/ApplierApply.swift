@@ -58,7 +58,8 @@ extension SessionView {
       }
     #endif
     defer { refreshTextSelection(self) }
-    let whole = revision.header.whole != 0
+    let header = revision.header
+    let whole = header.whole != 0
     #if ACCESSIBILITY_HIDDEN
       let (projectHidden, projectUnmountedHidden) = hiddenProjection(snapshot, revision)
     #endif
@@ -140,7 +141,7 @@ extension SessionView {
       reordered += oldKids
       reordered += children
     }
-    let newRoots = Array(revision.children.prefix(Int(revision.header.roots)))
+    let newRoots = Array(revision.children.prefix(Int(header.roots)))
     let movedRoots = newRoots.filter { snapshot.parent($0) >= 0 }
     geometry += movedRoots
     #if CANVAS_DEVELOPMENT
@@ -152,8 +153,9 @@ extension SessionView {
       let oldRoots = mountedRoots
     #endif
     let rootsChanged = oldRoots != newRoots
+    let removals = revision.removals
     func removedNodes(_ table: SceneTable) -> [UInt32] {
-      revision.removals.compactMap {
+      removals.compactMap {
         $0.table == table.rawValue ? UInt32(truncatingIfNeeded: $0.key) : nil
       }
     }
@@ -163,7 +165,7 @@ extension SessionView {
     }
     #if NAVIGATION
       let removedEntries = Set(
-        revision.removals.filter { $0.table == SceneTable.entry.rawValue }.map(\.key))
+        removals.filter { $0.table == SceneTable.entry.rawValue }.map(\.key))
       #if BACK_GUARDS
         let navChanged =
           whole || !removedEntries.isEmpty
@@ -247,7 +249,7 @@ extension SessionView {
           views[$0].map { affectsNativeRootScroll(self, $0) }
             ?? (snapshot.node($0)?.kind == SceneKind.nativeview.rawValue)
         }
-      var itemRoutes = chromeItemRoutes(revision.removals, revision.chrome_items) { id in
+      var itemRoutes = chromeItemRoutes(removals, revision.chrome_items) { id in
         if trackReadouts { gates.insert(id) }
       }
     #else
@@ -294,7 +296,7 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
-    if geometry.isEmpty && applyTransformOnlyHook(self, revision, revision.header.tables, whole) {
+    if geometry.isEmpty && applyTransformOnlyHook(self, revision, header.tables, whole) {
       settleFoldDisplay(self)
       return []
     }
@@ -352,7 +354,7 @@ extension SessionView {
     noteListPlacementsHook(self, revision)
     addVectorTouched(&touched, revision, snapshot)
     addGlyphTextTouched(&touched, revision)
-    for r in revision.removals
+    for r in removals
     where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
       touched.insert(UInt32(truncatingIfNeeded: r.key))
     }
@@ -608,7 +610,7 @@ extension SessionView {
       orderKeeps.removeAll(keepingCapacity: true)
     }
     #if SCROLL || NOTES
-      syncScrollExtents(&scrolls, removals: revision.removals, snapshot: snapshot) {
+      syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         scroll, id, size in
         resizeScroll(scroll, id, listSizeHook(self, scroll, id, size))
       }
@@ -714,15 +716,15 @@ extension SessionView {
         nativeScrollRemoved || nativeParentChanged
         || (nativeViewType(self) != nil
           && (touched.contains { snapshot.node($0)?.kind == SceneKind.nativeview.rawValue }
-            || revision.removals.contains { $0.table == SceneTable.nativeviewdata.rawValue }))
+            || removals.contains { $0.table == SceneTable.nativeviewdata.rawValue }))
       let chromeChanged =
         navChanged || !replaced.isEmpty || !revision.chrome.isEmpty || nativeScrollChanged
-        || revision.removals.contains { $0.table == SceneTable.chrome.rawValue }
+        || removals.contains { $0.table == SceneTable.chrome.rawValue }
       itemRoutes.formUnion(readoutRoutes)
       // A wrapper can change groups without changing any button row.
       if !chromeChanged,
         !reordered.isEmpty || !revision.roles.isEmpty
-          || revision.removals.contains(where: { $0.table == SceneTable.authored.rawValue })
+          || removals.contains(where: { $0.table == SceneTable.authored.rawValue })
       {
         for route in ancestors where entryByNode[route] != nil {
           if let header = chrome(route)?.header, header != 0,
@@ -785,7 +787,15 @@ extension SessionView {
         newRoots.first.map { touched.contains($0) || frameSet.contains($0) } ?? false
       if rootsChanged || rootChanged { updateViewportGround() }
       #if SCROLL || NOTES
-        applySectionHeaders(self, snapshot, scrolls, touched)
+        // Resizing the scroll view alone preserves the slots, paint and layer order.
+        // UIKit reports changes to the visible edge through bounds and adjusted insets.
+        let frameTables: UInt64 =
+          (1 << SceneTable.node.rawValue) | (1 << SceneTable.cliprect.rawValue)
+        let onlyScrollFrames =
+          header.tables != 0 && header.tables & ~frameTables == 0 && removals.isEmpty
+          && stableTree && replaced.isEmpty && reordered.isEmpty
+          && touched.isSubset(of: scrolls) && frameSet.isSubset(of: scrolls)
+        if !onlyScrollFrames { applySectionHeaders(self, snapshot, scrolls, touched) }
       #endif
     #endif
     announceModal()
