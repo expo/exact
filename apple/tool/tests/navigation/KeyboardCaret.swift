@@ -303,7 +303,7 @@
         let frame = list.frame
         let size = list.contentSize
         let editor = note.frame
-        for matches in [false, true] {
+        for (matches, y) in [(false, 356), (true, 356), (false, 150), (true, 150)] {
           list.frame.size = CGSize(width: 653, height: 556)
           list.contentSize = CGSize(width: 653, height: 943)
           list.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 230, right: 0)
@@ -316,10 +316,11 @@
           list.frame.size = CGSize(width: 280, height: 564)
           list.contentSize = CGSize(width: 280, height: 690)
           note.frame = CGRect(x: 40, y: 604, width: 180, height: 40)
-          list.bounds.origin.y = 356
+          list.bounds.origin.y = CGFloat(y)
           reflow?()
           check(
-            list.contentOffset.y == (matches ? 310 : 356), "reflow lost the animated field target")
+            list.contentOffset.y == (matches ? 310 : CGFloat(y)),
+            "reflow lost the animated field target")
           list.stopScrollingAndZooming()
         }
         list.frame = frame

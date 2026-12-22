@@ -1068,7 +1068,7 @@ Isolate the inset change from the presentation change. In an 844-point list with
 
 Repeat without scrolling away. Both controls reached the same edges. On one return to the column, UIKit began revealing a field ending at 898 points while the list was 653 points wide. The width then fell to 280, the field moved up and the list stopped at the document end. The field ended 45⅓ points above the opening’s lower edge.
 
-Exercise that sequence with a 690-point document and a 564-point list. The 230-point inset leaves 334 points visible. A field ending at 644 needs an offset of 310. Clamping to the document end leaves 356. Require 310 for a reveal aimed at the field and 356 for a request 32 points to its right. In the separate inset test, repeat after a 1,900-point document shrinks to 1,500. The old end offset of 1,056 must give way to the live offset before revealing the field.
+Exercise that sequence with a 690-point document and a 564-point list. The 230-point inset leaves 334 points visible. A field ending at 644 needs an offset of 310. Clamping to the document end leaves 356. Repeat at 356 and while the animation is still at 150. Require 310 for a reveal aimed at the field and the unchanged offset for a request 32 points to its right. In the separate inset test, repeat after a 1,900-point document shrinks to 1,500. The old end offset of 1,056 must give way to the live offset before revealing the field.
 
 ## Confidence and exit criteria
 

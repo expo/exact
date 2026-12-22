@@ -551,9 +551,7 @@ final class KeyboardHost: NSObject {
     forEditorScroll(input, in: owner) { scroll, id in
       guard framing.contains(id), !(scroll is UITextView) else { return }
       var revealingField = false
-      if #available(iOS 17.4, *), let port = scroll as? ViewportScroll, port.isScrollAnimating,
-        owner.scrollInsets.applied[id]?.keyboard == true
-      {
+      if #available(iOS 17.4, *), let port = scroll as? ViewportScroll, port.isScrollAnimating {
         let field = input.convert(input.bounds, to: port)
         revealingField =
           port.animatedReveal == field
@@ -570,23 +568,20 @@ final class KeyboardHost: NSObject {
       for (id, scroll, size, revealingField) in ports {
         guard owner.views[id] === scroll, input.isDescendant(of: scroll)
         else { continue }
-        // A narrower pane can clamp an in-flight reveal to the document end.
-        // Retarget only the field UIKit was already bringing into view.
+        // The old animation can still be heading for a row below the
+        // new document end. Finish the same reveal at its new position.
         if revealingField, size.width != scroll.bounds.width,
           owner.scrollInsets.applied[id]?.keyboard == true
         {
           let inset = scroll.adjustedContentInset
-          let opening = scroll.bounds.inset(by: inset)
+          let opening = scroll.bounds.inset(by: inset).inset(by: reorderCredit(owner, id))
           let field = input.convert(input.bounds, to: scroll)
-          let clear = opening.inset(by: reorderCredit(owner, id))
-          let gap = clear.maxY - field.maxY
-          let pixel = 1 / max(1, scroll.traitCollection.displayScale)
-          if gap > pixel / 2, abs(opening.maxY - scroll.contentSize.height) <= pixel / 2,
-            field.height <= clear.height
-          {
-            scroll.setContentOffset(
-              CGPoint(x: scroll.contentOffset.x, y: max(-inset.top, scroll.contentOffset.y - gap)),
-              animated: false)
+          if field.height <= opening.height {
+            var target = scroll.contentOffset
+            let end = scroll.contentSize.height + inset.bottom - scroll.bounds.height
+            target.y = max(-inset.top, min(end, target.y + field.maxY - opening.maxY))
+            scroll.setContentOffset(target, animated: false)
+            continue
           }
         }
         guard scroll.bounds.height < size.height else { continue }
