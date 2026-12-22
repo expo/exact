@@ -18,6 +18,7 @@ type Table = file::Document;
 
 const ROOT_GRID: Option<&str> = Some("selection");
 const INPUTS: usize = 2;
+const CTRL_ENTER: Option<(&str, &str)> = Some(("draft", "commit"));
 const INPUT: &str = "tableText";
 const EXPORT: &str = "calculate";
 const SOURCES: &[&str] = &[EXPORT, "sortRows", INPUT];
