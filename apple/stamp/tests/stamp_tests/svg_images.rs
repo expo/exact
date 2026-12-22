@@ -16,14 +16,10 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
         app.path().join("app.contract"),
         r#"component App:
   state wide = false
-  state names = ["assets/marks/unused.svg"]
   view:
     row:
       image "assets/marks/path.svg" width=28 height=28
       image (wide ? "./assets/marks/wide.svg" : "assets/marks/gradient.SVG") width=28 height=28
-      image (match names.at(0) { case some(_) => "assets/marks/matched.svg", case none => "assets/marks/path.svg" })
-      image `assets/marks/number-${names.length}.svg`
-      image `https://example.org/${names.length}.svg`
       image "assets/marks/path.png"
       image "assets/marks/raster.svg"
       text "assets/marks/unused.svg"
@@ -35,8 +31,6 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
     let plain = include_str!("../marks/path.svg");
     let gradient = include_str!("../marks/gradient.svg");
     fs::write(dir.join("path.svg"), plain).unwrap();
-    fs::write(dir.join("matched.svg"), plain).unwrap();
-    fs::write(dir.join("number-1.svg"), plain).unwrap();
     fs::write(dir.join("gradient.SVG"), gradient).unwrap();
     let wide = plain.replace("width=\"28\"", "width=\"800\"");
     fs::write(dir.join("wide.svg"), &wide).unwrap();
@@ -82,10 +76,7 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
             .width(),
         800
     );
-    assert!(images.join("matched.svg.3x.png").is_file());
-    assert!(images.join("number-1.svg.3x.png").is_file());
-    assert!(!images.join("unused.svg.3x.png").exists());
-    assert_eq!(fs::read_dir(images).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(images).unwrap().count(), 3);
 
     fs::write(
         dir.join("wide.svg"),
@@ -99,12 +90,12 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
 }
 
 #[test]
-fn seeded_images_from_literal_lists_prepare_only_the_bound_entries() {
+fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     let app = TempDir::new().unwrap();
     let (_, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
-  state names = ["assets/marks/from-list.svg", "assets/marks/later.SVG"]
+  state names = ["assets/marks/first.svg", "assets/marks/later.SVG", "assets/marks/bad.svg", "assets/marks/huge.svg"]
   view:
     column:
       image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" })
@@ -116,10 +107,13 @@ fn seeded_images_from_literal_lists_prepare_only_the_bound_entries() {
     let bundle = TempDir::new().unwrap();
     let dir = bundle.path().join("assets/marks");
     fs::create_dir_all(&dir).unwrap();
-    let files = ["from-list.svg", "fallback.svg", "later.SVG", "row.svg"];
+    let files = ["first.svg", "fallback.svg", "later.SVG", "row.svg"];
     for name in files.into_iter().chain(["unrelated.svg"]) {
         fs::write(dir.join(name), include_str!("../marks/path.svg")).unwrap();
     }
+    fs::write(dir.join("bad.svg"), "<svg bad").unwrap();
+    let huge = include_str!("../marks/path.svg").replace("width=\"28\"", "width=\"4097\"");
+    fs::write(dir.join("huge.svg"), huge).unwrap();
     exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &map).unwrap();
     let images = bundle.path().join("ExactImages/assets/marks");
     assert_eq!(fs::read_dir(&images).unwrap().count(), files.len());
@@ -130,20 +124,22 @@ fn seeded_images_from_literal_lists_prepare_only_the_bound_entries() {
 }
 
 #[test]
-fn a_computed_png_does_not_bake_an_unrelated_malformed_svg() {
+fn interpolated_names_do_not_select_other_staged_files() {
     let app = TempDir::new().unwrap();
     let (_, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
-  state name = "a"
   view:
-    image ("assets/icons/" + name + ".png")
+    column:
+      for name in ["a", "b"] key=name:
+        image `assets/icons/${name}.svg`
 "#,
     )
     .unwrap();
-    let unused = app.path().join("assets/unused");
-    fs::create_dir_all(&unused).unwrap();
-    fs::write(unused.join("z.svg"), "<svg bad").unwrap();
+    let icons = app.path().join("assets/icons");
+    fs::create_dir_all(&icons).unwrap();
+    fs::write(icons.join("a.svg"), include_str!("../marks/path.svg")).unwrap();
+    fs::write(icons.join("unrelated.svg"), "<svg bad").unwrap();
     exact_apple_stamp::stamp::bake_svg_images(app.path(), &map).unwrap();
     assert!(!app.path().join("ExactImages").exists());
 }

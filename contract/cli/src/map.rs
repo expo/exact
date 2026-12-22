@@ -296,12 +296,12 @@ impl SourceMap {
 
     /// Literal SVG image sources relative to the app, including missing files.
     pub fn bundled_svg_images(&self) -> impl Iterator<Item = &Path> {
-        self.graph_base.images.paths.iter().map(Path::new)
+        self.graph_base.images.paths(self.compiled_app_root())
     }
 
-    /// Image sources for hosts that bake SVGs from their staged files.
-    pub fn svg_images(&self) -> &contract_lower::SvgImages {
-        &self.graph_base.images
+    /// A direct image source requires a drawable file when present.
+    pub fn is_direct_svg_image(&self, path: &Path) -> bool {
+        self.graph_base.images.direct(path)
     }
 
     /// Resolve the source graph from this compilation's already-loaded sources and design

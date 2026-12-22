@@ -79,8 +79,7 @@ pub struct LowerReads {
 
 #[derive(Clone)]
 pub(crate) enum AssetRead {
-    /// Recheck the relative path under the app root even when it was missing.
-    BundledSvg(String, Option<[u8; 32]>),
+    /// An app SVG can be missing when the host supplies it at run time.
     Svg(PathBuf, Option<[u8; 32]>),
     PackageIcon {
         path: PathBuf,
@@ -105,12 +104,6 @@ impl LowerReads {
         !crate::components_census::env_enabled()
             && self.targets == crate::icons::targets(root, manifest)
             && self.assets.iter().all(|asset| match asset {
-                AssetRead::BundledSvg(path, expected) => {
-                    root.and_then(|r| crate::bundled::read_svg(r, path))
-                        .as_deref()
-                        .map(digest)
-                        == *expected
-                }
                 AssetRead::Svg(path, expected) => {
                     std::fs::read(path).ok().as_deref().map(digest) == *expected
                 }

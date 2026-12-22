@@ -26,7 +26,7 @@ pub(crate) fn graph_base_from_compiled(
             origin: origin.clone(),
         })
         .collect();
-    let images = contract_lower::image_sources(file);
+    let images = contract_lower::SvgImages::collect(file);
     let params = contract_lower::params::tokens(file);
     let identities = contract_lower::params::identities(file);
     GraphBase {
@@ -126,7 +126,8 @@ impl GraphBase {
         let mut sources = self.base.clone();
         let (images, missing_images): (Vec<_>, Vec<_>) = self
             .images
-            .inputs(&self.app_root)
+            .paths(&self.app_root)
+            .map(|path| self.app_root.join(path))
             .partition(|p| p.is_file());
         sources.extend(images.into_iter().map(|path| Source {
             path,

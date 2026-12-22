@@ -421,7 +421,7 @@ fn lower_expanded(
         .filter(|_| !cx.stops_at_retention())
         .map(|root| {
             bundled::check(
-                &full_ex.root,
+                &full_ex.root.view,
                 root,
                 targets.iter().any(|target| target.name != "web"),
                 cx.reads.as_mut(),

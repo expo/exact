@@ -608,7 +608,7 @@ pub(crate) fn graph_base_in(
         Ok(()) if loader.refused.errors.is_empty() => loader
             .scope()
             .map(|(file, _)| {
-                images = contract_lower::image_sources(&file);
+                images = contract_lower::SvgImages::collect(&file);
             })
             .err()
             .unwrap_or_default(),
