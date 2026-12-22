@@ -990,16 +990,6 @@ pub(crate) fn script(
     row_hooks
         .attrs
         .insert_str(0, crate::bindings::data_attr_step(plan));
-    // Rewriting the same style clears the measured split widths. A layout
-    // read while a pane becomes inert can then clamp its scroll position.
-    if split && !plan.route_splits.is_empty() {
-        row_hooks.attrs.insert_str(
-            0,
-            "if(name==='style'&&row.attrs['data-route-top']!==undefined){\
-            const prior=routeSplitNodes.get(node)?.attrs;\
-            if(prior&&prior.style===value&&prior['data-site']===row.attrs['data-site'])continue;}",
-        );
-    }
     row_hooks.attrs.insert_str(0, guard);
     if census.sdui_document {
         row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
@@ -1055,6 +1045,9 @@ pub(crate) fn script(
         dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
     }
     if split && crate::routes::split::has_resizable(plan) {
+        // A style write clears the measured widths. A layout read before the
+        // commit would then clamp a strip against the default divider position.
+        dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
         let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
         if dom.contains(record) {
             dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
