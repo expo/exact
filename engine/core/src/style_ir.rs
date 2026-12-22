@@ -150,47 +150,35 @@ impl StylePropId {
         }
         Ok(Self(token | 0x8000))
     }
-    /// Properties whose computed length can depend on the box's resolved font.
-    pub fn font_relative_length(self) -> bool {
-        self.limit().is_some()
+    fn offset(self) -> bool {
+        matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT)
+    }
+    fn signed_inset(self) -> bool {
+        self.offset() || self.margin_side().is_some() || self.scroll_margin()
+    }
+    fn inset_length(self) -> bool {
+        self.signed_inset()
             || self.scroll_spacing()
             || self.padding_side().is_some()
-            || self.margin_side().is_some()
+            || self.limit().is_some()
+            || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS)
+    }
+    /// Properties whose computed length can depend on the box's resolved font.
+    pub fn font_relative_length(self) -> bool {
+        self.inset_length()
             || matches!(
                 self,
-                Self::WIDTH
-                    | Self::HEIGHT
-                    | Self::TOP
-                    | Self::RIGHT
-                    | Self::BOTTOM
-                    | Self::LEFT
-                    | Self::FLEX_BASIS
-                    | Self::ROW_GAP
-                    | Self::COLUMN_GAP
-                    | Self::LETTER_SPACING
+                Self::ROW_GAP | Self::COLUMN_GAP | Self::LETTER_SPACING
             )
     }
     /// Whether a font-relative or point length on this property admits `n`.
     pub fn accepts_font_relative(self, n: f32) -> bool {
-        let signed = self.margin_side().is_some()
-            || self.scroll_margin()
-            || matches!(
-                self,
-                Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT | Self::LETTER_SPACING
-            );
-        self.font_relative_length() && n.is_finite() && (n >= 0. || signed)
+        self.font_relative_length()
+            && n.is_finite()
+            && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
     pub fn accepts_math_input(self) -> bool {
-        matches!(
-            self,
-            Self::WIDTH
-                | Self::HEIGHT
-                | Self::TOP
-                | Self::RIGHT
-                | Self::BOTTOM
-                | Self::LEFT
-                | Self::FONT_SIZE
-        )
+        self.offset() || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FONT_SIZE)
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
@@ -210,21 +198,7 @@ impl StylePropId {
             return self.accepts_font_relative(f32::from_bits(bits));
         }
         if let Inset(inset) = v {
-            return inset.edge < 4
-                && (self.scroll_spacing()
-                    || self.padding_side().is_some()
-                    || self.margin_side().is_some()
-                    || self.limit().is_some()
-                    || matches!(
-                        self,
-                        Self::WIDTH
-                            | Self::HEIGHT
-                            | Self::TOP
-                            | Self::RIGHT
-                            | Self::BOTTOM
-                            | Self::LEFT
-                            | Self::FLEX_BASIS
-                    ));
+            return inset.edge < 4 && self.inset_length();
         }
         match self {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
@@ -302,14 +276,7 @@ impl StylePropId {
             {
                 true
             }
-            Self::TOP
-            | Self::RIGHT
-            | Self::BOTTOM
-            | Self::LEFT
-            | Self::MARGIN_TOP
-            | Self::MARGIN_RIGHT
-            | Self::MARGIN_BOTTOM
-            | Self::MARGIN_LEFT => {
+            p if p.margin_side().is_some() || p.offset() || p.limit().is_some() => {
                 matches!(
                     v,
                     Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
@@ -319,12 +286,6 @@ impl StylePropId {
                 matches!(
                     v,
                     Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2) | Rem(_)
-                )
-            }
-            Self::MIN_WIDTH | Self::MIN_HEIGHT | Self::MAX_WIDTH | Self::MAX_HEIGHT => {
-                matches!(
-                    v,
-                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
                 )
             }
             Self::FONT_SIZE if v.named_font().is_some() => true,

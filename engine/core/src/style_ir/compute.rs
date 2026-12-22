@@ -163,16 +163,11 @@ impl StyleSite {
                         let units = sample[usize::from(inset.edge)]
                             .checked_add(inset.adjustment)
                             .ok_or(CoreFault::IntegerOverflow)?;
-                        let signed = prop.margin_side().is_some()
-                            || prop.scroll_margin()
-                            || matches!(
-                                prop,
-                                StylePropId::TOP
-                                    | StylePropId::RIGHT
-                                    | StylePropId::BOTTOM
-                                    | StylePropId::LEFT
-                            );
-                        StyleValue::Length(if signed { units } else { units.max(0) })
+                        StyleValue::Length(if prop.signed_inset() {
+                            units
+                        } else {
+                            units.max(0)
+                        })
                     } else {
                         v
                     };
