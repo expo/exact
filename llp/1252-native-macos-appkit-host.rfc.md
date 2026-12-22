@@ -1757,6 +1757,10 @@ process CPU, with 52 scroll reports and 597 quiet hits. Idle CPU fell to
 
 The concurrent inbox test (`mail::load::incoming_mail_during_key_repeat`) sends 120 repeated keys on a 60 Hz schedule to a deferred window. The baseline follows selection through 200 threads. Three more cases insert 24 new unread threads while dropping the tail. One keeps a worker touching 48 MiB and one changes the window size at every step. Each move must show the expected selected ID and unread count and bring the whole selected row inside the native viewport. The report separates start lag, work before the key, dispatch, application through layout and total time through the follow scroll. The window is offscreen, so these samples exclude display presentation.
 
+After the timed delivery run, send 15 K presses together. The selection
+moves from thread 120 to 105 within the same viewport. Both rows must
+remain fully inside the clip, with 124 unread threads.
+
 The app-owned worker creates 100,000 deterministic in-memory threads in two
 splits and returns 200 summaries per call. The release app and exercise use
 the same Core archive, plan, generated links and optimized Swift presenter.
