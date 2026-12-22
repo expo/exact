@@ -19,7 +19,7 @@ impl Collecting {
         self.turn(|engine| engine.test_clock(step))
     }
 
-    exact_engine_api::forward_methods! { engine;
+    forward_methods! { Collecting;
         /// Take the displayed revision with its matching desktop metadata (LLP 1231.000 D10).
         pub fn take_revision_with_terminal(
             &mut self,

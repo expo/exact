@@ -677,9 +677,6 @@ impl Turn<'_> {
             s.stage(Write::Set(id, text))
         })
     }
-    fn stage_property(&mut self, id: SlotId, change: PropertyWrite) -> Result<(), CoreFault> {
-        self.stage(|s| s.stage(Write::Property(id, change)))
-    }
     pub fn set_string_property(
         &mut self,
         id: SlotId,
@@ -706,7 +703,7 @@ impl Turn<'_> {
         } else if kind == scene_delta::StringProperty::Href {
             self.pressable_link(id, false)?;
         }
-        self.stage_property(id, PropertyWrite::String(kind, None))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::String(kind, None))))
     }
     pub fn set_style_choice(
         &mut self,
@@ -714,10 +711,10 @@ impl Turn<'_> {
         field: u16,
         choice: u32,
     ) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::Choice(field, choice))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Choice(field, choice))))
     }
     pub fn clear_style_choice(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::ClearChoice(field))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ClearChoice(field))))
     }
     pub fn set_style_choice_pair(
         &mut self,
@@ -725,10 +722,10 @@ impl Turn<'_> {
         field: u16,
         pair: [u32; 2],
     ) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::ChoicePair(field, pair))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ChoicePair(field, pair))))
     }
     pub fn clear_style_choice_pair(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::ClearChoicePair(field))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ClearChoicePair(field))))
     }
     /// The journal line of each carried column this turn's writes cleared because its
     /// value was of another kind, in the order written and in the words of the link that
@@ -862,13 +859,13 @@ impl Turn<'_> {
         })
     }
     pub fn set_role(&mut self, id: SlotId, role: Option<u32>) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::Role(role))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Role(role))))
     }
     pub fn clear_heading_level(&mut self, id: SlotId) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::Heading(None))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Heading(None))))
     }
     pub fn set_heading_level(&mut self, id: SlotId, level: u32) -> Result<(), CoreFault> {
-        self.stage_property(id, PropertyWrite::Heading(Some(level)))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Heading(Some(level)))))
     }
     pub fn remove(&mut self, id: SlotId) -> Result<(), CoreFault> {
         if self.session.keyed.window_owners.get(id.bits()).is_some() {
@@ -1113,22 +1110,3 @@ mod turn_laws;
 
 #[cfg(test)]
 mod text_write_tests;
-
-/// Forward the listed methods unchanged through a wrapper's field.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! forward_methods {
-    ($field:tt; $(
-        $(#[$attr:meta])*
-        $vis:vis fn $method:ident(&$($receiver:ident)+ $(, $arg:ident: $ty:ty)* $(,)?) $(-> $ret:ty)?;
-    )*) => {
-        $(
-            $(#[$attr])*
-            $vis fn $method(&$($receiver)+ $(, $arg: $ty)*) $(-> $ret)? {
-                $crate::forward_methods!(@this $($receiver)+).$field.$method($($arg),*)
-            }
-        )*
-    };
-    (@this mut $this:ident) => { $this };
-    (@this $this:ident) => { $this };
-}

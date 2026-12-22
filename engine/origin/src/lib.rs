@@ -48,6 +48,9 @@ pub use links::{
 pub use paged::{PageCounts, PageLoop, PageSlot, PagingLinks};
 pub use served::{ServedCounts, SourceCapability};
 
+include!("../../api/src/forward.rs");
+include!("../../api/src/wrap.rs");
+
 mod catalog;
 mod development;
 #[cfg(test)]
@@ -227,7 +230,7 @@ pub struct Collecting {
 const SHAPE_VERSION: u32 = 1;
 
 impl Collecting {
-    exact_engine_api::forward_methods! { engine;
+    forward_methods! { Collecting;
         /// Enable or disable opt-in virtualized list row replacement pairs on the inner engine
         /// (`LLP 1251.000`).
         #[cfg(not(target_os = "android"))]
@@ -1197,11 +1200,11 @@ impl Engine for Collecting {
 
     fn take_work(&mut self) -> Vec<Work<Capability>> {
         let work = self.engine.take_work().into_iter();
-        let sources = self
-            .take_source_work()
-            .map(|work| work.map_capability(|cap, _| Capability::Source(cap)));
-        work.map(|work| work.map_capability(|cap, _| Capability::Engine(cap)))
-            .chain(sources)
+        work.map(wrap_work(|cap, _| Capability::Engine(cap)))
+            .chain(
+                self.take_source_work()
+                    .map(wrap_work(|cap, _| Capability::Source(cap))),
+            )
             .collect()
     }
 
@@ -1215,14 +1218,11 @@ impl Engine for Collecting {
         self.resize_using(viewport, Engine::resize)
     }
 
-    exact_engine_api::forward_methods! { engine;
+    forward_engine!(history Collecting);
+    forward_methods! { Collecting;
         fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict;
         fn refuse(&mut self, shown: Acknowledgement) -> Verdict;
         fn take_revision(&mut self) -> Result<Option<Revision>, String>;
-        fn url(&self) -> String;
-        fn turns(&self, from: u64) -> Vec<Turn>;
-        fn next_turn_index(&self) -> u64;
-        fn forget_turns(&mut self, before: u64);
     }
 
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
@@ -1231,7 +1231,7 @@ impl Engine for Collecting {
 }
 
 impl ShownInputs for Collecting {
-    exact_engine_api::forward_shown_inputs!(engine);
+    forward_engine!(shown Collecting);
 }
 
 impl Calls for Collecting {
@@ -1239,7 +1239,7 @@ impl Calls for Collecting {
         self.engine
             .take_calls()
             .into_iter()
-            .map(|call| call.map_capability(|cap, _| Capability::Engine(cap)))
+            .map(wrap_call(|cap, _| Capability::Engine(cap)))
             .collect()
     }
 }

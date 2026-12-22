@@ -246,9 +246,12 @@ pub(crate) struct Alternatives {
     strings: BTreeMap<String, Declaration>,
 }
 
-/// Box operands shared by closed choices and open scalar expressions.
-pub fn box_operand(p: P) -> bool {
-    p.border_style_side().is_some()
+/// Whether an open (unbounded) runtime style expression can be parsed dynamically by
+/// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
+/// templates, and shorthand keep closed admission so layout solver selection stays exact.
+pub fn open_style_supported(p: P) -> bool {
+    p.font_relative_length()
+        || p.border_style_side().is_some()
         || p.border_width_side().is_some()
         || matches!(
             p,
@@ -264,23 +267,7 @@ pub fn box_operand(p: P) -> bool {
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
                 | P::POSITION
-                | P::WHITE_SPACE
-                | P::TEXT_OVERFLOW
-                | P::TEXT_DECORATION
-                | P::TEXT_TRANSFORM
-                | P::OPACITY
-        )
-}
-
-/// Whether an open (unbounded) runtime style expression can be parsed dynamically by
-/// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
-/// templates, and shorthand keep closed admission so layout solver selection stays exact.
-pub fn open_style_supported(p: P) -> bool {
-    p.font_relative_length()
-        || box_operand(p)
-        || matches!(
-            p,
-            P::COLOR
+                | P::COLOR
                 | P::FONT_SIZE
                 | P::LINE_HEIGHT
                 | P::FONT_STYLE
@@ -296,11 +283,16 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::SCROLL_SNAP_ALIGN
                 | P::ASPECT_RATIO
                 | P::LINE_CLAMP
+                | P::WHITE_SPACE
+                | P::TEXT_OVERFLOW
+                | P::TEXT_DECORATION
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
+                | P::TEXT_TRANSFORM
+                | P::OPACITY
         )
 }
 

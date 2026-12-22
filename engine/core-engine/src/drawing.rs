@@ -1,6 +1,9 @@
 //! Selected Canvas 2D engine wrapper over [`CoreEngine`].
 #![cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
 
+include!("../../api/src/forward.rs");
+include!("../../api/src/wrap.rs");
+
 pub use super::draw_records::CanvasBinding;
 use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
@@ -1024,13 +1027,10 @@ where
         }
     }
 
-    exact_core::forward_methods! { core;
+    forward_engine!(history CoreDrawing);
+    forward_methods! { CoreDrawing;
         fn post(&mut self, event: Event) -> Verdict;
         fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event>;
-        fn url(&self) -> String;
-        fn turns(&self, from: u64) -> Vec<Turn>;
-        fn next_turn_index(&self) -> u64;
-        fn forget_turns(&mut self, before: u64);
     }
 
     fn run(&mut self) -> Verdict {
@@ -1137,7 +1137,7 @@ where
         self.core
             .take_work()
             .into_iter()
-            .map(|work| work.map_capability(|cap, target| self.wrap_ordinary(cap, target)))
+            .map(wrap_work(|cap, target| self.wrap_ordinary(cap, target)))
             .collect()
     }
 
@@ -1280,7 +1280,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
         self.core
             .take_calls()
             .into_iter()
-            .map(|call| call.map_capability(|cap, target| self.wrap_ordinary(cap, target)))
+            .map(wrap_call(|cap, target| self.wrap_ordinary(cap, target)))
             .collect()
     }
 }
@@ -1290,7 +1290,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    exact_core::forward_methods! { core;
+    forward_methods! { CoreDrawing;
         fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
         fn deadline(&self) -> Option<Deadline>;
         fn armed_deadline(&mut self) -> Option<ArmedDeadline>;
@@ -1303,7 +1303,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    exact_engine_api::forward_shown_inputs!(core);
+    forward_engine!(shown CoreDrawing);
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -1311,7 +1311,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    exact_core::forward_methods! { core;
+    forward_methods! { CoreDrawing;
         fn lifecycle_session(&self) -> u64;
         fn lifecycle_posted_len(&self) -> usize;
         fn lifecycle_clock_selected(&self) -> bool;

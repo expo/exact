@@ -1,5 +1,7 @@
 //! The session's turns on its core: its layout turns, the host's publication, and the
 //! core's records of its transactions.
+include!("../../../core/src/forward.rs");
+
 use super::{ActionIntents, Demand, Session, State};
 use crate::host_facts::HostFacts;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
@@ -40,7 +42,7 @@ pub(super) fn refresh_rows(rows: &[usize]) -> ActionIntents {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    exact_core::forward_methods! { core;
+    forward_methods! { Session;
         /// Take the layout release queue at shutdown, leaving the session ready to drop.
         pub fn take_layout_retirement(&mut self) -> Option<exact_core::layout_seam::LayoutRetirement>;
         /// The reservation bounds for this session's turns.

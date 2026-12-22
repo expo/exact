@@ -882,28 +882,29 @@ mod tests {
     }
 
     fn interleave(
-        session: &mut CoreSession,
-        table: &mut SubArenaTable,
+        session_id: u64,
         n: usize,
         stride: usize,
         profile: SubArenaProfile,
         labels: [&str; 2],
-    ) -> (SubArenaId, SubArenaId, Vec<SlotId>) {
-        let fp = register(table, 1, FirstParty);
-        let other = register(table, 2, profile);
-        let mut slots = Vec::new();
+        mut record: impl FnMut(SlotId),
+    ) -> (CoreSession, SubArenaTable, SubArenaId, SubArenaId) {
+        let mut session = CoreSession::new(session_id);
+        let mut table = SubArenaTable::default();
+        let fp = register(&mut table, 1, FirstParty);
+        let other = register(&mut table, 2, profile);
         for i in 0..n {
             let slot = table
-                .run_turn(session, fp, FirstParty, |t| t.create_text(labels[0]))
+                .run_turn(&mut session, fp, FirstParty, |t| t.create_text(labels[0]))
                 .unwrap();
-            slots.push(slot);
+            record(slot);
             if i % stride == 0 {
                 table
-                    .run_turn(session, other, profile, |t| t.create_text(labels[1]))
+                    .run_turn(&mut session, other, profile, |t| t.create_text(labels[1]))
                     .unwrap();
             }
         }
-        (fp, other, slots)
+        (session, table, fp, other)
     }
 
     fn fault(cause: CoreFault) -> CoreVerdict {
@@ -912,10 +913,9 @@ mod tests {
 
     #[test]
     fn bulk_eviction_and_refused_turn_preserve_slot_positions() {
-        let mut session = CoreSession::new(900);
-        let mut table = SubArenaTable::default();
-        let (fp, sb, fp_slots) =
-            interleave(&mut session, &mut table, 32, 2, Sandboxed, ["fp", "sb"]);
+        let mut fp_slots = Vec::new();
+        let (mut session, mut table, fp, sb) =
+            interleave(900, 32, 2, Sandboxed, ["fp", "sb"], |id| fp_slots.push(id));
         assert!(table.slot_index_consistent(fp));
         assert!(table.slot_index_consistent(sb));
 
@@ -988,9 +988,8 @@ mod tests {
     #[test]
     fn bulk_eviction_slot_probes_scale_linearly_from_512_to_2048() {
         for n in [512, 2048] {
-            let mut session = CoreSession::new(901);
-            let mut table = SubArenaTable::default();
-            let (fp, other, _) = interleave(&mut session, &mut table, n, 8, FirstParty, ["a", "b"]);
+            let (mut session, mut table, fp, other) =
+                interleave(901, n, 8, FirstParty, ["a", "b"], drop);
             table.slot_vec_probes = 0;
             table.evict_checked(&mut session, fp, FirstParty).unwrap();
             assert_eq!(table.live_slots(fp), 0);

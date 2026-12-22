@@ -1,4 +1,6 @@
 //! Foreground/background session lifecycle wrapper for [`CoreEngine`].
+include!("../../api/src/forward.rs");
+
 use super::*;
 use alloc::collections::{BTreeSet, VecDeque};
 
@@ -362,14 +364,11 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
     fn info(capability: &Self::Capability) -> CapabilityInfo {
         E::info(capability)
     }
-    exact_core::forward_methods! { engine;
+    forward_engine!(history Lifecycle);
+    forward_methods! { Lifecycle;
         fn post(&mut self, event: Event) -> Verdict;
         fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event>;
         fn take_cancelled(&mut self) -> Vec<Ticket>;
-        fn url(&self) -> String;
-        fn turns(&self, from: u64) -> Vec<Turn>;
-        fn next_turn_index(&self) -> u64;
-        fn forget_turns(&mut self, before: u64);
         fn retire_step(&mut self) -> bool;
     }
 
@@ -463,7 +462,7 @@ impl<E: CoreLifecycle + Calls, P: LifecyclePublisher<E>> Calls for Lifecycle<E, 
 }
 
 impl<E: CoreLifecycle + ShownInputs, P: LifecyclePublisher<E>> ShownInputs for Lifecycle<E, P> {
-    exact_engine_api::forward_shown_inputs!(engine);
+    forward_engine!(shown Lifecycle);
 }
 
 impl<E: CoreLifecycle + Deadlines, P: LifecyclePublisher<E>> Deadlines for Lifecycle<E, P> {

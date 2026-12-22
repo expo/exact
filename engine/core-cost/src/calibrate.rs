@@ -7,6 +7,8 @@
 //! so a same-height edit re-lays out the whole list. The decoder calibration measures
 //! `exact_core_fetch::listing` standalone on the exact bodies each reply turn decodes,
 //! checking gross action against `decoder_envelope(N) + 1.25 * max(4, diff(10))`.
+include!("../../core/src/forward.rs");
+
 use crate::judge::{growths, Law, Reading, FLAT, SIZES};
 use exact_core::layout_seam::{
     Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush,
@@ -81,21 +83,9 @@ impl<const DIRTY_ALL: bool> LayoutDriver for MeasuredDriver<DIRTY_ALL> {
     fn retire(self: Box<Self>) -> LayoutRetirement {
         self.inner.retire()
     }
-    exact_core::forward_methods! { inner;
-        fn begin(&mut self);
-        fn commit(&mut self) -> bool;
-        fn rollback(&mut self) -> Option<u64>;
-        fn unmount(&mut self, id: SlotId) -> Result<bool, CoreFault>;
-        fn place_before(
-            &mut self,
-            id: SlotId,
-            parent: SlotId,
-            before: Option<SlotId>,
-        ) -> Result<(), CoreFault>;
+    forward_methods!(layout MeasuredDriver);
+    forward_methods! { MeasuredDriver;
         fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault>;
-        fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
-        fn set_root_font(&mut self, body: BodyFont) -> Result<bool, CoreFault>;
-        fn set_text_source(&mut self, source: &TextSource);
         fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault>;
     }
 
