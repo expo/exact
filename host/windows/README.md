@@ -1323,8 +1323,10 @@ name. Cancelling leaves the folder unchanged.
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Text search
 reads saved copies once. It skips unreadable files, invalid UTF-8
-and files over 16 KiB. Name search checks these limits when you
-open a note. Repeat the search to refresh the list.
+and files over 16 KiB. In a larger folder, name search reads no text
+until you open one file. That file can use the full 16 MiB editor
+limit. Both limits include any UTF-8 byte order mark. Repeat the
+search to refresh the list.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home
