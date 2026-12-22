@@ -419,13 +419,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   occurrences only in the selected message. Show a short passage
   around one occurrence at a time. Use the lowercase passage when
   lowercasing changes the length in UTF-16 units. Advance with **Next**
-  or Enter in the field and wrap to the first passage. Let the reader open
-  a match in the full thread by its original number. Keep the
-  result position, query and reply filter while the reader moves
-  through the thread. Return to the same passage. A new query ends
-  that visit and selects the first result. Allow clipboard writing
-  and text export. Save only the selected body to a new Markdown
-  file. Use the original message number in the suggested name.
+  or Enter in the field and wrap to the first passage. F3 and Shift+F3
+  step through passages across the filtered messages and wrap in both
+  directions. On a backward crossing, count occurrences in the destination
+  to select its last one. Reveal that message by its original number
+  without leaving the search field. Keep these keys out of image,
+  thread and context views. Open a match in the full thread by its
+  original number. Keep the result position, query and reply filter
+  while the reader moves through the thread. Return to the same
+  passage. A new query ends that visit and selects the first result.
+  Allow clipboard writing and text export. Save only the selected
+  body to a new Markdown file. Use the original message number in
+  the suggested name.
   Key the detail pane by message number so a new message opens at
   the top. Focus its scroll box on selection and after closing a
   picture. Page Up and Page Down move that pane independently of
@@ -1142,6 +1147,15 @@ binding local to the editor and ordinary Enter available for newlines.
 
 Map [F3 on the display](../host/windows/tests/window.rs) regardless
 of how many editors the app has. Leave system F3 to the window.
+A display with one permanent single-line search input and no picker
+shortcut may opt into `Sources::FIND_KEYS`. Offer the root F3 with
+optional Shift after the text service and editor decline the first
+keydown. Exclude composition before and after dispatch to the service.
+Flush pending edits and bind the key to the focused field and its
+unlocked draft revision. [Reject](../host/windows/tests/chat/app.rs)
+a replaced field, lost focus or a changed query, even if the text
+has returned to its earlier value.
+
 With two editors, offer Ctrl+F, F3, Shift+F3 and Escape to desktop
 key handling after the text service and editor decline them. Require
 the original field to remain focused. Refuse repeats and composition,

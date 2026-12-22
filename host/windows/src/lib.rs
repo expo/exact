@@ -266,6 +266,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Number of permanent native editors. Two requires paired-fields.
     #[cfg(feature = "fields")]
     const INPUTS: usize = Self::SINGLE_INPUT as usize;
+    /// Offer F3 and Shift+F3 to the root from one permanent search input.
+    #[cfg(feature = "fields")]
+    const FIND_KEYS: bool = false;
     /// Bind Ctrl+Enter in one textarea to a button by their Contract ids.
     #[cfg(feature = "fields")]
     const CTRL_ENTER: Option<(&'static str, &'static str)> = None;

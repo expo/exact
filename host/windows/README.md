@@ -574,7 +574,9 @@ whole conversation, including text beyond the previews. It ignores
 case. The count beside the field is the number of matching messages.
 Above the selected message, see a passage and its position among the
 matches in that message. Press Enter in the field or choose **Next**
-to see the next passage. At the last match, both wrap to the first.
+to see the next passage within this message. Press F3 to continue
+through all matching messages or Shift+F3 to go back, even while
+typing in Search. Both directions wrap within the current results.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -1154,6 +1156,15 @@ must assign the argument directly to the bound state, before any reset.
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
+
+For one permanent single-line search field, set `inputmode="search"`
+and `const FIND_KEYS: bool = true;` in the display's `Sources`
+implementation. Leave `PICKER_SHORTCUT` unset. Handle F3 in Contract
+`keydown` and use `event.shiftKey` for direction as in
+[Chat history](../../apps/chat/app.contract). Move the result cursor
+without setting focus. This keeps the caret in Search. The text
+service gets the key first. A change of focus or draft revision
+cancels a pending command.
 
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.

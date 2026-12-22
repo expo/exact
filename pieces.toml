@@ -3852,6 +3852,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [48, "Offer F3 in a single search input while preserving text services, focus and draft revision checks (LLP 1197 D1 and D2)."],
   [39, "Route an opted-in Ctrl+Enter from a textarea to one presented button after text services and revision checks (LLP 1197 D1 and D2)."],
   [63, "Review a saved playlist before choosing its media through a separate native picker (LLP 1197 D1)."],
   [51, "Bind one explicit picker shortcut to its result and route it from the native field after text services (LLP 1197 D1)."],
