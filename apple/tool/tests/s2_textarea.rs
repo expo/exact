@@ -281,10 +281,11 @@ fn seeded_sources(
     editor(
         "Field.swift",
         "input",
-        "if input.markedTextRange != nil {",
+        "let marked = input.markedTextRange != nil\n    let postponed =",
         &format!(
-            "if !$active && !({caret} && input is UITextView && input.selectedTextRange?.isEmpty == true)
-              && input.markedTextRange != nil {{"
+            "let marked = !$active && !({caret} && input is UITextView && input.selectedTextRange?.isEmpty == true)
+              && input.markedTextRange != nil
+            let postponed ="
         ),
         ("overwrite", "scene assignment overwrote the textarea mark"),
         (
@@ -323,7 +324,7 @@ fn seeded_sources(
         ),
     );
     let assignment =
-        "let postponed = composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true";
+        "let postponed = marked && composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true";
     editor(
         "Field.swift",
         "input",
@@ -382,19 +383,52 @@ fn seeded_sources(
     // Canonically equivalent strings can carry different bytes from a newer edit.
     editor(
         "Field.swift",
-        "field",
-        "guard delivered?.utf8.elementsEqual(live.utf8) != false else { return }",
-        "guard $active ? (delivered == nil || delivered == live) : (delivered?.utf8.elementsEqual(live.utf8) != false) else { return }",
+        "input",
+        "known?.utf8.elementsEqual(live.utf8) == false",
+        "($active ? known != nil && known != live : known?.utf8.elementsEqual(live.utf8) == false)",
         ("spelling", "a newer spelling was overwritten in editor 2"),
-        ("field-spelling", "a newer spelling was overwritten in editor 1"),
+        (
+            "field-spelling",
+            "a newer spelling was overwritten in editor 1",
+        ),
     );
-    let commit = "writeTextInput(id, field, live, value)";
+    editor(
+        "Field.swift",
+        "input",
+        "if !equivalent, fieldCompletion(input, .cancel)",
+        "if $active || !equivalent, fieldCompletion(input, .cancel)",
+        (
+            "kana-blur",
+            "textarea lost events on blur during normalization",
+        ),
+        (
+            "kana-return",
+            "field lost events on enter during normalization",
+        ),
+    );
+    editor(
+        "Field.swift",
+        "input",
+        "dirtyFields[id]?.source = .assignment",
+        "dirtyFields[id]?.source = .assignment
+        if $active { dirtyFields[id]?.text = nil }",
+        (
+            "kana-overlap",
+            "textarea lost the newer spelling or its caret",
+        ),
+        (
+            "field-kana-overlap",
+            "field lost the newer spelling or its caret",
+        ),
+    );
+    let commit = "writeTextInput(id, field, value, from: edit.text, source: edit.source)";
     editor(
         "Field.swift",
         "field",
         commit,
         &format!(
-            "{commit}
+            "let live = field.textInputText
+            {commit}
             if $active && live == value {{
               let start = field.beginningOfDocument
               field.selectedTextRange = field.textRange(from: start, to: start)

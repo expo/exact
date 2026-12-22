@@ -52,15 +52,14 @@ extension TextAreaProbeMain {
       field.isFirstResponder && field.textInputText.utf16.elementsEqual([0x304C, 0x58])
         && field.selectedTextRange.flatMap { field.text(in: $0) } == "X",
       "normalizing kana must select X at 1..<2 in editor \(id)")
-
   }
 
   static func checkNormalizationEvents() {
     let composed = "がX"
     let decomposed = "か\u{3099}X"
-    enum Finish { case blur, enter, burst, nextEdit }
+    enum Finish { case blur, enter, burst, unchanged, nextEdit }
     for single in [true, false] {
-      for finish in [Finish.blur, .enter, .burst, .nextEdit] {
+      for finish in [Finish.enter, .blur, .burst, .unchanged, .nextEdit] {
         if !single && finish == .enter { continue }
         let host = SessionView()
         let scene = host.snapshot!
@@ -72,8 +71,9 @@ extension TextAreaProbeMain {
         scene.nodes[1] = ExactSceneNode(
           node: 1, generation: 1,
           flags: flags | (single ? SceneFlag.fieldSubmit : SceneFlag.fieldMultiline))
+        if finish == .unchanged { scene.texts[1] = composed }
         host.fieldFace(1)
-        host.beginTextInputChange(1, field)
+        host.textInputDidBegin(field)
         func publish(_ text: String, queued: Bool = false) {
           scene.header.revision += 1
           scene.texts[1] = text
@@ -102,28 +102,30 @@ extension TextAreaProbeMain {
           field.textInputText = text
           host.textInputDidEdit(field)
         }
-        let submit = single && finish != .blur
+        if finish == .unchanged { publish(composed) }
+        let submit = single && (finish == .enter || finish == .burst)
         if submit {
           check(!host.textFieldShouldReturn(field as! UITextField), "Return was not consumed")
         } else {
-          host.finishTextInputChange(1, field)
+          host.textInputDidEnd(field)
         }
         if finish == .burst {
           publish("か", queued: true)
           publish("が", queued: true)
         }
-        publish(composed)
+        if finish != .unchanged { publish(composed) }
         host.fieldCompletionInputsDrained(0)
         host.fieldCompletionDidRun(host.session!, reported: true)
         host.fieldCompletionInputsDrained(0)
         let events =
           Array(repeating: FieldPost.input, count: inputs.count)
           + [.change] + (submit ? [.submit] : [])
+        let expected = finish == .unchanged ? decomposed : composed
         let payloads = inputs + [decomposed] + (submit ? [""] : [])
         check(
           host.posts.map(\.2) == events
             && host.posts.map { Array($0.1.utf16) } == payloads.map { Array($0.utf16) }
-            && field.textInputText.utf16.elementsEqual(composed.utf16),
+            && field.textInputText.utf16.elementsEqual(expected.utf16),
           "\(name) lost events on \(finish) during normalization")
       }
     }

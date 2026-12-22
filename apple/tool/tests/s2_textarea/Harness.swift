@@ -228,7 +228,8 @@ final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var fieldValues: [UInt32: String] = [:]
-  var dirtyFields: [UInt32: String?] = [:]
+  enum FieldUpdate { case input, assignment, composition }
+  var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
   var changeDrafts: [UInt32: FieldChangeDraft] = [:]
   var composingFields: [UInt32: FieldComposition] = [:]
   var postedRuns = 0
@@ -1207,7 +1208,7 @@ struct TextAreaProbeMain {
       check(
         input.textInputText.utf8.elementsEqual(live.utf8),
         "a newer spelling was overwritten in editor \(id)")
-      host.dirtyFields[id] = live
+      host.dirtyFields[id] = (live, .input)
       host.settleFields([])
       check(input.textInputText == baseline, "a rejected edit survived settlement")
     }
