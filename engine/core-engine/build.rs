@@ -10,7 +10,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
-    println!("cargo:rustc-check-cfg=cfg(exact_apple_markdown)");
+    println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
@@ -21,7 +21,11 @@ fn main() {
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
-    if enabled("APPLE_MARKDOWN") || (general && enabled("TIER2_TEXT")) {
+    if enabled("APPLE_MARKDOWN") {
+        println!("cargo:rustc-cfg=exact_markdown_labels");
+    }
+    if enabled("APPLE_MARKDOWN") || enabled("MARKDOWN_LABELS") || (general && enabled("TIER2_TEXT"))
+    {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
     if !product || enabled("CORE_DYNAMIC") {

@@ -1560,7 +1560,8 @@ from the results. The first view shows the saved Markdown source.
 Press Ctrl+R again for **Reading view**. This uses one Contract
 `text` with `markup="markdown"` for the whole note. Lists and
 checkboxes become text. Links show their labels and stay inactive.
-This version uses one font style. Choose **Source** to see the
+The [styled build](#format-read-only-markdown) also shows headings,
+emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
@@ -1750,6 +1751,32 @@ Click **Admit** once. The total should change to 1. Press **Tab** and **Enter**
 to reset it. Resize the window or move it between displays. The controls should
 still respond where they appear. To run Hello, replace the source path with
 `apps/hello/app.contract` and use `target/hello.plan` in both commands.
+
+## Format read-only Markdown
+
+Use a single Contract label so fences and lists span the whole note.
+
+```contract
+text current.body markup="markdown" white-space="pre-wrap" width="100%" font-size=17
+```
+
+For a Windows build that reads Markdown, select the native scene,
+typography and Markdown runs together. In a fresh PowerShell session
+at the repository root, build and check the Notes reader.
+
+```powershell
+$env:RUSTFLAGS = "--cfg exact_native --cfg exact_typography --cfg exact_markdown_labels"
+cargo build -p exact-windows-form --features note-search,format-bar --bin exact-windows-form
+cargo test -p exact-windows --features directwrite --test labels
+Remove-Item Env:RUSTFLAGS
+```
+
+Headings use their own size. Bold, italic, code and strikethrough
+follow the displayed text, including after emoji. Code uses Consolas.
+The label uses one ink color. Normal white space becomes pre-wrap.
+Use pre-wrap or pre to keep styles. Modes that collapse spaces and
+builds without the reader use the paragraph font. The editor still
+shows the Markdown source.
 
 ## Try native labels and button titles
 
