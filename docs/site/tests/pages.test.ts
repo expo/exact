@@ -464,23 +464,33 @@ test("sitemap.md gives each page its section's type and names what to read first
   const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
   const start = latestPages.find(page => page.path === '/docs/start')!;
   const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
+  const game = latestPages.find(page => page.path === '/docs/learn/games')!;
   expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
   expect(entry('/docs/updates')).toContain(' | Type: How-to | ');
   expect(entry('/docs/platforms')).toContain(' | Type: Guide | ');
   for (const platform of ['ios', 'android', 'macos', 'linux', 'windows', 'terminal']) {
     expect(entry(`/docs/platforms/${platform}`)).toContain(`](${siteConfig.origin}/docs/platforms.md)`);
   }
-  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms']) {
+  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms', '/docs/learn/games']) {
     expect(entry(path)).toContain(` | Prerequisites: [${start.title}](${siteConfig.origin}/docs/start.md)`);
   }
   for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']) {
     expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
   }
+  for (const path of [
+    '/docs/learn/games-3d',
+    '/docs/learn/aseprite',
+    '/docs/learn/two-finger-input',
+    '/docs/learn/games-web',
+    '/docs/learn/games-playtest',
+    '/docs/learn/games-appkit',
+    '/docs/reference/replay',
+    '/docs/reference/game-effects',
+    '/docs/reference/game-crates',
+  ]) {
+    expect(entry(path)).toContain(` | Prerequisites: [${game.title}](${siteConfig.origin}/docs/learn/games.md)`);
+  }
   for (const [path, before] of [
-    ['/docs/learn/games-3d', '/docs/learn/games'],
-    ['/docs/learn/aseprite', '/docs/learn/games'],
-    ['/docs/learn/two-finger-input', '/docs/learn/games'],
-    ['/docs/reference/replay', '/docs/learn/games'],
     ['/docs/learn/ios-haptics', '/docs/platforms/ios'],
     ['/docs/examples/terminal-harness', '/docs/platforms/terminal'],
   ]) {
