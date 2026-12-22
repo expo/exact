@@ -93,8 +93,8 @@ impl Clock {
             self.last = Some(now);
         }
         let balance = self.balance(now.saturating_sub(last));
-        let ticks = (balance / SECOND).min(self.cap);
-        self.owed = balance - ticks * SECOND;
+        let ticks = balance / SECOND;
+        self.owed = balance % SECOND;
         let phase = (self.owed as f64 * 1e-9) as f32;
         let sum = self.seeded(Seed::CapsTheSum);
         (ticks, [phase.min(BELOW_ONE), phase][usize::from(sum)])

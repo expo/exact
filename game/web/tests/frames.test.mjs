@@ -148,7 +148,7 @@ test('the host forwards samples only to an active listener on a page that opts i
 });
 
 async function progress(worker) {
-  let now = 0, next = 0n, batch = [], flags = 1;
+  let now = 0, next = 1n << 54n, batch = [], flags = 1;
   const h = gameWorker(worker, {
     refusalSource, nextTick: () => next,
     env: { MARKS: true, performance: { now: () => now, mark() {} } },
@@ -168,10 +168,11 @@ async function progress(worker) {
   await h.start();
   h.send('watchFrames', { value: true });
   await turns();
-  await turn(10, 2, 1, 1n);
+  await turn(0, 0, 0);
+  await turn(10, 0, 1, 1n);
   await turn(60, 1, 0);
   await turn(510, 3, 1, 2n, 3n);
-  assert.deepEqual(samples(), [{ spanMs: 500, ticks: 4 }]);
+  assert.deepEqual(samples(), [{ spanMs: 510, ticks: 4 }]);
   await turn(1010, 0, 1, 4n);
   assert.deepEqual(samples()[1], { spanMs: 500, ticks: 0 });
   await turn(1020, 1, 2);
@@ -187,7 +188,12 @@ async function progress(worker) {
 test('development measures live progress independently of pictures and admitted time', async () => {
   const worker = meter + page(true)['./worker.mjs'];
   await progress(worker);
-  for (const [from, to] of [['Number(end.tick - begin.tick)', 'count'], ['turned.rest', 'false']]) {
+  for (const [from, to] of [
+    ['Number(end.tick - begin.tick)', 'count'],
+    ['Number(end.tick - begin.tick)', 'Number(end.tick) - Number(begin.tick)'],
+    ['turned.rest', 'false'],
+    ['meter?.observe(', '(turned.draw || turned.rest) && meter?.observe('],
+  ]) {
     const seeded = worker.replace(from, to);
     assert.notEqual(seeded, worker);
     await assert.rejects(progress(seeded), assert.AssertionError);
