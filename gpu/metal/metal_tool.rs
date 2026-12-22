@@ -1,4 +1,4 @@
-//! Runs a Metal tool for the build script. A file of its own, so that a test can include it.
+//! Runs the Metal tools used by the build script.
 use std::{ffi::OsString, path::Path, process::Command};
 
 /// Runs `args`, a tool's name and its arguments, through `xcrun`, or from
@@ -31,16 +31,17 @@ pub fn run(sdk: &str, args: &[&str], env: impl Fn(&str) -> Option<OsString>) -> 
         let program = command.get_program();
         if toolchain.is_none() {
             return format!(
-                "failed to run {program:?} for Metal tool {sdk} {args:?}: {e}; \
-                 fix: install Xcode, and check with `xcrun --sdk {sdk} metal --version`"
+                "failed to run {program:?} for Metal tool {sdk} {args:?}: {e}\n\
+                 Check that Xcode is installed and `xcrun` is on PATH, \
+                 then run `xcrun --sdk {sdk} metal --version`."
             );
         }
         let tool = args[0];
         format!(
-            "failed to run {program:?} from EXACT_METAL_TOOLCHAIN: {e}; \
-             fix: set it to the absolute path of the directory that holds `metal` and `metallib`, \
-             and check it with `\"$EXACT_METAL_TOOLCHAIN/{tool}\" --version`, \
-             or unset it to use `xcrun`"
+            "failed to run {program:?} from EXACT_METAL_TOOLCHAIN: {e}\n\
+             Set EXACT_METAL_TOOLCHAIN to the absolute path of the directory that holds `metal` \
+             and `metallib`. Check it with `\"$EXACT_METAL_TOOLCHAIN/{tool}\" --version` \
+             or unset EXACT_METAL_TOOLCHAIN to use `xcrun`."
         )
     })?;
     if !output.status.success() {
