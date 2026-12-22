@@ -308,6 +308,10 @@ fn seeded_find_from_the_draft_and_escape_from_a_miss() {
         shift: true,
         ..plain
     };
+    app.deliver(targets.find_again(find.field, shown, 2, true), show)
+        .unwrap();
+    assert_eq!(app.host.focus(), Some(find.field.node));
+    assert_eq!(app.host.text("address").as_deref(), Some("A1"));
     let previous = targets
         .field_shortcut(find.field, "F3", shift, false)
         .unwrap();
