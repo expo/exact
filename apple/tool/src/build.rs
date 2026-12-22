@@ -641,6 +641,7 @@ fn build_at(
             || selection::navigation_chrome(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.routed);
+        sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {

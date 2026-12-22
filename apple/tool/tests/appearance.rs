@@ -1429,6 +1429,7 @@ final class SessionView: UIView {
             source("glass/ButtonConfiguration.swift"),
             source("swift/Button.swift"),
             source("swift/Href.swift"),
+            source("controls/LinkFeedbackControl.swift"),
             source("controls/TextControl.swift"),
             source("transform/TransitionTiming.swift"),
             source("transform/TransformHost.swift"),
