@@ -191,7 +191,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   characters. Mark omitted ends. Count hits and skipped entries per
   page and keep Next available on an empty page with more names.
   Only submitting a text search, changing its page or refreshing it
-  starts a scan. Preview reopens the selected result.
+  starts a scan. Preview reopens the selected result. On expansion,
+  find the matching lines in that copy. Treat CRLF, LF and CR as
+  line endings. Reveal the first matching line in a numbered virtual
+  list. F3 and Shift+F3 wrap through those lines without another
+  read. If none remain, say so and keep the text readable.
+  [Check](../host/windows/tests/files/selection.rs) a moved match,
+  a file that changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -1014,14 +1020,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
-  - A grid may name one persistent focus target for these pairs.
-    Its root updates the cursor synchronously in the same collection.
-    Under the same checks, also allow Home or End followed by one
-    plain arrow. The second key uses the new cursor. Require the
-    named target before and after the first step. Keep the second
-    key pending with its original revision if the owner changes or a
-    request starts. [Check](../host/windows/tests/sheet/history.rs)
-    End then Left to K512, focus transfer, shortcuts and a stale Delete.
+  - A grid with one persistent focus target and synchronous cursor
+    updates may take up to four adjacent plain arrows in any direction.
+    With no focus, allow the first arrow to focus the unique displayed,
+    enabled target. With grid focus, also allow Home or End followed
+    by one plain arrow. Apply the checks above after each keydown.
+    Before another move, retire an intermediate revision without
+    acknowledging presentation so the next check sees focus changes
+    and new shortcuts. Leave the first rejected message on its original
+    revision. [Check](../host/windows/tests/sheet/history.rs) launch
+    to D2, scrolling and reversal against separate frames, End then
+    Left to K512, remount, focus transfer, requests and stale edits.
 - **Apartments and thread ownership:**
   - The Win32 UI thread initializes **COM STA (`OleInitialize`)**—required by OLE `RegisterDragDrop`, TSF, and `ICoreWebView2CompositionController`—and owns HWNDs, message dispatch, input, TSF, UIA, and modal loops.
   - The engine runs off the UI thread (`LLP 1172.023` E14), publishing atomic scene revisions (`LLP 1172.023` E13).
@@ -1131,6 +1140,8 @@ and use the single-line submit queue. [Check the field](../host/windows/src/fiel
 generation, focus and accepted revision before activation. Keep the
 binding local to the editor and ordinary Enter available for newlines.
 
+Map [F3 on the display](../host/windows/tests/window.rs) regardless
+of how many editors the app has. Leave system F3 to the window.
 With two editors, offer Ctrl+F, F3, Shift+F3 and Escape to desktop
 key handling after the text service and editor decline them. Require
 the original field to remain focused. Refuse repeats and composition,
