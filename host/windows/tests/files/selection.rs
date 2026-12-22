@@ -375,6 +375,43 @@ fn seeded_sizes_round_once_after_summing_only_a_complete_file_range() {
 }
 
 #[test]
+fn seeded_shift_click_extends_from_the_first_filtered_row_even_in_reverse() {
+    let names = ["A", "B1", "B2", "B3", "C"].map(String::from);
+    let (_root, mut app, receive, _wait) = listing(&names);
+    let show = |frame, _| Ok(frame);
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "B").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    let mut pick = |row, expected: &str| {
+        let (x, y) = point(&app, &format!("open-{row}"));
+        app.dispatch(Input::Down(x, y), show).unwrap();
+        app.dispatch(Input::MouseUp(x, y, shift), show).unwrap();
+        key(
+            &mut app,
+            "c",
+            Held {
+                control: true,
+                ..Held::default()
+            },
+        );
+        assert_eq!(receive.try_recv().unwrap(), expected);
+    };
+    pick(3, "B3");
+    pick(1, "B1\nB2\nB3");
+    pick(2, "B2\nB3");
+    pick(3, "B3");
+    press(&mut app, "open-1");
+    key(&mut app, "ArrowDown", shift);
+    press(&mut app, "copy-range");
+    assert_eq!(receive.try_recv().unwrap(), "B1\nB2");
+}
+
+#[test]
 fn seeded_range_copy_refuses_an_oversize_selection_without_truncating() {
     let names: Vec<_> = (0..PAGE)
         .map(|i| format!("{i:03}-{}", "x".repeat(166)))

@@ -284,6 +284,27 @@ final class WalkKeyboard {
 #endif
 
 extension FrameObserver {
+  @MainActor func sampleSheetMotion(
+    _ layer: CALayer, _ window: UIWindow, _ host: SessionView,
+    _ guide: CGRect, _ frame: CGRect, scroll: CGFloat?, trackPage: Bool
+  ) {
+    let checkpoint = walk.count - 1
+    if let scroll {
+      let peak = walk[checkpoint]["peakSheetScrollY"] as? CGFloat ?? 0
+      walk[checkpoint]["peakSheetScrollY"] = max(peak, abs(scroll))
+    }
+    var sample = [rect(guide), rect(frame)]
+    if trackPage, let screen = window.layer.presentation() {
+      sample.append(rect(layer.convert(layer.bounds, to: screen)))
+      sample.append(rect(host.bounds))
+    }
+    var samples = walk[checkpoint]["sheetFrames"] as? [[[Double]]] ?? []
+    if sample != samples.last {
+      samples.append(sample)
+      walk[checkpoint]["sheetFrames"] = samples
+    }
+  }
+
   @MainActor func walkSheetAccess(_ host: SessionView, _ sheet: UIViewController?) -> [[String]] {
     func buttons(_ root: NSObject) -> [String] {
       if root.accessibilityElementsHidden { return [] }
