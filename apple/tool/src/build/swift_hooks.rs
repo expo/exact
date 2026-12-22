@@ -50,13 +50,10 @@ impl SwiftSource for String {
     }
 
     fn suite_hook(&mut self, signature: &str, lines: impl Iterator<Item = &'static str>) {
-        let mut selected = lines.peekable();
-        if selected.peek().is_none() {
-            return self.method("@inline(__always) ", signature, "");
-        }
-        writeln!(self, "  func {signature} {{").unwrap();
-        self.extend(selected.flat_map(|line| ["    ", line, "\n"]));
-        self.push_str("  }\n");
+        let mut body: String = lines.flat_map(|line| ["\n    ", line]).collect();
+        let empty = body.is_empty();
+        body.when(!empty, "\n  ");
+        self.method(swift(empty, "@inline(__always) ", ""), signature, &body);
     }
 }
 
