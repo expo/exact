@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn only_worker_apps_with_test_ids_link_the_dropped_press_count() {
+fn only_worker_windows_with_test_ids_link_the_dropped_press_count() {
     let config = MacosAppConfig::defaults_for("Bursts");
     for (id, release, linked) in [
         (r#" testId="go""#, true, true),
@@ -36,7 +36,7 @@ fn only_worker_apps_with_test_ids_link_the_dropped_press_count() {
 }
 
 #[test]
-fn a_worker_workspace_links_the_dropped_press_count() {
+fn fieldbook_workspace_links_the_dropped_press_count() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
     let (plan, _) = compile_app_plan(&app).unwrap();
     let config = MacosAppConfig::load(&app).unwrap();

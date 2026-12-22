@@ -315,7 +315,7 @@ pub(super) struct WindowRequests {
     menu: Option<u64>,
     pub(super) shortcut: Option<u64>,
     projected_shortcut: Option<u64>,
-    pressed: bool,
+    pub(super) probe_press: bool,
     in_flight: bool,
     #[cfg(any(exact_mac_selection, exact_mac_replacements))]
     pub(super) input_through: Option<u64>,
@@ -332,9 +332,13 @@ impl WorkerCore {
                     .set_scroll_interactive(record.interaction != 0);
             }
         }
-        let (mut menu, mut pressed) = (None, false);
+        let mut menu = None;
+        if let Event::Back = event {
+            let mut meta = self.meta.0.lock().unwrap();
+            self.requests.probe_press = meta.appkit.probe_backs > 0;
+            meta.appkit.probe_backs -= u32::from(self.requests.probe_press);
+        }
         if let Event::Shown { input, .. } = &event {
-            pressed = matches!(**input, Event::Press { .. });
             if let Event::Native { kind, request, .. } = **input {
                 use exact_scene::NativeEvent;
                 let request = (request != 0).then_some(request);
@@ -347,7 +351,6 @@ impl WorkerCore {
             }
         }
         let verdict = self.post(event);
-        self.requests.pressed = pressed;
         if verdict == Verdict::Queued {
             self.requests.aiming = menu;
         } else {
@@ -358,7 +361,7 @@ impl WorkerCore {
 
     // An earlier press can disable or remove the target of one still in the queue.
     fn finish_press(&mut self, verdict: Verdict) {
-        if std::mem::take(&mut self.requests.pressed) && verdict != Verdict::Accepted {
+        if std::mem::take(&mut self.requests.probe_press) && verdict != Verdict::Accepted {
             self.meta.0.lock().unwrap().appkit.dropped_presses += 1;
         }
     }
@@ -854,6 +857,10 @@ pub(super) struct Projection {
     #[cfg(exact_native)]
     keys: KeyCompletion,
     #[cfg(all(exact_host_appkit, exact_native))]
+    pub(super) probe_through: Sequence,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    pub(super) probe_backs: u32,
+    #[cfg(all(exact_host_appkit, exact_native))]
     dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
@@ -1114,12 +1121,19 @@ impl WorkerCore {
 }
 
 worker_ffi! {
-    /// Take the presses that main posted but the engine did not run.
+    /// Take dropped probe presses and mark whether main is posting a group.
     /// # Safety
     /// The main thread owns the live session.
     #[cfg(all(exact_host_appkit, exact_native))]
-    unsafe fn exact_worker_take_dropped_presses(&s) -> u32 {
-        std::mem::take(&mut s.meta.0.lock().unwrap().appkit.dropped_presses)
+    unsafe fn exact_worker_take_dropped_presses(&s, posting: bool) -> u32 {
+        let mut meta = s.meta.0.lock().unwrap();
+        // Main posts the group synchronously. Exclude clicks that arrive while it waits.
+        meta.appkit.probe_through = if posting {
+            Sequence::MAX
+        } else {
+            meta.pending_shown.back().map_or(0, |&(sequence, _)| sequence)
+        };
+        std::mem::take(&mut meta.appkit.dropped_presses)
     }
 
     /// Older frames must not replace newer native text or reset its undo history.

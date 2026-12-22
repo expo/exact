@@ -872,28 +872,7 @@ final class SessionView: SessionViewBase {
     var stepsRun = 0
     var missedSteps: [String] = []
     var timeouts: [[String: Any]] = []
-    // A burst that a worker has not finished.
-    var burst: (step: String, target: String, count: Int, left: Int, accepted: Int)?
-
-    func timed(_ body: () -> Bool) -> Bool {
-      let start = CFAbsoluteTimeGetCurrent()
-      guard body() else { return false }
-      timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
-      return true
-    }
-    func press(_ target: String, times: Int) -> Int {
-      var accepted = 0
-      for _ in 0..<times {
-        guard let id = nodeByTestId(target), timed({ performAccessiblePress(id) }) else { continue }
-        accepted += 1
-      }
-      return accepted
-    }
-    // Count only the presses that ran. One entry marks an incomplete burst.
-    func endBurst(_ step: String, count: Int, ran: Int) {
-      stepsRun += ran
-      if ran < count { missedSteps.append(step) }
-    }
+    var burst: (step: String, sent: Int, ran: Int)?
 
     func executeNext(_ deadline: DispatchTime? = nil) {
       var localDeadline = deadline
@@ -911,35 +890,25 @@ final class SessionView: SessionViewBase {
           DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { executeNext(limit) }
           return
         }
+        guard let rawStep = burst?.step ?? steps.popFirst() else { break }
         localDeadline = nil
-        if macCoreOffMain, var run = burst {
-          if run.left > 0 {
-            // Each repeat queues an input. Half of WORKER_QUEUE_CAPACITY leaves room for
-            // acknowledgements.
-            let repeats = min(run.left, 32)
-            run.accepted += press(run.target, times: repeats)
-            run.left -= repeats
-            burst = run
-          } else {
-            // A click by a person can add a dropped press of its own.
-            let ran = max(0, run.accepted - takeDroppedMacPresses(self))
-            endBurst(run.step, count: run.count, ran: ran)
-            burst = nil
-          }
-          continue
-        }
-        guard let rawStep = steps.popFirst() else { break }
         // Keep the empty value in `type:search:`.
         let parts = rawStep.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
           .map(String.init)
         guard let op = parts.first, !op.isEmpty else { continue }
         let value = parts.count == 3 ? parts[2] : nil
         func targetId() -> UInt32? { parts.count >= 2 ? nodeByTestId(parts[1]) : nil }
+        func timed(_ body: () -> Bool) -> Bool {
+          let start = CFAbsoluteTimeGetCurrent()
+          guard body() else { return false }
+          timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+          return true
+        }
         func performAction() -> Bool {
           if op == "shortcut" { return parts.count >= 2 && dispatchAppShortcutSpec(self, parts[1]) }
           guard let id = targetId() else { return false }
           switch op {
-          case "press": return timed { performAccessiblePress(id) }
+          case "press", "bench-press": return timed { performAccessiblePress(id) }
           case "submit": return timed { deliverAppFieldSubmit(self, id) }
           case "type": return timed { postScriptText(id, value ?? "") }
           case "focus": return focusMacNodeById(id, notifyEngine: true)
@@ -969,15 +938,31 @@ final class SessionView: SessionViewBase {
           let delay = DispatchTimeInterval.milliseconds(Int(ms.rounded()))
           DispatchQueue.main.asyncAfter(deadline: .now() + delay) { executeNext() }
           return
-        case "wait-for":
-          guard parts.count == 3, !parts[1].isEmpty, let ms = Int(parts[2]), (1...5000).contains(ms)
+        case "wait-for", "bench-press":
+          guard let count = value.flatMap(Int.init), (1...5000).contains(count), !parts[1].isEmpty
           else {
             missedSteps.append(rawStep)
             continue
           }
+          if op == "bench-press" {
+            // A worker needs room for acknowledgements in its 64-input queue.
+            var run = burst ?? (step: rawStep, sent: 0, ran: 0)
+            let end = macCoreOffMain ? min(count, run.sent + 32) : count
+            run.ran -= takeDroppedMacPresses(self, posting: run.sent < count)
+            for _ in run.sent..<end where performAction() { run.ran += 1 }
+            if macCoreOffMain && run.sent < count {
+              run.ran -= takeDroppedMacPresses(self, posting: false)
+              burst = (rawStep, end, run.ran)
+              continue
+            }
+            stepsRun += run.ran
+            if run.ran < count { missedSteps.append(rawStep) }
+            burst = nil
+            continue
+          }
           if targetId() != nil { break }
           let start = ProcessInfo.processInfo.systemUptime
-          let deadline = DispatchTime.now() + .milliseconds(ms)
+          let deadline = DispatchTime.now() + .milliseconds(count)
           func timeout() {
             let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
             timeouts.append(["test_id": parts[1], "waited_ms": Int(elapsed.rounded())])
@@ -1007,19 +992,6 @@ final class SessionView: SessionViewBase {
           timer.schedule(deadline: deadline)
           timer.activate()
           return
-        case "bench-press":
-          // A burst holds the report until it ends, so bound it like wait-for.
-          guard let count = value.flatMap(Int.init), (1...5000).contains(count) else {
-            missedSteps.append(rawStep)
-            continue
-          }
-          if macCoreOffMain {
-            _ = takeDroppedMacPresses(self)
-            burst = (rawStep, parts[1], count, count, 0)
-          } else {
-            endBurst(rawStep, count: count, ran: press(parts[1], times: count))
-          }
-          continue
         case "resize":
           guard let h = value.flatMap(Double.init), let w = Double(parts[1]), w > 0, h > 0,
             let window
@@ -1072,7 +1044,6 @@ final class SessionView: SessionViewBase {
         "vector_views": views.values.filter { isMacVectorView($0) }.count,
       ]
       if !timeouts.isEmpty { metrics["timeouts"] = timeouts }
-      // The engine's turn happens on another thread, outside every timing.
       if macCoreOffMain { metrics["timing"] = "host" }
       completion(metrics)
     }

@@ -488,27 +488,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     fs::create_dir_all(&bench_dir).unwrap();
     fs::write(
         bench_dir.join("app.contract"),
-        r##"component ListBench:
-  state cursor = 0
-  state batch = 0
-  action nextRow:
-    cursor = cursor + 1
-  action swapDataset:
-    batch = batch + 1
-  view:
-    column width="100%" height="100%" gap=4:
-      row gap=8:
-        button press=nextRow testId="next":
-          text `Cursor ${cursor}`
-        button press=swapDataset testId="swap":
-          text `Batch ${batch}`
-        button press=nextRow testId="tens" disabled=(cursor % 10 == 0):
-          text "To the next ten"
-      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=36 testId="rows":
-        for i in range(1000) key=(batch * 10000 + i):
-          row height=36 padding=6 background-color=(i == cursor ? "#dceaff" : "#ffffff"):
-            text `Batch ${batch} Row ${i} — subject line` font-size=13 color="#111111"
-"##,
+        include_str!("package/ListBench.contract"),
     )
     .unwrap();
     let bench = build_app(&bench_dir, &release_in(out_root.join("list-bench-build")))
@@ -532,17 +512,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     );
     assert_eq!(bench_probe["script"]["timing"], "host", "{bench_probe}");
 
-    // Steps match the presses the engine ran, past the size of the worker's queue.
-    // A button can disable itself on the last repeat or before it.
-    let bursts = run_with_probe_and_script(
-        &bench.executable,
-        &out_root.join("list-bursts.json"),
-        Some("press:next;bench-press:tens:9;bench-press:next:64;bench-press:tens:40;bench-press:absent:40;bench-press:next:5000"),
-    );
-    let missed = serde_json::json!(["bench-press:tens:40", "bench-press:absent:40"]);
-    assert_eq!(bursts["script"]["missed"], missed, "{bursts}");
-    assert_eq!(bursts["script"]["steps"], 5080, "{bursts}");
-    assert!(probe_texts(&bursts).contains(&"Cursor 5080"), "{bursts}");
+    package::check_worker_bursts(&bench.executable, &out_root);
     let median_ms = bench_probe["script"]["median_ms"].as_f64().unwrap_or(999.0);
     let p95_ms = bench_probe["script"]["p95_ms"].as_f64().unwrap_or(999.0);
     let quiet_hits = bench_probe["scroll_quiet_hits"].as_u64().unwrap_or(0);

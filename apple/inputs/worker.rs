@@ -358,11 +358,24 @@ impl WorkerCore {
                 generation,
                 input,
             } => {
-                let Some((_sequence, identity)) =
-                    pop_trimmed(&mut self.meta.0.lock().unwrap().pending_shown)
-                else {
+                let mut meta = self.meta.0.lock().unwrap();
+                let Some((_sequence, identity)) = pop_trimmed(&mut meta.pending_shown) else {
                     return Verdict::WrongSession;
                 };
+                #[cfg(all(exact_host_appkit, exact_native))]
+                {
+                    use exact_scene::NativeEvent;
+                    self.requests.probe_press = _sequence <= meta.appkit.probe_through
+                        && matches!(
+                            *input,
+                            Event::Press { .. }
+                                | Event::Native {
+                                    kind: NativeEvent::Activate | NativeEvent::Navigate,
+                                    ..
+                                }
+                        );
+                }
+                drop(meta);
                 #[cfg(any(exact_mac_selection, exact_mac_replacements))]
                 {
                     self.requests.input_through = Some(_sequence);
@@ -1369,9 +1382,15 @@ worker_ffi! {
     }
 
     unsafe fn exact_worker_back(&mut s) -> bool {
-        s.worker
-            .as_ref()
-            .is_some_and(|w| w.post_reserving_slot(Event::Back).is_ok())
+        #[cfg(all(exact_host_appkit, exact_native))]
+        let mut meta = s.meta.0.lock().unwrap();
+        let posted = s.worker.as_ref().is_some_and(|w| w.post_reserving_slot(Event::Back).is_ok());
+        // Toolbar Back has no shown identity. Its inputs run in posting order.
+        #[cfg(all(exact_host_appkit, exact_native))]
+        if posted && meta.appkit.probe_through == Sequence::MAX {
+            meta.appkit.probe_backs += 1;
+        }
+        posted
     }
 
     unsafe fn exact_worker_dismiss_modal(&mut s, modal_root_visit: u64, _count: u32) -> bool {
