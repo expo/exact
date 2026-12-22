@@ -15,7 +15,10 @@ fn only_shortcuts_and_reloadable_windows_link_key_commands() {
         let mut source = String::new();
         hooks.emit(&mut source);
         let commands = source.contains("override var keyCommands");
-        assert_eq!(source.contains("UIMenuSystem.main.setNeedsRebuild()"), commands);
+        assert_eq!(
+            source.contains("UIMenuSystem.main.setNeedsRebuild()"),
+            commands
+        );
         commands
     };
     assert!(!crate::selection::native_hints(&keys));
