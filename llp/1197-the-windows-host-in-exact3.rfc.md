@@ -6208,7 +6208,11 @@ The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
 At the next opportunity, flush a sibling file, check the original content
 and replace the file. Keep a displaced version if it changed during
-replacement. A new file must still be absent. Only a successful write
+replacement. Name the draft `Draft-<id>.md.pending` and the displaced
+copy `Draft-<id>.md.previous`. [Keep both out of folder search](../host/windows/form/tests/edits/mod.rs)
+and its Markdown file count, even during a save. Leave names like
+`Draft-notes.md` available to the writer. A new file must still be
+absent. Only a successful write
 acknowledges the field revision. Finish queued input before closing.
 In a file-backed window, Ctrl+S queues a save behind pending input.
 Give the text service first refusal and ignore held-key repeats.
