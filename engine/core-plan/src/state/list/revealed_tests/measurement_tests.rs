@@ -2,6 +2,38 @@ use super::*;
 use crate::lists::index::work::entries;
 use crate::state::work_tests::allocation_work;
 
+#[cfg(exact_host_appkit)]
+#[test]
+fn mac_nearest_reveal_keeps_the_clip_covered_when_selection_reverses() {
+    let mut s = boot(
+        r#"component App:
+  state selected = 0
+  action select(i: number):
+    selected = i
+  view:
+    list id="threads" testId="threads" listStyle="none" virtualized=true estimated-item-height=20 height=196 width=120:
+      for i in range(80) key=i:
+        view height=20 background-color=(i == selected ? "blue" : "white")
+"#,
+    );
+    let id = s.target("threads").unwrap();
+    settle(&mut s, id, 0.);
+    // Repainting each selection invalidates row measurements. AppKit can
+    // move down inside the quiet interval without reporting its position.
+    for row in (1..=30).chain((22..30).rev()) {
+        let key = Value::Number(f64::from(row));
+        s.action(ActionsId(0), core::slice::from_ref(&key)).unwrap();
+        s.reveal_row("threads", &key, "nearest", None)
+            .unwrap()
+            .unwrap();
+        drain(&mut s);
+    }
+    // Row 30 leaves the clip at 424..620. Moving back to row 22 keeps
+    // that clip in place, including the bottom of row 21.
+    let mounted = mounted_rows(&s, id);
+    assert!((21..=30).all(|i| mounted.contains(&i)), "{mounted:?}");
+}
+
 #[test]
 fn a_keyed_reveal_counts_prepended_heights_once() {
     let source = r#"component App:

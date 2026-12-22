@@ -360,11 +360,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let height = f64::from(port.height);
             let top = top + f64::from(port.padding[0]);
             let end = top + index.height(pos)? - height;
+            let nearest = |at: f64| at.clamp(top.min(end), top.max(end));
             let target = match block {
                 "center" => (top + end) / 2.,
                 "end" => end,
-                "nearest" if canvas || session.hostless_lists() => {
-                    list.observed_offset.clamp(top.min(end), top.max(end))
+                "nearest" if canvas || session.hostless_lists() => nearest(list.observed_offset),
+                // AppKit can move within the prepared rows without reporting each step.
+                "nearest" if cfg!(exact_host_appkit) && !force => {
+                    nearest(list.offset + index.leading())
                 }
                 "nearest" if top >= list.offset + index.leading() => end,
                 _ => top + offset,
