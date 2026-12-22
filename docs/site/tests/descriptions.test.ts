@@ -325,12 +325,18 @@ test('recipeLead, recipeIndex, and recipeProblems enforce recipe leads, headings
   ].join('\n'));
 
   const validLead = 'Keep one value on disk across launches with a persisted field.';
-  expect(recipeProblems('Recipe: a remembered setting', validLead, validLead)).toEqual([]);
-  expect(recipeProblems('Recipe: Android widgets', validLead, `${validLead} [Docs](https://exact.expo.dev/docs).`)).toEqual([]);
-  expect(recipeProblems('Recipe: Sign in with Apple', validLead, validLead)).toEqual([]);
-  expect(recipeProblems('Recipe: Tabs', validLead, validLead)).toHaveLength(1);
-  expect(recipeProblems('Recipe: a remembered setting', 'Too short.', 'Too short.')).toHaveLength(1);
-  expect(recipeProblems('Recipe: a remembered setting', validLead, 'Keep one value with [persisted-setting.md](persisted-setting.md) across launches.')).toEqual([
-    'the paragraph under the title is reused on /docs/recipes and cannot contain relative links; move links into a later paragraph',
-  ]);
+  expect(recipeProblems('Recipe: a remembered setting', validLead)).toEqual([]);
+  expect(recipeProblems('Recipe: Android widgets', validLead)).toEqual([]);
+  expect(recipeProblems('Recipe: Sign in with Apple', validLead)).toEqual([]);
+  expect(recipeProblems('Recipe: Tabs', validLead)).toHaveLength(1);
+  expect(recipeProblems('Recipe: a remembered setting', 'Too short.')).toHaveLength(1);
+
+  const checkLead = (text: string) => recipeProblems('Recipe: a setting', validLead, marked.lexer(text)[0]);
+  expect(checkLead('Read [the docs](https://exact.expo.dev/docs).')).toEqual([]);
+  expect(checkLead('Write `[text](guide.md)` to create a link.')).toEqual([]);
+  for (const link of ['[setting](persisted-setting.md)', '[the guide](guide.md "Details")', '**[this section](#settings)**']) {
+    expect(checkLead(link)).toEqual([
+      'the paragraph under the title is reused on /docs/recipes and cannot contain relative links; move links into a later paragraph',
+    ]);
+  }
 });

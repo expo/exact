@@ -332,9 +332,12 @@ for (const declared of versionInputs) {
     console.error(descriptionProblems.join('\n'));
     process.exit(1);
   }
-  const problems = docs
-    .filter(d => isRecipe(d.nav.source) || d.nav.source.startsWith('recipes/'))
-    .flatMap(d => recipeProblems(d.title, isRecipe(d.nav.source) ? (d.lead ? d.description : '') : undefined, isRecipe(d.nav.source) ? d.lead?.raw : undefined).map(problem => `${input.sourcePrefix}${d.nav.source}: ${problem}`));
+  const problems = docs.flatMap(({ nav, title, lead, description }) => {
+    const recipe = isRecipe(nav.source);
+    if (!recipe && !nav.source.startsWith('recipes/')) return [];
+    const summary = recipe ? (lead ? description : '') : undefined;
+    return recipeProblems(title, summary, lead).map(problem => `${input.sourcePrefix}${nav.source}: ${problem}`);
+  });
   if (problems.length) {
     console.error(problems.join('\n'));
     process.exit(1);

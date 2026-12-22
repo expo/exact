@@ -8,7 +8,11 @@ const LEAD_MIN = 40;
 const LEAD_MAX = 180;
 const TITLE_NAMES = ['Android', 'Sign in with Apple'];
 const TARGETS_LINE = /^\*\*Targets\*\*(?:\s|$)/;
-const RELATIVE_LINK = /\]\((?!https?:\/\/|mailto:|#)[^)\s]+\)/;
+
+function hasRelativeLink(token: Token): boolean {
+  if (token.type === 'link' || token.type === 'image') return !/^(?:https?:\/\/|mailto:)/i.test(token.href);
+  return 'tokens' in token && !!token.tokens?.some(hasRelativeLink);
+}
 
 export const isRecipe = (source: string) => source.startsWith(RECIPE_SOURCE);
 
@@ -29,7 +33,7 @@ export function recipeIndex(recipes: { source: string; tokens: Token[] }[]): str
   }).join('\n');
 }
 
-export function recipeProblems(title: string, lead?: string, rawLead?: string): string[] {
+export function recipeProblems(title: string, lead?: string, paragraph?: Token): string[] {
   const problems: string[] = [];
   const phrase = title.slice('Recipe: '.length);
   const named = TITLE_NAMES.some(name => phrase.startsWith(name));
@@ -39,7 +43,7 @@ export function recipeProblems(title: string, lead?: string, rawLead?: string): 
   if (lead !== undefined && (lead.length < LEAD_MIN || lead.length > LEAD_MAX)) {
     problems.push(`the paragraph under the title is the page's description: write ${LEAD_MIN} to ${LEAD_MAX} characters that say what the recipe builds (now ${lead.length})`);
   }
-  if (rawLead !== undefined && RELATIVE_LINK.test(rawLead)) {
+  if (paragraph && hasRelativeLink(paragraph)) {
     problems.push('the paragraph under the title is reused on /docs/recipes and cannot contain relative links; move links into a later paragraph');
   }
   return problems;
