@@ -999,6 +999,7 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
     });
 
     expect(result.copiedRepoDocs.length).toBeGreaterThan(0);
+    expect(result.copiedRepoDocs).toContain('contract/reference/docs/recipes/tabs.md');
     expect(result.copiedSitePages).toContain('pages/start.md');
     for (const repoPath of result.copiedRepoDocs) {
       expect(existsSync(join(result.targetDir, '@main', repoPath))).toBe(true);
@@ -1008,6 +1009,8 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
     }
     const frozenNav = readFileSync(join(result.targetDir, 'navigation.ts'), 'utf8');
     expect(frozenNav).toContain('"/docs/start"');
+    expect(frozenNav).toContain('"/docs/recipes"');
+    expect(frozenNav).toContain('"/docs/recipes/tabs"');
     expect(frozenNav).not.toContain('site/pages/agents.md');
     expect(frozenNav).not.toContain('site/pages/home.md');
     expect(frozenNav).not.toContain('site/fixtures/components.md');

@@ -889,13 +889,32 @@ component App(ready: bool, a: string, b: string):
 
 #[test]
 fn canonical_format_keeps_a_json_answer_on_its_line() {
-    let source = "answer fetch \"https://a.test/x\" method GET with 200 {\"title\":\"Breakfast\"}\n\ntest \"it loads\":\n  tap \"reload\"\n";
+    let source = concat!(
+        "answer fetch \"https://a.test/x\" method GET with 200 {\"title\":\"Breakfast\"}\n",
+        "answer call \"save\" with {\"ok\":true}\n",
+        "answer source \"load\" with {\"count\":1}\n\n",
+        "test \"it loads\":\n",
+        "  request POST \"/items\" {\"title\":\"Milk\"} as grace expect 201\n",
+        "  tap \"reload\"\n",
+    );
     let canonical = format_canonical(source).unwrap();
     assert_eq!(
         canonical,
-        source.replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
+        source
+            .replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
+            .replace("{\"ok\":true}", "{ \"ok\": true }")
+            .replace("{\"count\":1}", "{ \"count\": 1 }")
+            .replace("{\"title\":\"Milk\"}", "{ \"title\": \"Milk\" }")
     );
     assert_eq!(format_canonical(&canonical).unwrap(), canonical);
+
+    let route =
+        "routes nav\n  answer \"/a\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
+    let formatted_route = format_canonical(route).unwrap();
+    assert!(
+        formatted_route.contains("answer \"/a\":"),
+        "{formatted_route}"
+    );
 }
 
 #[test]

@@ -259,6 +259,7 @@ export const redirects: Record<string, string> = {
   '/recipes/combobox': '/docs/recipes/combobox',
   '/recipes/content-design': '/docs/recipes/content-design',
   '/recipes/convex': '/docs/exact2/recipes/convex',
+  '/recipes/corner-overlay': '/docs/recipes/corner-overlay',
   '/recipes/dates-and-days': '/docs/recipes/dates-and-days',
   '/recipes/declared-source': '/docs/recipes/declared-source',
   '/recipes/device': '/docs/packages#exactdevice',

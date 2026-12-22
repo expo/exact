@@ -2,8 +2,8 @@
 
 `app.test.contract` drives `testId`s in fresh hostless sessions (`exact test`,
 `exact verify`). Each test starts with empty storage after its
-first data lands. Against
-[Start here](../start-here.md)'s Groceries:
+first data lands. For example, against a groceries list app (see
+[Test an app](../../../../docs/site/pages/testing.md)):
 
 ```contract-test
 test "a repeat is refused and keeps its text; the list survives a relaunch":

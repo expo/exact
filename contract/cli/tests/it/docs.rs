@@ -693,10 +693,7 @@ fn recipe_sources() -> Vec<(String, String)> {
             .doc
             .parent()
             .is_some_and(|dir| dir.ends_with("recipes"));
-        let slate = matches!(
-            block.info.as_str(),
-            "contract" | "contract app.contract" | "contract-test"
-        );
+        let slate = block.is_app() || block.language() == "contract-test";
         if !recipe || !slate {
             continue;
         }

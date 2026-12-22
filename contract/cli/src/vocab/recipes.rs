@@ -133,9 +133,41 @@ pub fn recipe(name: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn without_banner(text: &'static str) -> &'static str {
-    match text.split_once("-->\n\n") {
-        Some((banner, body)) if banner.starts_with("<!--") => body,
+    let Some(rest) = text.strip_prefix("<!-- Published on exact.expo.dev") else {
+        return text;
+    };
+    match rest.split_once("-->") {
+        Some((banner, body)) if !banner.contains('\n') => {
+            body.trim_start_matches([' ', '\t', '\r', '\n'])
+        }
         _ => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_banner;
+
+    #[test]
+    fn without_banner_strips_only_a_leading_published_notice() {
+        assert_eq!(
+            without_banner("<!-- Published on exact.expo.dev. -->\n\n# Recipe: a\n"),
+            "# Recipe: a\n"
+        );
+        assert_eq!(
+            without_banner(
+                "<!-- Published on exact.expo.dev. -->\n# Recipe: a\n<!-- check: app -->\n\nbody\n"
+            ),
+            "# Recipe: a\n<!-- check: app -->\n\nbody\n"
+        );
+        assert_eq!(
+            without_banner("<!-- Published on exact.expo.dev. -->\r\n\r\n# Recipe: a\r\n"),
+            "# Recipe: a\r\n"
+        );
+        let non_banner = "<!-- check: app -->\n\n# Recipe: a\n";
+        assert_eq!(without_banner(non_banner), non_banner);
+        let unclosed = "<!-- Published on exact.expo.dev.\n# Recipe: a\n<!-- check: app -->\n\n";
+        assert_eq!(without_banner(unclosed), unclosed);
     }
 }
 

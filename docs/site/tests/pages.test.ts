@@ -125,6 +125,18 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
   }
 });
 
+test('Exact 3 recipes serve HTML and Markdown, redirect legacy aliases, and rewrite redirected recipe links', async () => {
+  expect(await get('/docs/recipes')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/recipes/tabs')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes/tabs.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/recipes')).toMatchObject({ status: 301, location: '/docs/recipes' });
+  expect(await get('/recipes/corner-overlay')).toMatchObject({ status: 301, location: '/docs/recipes/corner-overlay' });
+  const listRowsMd = await Bun.file(resolve(site, 'dist.pages/docs/recipes/list-rows.md')).text();
+  expect(listRowsMd).toContain(`${siteConfig.origin}/docs/learn/data.md#save-a-small-value`);
+  expect(listRowsMd).not.toContain('github.com/expo/exact/blob/');
+});
+
 test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {
   const asksMarkdown = { Accept: 'text/markdown, text/html;q=0.8' };
   expect(await get('/docs', asksMarkdown)).toEqual({ status: 200, type: 'text/markdown', location: null });

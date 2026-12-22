@@ -14,7 +14,7 @@ import { repoLinkResolves, repoLinkUrl, resolveAnchor, routeName, routeNamer, sl
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { siteOverview } from './page-lists.ts';
 import { stripPublishedBanner } from './public-hygiene.ts';
-import { isRecipe, RECIPE_PATH, recipeIndex, recipeLead, recipeProblems } from './recipes.ts';
+import { isRecipe, RECIPE_PATH, RECIPE_SOURCE, recipeIndex, recipeLead, recipeProblems } from './recipes.ts';
 import { renderBlocksHtml, type Block } from './render-blocks.ts';
 import { promptOf } from './prompts.ts';
 import { defaultVersionLabel, imageSource, localImagePath, repoPath, versionIdProblems } from './snapshot-version.ts';
@@ -334,7 +334,7 @@ for (const declared of versionInputs) {
   }
   const problems = docs
     .filter(d => isRecipe(d.nav.source) || d.nav.source.startsWith('recipes/'))
-    .flatMap(d => recipeProblems(d.title, isRecipe(d.nav.source) ? (d.lead ? d.description : '') : undefined).map(problem => `${input.sourcePrefix}${d.nav.source}: ${problem}`));
+    .flatMap(d => recipeProblems(d.title, isRecipe(d.nav.source) ? (d.lead ? d.description : '') : undefined, isRecipe(d.nav.source) ? d.lead?.raw : undefined).map(problem => `${input.sourcePrefix}${d.nav.source}: ${problem}`));
   if (problems.length) {
     console.error(problems.join('\n'));
     process.exit(1);
@@ -342,10 +342,12 @@ for (const declared of versionInputs) {
 
   const bySource = new Map<string, Doc>();
   const byRepoPath = new Map<string, Doc>();
+  const byPath = new Map<string, Doc>();
   for (const d of docs) {
     if (!bySource.has(d.nav.source)) bySource.set(d.nav.source, d);
     const rel = repoPath(d.nav.source);
     if (!byRepoPath.has(rel)) byRepoPath.set(rel, d);
+    if (!byPath.has(d.nav.path)) byPath.set(d.nav.path, d);
   }
 
   const target = (href: string, from: string, record = true): string => {
@@ -359,6 +361,32 @@ for (const declared of versionInputs) {
     const source = path ? posix.join(posix.dirname(from), path) : from;
     const doc = bySource.get(source) ?? (source.startsWith('@main/') ? byRepoPath.get(repoPath(source)) : undefined);
     if (!doc) {
+      if (isRecipe(source) && source.endsWith('.md')) {
+        const recipePath = RECIPE_PATH + source.slice(RECIPE_SOURCE.length, -'.md'.length);
+        const redirected = Object.hasOwn(redirects, recipePath) ? redirects[recipePath] : undefined;
+        if (redirected) {
+          const splitAt = redirected.indexOf('#');
+          const destPath = splitAt < 0 ? redirected : redirected.slice(0, splitAt);
+          const destAnchor = splitAt < 0 ? '' : redirected.slice(splitAt + 1);
+          const lookupPath = input.archived && versionOfPath(destPath) === LATEST_VERSION
+            ? prefixVersionPath(destPath, input.id)
+            : destPath;
+          const destDoc = byPath.get(lookupPath);
+          if (destDoc) {
+            const want = destAnchor || (anchor ? slugger()(anchor) : '');
+            const resolved = resolveAnchor(destDoc.nav.path, !!destDoc.nav.split, destDoc.anchors, want, SKIPPED_SECTIONS);
+            if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok });
+            return resolved.href;
+          }
+          if (input.archived && docs.some(d => d.nav.split && d.sections.some(s => `${d.nav.path}/${s.anchor}` === lookupPath))) {
+            return destAnchor ? `${lookupPath}#${destAnchor}` : lookupPath;
+          }
+          if (!input.archived) {
+            if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: true });
+            return redirected;
+          }
+        }
+      }
       const rel = repoPath(source);
       if (input.archived) return `${repoUrl}/${rel}${anchor ? `#${anchor}` : ''}`;
       const escapedMain = from.startsWith('@main/') && !source.startsWith('@main/');

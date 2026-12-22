@@ -63,7 +63,7 @@ test "a refused save says why, and OK keeps the draft":
   is not for long text, which belongs in a sheet. A long one still scrolls in its own box
   where the host draws the alert (the web, Linux), its title and OK in view.
 - The button has no `press`: it only closes. Give it one and the dialog is a
-  confirmation, which needs its Cancel ([confirm](../contract-for-agents.md#a-confirmation)).
+  confirmation, which needs its Cancel ([dialogs, menus and sheets](../../../../docs/site/pages/interactions.md#dialogs-menus-and-sheets)).
 - On iOS, an error that arrives while another confirmation is open waits until that
   confirmation closes. Waiting alerts appear in request order; `close(id)` cancels a
   waiting alert, and a removed dialog never presents later. Waiting alerts appear before

@@ -4,7 +4,7 @@ import { RECIPE_FOLDER, RECIPE_PATH, RECIPE_SOURCE } from '../tools/recipes.ts';
 import type { NavPage } from './navigation.ts';
 import { redirects } from './redirects.ts';
 
-const routeOf = (name: string) => name.split('-').reduce((route, word) => route + word[0].toUpperCase() + word.slice(1), 'recipe');
+const routeOf = (name: string) => name.split('-').filter(Boolean).reduce((route, word) => route + word[0].toUpperCase() + word.slice(1), 'recipe');
 
 export const recipePages: NavPage[] = readdirSync(resolve(import.meta.dir, '../../..', RECIPE_FOLDER))
   .filter(file => file.endsWith('.md'))
