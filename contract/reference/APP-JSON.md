@@ -280,7 +280,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.calendar-write-only <key>`: iOS `NSCalendarsWriteOnlyAccessUsageDescription`; Android `READ_CALENDAR`, `WRITE_CALENDAR`.
 - `device.local-network <key>`: iOS `NSLocalNetworkUsageDescription`.
 - `device.local-auth <key>`: iOS `NSFaceIDUsageDescription`; Android `USE_BIOMETRIC`.
-- `device.midi <key>` clears the grant warning when the purpose string exists. MIDI remains unavailable in the beta.
+- `device.midi <key>`: no iOS key or Android permission.
 - `device.motion <key>`: no iOS key or Android permission.
 - `device.background-sync`: no iOS key or Android permission.
 - `device.periodic-background-sync`: no iOS key or Android permission.
