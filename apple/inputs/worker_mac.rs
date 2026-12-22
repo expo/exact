@@ -86,9 +86,7 @@ pub unsafe extern "C" fn exact_worker_create_mac_window(
         measure,
         drop_fn,
     });
-    let Some(app) = exact_apple_session::retain_app(app) else {
-        return ptr::null_mut();
-    };
+    let_or_return!(Some(app) = exact_apple_session::retain_app(app) => ptr::null_mut());
     let session = WorkerSession::start(
         move |mailbox| {
             let platform = match create {
@@ -126,9 +124,7 @@ struct WindowIntents {
 impl WorkerCore {
     pub(super) fn publish_window_intents(&mut self) -> bool {
         let pending = self.loaded.engine.take_window_intents();
-        if pending.is_empty() {
-            return false;
-        }
+        return_if!(pending.is_empty() => false);
         let mut meta = self.meta.0.lock().unwrap();
         let queue = &mut meta.appkit.windows.get_or_insert_default().pending;
         let first = queue.is_empty();
@@ -137,35 +133,33 @@ impl WorkerCore {
     }
 }
 
-/// # Safety
-/// Main owns the session and writable out parameters. Only main replaces the
-/// output strings. Their storage remains valid until the next take or teardown.
-#[cfg(all(exact_host_appkit, exact_core_product))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_take_window_intent(
-    raw: *mut c_void,
-    url: *mut *const u8,
-    url_len: *mut usize,
-    target: *mut *const u8,
-    target_len: *mut usize,
-    flag: *mut bool,
-    epoch: *mut u64,
-) -> u32 {
-    let session = &*raw.cast::<WorkerSession>();
-    let mut meta = session.meta.0.lock().unwrap();
-    let Some(windows) = meta.appkit.windows.as_mut() else {
-        return 0;
-    };
-    exact_apple_session::write_window_intent_out(
-        &mut windows.output,
-        windows.pending.pop_front(),
-        url,
-        url_len,
-        target,
-        target_len,
-        flag,
-        epoch,
-    )
+worker_ffi! {
+    /// # Safety
+    /// Main owns the session and writable out parameters. Only main replaces the
+    /// output strings. Their storage remains valid until the next take or teardown.
+    #[cfg(all(exact_host_appkit, exact_core_product))]
+    unsafe fn exact_worker_take_window_intent(
+        &session,
+        url: *mut *const u8,
+        url_len: *mut usize,
+        target: *mut *const u8,
+        target_len: *mut usize,
+        flag: *mut bool,
+        epoch: *mut u64,
+    ) -> u32 {
+        let mut meta = session.meta.0.lock().unwrap();
+        let_or_return!(Some(windows) = meta.appkit.windows.as_mut() => 0);
+        exact_apple_session::write_window_intent_out(
+            &mut windows.output,
+            windows.pending.pop_front(),
+            url,
+            url_len,
+            target,
+            target_len,
+            flag,
+            epoch,
+        )
+    }
 }
 
 #[cfg(exact_host_appkit)]
@@ -264,9 +258,7 @@ impl WorkerSession {
         (refused, full): (i32, i32),
         send: impl FnOnce(&Worker<WorkerCore>) -> Result<u64, Verdict>,
     ) -> i32 {
-        let Some(worker) = &self.worker else {
-            return refused;
-        };
+        let_or_return!(Some(worker) = &self.worker => refused);
         match send(worker) {
             Ok(_) => 1,
             Err(Verdict::QueueFull) => full,
@@ -344,6 +336,11 @@ impl WorkerCore {
                 let request = (request != 0).then_some(request);
                 match kind {
                     NativeEvent::Contextmenu => menu = request,
+                    // An activated shortcut carries the ordered key request above its focus interval.
+                    #[cfg(exact_mac_text_export)]
+                    NativeEvent::Activate if request.is_some_and(|r| r >> 32 != 0) => {
+                        self.requests.shortcut = request.map(|r| r >> 32);
+                    }
                     // Even a stale listener must release the following key.
                     NativeEvent::Key if request.is_some() => self.requests.shortcut = request,
                     _ => {}
@@ -701,16 +698,10 @@ mod reader {
             };
             let (session, source) = {
                 let meta = self.meta.0.lock().unwrap();
-                let Some(frame) = meta.appkit.visible.as_ref() else {
-                    return false;
-                };
+                let_or_return!(Some(frame) = meta.appkit.visible.as_ref() => false);
                 let readers = &frame.readers;
-                if !readers.documents.contains_key(&target.node) {
-                    return true;
-                }
-                let Some(doc) = readers.lookup(readers.session, *target) else {
-                    return false;
-                };
+                return_if!(!readers.documents.contains_key(&target.node) => true);
+                let_or_return!(Some(doc) = readers.lookup(readers.session, *target) => false);
                 (readers.session, doc.source.clone())
             };
             self.loaded
@@ -768,9 +759,7 @@ mod reader {
         ) -> i32 {
             let target = *target;
             let current = worker.frame_value(|frame| frame.readers.lookup(session, target).cloned());
-            let Some(document) = current.filter(|doc| doc.number == document) else {
-                return 0;
-            };
+            let_or_return!(Some(document) = current.filter(|doc| doc.number == document) => 0);
             let size = ReaderSize {
                 session,
                 target,
@@ -819,17 +808,13 @@ pub(super) struct KeyCompletion {
 #[cfg(any(exact_native, test))]
 impl KeyCompletion {
     pub(super) fn needs_wake(&mut self, request: u64) -> bool {
-        if self.ready == Some(request) {
-            return false;
-        }
+        return_if!(self.ready == Some(request) => false);
         self.waiting = Some(request);
         true
     }
 
     pub(super) fn finish(&mut self, request: u64) -> bool {
-        if self.waiting == Some(request) {
-            return true;
-        }
+        return_if!(self.waiting == Some(request) => true);
         self.ready = Some(request);
         false
     }
@@ -950,9 +935,7 @@ pub unsafe extern "C" fn exact_worker_picker_accepts(
     bytes: *const u8,
     len: usize,
 ) -> bool {
-    let Some(kind) = exact_scene::Kind::of(kind) else {
-        return false;
-    };
+    let_or_return!(Some(kind) = exact_scene::Kind::of(kind) => false);
     exact_apple_session::captured_session::read(bytes, len)
         .is_ok_and(|text| CoreEngine::picker_accepts(kind, text, &*bounds))
 }
@@ -1157,18 +1140,12 @@ worker_ffi! {
         }
         let meta = s.meta.0.lock().unwrap();
         #[cfg(exact_mac_modules)]
-        if _modules && !meta.appkit.modules.settled() {
-            return false;
-        }
+        return_if!(_modules && !meta.appkit.modules.settled() => false);
         #[cfg(exact_mac_calls)]
-        if !meta.appkit.calls.is_empty() {
-            return false;
-        }
+        return_if!(!meta.appkit.calls.is_empty() => false);
         // A focus command can still commit another field after the frame is acknowledged.
         #[cfg(exact_native)]
-        if !meta.appkit.updates.is_empty() {
-            return false;
-        }
+        return_if!(!meta.appkit.updates.is_empty() => false);
         !meta.closed && meta.error.is_none() && meta.appkit.pending.is_none()
     }
 }
@@ -1182,9 +1159,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     session: *mut c_void,
 ) -> bool {
     let s = &mut *session.cast::<WorkerSession>();
-    let Some(worker) = &s.worker else {
-        return false;
-    };
+    let_or_return!(Some(worker) = &s.worker => false);
     #[cfg(exact_mac_modules)]
     if exact_apple_session::mac_calls::take_worker_modules(raw, |push| {
         push(&mut s.meta.0.lock().unwrap().appkit.modules.inbox);
@@ -1350,12 +1325,9 @@ worker_ffi! {
         out: *mut exact_apple_session::NavigationClearance,
     ) -> bool {
         session.frame_value(|frame| {
-            if frame.revision != revision {
-                return false;
-            }
-            let Some((_, value)) = frame.clearance.iter().find(|(id, _)| *id == node) else {
-                return false;
-            };
+            return_if!(frame.revision != revision => false);
+            let entry = frame.clearance.iter().find(|(id, _)| *id == node);
+            let_or_return!(Some((_, value)) = entry => false);
             *out = *value;
             true
         })
@@ -1378,28 +1350,22 @@ worker_ffi! {
         }
         status
     }
-}
 
-/// # Safety
-/// The caller owns the live AppKit worker. Both reports are readable for this call.
-#[cfg(all(exact_native, exact_host_appkit))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_update_sheet(
-    raw: *mut c_void,
-    owner: ContentOwnerId,
-    report: *const OwnerSample,
-    geometry: *const exact_engine_api::SheetGeometry,
-) -> i32 {
-    let (Some(&report), Some(&geometry)) = (report.as_ref(), geometry.as_ref()) else {
-        return -1;
-    };
-    let session = &mut *raw.cast::<WorkerSession>();
-    session.post_window("sheet update", (-1, -2), |worker| {
-        worker.update_sheet(owner, report, geometry)
-    })
-}
+    /// # Safety
+    /// The caller owns the live AppKit worker. Both reports are readable for this call.
+    #[cfg(all(exact_native, exact_host_appkit))]
+    unsafe fn exact_worker_update_sheet(
+        &mut session,
+        owner: ContentOwnerId,
+        report: *const OwnerSample,
+        geometry: *const exact_engine_api::SheetGeometry,
+    ) -> i32 {
+        let_or_return!((Some(&report), Some(&geometry)) = (report.as_ref(), geometry.as_ref()) => -1);
+        session.post_window("sheet update", (-1, -2), |worker| {
+            worker.update_sheet(owner, report, geometry)
+        })
+    }
 
-worker_ffi! {
     /// # Safety
     /// The session is live, cursor initialized, and all outputs writable.
     #[cfg(all(exact_native, exact_host_appkit))]
@@ -1410,9 +1376,8 @@ worker_ffi! {
         fields: *mut u8,
         prior: *mut ScrollMeasurement,
     ) -> i32 {
-        let Some(target) = session.frame_value(|f| f.scroll_targets.get(*cursor).copied()) else {
-            return 0;
-        };
+        let next = session.frame_value(|f| f.scroll_targets.get(*cursor).copied());
+        let_or_return!(Some(target) = next => 0);
         *cursor += 1;
         exact_apple_session::write_scroll_target(target, out, fields, prior)
     }
