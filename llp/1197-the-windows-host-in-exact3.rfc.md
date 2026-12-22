@@ -483,7 +483,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   passage. A new query ends that visit and selects the first result.
   Allow clipboard writing and text export. Save only the selected
   body to a new Markdown file. Use the original message number in
-  the suggested name.
+  the suggested name. Cancel a held Copy text or Save note when
+  selection changes. [Check](../host/windows/tests/chat/app.rs)
+  that a fresh click acts on the newly selected message.
   Key the detail pane by message number so a new message opens at
   the top. Focus its scroll box on selection and after closing a
   picture. Page Up and Page Down move that pane independently of
@@ -907,6 +909,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     bounds for display, copy and paste without mounting hidden cells.
     Even a single-cell row or column requires a matching paste. Escape
     reveals the active cell. Start the next arrow selection from it.
+  - Cancel a held Copy when the range, formula view or applied edits
+    change. For Save a copy, track only the applied edits. [Check
+    both releases and fresh clicks](../host/windows/tests/sheet/history.rs).
   - In the selection status, sum displayed numbers in row order.
     Show their average and count. Use the same values in formula
     view. Keep the selection count for a range without numbers and

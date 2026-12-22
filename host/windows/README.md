@@ -577,6 +577,12 @@ same file before releasing the mouse. The button stays mounted so a
 second arrow key can move the selection again. Use the entry key,
 without putting the name or contents in the ID.
 
+Choose the parts of the ID that determine what leaves the app.
+[Chat](../../apps/chat/app.contract) uses the original message
+number. [Sheet](../../apps/sheet/app.contract) copies a range, so
+it includes the range address, formula view and edit position.
+Saving the whole table needs just the edit position.
+
 Use a keyed region when the whole control should be replaced.
 [Local Chat](../../apps/local-chat/app.contract) gives each review a
 version so a press on an earlier review cannot send the new message.
