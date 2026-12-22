@@ -171,7 +171,8 @@ private final class GlassEffectView: UIVisualEffectView {
         backdrop.layer.setValue(window.traitCollection.displayScale, forKey: "scale")
       }
     }
-    for subview in subviews where subview !== backdrop && subview !== contentView && subview.alpha != 0 {
+    for subview in subviews
+    where subview !== backdrop && subview !== contentView && subview.alpha != 0 {
       subview.alpha = 0
     }
   }

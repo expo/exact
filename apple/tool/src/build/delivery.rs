@@ -149,14 +149,36 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     let (cfg, _) = exact_delivery::DeliveryBootstrap::parse_and_validate(&raw)
         .map_err(|e| format!("invalid {file}: {e}; fix the signed root or delivery.json fields"))?;
     use exact_module_schema::local::Release;
-    if cfg
+    reject_if!(cfg
         .linked_capabilities
         .iter()
-        .any(|item| item.starts_with(Release::CAPABILITY_PREFIX))
-    {
-        return Err("delivery.json cannot grant native module capabilities; these come from the linked providers".into());
-    }
+        .any(|item| item.starts_with(Release::CAPABILITY_PREFIX)) =>
+        "delivery.json cannot grant native module capabilities; these come from the linked providers".into());
     Ok(Some(cfg))
+}
+
+/// Records the Mac host features a build linked in its bundled `delivery.json`, bound to the
+/// `plan.bin` it ships. The installed app and the signer refuse an update whose list names a
+/// feature the installed executable lacks (LLP 1172.014 E2).
+pub fn record_mac_host<'a>(
+    bootstrap: &[u8],
+    linked: impl IntoIterator<Item = &'a str>,
+    plan: &[u8],
+) -> Result<Vec<u8>> {
+    use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
+    let mut cfg: DeliveryBootstrap =
+        serde_json::from_slice(bootstrap).map_err(|e| e.to_string())?;
+    let caps = &mut cfg.linked_capabilities;
+    if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
+        return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
+    }
+    caps.insert(MAC_HOST.into());
+    caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
+    caps.insert(format!("{MAC_PLAN}{:x}", Sha256::digest(plan)));
+    let bytes = serde_json::to_vec(&cfg).map_err(|e| format!("serialize delivery.json: {e}"))?;
+    DeliveryBootstrap::parse_and_validate(&bytes)
+        .map_err(|e| format!("generated delivery.json: {e}"))?;
+    Ok(bytes)
 }
 
 pub(crate) fn check_ios(
@@ -235,9 +257,8 @@ pub(super) fn stage_bundle_assets(
         if let Some(bytes) = bytes {
             fs::write(&path, bytes).map_err(|e| e.to_string())?;
         } else if let Err(error) = fs::remove_file(&path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!("could not remove stale {name} ({error})").into());
-            }
+            reject_if!(error.kind() != std::io::ErrorKind::NotFound =>
+                "could not remove stale {name} ({error})");
         }
     }
     Ok(())
@@ -307,11 +328,8 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 pub(super) struct AccountArchive<'a> {
     pub catalogue: &'a str,
     pub paged: bool,
-    pub images: bool,
-    pub sources: bool,
-    pub files: bool,
-    pub clipboard: bool,
-    pub gestures: bool,
+    pub origin: &'a origin::Origin,
+    pub button_hints: bool,
 }
 
 /// Builds the opt-in link unit `exact-apple-<unit>` (`delivery`, `auth` or `account-origin`)
@@ -340,20 +358,19 @@ pub(super) fn build_archive(
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
     let mut flags = Vec::new();
-    catalogue_flags(&mut flags, catalogue, account.is_some_and(|a| a.images));
-    if account.is_some_and(|a| a.clipboard) {
-        args.extend(strings(&[
-            "--features",
-            "exact-apple-session/clipboard-writer",
-        ]));
-    }
-    if account.is_some_and(|a| a.gestures) {
-        args.extend(strings(&["--features", "exact-apple-session/gestures"]));
-    }
-    if account.is_some_and(|a| a.files) {
-        args.extend(strings(&["--features", "account-files"]));
-    } else if account.is_some_and(|a| a.sources) {
-        args.extend(strings(&["--features", "app-sources"]));
+    if let Some(account) = account {
+        let app = account.origin;
+        catalogue_flags(&mut flags, catalogue, app.account_images);
+        flags.extend(cfgs([(account.button_hints, "exact_advisory")]));
+        let clipboard = app.account_clipboard;
+        for feature in selected([
+            (clipboard, "exact-apple-session/clipboard-writer"),
+            (app.account_gestures, "exact-apple-session/gestures"),
+            (app.account_files, "account-files"),
+            (app.account_sources && !app.account_files, "app-sources"),
+        ]) {
+            args.extend(strings(&["--features", feature]));
+        }
     }
     if development && !target.ends_with("-darwin") {
         flags.extend(["--cfg", IOS_DEVELOPMENT]);
@@ -366,10 +383,8 @@ pub(super) fn build_archive(
     if let Some(account) = account {
         origin_product::select_code(&mut cargo, account.paged);
     }
-    let output = catalogue::run_recipe_command(&root, cargo, "cargo", &args)
-        .map_err(|e| format!("{package} build failed for {target}: {e}"))?;
-    core_product::artifact_archive(&output, &library)
-        .ok_or_else(|| format!("Cargo did not report the {package} archive").into())
+    core_product::run_archive(cargo, &args, &library)
+        .map_err(|e| format!("{package} build failed for {target}: {e}").into())
 }
 
 #[cfg(test)]

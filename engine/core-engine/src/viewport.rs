@@ -1,5 +1,5 @@
 use super::*;
-use exact_core_plan::NativeBand;
+use exact_core_plan::{NativeBand, NativeReport};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
@@ -170,6 +170,16 @@ where
         }
         let session = self.session.as_ref()?;
         session.shown_target(&self.view.numbers, node, item.node.generation)
+    }
+
+    /// A desktop display can follow a growing, non-virtual vertical scroll.
+    pub fn scroll_follows_end(&self, revision: u64, node: u32) -> bool {
+        self.published_scroll(revision, node)
+            .and_then(|slot| self.session.as_ref()?.node_site(slot))
+            .is_some_and(|site| {
+                exact_core_plan::lists::plain_follow_end(&self.plan, &self.plan.node(site))
+                    == Ok(true)
+            })
     }
 
     /// A padding length can pay only for the edge it reads.
@@ -521,7 +531,16 @@ where
         gap: f32,
         bands: &[NativeBand],
     ) -> Verdict {
-        if !NativeBand::valid_chain(bands) {
+        self.resize_native(sample, gap, NativeReport::chain(bands))
+    }
+
+    pub fn resize_native(
+        &mut self,
+        sample: ViewportSample,
+        gap: f32,
+        bands: NativeReport<'_>,
+    ) -> Verdict {
+        if !bands.valid() {
             return Verdict::AppRefused;
         }
         self.resize_placed_at::<true>(sample, gap, None, Some(bands), true)
@@ -532,7 +551,7 @@ where
         sample_in: ViewportSample,
         gap: f32,
         window: Option<exact_engine_api::WindowInsets>,
-        document: Option<&[NativeBand]>,
+        document: Option<NativeReport<'_>>,
         reports_keyboard: bool,
     ) -> Verdict {
         self.log.resize_refused = None;
@@ -563,11 +582,11 @@ where
         // unrelated viewport facts (for example a keyboard event) retain it.
         let previous = self.window.env.as_deref().and_then(|e| e.chain.as_ref());
         let bands = if window.is_some() || document.is_some() {
-            document.filter(|entries| !entries.is_empty())
+            document.filter(|entries| !entries.bands.is_empty())
         } else {
-            previous.map(|p| p.as_ref())
+            previous.map(|p| p.report())
         };
-        let chain_changed = previous.map(|p| p.as_ref()) != bands;
+        let chain_changed = previous.map(|p| p.report()) != bands;
         let had_keyboard = self
             .window
             .env
@@ -585,7 +604,7 @@ where
                 || core_env.keyboard_height != prev_env.keyboard_height
                 || core_env.keyboard_gap != prev_env.keyboard_gap);
         let chain = if chain_changed {
-            bands.map(Into::into)
+            bands.and_then(NativeReport::snapshot)
         } else {
             previous.cloned()
         };

@@ -1,5 +1,13 @@
 use exact_windows::{Display, Frame, Held, Input::*};
 
+#[path = "window/close.rs"]
+mod close;
+#[cfg(feature = "sheet")]
+#[path = "window/fields.rs"]
+mod fields;
+#[path = "window/slider.rs"]
+mod slider;
+
 fn boot() -> Display {
     let plan = contract::compile(include_str!("tally.contract")).unwrap();
     Display::boot(
@@ -519,10 +527,49 @@ fn seeded_route_opens_at_its_url_and_uses_the_app_router() {
     }
     assert_eq!(display.host.text("heading").as_deref(), Some("About"));
     display
-        .dispatch(Stroke("BrowserBack", Held::default(), false), |f, _| Ok(f))
+        .dispatch(
+            Stroke(
+                "ArrowLeft",
+                Held {
+                    alt: true,
+                    ..Held::default()
+                },
+                false,
+            ),
+            |f, _| Ok(f),
+        )
         .unwrap();
     assert_eq!(display.host.text("heading").as_deref(), Some("Item"));
     assert_eq!(display.host.url(), "/items/a");
+}
+
+#[test]
+fn split_targets_follow_the_detail_across_scale_and_compact_resizes() {
+    let plan = contract::compile(include_str!("../../linux/tests/split.contract")).unwrap();
+    let mut display = Display::with_calls(plan, (), (1334, 400), 192, || {}).unwrap();
+    let show = |f, _| Ok(f);
+    for event in [Expose, Down(160, 40), Up(160, 40)] {
+        display.dispatch(event, show).unwrap();
+    }
+    assert_eq!(display.host.url(), "/item");
+    for (width, scale, x) in [(667, 2, 320), (390, 1, 0), (820, 2, 320)] {
+        display
+            .dispatch(Resize((width * scale, 200 * scale), 96 * scale), show)
+            .unwrap();
+        let close = display.host.find("close").unwrap();
+        let shown = display.host.presented().unwrap();
+        let rect = shown
+            .controls
+            .iter()
+            .find(|c| c.node == close)
+            .unwrap()
+            .rect;
+        assert_eq!((rect.x, rect.w), (x, width as i32 - x));
+    }
+    for event in [Down(800, 40), Up(800, 40)] {
+        display.dispatch(event, show).unwrap();
+    }
+    assert_eq!(display.host.url(), "/");
 }
 
 #[test]
@@ -907,6 +954,13 @@ fn seeded_save_file_needs_a_chosen_document_grant_and_text() {
 #[path = "../src/win32/copies.rs"]
 mod copies;
 
+#[cfg(feature = "player")]
+use exact_windows::PlaylistNames;
+
+#[cfg(feature = "player")]
+#[path = "player/export.rs"]
+mod playlist_export;
+
 #[cfg(feature = "text-export")]
 #[test]
 fn seeded_export_expires_and_writes_one_new_file_verbatim() {
@@ -939,6 +993,15 @@ fn seeded_export_expires_and_writes_one_new_file_verbatim() {
     assert!(copies::write_new(&output, "tsv", "replace").is_err());
     assert_eq!(std::fs::read_to_string(output).unwrap(), text);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    let json = dir.path().join("Conversation.JSON");
+    assert!(pending.busy);
+    pending.busy = false;
+    assert!(pending.offer(press, "Conversation.json", "{}", || true));
+    assert_eq!(pending.begin().unwrap().1, "{}");
+    assert!(copies::write_new(&json, "md", "{}").is_err());
+    copies::write_new(&json, "json", "{}").unwrap();
+    assert!(copies::write_new(&json, "json", "[]").is_err());
+    assert_eq!(std::fs::read_to_string(json).unwrap(), "{}");
 }
 
 #[cfg(feature = "copy-text")]
@@ -1384,5 +1447,54 @@ mod entry {
         }
         display.deliver(targets.edit(clear), show).unwrap();
         assert!(display.host.find("Tea").is_some());
+    }
+}
+
+#[cfg(windows)]
+#[path = "../src/win32/keys.rs"]
+mod keys;
+
+#[cfg(windows)]
+#[test]
+fn seeded_display_keys_reach_the_app_outside_an_editor() {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let plain = Held::default();
+    for (key, name) in [(VK_DELETE, "Delete"), (VK_F3, "F3")] {
+        for shift in [false, true] {
+            let held = Held { shift, ..plain };
+            assert_eq!(keys::name(WM_KEYDOWN, key, held), Some(name));
+            assert_eq!(keys::name(WM_SYSKEYDOWN, key, held), None);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn seeded_control_shortcuts_forward_every_letter_on_the_display() {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    for key in VK_A..=VK_Z {
+        let letter = char::from(key as u8).to_ascii_lowercase().to_string();
+        for shift in [false, true] {
+            let held = Held { shift, ..ctrl };
+            assert_eq!(keys::name(WM_KEYDOWN, key, held), Some(letter.as_str()));
+        }
+        assert_eq!(keys::name(WM_KEYDOWN, key, plain), None);
+        let alt_gr = Held { alt: true, ..ctrl };
+        assert_eq!(keys::name(WM_KEYDOWN, key, alt_gr), None);
+        assert_eq!(keys::name(WM_SYSKEYDOWN, key, alt_gr), None);
+    }
+    let alt = Held { alt: true, ..plain };
+    assert_eq!(keys::name(WM_SYSKEYDOWN, VK_LEFT, alt), Some("ArrowLeft"));
+    assert_eq!(keys::name(WM_SYSKEYDOWN, VK_RIGHT, alt), Some("ArrowRight"));
+    for (key, name) in [
+        (VK_BROWSER_BACK, "BrowserBack"),
+        (VK_BROWSER_FORWARD, "BrowserForward"),
+    ] {
+        assert_eq!(keys::name(WM_KEYDOWN, key, ctrl), Some(name));
     }
 }

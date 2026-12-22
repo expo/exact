@@ -9,8 +9,8 @@ use std::{
 mod access;
 mod composition;
 mod display;
-mod first;
-pub(super) use first::First;
+pub(super) use display::prepare;
+pub(super) use exact_core_plan::lists::program::Opening as First;
 mod interaction;
 mod keyboard;
 mod paint;
@@ -18,6 +18,7 @@ mod paint;
 mod tests;
 use interaction::{Editor, Hit, Placed};
 const ONE: u32 = 120;
+const LINE_HEIGHT: i32 = 34;
 
 struct Signal(UnixStream);
 impl Wake for Signal {
@@ -27,7 +28,7 @@ impl Wake for Signal {
 }
 
 pub(super) fn run(
-    connection: wayland_client::Connection,
+    display: display::Display,
     name: &str,
     options: Options,
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
@@ -40,7 +41,7 @@ pub(super) fn run(
     let (input, events) = mpsc::channel();
     let (frames, pages) = unbounded();
     let font = text::Font {
-        row: 34.,
+        row: LINE_HEIGHT as f32,
         round: true,
         description: "Sans 10".into(),
     };
@@ -49,6 +50,10 @@ pub(super) fn run(
         drain_on_close: options.drain_on_close,
         system: Default::default(),
         entry: options.entry,
+        #[cfg(feature = "commands")]
+        commands: false,
+        #[cfg(feature = "commands")]
+        port: None,
         frames,
         input: input.clone(),
         events,
@@ -58,6 +63,8 @@ pub(super) fn run(
     let mut host = Model {
         bridge: None,
         name: name.to_owned(),
+        #[cfg(feature = "wayland-routes")]
+        routed: options.routed,
         first: options.first,
         go: defer.then_some(go),
         delayed: Vec::new(),
@@ -72,12 +79,15 @@ pub(super) fn run(
         ack: None,
         frame: Frame::default(),
         held: None,
-        ground: None,
+        ground: paint::Ground::Solid([255; 4]),
         focused: None,
         handoff: None,
         pending: None,
         keyboard: None,
         editor: None,
+        suspended: None,
+        drafts: HashMap::new(),
+        window_active: false,
         serial: 0,
         touch: None,
         thumb: None,
@@ -93,7 +103,8 @@ pub(super) fn run(
         }
         launch(font, channels)
     });
-    let result = display::run(connection, &mut host, name, options.text_input);
+    let app_id = options.direct_id.as_deref().unwrap_or(name);
+    let result = display::run(display, &mut host, app_id, options.text_input);
     let _ = host.input.send(Action::End);
     drop(host);
     let worker = task.join().map_err(|_| "application thread panicked")?;
@@ -101,6 +112,8 @@ pub(super) fn run(
 }
 
 struct Model {
+    #[cfg(feature = "wayland-routes")]
+    routed: bool,
     bridge: Option<access::Bridge>,
     name: String,
     first: Option<First>,
@@ -122,6 +135,9 @@ struct Model {
     handoff: Option<Arc<std::sync::OnceLock<Option<Target>>>>,
     keyboard: Option<keyboard::Keyboard>,
     editor: Option<Editor>,
+    suspended: Option<Target>,
+    drafts: HashMap<Target, Editor>,
+    window_active: bool,
     serial: u64,
     touch: Option<(i32, f32, f32)>,
     thumb: Option<(Target, f32)>,
@@ -129,10 +145,27 @@ struct Model {
     offsets: HashMap<Target, f64>,
     placed: Vec<Placed>,
     labels: RefCell<Vec<Option<paint::Slot>>>,
-    fields: RefCell<Vec<paint::Field>>,
-    ground: Option<Background>,
+    fields: RefCell<HashMap<Target, paint::Field>>,
+    ground: paint::Ground,
 }
 impl Model {
+    fn bar_height(&self) -> i32 {
+        #[cfg(feature = "wayland-routes")]
+        if self.routed {
+            return LINE_HEIGHT.min(self.viewport.1.saturating_sub(1) as i32);
+        }
+        0
+    }
+
+    fn back_button(&self) -> Option<(Hit, Rect)> {
+        #[cfg(feature = "wayland-routes")]
+        if let Some(visit) = self.frame.back {
+            let rect = Rect::new(0, 0, (self.viewport.0 as i32).min(80), self.bar_height());
+            return (!rect.is_empty()).then_some((Hit::Back(visit), rect));
+        }
+        None
+    }
+
     fn resize(&mut self, w: u32, h: u32, scale: u32) -> Result<(), String> {
         let dims = (
             if w == 0 { self.viewport.0.max(1) } else { w },
@@ -145,8 +178,10 @@ impl Model {
         };
         worker::dimensions(dims.0 as i32, dims.1 as i32)?;
         self.passive_scroll = false;
-        if scale != self.scale {
+        if refresh_labels(self.scale, scale, self.viewport != dims) {
             self.labels.borrow_mut().clear();
+        }
+        if scale != self.scale {
             self.scale = scale;
             self.dirty |= self.frame.size != (0, 0);
         }
@@ -154,7 +189,10 @@ impl Model {
             self.viewport = dims;
             self.dirty |= self.go.is_some();
             self.input
-                .send(Action::Size(dims.0 as i32, dims.1 as i32))
+                .send(Action::Size(
+                    dims.0 as i32,
+                    dims.1 as i32 - self.bar_height(),
+                ))
                 .map_err(|_| "app stopped")?;
         }
         self.physical().map(|_| ())
@@ -177,7 +215,7 @@ impl Model {
             Poll::Ready(Some(page)) => page?,
         };
         if let Some(bg) = page.background.take() {
-            self.ground = Some(bg);
+            self.ground = paint::Ground::new(bg, page.size)?;
         }
         self.ack = Some(page.receipt.id);
         self.first = None;
@@ -190,9 +228,7 @@ impl Model {
             go.send(()).map_err(|_| "worker exited before launch")?;
             self.waker.wake_by_ref();
         }
-        let passive = std::mem::take(&mut self.passive_scroll)
-            && self.ack.is_none()
-            && self.focused.is_none();
+        let passive = std::mem::take(&mut self.passive_scroll) && self.ack.is_none();
         if let Some(id) = self.ack.take() {
             self.input
                 .send(Action::Presented(id))
@@ -205,10 +241,9 @@ impl Model {
     }
     fn publish_access(&mut self, passive: bool) {
         if self.first.is_none() {
-            let mut bridge = self
-                .bridge
-                .take()
-                .unwrap_or_else(|| access::Bridge::new(&self.name, self.waker.clone()));
+            let mut bridge = self.bridge.take().unwrap_or_else(|| {
+                access::Bridge::new(&self.name, self.waker.clone(), self.window_active)
+            });
             bridge.publish(self, passive);
             self.bridge = Some(bridge);
         }
@@ -216,9 +251,16 @@ impl Model {
 }
 
 impl Options {
-    pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan) {
-        self.direct = supports(p);
-        self.text_input = self.direct
+    pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan, app_id: &str) {
+        let enabled = supports(p);
+        #[cfg(feature = "wayland-routes")]
+        {
+            self.routed = p.router.is_some();
+        }
+        #[cfg(feature = "commands")]
+        let enabled = enabled && self.commands.is_none() && self.member.is_none();
+        self.direct_id = enabled.then(|| app_id.to_owned());
+        self.text_input = enabled
             && p.nodes
                 .iter()
                 .any(|n| n.node_type == exact_schema::NodeType::TextInput as u8);
@@ -227,10 +269,14 @@ impl Options {
 
 fn supports(p: &exact_plan::Plan) -> bool {
     use exact_schema::{NodeType, PropId};
-    p.router.is_none()
-        && p.routes.is_empty()
+    let navigation = match p.router {
+        None => p.routes.is_empty(),
+        Some(_) => cfg!(feature = "wayland-routes"),
+    };
+    navigation
         && p.timers.is_empty()
         && p.keyframes.is_empty()
+        && !entry::may_show_dialog(p)
         && p.nodes.iter().all(|n| {
             if n.node_type == NodeType::TextInput as u8 {
                 // Only ordinary single-line editors may share surrounding text.
@@ -279,4 +325,10 @@ fn supports(p: &exact_plan::Plan) -> bool {
                 Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::List)
             )
         })
+}
+
+// Cairo scales the logical viewport to a whole-pixel buffer. At a
+// fractional scale, rounding that buffer changes Pango's transform.
+fn refresh_labels(old: u32, scale: u32, resized: bool) -> bool {
+    old != scale || (resized && scale % ONE != 0)
 }

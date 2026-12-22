@@ -1256,6 +1256,7 @@ impl Session {
         self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]
         crate::dialogs::encode_dialog_tail(
+            &self.engine,
             &mut buf,
             whole,
             &self.snapshot,

@@ -1,5 +1,6 @@
 //! Select a catalogue session or compile the links for a dedicated product (LLP 1190 C8).
 use super::*;
+use std::process::Command;
 
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
@@ -209,47 +210,32 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.timer_delays = plan.has_timer_delays();
-        if standalone && self.config.timer_delays && self.own.is_none() {
-            self.own = Some(Own::Core);
-        }
+        self.config.button_hints = selection::button_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        if self.config.button_metrics && self.own.is_none() {
-            self.own = Some(Own::Core);
-        }
         self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
-        if local && !standalone {
-            return Err("Local Swift providers require a standalone UIKit app".into());
-        }
+        reject_if!(local && !standalone =>
+            "Local Swift providers require a standalone UIKit app".into());
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
         self.background_tasks = manifest
             .get("background_tasks")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|entries| !entries.is_empty());
-        if self.background_tasks && !per_app {
-            return Err(
-                "background_tasks require a per-app standalone UIKit product with ExactBackgroundAdapter linked"
-                    .into(),
-            );
-        }
+        reject_if!(self.background_tasks && !per_app =>
+            "background_tasks require a per-app standalone UIKit product with ExactBackgroundAdapter linked".into());
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_wakelock(plan) {
-            if !standalone {
-                return Err(message.into());
-            }
+            reject_if!(!standalone => message.into());
             self.config.wakelock = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_orientationlock(plan) {
-            if !per_app {
-                return Err(message.into());
-            }
+            reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
         }
         let hatches = self.packages.has_hatches();
-        if hatches && !per_app {
-            return Err("UIKit element hatches require a per-app standalone UIKit archive".into());
-        }
+        reject_if!(hatches && !per_app =>
+            "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.audio
             && self.config.data_actor.is_none()
@@ -257,6 +243,7 @@ impl Selected {
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !screen
+            && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
         {
             return Ok(());
@@ -395,9 +382,9 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool) {
-        if let (true, Some(links)) = (updates, &mut self.links) {
-            exact_core_link::enable_plan_updates(links);
+    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+        if let Some(links) = &mut self.links {
+            select_code(links, updates, ibc);
         }
     }
 
@@ -451,57 +438,24 @@ impl Selected {
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = Vec::new();
             let development = self.development && self.packages.can_reuse_host();
-            self.links = Some(
-                exact_core_link::emit_uikit_with_sites(
-                    plan,
-                    images,
-                    self.is_tier2(),
-                    native_hints,
-                    scene_admission,
-                    development,
-                    &mut gaps,
-                )
-                .map_err(|reason| {
-                    if let Some(map) = map.filter(|_| !gaps.is_empty()) {
-                        let mut findings = Vec::new();
-                        for (node, id) in crate::admit::paint_sites(plan, &gaps) {
-                            let binding = plan.binding(id);
-                            let Some((file, span)) =
-                                map.binding_source(node.0 as usize, binding.kind, binding.id)
-                            else {
-                                continue;
-                            };
-                            let Some((_, text)) =
-                                map.compiled_sources().find(|(path, _)| *path == file)
-                            else {
-                                continue;
-                            };
-                            let Some((start, end)) = contract::edits::span_byte_range(text, span)
-                            else {
-                                continue;
-                            };
-                            let mut finding =
-                                crate::failure::check_failed(&reason, &["exact", "check", "ios"])
-                                    .range(exact_diag::Range::in_text(
-                                        file.to_string_lossy(),
-                                        text,
-                                        start,
-                                        end,
-                                    ));
-                            finding.actual = Some("style-binding.computed".into());
-                            finding.expected = Some(exact_core_link::UIKIT_PAINT_REPAIR.into());
-                            findings.push(finding);
-                        }
-                        if !findings.is_empty() {
-                            return Failure::Admission(findings);
-                        }
-                    }
-                    Failure::finding(
-                        format!("the incremental core does not admit this plan whole: {reason}"),
-                        &build_fix("device"),
-                    )
-                })?,
+            let links = self.config.emit_links(
+                plan,
+                self.is_tier2(),
+                native_hints.then_some(scene_admission),
+                development,
+                &mut gaps,
             );
+            self.links = Some(links.map_err(|reason| {
+                if let Some(failure) =
+                    map.and_then(|map| crate::admit::paint_failure(plan, map, &gaps, &reason))
+                {
+                    return failure;
+                }
+                Failure::finding(
+                    format!("the incremental core does not admit this plan whole: {reason}"),
+                    &build_fix("device"),
+                )
+            })?);
             if !self.development && !self.config.worlds {
                 self.bodies = Some(delivery::linked_bodies(plan, images)?);
             }
@@ -617,11 +571,9 @@ impl Selected {
                     let deps = fs::read_to_string(archive.with_extension("d"))
                         .map_err(|e| e.to_string())?;
                     let source = out.join("core-links.rs");
-                    if !catalogue::dependencies(&deps)?.any(|p| p == source)
-                        || fs::read_to_string(source).ok() != self.links
-                    {
-                        return Err("The archive did not compile the selected evaluator. Rebuild without Cargo overrides.".into());
-                    }
+                    reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
+                        || fs::read_to_string(source).ok() != self.links =>
+                        "The archive did not compile the selected evaluator. Rebuild without Cargo overrides.".into());
                 }
                 Ok(archive)
             }
@@ -673,6 +625,15 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
     })
 }
 
+/// A host that accepts replacement bytecode needs the full native prelude.
+pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
+    if updates {
+        exact_core_link::enable_plan_updates(links);
+    } else if let Some(ibc) = ibc {
+        links.push_str(exact_js_ibex::links::for_module(ibc));
+    }
+}
+
 /// Bind the wall clock refresh entry to the object that owns this session's engine.
 pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, origin: bool) {
     let owner = match (origin, worker) {
@@ -722,19 +683,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     } else {
         "tier2-text"
     };
+    let actor = plan.data_actor.is_some();
+    let modules = plan.app_modules;
     let mut features = selected([
         (plan.tier2, text),
         (plan.gestures, "gestures"),
-        (plan.app_modules, "app-modules"),
-        (
-            !plan.app_modules && plan.app_module_views,
-            "app-module-views",
-        ),
-        (plan.data_actor.is_some(), "data-actor"),
-        (
-            plan.ibex_carrier && plan.data_actor.is_none(),
-            "ibex-carrier",
-        ),
+        (modules, "app-modules"),
+        (!modules && plan.app_module_views, "app-module-views"),
+        (actor, "data-actor"),
+        (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
     ])
     .map(|name| {
@@ -771,10 +728,12 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
         (plan.worlds, "exact_apple_world"),
-        (plan.data_actor.is_some(), "exact_data_actor"),
+        (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
         (plan.switch_control, "exact_switch_control"),
+        (plan.select_control, "exact_select_control"),
         (plan.grouped_rows, "exact_grouped_rows"),
+        (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -785,12 +744,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.delivery_check, "exact_delivery_check"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
-            (plan.select_control, "exact_select_control"),
+            (plan.sheet_return, "exact_sheet_return"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.shortcut_rows, "exact_shortcuts"),
+            (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
+            (plan.file_cancel, "exact_file_cancel"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
             (plan.orientationlock, "exact_orientationlock"),
@@ -833,10 +795,12 @@ fn dynamic_recipe(
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
         (ios, "exact_key_routes"),
+        (ios, "exact_advisory"),
         (ios, "exact_file_input"),
+        (ios, "exact_file_cancel"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
-        (ios, "exact_select_control"),
+        (true, "exact_select_control"),
     ]));
     catalogue_flags(&mut flags, catalogue, catalogue.ends_with("-images"));
     if flags.contains(&"exact_native") {
@@ -918,6 +882,7 @@ pub struct CoreArchivePlan {
     pub geometry_observers: bool,
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
+    pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub data_actor: Option<String>,
@@ -932,10 +897,14 @@ pub struct CoreArchivePlan {
     pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
+    pub shortcut_rows: bool,
+    pub button_hints: bool,
+    pub invokers: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
     pub file_picker: bool,
+    pub file_cancel: bool,
     pub bound_path: bool,
     pub date_picker: bool,
     pub select_control: bool,
@@ -944,6 +913,7 @@ pub struct CoreArchivePlan {
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
+    pub sheet_return: bool,
     pub root_settings: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -956,11 +926,36 @@ pub struct CoreArchivePlan {
 }
 
 impl CoreArchivePlan {
+    /// Read the stacking requirement from the same selection the engine will open.
+    pub fn emit_links(
+        &mut self,
+        plan: &exact_plan::Plan,
+        tier2: bool,
+        scene_admission: Option<bool>,
+        development: bool,
+        gaps: &mut Vec<exact_core_plan::AdmissionSite>,
+    ) -> std::result::Result<String, String> {
+        use exact_core_plan::AdmissionHost::{AppKit, UIKit};
+        let (links, mask) = exact_core_link::emit_apple_with_sites(
+            plan,
+            self.images,
+            tier2,
+            if self.appkit_host { AppKit } else { UIKit },
+            scene_admission,
+            development,
+            gaps,
+        )?;
+        self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
+        self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
+        Ok(links)
+    }
+
     /// The minimal generated session omits styled text, identifier and window entry points.
     /// Swift link selection and the archive's Rust flags must agree on this ABI.
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.host_requires_std
+            && !self.paint_order
             && !self.bundle_version
             && !self.root_settings
             && !self.button_metrics
@@ -985,12 +980,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    if links_path.is_none() && (plan.audio || plan.hatches || plan.wakelock || plan.orientationlock)
-    {
-        return Err(
-            "Generate per-app links for audio, hatches, wakelock or orientationlock.".into(),
-        );
-    }
+    let screen = plan.wakelock || plan.orientationlock;
+    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) =>
+        "Generate per-app links for audio, hatches, shortcuts, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -1071,7 +1063,7 @@ fn archive_command(
     out: &Path,
     plan: &CoreArchivePlan,
     links_source: Option<&str>,
-) -> Result<(std::process::Command, Vec<String>)> {
+) -> Result<(Command, Vec<String>)> {
     let generated = links_source
         .map(|source| core_links(out, source))
         .transpose()?;
@@ -1099,7 +1091,7 @@ fn archive(out: &Path, plan: &CoreArchivePlan, links_source: Option<&str>) -> Re
     run_archive(cargo, &args, library)
 }
 
-fn run_archive(cargo: std::process::Command, args: &[String], library: &str) -> Result<PathBuf> {
+pub(super) fn run_archive(cargo: Command, args: &[String], library: &str) -> Result<PathBuf> {
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
