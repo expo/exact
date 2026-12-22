@@ -309,12 +309,15 @@ private func renderUncroppedTextRGBA(
 @MainActor
 private func checkAlphabeticEnd() {
   var paragraph = ExactSceneMeasureParagraph()
-  paragraph.strut.size = 40
   paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
   paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
-  for (text, width, count) in [
-    ("", 160, 0), ("Daily goal", 160, 2), ("Daily goal", 240, 1), ("Daily မြန်မာ", 130, 2),
+  let rule: CGFloat = 160
+  for (text, size, width, count) in [
+    ("Daily goal", 28, 320 - 2 * 112, 2), ("74", 28, 96, 1),
+    ("", 40, 160, 0), ("Daily goal", 40, 160, 2), ("Daily goal", 40, 240, 1),
+    ("Daily မြန်မာ", 40, 130, 2),
   ] {
+    paragraph.strut.size = Float(size)
     let bytes = Array(text.utf8)
     var run = ExactSceneMeasureRun()
     run.text_count = UInt32(bytes.count)
@@ -331,16 +334,17 @@ private func checkAlphabeticEnd() {
         continue
       }
       view.configure(
-        text: text, font: .systemFont(ofSize: 40), lightInk: 0, darkInk: 0, hasInk: false,
+        text: text, font: .systemFont(ofSize: CGFloat(size)), lightInk: 0, darkInk: 0,
+        hasInk: false,
         alignment: .center, decoration: 0, spacing: 0, lineHeight: height, clamp: 0,
         ellipsis: false, whitespace: 0)
       let label = view.label!
       view.setFrameSize(NSSize(width: CGFloat(width), height: CGFloat(result.height)))
       let (lines, origins) = view.textLines(label, view.readerText(label))
       precondition(origins.count == count)
-      precondition(
-        abs(CGFloat(result.height) - origins.last!.y) < 0.01,
-        "height \(result.height), drawn baselines \(origins)")
+      let top = 180 - 20 - CGFloat(result.height)
+      let last = top + origins.last!.y
+      precondition(abs(last - rule) < 0.01, "\(text) ends at \(last), rule at \(rule)")
       precondition(abs(CGFloat(result.baseline) - origins.first!.y) < 0.01)
       view.applyTextBox(ExactSceneTextStyle(trim: paragraph.trim, edge: paragraph.edge))
       view.updateLayer()

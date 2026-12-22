@@ -56,6 +56,7 @@ import Foundation
 
 final class SessionView: NSView {}
 class MacTextBase: NSView {
+  var bitmapHeight: CGFloat { bounds.height }
   func invalidateDisplay() {}
   func clearDisplay() {}
 }

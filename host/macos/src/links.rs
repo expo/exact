@@ -514,7 +514,7 @@ struct MacDocumentMotion {
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
   var trimInk: CALayer? { nil }
-  func inkOverflow(_: [CTLine], _: Int) -> CGFloat { 0 }
+  func sizeTrimInk(_: [CTLine], _: Int) {}
   nonisolated static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
   nonisolated static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
   func applyTextBox(_ row: ExactSceneTextStyle?) {}

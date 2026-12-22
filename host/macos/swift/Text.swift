@@ -810,13 +810,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     autoreleasepool {
       let rect = label.contentRect(bounds)
       guard !rect.isEmpty else { return nil }
-      func bitmap(_ right: CGFloat, extra: CGFloat = 0) -> CGContext? {
-        let ctx = textBitmap(right, scale, colorSpace, extra)
+      func bitmap(_ right: CGFloat) -> CGContext? {
+        let ctx = textBitmap(right, scale, colorSpace)
         if label.insetSize != .zero {
           // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
           var clip = rect
           clip.origin.y = bounds.height - rect.maxY
-          clip.size.height += extra
+          if trimInk != nil { clip.size.height += bitmapHeight - bounds.height }
           ctx?.clip(to: clip)
         }
         return ctx
@@ -847,11 +847,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         limit > 0 && !truncates && ascii && (0..<limit).allSatisfy({ origins[$0].x == 0 })
         ? lines.prefix(limit).reduce(CGFloat.zero) { max($0, CTLineGetImageBounds($1, nil).maxX) }
         : bounds.width
-      let extra = inkOverflow(lines, limit)
-      guard let ctx = bitmap(right, extra: extra) else { return nil }
+      sizeTrimInk(lines, limit)
+      guard let ctx = bitmap(right) else { return nil }
       ctx.textMatrix = .identity
       for i in 0..<limit {
-        let (line, baseline) = (lines[i], bounds.height + extra - origins[i].y)
+        let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
         if i == limit - 1 && truncates {
           let start = CTLineGetStringRange(line).location
           let end = macTruncationEnd(
@@ -997,6 +997,7 @@ class SceneDrawingView: SceneIdentifiedView {
 
 // The layer owns the image. Retain only the inputs needed to detect an unchanged draw.
 class SceneBitmapView: SceneDrawingView {
+  var bitmapHeight: CGFloat { bounds.height }
   private(set) var bitmap:
     (size: CGSize, scale: CGFloat, appearance: NSAppearance, space: CGColorSpace)?
   private var backingScale: CGFloat {
@@ -1041,11 +1042,9 @@ class SceneBitmapView: SceneDrawingView {
   }
 
   // Leave two device pixels for antialiasing at the trailing ink edge.
-  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace, _ extra: CGFloat = 0)
-    -> CGContext?
-  {
+  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace) -> CGContext? {
     let full = Int(ceil(bounds.width * scale))
     let width = right > 0 && right < bounds.width ? min(full, Int(ceil(right * scale)) + 2) : full
-    return macBitmapContext(width, Int(ceil((bounds.height + extra) * scale)), scale, space)
+    return macBitmapContext(width, Int(ceil(bitmapHeight * scale)), scale, space)
   }
 }

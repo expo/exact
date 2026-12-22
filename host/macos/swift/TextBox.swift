@@ -2,6 +2,7 @@ import AppKit
 
 class MacTextBox: MacTextBase {
   private(set) var trimInk: CALayer?
+  override var bitmapHeight: CGFloat { trimInk?.bounds.height ?? super.bitmapHeight }
 
   nonisolated static func alphabetic(_ trim: UInt32, _ edge: UInt32) -> Bool {
     let cut = SceneKernelTextBoxTrim(rawValue: trim)
@@ -37,12 +38,12 @@ class MacTextBox: MacTextBase {
     result.baseline = clampBaseline(first, height: result.height)
   }
 
-  func inkOverflow(_ lines: [CTLine], _ count: Int) -> CGFloat {
-    guard let trimInk, count > 0 else { return 0 }
+  func sizeTrimInk(_ lines: [CTLine], _ count: Int) {
+    guard let trimInk else { return }
     // The final line can use a fallback face with deeper descenders.
-    let extra = max(0, ceil(-CTLineGetImageBounds(lines[count - 1], nil).minY)) + 1
+    let extra =
+      count == 0 ? 0 : max(0, ceil(-CTLineGetImageBounds(lines[count - 1], nil).minY)) + 1
     trimInk.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + extra)
-    return extra
   }
 
   override func clearDisplay() {
