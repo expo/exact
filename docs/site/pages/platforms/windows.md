@@ -43,7 +43,7 @@ cargo build --release -p exact-windows --features files --bin exact-files
 .\target\release\exact-files.exe
 ```
 
-| Example | `--features` | `--bin` | What it adds |
+| Example | Feature | Binary | What it adds |
 | --- | --- | --- | --- |
 | Files | `files` | `exact-files` | A folder picker, a text filter, picture previews and `copyText` |
 | Player | `player` | `exact-player` | WAV, MP3 and MP4 playback, sliders and Windows media controls |
