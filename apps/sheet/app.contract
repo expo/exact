@@ -56,6 +56,7 @@ type Sheet = {
   rows: SheetRow[],
   limits: FillLimit[],
   formulas: number,
+  errors: number[],
   error: string,
   tsv: string,
 }
@@ -164,13 +165,17 @@ component SheetApp:
   resource sheet = calculate(input.text, revisions.slice(0, applied), input.csv, retained.slice(max(0, resume - 1), resume), replay) when !pending(input) && !failed(input) as shape Sheet else empty()
   derive tableRows = sheet.start == 0 ? sheet.rows : retained.slice(0, sheet.start).concat(sheet.rows)
   derive active = readCell(tableRows, activeRow, activeColumn)
-  derive canFind = query != "" && active.address != "" && !interrupted && !pending(sheet)
+  derive findingErrors = query == "" && sheet.errors.length > 0
+  derive canFind = (query != "" || findingErrors) && active.address != "" && !interrupted && !pending(sheet)
   derive addresses = query.trim().toUpperCase().split(":")
   derive fromCell = cellOffset(textAt(addresses, 0), sheet.columns, tableRows.length)
   derive toCell = addresses.length == 1 ? fromCell : cellOffset(textAt(addresses, 1), sheet.columns, tableRows.length)
   derive canGo = canFind && addresses.length <= 2 && fromCell >= 0 && toCell >= 0
   derive matchCount = hits.length == 0 ? "No matches" : hits.length == 1 ? "1 match" : `${hits.length} matches`
-  derive findStatus = !searched ? (showFormulas ? "Formulas" : "Values") : !visiting || hits.length == 0 ? matchCount : `${hit + 1} of ${hits.length}`
+  derive errorCount = sheet.errors.length == 1 ? "1 error" : `${sheet.errors.length} errors`
+  derive errorStatus = searched && visiting ? `Error ${hit + 1} of ${sheet.errors.length}` : errorCount
+  derive textStatus = !searched ? (showFormulas ? "Formulas" : "Values") : !visiting || hits.length == 0 ? matchCount : `${hit + 1} of ${hits.length}`
+  derive findStatus = findingErrors ? errorStatus : textStatus
   derive protectedDraft = visiting && origin.protectDraft
   derive showReturn = visiting && (protectedDraft || draft == "" || appliedDraft)
   derive returnAddress = readCell(tableRows, origin.row, origin.column).address
@@ -286,7 +291,7 @@ component SheetApp:
       searched = false
   action findCell(back: bool):
     if canFind:
-      let matches = searched ? hits : matchingCells(tableRows, sheet.columns.length, showFormulas, query.toLowerCase())
+      let matches = findingErrors ? sheet.errors : searched ? hits : matchingCells(tableRows, sheet.columns.length, showFormulas, query.toLowerCase())
       let count = matches.length
       let index = back ? (!searched || hit == 0 ? count - 1 : hit - 1) : (!searched || hit + 1 >= count ? 0 : hit + 1)
       if count > 0:
@@ -294,7 +299,8 @@ component SheetApp:
         visit(offset, offset)
       else:
         focus("find")
-      hits = matches
+      if !findingErrors:
+        hits = matches
       searched = true
       hit = index
     else:
@@ -529,9 +535,9 @@ component SheetApp:
         input value=query input=typeQuery submit=findNext inputmode="search" maxlength=256 placeholder="Find or go to A1:B2  ·  Ctrl+F" aria-label="Find in sheet" testId="find" height=32 flex=1 min-width=0
         for target in [canGo ? query.trim() : ""] key=target:
           button "Go to" press=goTo disabled=(!canGo) testId="go-to" aria-label=(canGo ? `Go to ${target}` : "Go to cell or range") appearance="none" display="flex" align-items="center" justify-content="center" width=62 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
-        text findStatus testId="matches" width=108 font-size=14 text-align="center" color="light-dark(#254d92, #c5dcff)"
-        button "Previous" press=findCell(true) disabled=(!canFind) testId="previous-match" aria-label="Previous match" appearance="none" display="flex" align-items="center" justify-content="center" width=86 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
-        button "Next" press=findNext disabled=(!canFind) testId="next-match" aria-label="Next match" appearance="none" display="flex" align-items="center" justify-content="center" width=58 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
+        text findStatus testId="matches" width=(findingErrors ? 132 : 108) font-size=14 text-align="center" color="light-dark(#254d92, #c5dcff)"
+        button "Previous" press=findCell(true) disabled=(!canFind) testId="previous-match" aria-label=(findingErrors ? "Previous formula error" : "Previous match") appearance="none" display="flex" align-items="center" justify-content="center" width=86 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
+        button "Next" press=findNext disabled=(!canFind) testId="next-match" aria-label=(findingErrors ? "Next formula error" : "Next match") appearance="none" display="flex" align-items="center" justify-content="center" width=58 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
       if interrupted:
         text "Could not calculate the table." testId="failed" color="light-dark(#a33025, #ffafa9)"
         if applied > 0:

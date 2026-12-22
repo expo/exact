@@ -21,6 +21,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Build diagnostics.** Name the authored input relative to the workspace.
+  Preserve the compiler's location, diagnostic code and message. For a
+  [missing binding](../host/windows/tests/loopback.rs), point to the name
+  in Contract. Keep TypeScript's per-file diagnostics for imported code.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row
@@ -137,7 +141,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
-  kinds and opaque navigation keys. Resolve only the root, current
+  modification times, kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
   Keep separate keys for regular files. Read contents only for
   **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
@@ -178,13 +182,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   names before paging, including the candidate names for text search.
   Changing name order returns to the first page with the current filter
   and search. New folders inherit the current name order.
-  In a name listing, **Largest on page** sorts the current page in
-  Contract by descending byte count. Keep name order for ties. Put
-  folders after files and unavailable entries last. Use only metadata
-  already on the page. Keep the setting through filtering, paging and
-  refresh. Reset it on a change of name order, a new folder or a text
-  search. Keep All names in name order. When toggling size order,
-  clear groups and reveal a single selection by key. Keep its preview.
+  In a name listing, sort the current page in Contract. **Largest on
+  page** uses descending byte count. **Newest on page** uses descending
+  modification time in milliseconds from the same stat result. Show
+  the date and time to the minute in UTC, including in the button name.
+  Treat zero as unknown and put those files last among files. Keep name
+  order for ties. Put folders after files and unavailable entries last.
+  Keep the page sort through filtering, paging and refresh. Reset it on
+  a change of name order, a new folder or a text search. Keep All names
+  in name order. Changing the page sort clears groups and reveals a
+  single selection by key. Keep its preview.
   [Check page boundaries, copying, history and photo order](../host/windows/tests/files/selection.rs).
   Paging and refresh keep the submitted term and page filter.
   Opening a folder, Home, Up and **End search** start a read without
@@ -634,8 +641,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [offline conversation](../apps/local-chat/app.ts) on the verified
   script worker while the preview is open. Keep the GET and POST on
   the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
-  units or JSON over 64 KiB. Offer a separate press to save the
-  complete preview as plain text in a new JSON file. Never replay it.
+  units or a file over 64 KiB including formatting. Default to JSON
+  for Chat. Offer Markdown for Notes with each question and answer
+  under separate headings. Keep the original text and the selected
+  pairs when switching formats. Bind Save to the format and scope.
+  [Require a fresh press](../host/windows/tests/loopback.rs) to save
+  the complete preview as plain text in a new file. Never replay it.
   Default to [a single reply](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -809,6 +820,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Apply each ten-second skip to the displayed target and clamp
     before the next skip. [Check](../host/windows/tests/player/app.rs)
     reversal at either end and a paused burst beyond the queue limit.
+  - Outside native editors, forward unmodified number pad digits and
+    number row keys whose [unshifted character](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-mapvirtualkeyw)
+    is that digit. Leave system keys and dead keys alone. In Player,
+    [jump to a tenth](../host/windows/tests/player/commands.rs) of
+    the displayed duration with 0 through 9. Round down to a whole
+    second. Ignore repeat and wait for a seekable load. Keep the
+    latest pending target and preserve the playback state.
   - In Player, **Mark** or Ctrl+B remembers one whole second per
     track ID in the window. Use the displayed timeline target during
     a seek. Bound it below the duration. **Go to** or Ctrl+J uses
@@ -1096,6 +1114,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - When Find is empty, count formula errors across the whole sheet.
+    Use Previous, Next, F3 and Shift+F3 to visit them in row order,
+    including in formula view. Collect offsets while calculating, even
+    when replaying retained rows. Exclude labels that resemble errors.
+    Entering text restores ordinary search. [Check](../host/windows/tests/sheet/find.rs)
+    both directions, the pending draft, recalculation and undo.
   - **Go to** beside Find selects one cell or a range. Accept a
     column letter and a row number starting at one, with a colon
     between endpoints. Ignore case and surrounding space. Check
@@ -6341,8 +6365,9 @@ offscreen item navigation and multiple native fields separately.
 
 [Files](../host/windows/files/main.rs) combines one permanent native edit
 control with the same opt-in button provider. Keep **Filter names** on its
-own window and expose named buttons in the parent. Include displayed
-file names, sizes and search excerpts. Leave out paths and preview bodies.
+own window and expose named buttons in the parent. Include displayed file
+names, sizes, modification times and search excerpts. Leave out paths
+and preview bodies.
 Before sending a command, reject menu tracking, disabled windows and a
 busy or composing editor. Deliver any buffered edit ahead of the command
 so a filter change can retire its target. Keep clipboard authorization
@@ -6363,9 +6388,18 @@ and filter it out. Reject both a saved reference and a queued command.
 Keep the two-field spreadsheet outside this trial even when both
 applications share a build.
 
+[Local Chat](../apps/local-chat/app.contract) exposes visible model choices
+and commands alongside its draft editor. Name history buttons by exchange
+number. Name **Send once** with the reviewed model and message count.
+Keep draft and reply text out of command names. The same review revision
+governs pointer and automation presses. [Check](../host/windows/tests/loopback.rs)
+that changing a review option or editing the draft retires the old button.
+Two queued invocations of the current button can send only one request.
+
 [Notes search](../apps/notes/document/search.contract) exposes visible
 results and commands alongside the search field. Name the Open button
-with the note and the matching line when available. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
+with the note and the matching line when available. For several matches
+in one note, include the position and count. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
 before changing the selection and again before filtering. Neither can
 open a note. Invoke the new button and check the returned choice and
 UTF-16 caret position against the original notes.
@@ -6373,8 +6407,15 @@ UTF-16 caret position against the original notes.
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
 The private [Notes document](../apps/notes/document/app.contract) uses
-one fixed textarea. A build with `documents` can load a companion plan
-named after the executable. [Accept](../host/windows/form/src/files.rs)
+one fixed textarea. Build the [Notes executable](../host/windows/form/src/notes.rs)
+with its editor and search plans. Check both with the same admission
+rules as the form and picker. Never look for an adjacent plan when
+launching Notes. This keeps the host and both plans together through
+a portable upgrade or rollback. [Check the embedded editor and reject
+a stale schema](../host/windows/form/tests/document.rs).
+
+The general Windows form runner with `documents` can still load a
+companion plan named after the executable. [Accept](../host/windows/form/src/files.rs)
 up to eight distinct Markdown paths from the launch arguments or the
 Windows file picker. Check the count and extensions before opening
 any note. Use the first path in the launching process and start
@@ -6477,7 +6518,11 @@ the contents. Require identical text including the signature.
 Check before creating a lock file and again under the editing
 lease. An already stale result must leave the replacement folder
 untouched. Never create a missing note from a search. Place the
-caret at the start of the matching line. [Check a changed result during a press and the
+caret at the chosen match in the original source, or at the start for
+a name match. Return the UTF-16 position in the lowercase text and map
+it back to the originating character. For example, both parts of a
+lowercase `İ` refer to one original character.
+[Check two matches on one line, a changed result during a press and the
 last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
 and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 

@@ -193,6 +193,18 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
 
     let seeds = [
         (
+            "late-pushed-title",
+            "if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
+            "",
+            "pushed title was configured after the transition began",
+        ),
+        (
+            "late-restored-title",
+            "projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)",
+            "let _ = page",
+            "restored title was configured after installation",
+        ),
+        (
             "replace-sheet-root",
             "nav.pushViewController(root, animated: false)",
             "nav.setViewControllers([root], animated: false)",

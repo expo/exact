@@ -128,4 +128,4 @@ export function readNote(): string {
 }
 ```
 
-The [live harness example](https://github.com/expo/exact/tree/main/host/tui-stub/examples/tui-live-harness) is a larger terminal app. It edits its own files while it runs and keeps TypeScript values across reloads with `tui.hot.state`.
+The [terminal harness](../terminal-harness.md) is a larger terminal app. It edits its own files while it runs and keeps TypeScript values across reloads with `tui.hot.state`.

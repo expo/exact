@@ -275,12 +275,22 @@ private final class PopNav: UINavigationController {
 }
 
 private final class SpyNav: UINavigationController {
+  var largeAtInstall = false
+  override func setViewControllers(_ stack: [UIViewController], animated: Bool) {
+    largeAtInstall =
+      navigationBar.prefersLargeTitles
+      && stack.last?.navigationItem.largeTitleDisplayMode == .always
+    super.setViewControllers(stack, animated: animated)
+  }
+
+  var largeAtPush = false
   var itemsAtPush: Int = -1
   var trailingItemAtPush: UIBarButtonItem?
   var hidesBackAtPush = false
   var leadingDisabledBackAtPush = false
   override func pushViewController(_ viewController: UIViewController, animated: Bool) {
     let item = viewController.navigationItem
+    largeAtPush = navigationBar.prefersLargeTitles && item.largeTitleDisplayMode == .always
     itemsAtPush = item.rightBarButtonItems?.count ?? 0
     trailingItemAtPush = item.rightBarButtonItems?.first
     hidesBackAtPush = item.hidesBackButton
@@ -320,6 +330,27 @@ struct PrePushAndInsetProbeMain {
     snap.names[10] = "Home"
     snap.names[20] = "Detail"
     host.snapshot = snap
+
+    for large in [false, true] {
+      let session = SessionView(frame: host.bounds)
+      let nav = SpyNav()
+      session.navigation[100] = nav
+      let scene = Snapshot()
+      scene.entries = [home, detail]
+      scene.names[20] = "Places"
+      scene.chromes[10] = ExactSceneChrome(node: 10)
+      scene.chromes[20] = ExactSceneChrome(node: 20, large: large ? 1 : 0)
+      session.snapshot = scene
+      try! session.presentEntries()
+      check(nav.viewControllers.count == 2, "missing restored history")
+      check(nav.largeAtInstall == large, "restored title was configured after installation")
+
+      let next = SpyNav(rootViewController: UIViewController())
+      next.setNavigationBarHidden(true, animated: false)
+      session.navigation[100] = next
+      session.pushWithChrome(UIViewController(), detail, on: next)
+      check(next.largeAtPush == large, "pushed title was configured after the transition began")
+    }
 
     do {
       let session = SessionView(frame: host.bounds)
