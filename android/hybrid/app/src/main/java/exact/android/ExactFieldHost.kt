@@ -700,7 +700,8 @@ internal class ExactFieldHost(
                 }
                 maybeReleaseHeldEngineText(binding)
             } else {
-                binding.changeDraftOriginal = edit.text?.toString() ?: ""
+                // A service can edit the field before it is focused.
+                if (!binding.changeDraftDirty) binding.changeDraftOriginal = edit.text?.toString() ?: ""
                 if (canvasView != null) {
                     val current = FieldFocus(id, binding.generation)
                     focus = current
