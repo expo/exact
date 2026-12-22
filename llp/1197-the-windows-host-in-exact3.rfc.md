@@ -274,8 +274,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Copy and drag](../host/windows/tests/files/selection.rs) always
   offer the opened source, including markup. Switching views cannot
   read the file again.
-  [Check](../host/windows/tests/files/selection.rs) a moved match,
-  a file that changes while open and a match at the 12 KiB limit.
+  Centre the file list and controls in at most 1,120 layout pixels.
+  Keep the filter in place while an expanded text preview narrows to
+  816 pixels including padding. Give the expanded picture the full
+  available width. [Check](../host/windows/tests/files/selection.rs)
+  the reader, picture and filter on resize, a moved match, a file that
+  changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -6840,6 +6844,10 @@ text size. Keep every command on the Format menu.
 
 The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
+On [application deactivation](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-activateapp),
+queue a request behind accepted edits to bring a pending deadline
+forward. Skip this during Save As and close. Keep the worker's normal
+[conflict checks and failure pause](../host/windows/form/tests/desktop/actions.rs).
 At the next opportunity, flush a sibling file, check the original content
 and replace the file. Keep a displaced version if it changed during
 replacement. Name the draft `Draft-<id>.md.pending` and the displaced
