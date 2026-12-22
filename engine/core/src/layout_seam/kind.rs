@@ -20,6 +20,14 @@ macro_rules! layout_kinds {
         $( $(#[$doc:meta])* $kind:ident, )*
         @controls { $( $(#[$control_doc:meta])* $control:ident => $size:literal, )* }
     ) => {
+        /// Fixed default intrinsic size of a form control leaf in 1/64 px units.
+        pub const fn form_control_size(kind: LayoutKind) -> Option<[i32; 2]> {
+            match kind {
+                $(LayoutKind::$control => Some(named::CONTROL_SIZES[$size]),)*
+                _ => None,
+            }
+        }
+
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(u32)]
         pub enum LayoutKind {
@@ -34,13 +42,59 @@ macro_rules! layout_kinds {
             pub fn is_form_control(self) -> bool {
                 matches!(self, $(Self::$control)|*)
             }
-        }
 
-        /// Fixed default intrinsic size of a form control leaf in 1/64 px units.
-        pub const fn form_control_size(kind: LayoutKind) -> Option<[i32; 2]> {
-            match kind {
-                $(LayoutKind::$control => Some(named::CONTROL_SIZES[$size]),)*
-                _ => None,
+            pub fn is_top_layer(self) -> bool {
+                matches!(self, Self::Dialog | Self::Popover)
+            }
+
+            pub fn is_text(self) -> bool {
+                matches!(
+                    self,
+                    Self::Text | Self::Field | Self::AbsentText | Self::TextArea
+                )
+            }
+
+            /// Whether this box participates in HTML table formation.
+            pub fn is_table_part(self) -> bool {
+                matches!(
+                    self,
+                    Self::Table
+                        | Self::TableCaption
+                        | Self::TableHead
+                        | Self::TableBody
+                        | Self::TableFoot
+                        | Self::TableRow
+                        | Self::TableCell
+                )
+            }
+
+            /// Whether boxes of this kind cannot hold general layout children.
+            pub fn is_leaf(self) -> bool {
+                self.is_text()
+                    || self.is_form_control()
+                    || matches!(
+                        self,
+                        Self::Progress
+                            | Self::ProgressBar
+                            | Self::Image
+                            | Self::WebView
+                            | Self::Video
+                            | Self::NativeView
+                    )
+            }
+
+            /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
+            /// a `Select` holding `<option>` children (ignored by layout like captions), or
+            /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs.
+            pub fn accepts_child(self, child: Self) -> bool {
+                !self.is_leaf()
+                    || self == Self::Select
+                    || (matches!(self, Self::Text | Self::AbsentText)
+                        && matches!(child, Self::Text | Self::AbsentText))
+            }
+
+            pub(crate) fn wire(n: u32) -> Option<Self> {
+                Self::ALL.get(n as usize).copied()
             }
         }
     };
@@ -97,61 +151,5 @@ layout_kinds! {
         Date => 5,
         Time => 6,
         DateTimeLocal => 7,
-    }
-}
-
-impl LayoutKind {
-    pub fn is_top_layer(self) -> bool {
-        matches!(self, Self::Dialog | Self::Popover)
-    }
-
-    pub fn is_text(self) -> bool {
-        matches!(
-            self,
-            Self::Text | Self::Field | Self::AbsentText | Self::TextArea
-        )
-    }
-
-    /// Whether this box participates in HTML table formation.
-    pub fn is_table_part(self) -> bool {
-        matches!(
-            self,
-            Self::Table
-                | Self::TableCaption
-                | Self::TableHead
-                | Self::TableBody
-                | Self::TableFoot
-                | Self::TableRow
-                | Self::TableCell
-        )
-    }
-
-    /// Whether boxes of this kind cannot hold general layout children.
-    pub fn is_leaf(self) -> bool {
-        self.is_text()
-            || self.is_form_control()
-            || matches!(
-                self,
-                Self::Progress
-                    | Self::ProgressBar
-                    | Self::Image
-                    | Self::WebView
-                    | Self::Video
-                    | Self::NativeView
-            )
-    }
-
-    /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
-    /// a `Select` holding `<option>` children (ignored by layout like captions), or
-    /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs.
-    pub fn accepts_child(self, child: Self) -> bool {
-        !self.is_leaf()
-            || self == Self::Select
-            || (matches!(self, Self::Text | Self::AbsentText)
-                && matches!(child, Self::Text | Self::AbsentText))
-    }
-
-    pub(crate) fn wire(n: u32) -> Option<Self> {
-        Self::ALL.get(n as usize).copied()
     }
 }
