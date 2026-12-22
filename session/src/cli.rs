@@ -225,9 +225,10 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             unknown += 1;
             let mut finding = explain(ids::VERIFY_INCOMPLETE, &reason);
             if let Some(checkpoint) = end {
-                finding = finding
-                    .lost("The test did not finish.")
-                    .actual(trace(checkpoint));
+                finding = finding.lost("The test did not finish.");
+                if result.failures.is_empty() {
+                    finding = finding.actual(trace(checkpoint));
+                }
             } else if !inputs.is_empty() {
                 finding = finding.lost("The browser test did not finish.");
             }

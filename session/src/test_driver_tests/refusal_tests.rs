@@ -55,12 +55,16 @@ test "raise window":
 test "wrong":
   tap "edit"
   expect tree missing "draft"
+test "wrong before selection":
+  expect tree missing "draft"
+  tap "arm"
+  tap "edit"
 "#,
     )
     .unwrap();
     let out = exact_test(&dir.0, "app.test.contract");
     assert_eq!(
-        out.text, "6 tests, 1 failed, 4 unknown",
+        out.text, "7 tests, 1 failed, 5 unknown",
         "{:?}",
         out.findings
     );
@@ -76,7 +80,8 @@ test "wrong":
         assert_eq!(finding.id, "verify.incomplete");
         assert_eq!(finding.range.as_ref().unwrap().line, line);
         assert_eq!(row["failures"], serde_json::json!([]));
-        assert!(row["checkpoint"].is_string());
+        let checkpoint = row["checkpoint"].as_str().unwrap();
+        assert!(finding.actual.as_ref().unwrap().ends_with(checkpoint));
     }
     assert_eq!(
         rows[0]["inputs"],
@@ -87,6 +92,10 @@ test "wrong":
         serde_json::json!(["open /", "open /", "press open"])
     );
     assert_eq!(out.findings[4].id, "verify.false");
+    assert_eq!(out.findings[5].id, "verify.false");
+    assert!(out.findings[5].actual.is_some());
+    assert_eq!(out.findings[6].id, "verify.incomplete");
+    assert!(out.findings[6].actual.is_none());
 }
 
 #[test]
