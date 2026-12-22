@@ -1556,8 +1556,14 @@ name match. Ctrl+F returns to the field. Escape in the field
 cancels the search.
 
 In text search, choose **Preview** or press Ctrl+R
-from the results. Left and Right visit matches in this note. Page Up
-and Page Down scroll the text without changing the chosen match.
+from the results. The first view shows the saved Markdown source.
+Press Ctrl+R again for **Reading view**. This uses one Contract
+`text` with `markup="markdown"` for the whole note. Lists and
+checkboxes become text. Links show their labels and stay inactive.
+This version uses one font style. Choose **Source** to see the
+punctuation again. Left and Right visit matches in the source,
+including text hidden in Reading view. Page Up and Page Down scroll
+without changing the chosen match.
 Press Escape to return to the results with that line selected.
 Editing the search starts over at the first result.
 
