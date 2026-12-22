@@ -27,12 +27,15 @@ is refused, so a failed build cannot erase a served site or unrelated files.
 Unknown URLs use the emitted `404.html`, under the static host's 404 convention.
 An authored `notfound render=build` route is settled at an unmatched URL and
 rendered into that file. Its view must pass the same admission and projection
-checks as other routes. The built-in document is used when no not-found route
-is declared, unless the compiler adds one. It does so when the app's root
-element has a `navigationKey` and a `for` over `stack(nav)` or a tab's `stack`
-draws an element with its own `navigationKey` for each entry. The static build
-can refuse the added route because it lacks build-time rendering. In that case,
-add `notfound render=build` to the `routes` table and draw a screen for the
+checks as other routes. If you omit `notfound`, the build normally writes a
+default 404 page.
+
+The compiler adds the missing route when the app's root element has a
+`navigationKey` and a `for` over `stack(nav)` or a tab's `stack` declares an
+element with its own `navigationKey`. An element in an `if` or `match` branch
+of the loop counts. One inside a child component does not. If the static
+build says the added route needs build-time rendering, add
+`notfound render=build` to the `routes` table and draw a screen for the
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
