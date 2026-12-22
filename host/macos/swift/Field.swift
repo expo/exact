@@ -256,18 +256,21 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   var writingValue = false
   var leavingFocus = false
   var pendingValue: String?
-  var lastAuthoredValue = "" { didSet { interruptedSelection = nil } }
-  private var interruptedSelection: NSRange?
+  var lastAuthoredValue = ""
+  fileprivate var interruptedSelection: NSRange?
 
-  // Disabling a field can detach AppKit's shared editor without writing
-  // its text back to the cell. A panel can do this between two keystrokes.
+  // AppKit can detach the shared editor when a field is disabled or its page is hidden.
   override var isEnabled: Bool {
     willSet {
-      guard !newValue, isEnabled, let editor = activeEditor, !editor.hasMarkedText() else { return }
-      let range = editor.selectedRange()
-      validateEditing()
-      interruptedSelection = range
+      if !newValue && isEnabled { saveInterruptedEdit() }
     }
+  }
+
+  func saveInterruptedEdit() {
+    guard let editor = activeEditor, !editor.hasMarkedText() else { return }
+    let range = editor.selectedRange()
+    validateEditing()
+    interruptedSelection = range
   }
 
   var changeOnly = false
@@ -337,6 +340,7 @@ extension MacSingleLine {
     }
     pendingValue = nil
     guard !macSameUTF8(value, lastAuthoredValue) else { return }
+    (self as? SceneTextField)?.interruptedSelection = nil
     lastAuthoredValue = value
     guard !macSameUTF8(draftText, value) else { return }
     selectionWatch.reset()
@@ -364,15 +368,12 @@ extension MacSingleLine {
       editor.finishMacComposition()
       writingValue = false
     }
-    leavingFocus = true
-    let finalText = stringValue
-    leavingFocus = false
     if let pending = pendingValue {
-      pendingValue = nil
       applyControlledValue(pending)
-    } else if !macSameUTF8(finalText, lastAuthoredValue) {
-      lastAuthoredValue = finalText
-      host?.deliverFieldText(nodeId: nodeId, value: finalText)
+    } else if let host {
+      leavingFocus = true
+      _ = commitDraft(to: host, id: nodeId)
+      leavingFocus = false
     }
     selectionWatch.refresh()
     host?.noteFieldBlur(nodeId)

@@ -17,9 +17,12 @@ extension ExactMacAppDelegate {
     func resize(_ width: CGFloat) {
       window.setContentSize(NSSize(width: width, height: 520))
     }
+    func press(_ name: String) {
+      precondition(host.performAccessiblePress(id(name)!), name)
+    }
     resize(640)
     wait("home") { view("open")?.window === window && host.bounds.width == 640 }
-    precondition(host.performAccessiblePress(id("open")!))
+    press("open")
     wait("covered list") {
       host.snapshot?.entries.map(\.column) == [0, 0] && view("row-50") != nil
     }
@@ -68,6 +71,11 @@ extension ExactMacAppDelegate {
       }
     }
     func check(_ field: SceneTextField, _ range: NSRange) {
+      guard field.isEnabled, field.acceptsFirstResponder, field.cell!.isAccessibilityElement(),
+        field.cell!.isAccessibilityEnabled()
+      else {
+        fatalError("disabled field \(field.nodeId)")
+      }
       guard let editor = field.activeEditor, window.firstResponder === editor else {
         fatalError("lost focus on \(field.nodeId)")
       }
@@ -93,5 +101,64 @@ extension ExactMacAppDelegate {
     edit(title, "Note", NSRange(2..<2))
     split(true)
     check(title, NSRange(2..<2))
+
+    let detail = title.activeEditor!
+    detail.setMarkedText("海", selectedRange: caret, replacementRange: detail.selectedRange())
+    let mark = detail.markedRange()
+    precondition(detail.hasMarkedText())
+    for wide in [false, true] {
+      split(wide)
+      precondition(window.firstResponder === detail && title.activeEditor === detail)
+      precondition(detail.hasMarkedText() && detail.markedRange() == mark)
+    }
+    detail.unmarkText()
+
+    let draft = view("draft") as! SceneTextField
+    edit(draft, "red blue", blue)
+    split(false)
+    split(true)
+    check(draft, blue)
+    let editor = draft.activeEditor!
+    editor.setMarkedText("海", selectedRange: caret, replacementRange: blue)
+    precondition(draft.changeOnly && editor.hasMarkedText() && editor.string == "red 海")
+    split(false)
+    split(true)
+    guard draft.activeEditor?.string == "red 海", !draft.isComposing else {
+      fatalError("lost marked draft: \(draft.draftText)")
+    }
+    precondition(host.snapshot?.text(draft.nodeId) == "" && host.commitActiveFieldDraft())
+    wait("draft committed after return") { host.snapshot?.text(draft.nodeId) == "red 海" }
+
+    // A fixed field can be absent from both layout deltas.
+    let fixed = view("fixed") as! SceneTextField
+    func checkReturn() {
+      check(fixed, blue)
+      precondition(fixed.stringValue == "red blue")
+    }
+    edit(fixed, "red blue", blue)
+    split(false)
+    split(true)
+    checkReturn()
+    // A worker update or an appearance change can configure the field while it is inert.
+    split(false)
+    host.refreshAppearances(in: [fixed.nodeId])
+    split(true)
+    checkReturn()
+    split(false)
+    press("back")
+    wait("detail popped") { !fixed.isHiddenOrHasHiddenAncestor }
+    checkReturn()
+    func dismissPreview(_ action: String) {
+      press("preview")
+      wait("full-screen preview") { fixed.isHiddenOrHasHiddenAncestor && view(action) != nil }
+      press(action)
+      wait("preview closed") { !fixed.isHiddenOrHasHiddenAncestor }
+    }
+    dismissPreview("close")
+    checkReturn()
+    wait("focus on each return") { host.snapshot?.text(id("visits")!) == "5" }
+    dismissPreview("lock")
+    precondition(!fixed.isEnabled && !fixed.cell!.isAccessibilityEnabled())
+    precondition(!fixed.acceptsFirstResponder && fixed.activeEditor == nil)
   }
 }

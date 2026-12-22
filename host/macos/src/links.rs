@@ -628,6 +628,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return (editor as? MacDraftEditor)?.nodeId
 }"#], "nil";
         "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
+        @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? SceneTextField)?.saveInterruptedEdit()";
     }
     let recipient = |source| optional(selected.recipient_fields, source);
     swift_sources!(swift; selected.field => [
