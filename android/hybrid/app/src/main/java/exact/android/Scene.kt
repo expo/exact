@@ -794,6 +794,7 @@ class SceneState : PlacementOwner() {
                     isNew ||
                         oldGen != node.generation ||
                         oldExposable != CanvasAccessibility.isExposableNode(node) ||
+                        (INLINE_PARAGRAPHS && node.kind == KIND_TEXT && (oldFlags xor node.flags) and FLAG_PRESSABLE != 0) ||
                         oldParent != node.parentId ||
                         oldInert != node.inert ||
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS)) != 0 ||
@@ -1351,7 +1352,10 @@ class SceneState : PlacementOwner() {
         while (steps < MAX_SCENE_DEPTH) {
             cur.renderDirty = true
             // The paragraph owns the layout even when only one leaf changed.
-            if (INLINE_PARAGRAPHS && cur.kind == KIND_TEXT && cur.children.isNotEmpty()) cur.cachedLayout = null
+            if (INLINE_PARAGRAPHS && cur.kind == KIND_TEXT && cur.children.isNotEmpty()) {
+                cur.cachedLayout = null
+                axTopologyChanged = true
+            }
             val pid = cur.parentId
             if (pid == 0) break
             val parent = nodes[pid] ?: break

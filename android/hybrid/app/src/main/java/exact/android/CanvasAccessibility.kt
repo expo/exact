@@ -842,6 +842,15 @@ internal class CanvasAccessibility(
             nextClipR = minOf(nextClipR, (clipBox.right * density).roundToInt())
             nextClipB = minOf(nextClipB, (clipBox.bottom * density).roundToInt())
         }
+        if (INLINE_PARAGRAPHS && expose && node.kind == KIND_TEXT && node.children.isNotEmpty()) {
+            val clip = Rect(maxOf(vl, nextClipL), maxOf(vt, nextClipT), minOf(vr, nextClipR), minOf(vb, nextClipB))
+            for ((id, bounds) in view.inlineBounds(scene, node, nodeMatrix, clip)) {
+                bounds.offset(screenLoc[0], screenLoc[1])
+                absRects[id] = VisibleRect(node.id, bounds)
+                childIds.getOrPut(node.id) { ArrayList() }.add(id)
+            }
+            return
+        }
         val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
         val childMatrix = if (node.isScrollable && (node.scrollX != 0f || scrollY != 0f)) {
             Matrix(nodeMatrix).apply { preTranslate(-node.scrollX, -scrollY) }
@@ -1432,6 +1441,9 @@ internal class CanvasAccessibility(
                 nextR = minOf(nextR, l + node.clipX + node.clipW)
                 nextB = minOf(nextB, t + node.clipY + node.clipH)
             }
+            if (INLINE_PARAGRAPHS && inOwnBounds && node.kind == KIND_TEXT && node.children.isNotEmpty() &&
+                xDp in nextL..nextR && yDp in nextT..nextB && !node.inert && !node.isPointerNone
+            ) scene.inlineHit(node, xDp - l, yDp - t, accessible = true)?.let { return it.first.id }
             val childOriginX = if (node.isScrollable) l - node.scrollX else l
             val childOriginY = if (node.isScrollable) t - scene.shownScrollY(node) else t
             for (i in node.children.size - 1 downTo 0) {

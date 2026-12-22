@@ -17,6 +17,9 @@ import android.text.TextUtils
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal val SceneNode.labelWidth: Float
+    get() = (fieldHints?.let { width - it.left - it.right } ?: width).coerceAtLeast(0f)
+
 internal inline fun Canvas.drawLabel(
     node: SceneNode,
     density: Float,
@@ -33,14 +36,12 @@ internal inline fun Canvas.drawLabel(
     // Glyph positions already include the insets. The fallback wraps at the
     // committed content width even while the visible bounds animate.
     if (!drawGlyphs()) {
-        var width = node.width
         val edges = node.fieldHints
         if (edges != null) {
             if (saved < 0) saved = save()
             translate(edges.left * density, edges.top * density)
-            width = node.width - edges.left - edges.right
         }
-        drawText(width.coerceAtLeast(0f) * density)
+        drawText(node.labelWidth * density)
     }
     if (saved >= 0) restoreToCount(saved)
 }
@@ -51,7 +52,7 @@ internal inline fun Canvas.drawLabel(
  * `StaticLayout` Tier-1 text.
  */
 internal class CanvasPrimitives(
-    private val density: Float,
+    val density: Float,
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
     private val themeState: ExactThemeState,
@@ -470,6 +471,7 @@ internal class CanvasPrimitives(
             return cached
         }
         val drawPaint = measurer.drawPaintFor(node, color)
+        if (INLINE_PARAGRAPHS) drawPaint.density = density
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER
             2 -> Layout.Alignment.ALIGN_OPPOSITE

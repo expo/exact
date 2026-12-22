@@ -1258,6 +1258,9 @@ private fun hitVirtualNodeNativeViews(
     }
     var paintedOverlaySeen = false
     if (!clipped) {
+        if (INLINE_PARAGRAPHS && inOwnBounds && node.kind == KIND_TEXT && node.children.isNotEmpty() &&
+            !node.inert && !node.isPointerNone
+        ) scene.inlineHit(node, nx, ny, accessible = true)?.let { return it.first.id }
         for (i in node.children.size - 1 downTo 0) {
             val child = scene.nodes[node.children[i]] ?: continue
             val childHit = hitVirtualNodeNativeViews(

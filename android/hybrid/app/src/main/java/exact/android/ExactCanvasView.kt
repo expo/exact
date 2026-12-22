@@ -118,7 +118,7 @@ class ExactCanvasView(
         onScrollAction = ::applyScrollStep,
     )
 
-    private val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
+    internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
     private val edges = ScrollEdges(context)
@@ -780,7 +780,7 @@ class ExactCanvasView(
     }
 
     /** The scheme's colour for text that names none. */
-    private fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
+    internal fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
 
     private fun isOccludedByOpaqueChild(node: SceneNode, parentHasRadius: Boolean): Boolean {
         val pbOutId = if (ExactPredictiveBack.ENABLED && drawPbFrame != null) predictiveBack?.outgoingNodeId ?: 0 else 0

@@ -109,12 +109,17 @@ internal class Tier2Host {
         }
     }
 
+    private fun document(id: Int) = nodeDocs[id] ?: nodeWires[id]?.let { wire ->
+        ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
+    }
+
+    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? {
+        val doc = document(id) ?: return null
+        return { start, end -> GlyphTextRenderer.selectionRects(doc, start, end) }
+    }
+
     fun draw(canvas: Canvas, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
-        val wire = nodeWires[node.id] ?: return false
-        if (wire.isEmpty()) return false
-        val doc = nodeDocs[node.id] ?: ExglWire.decodeWire(wire)?.also {
-            nodeDocs[node.id] = it
-        } ?: return false
+        val doc = document(node.id) ?: return false
         return renderer.draw(canvas, node, doc, glyphFaces, density, isDarkMode)
     }
 

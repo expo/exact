@@ -1046,7 +1046,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             // An inline button retains its text kind for shaping. The shown
             // target still needs to accept presses on the run itself.
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", all(exact_android_canvas, exact_typography)))]
             _ if SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && kind == Kind::Text
                 && site.press
