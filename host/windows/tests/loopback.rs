@@ -747,6 +747,7 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
 
     // Fill the history, then lose the reply that displaces its oldest pair.
     for i in 1..=9 {
+        let area = app.input_face().unwrap().0.area;
         press(&mut app, "review");
         press(&mut app, "send");
         let (peer, _) = request(&listener, "POST /api/chat HTTP/1.1");
@@ -754,6 +755,11 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             &mut app,
             peer,
             &format!(r#"{{"done":true,"message":{{"role":"assistant","content":"reply {i}"}}}}"#),
+        );
+        assert_eq!(
+            app.input_face().unwrap().0.area,
+            area,
+            "reply must not rewrap the draft"
         );
         assert!(
             app.host.find("new-message").is_some(),

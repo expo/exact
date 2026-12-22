@@ -97,9 +97,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   string to its caller. Opt in with `picker-result`. Name an initially
   empty root string. Set it only in an accept action that closes the
   window. Deliver it on a pointer release or a nonrepeated Enter or
-  Space activation after a successful close. A system close, Escape,
-  cancellation or an error cannot carry a choice. The caller checks
-  the key against its own offers before acting on it.
+  Space activation after a successful close. A packaged picker may
+  additionally bind one Ctrl+letter to one [explicit result](../host/windows/src/picker.rs).
+  Require that exact result, a lowercase ASCII letter, Ctrl alone
+  and no repeat. In a native input let the text service
+  and editor go first. Do not route a shortcut during composition or
+  after the field loses focus. A system close, Escape, cancellation
+  or an error cannot carry a choice. The caller checks the key against
+  its own offers before acting on it.
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -204,6 +209,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
+  Include the selected name in the accessible labels of **Open**,
+  **Preview**, **Hide**, **Clear** and **Copy name** for one item.
+  When a keyboard step leaves focus on **Preview**, include
+  the file's byte count. Name each ordinary row with its folder status,
+  byte count or unavailability. Keep the matching line and excerpt
+  in the accessible name of a text result.
+  [Check the labels after moving focus](../host/windows/tests/files/selection.rs).
   In the page list, extend a selection with Shift and Up, Down,
   Home or End. Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
@@ -495,7 +507,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   when a reply arrives. Offer reply actions only while reading it.
   Offer **New message** on the latest complete exchange only while
   the draft still holds the untouched sent question. Hide it during
-  review. Clear the native draft with one reversible replacement
+  review. Place the command with the reading controls so a reply
+  cannot change the width of the draft or wrap its text differently.
+  Clear the native draft with one reversible replacement
   (D2). Preserve the exchange and send nothing.
   While reading a full question, allow **Use in draft** if the text
   differs and the draft is empty or still holds the untouched question
@@ -738,8 +752,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   native names to the declaration generator and the exported names
   to the bytecode builder. The document worker dispatches only the
   declared snapshot and picture bindings to native code. Limit the
-  grid to 512 rows, 26 columns and
-  6,144 cells including padding to the widest row.
+  grid to 1,024 rows, 26 columns and 6,144 cells including padding to
+  the widest row. A complete row order at this height takes 4,009
+  UTF-16 units including commas, within the 4,096-unit edit limit.
+  [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
+  Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
+  [expansion with undo](../host/windows/tests/sheet/history.rs).
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
   - Carry a literal's text once. Only a formula adds a result string,
@@ -6065,6 +6083,14 @@ subfolder or keep a grant for another visit. If a folder yields no
 selectable notes, **Choose files** can close the results and start
 a fresh individual picker. Require an explicit choice. Cancellation
 must not start another picker.
+
+Offer **New note** (Ctrl+N) in folder results when the listing
+contains fewer than 32 Markdown names, counting skipped files.
+This leaves room for the first or next note in the same search
+limit. Close results on that command. Suggest the folder as the
+initial directory in the native New dialog. The user chooses the
+destination separately. Apply the existing new-file checks there.
+Never replace an existing note or create a file on cancellation.
 
 Read each regular UTF-8 Markdown file once on a worker, up to
 16 KiB with its signature.
