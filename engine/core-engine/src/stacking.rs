@@ -119,12 +119,11 @@ impl Inputs {
             || has_material
             || kind == Some(NodeType::Canvas)
             || kind == Some(NodeType::Image) && (tint || symbol);
-        let outside = kind.is_some_and(|k| k.is_metadata() || k.is_svg_element())
-            || row
-                .properties
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|s| s == "dialog")
-            || carried.is_some_and(|c| c.get(exact_schema::PropId::Popover as u16).is_some());
+        let outside = exact_schema::outside_paint_order!(
+            kind,
+            row.properties.string(StringProperty::SemanticTag),
+            carried.is_some_and(|c| c.get(exact_schema::PropId::Popover as u16).is_some()),
+        );
         let own = if outside {
             Own {
                 outside: true,

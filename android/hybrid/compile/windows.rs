@@ -118,6 +118,7 @@ impl Features {
 
 pub(crate) fn check_host_api<'a>(
     entries: impl Iterator<Item = Result<crate::verify::Entry<'a>>>,
+    exports: &str,
     min_sdk: u32,
     from_jars: bool,
 ) -> Result<()> {
@@ -141,6 +142,7 @@ pub(crate) fn check_host_api<'a>(
     for &(_, bytes) in &dex {
         crate::game::collect_dex_classes(bytes, &mut classes)?;
     }
+    crate::plan::check_child_order(&classes, exports)?;
     check_host_dex(&classes, &dex, min_sdk, from_jars)
 }
 

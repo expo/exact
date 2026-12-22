@@ -1,8 +1,8 @@
 //! Read the compiled plan and select the Android child-list format.
 use exact_core_plan::{
-    binding_closed_values, node_bindings,
+    binding_closed_values, closed_string_words, node_bindings,
     paint::PaintValue,
-    vocab::{button_policy, material, NodeType, PropId, StyleId},
+    vocab::{button_policy, material, outside_paint_order, NodeType, PropId, StyleId},
     BindingKey, Declaration, Mounts, StyleValue,
 };
 use exact_plan::{BindingsRow, NodesRow, Plan, Value};
@@ -25,6 +25,20 @@ pub fn needs_child_order(plan: &Plan) -> bool {
     selected
 }
 
+/// The compiled halves of a host pack can come from separate builds.
+pub(crate) fn check_child_order(
+    dex: &std::collections::HashSet<String>,
+    exports: &str,
+) -> crate::Result<()> {
+    let encoder = crate::verify::export_names(exports).any(|s| s == "EXACT_CHILD_ORDER");
+    if encoder != dex.contains("exact.android.ChildOrder") {
+        return Err(
+            "Android library and DEX disagree on child order. Rebuild both together.".into(),
+        );
+    }
+    Ok(())
+}
+
 // An open binding can produce a ranking value on a later turn.
 fn possible(plan: &Plan, binding: &BindingsRow, active: impl Fn(&Value) -> bool) -> bool {
     binding_closed_values(plan, binding, |v| (!active(&v)).then_some(())).is_none()
@@ -35,11 +49,14 @@ fn can_rank(plan: &Plan, node: &NodesRow, parent: &NodesRow) -> bool {
         return false;
     };
     let bindings = || node_bindings(plan, node);
-    if kind.is_metadata()
-        || kind.is_svg_element()
-        || bindings()
-            .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("dialog"))
-    {
+    // An optional popover can rejoin its siblings when its binding becomes none.
+    if outside_paint_order!(
+        Some(kind),
+        bindings()
+            .find(|b| b.is_prop(PropId::SemanticTag))
+            .and_then(|b| b.direct_text(plan)),
+        bindings().any(|b| b.is_prop(PropId::Popover) && closed_string_words(plan, &b, |_| {})),
+    ) {
         return false;
     }
     if kind == NodeType::Canvas {
@@ -107,6 +124,13 @@ mod tests {
             ("column", "view z-index=2", true),
             ("column", "view z-index=\"auto\"", false),
             ("column", "view opacity=0.9", true),
+            ("column", r#"view popover="auto" opacity=0.9"#, false),
+            ("column", r#"view popover="auto" z-index=3"#, false),
+            (
+                "column",
+                r#"view popover=(raised ? some("auto") : none) z-index=3"#,
+                true,
+            ),
             ("column", "view opacity=(raised ? 1 : 0.9)", true),
             ("column", "button \"OK\" buttonStyle=\"filled\"", false),
             (

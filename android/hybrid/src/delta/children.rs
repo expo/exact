@@ -3,6 +3,11 @@ use super::{push_ids, push_u32};
 use exact_scene::{Revision, Snapshot, Table};
 use std::collections::HashMap;
 
+// The packager reads this export from the stripped library before signing.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub static EXACT_CHILD_ORDER: u8 = 1;
+
 // A rank edit can leave every node and every structural child list unchanged.
 pub(super) fn restack(
     snapshot: &Snapshot,
