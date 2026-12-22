@@ -23,7 +23,6 @@ mod counts;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
-mod insets;
 mod launch;
 pub(crate) mod line_height;
 mod miswiring;
@@ -173,7 +172,6 @@ pub(crate) fn with_text_styles(
     performance_now(root, checked.file, &mut out);
     sounds::undeclared(checked, &mut out);
     geometry::unnamed(checked, &mut out);
-    insets::check(&root.view, &checked.file.styles, &mut out);
     navigation_back::unnamed(checked, &mut out);
     if transform_drag {
         transform::owners(checked, &mut out);
