@@ -59,6 +59,7 @@ routes nav:
   frame "/docs/examples/frame" render=build
   badge "/docs/examples/badge" render=build
   caltrain "/docs/examples/caltrain" render=build
+  recipes "/docs/recipes" render=build
   updates "/docs/updates" render=build
   store "/docs/store" render=build
   commands "/docs/reference/cli" render=build

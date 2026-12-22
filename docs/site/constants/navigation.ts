@@ -342,7 +342,15 @@ export const sections: NavSection[] = [
   {
     title: 'Recipes',
     tab: 'learn',
-    pages: recipePages,
+    pages: [
+      {
+        route: 'recipes',
+        path: '/docs/recipes',
+        source: 'site/pages/recipes.md',
+        description: 'Copy a complete example for a common task, such as native tabs, a form, a chat thread or a timer.',
+      },
+      ...recipePages,
+    ],
   },
   {
     title: 'Delivery',

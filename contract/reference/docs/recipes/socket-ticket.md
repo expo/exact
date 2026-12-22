@@ -1,6 +1,6 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Recipe: authenticate a WebSocket with a single-use ticket
+# Recipe: a WebSocket with a single-use ticket
 
 Choose a live-data transport for Exact 3, and open a WebSocket with a single-use ticket from a trusted browser source.
 

@@ -1,6 +1,6 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Recipe: a read declared in Contract (a GET, a GraphQL query)
+# Recipe: a request declared in Contract
 
 Read JSON from one endpoint, or run a GraphQL query, by declaring the request in `app.contract` with no TypeScript.
 

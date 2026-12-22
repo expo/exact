@@ -14,7 +14,7 @@ import { repoLinkResolves, repoLinkUrl, resolveAnchor, routeName, routeNamer, sl
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { siteOverview } from './page-lists.ts';
 import { stripPublishedBanner } from './public-hygiene.ts';
-import { isRecipe, RECIPE_PATH, recipeLead, recipeProblems } from './recipes.ts';
+import { isRecipe, RECIPE_PATH, recipeIndex, recipeLead, recipeProblems } from './recipes.ts';
 import { renderBlocksHtml, type Block } from './render-blocks.ts';
 import { promptOf } from './prompts.ts';
 import { defaultVersionLabel, imageSource, localImagePath, repoPath, versionIdProblems } from './snapshot-version.ts';
@@ -301,12 +301,19 @@ for (const declared of versionInputs) {
       return url;
     });
 
+  const sourceOf = (nav: NavPage) => readFileSync(join(REPO, repoPath(input.sourcePrefix + nav.source)), 'utf8');
+  const recipeList = () => recipeIndex(input.sections
+    .flatMap(s => s.pages)
+    .filter(p => isRecipe(p.source))
+    .map(p => ({ source: p.source, tokens: marked.lexer(stripPublishedBanner(sourceOf(p)), { gfm: true }) })));
+
   const read = (nav: NavPage): Doc => {
-    const sourceRaw = readFileSync(join(REPO, repoPath(input.sourcePrefix + nav.source)), 'utf8');
+    const sourceRaw = sourceOf(nav);
     // The CLI reference links to explicit diagnostic IDs. Publish those headings with the site's slugs.
     const raw = stripPublishedBanner(mainPath(nav.source) ? sourceRaw.replace(/^<a id="[^"]+"><\/a>\n/gm, '') : sourceRaw);
     const text = rewriteGithubDocsUrls(raw)
-      .replaceAll('{{START_PROMPT}}', versionStartPrompt);
+      .replaceAll('{{START_PROMPT}}', versionStartPrompt)
+      .replaceAll('{{RECIPES}}', recipeList);
     const tokens = marked.lexer(text, { gfm: true });
     let afterIntro = tokens[0]?.type === 'heading' && tokens[0].depth === 1 ? 1 : 0;
     while (tokens[afterIntro]?.type === 'space' || tokens[afterIntro]?.type === 'paragraph') afterIntro++;

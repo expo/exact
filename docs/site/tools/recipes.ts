@@ -15,6 +15,14 @@ export function recipeLead(tokens: Token[]): Token | undefined {
   return heading?.type === 'heading' && next?.type === 'paragraph' ? next : undefined;
 }
 
+export function recipeIndex(recipes: { source: string; tokens: Token[] }[]): string {
+  return recipes.map(({ source, tokens }) => {
+    const heading = tokens.find(t => t.type === 'heading');
+    const name = (heading?.type === 'heading' ? heading.text : source).replace('Recipe: ', '');
+    return `- [${name[0].toUpperCase()}${name.slice(1)}](../../${source}): ${recipeLead(tokens)?.raw.trim() ?? ''}`;
+  }).join('\n');
+}
+
 export function recipeProblems(title: string, lead?: string): string[] {
   const problems: string[] = [];
   const phrase = title.slice('Recipe: '.length);
