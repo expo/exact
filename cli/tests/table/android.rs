@@ -51,11 +51,19 @@ component App:
     }
     let mut unused = files;
     unused[1].1 = b"component App:\n  view:\n    text \"Ready\"\n";
+    let (out, _) = run("exact check android --strict", &unused);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+
+    // A source check must also work on a machine without the packaging tools.
     files[4].1 = b"<manifest><application/></manifest>";
-    for valid in [unused, files] {
-        let (out, _) = run("exact check android --strict", &valid);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    }
+    let app = super::Scratch::new(&files);
+    let check = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(&app.0)
+        .env("PATH", &app.0)
+        .args(["check", "android", "--strict"])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
 }
 
 #[test]

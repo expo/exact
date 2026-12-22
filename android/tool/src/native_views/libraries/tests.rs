@@ -8,8 +8,8 @@ use crate::native_views::{
 fn seeded_shared_maven_pins_name_both_import_chains_on_conflict() {
     let mut graph = Libraries::default();
     let pin = |version: &str, digest: &str| Pin {
-        module: "example:Leaf".into(),
-        version: version.into(),
+        key: "example:Leaf".into(),
+        version: Some(version.into()),
         digest: digest.into(),
         via: format!("example:Scan:1 -> example:Leaf:{version}"),
     };
@@ -35,7 +35,7 @@ fn report() -> &'static str {
         let out = tmp.path().join("stage");
         run(&root, "python3", &["-I", "-c", r#"
 from pathlib import Path
-import json, zipfile
+import io, json, zipfile
 
 app = Path('app.json')
 config = json.loads(app.read_text())
@@ -55,15 +55,22 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
     for path in ['proguard.txt', 'jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
                  'assets/map.json', 'res/../escape.xml', 'libs/empty.jar']:
         z.writestr(path, 'data')
-with zipfile.ZipFile(one/'widgets.aar', 'w') as z:
-    z.writestr('AndroidManifest.xml', manifest)
+# A streaming ZIP writer puts the sizes and CRC after the entry.
+class Stream(io.BytesIO):
+    def seek(self, *args):
+        raise io.UnsupportedOperation()
+stream = Stream()
+with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as z:
+    z.comment = b'widgets'
+    z.writestr('AndroidManifest.xml', manifest.encode('utf-16'))
+(one/'widgets.aar').write_bytes(stream.getvalue())
 two = Path('modules/two/android')
 (two/'broken.aar').write_bytes(b'invalid')
 (two/'empty.jar').write_bytes(b'invalid')
 with zipfile.ZipFile(two/'invalid.aar', 'w') as z:
     z.writestr('AndroidManifest.xml', '<')
 with zipfile.ZipFile(two/'widgets.aar', 'w') as z:
-    z.writestr('AndroidManifest.xml', manifest)
+    z.writestr('AndroidManifest.xml', '<!DOCTYPE manifest>' + manifest)
 "#]);
         let report = stage_android_native_views(&plan, &root, &out).unwrap_err();
         assert!(!out.exists());
@@ -83,6 +90,24 @@ fn expect_issue(path: &str, problem: &str, remedy: &str) {
         "{path} lacks {problem} or {remedy} in {}",
         report()
     );
+}
+
+#[test]
+fn seeded_corrupt_manifest_keeps_the_packaging_error() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    // The ZIP fixture leaves the checksum zero.
+    let aar =
+        crate::hybrid_fixture::build_zip(&[("AndroidManifest.xml", b"<manifest/>", 0)], false);
+    std::fs::write(root.join("modules/one/android/corrupt.aar"), aar).unwrap();
+    let err = stage_android_native_views(&plan, &root, &tmp.path().join("out")).unwrap_err();
+    assert!(
+        err.starts_with("local/one: Traceback") && err.contains("Bad CRC-32"),
+        "{err}"
+    );
+    assert!(crate::check_manifests(&plan, &root, 29)
+        .unwrap_err()
+        .contains("Bad CRC-32"));
 }
 
 #[test]
