@@ -40,7 +40,10 @@ fn seeded_reorder_links_require_a_grip_and_a_drop_handler() {
             let selected = select_for_plan(&plan, &config, release);
             let (header, swift) = emit_links(&selected);
             assert_eq!(selected.archive_plan.gestures, enabled);
-            assert_eq!(swift.contains("typealias AppPointerInput = GestureSessionHost"), enabled);
+            assert_eq!(
+                swift.contains("typealias AppPointerInput = GestureSessionHost"),
+                enabled
+            );
             assert_eq!(
                 header.contains("exact_gesture_reorder_step_pointer"),
                 enabled

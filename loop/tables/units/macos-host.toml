@@ -35,6 +35,7 @@ paths = [
     "apple/selection/ParagraphStorage.swift",
     "apple/transform/TransitionTiming.swift",
     "apple/motion/KeyframeTracks.swift",
+    "apple/motion/AppleReorder.swift",
     "layout/corpus/data/flow-square.ttf",
     "apps/apple-navigation",
     "apps/fieldbook",
