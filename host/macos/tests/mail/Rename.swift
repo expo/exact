@@ -45,11 +45,14 @@ extension ExactMacAppDelegate {
         field.isHiddenOrHasHiddenAncestor
       else { fatalError("prompt field left outside the closed dialog") }
     }
+    let parent = host.views[find("name")!]!.superview!
+    let order = parent.subviews
     let editor = open("Practice")
     editor.selectAll(nil)
     editor.insertText("Lesson", replacementRange: editor.selectedRange())
     editor.insertText("s", replacementRange: editor.selectedRange())
     click("Save")
+    precondition(parent.subviews == order, "Save changed the field’s sibling order")
     until("saved last character") { host.snapshot?.text(find("saved")!) == "Lessons" }
     let next = open("Lessons")
     next.selectAll(nil)
@@ -75,5 +78,14 @@ extension ExactMacAppDelegate {
     dialogs.finishAlert(opening, .alertFirstButtonReturn)
     precondition(host.snapshot?.text(find("saved")!) == "Review")
     precondition(host.snapshot?.text(find("draft")!) == "")
+
+    _ = open("", button: "commit", fieldID: "pending")
+    let id = find("pending")!
+    let field = host.views[id] as! NSTextField
+    host.retireWindow()
+    until("dismissal on retirement") { window.attachedSheet == nil && host.session == nil }
+    guard dialogs.openDialogCount == 0, !dialogs.isExternallyHostedDialog(id),
+      field.window === window, field.currentEditor() == nil
+    else { fatalError("retirement left the prompt attached") }
   }
 }

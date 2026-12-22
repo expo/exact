@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 /// Serialize presentations on each window outside CATransaction. A child sheet
 /// can present its own dialog while its parent waits for it to close (LLP 1252).
@@ -59,25 +58,39 @@ struct MacDialogActionSpec: Equatable {
   let enabled, destructive: Bool
 }
 
+struct MacDialogSpec {
+  let kind, closedBy: UInt32  // 0=alert, 1=sheet, 2=actionSheet, 3=popover
+  let title, detents, message: String
+  let size: NSSize
+  let actions: [MacDialogActionSpec]
+
+  func makeAlert() -> NSAlert {
+    let alert = NSAlert()
+    alert.messageText = title.isEmpty ? "Alert" : title
+    alert.informativeText = message
+    alert.alertStyle = .informational
+    for action in actions {
+      let button = alert.addButton(withTitle: action.title)
+      button.isEnabled = action.enabled
+      button.hasDestructiveAction = action.destructive
+    }
+    if actions.isEmpty { alert.addButton(withTitle: "OK") }
+    return alert
+  }
+}
+
+class MacAlertPresentation {
+  let target: ExactSceneTarget
+  let actions: [MacDialogActionSpec]
+  final weak var window: NSWindow?
+  init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
+    (self.target, self.actions) = (target, actions)
+  }
+}
+
 extension Snapshot {
   func dialogTarget(_ id: UInt32) -> ExactSceneTarget? {
     node(id).map { .init(revision: header.revision, node: id, generation: $0.generation) }
-  }
-
-  func commandedDialog(_ id: UInt32) -> ExactSceneDialog? {
-    guard let row: ExactSceneDialog = row(id, .dialog), row.commanded != 0 else { return nil }
-    return row
-  }
-
-  func alertAction(_ id: UInt32, in dialog: UInt32) -> MacDialogActionSpec? {
-    guard let part: ExactSceneDialogPart = row(id, .dialogpart), part.owner == dialog,
-      part.part == 4, let node = node(id)
-    else { return nil }
-    let name = name(id)
-    let label = name.isEmpty ? text(id) : name
-    return MacDialogActionSpec(
-      node: id, generation: node.generation, title: label.isEmpty ? "OK" : label,
-      enabled: node.flags & SceneFlag.disabled == 0 && !inert(id), destructive: part.style == 2)
   }
 
   func dialogAttributes(_ row: ExactSceneDialog) -> (title: String, detents: String) {
@@ -90,9 +103,6 @@ extension Snapshot {
 final class MacDialogOpening {
   let node, generation, kind: UInt32
   weak var surface: NSView?
-  weak var window: NSWindow?
-  var actions: [MacDialogActionSpec] = []
-  var prompt: ExactSceneTarget?
   var hiding = false
   var detach: (() -> Void)?
   var height: MacSheetHeight = .automatic(0)
@@ -102,7 +112,10 @@ final class MacDialogOpening {
   }
 
   func matches(_ snapshot: Snapshot) -> Bool {
-    snapshot.node(node)?.generation == generation && snapshot.commandedDialog(node)?.kind == kind
+    guard snapshot.node(node)?.generation == generation,
+      let row: ExactSceneDialog = snapshot.row(node, .dialog)
+    else { return false }
+    return row.commanded != 0 && row.kind == kind
   }
 }
 
@@ -120,7 +133,7 @@ final class MacDialogHost {
   }
 
   private var openSheets: [UInt32: NSWindow] = [:], openBackgroundOverlays: [UInt32: NSView] = [:]
-  private(set) var openAlerts: [UInt32: MacDialogOpening] = [:]
+  private(set) var openAlerts: [UInt32: MacAlertPresentation] = [:]
   private struct Popover: Equatable {
     let dialog, generation: UInt32, invoker, invokerGeneration: UInt32?
   }
@@ -156,10 +169,9 @@ final class MacDialogHost {
     return false
   }
 
-  /// AppKit owns placement of a sheet, popover or alert accessory while presented.
-  func isExternallyHostedDialog(_ id: UInt32) -> Bool {
-    openSheets[id] != nil || openPopovers[id] != nil
-      || (macosHasPromptFields && openAlerts.values.contains { $0.prompt?.node == id })
+  /// AppKit owns placement of presented sheets, popovers and prompt fields.
+  func isExternallyHostedDialog(_ dialogId: UInt32) -> Bool {
+    openSheets[dialogId] != nil || openPopovers[dialogId] != nil || hostsPrompt(dialogId)
   }
 
   func applyDialogCommands(_ commands: [MacDialogCommand]) {
@@ -168,7 +180,7 @@ final class MacDialogHost {
       let id = command.target
       if command.action == 4 || command.action == 5 {
         guard snapshot.node(id)?.generation == command.generation,
-          snapshot.commandedDialog(id)?.kind == 3
+          let row: ExactSceneDialog = snapshot.row(id, .dialog), row.kind == 3, row.commanded != 0
         else { continue }
       }
       let source = command.action == 4 && command.source != 0 ? command.source : nil
@@ -177,7 +189,8 @@ final class MacDialogHost {
     }
   }
 
-  func retirePopovers() {
+  func retirePresentations() {
+    retirePrompts()
     toggles.removeAll()
     for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
@@ -220,9 +233,7 @@ final class MacDialogHost {
         dismissDialog(id, notifyClose: false, retiring: true)
         continue
       }
-      if macosHasPromptFields, let prompt = opening.prompt,
-        snapshot.node(prompt.node)?.generation != prompt.generation
-      {
+      if missingPrompt(id, in: snapshot) {
         dismissDialog(id, notifyClose: false)
         continue
       }
@@ -331,67 +342,51 @@ final class MacDialogHost {
     }
   }
 
-  func finishAlert(_ presentation: MacDialogOpening, _ response: NSApplication.ModalResponse) {
-    let id = presentation.node
-    guard openAlerts[id] === presentation else { return }
-    // A change-only field can still hold the draft when AppKit reports the button.
-    presentation.window?.makeFirstResponder(nil)
-    guard openAlerts[id] === presentation else { return }
+  func ownsAlert(_ presentation: MacAlertPresentation) -> Bool {
+    openAlerts[presentation.target.node] === presentation
+  }
+
+  func finishAlert(_ presentation: MacAlertPresentation, _ response: NSApplication.ModalResponse) {
+    guard ownsAlert(presentation), finishPrompt(presentation) else { return }
     presentation.window = nil
     let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    let id = presentation.target.node
     if presentation.actions.indices.contains(index), let host {
       let action = presentation.actions[index]
       _ = host.performAccessiblePress(action.node) {
-        action.enabled && self.openAlerts[id] === presentation
-          && host.snapshot?.alertAction(action.node, in: id) == action
+        action.enabled && self.ownsAlert(presentation)
+          && host.snapshot.flatMap { snapshotDialogSpec($0, id) }?.actions.contains(action) == true
       }
     }
     // AppKit already closed the sheet even if its action became unavailable.
-    if openAlerts[id] === presentation { dismissDialog(id, notifyClose: true) }
+    if ownsAlert(presentation) { dismissDialog(id, notifyClose: true) }
   }
 
   func showDialog(_ dialogId: UInt32, invoker: UInt32?, explicit: Bool = false) {
-    guard let host, !host.retired, let snapshot = host.snapshot,
-      !isOpenDialog(dialogId), let spec = snapshot.commandedDialog(dialogId),
-      let node = snapshot.node(dialogId)
+    guard let host, !host.retired, !isOpenDialog(dialogId), let snapshot = host.snapshot,
+      let spec = snapshotDialogSpec(snapshot, dialogId),
+      let dTarget = snapshot.dialogTarget(dialogId)
     else { return }
 
     let parent = stack.last { openSheets[$0.node] != nil }
     let sheet = background ? nil : parent.flatMap { openSheets[$0.node] }
     let presenter = sheet ?? host.routeSheets.front ?? host.window
-    let opening = MacDialogOpening(node: dialogId, generation: node.generation, kind: spec.kind)
-    let (title, detents) = snapshot.dialogAttributes(spec)
-    let size = node.frame.size
+    let opening = MacDialogOpening(node: dialogId, generation: dTarget.generation, kind: spec.kind)
     if spec.kind == 0 || spec.kind == 2 {
-      let alert = background || presenter == nil ? nil : NSAlert()
-      var message: [String] = []
-      for id in snapshot.subtree(snapshot.children(dialogId)) {
-        let kind = snapshot.node(id).flatMap { SceneKind(rawValue: $0.kind) }
-        let part: ExactSceneDialogPart? = snapshot.row(id, .dialogpart)
-        if macosHasPromptFields, spec.kind == 0, kind == .field, let alert {
-          installMacPrompt(host, opening, alert, id)
-        } else if part?.part == 2 || (kind == .text && snapshot.parent(id) == dialogId) {
-          let text = snapshot.text(id)
-          if !text.isEmpty { message.append(text) }
-        } else if part?.part == 4, let action = snapshot.alertAction(id, in: dialogId) {
-          opening.actions.append(action)
-          let button = alert?.addButton(withTitle: action.title)
-          button?.isEnabled = action.enabled
-          button?.hasDestructiveAction = action.destructive
-        }
-      }
-      openAlerts[dialogId] = opening
+      let presentation =
+        promptPresentation(spec, dTarget, in: snapshot, visible: !background && presenter != nil)
+        ?? MacAlertPresentation(target: dTarget, actions: spec.actions)
+      openAlerts[dialogId] = presentation
       present(opening)
-      guard let alert, let window = presenter else { return }
-      alert.alertStyle = opening.actions.contains(where: \.destructive) ? .critical : .informational
-      alert.messageText = title.isEmpty ? "Alert" : title
-      alert.informativeText = message.joined(separator: "\n")
-      if opening.actions.isEmpty { alert.addButton(withTitle: "OK") }
-      opening.window = alert.window
+      // Background probes keep the logical alert open without a modal window.
+      guard !background, let window = presenter else { return }
+      let alert = spec.makeAlert()
+      mountPrompt(alert, opening, host)
+      presentation.window = alert.window
       transitions.enqueue(on: window) { [weak self, weak window] done in
-        guard let self, let window, self.openAlerts[dialogId] === opening else { return done() }
+        guard let self, let window, self.ownsAlert(presentation) else { return done() }
         alert.beginSheetModal(for: window) { response in
-          self.finishAlert(opening, response)
+          self.finishAlert(presentation, response)
           done()
         }
       }
@@ -408,7 +403,7 @@ final class MacDialogHost {
     if spec.kind == 3 {
       guard let content = host.views[dialogId] else { return }
       let popover = Popover(
-        dialog: dialogId, generation: node.generation, invoker: invoker,
+        dialog: dialogId, generation: dTarget.generation, invoker: invoker,
         invokerGeneration: invoker.flatMap { snapshot.node($0)?.generation })
       // A transient dismissal can pass the click on to the same invoker.
       // Decline that reopen before exposing the content or publishing the stack.
@@ -435,8 +430,8 @@ final class MacDialogHost {
       host.prepareDialogGlass(dialogId)
       content.isHidden = false
       if background {
-        let w = max(180, size.width > 0 ? size.width : 280)
-        let h = max(80, size.height > 0 ? size.height : 180)
+        let w = max(180, spec.size.width > 0 ? spec.size.width : 280)
+        let h = max(80, spec.size.height > 0 ? spec.size.height : 180)
         let anchorRect =
           invoker == nil
           ? NSRect(origin: sheetCardFrame(surface.bounds, w, h).origin, size: .zero)
@@ -448,11 +443,11 @@ final class MacDialogHost {
         surface.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
-        content.setFrameSize(size)
+        content.setFrameSize(spec.size)
         let page = macPopoverContent(host, content, anchor.view)
         if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(
-          dialogId, content: page, anchor: anchor, transient: spec.closedby == 2
+          dialogId, content: page, anchor: anchor, transient: spec.closedBy == 2
         ) {
           [weak self] id in
           self?.popoverClosedByPlatform(id)
@@ -467,8 +462,8 @@ final class MacDialogHost {
     }
 
     guard let parentWin = presenter, let content = host.views[dialogId] else { return }
-    let w = max(240, size.width > 0 ? size.width : 360)
-    guard let height = MacSheetHeight(detents, initial: size.height) else {
+    let w = max(240, spec.size.width > 0 ? spec.size.width : 360)
+    guard let height = MacSheetHeight(spec.detents, initial: spec.size.height) else {
       host.presentRefusal("Invalid sheet height. Publish the admitted navigationDetent.")
       return
     }
@@ -476,7 +471,7 @@ final class MacDialogHost {
     // takes its height from the parent card just as it does in a window.
     let sizingSurface = (background ? parent.flatMap { host.views[$0.node] } : nil) ?? surface
     (opening.surface, opening.height) = (sizingSurface, height)
-    let h = height.resolve(content: size.height, available: availableHeight(in: sizingSurface))
+    let h = height.resolve(content: spec.size.height, available: availableHeight(in: sizingSurface))
     let frame = NSRect(x: 0, y: 0, width: w, height: h)
     let sheetWin: NSWindow
     if let panel = macGlassPanel(self, dialogId, snapshot, frame) {
@@ -486,7 +481,7 @@ final class MacDialogHost {
         contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)
       (sheetWin.isOpaque, sheetWin.backgroundColor) = (true, NSColor.windowBackgroundColor)
     }
-    (sheetWin.isReleasedWhenClosed, sheetWin.title) = (false, title)
+    (sheetWin.isReleasedWhenClosed, sheetWin.title) = (false, spec.title)
     sheetWin.appearance = parentWin.appearance ?? host.appearance ?? parentWin.effectiveAppearance
     openSheets[dialogId] = sheetWin
     host.prepareDialogGlass(dialogId)
@@ -543,7 +538,7 @@ final class MacDialogHost {
     guard let host, let session = host.session, let snapshot = host.snapshot,
       let target = snapshot.dialogTarget(dialogId), isOpenDialog(dialogId)
     else { return false }
-    if snapshot.commandedDialog(dialogId)?.closedby == 0 { return false }
+    if let spec = snapshotDialogSpec(snapshot, dialogId), spec.closedBy == 0 { return false }
     requestSeq += 1
     let reqId = requestSeq
     // Native event wire: request-close = 2.
@@ -585,16 +580,15 @@ final class MacDialogHost {
     sheetWin?.makeFirstResponder(nil)
     if !background, let window = alert?.window ?? sheetWin { transitions.end(window) }
     if popover != nil { nativePopovers.close(dialogId) }
-    // A replacement scene owns the visibility of a retired dialog.
-    if retiring { host?.views[dialogId]?.isHidden = false }
-    let id = macosHasPromptFields ? alert?.prompt?.node ?? dialogId : dialogId
-    if let host, let scene = host.snapshot, let content = host.views[id], scene.node(id) != nil,
-      id != dialogId || (!retiring && alert == nil)
-    {
+    if retiring {
+      // The new scene decides visibility and placement, even for a former alert.
+      host?.views[dialogId]?.isHidden = false
+    } else if alert == nil, let host, let content = host.views[dialogId] {
       content.removeFromSuperview()
-      if id == dialogId { content.isHidden = true }
-      host.placement(id, in: scene).parent.addSubview(content)
-      host.resnapDescendants(dialogId, in: scene)
+      content.isHidden = true
+      let parent = host.snapshot.map { host.placement(dialogId, in: $0).parent } ?? host
+      parent.addSubview(content)
+      if let scene = host.snapshot { host.resnapDescendants(dialogId, in: scene) }
     }
     openBackgroundOverlays.removeValue(forKey: dialogId)?.removeFromSuperview()
     reportPresentedStack()

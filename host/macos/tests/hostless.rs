@@ -269,17 +269,16 @@ fn swift_sources_pass_swift_format_on_macos() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let temp = tempfile::tempdir().unwrap();
         let mut files = Vec::new();
-        for dir in ["swift", "bench"] {
-            for entry in fs::read_dir(root.join(dir)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|e| e == "swift") {
-                    let copy = temp.path().join(format!("{}.swift", files.len()));
-                    fs::copy(&path, &copy).unwrap();
-                    files.push((path, copy));
-                }
-            }
+        let sources = fs::read_dir(root.join("swift"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "swift"));
+        for path in sources.chain([root.join("tests/floor.swift")]) {
+            let copy = temp.path().join(format!("{}.swift", files.len()));
+            fs::copy(&path, &copy).unwrap();
+            files.push((path, copy));
         }
-        assert!(!files.is_empty());
+        assert!(files.len() > 1);
         let status = std::process::Command::new("xcrun")
             .args(["swift-format", "format", "--in-place"])
             .args(files.iter().map(|(_, copy)| copy))
@@ -642,7 +641,7 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
     assert!(dialogs_swift.contains("performImmediate"));
     assert!(dialogs_swift.contains("openPopovers"));
     assert!(dialogs_swift.contains("openAlerts"));
-    assert!(dialogs_swift.contains("?.closedby == 0"));
+    assert!(dialogs_swift.contains("spec.closedBy == 0"));
     assert!(dialogs_swift.contains("isExternallyHostedDialog"));
     assert!(applier_swift.contains("isExternallyHostedAppDialog(self, id)"));
     assert!(controls_swift.contains("window?.sheetParent ?? window?.parent"));

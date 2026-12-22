@@ -126,19 +126,28 @@ extension ExactMacAppDelegate {
     dialogs.dismissDialog(popover, notifyClose: true)
     let alert = find("alert")
     let counts = find("counts")
+    for destructive in [false, true] {
+      let review = snapshotDialogSpec(scene, alert)!.makeAlert()
+      let roles = review.buttons.map(\.hasDestructiveAction)
+      guard review.alertStyle == .informational, roles == [false, destructive] else {
+        fatalError(
+          "Discard destructive=\(destructive), alert style \(review.alertStyle), roles \(roles)")
+      }
+      press("warn")
+    }
     press("review")
     let first = dialogs.openAlerts[alert]!
     dialogs.dismissDialog(alert, notifyClose: false)
-    precondition(dialogs.openAlerts[alert] == nil)
     press("review")
     let reopened = dialogs.openAlerts[alert]!
-    precondition(first !== reopened && first.generation == reopened.generation)
+    precondition(first !== reopened && first.target.generation == reopened.target.generation)
     dialogs.finishAlert(first, .cancel)
     precondition(dialogs.openAlerts[alert] === reopened && scene.text(counts) == "0/0")
     dialogs.finishAlert(first, .alertFirstButtonReturn)
     guard dialogs.openAlerts[alert] === reopened, scene.text(counts) == "0/0" else {
       fatalError("an old alert response reached the reopened alert")
     }
+    precondition(!dialogs.ownsAlert(first) && dialogs.ownsAlert(reopened))
     dialogs.finishAlert(reopened, .alertFirstButtonReturn)
     dialogs.finishAlert(reopened, .alertFirstButtonReturn)
     guard dialogs.openDialogIds.isEmpty, scene.text(counts) == "1/1" else {
@@ -169,7 +178,7 @@ extension ExactMacAppDelegate {
       let view = host.views[id]!
       let parent = view.superview
       let generation = scene.node(id)!.generation
-      let kind = scene.commandedDialog(id)!.kind
+      let kind = snapshotDialogSpec(scene, id)!.kind
       precondition(kind == (name == "editor" ? 1 : 3))
       let opening = MacDialogOpening(node: id, generation: generation, kind: kind)
       let stale = MacDialogOpening(node: id, generation: generation &+ 1, kind: kind)
@@ -189,7 +198,7 @@ extension ExactMacAppDelegate {
       else { fatalError("an unrelated edit closed or moved the dialog") }
       press("warn")
       guard find(name) == id, scene.node(id)?.generation == generation,
-        scene.commandedDialog(id)?.kind == 0
+        snapshotDialogSpec(scene, id)?.kind == 0
       else { fatalError("expected a new presentation kind on the same node") }
       guard dialogs.openDialogIds.isEmpty, dialogs.inputWindow == nil,
         view.superview === parent, view.isHidden, host.subviews.count == originalCount,

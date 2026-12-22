@@ -793,7 +793,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 "#);
     hooks! { swift, selected.dialogs && selected.native_hints;
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
-        "retireAppPopovers(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePopovers()";
+        "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
         "isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";
@@ -811,25 +811,27 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             "(host.dialogHostStorage as? MacDialogHost)?.containsDescendant(nodeId, in: snapshot) ?? false", "false";
         "syncAppDialogs(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.syncDialogs(in: snapshot, revision: revision)";
-        "isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool" =>
-            "snapshot.commandedDialog(id) != nil && (host.dialogHostStorage as? MacDialogHost)?.isOpenDialog(id) != true", "false";
+        "isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool" => [r#"{
+  guard let row: ExactSceneDialog = snapshot.row(id, .dialog), row.commanded != 0 else { return false }
+  return (host.dialogHostStorage as? MacDialogHost)?.isOpenDialog(id) != true
+}"#], "false";
         r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
-    if selected.dialogs && selected.native_hints {
-        hooks! { swift, selected.prompt_fields;
-            "installMacPrompt(_ host: SessionView, _ opening: MacDialogOpening, _ alert: NSAlert, _ id: UInt32)" => [r#"{
-  guard let field = host.views[id] as? NSTextField else { return }
-  opening.prompt = host.snapshot?.dialogTarget(id)
-  field.removeFromSuperview()
-  field.setFrameSize(NSSize(width: 240, height: field.intrinsicContentSize.height))
-  alert.accessoryView = field
-  alert.window.initialFirstResponder = field
-  opening.detach = { [weak alert] in alert?.accessoryView = nil }
-}"#];
-        }
-    }
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.prompt_fields {
+            include_str!("../swift/Prompt.swift")
+        } else {
+            r#"extension MacDialogHost {
+  func promptPresentation(_ spec: MacDialogSpec, _ target: ExactSceneTarget, in scene: Snapshot, visible: Bool) -> MacAlertPresentation? { nil }
+  func hostsPrompt(_ node: UInt32) -> Bool { false }
+  func retirePrompts() {}
+  func missingPrompt(_ id: UInt32, in scene: Snapshot) -> Bool { false }
+  func finishPrompt(_ presentation: MacAlertPresentation) -> Bool { true }
+  func mountPrompt(_ alert: NSAlert, _ opening: MacDialogOpening, _ host: SessionView) {}
+}
+"#
+        },
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {
@@ -838,6 +840,34 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         optional(!selected.page_zoom || selected.origin, "@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n"),
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
+}
+func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
+  guard let row: ExactSceneDialog = snapshot.row(id, .dialog), row.commanded != 0,
+    let node = snapshot.node(id)
+  else { return nil }
+  let (title, detents) = snapshot.dialogAttributes(row)
+  var msgParts: [String] = []
+  var actions: [MacDialogActionSpec] = []
+  for sub in snapshot.subtree([id]) where sub != id {
+    guard let sn = snapshot.node(sub) else { continue }
+    let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
+    let kind = SceneKind(rawValue: sn.kind) ?? .box
+    if part?.part == 2 || (kind == .text && snapshot.parent(sub) == Int64(id)) {
+      let t = snapshot.text(sub)
+      if !t.isEmpty { msgParts.append(t) }
+    } else if part?.part == 4 {
+      let label = snapshot.name(sub).isEmpty ? snapshot.text(sub) : snapshot.name(sub)
+      actions.append(MacDialogActionSpec(
+        node: sub, generation: sn.generation, title: label.isEmpty ? "OK" : label,
+        enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
+        destructive: (part?.style ?? 0) == 2))
+    }
+  }
+  return MacDialogSpec(
+    kind: row.kind, closedBy: row.closedby, title: title,
+    detents: detents,
+    message: msgParts.joined(separator: "\n"),
+    size: node.frame.size, actions: actions)
 }
 "#,
         optional(!selected.worker_engine, r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
