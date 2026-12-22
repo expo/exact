@@ -227,7 +227,9 @@ class ExactFontRegistry(private val assets: AssetManager) {
             }
             else -> null
         } ?: return null
-        val effectiveAxes = axesSpec.ifEmpty { if (wantWeight != 400) "'wght' $wantWeight" else "" }
+        val effectiveAxes = axesSpec.ifEmpty {
+            weightAxis(path, wantWeight) ?: if (wantWeight != 400) "'wght' $wantWeight" else ""
+        }
         val cacheKey = "$path#$ttcIndex?$effectiveAxes:$wantItalic"
         api31FontCache[cacheKey]?.let { return it }
         val built = try {
@@ -281,10 +283,23 @@ class ExactFontRegistry(private val assets: AssetManager) {
         return createSystem(base, weight, italic)
     }
 
+    private fun weightAxis(assetPath: String, weight: Int): String? {
+        for (faces in declaredFaces.values) {
+            for (f in faces) if (f.assetPath == assetPath) return weightAxisFor(f.weight, f.weightMax, weight)
+        }
+        return null
+    }
+
     private fun loadAssetTypeface(assetPath: String, weight: Int, italic: Boolean): Typeface? {
+        val axis = weightAxis(assetPath, weight)
         val base = try {
-            typefaceCache.computeIfAbsent("asset:$assetPath") {
-                Typeface.createFromAsset(assets, assetPath)
+            typefaceCache.computeIfAbsent("asset:$assetPath?$axis") {
+                // `Typeface.create(base, weight, italic)` does not move a variation axis.
+                if (axis == null) {
+                    Typeface.createFromAsset(assets, assetPath)
+                } else {
+                    Typeface.Builder(assets, assetPath).setFontVariationSettings(axis).build()
+                }
             }
         } catch (_: Throwable) {
             return null
@@ -312,6 +327,13 @@ class ExactFontRegistry(private val assets: AssetManager) {
     }
 
     companion object {
+        /**
+         * The `wght` setting for a declared face that covers a range of weights, or null for a face
+         * of one weight. The file's default weight can differ from 400, so 400 needs a setting too.
+         */
+        internal fun weightAxisFor(min: Int, max: Int, weight: Int): String? =
+            if (max > min) "'wght' ${weight.coerceIn(min, max)}" else null
+
         internal fun resolveStackAssetPathWith(
             members: List<String>,
             lookupAsset: (String) -> String?,

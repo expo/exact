@@ -93,6 +93,7 @@ object AndroidHybridRegressionTest {
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         ImageEventsTest.run()
+        FontWeightAxisTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
