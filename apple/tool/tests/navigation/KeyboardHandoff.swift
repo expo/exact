@@ -24,6 +24,9 @@ final class Observe: XCTestCase {
       XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
     }
     openEditor()
+    let backs = app.buttons.matching(identifier: "BackButton")
+    let top = editor.frame.minY
+    XCTAssertEqual(backs.count, 1)
     app.typeText("abc")
     XCTAssertEqual(editor.value as? String, "abc")
 
@@ -36,6 +39,8 @@ final class Observe: XCTestCase {
     }
     swipe(to: min(0.28, 125 / window.frame.width), velocity: .slow, hold: 0.8)
     XCTAssertTrue(editor.exists && keyboard.exists)
+    XCTAssertEqual(backs.count, 1)
+    XCTAssertEqual(editor.frame.minY, top, accuracy: 0.5)
     app.typeText("d")
     XCTAssertEqual(editor.value as? String, "abcd")
 
@@ -46,6 +51,7 @@ final class Observe: XCTestCase {
     swipe(to: 0.91, velocity: .fast, hold: 0.25)
     XCTAssertTrue(target.waitForExistence(timeout: 5))
     XCTAssertTrue(keyboard.exists)
+    XCTAssertEqual(backs.count, 1)
     app.typeText("xyz")
     XCTAssertEqual(target.value as? String, "xyz")
   }

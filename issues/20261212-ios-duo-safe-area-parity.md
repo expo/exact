@@ -275,6 +275,15 @@ at each stop. Plain Back and explicit dismissal both left it hidden.
 The simulator test `duo_keyboard_handoff` checks input delivery at
 each stop of the handoff. Physical devices still need a separate check.
 
+On an iPhone 17 Pro running iOS 26.5, Keyboard Check opens under More.
+The editor bar started 62 points below the window top. Cancelling a
+Back swipe exposed the outer bar too, moving the editor bar to 116
+points and leaving two Back buttons. Keep the outer bar hidden while
+the inner stack is interactive. The editor bar stayed at 62 after
+cancellation and the editor kept the next keystroke. Completing Back
+restored the More button at the root. Check the button count and the
+editor position within half a point in `duo_keyboard_handoff`.
+
 ## S3 acceptance case
 
 The `caltrain_cover_and_sheet_clear_once` test takes the deck padding

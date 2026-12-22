@@ -988,11 +988,20 @@ to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
 
 Use a cell, a decimal or a quoted label such as `"Food"` as the
 criterion. Double a quote inside a label. Sheet trims spaces,
-ignores case and compares decimals as numbers. Comparisons such as
-`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
-matching cells and ignores labels and blanks in the amounts.
-Use two rectangles of the same shape. Leave out the last range to
-sum the matching numbers in the first range.
+ignores case and compares decimals as numbers. Use `=`, `<>`, `<`,
+`<=`, `>` or `>=` before a decimal to compare numeric cells only.
+Wildcards give `#VALUE!`.
+
+Open [Tables.tsv](../../apps/sheet/Tables.tsv). D3 holds `>=3`.
+In F3, `=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)` averages bills
+for parties of three or more and rounds to the nearest cent.
+Change B6 from 2 to 5. E3 rises from two
+tables to three and the average falls from 84 to 64. Undo restores both.
+
+SUMIF and AVERAGEIF read amounts only for matching cells. They include
+zero and skip labels and blanks. An average with no numbers gives
+`#DIV/0!`. Use two rectangles of the same shape. Omit the last range
+to sum or average the matching numbers in the first range.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
@@ -1750,15 +1759,29 @@ the current file with that name. It may have changed since you
 chose the folder. The list fits up to 8,192 names and 1 MiB of
 UTF-8 including four bytes per name.
 
-Filter a large folder to 32 names or fewer, for example by
+To find a phrase without knowing a name, type it and choose
+**Find in text**. Check the phrase and the number of names before
+choosing **Search folder**. Notes starts at the first listed name,
+even when a name filter hides it. It searches saved text only.
+For example, search for `ferry back` in a folder of daily journals.
+
+Each pass checks up to 1,024 names or stops after 32 matching notes.
+Check the name range and skipped count even if nothing matched.
+**Continue** replaces this group and resumes with the next name.
+Open a result to edit at the chosen occurrence. To try a different
+phrase, type it in the search field and confirm a new search from
+the first name. Clear the field to return to the current group
+without reading any files. **All names** returns to the original list.
+Reopen the folder to include new names.
+
+To search a smaller group, filter the list to 32 names or fewer by
 typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
 searchable by name. To search a different group, choose **All names**
 in the results and type another filter. This restores the original list
-with an empty search field, even if every file was skipped. Reopen the
-folder to include new names.
+with an empty search field, even if every file was skipped.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or
