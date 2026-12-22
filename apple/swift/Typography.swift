@@ -143,10 +143,6 @@ private struct TextInsets: Equatable {
 }
 
 class PlainTypographyLabel: UILabel {
-  var lineHeight: CGFloat? {
-    guard let h = firstParagraph(self)?.maximumLineHeight, h > 0 else { return nil }
-    return h
-  }
   fileprivate var applied: ((ObjectIdentifier, TypographyAttrKey, UInt32), String)?
   var textContentBounds: CGRect { bounds }
   func selectionBounds(for display: UILabel) -> CGRect {
@@ -227,6 +223,10 @@ class TypographyLabel: PlainTypographyLabel {
     let content = projectsText ? textContentBounds : contentInsets.inset(rect)
     guard !content.isEmpty else { return }
     drawParagraph(projectsText ? projection(UILabel(frame: bounds), paint: true) : nil, in: content)
+  }
+  var lineHeight: CGFloat? {
+    guard let h = firstParagraph(self)?.maximumLineHeight, h > 0 else { return nil }
+    return h
   }
   override func sizeThatFits(_ size: CGSize) -> CGSize {
     sizeThatFits(size, projection: UILabel(frame: bounds))

@@ -340,10 +340,18 @@ component App:
 }
 
 #[test]
-fn line_height_ink_is_linked_only_for_explicit_or_reloadable_text() {
+fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
     for (style, expected) in [
         ("letter-spacing=1", false),
+        (r#"line-height="normal""#, false),
+        ("line-height=1.2", false),
+        ("line-height=1.5", false),
+        (r#"line-height="1.5em""#, false),
+        ("line-height=1", true),
+        (r#"font-size=16 line-height="24px""#, false),
+        (r#"font-size=24 line-height="24px""#, true),
         (r#"line-height="24px""#, true),
+        (r#"line-height=(tight ? 1.2 : 1.5)"#, false),
         (r#"line-height=(tight ? 1 : 1.5)"#, true),
     ] {
         let plan = contract::compile(&format!(
