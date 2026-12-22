@@ -162,6 +162,18 @@ state, request focus or invoke them. Only the active window reports
 keyboard focus. The preview supports up to one permanent native input.
 Selection state is outside this preview.
 
+A successful UI Automation request queues a command. Check the result
+on the control before sending another command. In Player, a clock
+update waits for queued commands. During the update a new request
+can return `UIA_E_INVALIDOPERATION`. A track change can also retire a
+queued command. Read the current track and action again before deciding
+whether to invoke Play or Pause. Repeating a toggle can undo the first
+request.
+
+This coordination covers the Windows provider. If you capture a
+message yourself with `Watch`, delivery still requires the same
+presentation. A clock update can expire a message you hold.
+
 [Files](files/main.rs) keeps **Filter names** as a native edit control.
 Read or set its value, then find the new buttons by their accessible
 names. An old file button expires even if clearing the filter brings

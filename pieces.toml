@@ -4005,6 +4005,7 @@ grow = [
   [396, "Offer a frozen text snapshot from a held mouse press over OLE in packaged windows (LLP 1197 D1, LLP 1263.003 D1)."],
   [147, "Publish visible slider values and deliver validated adjustments through the window command queue (LLP 1197 D5)."],
   [148, "Expose Windows slider ranges, edits and value changes to UI Automation (LLP 1197 D5)."],
+  [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
 ]
 
 [[piece]]
