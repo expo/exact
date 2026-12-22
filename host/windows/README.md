@@ -123,6 +123,14 @@ by `reviewVersion`. Changing the messages or delivery options retires the
 old button. An earlier request to invoke it cannot send the revised draft.
 The draft field keeps its native identity.
 
+Use `aria-keyshortcuts` to expose keyboard commands through
+[AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
+The property keeps the authored spelling and the space between
+alternatives. For example, [Player](../../apps/player/app.contract)
+declares `Space MediaPlayPause` on Play. A client can read the keys
+separately from the name. In Files, look for `F5` on Refresh and
+`Control+C` on Copy name after selecting a file.
+
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
@@ -741,6 +749,16 @@ with **Replies only** or type part of a caption. **Show in chat**
 opens the surrounding conversation. **Back to results** returns
 to the filtered message.
 
+For an assistant reply up to 4,096 UTF-16 units, clear Search and
+choose **Format** above the message to read Markdown. Choose **Source**
+to see the original punctuation. Links stay inactive. The styled build
+uses the [Markdown reader](#format-read-only-markdown). Larger replies
+and the thread view always show the original text.
+
+**Copy source** and **Save note** keep the whole reply, including
+Markdown. Switching messages or searching returns to source, so a
+search can find a link destination even when Format hides it.
+
 Choose **View image** or press Right
 outside the search field. Use Left and Right to move between images.
 Escape returns to the text. Open still PNG, JPEG or WebP images up to
@@ -1066,6 +1084,12 @@ column letters to browse without moving the selection. Choose **Show**
 and the cell address to return. For example, from A1 press Shift+Right
 six times to select A1 through G1. The grid shows B through G. Copy
 includes A1 even though it is out of view.
+
+For a table with column names in row 1, choose **Headers**.
+Each letter stays visible beside its heading as you scroll. A blank
+heading leaves the letter alone. A formula shows its result even in
+formula view. Choose **Letters** to hide the headings. Row 1 still
+belongs to the table. Leave it out of a sort selection.
 
 Choose **Wider** to read three columns at a time. Choose **Compact**
 to return to six. Both views bring the active column back into view
@@ -1585,13 +1609,17 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar,note-search
-Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
-cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
-.\target\release\Notes.exe
+cargo build --release -p exact-windows-form --features format-bar,note-search --bin exact-notes
+.\target\release\exact-notes.exe
 ```
 
-Keep the executable and plan together. Choose up to eight local
+You can copy `exact-notes.exe` on its own and rename it to `Notes.exe`.
+It includes the editor and search plans. It ignores any `Notes.plan`
+left by a previous version. For a portable upgrade, close all Notes
+windows before switching executables. Keep your notes outside the
+download folder.
+
+Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
@@ -1616,7 +1644,10 @@ typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
-searchable by name. To change the group, reopen the folder.
+searchable by name. To search a different group, choose **All names**
+in the results and type another filter. This restores the original list
+with an empty search field, even if every file was skipped. Reopen the
+folder to include new names.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or
@@ -1640,9 +1671,8 @@ Type part of a name or a phrase on one line. Press Enter in
 the search field to move to the results. Home and End move the
 caret in the field and visit the first and last notes in the
 results. Use Up and Down to choose a match. Press Enter again to
-open the first matching line, or the start of the file for a
-name match. Ctrl+F returns to the field. Escape in the field
-cancels the search.
+open the first match, or the start of the file for a name match.
+Ctrl+F returns to the field. Escape in the field cancels the search.
 
 In text search, choose **Preview** or press Ctrl+R
 from the results. The first view shows the saved Markdown source.
@@ -1654,11 +1684,14 @@ emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
-Press Escape to return to the results with that line selected.
+Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 
 From a text result or preview, **Open note** starts the editor
-at the chosen line. If another editor holds the lock or the file
+at the chosen match in the Markdown source. For example, search for
+`ferry` in a note containing `Ferry out, ferry back`. Open Preview,
+press Right once and choose **Open note**. The caret appears before
+the second `ferry`. If another editor holds the lock or the file
 changed, the search closes without opening a replacement.
 Close the other editor and search again.
 
@@ -1675,7 +1708,8 @@ Pointer release, Enter and Space can return any offered key. With
 `button-access` and `Sources::COMMAND_BUTTONS`, UI Automation can
 also invoke a visible button to accept a choice. Moving focus alone
 cannot return a choice. In Notes the Open button names the note and
-the matching line. A new search retires the old button.
+the matching line. When a note has several matches the name includes
+the match number. A new search retires the old button.
 
 To add one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
 letter and the only key the shortcut may return. In Notes the binding

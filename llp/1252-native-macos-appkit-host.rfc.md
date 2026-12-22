@@ -748,8 +748,10 @@ dismissal before closing or replacing the presenter, even if the same
 revision removed both from the scene. On return, restore the
 previous responder only if its window is exposed and still owns it.
 
-When a live inspector changes windows, keep its active editor with the
-page under LLP 1263.001 D1. An ordinary sheet keeps its return target.
+When a live inspector changes windows, keep its text view with the
+page. For a single-line field, end the edit in the source window before
+moving the page so the destination receives the committed draft and
+selection (LLP 1263.001 D1). An ordinary sheet keeps its return target.
 
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
@@ -2113,6 +2115,11 @@ in `app.json` to keep Core on main. Setting it to `true` preserves the
 capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
+
+For `exact:http`, the window uses the same optional URLSession sender as
+iOS (LLP 1266.000 D1). When Core runs off main, the engine worker passes
+retired tickets to the app worker so it can cancel pending requests
+before exchanging replies.
 
 Each macOS worker schedules one allocator pass after three seconds of
 quiet following startup, a revision, a batch of replies, a route open
