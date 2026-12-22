@@ -46,7 +46,7 @@ fn reorder_past_recycled_rows() {
             )
             .replace(
                 r#"column reorderFor="single-list""#,
-                r#"button reorderFor="single-list" pointerdown=start pointermove=moving pointerup=finish press=pick(item) aria-selected=(selected == item) disabled=(item == "t2" && selected == "t1")"#,
+                r#"button reorderFor="single-list" cursor="crosshair" pointerdown=start pointermove=moving pointerup=finish press=pick(item) aria-selected=(selected == item) disabled=(item == "t2" && selected == "t1")"#,
             ),
     )
     .unwrap();

@@ -83,7 +83,6 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         default: panning = true
         }
       }
-      // Use raw samples for speed, even when a frame combines several deltas.
       guard panning else { return }
       let q = last.locationInWindow
       let dt = event.timestamp - last.timestamp
@@ -182,7 +181,6 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return true
   }
 
-  // Keep only the latest position per display frame. A hidden view has no display callbacks.
   fileprivate func schedule(_ host: SessionView, _ c: Contact? = nil) {
     let waiting = pending != nil
     if let c { pending = c }
@@ -218,7 +216,6 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     }
   }
 
-  // A page can hide and reveal the same row between two mouse events.
   func revalidate(_ host: SessionView) {
     if let c = held ?? pending, live(c, host) == nil { cancel() }
   }
@@ -234,7 +231,6 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   @discardableResult func end(_ host: SessionView, release: NSEvent? = nil) -> Bool {
-    // A final delta can open a dialog. Keep the contact cancellable through each callback.
     if release == nil { wheelInput.cancel() }
     guard let c = held ?? pending, !c.ending else { return false }
     c.ending = true

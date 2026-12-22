@@ -69,7 +69,7 @@ extension ExactMacAppDelegate {
       let moveUp = actions(second).first?.handler
     else { fatalError("incorrect grip actions or label") }
     require(actions(host.views[find("board-grip-c1")!]!).isEmpty)
-    require(host.pointerInput.cursor(second) == .openHand)
+    require(host.pointerInput.cursor(second) == (macCoreOffMain ? .openHand : .crosshair))
     require(window.makeFirstResponder(first))
     window.selectKeyView(following: first)
     require(window.firstResponder === second)
@@ -94,11 +94,15 @@ extension ExactMacAppDelegate {
     }
     if !macCoreOffMain {
       let third = grip("t3")
+      require(host.pointerInput.cursor(first) == .crosshair)
       drag()
       require(third.accessibilityPerformPress())
       until("switch to a grouped list") { third.isAccessibilitySelected() }
       require(actions(second).isEmpty && !moveUp() && liftedRow(at: destination) == nil)
       require(host.pointerInput.cursor(second) != .openHand, "the grouped list kept its grip")
+      require(host.pointerInput.cursor(first) == .crosshair, "lost the authored cursor")
+      require(second.accessibilityLabel() == "Reorder t2", "lost the authored label")
+      require((second as? SceneBoxView)?.listensKey == false, "the grip kept its keyboard hook")
       send(.leftMouseUp, destination)
       require(third.accessibilityPerformPress())
       until("return to an ungrouped list") { actions(second).count == 2 }

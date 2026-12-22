@@ -47,10 +47,13 @@ extension SessionView {
     for (id, old) in grips where old != next.enabled[id] {
       guard let box = old.view as? SceneBoxView else { continue }
       box.setAccessibilityCustomActions(nil)
-      box.pointerTarget.cursor = nil
-      if box.axRole == .handle { box.setAccessibilityRole(.group) }
-      if box.axLabel == "Reorder (old.key)" { box.setAccessibilityLabel("") }
       if box.window?.firstResponder === box { box.window?.makeFirstResponder(host.pointerRoot) }
+      guard let node = scene.node(id), node.generation == old.owner else { continue }
+      applyMacPointerTarget(box, scene, id)
+      box.isFocusableNode = box.isPressable || node.flags & SceneFlag.focusable != 0
+      box.listensKey = node.flags & SceneFlag.fieldKey != 0
+      if box.axRole == .handle { box.setAccessibilityRole(.group) }
+      if box.axLabel == "Reorder \(old.key)" { box.setAccessibilityLabel(scene.name(id)) }
     }
     grips = next.enabled
     for (id, grip) in grips {
@@ -77,7 +80,6 @@ extension SessionView {
     }
     guard let source, let c = held else { return super.revalidate(host) }
     if !live || scene.node(source.list)?.generation != source.generation { return cancel() }
-    // After lift the list owns the drag even when the grip scrolls out and its view is reused.
     guard scene.node(c.target.node)?.generation == source.owner else { return }
     if grips[c.target.node] != source { return cancel() }
     super.revalidate(host)
