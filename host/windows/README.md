@@ -1744,6 +1744,11 @@ emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
+
+To compare results, use **Previous note** and **Next note**, or
+Ctrl+Up and Ctrl+Down. These commands visit only the notes with a
+preview. Each opens at the first matching word in the source, or
+at the top for a name match with no matching text.
 Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 

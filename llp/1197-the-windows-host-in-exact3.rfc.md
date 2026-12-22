@@ -6581,6 +6581,14 @@ Keep the chosen occurrence when returning to results. Reset it when
 the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
 
+With several previews, visit the previous or next saved copy in
+result order. Skip name-only entries without opening them. Start at
+the first match in the new source or at the top if only the name
+matched. Escape returns to the corresponding row in the full results.
+[Check a jump](../host/windows/form/tests/desktop/collection.rs)
+past a name-only entry to a match outside the first viewport, then
+return to the results and open at the matching character.
+
 In Preview, Ctrl+R switches between source lines and **Reading view**.
 Use the [Markdown label](../apps/notes/document/search.contract) over
 the whole saved body so the reader resolves code fences across lines.
