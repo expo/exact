@@ -324,11 +324,23 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun dispatchActivateAlertAction(rev: Long, node: Int, gen: Int) {
+    private fun chooseAlertAction(record: PresentedDialog, act: AlertActionSpec?) {
+        if (presented[record.spec.node] !== record) return
+        // Neither a press nor Return blurs the editor, and only a blur commits a `change` draft.
+        // The draft can enable the action, so the engine decides after it runs `change`.
+        record.sheetFieldHost?.run {
+            for ((id, field) in bindings) {
+                field.view.clearFocus()
+                // A service can set text without focusing the editor.
+                if (field.changeDraftDirty) flushChangeDraft(id, field)
+            }
+        }
+        if (act == null) return
+        val rev = scene.revision
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
-                DialogNative.activateDialogAction(h, rev, node, gen, nowMsProvider())
+                DialogNative.activateDialogAction(h, rev, act.node, act.generation, nowMsProvider())
                 onDrainOwner()
             }
         }
@@ -872,9 +884,7 @@ internal class ExactDialogHost(
             }
             if (useList) {
                 adapter = AlertActionAdapter(activity, activity.packageName) { act ->
-                    if (presented[spec.node] === recordRef) {
-                        dispatchActivateAlertAction(scene.revision, act.node, act.generation)
-                    }
+                    recordRef?.let { chooseAlertAction(it, act) }
                 }
                 adapter.replaceAll(spec.actions)
                 val listView = ListView(activity).apply {
@@ -926,6 +936,10 @@ internal class ExactDialogHost(
             restoreAxFocus = restore.axFocus,
         )
         recordRef = record
+        // Return presses the first action that is not destructive (LLP 1115 D6).
+        promptFields?.onPromptReturn = {
+            chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })
+        }
         installAlertListeners(dialog, record)
         presented[spec.node] = record
         // AlertDialog checks for text editors once, when show installs the content.
@@ -1015,9 +1029,7 @@ internal class ExactDialogHost(
             btn.setTextColor(destructiveButtonColorStateList())
         }
         btn.setOnClickListener {
-            if (spec.enabled && presented[record.spec.node] === record) {
-                dispatchActivateAlertAction(scene.revision, spec.node, spec.generation)
-            }
+            chooseAlertAction(record, spec)
         }
         if (spec.testId.isNotEmpty()) {
             val tid = spec.testId
