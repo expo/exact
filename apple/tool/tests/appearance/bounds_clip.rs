@@ -1,8 +1,7 @@
 #![cfg(target_os = "macos")]
 
-//! A clip that is the whole box of a box or vector view, with square corners or one circular
-//! radius, clips with the layer's bounds: a shape mask would cost Core Animation an offscreen pass
-//! on every frame the view moves.
+//! Whole-box clips with square corners or one circular radius can use the layer's bounds.
+//! A shape mask can cost an offscreen pass on every frame the view moves.
 
 use super::solid_direct_corner_radius::{compile_swift, BOX_HOST};
 use exact_apple_tool::root;
@@ -58,7 +57,8 @@ fn whole_box_clip_uses_the_layer_bounds() {
       }
     }
     func shaped(_ step: String) {
-      guard box.layer.mask is CAShapeLayer, !box.layer.masksToBounds, box.layer.cornerRadius == 0
+      guard box.layer.mask is CAShapeLayer, !box.layer.masksToBounds,
+        box.layer.maskedCorners == all, box.layer.cornerRadius == 0
       else {
         fputs("shape clip lost its mask: \(step)", stderr)
         exit(3)
@@ -72,16 +72,21 @@ fn whole_box_clip_uses_the_layer_bounds() {
     scene.paints[1] = paint([(15, 15), (0, 0), (15, 15), (0, 0)])
     host.style(1)
     bounded(15, [.layerMinXMinYCorner, .layerMaxXMaxYCorner], "two corners")
-    // A tap in a cut corner reaches no child; one in a square corner or inside does.
+    // Only the two rounded corners exclude the child.
     let child = UIControl(frame: box.bounds)
     box.addSubview(child)
     for (point, hits) in [
-      (CGPoint(x: 1, y: 1), false), (CGPoint(x: 119, y: 1), true), (CGPoint(x: 60, y: 40), true),
+      (CGPoint(x: 1, y: 1), false), (CGPoint(x: 119, y: 1), true),
+      (CGPoint(x: 119, y: 79), false), (CGPoint(x: 1, y: 79), true),
+      (CGPoint(x: 60, y: 40), true),
     ] where (box.hitTest(point, with: nil) === child) != hits {
       fputs("cut corner hit: \(point)", stderr)
       exit(5)
     }
     child.removeFromSuperview()
+    scene.paints[1] = paint([(41, 41), (0, 0), (0, 0), (0, 0)])
+    host.style(1)
+    shaped("one corner exceeds half the height")
     scene.paints[1] = paint([(10, 10), (20, 20), (10, 10), (10, 10)])
     host.style(1)
     shaped("unequal radii")
@@ -93,11 +98,18 @@ fn whole_box_clip_uses_the_layer_bounds() {
     scene.clips[1] = clip
     host.style(1)
     shaped("inset clip")
+    scene.paints[1] = nil
+    (clip.x, clip.width) = (0, 119.9375)
+    scene.clips[1] = clip
+    host.style(1)
+    shaped("one sixteenth inset at the trailing edge")
+    scene.paints[1] = paint([(16, 16), (0, 0), (16, 16), (0, 0)])
     (clip.x, clip.width) = (0, 120)
     scene.clips[1] = clip
     host.style(1)
-    bounded(16, all, "back to the whole box")
+    bounded(16, [.layerMinXMinYCorner, .layerMaxXMaxYCorner], "back to the whole box")
     scene.clips[1] = nil
+    scene.paints[1] = paint(Array(repeating: (16, 16), count: 4))
     host.style(1)
     guard box.layer.mask == nil, !box.layer.masksToBounds, box.layer.maskedCorners == all,
       box.layer.cornerRadius == 16
@@ -128,11 +140,7 @@ fn whole_box_clip_uses_the_layer_bounds() {
         String::from_utf8_lossy(&run.stderr)
     );
     let source = fs::read_to_string(style).unwrap();
-    let seeded = source.replacen(
-        "let whole = boundsClipping ?",
-        "let whole = view is UILabel ?",
-        1,
-    );
+    let seeded = source.replacen("if boundsClipping {", "if view is UILabel {", 1);
     assert_ne!(source, seeded);
     let path = temp.path().join("Masked.swift");
     fs::write(&path, seeded).unwrap();

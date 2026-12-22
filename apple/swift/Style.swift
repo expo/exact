@@ -88,15 +88,12 @@ final class SceneControl: SceneControlBase {
 private let boxCorners: [CACornerMask] = [
   .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
 ]
-private func setBoundsClip(_ layer: CALayer, _ clip: (radius: CGFloat, mask: CACornerMask)?) {
-  let corners = clip?.mask ?? CACornerMask(boxCorners)
-  if layer.masksToBounds != (clip != nil) { layer.masksToBounds = clip != nil }
-  if layer.maskedCorners != corners { layer.maskedCorners = corners }
-  if let clip, layer.cornerRadius != clip.radius { layer.cornerRadius = clip.radius }
-}
 func inBoundsClipCutout(_ layer: CALayer, _ point: CGPoint) -> Bool {
+  guard layer.masksToBounds, layer.cornerRadius > 0 else { return false }
   let (r, b) = (layer.cornerRadius, layer.bounds)
-  guard layer.masksToBounds, r > 0 else { return false }
+  if b.insetBy(dx: r, dy: 0).contains(point) || b.insetBy(dx: 0, dy: r).contains(point) {
+    return false
+  }
   let radii = boxCorners.map { layer.maskedCorners.contains($0) ? (r, r) : (0, 0) }
   return !roundedBoxPath(b.minX, b.minY, b.width, b.height, radii).contains(point)
 }
@@ -256,16 +253,6 @@ extension SessionView {
     inkCache[k] = c
     return c
   }
-  private func applyNativeCornerClip(_ scroll: SceneScroll, _ layer: CALayer) -> Bool {
-    guard layer.mask == nil, layer.cornerRadius > 0 else { return false }
-    let target = scroll.layer
-    if target.mask != nil { target.mask = nil }
-    scroll.hasClipMask = false
-    if target.cornerRadius != layer.cornerRadius { target.cornerRadius = layer.cornerRadius }
-    if target.cornerCurve != layer.cornerCurve { target.cornerCurve = layer.cornerCurve }
-    if target.maskedCorners != layer.maskedCorners { target.maskedCorners = layer.maskedCorners }
-    return true
-  }
   func paintBounds(_ id: UInt32, _ view: UIView) -> CGRect {
     // Style can precede placement. Take the size from the same publication as the clip and paint.
     var bounds = view.bounds
@@ -299,7 +286,9 @@ extension SessionView {
       else { return rect }
       if (parent.next as? UIViewController)?.inPresentedSheet == true { return rect }
       if (snapshot?.row(id, .scrollpolicy) as ExactSceneScrollPolicy?) != nil { return rect }
-      if let paint: ExactScenePaint = snapshot?.row(id, .paint), hasCornerRadii(paint) {
+      if let paint: ExactScenePaint = snapshot?.row(id, .paint),
+        paintRadii(paint).contains(where: isRounded)
+      {
         return rect
       }
       let bottom = parent.bounds.height
@@ -345,27 +334,29 @@ extension SessionView {
   #endif
 
   func clip(_ id: UInt32, _ view: UIView) {
-    let (r, scroll): (ExactSceneClipRect?, SceneScroll?) = (
-      snapshot?.row(id, .cliprect), view as? SceneScroll
-    )
-    let clipToBounds = r != nil && !hasGlassRoom(scroll)
+    let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
+    let scroll = view as? SceneScroll
+    let layer = view.layer
     let boundsClipping = view is SceneBox || isVectorViewHook(self, view)
+    let clipToBounds = r != nil && !hasGlassRoom(scroll)
     if let scroll, scroll.clipsToBounds != clipToBounds { scroll.clipsToBounds = clipToBounds }
-    func clearClip() {
-      if view.layer.mask != nil { view.layer.mask = nil }
-      if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
-      if boundsClipping { setBoundsClip(view.layer, nil) }
+    func clearMask(_ radius: CGFloat = 0, _ corners: CACornerMask? = nil) {
+      if layer.mask != nil { layer.mask = nil }
+      if layer.cornerRadius != radius { layer.cornerRadius = radius }
+      if let corners, layer.maskedCorners != corners { layer.maskedCorners = corners }
       scroll?.hasClipMask = false
     }
     guard var r else {
-      if !isVideoViewHook(self, view) { clearClip() }
-      return
+      if isVideoViewHook(self, view) { return }
+      if boundsClipping && layer.masksToBounds { layer.masksToBounds = false }
+      return clearMask(0, boundsClipping ? CACornerMask(boxCorners) : nil)
     }
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
-    let rounded = painted.map { hasCornerRadii($0) } ?? false
+    let radii = painted.map(paintRadii) ?? []
+    let rounded = radii.contains(where: isRounded)
     #if NAV_CHROME && VIEWPORT && SCROLL
       if !rounded, scroll?.superview is SceneContent, fullListClip(id, r) {
-        if clipToBounds { return clearClip() }
+        if clipToBounds { return clearMask() }
         // The backing scroll view extends under the navigation bar.
         r.width = Float(view.bounds.width)
         r.height = Float(view.bounds.height)
@@ -377,41 +368,34 @@ extension SessionView {
           && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)
           && CGFloat(r.height) == view.bounds.height
       {
-        if !rounded { return clearClip() }
-        if let layer = layers[id], applyNativeCornerClip(scroll, layer) { return }
+        if !rounded { return clearMask() }
+        if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
+          if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
+          return clearMask(paint.cornerRadius, paint.maskedCorners)
+        }
       }
     #endif
     let bounds = paintBounds(id, view)
     let rect = CGRect(
       x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height))
-    let radii = painted.map(paintRadii) ?? []
     let inner = painted.flatMap {
       rounded ? insetRadii(radii, $0, radiusScale(radii, bounds.width, bounds.height)) : nil
     }
-    let whole = boundsClipping ? boundsClip(rect, inner, bounds.size) : nil
-    if boundsClipping { setBoundsClip(view.layer, whole) }
-    if whole != nil, view.layer.mask != nil { view.layer.mask = nil }
-    if whole != nil { return }
-    let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+    if boundsClipping {
+      let whole = boundsClip(rect, inner, bounds.size)
+      if layer.masksToBounds, whole == nil { layer.maskedCorners = CACornerMask(boxCorners) }
+      if layer.masksToBounds != (whole != nil) { layer.masksToBounds = whole != nil }
+      if let whole { return clearMask(whole.radius, whole.corners) }
+    }
+    let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
     mask.frame = bounds
     mask.path =
       inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0) }
       ?? CGPath(rect: rect, transform: nil)
-    if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
-    if view.layer.mask !== mask { view.layer.mask = mask }
+    if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
+    if layer.mask !== mask { layer.mask = mask }
     scroll?.hasClipMask = true
-  }
-  private func hasCornerRadii(_ p: ExactScenePaint) -> Bool {
-    paintRadii(p).contains { $0.0 > 0 || $0.1 > 0 }
-  }
-  private func clipBoxCorners(_ id: UInt32, fallbackRadius: CGFloat = 0) {
-    guard let view = views[id], view is SceneBox || view is SceneScroll else { return }
-    if snapshot?.row(id, .cliprect) as ExactSceneClipRect? != nil {
-      clip(id, view)
-    } else if view.layer.cornerRadius != fallbackRadius {
-      view.layer.cornerRadius = fallbackRadius
-    }
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
@@ -496,7 +480,7 @@ extension SessionView {
     defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
     if let view = views[id] {
-      if !(view is UILabel) { clip(id, view) }
+      if !(view is UILabel || view is SceneScroll) { clip(id, view) }
       if let control = view as? SceneControl {
         control.slop =
           (snapshot.row(id, .slop) as ExactSceneSlop?).map {
@@ -554,7 +538,7 @@ extension SessionView {
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       directBackground(dynamicColor(p.background_light, p.background_dark), r)
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
-      return clipBoxCorners(id, fallbackRadius: r)
+      return
     }
     directBackground(nil)
     let current = layers[id]
@@ -590,7 +574,7 @@ extension SessionView {
     clipVideoCornersHook(self, id, layer)
     clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
-    clipBoxCorners(id)
+    if let scroll = views[id] as? SceneScroll { clip(id, scroll) }
   }
   func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] {
     let raw = snapshot.children(id)
@@ -798,8 +782,16 @@ private func rgbaColor(_ n: UInt32) -> UIColor {
 }
 typealias Radii = [(CGFloat, CGFloat)]
 
-private func boundsClip(_ r: CGRect, _ inner: Radii?, _ s: CGSize) -> (CGFloat, CACornerMask)? {
-  guard r.origin == .zero, hypot(r.width - s.width, r.height - s.height) < 0.07 else { return nil }
+private func isRounded(_ radius: (CGFloat, CGFloat)) -> Bool { radius.0 > 0 || radius.1 > 0 }
+private func boundsClip(_ r: CGRect, _ inner: Radii?, _ s: CGSize) -> (
+  radius: CGFloat, corners: CACornerMask
+)? {
+  func matches(_ clip: CGFloat, _ size: CGFloat) -> Bool {
+    clip == size || clip * 16 == (size * 16).rounded()
+  }
+  guard r.origin == .zero, matches(r.width, s.width), matches(r.height, s.height) else {
+    return nil
+  }
   guard let inner, let radius = inner.map(\.0).max() else { return (0, []) }
   guard inner.allSatisfy({ $0 == ($0.0 > 0 ? (radius, radius) : (0, 0)) }),
     radius <= min(s.width, s.height) / 2
@@ -830,27 +822,23 @@ func roundedBoxPath(
   _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii
 ) -> CGPath {
   let factor = radiusScale(r, w, h)
-  let (r, b, m) = (
-    r.map { ($0.0 * factor, $0.1 * factor) }, UIBezierPath(), CGFloat(1 - 0.552284749831)
-  )
+  let b = UIBezierPath()
+  func corner(_ x: CGFloat, _ y: CGFloat, from start: CGPoint, to end: CGPoint) {
+    func offset(_ v: CGPoint, _ scale: CGFloat) -> CGPoint {
+      CGPoint(x: x + v.x * scale, y: y + v.y * scale)
+    }
+    let control = factor * (1 - 0.552284749831)
+    b.addLine(to: offset(start, factor))
+    b.addCurve(
+      to: offset(end, factor), controlPoint1: offset(start, control),
+      controlPoint2: offset(end, control))
+  }
   let (x1, y1) = (x + w, y + h)
-  b.move(to: CGPoint(x: x + r[0].0, y: y))
-  b.addLine(to: CGPoint(x: x1 - r[1].0, y: y))
-  b.addCurve(
-    to: CGPoint(x: x1, y: y + r[1].1), controlPoint1: CGPoint(x: x1 - r[1].0 * m, y: y),
-    controlPoint2: CGPoint(x: x1, y: y + r[1].1 * m))
-  b.addLine(to: CGPoint(x: x1, y: y1 - r[2].1))
-  b.addCurve(
-    to: CGPoint(x: x1 - r[2].0, y: y1), controlPoint1: CGPoint(x: x1, y: y1 - r[2].1 * m),
-    controlPoint2: CGPoint(x: x1 - r[2].0 * m, y: y1))
-  b.addLine(to: CGPoint(x: x + r[3].0, y: y1))
-  b.addCurve(
-    to: CGPoint(x: x, y: y1 - r[3].1), controlPoint1: CGPoint(x: x + r[3].0 * m, y: y1),
-    controlPoint2: CGPoint(x: x, y: y1 - r[3].1 * m))
-  b.addLine(to: CGPoint(x: x, y: y + r[0].1))
-  b.addCurve(
-    to: CGPoint(x: x + r[0].0, y: y), controlPoint1: CGPoint(x: x, y: y + r[0].1 * m),
-    controlPoint2: CGPoint(x: x + r[0].0 * m, y: y))
+  b.move(to: CGPoint(x: x + r[0].0 * factor, y: y))
+  corner(x1, y, from: .init(x: -r[1].0, y: 0), to: .init(x: 0, y: r[1].1))
+  corner(x1, y1, from: .init(x: 0, y: -r[2].1), to: .init(x: -r[2].0, y: 0))
+  corner(x, y1, from: .init(x: r[3].0, y: 0), to: .init(x: 0, y: -r[3].1))
+  corner(x, y, from: .init(x: 0, y: r[0].1), to: .init(x: r[0].0, y: 0))
   b.close()
   return b.cgPath
 }
