@@ -6,10 +6,8 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 fn main() {
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
-    if !matches!(os.as_str(), "android" | "ios")
-        || enabled("ANDROID_DIAGNOSTICS")
-        || enabled("IOS_DEVELOPMENT")
-    {
+    let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
+    if development || !matches!(os.as_str(), "android" | "ios") {
         println!("cargo:rustc-cfg=exact_layout_diagnostics");
     }
     if enabled("APPLE_MARKDOWN")
