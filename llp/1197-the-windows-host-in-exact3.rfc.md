@@ -6402,6 +6402,15 @@ Keep the chosen occurrence when returning to results. Reset it when
 the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
 
+In Preview, Ctrl+R switches between source lines and **Reading view**.
+Use the [Markdown label](../apps/notes/document/search.contract) over
+the whole saved body so the reader resolves code fences across lines.
+Use the shared displayed text for measurement and paint (LLP 1186.005
+D1). Keep one style in this step. Do not follow links or fetch images.
+Keep matches and the editing location in source coordinates. Changing
+the match returns to source. [Check a hidden match, a fenced example
+and 4,095 list items](../host/windows/form/tests/desktop/collection.rs).
+
 On **Open note**, resolve the key in this selection.
 Reopen the chosen path and compare file identity before reading
 the contents. Require identical text including the signature.
