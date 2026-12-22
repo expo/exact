@@ -1,5 +1,5 @@
-use super::{fields, listens, literal_string, names_role};
-use exact_core_plan::{handles, native_tables::listeners, node_bindings, BindingKey};
+use super::{listens, literal_string, names_role};
+use exact_core_plan::{native_tables::listeners, node_bindings, BindingKey};
 use exact_plan::{EventKind, Plan};
 use exact_schema::PropId;
 
@@ -27,27 +27,26 @@ pub(crate) fn separator_keys(plan: &Plan) -> bool {
     })
 }
 
-pub(crate) fn next_on_pad(plan: &Plan) -> bool {
-    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
-
-    let may_be = |binding: Option<exact_plan::BindingsRow>, values: &[&str]| {
-        let Some(b) = binding else { return false };
-        let excluded = |s: &str| !values.iter().any(|v| v.eq_ignore_ascii_case(s));
-        !all_closed_words(plan, &b, excluded)
+#[test]
+fn separator_keys_follow_the_authored_handler_without_selecting_fields() {
+    use super::{accessibility, field_handles};
+    let plan = |body| {
+        contract::compile(&format!(
+            "component App:\n  state last = \"\"\n  action move(k: string):\n    last = k\n  view:\n    column:\n      {body}\n"
+        )).unwrap()
     };
-    fields::inputs(plan).any(|node| {
-        let prop = |id| last_prop(plan, &node, id);
-        let mode = || prop(PropId::InputMode).or_else(|| prop(PropId::Type));
-        let otp = |token: &str| token.eq_ignore_ascii_case("one-time-code");
-        handles(plan, &node, EventKind::Submit)
-            && may_be(prop(PropId::EnterKeyHint), &["next"])
-            && may_be(mode(), &["numeric", "number", "decimal"])
-            && !prop(PropId::Autocomplete)
-                .and_then(|b| literal_string(plan, b.expr))
-                .is_some_and(|s| s.split_ascii_whitespace().any(otp))
-    })
+    let passive = plan(r#"view role="separator" aria-label="Resize""#);
+    assert!(accessibility(&passive));
+    assert!(!separator_keys(&passive));
+    let active = plan(r#"view role="separator" tabindex=0 keydown=move"#);
+    assert!(separator_keys(&active));
+    assert!(!window_keys(&active));
+    assert!(!field_handles(&active, exact_plan::EventKind::Key));
+    assert!(separator_keys(&plan("view role=last keydown=move")));
+    assert!(!separator_keys(&plan(
+        "view role=\"separator\"\n      input aria-label=\"Edit\" keydown=move"
+    )));
+    let region = plan(r#"view role="region" keydown=move"#);
+    assert!(!separator_keys(&region));
+    assert!(window_keys(&region));
 }
-
-#[cfg(test)]
-#[path = "keys_tests.rs"]
-mod tests;

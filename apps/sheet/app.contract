@@ -51,6 +51,7 @@ type TableSource = {
 type Sheet = {
   start: number,
   firstFormula: number,
+  firstForward: number,
   columns: string[],
   rows: SheetRow[],
   limits: FillLimit[],
@@ -134,8 +135,9 @@ component SheetApp:
   state applied = 0
   state retained: SheetRow[] = []
   state resume = 0
+  state replay = 0
   resource input = tableText() as shape TableSource else empty()
-  resource sheet = calculate(input.text, revisions.slice(0, applied), input.csv, retained.slice(max(0, resume - 1), resume)) when !pending(input) && !failed(input) as shape Sheet else empty()
+  resource sheet = calculate(input.text, revisions.slice(0, applied), input.csv, retained.slice(max(0, resume - 1), resume), replay) when !pending(input) && !failed(input) as shape Sheet else empty()
   derive tableRows = sheet.start == 0 ? sheet.rows : retained.slice(0, sheet.start).concat(sheet.rows)
   derive active = readCell(tableRows, activeRow, activeColumn)
   derive canFind = query != "" && active.address != "" && !interrupted && !pending(sheet)
@@ -304,9 +306,10 @@ component SheetApp:
   action prepare(change: Edit):
     visiting = false
     searched = false
-    let limit = min(change.row, sheet.firstFormula)
+    let limit = min(change.row, sheet.firstForward)
     let first = interrupted || sheet.error != "" || change.fill == "expand" || limit <= 1 ? 0 : limit
     retained = tableRows.slice(0, max(sheet.start, first))
+    replay = min(first, sheet.firstFormula)
     resume = first
   action record(change: Edit):
     sorting = false

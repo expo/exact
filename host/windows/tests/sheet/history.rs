@@ -304,7 +304,7 @@ fn seeded_sum_does_not_redirect_a_pending_paste() {
 }
 
 #[test]
-fn seeded_sheet_returns_rows_from_the_first_change_or_formula() {
+fn seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
     // Show the actual worker row count without changing the shipping UI.
     let plan = include_str!("../../../../apps/sheet/app.contract").replace(
         "text active.address color=",
@@ -335,14 +335,15 @@ fn seeded_sheet_returns_rows_from_the_first_change_or_formula() {
     click(&mut app, "B5");
     click(&mut app, "clear-cells");
     settle(&mut app, &rx);
-    check(&app, "2:B5");
+    check(&app, "1:B5");
     click(&mut app, "undo");
     settle(&mut app, &rx);
-    check(&app, "2:B5");
+    check(&app, "1:B5");
+    assert!(app.host.text("count").unwrap().contains("1 formula "));
     assert_eq!(export(&mut app), cleared);
     click(&mut app, "redo");
     settle(&mut app, &rx);
-    check(&app, "2:B5");
+    check(&app, "1:B5");
     assert!(export(&mut app).ends_with("End\t\t9"));
     click(&mut app, "undo");
     settle(&mut app, &rx);
@@ -365,6 +366,25 @@ fn seeded_sheet_returns_rows_from_the_first_change_or_formula() {
     settle(&mut app, &rx);
     check(&app, "5:B5");
     assert_eq!(app.host.text("value-B2").as_deref(), Some("0"));
+
+    // The first two formulas never read ahead. The third reads a
+    // failing cell in row five through a range in the selected IF branch.
+    let (mut app, rx) = start(
+        contract::compile(&plan).unwrap(),
+        Source {
+            text: "1\t=A1\n2\t=SUM(A1:A2)\n3\t=IF(B2>2,SUM(A1:A5),0)\n4\t\n=1/0\t=B2*2".into(),
+            csv: false,
+        },
+    );
+    assert_eq!(app.host.text("value-B3").as_deref(), Some("#DIV/0!"));
+    click(&mut app, "A5");
+    for (action, value) in [("clear-cells", "10"), ("undo", "#DIV/0!"), ("redo", "10")] {
+        click(&mut app, action);
+        settle(&mut app, &rx);
+        check(&app, "3:A5");
+        assert_eq!(app.host.text("value-B3").as_deref(), Some(value));
+        assert_eq!(app.host.text("value-B5").as_deref(), Some("6"));
+    }
 }
 
 #[test]
