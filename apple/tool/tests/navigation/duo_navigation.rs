@@ -103,3 +103,41 @@ pub(super) fn titles_follow_the_controller() -> Result<()> {
     assert!(w > 0. && h > 0. && y + h <= guide(0)[1] + 0.5);
     Ok(())
 }
+
+pub(super) fn toolbar_follows_the_controller() -> Result<()> {
+    let steps = [
+        json!({"scroll":"end", "wait-for-clock":"settle", "check-toolbar":"yes"}),
+        json!({"back":"yes", "wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("Toolbar", "/safe-areas/nav-toolbar", &steps)?;
+    assert_eq!(states.len(), 3);
+    let mut edge = 0.;
+    for (i, state) in states[..2].iter().enumerate() {
+        assert_eq!(state["toolbarHidden"], false);
+        assert_eq!(state["tools"], json!(["", "Press"]));
+        let port: ContentScroll = serde_json::from_value(state["contentScroll"].clone())?;
+        let stack = &state["stack"];
+        let guide = frame(&stack["contentFrame"]);
+        assert!(port.automatic && port.mode == 0);
+        if i == 0 {
+            assert!(port.follows_guide(frame(&stack["frame"]), guide, 0.));
+            edge = guide[1] + guide[3];
+        } else {
+            assert!(port.offset > 0. && close(edge, guide[1] + guide[3]));
+        }
+        assert!(close(
+            port.frame[1] + port.frame[3] - port.adjusted[1],
+            edge
+        ));
+        assert_eq!(
+            label(state, "nav-toolbar-root-bottom-verdict")["text"],
+            "holds"
+        );
+    }
+    let last = label(&states[1], "nav-toolbar-last-observes-verdict");
+    assert_eq!(last["text"], "holds");
+    let [_, y, _, h] = frame(&last["frame"]);
+    assert!(y > 0. && close(y + h + 16., edge));
+    assert_eq!(states[2]["toolbarHidden"], true);
+    Ok(())
+}

@@ -31,11 +31,30 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 13 of the 40 screen URLs. They are
-`status-bar`, `nav-inline`, `nav-large`, `nav-search`, `more`,
+On 2026-12-22, Duo Lab declares 14 of the 40 screen URLs. They are
+`status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
 `moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## Bottom toolbar on 2026-12-22 (C11b)
+
+At `/safe-areas/nav-toolbar`, the last row ends 16 points above the
+controller’s bottom guide. The offset is the document’s padding.
+The last row observes zero bottom inset. The controller and adjusted
+scroll insets agree before and after scrolling.
+
+| Simulator | Bottom inset | Guide bottom | Last row bottom |
+| --- | ---: | ---: | ---: |
+| iOS 26.5 phone | 86 | 788 | 772 |
+| iOS 27.2 SE | 86 | 581 | 565 |
+| iOS 27.2 Duo closed | 58 | 620 | 604 |
+| iOS 27.2 Duo open | 58 | 611 | 595 |
+
+On the three iOS 27.2 runs, tapping Press, cancelling an edge swipe and
+tapping again gives counts 1 and 2. The button keeps its frame. Back
+removes the button and returns to Combinations. A collapsed split and
+a change of posture during the gesture still need comparison.
 
 ## Navigation bars on 2026-12-22 (C7–C10, C12)
 

@@ -376,7 +376,7 @@ pub(super) fn col_span_area_x(
     (cx + i64::from(start_x.raw()), cw)
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn positioned_item_offset(
     item: &ItemGeometry,
     cs: &BoxStyle,
@@ -487,7 +487,7 @@ fn childless_summary(
 
 /// Publishes a leaf or an empty item unless `slot` of the previous grid has it. Returns
 /// its run, 0 when reused, and whether it was.
-#[inline]
+#[inline(always)]
 pub(super) fn insert_or_reuse_childless(
     arena: &FragmentArena,
     cold: &mut ColdContext<'_>,
@@ -552,7 +552,7 @@ fn simple_stretch_fixed(
 
 /// Fast `ItemGeometry` constructor for horizontal, non-orthogonal cold grid items
 /// whose alignment was already resolved during placement.
-#[inline]
+#[inline(always)]
 pub(super) fn simple_item_geometry(
     parent: (&BoxGeometry, &BoxStyle),
     (cs, is_leaf): (&BoxStyle, bool),
@@ -560,6 +560,7 @@ pub(super) fn simple_item_geometry(
     safe: [bool; 2],
     area: [(i64, LayoutUnit); 2],
     measure: bool,
+    measured_x: Option<Option<(LayoutUnit, Definite)>>,
     calc: &CalcTable,
 ) -> Option<ItemGeometry> {
     if cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced() {
@@ -585,7 +586,9 @@ pub(super) fn simple_item_geometry(
             - margin[axis][0].unwrap_or_default()
             - margin[axis][1].unwrap_or_default())
         .max(LayoutUnit::ZERO);
-        if matches!(align[axis], AlignSelf::Stretch | AlignSelf::Normal)
+        if let (0, Some(fixed)) = (axis, measured_x) {
+            space.fixed[0] = fixed;
+        } else if matches!(align[axis], AlignSelf::Stretch | AlignSelf::Normal)
             && !margin[axis].contains(&None)
             && cs.size[axis] == LengthValue::Auto
         {
