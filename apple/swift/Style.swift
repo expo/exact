@@ -536,20 +536,6 @@ extension SessionView {
     else { return raw }
     return raw.sorted { paintRank($0, snapshot) < paintRank($1, snapshot) }
   }
-  func mountOrder(_ roots: [UInt32]) -> [UInt32] {
-    guard let snapshot = snapshot else { return [] }
-    var (seen, result) = (Set<UInt32>(), [UInt32]())
-    let scope = Set(roots)
-    var stack = Array(
-      roots.filter { snapshot.parent($0) < 0 || !scope.contains(UInt32(snapshot.parent($0))) }
-        .reversed())
-    while let id = stack.popLast() {
-      guard seen.insert(id).inserted else { continue }
-      result.append(id)
-      stack.append(contentsOf: paintChildren(id, in: snapshot).reversed())
-    }
-    return result
-  }
   func refreshDirectPaint(_ id: UInt32) {
     paintGroupedLines(self, id)
     paintFitSheet(self, id)

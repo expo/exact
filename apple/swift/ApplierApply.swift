@@ -538,7 +538,7 @@ extension SessionView {
       orderIndex = [:]
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
-      for id in mountOrder(ordered + tailOrdered + frames)
+      for id in mountOrder(whole ? newRoots : ordered + tailOrdered + frames)
       where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
         let framing = frameSet.contains(id)
         #if SCROLL || NOTES
@@ -823,6 +823,33 @@ extension SessionView {
   #if !APPEARANCE
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
   #endif
+  func mountOrder(_ ids: [UInt32]) -> [UInt32] {
+    guard let snapshot else { return [] }
+    // A recycled view can still contain its new parent. Start at the outermost
+    // scheduled nodes, even when unchanged ancestors separate them from a child.
+    var covered = [UInt32: Bool]()
+    let unique = ids.filter { covered.updateValue(true, forKey: $0) == nil }
+    var path = [UInt32]()
+    var stack = [UInt32]()
+    for id in unique.reversed() {
+      var at = snapshot.parent(id)
+      while at >= 0, covered[UInt32(at)] == nil {
+        path.append(UInt32(at))
+        at = snapshot.parent(at)
+      }
+      let nested = at >= 0 && covered[UInt32(at)] == true
+      if !nested { stack.append(id) }
+      // Siblings share the answer for every ancestor along this path.
+      for ancestor in path { covered[ancestor] = nested }
+      path.removeAll(keepingCapacity: true)
+    }
+    var result = [UInt32]()
+    while let id = stack.popLast() {
+      result.append(id)
+      stack.append(contentsOf: paintChildren(id, in: snapshot).reversed())
+    }
+    return result
+  }
   func remove(_ id: UInt32) {
     prepareExitMotionHook(self, id)
     #if IMAGES

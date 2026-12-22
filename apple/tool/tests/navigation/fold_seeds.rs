@@ -1380,8 +1380,8 @@ void exact_session_free(void *raw) { (void)raw; }
         ),
         (
             "fold_button_hatch_invalidate",
-            "    button.applySceneConfiguration(config)\n    invalidateHatchFace(self, id)",
-            "    button.applySceneConfiguration(config)",
+            "    invalidateHatchFace(self, id)",
+            "",
             "title change must re-layer hatch once",
         ),
     ] {
