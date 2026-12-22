@@ -697,6 +697,54 @@ fn exercise_keys(worker: bool) {
 }
 
 #[test]
+#[ignore = "types in a field that no handler reads on the worker"]
+fn unbound_fields_on_appkit() {
+    exercise_unbound(true);
+}
+
+#[test]
+#[ignore = "types in a field that no handler reads with the worker disabled"]
+fn unbound_fields_on_main() {
+    exercise_unbound(false);
+}
+
+fn exercise_unbound(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "Unbound",
+        r#"component App:
+  state rows = range(40)
+  state keys = ""
+  state held = "held"
+  state turns = 0
+  action pressed(k: string):
+    keys = keys + k
+  action turn:
+    turns = turns + 1
+  action swap:
+    turns = turns + 1
+    held = "swapped"
+  view:
+    column:
+      input keydown=pressed value=held readonly=false aria-label="Draft" testId="draft" width=(180 + turns) height=30
+      input keydown=pressed value=held aria-label="Shown" testId="shown" width=(180 + turns) height=30
+      input keydown=pressed readonly=true aria-label="Fixed" testId="fixed" width=(180 + turns) height=30
+      button press=turn testId="turn":
+        text "Turn"
+      button press=swap testId="swap":
+        text "Swap"
+      text(keys, testId="keys")
+      text(`${turns}`, testId="turns")
+      list virtualized=true width=320 height=120:
+        for i in rows key=i:
+          row height=40:
+            text `Row ${i}`
+"#,
+        include_str!("UnboundWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "drag a narrow divider with a worker list open"]
 fn list_pointer_on_appkit() {
     exercise_pointer(true);
