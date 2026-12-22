@@ -1229,7 +1229,14 @@ extension SessionView {
           placed = frameNewNativeView(self, object, frame)
         }
       }
-      if ordering && !tail && !fixedTextRoot(self) {
+      // Frame the carried subtree, but let the inspector return it once
+      // UIKit has attached the destination page to the window.
+      #if NAVIGATION
+        let held = object.superview === self && modals.holdsEditor(object, under: target)
+      #else
+        let held = false
+      #endif
+      if !held && ordering && !tail && !fixedTextRoot(self) {
         let (prev, prevL) = (previousView(lastView[key], in: target), lastLayer[key])
         let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
         if !keeps.contains(ObjectIdentifier(object.layer))
@@ -1252,7 +1259,7 @@ extension SessionView {
           moved = true
         }
         (lastView[key], lastLayer[key]) = (object, object.layer)
-      } else if tail || object.superview !== target {
+      } else if !held && (tail || object.superview !== target) {
         worked("parented", id)
         target.addSubview(object)
         reordered(target)
