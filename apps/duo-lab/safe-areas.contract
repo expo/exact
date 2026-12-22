@@ -289,6 +289,26 @@ component FormSheet:
             text compare(values(insets(owner)).bottom, expected) testId="sheet-form-bottom-band-verdict"
           RootChecks(name="sheet-form-sheet", box=box, chain=chain)
 
+type ReservedRegion = { id: number, kind: string, active: bool, frame: Frame?, margins: Insets }
+type RegionReading = { regions: ReservedRegion[]? }
+
+fn regionFrame(r: ReservedRegion) -> string = match r.frame { case some(f) => `${round(f.width * 10) / 10} × ${round(f.height * 10) / 10} at ${round(f.x * 10) / 10}, ${round(f.y * 10) / 10}`, case none => "Unavailable" }
+
+component ReservedRegions:
+  props:
+    name: string
+    items: ReservedRegion[]?
+  derive regions = match items { case some(rows) => rows, case none => [] }
+  derive count = match items { case some(rows) => `${rows.length}`, case none => "Unavailable" }
+  view:
+    column gap=6:
+      text `Reserved regions  ${count}` font-weight=600 testId=`${name}-regions`
+      for item in regions key=item.id:
+        column gap=2:
+          text `${item.kind} ${item.id}  ${item.active ? "active" : "inactive"}` testId=`${name}-region-${item.id}`
+          text regionFrame(item) testId=`${name}-frame-${item.id}`
+          text `Margins  ${describe(item.margins)}` color="-exact-secondary-label"
+
 component DetentScreen:
   props:
     routeKey: string
@@ -299,12 +319,13 @@ component DetentScreen:
     taps = taps + 1
   resource chain = exactNativeChain("sheet-detents-root") as shape Hierarchy
   resource box = exactGeometry("sheet-detents-root") as shape Reading
+  resource reserved = exactGeometry("sheet-detents-page") as shape RegionReading
   view:
     column navigationKey=routeKey navigationScroll="sheet-detents-root" class=Surface:
       header:
         text "Sheet detents" role="heading" aria-level=1
       scroll id="sheet-detents-root" testId="sheet-detents-scroll" flex=1 min-height=0:
-        column padding=16 gap=12:
+        column id="sheet-detents-page" padding=16 gap=12:
           button "Press behind the sheet" press=countTap buttonStyle="bordered" testId="sheet-detents-behind"
           row gap=6:
             text "Presses behind"
@@ -313,9 +334,10 @@ component DetentScreen:
           button "Open the medium / large sheet" press=medium buttonStyle="filled" testId="sheet-detents-open-medium"
           text "Swipe up inside each sheet. At 300 points the content scrolls first. At Medium the sheet can grow first."
           RootChecks(name="sheet-detents", box=box, chain=chain)
+          ReservedRegions(name="page", items=reserved.regions)
 
 type DockedKeyboard = { occupancy: Frame? }
-type DetentBox = { frame: Frame?, ownerSize: Size?, keyboard: DockedKeyboard? }
+type DetentBox = { regions: ReservedRegion[]?, frame: Frame?, ownerSize: Size?, keyboard: DockedKeyboard? }
 
 fn dockedHeight(box: DetentBox) -> number = match box.keyboard {
   case some(keys) => match keys.occupancy { case some(rect) => rect.height, case none => 0 },
@@ -377,6 +399,7 @@ component DetentSheet:
             text `Controller  ${reading(safe)}` testId=`${name}-band`
             text `Docked keyboard  ${round(docked * 10) / 10}` testId=`${name}-keyboard`
             EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=actual, reference=sheetEdges(safe, docked))
+          ReservedRegions(name=name, items=box.regions)
           column gap=8 padding-top=8:
             text "Sheet position" font-weight=600
             row gap=6:
