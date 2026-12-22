@@ -1204,20 +1204,11 @@ compile_host() {
     rm -f "$stage/classes/exact/android/PopoverStubKt.class"
     rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
     rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class"
-    if [ "$has_date_picker" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class"
-    fi
-    if [ "$has_field_commands" = 0 ]; then
-        rm -f "$stage/classes/exact/android/FieldCommandsStubKt.class"
-    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
     rm -f "$stage/classes/exact/android/SceneOverflowStubKt.class" "$stage/classes/exact/android/TextBoxStubKt.class"
     rm -f "$stage/classes/exact/android/TextDecorationStubKt.class" "$stage/classes/exact/android/TextDecorationKt.class"
-    if [ "$has_list_reveals" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ListRevealsStubKt.class"
-    fi
     if [ "$has_placement" = 0 ]; then
         rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
             "$stage/classes/exact/android/PlacementStub.class" \
@@ -1228,7 +1219,10 @@ compile_host() {
         # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
     fi
-    rm -f "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
+    rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
+        "$stage/classes/exact/android/FieldCommandsStubKt.class" \
+        "$stage/classes/exact/android/ListRevealsStubKt.class" \
+        "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
         "$stage/classes/exact/android/ExactWallClockStubKt.class" \
         "$stage/classes/exact/android/ExactPageStubKt.class" \
         "$stage/classes/exact/android/ChildOrderStubKt.class" \
