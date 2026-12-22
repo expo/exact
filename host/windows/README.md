@@ -1759,15 +1759,29 @@ the current file with that name. It may have changed since you
 chose the folder. The list fits up to 8,192 names and 1 MiB of
 UTF-8 including four bytes per name.
 
-Filter a large folder to 32 names or fewer, for example by
+To find a phrase without knowing a name, type it and choose
+**Find in text**. Check the phrase and the number of names before
+choosing **Search folder**. Notes starts at the first listed name,
+even when a name filter hides it. It searches saved text only.
+For example, search for `ferry back` in a folder of daily journals.
+
+Each pass checks up to 1,024 names or stops after 32 matching notes.
+Check the name range and skipped count even if nothing matched.
+**Continue** replaces this group and resumes with the next name.
+Open a result to edit at the chosen occurrence. To try a different
+phrase, type it in the search field and confirm a new search from
+the first name. Clear the field to return to the current group
+without reading any files. **All names** returns to the original list.
+Reopen the folder to include new names.
+
+To search a smaller group, filter the list to 32 names or fewer by
 typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
 searchable by name. To search a different group, choose **All names**
 in the results and type another filter. This restores the original list
-with an empty search field, even if every file was skipped. Reopen the
-folder to include new names.
+with an empty search field, even if every file was skipped.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or

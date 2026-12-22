@@ -3782,6 +3782,7 @@ grow = [
   [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
   [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
+  [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
 ]
 
 [[piece]]
