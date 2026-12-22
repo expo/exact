@@ -880,7 +880,9 @@ the reading pane by message number and focus its scroll box.
 
 Choose **Read thread** or press Ctrl+R outside the search field
 to read consecutive messages. Clear any search and turn off
-**Replies only** first. Page Up and Page Down move through the
+**Replies only** first. In a wide window the conversation uses a
+centred reading column. The search field stays in place when you
+open **Details**. Page Up and Page Down move through the
 text, even within one long reply. Home and End go to the beginning
 and end. **Details** opens that message for images, copying or
 export. Escape returns to the message where you started reading.

@@ -584,7 +584,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the last message in the current list, including filtered results.
   Offer continuous reading in the unfiltered conversation. Start
   at the selected message. Virtualize the full bodies and show
-  image counts without decoding. Page through the focused list,
+  image counts without decoding. Centre the thread in at most 768
+  layout pixels. Give the header, search row and two-pane view the
+  same 1,120-pixel limit so switching views keeps search in place.
+  [Check the field and selection](../host/windows/tests/chat/app.rs)
+  through resize and opening Details. Page through the focused list,
   including within a single reply taller than the viewport.
   Let Details select a message by its original number and Escape
   restore the starting selection. Editing the search ends reading.
