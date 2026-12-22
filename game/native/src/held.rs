@@ -294,8 +294,8 @@ impl Display for () {
 ///
 /// Returns the [`World`] and [`Drawn`] in memory. To write the requested
 /// `screenshot`, `report`, `frames` and `save` files, pass both to [`write()`]
-/// as the command line does. This also saves the world in the game's store
-/// if configured and returns the text for `hash`.
+/// as the command line does. `write` also keeps the world in the game's store,
+/// if it has one, and returns the text for `hash`.
 ///
 /// ```
 /// use exact_game_native::{held, Command};
@@ -310,6 +310,7 @@ impl Display for () {
 /// #     size: [544.0, 544.0],
 /// # };
 /// let save = std::env::temp_dir().join(format!("held-run-{}.save", std::process::id()));
+/// # let _ = std::fs::remove_file(&save); // left by a failed run with this process id
 /// let command = Command { ticks: 30, save: Some(save.clone()), ..Command::default() };
 /// let (mut world, drawn) = held::run(&options, &command)?;
 /// assert!(!save.exists());
@@ -322,8 +323,10 @@ impl Display for () {
 /// # }
 /// ```
 ///
-/// In a grouped inspection (`--capture-at`), `run` writes the earlier
-/// screenshots and reports as it goes. Call `write` for the final shot.
+/// In a development build, a grouped inspection (`--capture-at`) makes `run`
+/// write each earlier shot's screenshot and report itself, with the tick as an
+/// added extension (`shot.png.45`), and print its tick and hash on standard
+/// output. Call `write` for the final shot.
 #[cfg(feature = "wgpu")]
 pub fn run<G: Game>(options: &Options<G>, command: &Command) -> Result<(World, Drawn), String> {
     run_with::<crate::Wgpu, G>(options, command)
