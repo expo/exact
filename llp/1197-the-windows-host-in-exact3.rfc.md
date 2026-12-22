@@ -767,6 +767,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     handle. Keep focus on the moved track, reveal it and save the new
     order. Check an old key after a move, a repeated title, completion
     of the same load and travel both ways through all 32 positions.
+  - **Move** reveals four buttons on one row. Move the track one
+    position or to either end. Keep the controls with its ID even
+    outside the initial viewport. Disable moves past an endpoint.
+    Each move uses the same order and history as a keyboard step.
+    Done and Escape hide the controls. [Check the saved order,
+    playback and Undo](../host/windows/tests/player/commands.rs).
   - **Shuffle** or Ctrl+H in the queue moves the current track to
     the front. With at least three tracks, order all others once
     using the window's 32-bit seed and a shuffle count in Contract.
@@ -1637,6 +1643,16 @@ units. Include combining marks and supplementary characters.
 [Check TSF and clicks](../host/windows/tests/multiline/reflow/jumps.rs)
 around six accented letters in a scrolled field. Also check both arrow
 directions across the last 16 letters typed before an emoji.
+
+For an insertion preview, [query the painted layout](../host/windows/editor/src/tsf/viewport.rs)
+without moving the selection. Return a UTF-16 offset and a marker
+in screen pixels. Use the same grapheme edge as a primary click.
+Keep the hit’s leading or trailing side when locating the marker.
+A point outside the visible content, a read-only or hidden field, a
+text service lock, composition or stale geometry gives no position.
+[Check both edges of an emoji and a right-to-left letter](../host/windows/form/tests/desktop/device.rs)
+with a separate selection. Invalidate the geometry and require
+another paint before the next hit.
 
 On Windows 11 x64, double the prefix from 32,768 through 1,048,576
 units at 96, 120, 144 and 192 DPI. For 13 samples including accents,
@@ -6580,6 +6596,14 @@ saved Markdown source in a virtual list without taking a lease.
 Keep the chosen occurrence when returning to results. Reset it when
 the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
+
+With several previews, visit the previous or next saved copy in
+result order. Skip name-only entries without opening them. Start at
+the first match in the new source or at the top if only the name
+matched. Escape returns to the corresponding row in the full results.
+[Check a jump](../host/windows/form/tests/desktop/collection.rs)
+past a name-only entry to a match outside the first viewport, then
+return to the results and open at the matching character.
 
 In Preview, Ctrl+R switches between source lines and **Reading view**.
 Use the [Markdown label](../apps/notes/document/search.contract) over
