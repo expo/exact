@@ -6184,6 +6184,22 @@ Require this behavior from either candidate. The prototype rebuilds a flat
 tree and replaces identities on revision changes. It cannot establish
 incremental cost, stable identity for surviving nodes or Narrator support.
 
+Player opts into a [server-side provider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
+for named buttons outside scrolling content in a window without native
+fields. Keep this trial separate from the choice in open question 1.
+Only a reader holds the [button snapshot](../host/windows/src/buttons.rs)
+alive. Publish names, enabled state, focus and clipped bounds after
+presentation. Preserve identity across name changes. Retire a command
+when it leaves the snapshot, its generation changes or the window closes.
+The [provider](../host/windows/src/win32/access.rs) queues focus and
+[Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
+on the window's input channel. Check the presentation version on delivery.
+
+[Invoke Speed](../host/windows/tests/desktop/player.rs) from another
+process. Require the new name on the original element, unchanged playback
+and refusal after close. Qualify foreground focus, Narrator, scrolling
+and mixed native controls separately.
+
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
 The private [Notes document](../apps/notes/document/app.contract) uses

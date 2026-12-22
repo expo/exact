@@ -493,6 +493,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         columns.teardownSecondaryColumns(outlet: 100)
 
         sidebar.setViewControllers([pages[0]], animated: false)
+        host.checkDetailEditor(home, pages[0], check)
         host.checkEmptyDetail(home, detail, leading, trailing, check)
       } else {
         failures.append("requires iOS 26")
