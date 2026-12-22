@@ -267,7 +267,12 @@ impl Gpu {
         readback(&mut self.device, &mut self.seq, target, SIZE)
             .unwrap()
             .into_iter()
-            .map(|bytes| f64::from(f32::from_le_bytes(bytes)))
+            .enumerate()
+            .map(|(i, bytes)| {
+                let value = f32::from_le_bytes(bytes);
+                assert!(value.is_finite(), "{shot:?} pixel {i} returned {value}");
+                f64::from(value)
+            })
             .collect()
     }
 }

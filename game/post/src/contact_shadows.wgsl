@@ -1,92 +1,30 @@
-struct CsCam {
-    ref_pt: vec3f,
-    fwd: vec3f,
-    span: f32,
-    ortho_h: f32,
-    is_persp: u32,
-}
-
-fn cs_param(id: u32, slot: u32) -> vec4f {
-    return post_value(id, post_payloads[id].stepped.x, slot);
-}
-
-fn cs_apply(colour: vec4f, factor: f32, id: u32) -> vec4f {
-    let flags = post_payloads[id].stepped;
-    if (factor == 1.0 && flags.y == flags.z) {
-        return colour;
-    }
-    var c = select(colour.rgb, post_srgb_to_linear(colour.rgb), flags.y != 0u);
-    c *= factor;
-    c = select(c, post_linear_to_srgb(c), flags.z != 0u);
-    return vec4f(c, colour.a);
-}
-
-fn cs_ign(px: vec2f) -> f32 {
-    return fract(52.9829189 * fract(dot(floor(px), vec2f(0.06711056, 0.00583715))));
-}
-
-fn cs_cam(m: mat4x4f) -> CsCam {
-    let p_near = post_world_divide(post_world_meet(m[0], m[1], m[2] - m[3]), m[3]);
-    let p_mid = post_world_divide(post_world_meet(m[0], m[1], m[2] - 0.5 * m[3]), m[3]);
-    let fwd = normalize(p_mid - p_near);
-    let eye_h = post_world_meet(m[0], m[1], m[3]);
-    let is_persp = abs(eye_h.w) > 1e-6;
-    let eye = eye_h.xyz / select(1.0, eye_h.w, is_persp);
-    let ref_pt = select(p_mid, eye, is_persp);
-    let span = 1.0 / max(length(m[2].xyz), 1e-6);
-    let ortho_h = 2.0 / max(length(m[1].xyz), 1e-6);
-    return CsCam(ref_pt, fwd, span, ortho_h, select(0u, 1u, is_persp));
-}
-
-fn cs_linear_z(pos: vec3f, d_ndc: f32, cam: CsCam) -> f32 {
-    if (d_ndc <= 1e-5) {
-        return 0.0;
-    }
-    if (cam.is_persp != 0u) {
-        return clamp(dot(pos - cam.ref_pt, cam.fwd), 0.001, 65000.0);
-    }
-    return clamp((1.0 - d_ndc) * cam.span + 1.0, 1.0, 65000.0);
-}
-
-fn cs_sigma(z_0: f32, cam: CsCam) -> f32 {
-    let base = select(cam.ortho_h, z_0, cam.is_persp != 0u);
-    return max(base * 0.03, 0.015);
-}
-
-fn cs_depth_weight(z_s: f32, z_0: f32, sigma: f32) -> f32 {
-    if (z_s <= 0.0) {
-        return 0.0;
-    }
-    return exp(-abs(z_s - z_0) / sigma);
-}
-
 fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> vec2f {
     if (d0 <= 1e-5) {
         return vec2f(0.0, 0.0);
     }
     let vp = exact_globals.view_proj;
     let m = transpose(vp);
-    let cam = cs_cam(m);
+    let cam = post_world_camera(m);
     let size = vec2f(full_size);
     let inv_size = vec2f(1.0) / max(size, vec2f(1.0));
     let uv0 = (vec2f(px) + 0.5) * inv_size;
     let pos = post_world_at(m, uv0, d0);
-    let z_lin = cs_linear_z(pos, d0, cam);
+    let z_lin = post_linear_z(pos, d0, cam);
 
-    let raw_sun = cs_param(id, 0u).xyz;
-    let max_distance = clamp(cs_param(id, 1u).x, 0.01, 5.0);
-    let thickness = clamp(cs_param(id, 2u).x, 0.002, 1.0);
-    let strength = clamp(cs_param(id, 3u).x, 0.0, 1.0);
-    let fade_start = max(cs_param(id, 4u).x, 0.0);
-    let fade_end = max(cs_param(id, 5u).x, fade_start + 1e-3);
-    let steps = clamp(i32(cs_param(id, 6u).x), 4, 24);
+    let raw_sun = post_param(id, 0u).xyz;
+    let max_distance = clamp(post_param(id, 1u).x, 0.01, 5.0);
+    let thickness = clamp(post_param(id, 2u).x, 0.002, 1.0);
+    let strength = clamp(post_param(id, 3u).x, 0.0, 1.0);
+    let fade_start = max(post_param(id, 4u).x, 0.0);
+    let fade_end = max(post_param(id, 5u).x, fade_start + 1e-3);
+    let steps = clamp(i32(post_param(id, 6u).x), 4, 24);
 
     let sun_len2 = dot(raw_sun, raw_sun);
     if (strength <= 0.001 || sun_len2 < 1e-6) {
         return vec2f(0.0, z_lin);
     }
     let view_z0 = dot(pos - cam.ref_pt, cam.fwd);
-    if ((cam.is_persp != 0u && view_z0 <= 0.0) || view_z0 >= fade_end) {
+    if ((cam.is_persp && view_z0 <= 0.0) || view_z0 >= fade_end) {
         return vec2f(0.0, z_lin);
     }
     let toward_sun = -raw_sun / sqrt(sun_len2);
@@ -125,7 +63,7 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
 
     let normal_bias = max(thickness * 0.15, 0.004);
     let origin = pos + n_geom * normal_bias;
-    let start_jitter = 0.35 + 0.45 * cs_ign(jitter_px);
+    let start_jitter = 0.35 + 0.45 * post_ign(jitter_px);
 
     var occlusion = 0.0;
     for (var s = 0; s < steps; s++) {
@@ -168,9 +106,9 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let px = clamp(vec2i(v.position.xy), vec2i(0), full_size - vec2i(1));
     let colour = textureLoad(post_colour, px, 0);
     let d0 = textureLoad(post_depth, px, 0);
-    let strength = clamp(cs_param(v.payload, 3u).x, 0.0, 1.0);
+    let strength = clamp(post_param(v.payload, 3u).x, 0.0, 1.0);
     let res = cs_eval(px, full_size, d0, v.payload, vec2f(px));
-    return cs_apply(colour, 1.0 - res.x * strength, v.payload);
+    return post_apply(colour, 1.0 - res.x * strength, v.payload);
 }
 
 @fragment fn cs_trace(v: PostVertex) -> @location(0) vec4f {
@@ -186,17 +124,17 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let full_size = vec2i(textureDimensions(post_depth));
     let px = clamp(vec2i(v.position.xy), vec2i(0), full_size - vec2i(1));
     let colour = textureLoad(post_colour, px, 0);
-    let strength = clamp(cs_param(v.payload, 3u).x, 0.0, 1.0);
+    let strength = clamp(post_param(v.payload, 3u).x, 0.0, 1.0);
     let d0 = textureLoad(post_depth, px, 0);
     if (strength <= 0.001 || d0 <= 1e-5) {
-        return cs_apply(colour, 1.0, v.payload);
+        return post_apply(colour, 1.0, v.payload);
     }
     let m = transpose(exact_globals.view_proj);
-    let cam = cs_cam(m);
+    let cam = post_world_camera(m);
     let inv_size = vec2f(1.0) / max(vec2f(full_size), vec2f(1.0));
     let uv0 = (vec2f(px) + 0.5) * inv_size;
-    let z_0 = cs_linear_z(post_world_at(m, uv0, d0), d0, cam);
-    let sigma = cs_sigma(z_0, cam);
+    let z_0 = post_linear_z(post_world_at(m, uv0, d0), d0, cam);
+    let sigma = post_sigma(z_0, cam, 0.03);
 
     let half_size = vec2i(textureDimensions(post_extra_0));
     let h_limit = half_size - vec2i(1);
@@ -215,11 +153,11 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
             let sp = clamp(g, vec2i(0), h_limit);
             let s = textureLoad(post_extra_0, sp, 0);
             let z_s = s.g + s.b;
-            let w = exp(-1.1 * dot(diff, diff)) * cs_depth_weight(z_s, z_0, sigma);
+            let w = exp(-1.1 * dot(diff, diff)) * post_depth_weight(z_s, z_0, sigma);
             occ_sum += s.r * w;
             w_sum += w;
         }
     }
     let occ_final = select(0.0, occ_sum / w_sum, w_sum > 1e-4);
-    return cs_apply(colour, 1.0 - occ_final * strength, v.payload);
+    return post_apply(colour, 1.0 - occ_final * strength, v.payload);
 }

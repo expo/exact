@@ -387,10 +387,16 @@ fn full_post() -> Post {
         .lit()
 }
 
-pub(super) const GENERAL_CAMERA: (&str, &str) = (
-    "let fwd = normalize(post_world_divide(mid, m[3]) - post_world_divide(near, m[3]));",
-    "let fwd = normalize(post_world_at(m, vec2f(0.5), 0.5) - post_world_at(m, vec2f(0.5), 1.0));",
-);
+pub(super) const GENERAL_CAMERA: [(&str, &str); 2] = [
+    (
+        "post_world_divide(post_world_meet(m[0], m[1], m[2] - m[3]), m[3])",
+        "post_world_at(m, vec2f(0.5), 1.0)",
+    ),
+    (
+        "post_world_divide(post_world_meet(m[0], m[1], m[2] - 0.5 * m[3]), m[3])",
+        "post_world_at(m, vec2f(0.5), 0.5)",
+    ),
+];
 
 /// Reusable live GPU harness sharing one `WgpuDevice` and one `Renderer` across renders.
 struct Harness {
@@ -511,24 +517,28 @@ fn rect_mean(
     sum / n.max(1) as f32
 }
 
-/// The homogeneous W falls with the view's area, and the positions that the passes
-/// unproject may not fall with it: the slab then darkens the wall within
-/// its reach, and the block's face, five metres away, does not.
+/// The slab is within reach of the wall. The block's front face is five metres away.
 #[test]
 fn a_wide_orthographic_view_keeps_the_radius_in_metres() {
     let size = [512, 512];
+    let scene = Scene::WideOrtho;
     let mut gpu = Harness::new(full_post(), &[]);
-    let [off, on] = [EffectMode::AoOff, EffectMode::AoOn].map(|mode| {
-        let scene = Scene::WideOrtho;
-        gpu.render(size, Args { scene, mode }).unwrap()
-    });
-    let kept = |xs: std::ops::Range<usize>| {
-        rect_mean(&on, 512, xs.clone(), 236..276) / rect_mean(&off, 512, xs, 236..276)
+    let [off, on] = [EffectMode::AoOff, EffectMode::AoOn]
+        .map(|mode| gpu.render(size, Args { scene, mode }).unwrap());
+    let kept = |image: &[[u8; 4]], xs: std::ops::Range<usize>| {
+        rect_mean(image, 512, xs.clone(), 236..276) / rect_mean(&off, 512, xs, 236..276)
     };
-    // A metre is 5.12 pixels: the slab ends at 409.6 and the block at 102.4.
-    let (slab, block) = (kept(410..412), kept(100..102));
+    // At 5.12 pixels per metre the slab ends at 409.6 and the block at 102.4.
+    let (slab, block) = (kept(&on, 410..412), kept(&on, 100..102));
     assert!(slab < 0.985, "the wall beside the slab keeps {slab}");
     assert!(block > 0.995, "the wall beside the block keeps {block}");
+    #[cfg(debug_assertions)]
+    {
+        let mut fixed = Harness::new(full_post(), &[("1e-6 * length(q.xyz)", "1e-6")]);
+        let mode = EffectMode::AoOn;
+        let image = fixed.render(size, Args { scene, mode }).unwrap();
+        assert!(kept(&image, 100..102) < 0.995);
+    }
 }
 
 #[test]
@@ -536,20 +546,7 @@ fn multipass_depth_bilateral_silhouettes_fallbacks_and_variance() {
     let size = [64, 64];
     let mut gpu = Harness::new(full_post(), &[]);
     #[cfg(debug_assertions)]
-    let mut general = Harness::new(
-        full_post(),
-        &[
-            GENERAL_CAMERA,
-            (
-                "post_world_divide(post_world_meet(m[0], m[1], m[2] - m[3]), m[3])",
-                "post_world_at(m, vec2f(0.5), 1.0)",
-            ),
-            (
-                "post_world_divide(post_world_meet(m[0], m[1], m[2] - 0.5 * m[3]), m[3])",
-                "post_world_at(m, vec2f(0.5), 0.5)",
-            ),
-        ],
-    );
+    let mut general = Harness::new(full_post(), &GENERAL_CAMERA);
     #[cfg(debug_assertions)]
     let mut seeded_const_weight = Harness::new(
         full_post(),
