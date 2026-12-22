@@ -207,3 +207,40 @@ fn a_self_moving_inset_reports_the_layout_refusal_after_rollback() {
     assert!(!error.contains("image"));
     assert!(!host.has_publication());
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_refused_image_load_keeps_the_image_diagnostic() {
+    let plan = contract::compile(
+        r#"component App:
+  state size = 50
+  action loaded:
+    size = 50 / (size - 50)
+  view:
+    column testId="first":
+      image "symbol:star" load=loaded width=size height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut host = Host::new(&plan, 1);
+    let (size, _, _) = host.shown();
+    let target = Target::new(size.revision, size.node, size.generation);
+    let session = host.session();
+    let shown = session.base.engine().unwrap().engine.shown_identity();
+    session.shown = Some(shown);
+    let event = Event::Native {
+        target,
+        kind: exact_core_scene::NativeEvent::Load,
+        request: 0,
+        value: String::new(),
+    };
+    let mut queued = false;
+    assert!(session.post_native(shown, target, event, &mut queued));
+    assert!(queued);
+    assert_eq!(
+        session.run::<0>(&mut false).unwrap_err(),
+        "turn CommitRefused; inspect the image input and queue"
+    );
+    assert!(!host.has_publication());
+}

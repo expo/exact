@@ -257,19 +257,12 @@ impl CoreLayoutDriver {
                 ReceiptOp::Remove { key } => Some(key),
                 _ => None,
             });
-            for (i, key) in res
-                .retired
-                .iter()
-                .copied()
-                .map(Some)
-                .chain(removals)
-                .enumerate()
-            {
+            let retired = res.retired.iter().copied().map(Some);
+            for (i, key) in retired.chain(removals).enumerate() {
                 if i % 32 == 0 {
                     slices.charge().await;
                 }
-                let Some(key) = key else { continue };
-                let Some(slot) = self.scene_slot(key) else {
+                let Some(slot) = key.and_then(|key| self.scene_slot(key)) else {
                     continue;
                 };
                 self.save_meta(slot);
@@ -329,7 +322,7 @@ impl CoreLayoutDriver {
             }
             // A self-moving inset can oscillate. Refuse the entire turn before emitting any frames.
             if pass == MAX_PASSES {
-                return Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnstableInsets));
+                return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
         }
         for (i, &slot) in dirty_emit.iter().enumerate() {

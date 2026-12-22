@@ -1409,10 +1409,12 @@ fn only_placement_by_the_readers_own_inset_warns() {
 component App:
   state docked = false
   view:
-    main position="relative":
-      view position="absolute" top="var(--exact-safe-area-inset-top)"
+    main position="relative" width="100%" height="100%" viewport-fit="cover":
+      view position="relative" top="var(--exact-safe-area-inset-top)"
       view position="absolute" top="calc(var(--exact-safe-area-inset-top) + 8px)"
-      view position="absolute" right=(docked ? "max(8px, var(--exact-safe-area-inset-right))" : "0px")
+      if docked:
+        view position="absolute" right=(docked ? "max(8px, var(--exact-safe-area-inset-right))" : "0px")
+        view position="absolute" right=(docked ? "0px" : "var(--exact-safe-area-inset-right)")
       view position="absolute" bottom="var(--exact-safe-area-inset-bottom)"
       view position="absolute" class=Badge
       view position="absolute" top="env(safe-area-inset-top)" left="var(--exact-safe-area-inset-right)"
@@ -1426,9 +1428,9 @@ component App:
         (2, "left"),
         (7, "top"),
         (8, "top"),
-        (9, "right"),
-        (10, "bottom"),
-        (14, "top"),
+        (10, "right"),
+        (12, "bottom"),
+        (16, "top"),
     ];
     assert_eq!(warnings.len(), expected.len(), "{warnings:?}");
     for (warning, (line, edge)) in warnings.iter().zip(expected) {
@@ -1443,4 +1445,44 @@ component App:
             .message
             .contains(&format!("env(safe-area-inset-{edge})")));
     }
+}
+
+#[test]
+fn a_local_read_without_a_placement_cycle_stays_quiet() {
+    let src = r#"style Unused:
+  position="absolute" top="var(--exact-safe-area-inset-top)"
+style Badge:
+  top="var(--exact-safe-area-inset-top)"
+component App:
+  view:
+    main position="relative" width="100%" height="100%" viewport-fit="cover":
+      view position="static" class=Badge
+      view class=Badge
+      view position="sticky" class=Badge
+      view position="absolute" class=Badge top=0
+      view position="absolute" top=0 height=40 bottom="var(--exact-safe-area-inset-bottom)"
+      view position="absolute" left=0 width=80 right="var(--exact-safe-area-inset-right)"
+      view position="absolute" top="calc(0 * var(--exact-safe-area-inset-top))"
+      view position="absolute" top="min(8px, var(--exact-safe-area-inset-top))"
+      view position="absolute" top="max(100px, var(--exact-safe-area-inset-top))"
+      view position="absolute" top="calc(var(--exact-safe-area-inset-top) + 100px)"
+      column position="absolute" top=120 width=180 height=180:
+        view position="absolute" class=Badge
+"#;
+    let (plan, warnings) = contract::compile_warned(src);
+    plan.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_size_limit_can_keep_the_containing_block_off_the_edge() {
+    let src = r#"component App:
+  view:
+    main position="relative" width="100%" height="100%" viewport-fit="cover" max-height=400 max-width=300:
+      view position="absolute" width=80 height=40 bottom="var(--exact-safe-area-inset-bottom)"
+      view position="absolute" width=80 height=40 right="var(--exact-safe-area-inset-right)"
+"#;
+    let (plan, warnings) = contract::compile_warned(src);
+    plan.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

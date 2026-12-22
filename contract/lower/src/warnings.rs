@@ -23,6 +23,7 @@ mod counts;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
+mod insets;
 mod launch;
 pub(crate) mod line_height;
 mod miswiring;
@@ -104,7 +105,7 @@ pub(crate) fn with_text_styles(
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
                 if fresh {
-                    style_warnings(attrs, &mut out);
+                    line_height::multiplier(attrs, &mut out);
                 }
                 transform_drag |= has(attrs, "transformDragFor");
                 let keyed = has(attrs, "navigationKey");
@@ -149,9 +150,7 @@ pub(crate) fn with_text_styles(
             }
         }
     }
-    for style in &checked.file.styles {
-        style_warnings(&style.attrs, &mut out);
-    }
+    (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
     out.extend(screens::screen_by_state(checked));
     // A `replace` the router refuses on a root route's screen, a `select` after a push.
     out.extend(root_replace::router(checked));
@@ -174,6 +173,7 @@ pub(crate) fn with_text_styles(
     performance_now(root, checked.file, &mut out);
     sounds::undeclared(checked, &mut out);
     geometry::unnamed(checked, &mut out);
+    insets::check(cx, &root.view, &checked.file.styles, &mut out);
     navigation_back::unnamed(checked, &mut out);
     if transform_drag {
         transform::owners(checked, &mut out);
@@ -235,11 +235,6 @@ struct Tokens {
     one: Vec<(String, String, bool)>,
     /// The tokens are a design's (`app.forma`), which can mark one, not an inline `theme`'s.
     design: bool,
-}
-
-fn style_warnings(attrs: &[Attr], out: &mut Vec<LowerError>) {
-    line_height::multiplier(attrs, out);
-    geometry::moving_insets(attrs, out);
 }
 
 fn has(attrs: &[Attr], name: &str) -> bool {
