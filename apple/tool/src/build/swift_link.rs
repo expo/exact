@@ -535,8 +535,14 @@ pub(super) fn compile_and_link(
         args.extend(["-I".into(), directory.display().to_string()]);
     }
     let ordinary_resident = ctx.resident.filter(|(_, _, kind)| !kind.draws());
+    let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
     if let Some((_, _, kind)) = ordinary_resident {
-        args.extend(prebuilt::Recipe::new(kind).ordinary_swift_flags());
+        let recipe = if transport {
+            prebuilt::Recipe::simulator_pack()
+        } else {
+            prebuilt::Recipe::new(kind)
+        };
+        args.extend(recipe.ordinary_swift_flags());
     }
     if let Some(canvas) = ctx.canvas_product {
         args.extend(canvas.configuration.swift_input_flags());
@@ -599,7 +605,6 @@ pub(super) fn compile_and_link(
                 .resident_swift_defines(kind),
         );
     } else if per_app {
-        let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
         let lifecycle = ctx.own.config.wakelock || ctx.own.config.orientationlock;
         args.extend(swift_defines([

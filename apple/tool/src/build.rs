@@ -1273,8 +1273,7 @@ fn build_at(
             &mut sources,
         );
         let transport = account_origin::transport(transport, origin.as_ref());
-        let launch_transport =
-            transport && !is_resident && (dynamic_core || !plan.fetches.is_empty());
+        let launch_transport = transport && (reloadable || !plan.fetches.is_empty());
         launch_marks = development && launch_transport;
         registry += &swift_hooks::launch_hooks(
             launch_marks,
@@ -1356,21 +1355,19 @@ fn build_at(
             cache = out.parent().map(Path::to_owned);
             jobs = own.packages.simulator_jobs(&out, &manifest.id)?;
         }
-        if transport {
+        if launch_transport {
             let carrier_prefix = if worker_engine {
                 Some("exact_worker_")
             } else {
                 selected_inputs.map(captured_inputs::CapturedInputs::prefix)
             };
             transport::select(
-                &plan,
                 cache.as_deref().unwrap_or(&out),
                 jobs.as_ref().map_or(&out, |j| &j.transport),
                 &sdk,
                 &triple,
                 development,
                 carrier_prefix,
-                dynamic_core,
                 &mut sources,
             )?;
         }

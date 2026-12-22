@@ -1,18 +1,13 @@
 use super::*;
 pub fn select(
-    plan: &exact_plan::Plan,
     cache: &Path,
     out: &Path,
     sdk: &str,
     triple: &str,
     development: bool,
     selected: Option<&str>,
-    force: bool,
     sources: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    if !force && plan.fetches.is_empty() {
-        return Ok(());
-    }
     sources.extend([
         archive_with(out, cache, sdk, triple, development, selected)?,
         root().join("apple/transport/TransportHost.swift"),

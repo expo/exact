@@ -121,11 +121,22 @@ impl ResidentKind {
 
 pub(super) struct Recipe {
     kind: ResidentKind,
+    live_transport: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
-        Self { kind }
+        Self {
+            kind,
+            live_transport: false,
+        }
+    }
+
+    pub(super) fn simulator_pack() -> Self {
+        Self {
+            kind: ResidentKind::Core,
+            live_transport: true,
+        }
     }
 
     pub(super) fn archive(&self) -> &'static str {
@@ -143,6 +154,7 @@ impl Recipe {
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
         let version = match self.kind {
+            ResidentKind::Core if self.live_transport => "resident-simulator-pack-v1",
             ResidentKind::Core => "resident-all-v1",
             ResidentKind::Calls => "resident-app-calls-v1",
             ResidentKind::Canvas => "resident-canvas-draw-v1",
@@ -185,6 +197,7 @@ impl Recipe {
         let ordinary = !self.kind.draws();
         swift_defines([
             (true, "RESIDENT"),
+            (self.live_transport, "TRANSPORT"),
             (true, "SCROLL"),
             (ordinary, "ACCESSIBILITY_HIDDEN"),
             (true, "REPORTS"),
@@ -540,13 +553,13 @@ impl Drop for Building {
 include!("prebuilt_local.rs");
 
 #[cfg(not(unix))]
-pub(super) fn prepare_for(_: ResidentKind, _: impl FnMut(&str) -> Result<()>) -> Result<Prepared> {
+pub(super) fn prepare_for(_: Recipe, _: impl FnMut(&str) -> Result<()>) -> Result<Prepared> {
     Err(catalogue::requires_mac())
 }
 
 /// A cache miss announces compilation; a hit never enters the compilation stage.
 pub fn prepare(stage: impl FnMut(&str) -> Result<()>) -> Result<PathBuf> {
-    Ok(prepare_for(ResidentKind::Core, stage)?.host)
+    Ok(prepare_for(Recipe::new(ResidentKind::Core), stage)?.host)
 }
 
 pub(super) struct Prepared {
@@ -701,7 +714,7 @@ pub(super) fn stamp_with<'a>(
             ],
         }
     } else {
-        prepare_for(kind, &mut stage)?
+        prepare_for(Recipe::new(kind), &mut stage)?
     };
     let mut steps = Vec::with_capacity(5);
     steps.push(plan_step);
