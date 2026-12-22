@@ -31,6 +31,11 @@ column 10 of the Contract file.
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
 
+To split Windows text in Contract, write `"\u000d\n"` for CRLF.
+The string `"\\r"` matches a backslash followed by r.
+[Chat](../../apps/chat/app.contract) handles CRLF, LF and CR while
+keeping the original message for copying.
+
 Windows checks the whole plan before opening a window, including
 hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
 from a packaged link. The [Notes editor](#drop-text-into-a-note)
