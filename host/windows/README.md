@@ -86,6 +86,29 @@ The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
 adjustment. This preview has no UI Automation range provider.
 
+## Expose command buttons to Windows UI Automation
+
+Enable the `button-access` feature and set `const COMMAND_BUTTONS: bool = true;`
+in your [`Sources` implementation](player/main.rs). Give each Contract
+button a visible title or an `aria-label` that describes the action.
+For example, [Player](../../apps/player/app.contract) names the speed
+button **Change speed. Normal**. Invoking it changes the name to
+**Change speed. 1.25 times** on the same element.
+
+The first request schedules a presentation, even in an idle window.
+A client can then find visible buttons, check their bounds and enabled
+state, request focus or invoke them. Only the active window reports
+keyboard focus. This preview excludes windows with native input fields,
+buttons inside scrolling content and other controls such as sliders.
+
+From a signed-in Windows session, check the name change and try the
+saved command again after closing Player. The test uses its own
+desktop and leaves playback stopped.
+
+```sh
+cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
@@ -204,6 +227,11 @@ move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
 the next unmute will be. Both settings carry over to the next track.
 
+Choose **Speed** or press Ctrl+K to cycle through 1.25×, 1.5×,
+2×, 0.75× and 1×. Press Ctrl+Shift+K for normal speed. Each window
+keeps your choice across tracks. If the decoder declines a speed,
+**Kept** shows the previous speed for that track.
+
 Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
 **Repeat one** and **Repeat off**. Repeat all returns to the first
 track after the last. Repeat one replays the current track until
@@ -252,6 +280,14 @@ a percentage slider can supply the level even while paused.
 ```text
 audio track.id paused=paused volume=(level / 100) muted=muted ended=finish error=reject
 ```
+
+Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
+Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
+decoder can support a smaller range. After opening a track, the host
+applies the latest request before playing. A confirmed speed sends
+`ratechange` with no arguments. If the decoder declines, `error` receives
+`"playbackRate"` and the track remains playable. Keep this case separate
+from a failed track.
 
 To read directly from local files, implement `Sources::media` and return
 `MediaFiles::Selected` with private IDs mapped to
@@ -565,7 +601,14 @@ messages in 1 MiB, with up to 16,384 UTF-16 units per message.
 Tool calls and separate reasoning fields are unsupported.
 
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
-of up to eight base64 strings. Choose **View image** or press Right
+of up to eight base64 strings. If the file contains attachments,
+choose **With images** to see just those messages. Leave search
+empty to include images without captions. Combine this filter
+with **Replies only** or type part of a caption. **Show in chat**
+opens the surrounding conversation. **Back to results** returns
+to the filtered message.
+
+Choose **View image** or press Right
 outside the search field. Use Left and Right to move between images.
 Escape returns to the text. Open still PNG, JPEG or WebP images up to
 4 megapixels. The reader never follows a path or URL from the file.
@@ -617,6 +660,17 @@ The list keeps stable message numbers across filters. Enable
 `list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
 to bring an offscreen row into view. Use a fixed row height for exact
 placement. The host uses estimates until it measures other rows.
+
+To move keyboard focus to a virtualized row, give its button a
+unique id that matches the string key. Reveal the row first.
+
+```text
+    scrollIntoView("entries", item.id, block="nearest")
+    focus(item.id)
+```
+
+When the button mounts, the display tries the focus request once
+more. Scrolling elsewhere or moving focus cancels the request.
 
 ## Calculate a table
 
@@ -819,6 +873,17 @@ row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
 If the draft would exceed 4,096 UTF-16 units, select a smaller range.
 
+With an empty draft, select a range to see the sum, average and
+number of numeric cells in the status line. Try B2 through B7 in
+[Market.tsv](../../apps/sheet/Market.tsv). The six quantities total
+139 and average 23.1667. Press Escape to return to one cell.
+
+The summary uses displayed values, even in formula view. It includes
+zeroes, skips labels and blanks, and reports errors in place of a
+partial total. It rounds to four decimal places and keeps tiny
+nonzero values visible. A formula can use more precision. Edit
+instructions and size warnings take priority over the summary.
+
 Sheet shows up to six columns at a time. Use the arrows beside the
 column letters to browse without moving the selection. Choose **Show**
 and the cell address to return. For example, from A1 press Shift+Right
@@ -868,11 +933,13 @@ six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
 at 236 rows. Press End to reach the last cell even when its column
 starts outside the view.
 Omit null characters. The original file stays unchanged.
-Each change recalculates every formula. For example, if you edit
-K512 and the first formula is in L512, the worker returns just row
-512. [Contract](../../apps/sheet/app.contract) keeps the first 511
-rows. [TypeScript](../../apps/sheet/app.ts) still reads the complete
-input and edit history so formulas and exports see the whole table.
+When you edit K512, the worker can return just row 512 even if
+every row has a running total. [Contract](../../apps/sheet/app.contract)
+keeps the earlier rows up to the first formula that reads a later
+row. For example, a total in B3 that reads A512 needs a new result
+when you change A512. [TypeScript](../../apps/sheet/app.ts) still
+replays the complete input and edit history. It skips retained rows
+with only literal cells before evaluating every formula in order.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -1022,7 +1089,14 @@ sets the anchor to the active row.
 Use Ctrl+Shift with Up, Down, Home or End to add rows from the
 keyboard. Shift alone starts a range from the anchor and drops
 any other rows. Removing the active row makes the first remaining
-row active. Toggling individual rows requires a pointer.
+row active. Check marks identify the selected rows when you
+choose several entries.
+
+To pick separate entries with the keyboard, select the first with
+Up or Down. Hold Ctrl and use Up or Down to move the outline to
+another row. Press Ctrl+Space to add that row. Press it again to
+remove the row. Copy names follows the selection, so you can move
+the outline to inspect another row before copying.
 
 Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
@@ -1082,6 +1156,15 @@ operate on the same collection. Consume each step with `preventDefault()`.
 Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
+
+With `ROOT_ARROWS`, set `Sources::BUTTON_KEYS` to bind the same
+action on buttons inside the root. In [Files](../../apps/files/app.contract)
+the root binds `keydown=navigate(-1)` and each row button binds
+`keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
+event: KeyboardEvent)`, a negative index means the key reached
+the root. Tab moves focus without requiring a second cursor in
+application state. A button listener gets one key at a time.
+Use this option only for the ordinary root arrow policy.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
 the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)

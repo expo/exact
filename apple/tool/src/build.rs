@@ -91,7 +91,7 @@ pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 pub(crate) mod button_metrics;
 mod captured_inputs;
-pub use captured_inputs::{CapturedInputs, LinkSelection};
+pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
 mod catalogue;
 mod core_product;
@@ -599,6 +599,7 @@ fn build_at(
         hooks.sdui = selection::sdui(&plan);
         own.config.file_picker = hooks.file_picker;
         own.config.file_cancel = hooks.file_cancel;
+        own.config.slider_text = hooks.slider_text;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -942,6 +943,10 @@ fn build_at(
         }
         if dialog_sheet || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
+            let opening = enabled(|p| {
+                selection::style_reads(p, |_, _, value| value == "-exact-grouped-section-top-first")
+            });
+            registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {
@@ -1119,6 +1124,12 @@ fn build_at(
             &mut registry,
         );
         if hooks.field {
+            if field_submit {
+                crate::swift_sources! { registry;
+                    enabled(selection::next_on_pad) => [include_str!("../../swift/FieldNext.swift")]
+                        else "let nextFieldTitle: String? = nil\n";
+                }
+            }
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,
@@ -1142,10 +1153,10 @@ fn build_at(
                 },
             );
         }
-        captured_inputs::emit_installers(
+        emit_installers(
             &mut header,
             &mut registry,
-            canvas,
+            swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
             resident_submit,
             [
                 flags.field_policy,
