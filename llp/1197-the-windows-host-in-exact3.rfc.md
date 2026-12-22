@@ -1644,6 +1644,16 @@ units. Include combining marks and supplementary characters.
 around six accented letters in a scrolled field. Also check both arrow
 directions across the last 16 letters typed before an emoji.
 
+For an insertion preview, [query the painted layout](../host/windows/editor/src/tsf/viewport.rs)
+without moving the selection. Return a UTF-16 offset and a marker
+in screen pixels. Use the same grapheme edge as a primary click.
+Keep the hit’s leading or trailing side when locating the marker.
+A point outside the visible content, a read-only or hidden field, a
+text service lock, composition or stale geometry gives no position.
+[Check both edges of an emoji and a right-to-left letter](../host/windows/form/tests/desktop/device.rs)
+with a separate selection. Invalidate the geometry and require
+another paint before the next hit.
+
 On Windows 11 x64, double the prefix from 32,768 through 1,048,576
 units at 96, 120, 144 and 192 DPI. For 13 samples including accents,
 flags and right-to-left text, query each cluster at its edges and
