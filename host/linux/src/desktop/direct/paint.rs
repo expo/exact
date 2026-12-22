@@ -1,5 +1,5 @@
 use super::*;
-use cairo::Context as Canvas;
+use cairo::{Context as Canvas, Format::Rgb24, ImageSurface};
 use exact_core_plan::lists::program::Snapshot;
 use pango::{shape_with_flags, ShapeFlags};
 use pangocairo::functions::{create_layout, show_layout};
@@ -188,11 +188,7 @@ impl Model {
             .and_then(|field| field.hit(e, x));
         self.dirty |= e.cancel_mark();
         if let Some(i) = hit {
-            self.dirty |= i != e.cursor || (!extend && i != e.anchor);
-            e.cursor = i;
-            if !extend {
-                e.anchor = i;
-            }
+            self.dirty |= e.select(if extend { e.anchor } else { i }, i);
         }
     }
 
@@ -375,6 +371,37 @@ fn retained(overlap: Option<(i32, i32)>, row: Rect) -> bool {
     overlap.is_some_and(|(start, end)| row.y >= start && row.y + row.h <= end)
 }
 
+pub(super) enum Ground {
+    Solid([u8; 4]),
+    Image(ImageSurface),
+}
+
+impl Ground {
+    pub(super) fn new(background: Background, (w, h): (u32, u32)) -> Result<Self, String> {
+        let data = match background {
+            Background::Pixels(p) => {
+                if let Ok(color) = p[..].try_into() {
+                    return Ok(Self::Solid(color));
+                }
+                p
+            }
+            Background::Fills(fills) => {
+                let mut dest = crate::Frame::new(w, h, 0xffffffff);
+                for q in fills {
+                    q.rasterize(&mut dest);
+                }
+                dest.pixels.iter().flat_map(|p| p.to_ne_bytes()).collect()
+            }
+        };
+        if data.len() != (w as usize) * (h as usize) * 4 {
+            return Err("ground size mismatch".into());
+        }
+        ImageSurface::create_for_data(data, Rgb24, w as i32, h as i32, w as i32 * 4)
+            .map(Self::Image)
+            .map_err(|e| e.to_string())
+    }
+}
+
 impl Model {
     fn rows(
         &self,
@@ -456,39 +483,12 @@ impl Model {
         .then_some((top, data.height))
     }
     fn base(&self, ctx: &Canvas) -> Result<(), String> {
-        let (w, h) = self.frame.size;
-        let data = match &self.ground {
-            Some(Background::Pixels(p)) if p.len() == 4 => {
-                let rgb = u32::from_ne_bytes(p[..].try_into().unwrap());
-                color(ctx, rgb << 8 | 255);
-                return ctx.paint().map_err(|e| e.to_string());
-            }
-            Some(Background::Pixels(p)) => p.clone(),
-            Some(Background::Fills(f)) => {
-                let mut dest = crate::Frame::new(w, h, 0xffffffff);
-                for q in f {
-                    q.rasterize(&mut dest);
-                }
-                dest.pixels.iter().flat_map(|p| p.to_ne_bytes()).collect()
-            }
-            None => {
-                color(ctx, 0xffffffff);
-                return ctx.paint().map_err(|e| e.to_string());
-            }
-        };
-        if data.len() != (w as usize) * (h as usize) * 4 {
-            return Err("ground size mismatch".into());
+        match &self.ground {
+            Ground::Solid(pixel) => color(ctx, u32::from_ne_bytes(*pixel) << 8 | 255),
+            Ground::Image(image) => ctx
+                .set_source_surface(image, 0., f64::from(self.bar_height()))
+                .map_err(|e| e.to_string())?,
         }
-        let image = cairo::ImageSurface::create_for_data(
-            data,
-            cairo::Format::Rgb24,
-            w as i32,
-            h as i32,
-            w as i32 * 4,
-        )
-        .map_err(|e| e.to_string())?;
-        ctx.set_source_surface(image, 0., f64::from(self.bar_height()))
-            .map_err(|e| e.to_string())?;
         ctx.paint().map_err(|e| e.to_string())
     }
     #[cfg(feature = "wayland-routes")]
@@ -631,9 +631,9 @@ impl Model {
         // SAFETY: the image and canvas stay local and drop before commit. Cached
         // Pango layouts retain text and font data only.
         let surface = unsafe {
-            cairo::ImageSurface::create_for_data_unsafe(
+            ImageSurface::create_for_data_unsafe(
                 page.as_mut_ptr(),
-                cairo::Format::Rgb24,
+                Rgb24,
                 w as i32,
                 h as i32,
                 w as i32 * 4,
