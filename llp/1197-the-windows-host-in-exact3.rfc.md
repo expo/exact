@@ -637,8 +637,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [offline conversation](../apps/local-chat/app.ts) on the verified
   script worker while the preview is open. Keep the GET and POST on
   the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
-  units or JSON over 64 KiB. Offer a separate press to save the
-  complete preview as plain text in a new JSON file. Never replay it.
+  units or a file over 64 KiB including formatting. Default to JSON
+  for Chat. Offer Markdown for Notes with each question and answer
+  under separate headings. Keep the original text and the selected
+  pairs when switching formats. Bind Save to the format and scope.
+  [Require a fresh press](../host/windows/tests/loopback.rs) to save
+  the complete preview as plain text in a new file. Never replay it.
   Default to [a single reply](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no

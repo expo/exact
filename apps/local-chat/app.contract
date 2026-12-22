@@ -59,6 +59,7 @@ component LocalChat:
   state omitted = false
   state exporting = false
   state oneExchange = false
+  state noteExport = false
   state flash = false
   state streamReplies = false
   state streamed = false
@@ -93,12 +94,16 @@ component LocalChat:
   derive onlyOne = canChoose && oneExchange
   derive tooLong = complete && (!onlyOne || age == 0) && answer.length > 16384
   derive pairs = onlyOne ? [shown] : exporting && complete && !tooLong ? history.concat([current]) : history
-  resource file = transcript(pairs) when exporting && !tooLong as shape Transcript else empty()
+  resource file = transcript(pairs, noteExport) when exporting && !tooLong as shape Transcript else empty()
   action previewChat:
     if canExport:
       choosing = false
       oneExchange = false
+      noteExport = false
       exporting = true
+  action changeFormat:
+    if exporting:
+      noteExport = !noteExport
   action toggleScope:
     if canChoose:
       oneExchange = !oneExchange
@@ -107,7 +112,11 @@ component LocalChat:
     focus("export-chat")
   action saveChat:
     if exporting && canExport && !tooLong && !pending(file) && !failed(file) && file.text != "":
-      if onlyOne:
+      if noteExport && onlyOne:
+        saveFile("exchange-note", text=file.text, suggestedName="Exchange.md")
+      elif noteExport:
+        saveFile("conversation-note", text=file.text, suggestedName="Conversation.md")
+      elif onlyOne:
         saveFile("exchange", text=file.text, suggestedName="Exchange.json")
       else:
         saveFile("conversation", text=file.text, suggestedName="Conversation.json")
@@ -348,12 +357,14 @@ component LocalChat:
                 button (onlyOne ? "All exchanges" : `Only #${position}`) aria-label=(onlyOne ? "Review all exchanges" : `Review only exchange ${position}`) press=toggleScope testId="export-scope" width=134 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
               button "Cancel" press=closeExport testId="cancel-export" width=80 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
               if !tooLong && !pending(file) && !failed(file) && file.text != "":
-                for scope in [onlyOne ? position : 0] key=scope:
-                  button "Save .json" press=saveChat testId="save-chat" width=108 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
+                for scope in [onlyOne ? position : 0] key=`${scope}-${noteExport}`:
+                  button (noteExport ? "Save .md" : "Save .json") press=saveChat testId=(noteExport ? "save-markdown" : "save-chat") width=108 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
+            row align-items="center" gap=8 flex-shrink=0:
+              text (noteExport ? "Markdown for Notes. The file stays on disk without your draft." : "JSON for Chat. The file stays on disk without your draft.") flex=1 font-size=14 color="light-dark(#545870, #c4c6dc)"
+              button (noteExport ? "Use JSON" : "Use Markdown") press=changeFormat testId="export-format" width=134 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
             if tooLong || failed(file) || file.error != "":
-              text (tooLong ? "Chat can open replies up to 16,384 UTF-16 units each." : failed(file) ? "Couldn’t prepare this conversation." : file.error) testId="export-limit" color="light-dark(#913f26, #ffbdad)" font-size=15
+              text (tooLong ? "Export supports replies up to 16,384 UTF-16 units each." : failed(file) ? "Couldn’t prepare this conversation." : file.error) testId="export-limit" color="light-dark(#913f26, #ffbdad)" font-size=15
             else:
-              text "This plain-text file stays on disk after you close Local Chat. Open it in Chat. Your draft is excluded." color="light-dark(#545870, #c4c6dc)" font-size=14 flex-shrink=0
               if !onlyOne && (omitted || !complete):
                 text "Some exchanges are missing. Only the complete pairs below will be saved." testId="omissions" color="light-dark(#913f26, #ffbdad)" font-size=14 flex-shrink=0
               scroll flex=1 min-height=0 width="100%" padding=4 box-sizing="border-box" tabindex=0 aria-label="Messages to save" testId="transcript":
