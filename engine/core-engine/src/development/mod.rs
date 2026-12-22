@@ -691,7 +691,7 @@ where
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
             Event::Enter { node } => (*node, EventKind::Submit),
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
-            Event::Press { node } => (*node, EventKind::Press),
+            Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
@@ -714,7 +714,7 @@ where
             Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
                 self.edit_kind(id).unwrap_or(kind)
             }
-            Event::Press { .. } => self.authored_kind(id, kind),
+            Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
         let handler = session

@@ -223,7 +223,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   in the accessible name of a text result.
   [Check the labels after moving focus](../host/windows/tests/files/selection.rs).
   In the page list, extend a selection with Shift and Up, Down,
-  Home or End. Ctrl+A selects the current filtered page. Preserve
+  Home or End. Shift-click extends from the same starting row in
+  either direction. Without a selection, Shift-click selects one
+  entry, even a folder. Use the index in the filtered list. A
+  plain click on a folder opens it.
+  Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
   selected count and page scope before copying. For files, display
@@ -291,6 +295,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   behind earlier input. Drop it on a different frame or lost focus.
   Only a foreground choice can authorize a clipboard write.
   [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
+- **Primary click.** On [button release](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
+  take Shift and Control from the message and Alt and Meta from the
+  window thread's keyboard state. Keep these with the signed client
+  point. Use the displayed scale for both the hit and the coordinates
+  sent to the handler. Require the original control to remain under
+  the pointer. Cancel on capture loss or a stale release. A handler
+  can request a trailing `MouseEvent` after its bound arguments
+  (LLP 1190 C10 and LLP 1231 D11). [Check two scales, cancellation
+  and the next Enter](../host/windows/tests/window/pointer.rs).
 - **Display shortcuts.** Forward F5, Alt+Left, Alt+Right and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
@@ -911,10 +924,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     **Fill right** or Ctrl+R copies the left column through at least
     two columns. Keep the draft and selection. Record the rectangle
     and direction as one edit and ignore an immediate repeat. Advance
-    relative references by the row or column offset. A dollar sign
-    before either coordinate fixes it. Preserve case, spaces and
-    literal text. Translate Z to AA on the next step. Such a reference
-    remains outside the table and evaluates to `#REF!`.
+    relative references by the row or column offset, including
+    [rows 1,000 through 1,024](../host/windows/tests/sheet/history.rs).
+    A dollar sign before either coordinate fixes it. Preserve case,
+    spaces and literal text. Translate Z to AA on the next step.
+    This reference remains outside the table and gives `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
@@ -938,6 +952,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - **Go to** beside Find selects one cell or a range. Accept a
+    column letter and a row number starting at one, with a colon
+    between endpoints. Ignore case and surrounding space. Check
+    both ends against the current table. Retire a pending press
+    if the address changes. Reveal the last endpoint and anchor
+    at the first. Reuse the Find visit for Escape and draft
+    protection. Enter in the field still searches for text.
+    [Check keyboard selection, a changed address and a literal
+    match](../host/windows/tests/sheet/find.rs).
   - In the draft, Ctrl+Enter applies a valid replacement containing
     at least one non-whitespace character. Return focus to the grid.
     Keep blank cells within a rectangle. Require an explicit button

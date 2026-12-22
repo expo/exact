@@ -648,6 +648,12 @@ Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To select by address, press Ctrl+F, type `D2` or `B2:D4` and choose
+**Go to**. With the keyboard, press Tab and then Enter. The last
+cell in the address becomes active, even when you enter a range in
+reverse. Both ends must be in the table. Press Escape in the grid
+to return. Pressing Enter in Find still searches for the text.
+
 To find a formula, start with the grid in [Market.tsv](../../apps/sheet/Market.tsv).
 Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
 D2 should be selected. Find searches the text shown in cells, including
@@ -727,7 +733,9 @@ Fill down copies the top row of the selection into the rows below.
 It works in either selection direction and across columns, including
 columns outside the view. Empty cells clear the cells below them.
 In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
-`$A$2` stay fixed. A reference beyond the table gives `#REF!`.
+`$A$2` stay fixed. For example, filling `=SUM(C1000:E1000)` down
+one row gives `=SUM(C1001:E1001)`. A reference beyond the table
+gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
 For a monthly forecast, put the months across row 1, quantities in row 2
@@ -997,8 +1005,11 @@ units. A KiB is 1,024 bytes. For a range of files, the count includes
 a combined size, rounded once. A folder or unavailable item in the
 range hides the total. Refresh the page to check for size changes.
 
-To copy a list of names, select a row with an arrow. Hold Shift and
-press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+To copy a list of names, click a file or select a row with an arrow.
+Hold Shift and click the last row. A folder joins the selection
+without opening. Keep holding Shift and click another row to move
+the same end, or press Up, Down, Home or End.
+Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
 choose **Copy names** or press Ctrl+C. Paste into a text editor to
 see one name per line in list order. Clipboard history can keep a
@@ -1176,6 +1187,16 @@ implementation. Leave `PICKER_SHORTCUT` unset. Handle F3 in Contract
 without setting focus. This keeps the caret in Search. The text
 service gets the key first. A change of focus or draft revision
 cancels a pending command.
+
+For a primary click, a `press` action can take a `MouseEvent` after
+its bound arguments. In [Files](../../apps/files/app.contract),
+`press=choose(item, i)` calls
+`action choose(item: Entry, index: number, event: MouseEvent)`.
+Use `event.shiftKey` to extend the selection from its first row.
+The other modifiers are `ctrlKey`, `altKey` and `metaKey`.
+`clientX` and `clientY` locate the release in layout pixels from
+the top left of the client area. Keyboard activation supplies false
+modifiers and zero coordinates. Windows does not supply a click count.
 
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
