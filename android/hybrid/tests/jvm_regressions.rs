@@ -390,6 +390,8 @@ object PlainStubParityTest {
                 "ListRevealsStubKt",
                 "RoundedClipsStubKt",
                 "outsideRoundedClip",
+                "clipRadii",
+                "exact/android/SceneNodes",
                 "TRACK_OVERFLOW",
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",

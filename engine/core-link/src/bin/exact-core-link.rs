@@ -155,7 +155,7 @@ fn only_named_text_selects_material_samples() {
 
 #[test]
 fn rounded_clips_require_both_a_clip_and_corners_on_its_owner() {
-    let selects = |node| {
+    let selects = |node: &str| {
         let source =
             format!("component App:\n  state r = 12\n  view:\n    {node}:\n      text \"Row\"\n");
         exact_core_link::plan_uses_android_rounded_clips(&contract::compile(&source).unwrap())
@@ -164,7 +164,11 @@ fn rounded_clips_require_both_a_clip_and_corners_on_its_owner() {
     assert!(!selects("box border-radius=12"));
     assert!(!selects(r#"box border-radius=12 overflow="visible""#));
     assert!(!selects("scroll height=80"));
-    assert!(!selects("scroll height=80 border-radius=0"));
+    for radius in ["0", r#""0px""#, r#""0%""#, r#""0.0em""#, r#""0rem""#] {
+        let node = format!("scroll height=80 border-radius={radius}");
+        assert!(!selects(&node), "{node}");
+    }
+    assert!(selects(r#"scroll height=80 border-radius="0.5%""#));
     assert!(!selects(r#"box overflow="hidden""#));
     assert!(selects(r#"box border-radius=12 overflow="hidden""#));
     assert!(selects("scroll height=80 border-top-left-radius=r"));

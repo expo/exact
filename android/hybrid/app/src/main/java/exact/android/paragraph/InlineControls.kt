@@ -1,5 +1,6 @@
 package exact.android
 
+import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
@@ -103,7 +104,7 @@ internal fun CanvasHitResult.pressInline(
 
 internal fun CanvasAccessibility.collectInline(
     view: ExactCanvasView, scene: SceneState,
-    node: SceneNode, matrix: ClipMatrix, left: Int, top: Int, right: Int, bottom: Int,
+    node: SceneNode, matrix: Matrix, left: Int, top: Int, right: Int, bottom: Int,
 ): Boolean {
     if (node.kind != KIND_TEXT || node.children.isEmpty()) return false
     val density = view.primitives.density
@@ -114,7 +115,7 @@ internal fun CanvasAccessibility.collectInline(
         if (node.clipEnabled && !rect.intersect(node.clipX, node.clipY, node.clipX + node.clipW, node.clipY + node.clipH)) {
             return@inlineFragments
         }
-        if (ROUNDED_CLIPS) matrix.mapVisible(rect, density) else matrix.mapRect(rect)
+        if (ROUNDED_CLIPS) matrix.mapInlineFragment(rect, density) else matrix.mapRect(rect)
         val pixels = Rect(
             (rect.left * density).roundToInt(), (rect.top * density).roundToInt(),
             (rect.right * density).roundToInt(), (rect.bottom * density).roundToInt(),

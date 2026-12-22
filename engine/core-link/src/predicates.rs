@@ -153,8 +153,19 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
 
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
 pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
-    use exact_core_plan::paint::{field, PaintField};
+    use crate::paint::{
+        PaintField,
+        PaintValue::{Em, Percent, Points, Rem},
+    };
+    use crate::Declaration::{Clear, Paint};
 
+    let zero = |b: &BindingsRow, v: &Value| match crate::style::parse(plan, b, v) {
+        Some(Clear) => true,
+        Some(Paint(op)) => {
+            matches!(op.value, Points(n) | Percent(n) | Em(n) | Rem(n) if f32::from_bits(n) == 0.)
+        }
+        _ => false,
+    };
     let mut button_face = None;
     plan.nodes.iter().any(|node| {
         let clips = (exact_core_plan::CLIPS.axes)(plan, &node) != [false; 2]
@@ -175,7 +186,7 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
                 matches!(
                     b.style_id().and_then(|id| field(id.name())),
                     Some(PaintField::Corner(_))
-                ) && !matches!(binding_literal_value(plan, &b), Some(Value::Number(0.0)))
+                ) && !all_closed::<0>(plan, &b, true, &zero)
             })
     })
 }

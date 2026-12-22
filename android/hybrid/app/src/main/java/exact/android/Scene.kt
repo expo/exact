@@ -301,7 +301,7 @@ class SceneState : PlacementOwner() {
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
-    val nodes = HashMap<Int, SceneNode>(512)
+    val nodes: HashMap<Int, SceneNode> = SceneNodes(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
     internal var autofocusRequests: ArrayList<Int>? = null
@@ -362,7 +362,7 @@ class SceneState : PlacementOwner() {
         cachedRootUnderlayZSeq = nativeViewTopologySeq
         return computed
     }
-    internal var clipRadii: FloatArray? = null
+
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)

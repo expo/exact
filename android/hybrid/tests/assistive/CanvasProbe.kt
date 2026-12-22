@@ -429,8 +429,13 @@ private fun checkBoxClips(context: Context) {
         nodes[2] = SceneNode(2).apply {
             parentId = 1
             kind = KIND_TEXT
-            width = 60f
-            height = 12f
+            // The paragraph paints the inline button before clipping its children.
+            width = 100f
+            height = 100f
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            radiusTL = 50f
             fontSize = 9f
             children = intArrayOf(3)
         }
@@ -446,7 +451,14 @@ private fun checkBoxClips(context: Context) {
     val changingView = canvas(changing)
     changingView.layout(0, 0, px(100), px(100))
     val changingAx = changingView.accessibilityNodeProvider as CanvasAccessibility
-    check(changingAx.createAccessibilityNodeInfo(3) != null)
+    fun expectInline(visible: Boolean) {
+        check(changingAx.createAccessibilityNodeInfo(2) != null)
+        check((changingAx.createAccessibilityNodeInfo(3) != null) == visible)
+        check((changingAx.getVirtualViewAt(3f * density, 5f * density) == 3) == visible)
+        check((hitTestScene(changing, 0, { null }, 3f, 5f).pressableId == 3) == visible)
+        check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
+    }
+    expectInline(true)
     // A paint delta can reveal or hide a button without changing either box.
     for (radius in listOf(50f, 0f)) {
         val delta = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
@@ -462,12 +474,7 @@ private fun checkBoxClips(context: Context) {
         changing.applyDelta(delta.array().copyOf(delta.position()))
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
-        val visible = radius == 0f
-        check(changingAx.createAccessibilityNodeInfo(2) != null)
-        check((changingAx.createAccessibilityNodeInfo(3) != null) == visible)
-        check((changingAx.getVirtualViewAt(3f * density, 5f * density) == 3) == visible)
-        check((hitTestScene(changing, 0, { null }, 3f, 5f).pressableId == 3) == visible)
-        check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
+        expectInline(radius == 0f)
     }
 
     // The row fits the port but the item overflows it by more than the culling margin.

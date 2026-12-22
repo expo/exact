@@ -8,6 +8,15 @@ import kotlin.math.roundToInt
 
 internal const val ROUNDED_CLIPS = true
 
+// Keep one scratch buffer with the scene's nodes. Square clips use a plain HashMap.
+internal class SceneNodes<K, V>(capacity: Int) : HashMap<K, V>(capacity) {
+    val clipRadii = FloatArray(8)
+}
+
+// A paragraph paints its runs as part of its own label, before the child clip.
+private val SceneNode.hasPaintedChildren: Boolean
+    get() = kind != KIND_TEXT && children.isNotEmpty()
+
 private val SceneNode.roundedClip: Boolean
     get() = clipEnabled && (radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f)
 
@@ -23,7 +32,7 @@ private fun FloatArray.outerRadii(n: SceneNode) {
 private inline fun SceneState.clipEdges(
     n: SceneNode, h: Float, visit: (Float, Float, Float, Float, FloatArray) -> Unit,
 ) {
-    val r = clipRadii ?: FloatArray(8).also { clipRadii = it }
+    val r = (nodes as SceneNodes).clipRadii
     r.outerRadii(n)
     val inset = n.borderLeft > 0f || n.borderTop > 0f || n.borderRight > 0f || n.borderBottom > 0f
     if (inset) insetRadii(r, n.shownWidth, h, n.borderTop, n.borderRight, n.borderBottom, n.borderLeft)
@@ -36,7 +45,7 @@ private inline fun SceneState.clipEdges(
 }
 
 internal fun SceneState.outsideRoundedClip(n: SceneNode, x: Float, y: Float, h: Float): Boolean {
-    if (!n.roundedClip || n.children.isEmpty()) return false
+    if (!n.roundedClip || !n.hasPaintedChildren) return false
     clipEdges(n, h) { left, top, w, height, r ->
         val u = x - left
         val v = y - top
@@ -76,7 +85,7 @@ internal class ClipMatrix(parent: Matrix) : Matrix(parent) {
         scene: SceneState, n: SceneNode, h: Float, density: Float,
         left: Int, top: Int, right: Int, bottom: Int,
     ) {
-        if (n.children.isEmpty() || !n.isScrollable && !n.clipEnabled) return
+        if (!n.hasPaintedChildren || !n.isScrollable && !n.clipEnabled) return
         if (!n.roundedClip) {
             val parent = clip ?: return
             clip = parent.intersectPath(density) {
@@ -114,3 +123,6 @@ internal class ClipMatrix(parent: Matrix) : Matrix(parent) {
         box.set(bounds.left / density, bounds.top / density, bounds.right / density, bounds.bottom / density)
     }
 }
+
+internal fun Matrix.mapInlineFragment(box: RectF, density: Float) =
+    (this as ClipMatrix).mapVisible(box, density)
