@@ -1,4 +1,4 @@
-use super::{GuideSample, Result, duo_presentations, json};
+use super::{duo_presentations, json, GuideSample, Result};
 use serde_json::Value;
 
 fn label<'a>(state: &'a Value, id: &str) -> &'a Value {
@@ -34,20 +34,18 @@ fn fitted_sheet_rejects_clipping_drift_and_a_second_bottom_inset() {
     assert!(!stable_fit(&[[guide, [0., 0., 450., 455.]]]));
 }
 
-#[test]
-#[ignore = "measure the fitted sheet and its local units before and after a content edit"]
-fn duo_fitted_sheet_tracks_its_content() -> Result<()> {
+pub(super) fn tracks_content() -> Result<()> {
     let route = "/safe-areas/sheet-fitted";
     let open = "Open the fitted sheet";
     let steps = [
         json!({"press": open}),
-        json!({"wait-for-clock": "yes"}),
+        json!({"wait-for-clock": "settle"}),
         json!({"check-safe-frame": "sheet-fitted-sheet"}),
         json!({"press": "More rows"}),
-        json!({"wait-for-clock": "yes"}),
+        json!({"wait-for-clock": "settle"}),
         json!({"check-safe-frame": "sheet-fitted-sheet"}),
         json!({"press": "Fewer rows"}),
-        json!({"wait-for-clock": "yes"}),
+        json!({"wait-for-clock": "settle"}),
         json!({"check-safe-frame": "sheet-fitted-sheet"}),
         json!({"press": "Done"}),
     ];
