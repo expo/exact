@@ -1024,6 +1024,32 @@ The list navigation exercises press a row with different document and sheet heig
 
 `mail::list_pointer_on_appkit` and `mail::list_pointer_on_main` send window events through the worker and direct paths. They move the pan target under capture, check the reserved axis and release speed, and combine pan with pointer and press handlers. They drag a seven-point divider beyond its bounds, check the last move before release, resign the window during a drag and distinguish a click from a drag and a replacement. Attach a toolbar between down and up. Check that the button receives the release without a click, the covered divider cannot capture a new press and the system keeps its cursor.
 
+#### Reordering a virtual list
+
+Select the Apple reorder bridge for a virtual list with a grip and an
+ungrouped `reorderdrop` target (LLP 1215.004 D4). Check a computed group
+in the mounted scene. Plain pointer controls need no gesture session.
+
+Use the clip view’s visible rectangle for edge scrolling. Each display
+tick moves the clip by at most 32 ms of travel and samples its actual
+position. After lift the list owns the keyed move, so scrolling can
+recycle the original grip. Keep ordinary pointer delivery on the live
+view. Clear focus and custom actions before a reused grip can act for
+another key. Escape, key-window loss, a lost viewport or cancellation
+ends tracking without a drop. A changed position sends one drop to the
+original list generation.
+
+Offer Move up and Move down as `NSAccessibilityCustomAction` entries
+where the adjacent move is available. Command+Option+Up or Down on a
+focused grip makes the same move once per key press. Preserve the
+authored button role, name, selection and click action.
+
+`reorder_virtual_rows_by_key` drives the 12-row example through the worker.
+`reorder_past_recycled_rows` drives 32 rows with the direct session and
+checks selection, focus and stale actions after recycling. Both check
+the drop count and key order through cancellation, scrolling to both
+ends, keyboard input and an accessibility action.
+
 #### Revealing a selection
 
 Give AppKit the measured size of the scroll document on each axis.
@@ -1346,7 +1372,13 @@ Expose one accessibility element per progress view. A bar reports the same fract
 
 #### Content under window chrome
 
-For a session with `viewport-fit`, map cover to the window’s `.fullSizeContentView` style. Read the effective fit on startup and after a whole revision or a change to the viewport table, including removal. Suppress synchronous layout reports while AppKit changes the style.
+When the session is the window’s content view, map cover to the window’s `.fullSizeContentView` style. Read the effective fit on startup and after a whole revision or a change to the viewport table, including removal. Suppress synchronous layout reports while AppKit changes the style.
+
+For an embedded session, leave the window style and title bar to the
+embedder. In ordinary and full-size windows, open a child with the
+opposite fit, remove and restore its fit, and attach and remove a
+toolbar. Check the child’s own safe edges at fixed size and after a
+resize. Reject a child changing the window style, even during opening.
 
 Make the title bar transparent during cover so AppKit can hit the page
 beside the window controls. Restore the opaque title bar when cover ends.
@@ -1776,6 +1808,10 @@ process CPU, with 52 scroll reports and 597 quiet hits. Idle CPU fell to
 0.15% over 5.33 seconds with 37 main-loop wakes and no revision or report.
 
 The concurrent inbox test (`mail::load::incoming_mail_during_key_repeat`) sends 120 repeated keys on a 60 Hz schedule to a deferred window. The baseline follows selection through 200 threads. Three more cases insert 24 new unread threads while dropping the tail. One keeps a worker touching 48 MiB and one changes the window size at every step. Each move must show the expected selected ID and unread count and bring the whole selected row inside the native viewport. The report separates start lag, work before the key, dispatch, application through layout and total time through the follow scroll. The window is offscreen, so these samples exclude display presentation.
+
+After the timed delivery run, send 15 K presses together. The selection
+moves from thread 120 to 105 within the same viewport. Both rows must
+remain fully inside the clip, with 124 unread threads.
 
 The app-owned worker creates 100,000 deterministic in-memory threads in two
 splits and returns 200 summaries per call. The release app and exercise use

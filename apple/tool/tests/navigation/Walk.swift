@@ -318,6 +318,13 @@ extension FrameObserver {
           reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
           reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
           reading["windowBounds"] = rect(window.bounds)
+          reading["windowGuide"] = rect(window.safeAreaLayoutGuide.layoutFrame)
+          reading["compactHeight"] = window.traitCollection.verticalSizeClass == .compact
+          if walkNext > 0, steps[walkNext - 1]["sheet-note"] != nil {
+            let root = controller.view!
+            reading["windowKeyboard"] = rect(
+              root.convert(root.keyboardLayoutGuide.layoutFrame, to: window))
+          }
           reading["windowBottom"] = window.safeAreaInsets.bottom
           reading["sheetBottom"] = page.safeAreaInsets.bottom
           reading["formSheet"] = stack.modalPresentationStyle == .formSheet
