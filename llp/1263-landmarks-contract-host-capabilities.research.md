@@ -890,6 +890,12 @@ Push a page with an automatic title after a page that sets `largeTitleDisplayMod
 
 On each simulator, vary the bar preference, the four display modes of each of the first and last items, zero to two intervening automatic items and two text sizes (Large and Accessibility Extra Extra Extra Large). Of the 192 combinations, assuming every automatic title was large when the bar allowed it missed six on the SE. Reading the nearest preceding explicit request on the same bar matched both list types in all cases. The second gap stayed at 35 points.
 
+Turn the SE from 375 by 667 to 667 by 375 points and back. With the same title settings and text sizes, omit the intervening items. In landscape the horizontal bar kept the first gap at 35 even when it allowed a large title and the item requested one. Using the bar preference alone missed 22 of 64 landscape cases. The compact height check matched the table and collection list in all 128 cases. Varying the vertical size class without rotating gave the same result on the SE. The open Duo kept its vertical bar and a zero first gap in both size classes. Later gaps stayed at 35.
+
+Override only the page’s height class on the SE. A compact page under a regular bar kept its large title and zero gap. Then give the navigation controller and its bar opposite height classes. Across the same 128 cases the gap followed the bar in both directions. Read the bar’s trait directly.
+
+The measurement above mounts each list separately. Keep a table and a collection list together through two round trips on the SE. With a large title in portrait, the first mounted list opened at zero and the other at 35. Reversing their order exchanged those gaps. Selecting the second list with `setContentScrollView(_:for:)` for the top edge gave both zero in portrait. In landscape the selected list opened at 35 and the table kept zero. A single controller margin cannot describe both lists in those cases.
+
 ### R116. Which window receives a click in the landmark picker?
 
 On macOS 27.0.1, edit collection 1002 and open the picker. Deliver a mouse down and up at the center of Deadvlei through the active sheet. Choose Done and wait for the sheet to close. The editor stayed open with the new tile at 390 by 550, 540 by 420, 900 by 700 and 1100 by 840 points.

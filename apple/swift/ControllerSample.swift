@@ -63,7 +63,9 @@ func controllerMargins(_ controller: UIViewController, _ left: Float, _ right: F
       if #available(iOS 27.1, *), controller.traitCollection.verticalBarEdge != .unspecified {
         return margins
       }
-      if nav.navigationBar.prefersLargeTitles {
+      if nav.navigationBar.prefersLargeTitles,
+        nav.navigationBar.traitCollection.verticalSizeClass != .compact
+      {
         let item = controller.navigationItem
         var mode = item.largeTitleDisplayMode
         // Automatic items inherit the preceding request, even across several pushes.
