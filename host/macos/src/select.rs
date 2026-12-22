@@ -129,6 +129,7 @@ selection_flags! {
         bar_menus: false,
         shortcut_rows: false,
         advisory_rows: false,
+        invokers: true,
         arrangement: false,
         hatches: false,
         key_routes: false,
@@ -529,7 +530,6 @@ pub(crate) fn select_with_modules(
         s.typography,
         images,
     );
-    let development = !release;
     let ibex_carrier = (!config.store || !config.store_sources.is_empty())
         && exact_core_plan::has_app_sources(plan);
     let bound_path = s.vectors
@@ -538,7 +538,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
-        development,
+        development: !release,
         catalogue,
         piece: piece.to_owned(),
         images,
