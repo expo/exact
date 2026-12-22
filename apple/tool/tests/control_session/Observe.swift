@@ -180,6 +180,18 @@ final class ControlSession: XCTestCase {
                 field.typeText("X")
                 XCTAssertEqual(field.value as? String ?? "", seeded ? seedValue : expected, "\(flavor) \(label)")
             }
+            // The next scene resizes every field and replaces only the computed value.
+            app.buttons["Below hover"].tap()
+            XCTAssertTrue(app.staticTexts["Touch 1"].waitForExistence(timeout: 5))
+            for (label, expected) in [
+                ("Unread literal", "InitialX"),
+                ("Unread unbound", "X"),
+                ("Unread computed", "1"),
+                ("Authored editable", "InitialX"),
+            ] {
+                let value = app.textFields[label].value as? String ?? ""
+                XCTAssertEqual(value, expected, "\(flavor) \(label) after a new scene")
+            }
         }
     }
 

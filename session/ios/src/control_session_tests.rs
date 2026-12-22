@@ -99,10 +99,9 @@ pub(super) fn resident_type_obeys_the_field_policy_before_mutating() {
     fs::write(
         app.join("app.contract"),
         r#"component App
-  state shown = ""
   view
     column
-      input value=shown testId="unread" aria-label="Unread"
+      input readonly=true testId="unread" aria-label="Unread"
       input testId="editable" aria-label="Editable"
 "#,
     )
