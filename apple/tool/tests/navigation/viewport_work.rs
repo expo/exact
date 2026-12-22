@@ -992,7 +992,7 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         json!({"press": "Open the 300 / large sheet"}),
         json!({"press": behind}),
         json!({"press": "Done"}),
-        json!({"press": "Open the medium / large sheet"}),
+        json!({"press":"Open the medium / large sheet","wait-for-clock":"settle"}),
         json!({"sheet-orientation":"landscapeLeft"}),
         json!({"press":"Large","wait-for-clock":"settle"}),
         json!({"press":"Medium","wait-for-clock":"settle"}),
@@ -1024,13 +1024,24 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             assert_eq!(state["edgeAttached"], true);
             assert_eq!(state["scrollExpands"], !custom);
             assert_eq!(state["widthFollows"], custom);
+            let content_height = state["sheetGuide"][3].as_f64().unwrap();
+            let reported = labels
+                .iter()
+                .find_map(|l| {
+                    l["text"]
+                        .as_str()?
+                        .strip_prefix("Content height ")?
+                        .parse::<f64>()
+                        .ok()
+                })
+                .unwrap();
+            assert!((reported - content_height).abs() <= 0.5);
             if custom {
                 // UIKit adds the window band to the detent. The floating page can
                 // have a smaller local inset and a transform in window coordinates.
                 let bottom = state["windowBottom"].as_f64().unwrap();
                 let local = state["sheetBottom"].as_f64().unwrap();
                 let page = state["sheetBounds"][3].as_f64().unwrap();
-                let content_height = state["sheetGuide"][3].as_f64().unwrap();
                 assert!(
                     (page - bottom - 300.).abs() <= 0.5,
                     "step {index}: {page}, {bottom}"
@@ -1038,17 +1049,6 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
                 assert!((content_height + local - page).abs() <= 0.5);
                 assert!(state["undimmed"].is_string());
                 assert_eq!(state["undimmed"], state["firstStop"]);
-                let reported = labels
-                    .iter()
-                    .find_map(|l| {
-                        l["text"]
-                            .as_str()?
-                            .strip_prefix("Content height ")?
-                            .parse::<f64>()
-                            .ok()
-                    })
-                    .unwrap();
-                assert!((reported - content_height).abs() <= 0.5);
                 assert_eq!(state["hits"][behind], behind);
             } else {
                 assert!(state["undimmed"].is_null());
