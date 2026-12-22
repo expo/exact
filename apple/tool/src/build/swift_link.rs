@@ -119,6 +119,9 @@ pub(super) fn text_sources(
     let text = exact_schema::NodeType::Text as u8;
     let (mut inline, mut standalone) = (reloadable, reloadable);
     for node in plan.nodes.iter().filter(|n| n.node_type == text) {
+        if inline && standalone {
+            break;
+        }
         if !exact_core_plan::has_press_action(plan, &node) {
             continue;
         }

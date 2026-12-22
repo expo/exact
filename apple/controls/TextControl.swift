@@ -6,22 +6,26 @@ final class TextControl: SceneControlBase {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    if label.superview == nil { addSubview(label) }
     label.frame = bounds
   }
 
   func apply(_ host: SessionView, _ id: UInt32) {
-    let ink: ExactSceneTextColour? = host.snapshot?.row(id, .textcolour)
-    var colour = UIColor.label
-    #if APPEARANCE
-      colour = host.labelInk(ink)
-    #endif
+    if label.superview == nil {
+      label.numberOfLines = 0
+      label.isAccessibilityElement = false
+      addSubview(label)
+    }
     #if HREFS
-      if ink == nil && host.snapshot?.row(id, .href) as ExactSceneHref? != nil { colour = .link }
+      let ink: ExactSceneTextColour? = host.snapshot?.row(id, .textcolour)
+      let colour =
+        ink.map { host.packedControlColour($0.light, $0.dark) }
+        ?? (host.snapshot?.row(id, .href) as ExactSceneHref? == nil ? .label : .link)
+    #elseif APPEARANCE
+      let colour = host.labelInk(host.snapshot?.row(id, .textcolour))
+    #else
+      let colour = UIColor.label
     #endif
     if label.textColor != colour { label.textColor = colour }
-    label.numberOfLines = 0
-    label.isAccessibilityElement = false
     host.applyLabel(label, id)
   }
 }
