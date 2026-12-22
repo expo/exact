@@ -165,10 +165,12 @@ pub(crate) fn install_materials(plan: &Plan) -> String {
 
 /// A pressable drops its browser look. Its own property keeps an outer material's tint out.
 pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
+    use crate::bindings::{constant_value, fixed_value};
     use crate::projection::{props, RESET};
     let id = exact_kernel_style::PropId::BackgroundMaterial;
     let paints = props::binding(plan, site, id).is_some_and(|binding| {
-        let name = crate::bindings::constant_value(plan, binding.expr);
+        let code = binding.expr;
+        let name = fixed_value(plan, code).or_else(|| constant_value(plan, code));
         name.as_ref().and_then(exact_plan::Value::as_str) != Some("none")
     });
     if !paints {

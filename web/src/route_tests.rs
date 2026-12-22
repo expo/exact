@@ -413,9 +413,9 @@ fn seeded_shared_route_template_brings_its_material() {
 /// leaves only the branch it selects.
 #[test]
 fn seeded_materials_publish_their_table_rows() {
-    let publish = |material: &str| {
+    let publish_on = |element: &str, material: &str| {
         let source = format!(
-            "component App:\n  state fixed = false\n  view:\n    column backgroundMaterial={material}:\n      text \"A\"\n"
+            "component App:\n  state fixed = false\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      {element} backgroundMaterial={material}:\n        text \"A\"\n"
         );
         let (_temp, mut request) = regressions_tests::fixture(&source);
         request.development = false;
@@ -423,6 +423,7 @@ fn seeded_materials_publish_their_table_rows() {
             crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
         String::from_utf8(site.files["index.html"].clone()).unwrap()
     };
+    let publish = |material: &str| publish_on("column", material);
     let glass = publish("\"glass\"");
     assert!(glass.contains("light-dark(#ffffffb3,#262629b3)"));
     for name in exact_kernel_style::generated::MATERIALS {
@@ -444,4 +445,12 @@ fn seeded_materials_publish_their_table_rows() {
         assert!(!html.contains("material") && !html.contains("<script"));
     }
     assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
+    // A button that cannot paint a material keeps the plain reset.
+    for (material, tinted) in [
+        ("\"glass\"", true),
+        ("(fixed ? \"glass\" : \"none\")", false),
+    ] {
+        let html = publish_on("button press=flip", material);
+        assert_eq!(html.contains("--exact-tint:initial"), tinted, "{material}");
+    }
 }

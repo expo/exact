@@ -154,12 +154,14 @@ component Field(name: string):
           }));
           for (const link of [false, true]) {
             await page.goto(new URL(link ? '/' : '/search', url).href);
+            await page.evaluate(() => { window.openingDocument = document; });
             if (link) await page.getByRole('link', {name: 'Search'}).click();
-            await page.getByText('Off', {exact: true}).waitFor();
-            expect(await paint(), `${engine} link=${link}`).toEqual(off);
-            await page.getByTestId('toggle').click();
-            await page.getByText('On', {exact: true}).waitFor();
-            expect(await paint(), `${engine} link=${link}`).toEqual(on);
+            for (const [text, expected] of [['Off', off], ['On', on], ['Off', off]]) {
+              await page.getByText(text, {exact: true}).waitFor();
+              expect(await paint(), `${engine} link=${link} ${text}`).toEqual(expected);
+              await page.getByTestId('toggle').click();
+            }
+            expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
           }
         }, path => {
           if (path === '/search') return new Response(search, {headers: {'content-type': 'text/html'}});
