@@ -614,13 +614,15 @@ final class SessionView: SessionViewBase {
     }
   }
 
-  // A module's editor or a game can hold focus that `activeFocusedMacNodeId` does not report.
-  func ownsMacFocus(_ nodeId: UInt32) -> Bool {
-    if activeFocusedMacNodeId() == nodeId { return true }
-    let mounted = Set(views.values.map(ObjectIdentifier.init))
-    var view = macInputWindow(self)?.firstResponder as? NSView
-    while let v = view, !mounted.contains(ObjectIdentifier(v)) { view = v.superview }
-    return view != nil && view === views[nodeId]
+  private func ownsMacFocus(_ nodeId: UInt32) -> Bool {
+    guard let first = macInputWindow(self)?.firstResponder as? NSView else { return false }
+    if let selected = macTabFocusNode(first) { return selected == nodeId }
+    guard let target = views[nodeId] ?? appSearchField(self, nodeId) else { return false }
+    // A native control owns its editor. Scene containers can have independently focused children.
+    if target is SceneBoxView || isMacScrollView(target) || isMacWorldView(target) {
+      return first === target
+    }
+    return first.isDescendant(of: target)
   }
 
   @discardableResult func blurMacNode(_ nodeId: UInt32?) -> Bool {
@@ -737,7 +739,7 @@ final class SessionView: SessionViewBase {
       "window_width": bounds.width, "window_height": bounds.height,
       "window_count": appLiveWindowCount(NSApp.delegate as? ExactMacAppDelegate),
       "is_dark": isDarkAppearance,
-      "focused_test_id": activeFocusedMacNodeId().flatMap { testIds[$0] } ?? "",
+      "focused_test_id": testIds.first { ownsMacFocus($0.key) }?.value ?? "",
       "last_context_menu": lastContextMenuItems.map(\.title),
       "texts": (snapshot?.all ?? []).compactMap { id -> String? in
         guard let node = snapshot?.node(id) else { return nil }
