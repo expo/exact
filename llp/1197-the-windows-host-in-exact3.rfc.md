@@ -25,6 +25,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
   in Contract. Keep TypeScript's per-file diagnostics for imported code.
+- **Full screen.** Link `full-screen` and set `Sources::FULL_SCREEN` for
+  a Windows display such as Player. With the display focused and no
+  pointer capture, plain F11 toggles the [window frame](https://devblogs.microsoft.com/oldnewthing/20100412-00/?p=14353).
+  Keep the current window and fit its client to its monitor. Save
+  [placement](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement)
+  per window. Restore it on F11 or Escape before handling another
+  Escape in Contract. Ignore repeats of both plain keys. Keep the
+  queue, playback and picture size choice in Contract.
+  [Check](../host/windows/tests/desktop/player.rs) normal and
+  maximized windows and the original bounds after Restore.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row
@@ -970,7 +980,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     position survive expansion and resize. Move focus to the size
     button when hiding the queue. Keep playback controls reachable.
     Escape restores the playing row. Changing tracks reveals the new
-    row. Repeating a track keeps the chosen size.
+    row. Repeating a track keeps the chosen size. On wide displays,
+    [centre the controls](../apps/player/app.contract) and queue in
+    at most 960 layout pixels. Let the picture grow independently
+    and keep its dark surround when the queue is hidden.
+    [Check](../host/windows/tests/player/commands.rs) the picture
+    area, control bounds and pointer targets at 2,560 by 900.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check

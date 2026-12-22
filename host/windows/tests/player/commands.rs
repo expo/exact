@@ -437,3 +437,47 @@ fn seeded_stop_at_end_follows_the_load_once_even_on_repeat() {
     assert_ne!(track(&app), replay);
     assert_eq!(track(&app).source, video.source);
 }
+
+#[test]
+fn seeded_wide_video_keeps_playback_controls_together() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("Sea.mp4");
+    std::fs::write(&path, [0; 8]).unwrap();
+    let queue = Playlist::open(&[path]).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (2560, 900), 96, || {}).unwrap();
+    app.host.pictures_with(Box::new(|_| {
+        Some(display::Picture {
+            width: 16,
+            height: 9,
+            pixels: vec![0xb825caff; 16 * 9],
+        })
+    }));
+    app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+    click(&mut app, "expand");
+    let shown = app.host.presented().unwrap();
+    assert_eq!(
+        shown.frame.pixels[0], 0xff101819,
+        "Bright border around video"
+    );
+    let picture = shown
+        .frame
+        .pixels
+        .iter()
+        .filter(|&&p| p == 0xffb825ca)
+        .count();
+    assert!(picture > 640_000, "The video must outgrow the controls");
+    for name in ["expand", "timeline", "mute", "volume", "toggle", "repeat"] {
+        let node = app.host.find(name).expect(name);
+        let control = shown.controls.iter().find(|c| c.node == node).unwrap();
+        let rect = control.rect;
+        assert_eq!(rect.intersect(control.clip), rect, "{name}");
+        assert!(
+            rect.x >= 800 && rect.x + rect.w <= 1760,
+            "{name} at {rect:?}"
+        );
+    }
+    click(&mut app, "mute");
+    assert_eq!(app.host.companion().audio_volume.values().next(), Some(&0.));
+    click(&mut app, "expand");
+    assert!(app.host.find("play-0").is_some());
+}

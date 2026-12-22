@@ -71,6 +71,15 @@ the window the default title, **Exact**.
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
 
+## Toggle full screen
+
+Enable `full-screen` on `exact-windows` and set `Sources::FULL_SCREEN`
+to true. Press F11 with the display focused to fill its monitor.
+Press F11 again or Escape to restore the window. A maximized window
+returns maximized. The host keeps the same window and resizes its
+content. A native input keeps its own keys. Finish a pointer drag
+before switching.
+
 ## Protect a draft on close
 
 Enable `before-unload` on `exact-windows`. Put one `beforeunload` listener
@@ -339,9 +348,11 @@ can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
 For video, choose **Expand** or press Ctrl+E to hide the queue.
-Resize the window to give the picture more room, even while paused.
-The timeline, volume and playback controls stay available. Press
-Escape or choose **Show queue** to return to the playing row.
+Press F11 to fill the monitor, even while paused. The video can
+use the extra space. The timeline, volume and playback controls
+stay together near the centre. Press Escape once
+to restore the window. Press it again or choose **Show queue**
+to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
