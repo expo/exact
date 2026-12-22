@@ -135,22 +135,24 @@ may overlap and keep their order within a tick. Motion on one tick adds up.
 game/scripts/architectures --histories exact-game-greybox held_drive
 ```
 
-The last two lines name the targets and histories that ran and agreed. To use
-it in a game, copy the file as `examples/drive.rs`, which `./game prove` runs,
-and `trip.input` in a `held_drive` folder beside it. This replaces the drive
-that `./game prove` ran before; keep that file if you still need its scenario.
-Remove the test module at the end. Replace Grey Box, `IDENTITY` and `SEED` with
-your game's own, and `window()` with a function that returns the `Options` your
-`src/main.rs` passes to `run`. Then write your script and pins:
+The last two lines name the targets and histories that ran and agreed.
+To use the example in your game, save a copy of your current
+`examples/drive.rs` if you still need its scenario. Replace it with
+[held_drive.rs](examples/held_drive.rs) and copy
+[trip.input](examples/held_drive/trip.input) to `examples/held_drive/trip.input`.
+Remove the test module at the end of `drive.rs`. Use your game's crate,
+game type, `IDENTITY` and `SEED`. Have `window()` return the `Options` your
+`src/main.rs` passes to `run`. Edit the script and `PINS`, then run `./game prove`.
 
 - Start a new world with no store. The drive starts from arguments, a seed and
   an identity, and the example refuses a host whose hashes differ from the
   drive's at a pin.
 - Use only device events and `size` lines. `held`, `args` and `draw` lines are
-  refused.
+  refused. For mouse motion, put `0 lock granted` first. The host ignores
+  motion without pointer lock.
 - Put every line before the last pin. A pin reads the world as it reaches that
   tick, before the script's lines there. To compare one with a held run, give
-  that run only the lines before the pin and pass the pin as `--ticks`:
+  that run only the lines before the pin and pass the pin as `--ticks`, as in
   `--held --ticks 20 --input before-20.input --hash`.
 
 A control that no binding names records nothing, as in a held run. The example

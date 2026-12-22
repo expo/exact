@@ -39,9 +39,25 @@ fn worlds(drive: &Drive, history: History) -> Vec<u64> {
 
 #[test]
 fn a_recorded_drive_reaches_the_pins_of_separate_held_runs() {
-    let on_the_pin = "0 pad 0 joined 0\n4 key KeyW down\n6 size 400x300 2\n8 pad 0 axis GamepadLeftX 0.75\n19 motion 1 0\n20 key KeyD down\n20 motion 3 3\n59 motion 5 5";
+    let on_the_pin = "0 lock granted
+0 pad 0 joined 0
+4 key KeyW down
+6 size 400x300 2
+8 pad 0 axis GamepadLeftX 0.75
+19 motion 1 0
+20 key KeyD down
+20 motion 3 3
+59 motion 5 5";
     for (name, script) in [("trip", SCRIPT), ("on-the-pin", on_the_pin)] {
         let drive = record(&window(), script, &PINS).unwrap();
+        // Both scripts turn just before the first pin. Its save must include the reset.
+        let pin = drive.pins[0];
+        assert!(
+            drive.inputs[..pin.input_cursor as usize]
+                .iter()
+                .any(|input| input.enqueue < pin.tick && input.event.at == pin.tick),
+            "{name} lost the pending motion reset"
+        );
         let held = PINS.map(|tick| held_hash(name, script, tick));
         assert_ne!(held[0], held[1]);
         for history in History::ALL {
