@@ -341,12 +341,16 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
         let ports = &app.host.presented().unwrap().scrollers;
         let port = ports.iter().find(|p| p.node == reader).unwrap();
         assert!(port.offset > 0.);
+        if compact {
+            assert_eq!(port.port.h, 3 * 26);
+        }
         port.offset
     };
-    hit(&app, true, first);
+    let preview = hit(&app, true, first);
     fs::write(&path, "Bridge only").unwrap();
     key(&mut app, "Enter", ctrl);
     let start = hit(&app, false, first);
+    assert_eq!(start, preview);
     key(&mut app, "F3", plain);
     assert!(hit(&app, false, last) > start);
     key(&mut app, "F3", plain);

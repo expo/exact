@@ -227,6 +227,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   starts a scan. Preview reopens the selected result. Find matching
   lines in that copy. Treat CRLF, LF and CR as line endings. Reveal
   the first match in a numbered virtual list without taking focus.
+  Fit three single lines in the compact preview. Show one line before
+  the match when available, as in the expanded reader.
   Keep the same match through expansion and collapse. In the expanded
   reader, F3 and Shift+F3 wrap through matching lines without another
   read. A new preview starts at the first match. In either view,
@@ -1369,6 +1371,8 @@ two requests, false and a dynamic value.
 Allow a keyed change task in that display to reveal a row after a
 resource settles. Accept one `scrollIntoView` command with string or
 number literals, omitted arguments and direct reads of slots or derives.
+Accept a minus sign on a numeric literal, including a negative offset.
+Reject negation of a slot or derive.
 Reject other instructions and calls to the input action. This keeps
 focus, state and the task's trigger unchanged. [Check](../host/windows/tests/files/folder.rs)
 the visible row after a sibling disappears, the next arrow, a filter
