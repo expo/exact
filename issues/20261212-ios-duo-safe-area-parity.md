@@ -31,10 +31,30 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 10 of the 40 screen URLs. They are
-`status-bar`, `more`, `moving-edge`, `scroll-policies`, `fullscreen`,
+On 2026-12-22, Duo Lab declares 13 of the 40 screen URLs. They are
+`status-bar`, `nav-inline`, `nav-large`, `nav-search`, `more`,
+`moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## Navigation bars on 2026-12-22 (C7–C10, C12)
+
+On the iOS 27.2 Duo simulator the vertical bar took 84 points on the
+right. Before the route named a literal scroll target, a 466-point page
+gave the introductory text 434 points. After the change its width was
+350 points inside a 382-point guide. Open, the text took 835 points
+inside a 867-point guide. Each side kept its 16 points of padding.
+
+Launching directly into Header search left the search controller attached
+and its editor outside the window. The mounted editor now ends at 126
+points against a guide starting at 136 on closed Duo. On the SE the
+corresponding edges are 170 and 180. On open Duo the editor sits in the
+bar. Check typing and returning from the pushed inline page separately.
+
+When the scroll view reattached, replacing the edge readings with a
+single line moved Row 6 by 40 points before it returned. Keep all four
+columns in place while the host supplies the current measurement.
+An interactive cancellation still needs its own sample on these routes.
 
 ## Fitted sheet on 2026-12-22 (C24)
 

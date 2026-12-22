@@ -341,6 +341,17 @@ extension FrameObserver {
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-search"] != nil,
+      let nav = h.navigation.values.first(where: {
+        $0.viewIfLoaded?.window === window && !$0.view.isHidden
+      }),
+      let search = nav.topViewController?.navigationItem.searchController
+    {
+      let field = search.searchBar.searchTextField
+      if field.window === window {
+        reading["searchField"] = rect(field.convert(field.bounds, to: window))
+      }
+    }
     if steps.first?["check-controllers"] != nil,
       let page = h.navigation.values.first?.topViewController
     {
