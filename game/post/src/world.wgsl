@@ -11,9 +11,11 @@ fn post_world_meet(a: vec4f, b: vec4f, c: vec4f) -> vec4f {
     );
 }
 
+// The guard is a distance of 1,000 km. W itself may be small, because it falls with
+// the area of an orthographic view.
 fn post_world_divide(p: vec4f, row: vec4f) -> vec3f {
     let q = select(p, -p, dot(row, p) < 0.0);
-    return q.xyz / max(abs(q.w), 1e-6) * select(1.0, -1.0, q.w < 0.0);
+    return q.xyz / max(abs(q.w), 1e-6 * length(q.xyz)) * select(1.0, -1.0, q.w < 0.0);
 }
 
 // The world position at depth `z` under `uv`, whose origin is the top left.

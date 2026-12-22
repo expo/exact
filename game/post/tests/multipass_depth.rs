@@ -30,6 +30,9 @@ enum Scene {
     SilhouetteOrthoNeg900,
     /// Concave corner + open flat surface for flat-surface variance vs crevice checks.
     VarianceCorner,
+    /// A slab half a metre thick and a block five metres thick on a wall, in an
+    /// orthographic view 100 metres high.
+    WideOrtho,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
@@ -150,7 +153,7 @@ impl Game for MultiPassGame {
                     let (wall_z, pillar_z) = match args.scene {
                         Scene::SilhouettePersp => (-1.5_f32, 0.6_f32),
                         Scene::SilhouetteOrthoNeg900 => (800.0_f32, 900.0_f32),
-                        Scene::VarianceCorner => unreachable!(),
+                        Scene::VarianceCorner | Scene::WideOrtho => unreachable!(),
                     };
                     put(
                         out,
@@ -195,6 +198,15 @@ impl Game for MultiPassGame {
                         [240, 240, 240, 255],
                     );
                 }
+                Scene::WideOrtho => {
+                    let grey = [200, 200, 200, 255];
+                    let wall = Vec3::new(200.0, 200.0, 1.0);
+                    put(out, "wall", Vec3::Z * -0.5, wall, grey);
+                    for (name, x, thick) in [("slab", 20.0, 0.5), ("block", -20.0, 5.0)] {
+                        let at = Vec3::new(x, 0.0, thick * 0.5);
+                        put(out, name, at, Vec3::new(20.0, 20.0, thick), grey);
+                    }
+                }
                 Scene::VarianceCorner => {
                     put(
                         out,
@@ -223,6 +235,7 @@ impl Game for MultiPassGame {
                 Lens::perspective(0.75, 0.1),
             ),
             Scene::SilhouetteOrthoNeg900 => Camera::new(Pose::IDENTITY, Lens::orthographic(2.4)),
+            Scene::WideOrtho => Camera::new(Pose::IDENTITY, Lens::orthographic(100.0)),
             Scene::VarianceCorner => Camera::new(
                 look_at(Vec3::new(0.0, 1.8, 2.4), Vec3::new(0.0, 0.3, 0.0)),
                 Lens::perspective(0.75, 0.1),
@@ -496,6 +509,26 @@ fn rect_mean(
         }
     }
     sum / n.max(1) as f32
+}
+
+/// The homogeneous W falls with the view's area, and the positions that the passes
+/// unproject may not fall with it: the slab then darkens the wall within
+/// its reach, and the block's face, five metres away, does not.
+#[test]
+fn a_wide_orthographic_view_keeps_the_radius_in_metres() {
+    let size = [512, 512];
+    let mut gpu = Harness::new(full_post(), &[]);
+    let [off, on] = [EffectMode::AoOff, EffectMode::AoOn].map(|mode| {
+        let scene = Scene::WideOrtho;
+        gpu.render(size, Args { scene, mode }).unwrap()
+    });
+    let kept = |xs: std::ops::Range<usize>| {
+        rect_mean(&on, 512, xs.clone(), 236..276) / rect_mean(&off, 512, xs, 236..276)
+    };
+    // A metre is 5.12 pixels: the slab ends at 409.6 and the block at 102.4.
+    let (slab, block) = (kept(410..412), kept(100..102));
+    assert!(slab < 0.985, "the wall beside the slab keeps {slab}");
+    assert!(block > 0.995, "the wall beside the block keeps {block}");
 }
 
 #[test]
