@@ -28,6 +28,9 @@ pub enum Run {
 /// What adds the producers that draw pictures from a shelf.
 type Add = fn(&mut Renderer, &Shelf);
 
+/// What makes a run's consumer.
+type Make = dyn Fn(Run, Reader) -> Consumer + Send + Sync;
+
 /// A world of game `G` to start: the game's identity, its args, its seed and the
 /// producers that draw it.
 pub struct Start<G: Game> {
@@ -35,7 +38,7 @@ pub struct Start<G: Game> {
     args: G::Args,
     seed: u64,
     producers: NativeProducers,
-    consumer: Option<fn(Run, Reader) -> Consumer>,
+    consumer: Option<Arc<Make>>,
     surface: Option<fn() -> Box<dyn crate::Surface>>,
     store: Option<PathBuf>,
     stops_on_refused_save: bool,
@@ -52,7 +55,7 @@ impl<G: Game> Clone for Start<G> {
             args: self.args.clone(),
             seed: self.seed,
             producers: self.producers.clone(),
-            consumer: self.consumer,
+            consumer: self.consumer.clone(),
             surface: self.surface,
             store: self.store.clone(),
             stops_on_refused_save: self.stops_on_refused_save,
@@ -126,10 +129,13 @@ impl<G: Game> Start<G> {
 
     /// What the world's loop hands what leaves the world each turn, made on the
     /// world's thread by `make`, with its reader. A start with none keeps no
-    /// deliveries.
-    pub fn consumer(self, make: fn(Run, Reader) -> Consumer) -> Self {
-        let consumer = Some(make);
-        Start { consumer, ..self }
+    /// deliveries. Each run calls `make` once. What `make` captures is shared by
+    /// the runs of this start and its clones, and dropped after the last of them.
+    pub fn consumer(self, make: impl Fn(Run, Reader) -> Consumer + Send + Sync + 'static) -> Self {
+        Start {
+            consumer: Some(Arc::new(make)),
+            ..self
+        }
     }
 
     /// Installs a surface-record producer for an overlay UI (e.g. Contract HUD).
@@ -180,8 +186,8 @@ impl<G: Game> Start<G> {
         self.pictures.is_some()
     }
 
-    pub(crate) fn consumes(&self) -> Option<fn(Run, Reader) -> Consumer> {
-        self.consumer
+    pub(crate) fn consumes(&self) -> Option<&Make> {
+        self.consumer.as_deref()
     }
 
     pub(crate) fn surfaces(&self) -> Option<fn() -> Box<dyn crate::Surface>> {
