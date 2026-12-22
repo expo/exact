@@ -233,7 +233,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   when one remains and clear it when none remain. Ctrl+Shift adds a
   range by click, Up, Down, Home or End. Shift alone replaces it.
   Resolve membership in filtered list order and expose it through
-  `aria-pressed`. Release the selected keys on a filter edit.
+  `aria-pressed`. Show check marks for a multiple selection.
+  Ctrl with Up or Down focuses a row and preserves selection.
+  From a focused row, Ctrl+Space toggles that row once per press.
+  Bind the filtered index on the button so Tab also changes the
+  target. Use the stable entry key for both reveal and focus.
+  Release the selected keys on a filter edit.
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
@@ -368,6 +373,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     for the same list node and generation. A later scroll on that
     list [cancels the correction](../host/linux/src/host/stage_tests.rs).
     A fixed-height row at its destination needs no further scroll.
+    To focus a distant control, give it the same id as its row's
+    string key. Follow the reveal with `focus(key)`. If the control
+    has yet to mount, retry once with the measured correction.
+    Require the same list and key, an enabled control inside that
+    list and unchanged focus and focus visibility. A later scroll
+    cancels both requests. [Check a different key, scrolling away
+    and moving focus elsewhere](../host/linux/src/host/stage_tests.rs).
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
@@ -438,6 +450,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   failure and late replies against the displayed pixels.
   Reject unsupported content before displaying the thread. Keep
   selection, full-message search and reply filtering in Contract.
+  Intersect these filters with **With images** by counting attachments.
+  Include messages with no caption. Decode only on request. Keep the
+  search field in place when showing the surrounding messages.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
   message number and body for each match. Count nonoverlapping
@@ -679,6 +694,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     load, clock and pause state through level changes. Leave the system
     mixer alone. [Check](../host/windows/tests/player/turn.rs) a mute
     during opening and late validation of a replaced video.
+  - Desktop presenters opt into `playbackRate` independently of volume
+    with `NativeTables::with_media_rate`. Pass the authored speed for
+    audio and video through the display companion, bounded to 0.25–4
+    like foreground audio. Omit absent rates and use 1 for a nonfinite
+    value. A speed change alone must reach the presenter. Preserve the
+    node, generation, source and paused state. [Check a rate change
+    without a repaint](../engine/core-engine/src/terminal_companion/tests/carried.rs).
   - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
     and `durationchange` on the selected media elements. Register for
     position and duration changes on the playback session before setting
@@ -1063,6 +1085,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
+  - With `ROOT_ARROWS`, `BUTTON_KEYS` permits additional bindings
+    of the same action on buttons below that root. A pressable row
+    can bind its own index. Reject other key actions and keep the
+    grid and horizontal policies separate. Before each sampled step,
+    walk from the focused node toward the root. A key listener below
+    the root requires individual dispatch because bound arguments
+    can change without replacing the node. [Check both paths and
+    the index after Tab](../host/windows/tests/files/selection.rs).
   - A grid with one persistent focus target and synchronous cursor
     updates may take up to four adjacent plain arrows in any direction.
     With no focus, allow the first arrow to focus the unique displayed,

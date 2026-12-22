@@ -575,6 +575,18 @@ pub fn compile_seeds(
     compile: &dyn Fn(&Path, &Path),
 ) -> Vec<(PathBuf, &'static str, bool)> {
     let mut seeds = Vec::new();
+    let app_path = tmp.join("App.swift");
+    let app = fs::read_to_string(&app_path).unwrap();
+    let fallback = app.replace(
+        "guard let idx = sessions.firstIndex(where: { $0 === session }) else { return }",
+        "let idx = sessions.firstIndex(where: { $0 === session }) ?? 0",
+    );
+    assert_ne!(fallback, app);
+    let stolen = tmp.join("embedded_slot");
+    fs::write(&app_path, fallback).unwrap();
+    compile(fold_path, &stolen);
+    fs::write(&app_path, app).unwrap();
+    seeds.push((stolen, "screen took the embedded session's frame", false));
     for (name, old, new, expected, ios_27_1_only) in [
         (
             "s1_fold_host_all_readable",
