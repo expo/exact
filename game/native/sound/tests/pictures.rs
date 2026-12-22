@@ -15,13 +15,21 @@
 //!   multiple of the tick rate, so a fixed count drifts.
 //! - Check that `Tape::new_play` is there and its tick is the one the run starts at.
 //!   Otherwise the recording missed part of the run.
+//! - To film from another camera, start a game that passes its calls to yours and sets
+//!   the camera in `view`, as [`Aside`] does. Move it by `Read::tick`, which counts
+//!   every tick run, also while the game keeps its actors still.
 //! - Keep the sender of the events until the run ends. Without it, a run that has to
 //!   draw a frame again can stop as if its window closed.
 mod common;
 
 use common::*;
-use exact_game_audio::tick_length;
-use exact_game_core::{data, InputEvent, InputKind, Player, Tick};
+use exact_game_audio::{tick_length, SoundId, Voice};
+use exact_game_core::math::{Pose, Vec3};
+use exact_game_core::{
+    data, Camera, Game, Input, InputEvent, InputKind, Lens, Player, Present, Read, Registration,
+    Settings, Tick, ViewTick, World as State,
+};
+use exact_game_drift::Body;
 use exact_game_native::{held, Command, Display, Event, Gpu, Options, Session, Shown, Start};
 use exact_game_native_sound::{Format, Heard, Recorder, Seed, HELD};
 use exact_game_web_sounding::{Args, Sounding};
@@ -146,7 +154,7 @@ impl Display for Commands {
 /// An odd width, whose rows a readback pads.
 const SIZE: [u32; 2] = [321, 181];
 
-fn options(start: Start<Sounding>) -> Options<Sounding> {
+fn options<G: Game>(start: Start<G>) -> Options<G> {
     Options {
         title: "Sounding",
         start,
@@ -155,10 +163,10 @@ fn options(start: Start<Sounding>) -> Options<Sounding> {
     }
 }
 
-fn recorded(recorder: &Recorder, seed: Option<Seed>) -> Start<Sounding> {
+fn recorded<G: Game<Args = Args>>(recorder: &Recorder, seed: Option<Seed>) -> Start<G> {
     let recorder = recorder.clone();
     recorder.tape().keep = true;
-    start().consumer(move |_, reader| {
+    start_of().consumer(move |_, reader| {
         let mut heard = Heard::held(&one_shots(), reader, recorder.clone());
         heard.seed = seed;
         Box::new(heard)
@@ -229,6 +237,17 @@ fn save_at(tick: u64, paused: bool) -> Result<Temporary, String> {
 fn film(
     screen: Box<dyn Display>,
     format: Format,
+    ticks: [u64; 2],
+    save: Option<&Temporary>,
+    seed: Option<Seed>,
+) -> Result<(Vec<Shot>, held::Drawn), String> {
+    film_of::<Sounding>(screen, format, ticks, save, seed)
+}
+
+/// As `film`, for a game that passes its calls to the sounding game.
+fn film_of<G: Game<Args = Args>>(
+    screen: Box<dyn Display>,
+    format: Format,
     [from, to]: [u64; 2],
     save: Option<&Temporary>,
     seed: Option<Seed>,
@@ -247,7 +266,7 @@ fn film(
         ..command(to - from)
     };
     let recorder = Recorder::new(Some(format));
-    let options = options(recorded(&recorder, seed));
+    let options = options(recorded::<G>(&recorder, seed));
     let (shots, taken) = channel();
     let film = Box::new(Film {
         screen,
@@ -355,16 +374,23 @@ fn seeded_a_repeated_tick_in_the_first_picture_is_refused() {
     }
 }
 
-/// The pixels are those of a run that ends at the picture's tick.
-#[test]
-fn a_filmed_picture_is_the_picture_a_run_to_its_tick_draws() -> Check {
+/// Whether this machine can draw. It reports `test` as not run where it cannot.
+fn draws(test: &str) -> bool {
     let Poll::Ready(adapter) =
         pin!(exact_gpu_wgpu::find_adapter()).poll(&mut Context::from_waker(Waker::noop()))
     else {
         panic!("an adapter request is pending; fix: run on a native backend")
     };
     if adapter.is_none() {
-        eprintln!("NOT RUN: a_filmed_picture_is_the_picture_a_run_to_its_tick_draws: this machine has no adapter");
+        eprintln!("NOT RUN: {test}: this machine has no adapter");
+    }
+    adapter.is_some()
+}
+
+/// The pixels are those of a run that ends at the picture's tick.
+#[test]
+fn a_filmed_picture_is_the_picture_a_run_to_its_tick_draws() -> Check {
+    if !draws("a_filmed_picture_is_the_picture_a_run_to_its_tick_draws") {
         return Ok(());
     }
     let (shots, _) = film(Box::new(Gpu::offscreen(SIZE)?), HELD, [0, 40], None, None)?;
@@ -383,4 +409,120 @@ fn a_filmed_picture_is_the_picture_a_run_to_its_tick_draws() -> Check {
     }
     ensure!(shots[0].rgba != shots[39].rgba, "the picture never changes");
     Ok(())
+}
+
+/// The tick of the first picture through the second camera.
+const SHOT: u64 = 20;
+const UNSEEDED: u8 = 0;
+const PUSHES: u8 = 1;
+const SOUNDS: u8 = 2;
+const KEEPS: u8 = 3;
+const EARLY: u8 = 4;
+
+/// The sounding game, filmed from tick `SHOT` by a camera of the recording's own. A
+/// seed pushes the bodies, presents a voice, keeps the game's camera or replaces it
+/// from the start. As an example for a recording the camera also moves and cuts, which
+/// the check does not cover: the bodies move too, and it draws no picture between ticks.
+struct Aside<const SEED: u8>;
+
+impl<const SEED: u8> Game for Aside<SEED> {
+    type Args = Args;
+    fn registration() -> Registration {
+        Sounding::registration()
+    }
+    fn setup(world: &mut State, args: &Args) {
+        Sounding::setup(world, args);
+    }
+    fn tick(world: &mut State, input: &Input, args: &Args) {
+        Sounding::tick(world, input, args);
+        if SEED == PUSHES {
+            world
+                .query::<&mut Body>()
+                .for_each(|mut body| body.position.x += 1.0);
+        }
+    }
+    fn present(read: &Read, out: &mut Present, settings: &Settings) {
+        Sounding::present(read, out, settings);
+        if SEED == SOUNDS {
+            out.global(|out| {
+                out.instance("aside")
+                    .look(Voice::new(SoundId::named("blip")));
+            });
+        }
+    }
+    fn view(read: &Read, view: &mut ViewTick) {
+        Sounding::view(read, view);
+        let from = if SEED == EARLY { 0 } else { SHOT };
+        let Some(shown) = read.tick().0.checked_sub(from) else {
+            return;
+        };
+        if SEED == KEEPS {
+            return;
+        }
+        let eye = Pose {
+            translation: Vec3::new(1.0 + shown as f32 * 0.25, 0.0, 0.0),
+            ..Pose::IDENTITY
+        };
+        view.camera(Camera::new(eye, Lens::orthographic(20.0)));
+        if shown == 0 {
+            view.cut_camera();
+        }
+    }
+}
+
+/// The world and its samples are the game's own, and so are the pictures before
+/// `SHOT`. From there every picture is another one.
+fn filmed_aside<const SEED: u8>() -> Check {
+    fn shots<G: Game<Args = Args>>() -> Result<(Vec<Shot>, held::Drawn), String> {
+        let screen = Box::new(Gpu::offscreen(SIZE)?);
+        film_of::<G>(screen, HELD, [0, 40], None, None)
+    }
+    let (own, played) = shots::<Sounding>()?;
+    let (aside, filmed) = shots::<Aside<SEED>>()?;
+    ensure!(played.hash == filmed.hash, "the world is another one");
+    ensure!((own.len(), aside.len()) == (40, 40), "a picture is missing");
+    for (own, aside) in own.iter().zip(&aside) {
+        let tick = own.tick;
+        ensure!(
+            own.samples == aside.samples,
+            "tick {tick} has other samples"
+        );
+        ensure!(
+            (own.rgba == aside.rgba) == (tick < SHOT),
+            "picture {tick} is through the wrong camera"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_second_camera_changes_only_the_pictures() -> Check {
+    if !draws("a_second_camera_changes_only_the_pictures") {
+        return Ok(());
+    }
+    filmed_aside::<UNSEEDED>()
+}
+
+#[test]
+fn seeded_a_second_camera_that_changes_more_or_nothing_is_refused() {
+    if !draws("seeded_a_second_camera_that_changes_more_or_nothing_is_refused") {
+        return;
+    }
+    let refused = |check: Check| check.expect_err("the seed was not refused");
+    assert_eq!(
+        refused(filmed_aside::<PUSHES>()),
+        "the world is another one"
+    );
+    assert_eq!(
+        refused(filmed_aside::<SOUNDS>()),
+        "tick 1 has other samples"
+    );
+    assert_eq!(
+        refused(filmed_aside::<KEEPS>()),
+        "picture 20 is through the wrong camera"
+    );
+    assert_eq!(
+        refused(filmed_aside::<EARLY>()),
+        "picture 1 is through the wrong camera"
+    );
 }
