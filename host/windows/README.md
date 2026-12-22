@@ -1015,6 +1015,15 @@ To copy a list of names, click a file or select a row with an arrow.
 Hold Shift and click the last row. A folder joins the selection
 without opening. Keep holding Shift and click another row to move
 the same end, or press Up, Down, Home or End.
+
+Ctrl-click to add or remove a single row. Ctrl+Shift-click adds
+the rows from the anchor through the clicked row. Ctrl-click
+sets the anchor to the active row.
+Use Ctrl+Shift with Up, Down, Home or End to add rows from the
+keyboard. Shift alone starts a range from the anchor and drops
+any other rows. Removing the active row makes the first remaining
+row active. Toggling individual rows requires a pointer.
+
 Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
 choose **Copy names** or press Ctrl+C. Paste into a text editor to
@@ -1198,8 +1207,8 @@ For a primary click, a `press` action can take a `MouseEvent` after
 its bound arguments. In [Files](../../apps/files/app.contract),
 `press=choose(item, i)` calls
 `action choose(item: Entry, index: number, event: MouseEvent)`.
-Use `event.shiftKey` to extend the selection from its first row.
-The other modifiers are `ctrlKey`, `altKey` and `metaKey`.
+Use `event.shiftKey` to extend the selection and `event.ctrlKey`
+to add or remove rows. The other modifiers are `altKey` and `metaKey`.
 `clientX` and `clientY` locate the release in layout pixels from
 the top left of the client area. Keyboard activation supplies false
 modifiers and zero coordinates. Windows does not supply a click count.
@@ -1229,8 +1238,10 @@ line breaks. A button's `aria-keyshortcuts` applies across the window.
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
-action. After assigning the input, you can set other local states to
-number, boolean or string literals. Keep those states transient.
+action. After assigning the input, you can reset other transient
+state with number, boolean or string literals or an empty list.
+For example, Files clears selected keys with `subset = []`.
+Write the reset directly. Calls and computed lists are rejected.
 
 Windows runs your input action for each edit in order. During fast
 typing it can draw the result of several edits together. Enter and

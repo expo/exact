@@ -227,6 +227,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   either direction. Without a selection, Shift-click selects one
   entry, even a folder. Use the index in the filtered list. A
   plain click on a folder opens it.
+  Ctrl-click adds or removes just the clicked entry without opening
+  a folder. Anchor the next range on the active entry. When removing
+  that entry, use the first remaining one. Restore single selection
+  when one remains and clear it when none remain. Ctrl+Shift adds a
+  range by click, Up, Down, Home or End. Shift alone replaces it.
+  Resolve membership in filtered list order and expose it through
+  `aria-pressed`. Release the selected keys on a filter edit.
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
@@ -240,7 +247,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   With the packaged clipboard grant, one explicit copy sends only
   the selected display names in list order, one per line. Include
   selected rows outside the viewport. Bind the range button to the
-  page revision and endpoints. Refuse the whole list above 21,845
+  page revision and selection version, even if the endpoints repeat.
+  Refuse the whole list above 21,845
   UTF-16 units including LF separators. Even three UTF-8 bytes per
   unit fit the 64 KiB limit before Windows expands line breaks.
   [Check](../host/windows/tests/files/selection.rs) that a held
@@ -1141,7 +1149,9 @@ constant initial string and a maximum of 1 to 4,096 UTF-16 units.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
 and the assignment. Only its input action may write the slot.
 In a packaged display the assignment can precede literal writes to
-other transient state. Accept only number, string and boolean literals.
+other transient state. Accept number, string and boolean literals
+and the empty list. A list must have zero arguments. A filter can
+then release its selected keys on each edit in a batch.
 Reject a transformed input, another write to the field, a computed
 value or a persisted target. A search can then reset its cursor
 in the same action without replacing the editor. When the assignment
