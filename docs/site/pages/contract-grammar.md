@@ -32,7 +32,9 @@ The grammar blocks use these marks:
 | `( a )` | Groups parts. |
 | `block(a)` | An optional `:`, a new line, then one or more `a` lines indented under it. |
 
-`NAME` is an identifier, `STRING` a quoted string, `NUMBER` a number and `NL` the end of a line.
+`NAME` is an identifier, `STRING` a quoted string, `NUMBER` a number and `NL` the end of a line. `INDENT` opens a level of indentation and `DEDENT` closes it.
+
+`TAG` names an element and `LENGTH` is a length with its unit. A `literal` is a value written directly. A `value` can also be an expression. A `call` is a name followed by arguments in parentheses, as in `notes()` or `api.save(draft)`.
 
 ### Host support
 
@@ -46,7 +48,7 @@ A Contract file is UTF-8 text, with or without a byte order mark. Lines end in `
 
 ### Lines and indentation
 
-Indentation makes blocks. Indent with spaces, never tabs (`syntax-tab-indent`). When a line moves back out, it must line up with an enclosing block (`syntax-bad-dedent`).
+Indentation makes blocks. Use two spaces per level. Tabs are refused (`syntax-tab-indent`). When a line moves back out, it must line up with an enclosing block (`syntax-bad-dedent`).
 
 ```contract
 component App:
@@ -141,13 +143,13 @@ use-name = NAME [ "as" NAME ] ;
 ### type and enum
 
 ```text
-type    = "type" NAME "=" "{" field { "," field } [ "," ] "}" ;
-field   = NAME ":" type-expr [ where ] ;
+type    = "type" NAME "=" "{" member-field { "," member-field } [ "," ] "}" ;
+member-field = NAME ":" type-expr [ where ] ;
 enum    = "enum" NAME "=" ( cases | strings ) ;
 cases   = [ "|" ] case { "|" case } ;
-case    = NAME [ "(" field { "," field } ")" ] ;
-strings = [ "*" ] STRING { "|" [ "*" ] STRING } ;
-where   = "where" ( NUMBER ".." NUMBER | "!isEmpty" ) ;
+case    = NAME [ "(" member-field { "," member-field } ")" ] ;
+strings = [ "|" ] [ "*" ] STRING { "|" [ "*" ] STRING } ;
+where   = "where" ( [ "-" ] NUMBER ".." [ "-" ] NUMBER | "!isEmpty" ) ;
 ```
 
 ```contract
@@ -178,7 +180,7 @@ The web refuses this example, because its state holds a record and an enum with 
 
 - Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
 - An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
-- `shape Name:` and a block `enum` are Exact 2 forms (`syntax-legacy-shape`, `syntax-legacy-enum`).
+- After `=` you can also indent one member per line, each with an optional leading `|`. The old headers `shape Name:` and `enum Name:` are refused (`syntax-legacy-shape`, `syntax-legacy-enum`).
 
 ### fn
 
@@ -187,13 +189,13 @@ fn      = "fn" NAME "(" [ params ] ")" "->" type-expr [ where ]
           ( "=" expr NL | block(fn-line) ) ;
 params  = param { "," param } [ "," ] ;
 param   = NAME ":" type-expr [ where ] ;
-fn-line = "let" NAME "=" expr NL | expr NL | if-expr | match-expr ;
+fn-line = "let" NAME "=" expr NL | expr NL | if-expr | match-block ;
 if-expr = "if" expr block(fn-line)
           { "elif" expr block(fn-line) }
           "else" block(fn-line) ;
 ```
 
-A `fn` reads only its parameters. Its block is a list of `let` lines and then one result: an expression, an `if` with an `else`, or a `match`. A `fn` cannot call itself (`type-fn-recursive`).
+A `fn` can read its parameters, local bindings and file-level `data`. It cannot read component state. Its block ends with one result after any `let` bindings. Each branch of an `if` follows the same rule. A `fn` cannot call itself (`type-fn-recursive`).
 
 ```contract
 fn grade(score: number) -> string:
@@ -222,7 +224,8 @@ data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" literal ) NL ;
 ### source and api
 
 ```text
-source      = "source" NAME "(" [ params ] ")" "->" type-expr block(source-line) ;
+source      = "source" NAME "(" [ params ] ")"
+              ( "->" type-expr | "as" "remote" "X3RS" ) block(source-line) ;
 api         = "api" NAME block( source-line | endpoint ) ;
 endpoint    = "source" NAME "(" [ params ] ")" "->" type-expr block( verb-line | source-line ) ;
 verb-line   = ( "get" | "post" | "patch" | "put" | "delete" ) STRING NL ;
@@ -233,21 +236,26 @@ source-line = ( "url" STRING
               | "body" "json"
               | "graphql" STRING
               | "pointer" STRING
-              | "refusal" ( STRING | "none" ) ) NL ;
+              | "refusal" ( STRING | "none" )
+              | "next" ( "link" | "from" STRING "query" STRING )
+              | "max-pages" NUMBER ) NL ;
 ```
 
 | Line | Meaning |
 | --- | --- |
-| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`, and `{env:NAME}` a build setting. Required, unless the source is in an `api` that sets it. |
+| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` for a declared build setting. |
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
-| `method "POST"` | The HTTP method. It is `GET` unless you set it. |
+| `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
-| `body json` | Sends the parameters as one JSON object. |
-| `graphql "query …"` | Sends a GraphQL operation, with the parameters as its variables. |
+| `body json` | Sends the parameters as one JSON object. Set a method other than `GET`. |
+| `graphql "query …"` | Sends a GraphQL operation by `POST` with the parameters as its variables. Omit `method` and `body`. |
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
-| `refusal "error"` | Names the field of an error reply that holds its code. `none` clears the one an `api` set. |
+| `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
+| `next link` | Follows the next link in a served collection's `GET` response. |
+| `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
+| `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
 
-A line other than `header` can appear once in a source. [Resources and mutations](contract.md#resources-and-mutations) shows both forms in an app.
+Only `header` can appear more than once in a source. [Resources and mutations](contract.md#resources-and-mutations) shows `source` and `api` in an app. Use `as remote X3RS` for a [server-driven screen](sdui.md) over HTTPS.
 
 ### collection
 
@@ -266,7 +274,7 @@ A collection is a set of records of one type, each found by its key. With `origi
 - `partition account keep-sealed` keeps each signed-in account's records apart. Only an `origin` collection takes it.
 - `title from "/meta/title"` reads a field from another place in the reply. Only a collection with `from` takes it.
 
-An app declares at most one collection, and not every host accepts one. See [Keep records in a collection](data.md#keep-records-in-a-collection).
+An `origin` collection has one string key. A served collection can use a two-field key. An app declares at most one collection, and not every host accepts one. See [Keep records in a collection](data.md#keep-records-in-a-collection).
 
 ### style
 
@@ -274,9 +282,9 @@ An app declares at most one collection, and not every host accepts one. See [Kee
 style      = "style" NAME block(style-line)
            | "style" NAME "=" NAME "with" block(style-line)
            | "style" NAME "(" params ")" block(row) ;
-style-line = row | state | part | media ;
+style-line = row | style-state | part | media ;
 row        = NAME "=" value { NAME "=" value } NL ;
-state      = ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" ) block(row) ;
+style-state = ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" ) block(row) ;
 part       = "::" NAME block(row) ;
 media      = "@media" "(" ( "min-width" | "max-width" ) ":" LENGTH ")" block(row)
            | "@media" "(" "prefers-reduced-motion" ":" "reduce" ")" block(row)
@@ -336,7 +344,7 @@ face          = NUMBER [ NUMBER ] [ "italic" ] "=" STRING NL ;
 sound         = "sound" STRING NL ;
 timeline      = "timeline" NAME NL ;
 decoration    = "decoration" NAME row ;
-atom          = "atom" NAME row [ INDENT { row | state } DEDENT ] ;
+atom          = "atom" NAME row [ INDENT { row | style-state } DEDENT ] ;
 color-profile = "color-profile" "--" NAME row ;
 ```
 
@@ -350,11 +358,12 @@ color-profile = "color-profile" "--" NAME row ;
 
 ```text
 routes   = "routes" NAME [ field { field } ] block( route | redirect ) ;
-route    = [ "tab" ] NAME STRING [ query ] [ "split" ] [ present ] [ NAME ] { field }
-           [ block( query-line | field-line | guard | route | redirect ) ]
+route    = [ "tab" ] NAME STRING [ route-query ] [ "split" ] [ present ]
+           ( NAME { field } | { field } [ NAME ] )
+           [ block( route-query NL | field { field } NL | guard | route | redirect ) ]
          | "notfound" [ NAME ] { field } ;
 present  = "modal" | "fullscreen" | "modal-on-compact" ;
-query    = "?" param-q { "&" param-q } ;
+route-query = "?" param-q { "&" param-q } ;
 param-q  = NAME ":" type-expr [ "=" literal ] ;
 field    = NAME "=" value ;
 guard    = "when" expr "else" "redirect" NAME NL ;
@@ -399,9 +408,9 @@ A route line takes these fields:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `render` | `client`, `build`, `cached`, `request` | When the web page is made: in the browser, at build time, per request with a short cache, or per request. `client` unless you set it. |
+| `render` | `client`, `build`, `cached`, `request` | Defaults to `client`. Use `build` to prerender pages. The static web publisher emits a shell for an open route even with `cached` or `request`. The browser renders the requested URL. |
 | `activate` | `idle`, `never`, `interaction` | When the web page starts its script. |
-| `paint` | `settled`, `boot` | Whether a page made per request is sent after its data arrives or before. `settled` unless you set it. `boot` needs `render=cached` or `render=request`. |
+| `paint` | `settled`, `boot` | Defaults to `settled`. `boot` requires `render=cached` or `render=request`. Neither option enables server rendering. |
 | `pages` | An expression | The parameter values to make pages for. A route with parameters needs it for `render=build`, and `render=client` refuses it. |
 | `scroll` | A string | The ID of the element that scrolls for the screen. |
 | `window` | `current`, `reuse`, `single`, `new` | The window that opens the route. |
@@ -526,7 +535,7 @@ query  = "query" NAME "=" "from" NAME "in" NAME [ "where" expr ]
 
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
-`persist` keeps a value across launches. Only the root's state takes it (`type-persist-child`), for a number, a string, a bool, or an option or list of those (`type-persist-type`).
+`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, or an option or list of those (`type-persist-type`).
 
 ### Resources and mutations
 
@@ -609,15 +618,16 @@ component App:
 ```text
 task     = "task" NAME gate block( timer ) ;
 gate     = "mount" | "when" expr [ "key" "=" expr ] | "key" "=" expr ;
-timer    = "every" "(" ( expr | "frame" ) "," NAME { "," option } ")" NL
-         | "after" "(" expr "," NAME { "," option } ")" NL
+timer    = "every" "(" ( duration | "frame" ) "," NAME { "," option } ")" NL
+         | "after" "(" ( duration | expr ) "," NAME { "," option } ")" NL
          | "change" "(" NAME ")" NL ;
+duration = NUMBER [ "ms" | "s" ] ;
 option   = "wait" "=" ( "frame" | "update" | "scrollend" | "idle" )
          | "max" "=" NUMBER
          | "tolerance" "=" NUMBER ;
 ```
 
-A task holds one timer, and its action takes no parameters. A time is a number of milliseconds or a literal such as `2s`.
+A task holds one timer, and its action takes no parameters. An interval is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
 
 ```contract
 component App:
@@ -641,6 +651,7 @@ component App:
 ```
 
 - `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes.
+- `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts.
 - `change(act)` calls the action when the `key=` value changes. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds, for `scrollend` and `idle`. `tolerance=` lets the host group timers, and cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 
@@ -653,7 +664,7 @@ tool     = "tool" NAME ( "reads" | "writes" [ "additive" ] | "destroys" )
            { "returns" expr | "fails" "when" expr | "available" "when" expr } NL ;
 ```
 
-A `sequence` plays tracks of sounds and notes on one clock. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
+A `sequence` describes tracks of sounds and notes on one clock. `contract build` accepts the declaration, but `exact check` refuses it on all five hosts. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
 
 A `tool` offers a root action to an agent or the system. Its string describes it to the caller. The `returns`, `fails when` and `available when` clauses can go on indented lines.
 
@@ -687,7 +698,7 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | `write notes.add(…)` | Changes an `origin` collection. |
 | `match value:` | Runs one case of an option or an enum. |
 
-An empty body makes an action that does nothing, which some tools need. The compiler works out what an action writes, so an Exact 2 `writes` clause is refused (`syntax-writes-clause`).
+An action with an empty body does nothing. The compiler works out what an action writes, so an Exact 2 `writes` clause is refused (`syntax-writes-clause`).
 
 ## Views
 
@@ -697,10 +708,12 @@ A `view` holds exactly one root element (`lower-one-root`). The root cannot be a
 node      = element | use-node | if-node | for-node | match-node | let-node
           | "children" NL | "@" NAME NL | "outlet" NL | with-node ;
 element   = TAG [ "#" NAME ]
-            ( "(" [ content "," ] [ attr { "," attr } ] ")" | [ content ] { attr } )
-            [ block( attr-line | state | part | media | node ) ] ;
+            ( "(" [ ( content | attr ) { "," attr } [ "," ] ] ")" | [ content ] { attr } )
+            [ block( attr-line | style-state | part | media | node ) ] ;
+attr-line = attr { attr } NL ;
+content   = expr ;
 use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME block(node) ) ] ;
-attr      = NAME "=" value | NAME ;
+attr      = NAME [ "." NAME ] "=" value | NAME ;
 if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
 for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
             [ "empty" block(node) ] ;
@@ -739,7 +752,7 @@ component App:
 
 ```contract
 component App:
-  state names: string[32] = ["Ada", "Grace"]
+  state names: string[32] = ["Tea", "Coffee"]
   state picked: string? = none
   action pick(name: string):
     picked = some(name)
@@ -816,8 +829,8 @@ list       = "[" [ expr { "," expr } [ "," ] ] "]" ;
 args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
-match-expr = "match" expr "{" "case" pattern "=>" expr { "," "case" pattern "=>" expr } [ "," ] "}"
-           | "match" expr block( [ "case" ] pattern ":" expr NL ) ;
+match-expr = "match" expr "{" "case" pattern "=>" expr { "," "case" pattern "=>" expr } [ "," ] "}" ;
+match-block = "match" expr block( [ "case" ] pattern ":" expr NL ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
            | STRING { "|" STRING } | "_" ;
@@ -859,7 +872,7 @@ component App:
 
 The web refuses this example, because `size` holds an enum and an expression reads the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
 
-Use the form in braces anywhere, on one line or over several. The indented form compiles only as the last line of a `fn` block, and only for an enum.
+Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
 
 ### Options
 
@@ -876,33 +889,36 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
-A list method returns a new list. Use `xs.concat([x])`, `xs.append(x)` or `xs.prepend(x)` instead of a spread. `xs.prepend(x, 20)` also keeps only the first 20 items.
+List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)` or `xs.prepend(x)` instead of a spread. `xs.prepend(x, 20)` also keeps only the first 20 items.
 
 ### Types
 
 ```text
-type-expr   = type-atom [ "[" [ NUMBER ] "]" ] [ "?" ] ;
+type-expr   = type-atom { "[" [ NUMBER ] "]" } [ "?" ]
+            | "action" [ "(" [ action-param { "," action-param } [ "," ] ] ")" ] ;
+action-param = [ NAME ":" ] type-expr ;
 type-atom   = "number" | "string" | "bool" | NAME
             | "option" "<" type-expr ">"
             | "enum" "<" STRING { "," STRING } ">"
-            | "Id" "<" NAME [ "," ( "string" | "number" ) ] ">"
-            | "action" [ "(" type-expr { "," type-expr } ")" ] ;
+            | "Id" "<" NAME [ "," ( "string" | "number" ) ] ">" ;
 ```
 
 | Type | Values |
 | --- | --- |
 | `number` | A double-precision number. There is no integer type. |
 | `string`, `bool` | Text, and `true` or `false`. |
-| `T[]`, `T[20]` | A list, and a list of at most 20 items. The limit is 1 to 4,294,967,295 (`syntax-list-maximum`). |
+| `T[]`, `T[20]` | A list, and a list of at most 20 items. The limit is 1 to 4,294,967,295 (`syntax-list-maximum`). `number[2][3]` holds up to three lists of at most two numbers each. |
 | `T?` | A `T` or `none`. `option<T>` is the same type, and `option<T>[]` is a list of options. |
 | `enum<"a", "b">` | One of these strings. |
-| `Id<Book>` | A string or number that names one `Book`. `parseId<Book>("b1")` makes one from text. |
+| `Id<Book>`, `Id<Book, number>` | An ID for one `Book`. The default is `string`. Use `parseId<Book>("b1")` for text or `parseId<Book, number>(4)` for a number. |
 | `action`, `action(string)` | The type of a prop that takes an action. |
 | `Book`, `Size` | A declared `type` or `enum`. |
 
 `list<T>` is the Exact 2 spelling (`syntax-list-type`).
 
-Both sides of an operator have the same type, and the two results of a ternary do too (`type-operand`). `where` narrows a type: `number where 0..10` is a number from 0 to 10, and `string where !isEmpty` has at least one character. The compiler must be able to prove it (`type-refinement-unproved`), so clamp a value first: `max(0, min(10, n))`.
+The two results of a ternary need compatible types. For `+`, use two numbers or two strings (`type-operand`).
+
+`where` narrows a type. A `number where 0..10` is a number from 0 to 10, and a `string where !isEmpty` has at least one character. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
 
 ### Forms from JavaScript and Exact 2
 
@@ -945,7 +961,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | A child's `task` | Not in those places, nor in a route's screen (`syntax-child-request-place`). |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
-In each of these cases, declare the member in the root and pass its value or action as a prop.
+If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
 
 ### Accessible controls
 
@@ -971,7 +987,7 @@ The web compiler turns an app into a static page with a small script, and refuse
 | Nested view nodes | 256 | `syntax-view-depth` |
 | Nested types, such as a list of records of lists | 64 | `type-too-deep` |
 | Styles in one `class=` choice | 16 | `type-class-name` |
-| Errors in one report | 20 | Fix these to see the rest. |
+| Errors in one report | 20 | The compiler still reports typed holes and reads after writes past this limit. |
 
 ### Evaluation limits
 
@@ -990,7 +1006,7 @@ An evaluation that passes a limit stops, and its result is discarded. The compil
 
 ## Built-in tags
 
-The compiler has 102 tags and the headings `h1` to `h6`. Other tags with a hyphen, such as `map-view`, come from [native modules](../../@main/modules/AUTHORING.md). `contract vocab <tag>` prints what a tag sets.
+The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with a hyphen, such as `map-view`, come from [native modules](../../@main/modules/AUTHORING.md). `contract vocab <tag>` prints what a tag sets.
 
 ### Layout and structure
 
@@ -1147,7 +1163,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 ## Events
 
-An event attribute names the action to call. The action first takes the arguments you write, then the event's values, then the event's record. The record is optional, and always comes last.
+An event attribute names the action to call. The action takes the arguments you write, then the event's values. If the action takes an event record, it comes last.
 
 ```contract
 component App:
@@ -1171,7 +1187,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control | | `MouseEvent` | All five |
+| `press` | A control | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change` | A checkbox or switch | `checked: bool` | `InputEvent` | All five |
