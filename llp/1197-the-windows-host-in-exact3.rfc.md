@@ -939,6 +939,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - **Go to** beside Find selects one cell or a range. Accept a
+    column letter and a row number starting at one, with a colon
+    between endpoints. Ignore case and surrounding space. Check
+    both ends against the current table. Retire a pending press
+    if the address changes. Reveal the last endpoint and anchor
+    at the first. Reuse the Find visit for Escape and draft
+    protection. Enter in the field still searches for text.
+    [Check keyboard selection, a changed address and a literal
+    match](../host/windows/tests/sheet/find.rs).
   - In the draft, Ctrl+Enter applies a valid replacement containing
     at least one non-whitespace character. Return focus to the grid.
     Keep blank cells within a rectangle. Require an explicit button

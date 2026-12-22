@@ -648,6 +648,12 @@ Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To select by address, press Ctrl+F, type `D2` or `B2:D4` and choose
+**Go to**. With the keyboard, press Tab and then Enter. The last
+cell in the address becomes active, even when you enter a range in
+reverse. Both ends must be in the table. Press Escape in the grid
+to return. Pressing Enter in Find still searches for the text.
+
 To find a formula, start with the grid in [Market.tsv](../../apps/sheet/Market.tsv).
 Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
 D2 should be selected. Find searches the text shown in cells, including
