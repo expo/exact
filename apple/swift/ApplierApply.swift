@@ -163,6 +163,7 @@ extension SessionView {
       guard let parent = placement(id)?.0 else { return nil }
       return parent === self ? -1 : Int64(parent.tag)
     }
+    var containers = Set<Int64>()
     #if NAVIGATION
       let removedEntries = Set(
         removals.filter { $0.table == SceneTable.entry.rawValue }.map(\.key))
@@ -198,7 +199,6 @@ extension SessionView {
       }.map(\.node)
       let entryNodes = Set(relevantEntries.map(\.node) + entryChanges.map(\.node))
       let coveredEntries = entryNodes.filter { snapshot.inert($0) }
-      var containers = Set<Int64>()
       if !switchesTab {
         containers.formUnion(
           (entryRoots + entryChanges.map(\.node)).filter { $0 != 0 }.compactMap(containerID))
@@ -213,7 +213,6 @@ extension SessionView {
           + removedNodes(.paint)
       #endif
     #else
-      var containers = Set<Int64>()
       let (entryNodes, navChanged) = (Set<UInt32>(), false)
     #endif
     let writes = ScrollPositionWrites(revision, snapshot, replacing: replaced)
@@ -221,12 +220,14 @@ extension SessionView {
     let recycle = prepareRowRecycle(snapshot, revision, removed)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
+      func scrollPort(_ view: UIView?) -> UIScrollView? {
+        guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
+        return scroll
+      }
       func scrollAncestor(_ id: UInt32) -> UInt32? {
         var at = snapshot.parent(id)
         while at >= 0 {
-          if let view = views[UInt32(at)], view is UIScrollView && !(view is UITextView) {
-            return UInt32(at)
-          }
+          if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
           at = snapshot.parent(at)
         }
         return nil
@@ -549,9 +550,7 @@ extension SessionView {
             if framing, let port { recordScrollFrame(id, port, &positions) }
           #endif
           if let port, !(port is UITextView) { scrolls.insert(id) }
-          if let scroll = previousParent as? UIScrollView, !(scroll is UITextView) {
-            scrolls.insert(UInt32(scroll.tag))
-          }
+          if let scroll = scrollPort(previousParent) { scrolls.insert(UInt32(scroll.tag)) }
         #endif
         #if NAVIGATION && NATIVE_HINTS
           if !whole && (orderSet.contains(id) || tailSet.contains(id)),
@@ -599,10 +598,8 @@ extension SessionView {
           projectHidden(id, nil)
         #endif
         #if SCROLL || NOTES
-          if let scroll = mountedTarget as? UIScrollView, !(scroll is UITextView) {
-            scrolls.insert(UInt32(scroll.tag))
-          } else if let scroll = scrollAncestor(id) {
-            scrolls.insert(scroll)
+          if let owner = scrollPort(mountedTarget).map({ UInt32($0.tag) }) ?? scrollAncestor(id) {
+            scrolls.insert(owner)
           }
         #endif
       }
@@ -787,8 +784,7 @@ extension SessionView {
         newRoots.first.map { touched.contains($0) || frameSet.contains($0) } ?? false
       if rootsChanged || rootChanged { updateViewportGround() }
       #if SCROLL || NOTES
-        // Resizing the scroll view alone preserves the slots, paint and layer order.
-        // UIKit reports changes to the visible edge through bounds and adjusted insets.
+        // UIKit moves the pinned range through bounds and adjusted insets on a resize.
         let frameTables: UInt64 =
           (1 << SceneTable.node.rawValue) | (1 << SceneTable.cliprect.rawValue)
         let onlyScrollFrames =
