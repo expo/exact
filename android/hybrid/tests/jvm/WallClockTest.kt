@@ -1,7 +1,9 @@
 package exact.android
 
-import android.content.Context
+import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import java.util.Locale
 import java.util.TimeZone
 
@@ -19,7 +21,7 @@ object WallClockTest {
     fun main(args: Array<String>) {
         check(EXACT_WALL_CLOCK) { "full build must compile with EXACT_WALL_CLOCK=true" }
         testTimeZoneOffsets()
-        testMinuteTicks()
+        testOffsetWake()
         testResolveTimeZoneExtra()
         testLocaleNormalization()
         testFullSampleSnapshot()
@@ -67,28 +69,70 @@ object WallClockTest {
         requireHybridEquals(0L, java.lang.Double.doubleToRawLongBits(utcOffset), "UTC offset must be +0.0")
     }
 
-    private fun testMinuteTicks() {
+    /** Android's stub constructors throw, so the test allocates this without one. */
+    private class ReceiverContext : Application() {
+        lateinit var receiver: BroadcastReceiver
+
+        override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter?): Intent? {
+            this.receiver = receiver!!
+            return null
+        }
+
+        override fun unregisterReceiver(receiver: BroadcastReceiver?) = Unit
+    }
+
+    private fun testOffsetWake() {
         val original = TimeZone.getDefault()
-        try {
-            TimeZone.setDefault(TimeZone.getTimeZone("GMT-05:00"))
-            val receiver = object : ClockReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) = Unit
+        val newYork = TimeZone.getTimeZone("America/New_York")
+        val owner = OwnerGate("clock")
+        var refreshes = 0
+        val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val context = (unsafe.get(null) as sun.misc.Unsafe)
+            .allocateInstance(ReceiverContext::class.java) as ReceiverContext
+        // The refresh reads the elapsed time, then fails on the native library this JVM lacks.
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> check(error is UnsatisfiedLinkError) { error } }
+        val clock = ExactWallClock(context, owner, { 1L }, { refreshes++; 0L }, {})
+        // Kotlin compiles against Android's Handler. The field is on the one this JVM loads.
+        @Suppress("UNCHECKED_CAST")
+        val delayed = android.os.Handler::class.java.getField("delayed").get(null)
+            as MutableList<Map.Entry<Runnable, Long>>
+        fun takeWake(): Runnable {
+            val (wake, delay) = delayed.single()
+            val at = System.currentTimeMillis() + delay
+            // Time passes between arming and this read, so look back ten minutes.
+            check(ExactWallClock.offsetMinutes(newYork, at) != ExactWallClock.offsetMinutes(newYork, at - 600_000)) {
+                "No offset change at $at"
             }
-            fun skip(paused: Boolean = false) = receiver.skipTick(Intent.ACTION_TIME_TICK, paused)
-            check(skip())
-            TimeZone.setDefault(TimeZone.getTimeZone("GMT-04:00"))
-            check(skip(paused = true))
-            check(!skip())
-            receiver.rememberOffset(null)
-            check(skip())
-            check(!receiver.skipTick(Intent.ACTION_TIME_CHANGED, false))
-            check(!receiver.skipTick(Intent.ACTION_TIMEZONE_CHANGED, true))
-            TimeZone.setDefault(TimeZone.getTimeZone("GMT-05:00"))
-            check(!skip())
-            receiver.rememberOffset("GMT-05:00")
-            check(skip())
+            check(delay < 300 * 86_400_000L) { "Skipped a change before $at" }
+            delayed.clear()
+            return wake
+        }
+        try {
+            TimeZone.setDefault(newYork)
+            clock.register()
+            val wake = takeWake()
+            wake.run()
+            owner.submitSync {}
+            requireHybridEquals(1, refreshes, "refreshes after one wake")
+            check(OffsetWake.offsetSample().epochMs.isNaN()) { "A wake must not move the launch time" }
+            takeWake()
+            context.receiver.onReceive(null, null)
+            context.receiver.onReceive(null, null)
+            takeWake()
+            clock.onPause()
+            clock.onResume()
+            takeWake()
+            clock.onConfigurationChanged()
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Singapore"))
+            clock.onConfigurationChanged()
+            check(delayed.isEmpty()) { "Singapore has no change to wake for" }
+            TimeZone.setDefault(newYork)
+            clock.onConfigurationChanged()
+            clock.onDestroy()
+            check(delayed.isEmpty()) { "A destroyed activity must not wake" }
         } finally {
             TimeZone.setDefault(original)
+            owner.close {}
         }
     }
 

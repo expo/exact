@@ -942,10 +942,10 @@ if [ "$has_clock" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
 fi
 if [ "$has_wall_clock" = "1" ]; then
-    case $(sed -n 's/^minute_ticks=//p' "$stage/providers.meta") in
-        1) set -- "$@" "$host_dir/clock/ClockReceiver.kt" ;;
-        0) set -- "$@" "$host_dir/clock/ClockReceiverStub.kt" ;;
-        *) echo "Update exact-android-tool to report minute ticks." >&2; exit 1 ;;
+    case $(sed -n 's/^offset_wake=//p' "$stage/providers.meta") in
+        1) set -- "$@" "$host_dir/clock/OffsetWake.kt" ;;
+        0) set -- "$@" "$host_dir/clock/OffsetWakeStub.kt" ;;
+        *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
     esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source"
 fi
@@ -1227,7 +1227,7 @@ compile_host() {
         "$stage/classes/exact/android/FieldCommandsStubKt.class" \
         "$stage/classes/exact/android/ListRevealsStubKt.class" \
         "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
-        "$stage/classes/exact/android/ClockReceiverStubKt.class" \
+        "$stage/classes/exact/android/OffsetWakeStubKt.class" \
         "$stage/classes/exact/android/ExactWallClockStubKt.class" \
         "$stage/classes/exact/android/ExactPageStubKt.class" \
         "$stage/classes/exact/android/ChildOrderStubKt.class" \

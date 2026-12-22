@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -76,19 +77,17 @@ internal class ExactWallClock(
     private val handleProvider: () -> Long,
     private val elapsedMs: () -> Long,
     private val onChanged: () -> Unit,
-) {
+) : OffsetWake() {
     @Volatile private var destroyed = false
-    private var paused = false
-    private var receiver: ClockReceiver? = null
+    private var pausedOnce = false
+    private var receiver: BroadcastReceiver? = null
 
     fun register() {
         if (destroyed || receiver != null) return
-        val r = object : ClockReceiver() {
+        val r = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                val action = intent?.action
-                if (WATCH_OFFSET && skipTick(action, paused)) return
-                val overrideZone = if (action == Intent.ACTION_TIMEZONE_CHANGED) {
-                    intent.getStringExtra("time-zone")
+                val overrideZone = if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                    intent.getStringExtra("time-zone")?.takeIf { it.isNotBlank() }
                 } else {
                     null
                 }
@@ -98,8 +97,6 @@ internal class ExactWallClock(
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
-            // Android sends no zone change when daylight saving begins or ends.
-            if (WATCH_OFFSET) addAction(Intent.ACTION_TIME_TICK)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -108,15 +105,15 @@ internal class ExactWallClock(
             context.registerReceiver(r, filter)
         }
         receiver = r
+        if (WATCH_OFFSET) watchOffset(owner, handleProvider, elapsedMs, onChanged)
     }
 
     fun onPause() {
-        paused = true
+        pausedOnce = true
     }
 
     fun onResume() {
-        if (paused) {
-            paused = false
+        if (pausedOnce) {
             postRefresh()
         }
     }
@@ -127,6 +124,7 @@ internal class ExactWallClock(
 
     fun onDestroy() {
         destroyed = true
+        if (WATCH_OFFSET) cancelOffset()
         val r = receiver ?: return
         receiver = null
         try {
@@ -137,7 +135,7 @@ internal class ExactWallClock(
 
     private fun postRefresh(overrideZoneId: String? = null) {
         if (destroyed) return
-        if (WATCH_OFFSET) receiver?.rememberOffset(overrideZoneId)
+        if (WATCH_OFFSET) armOffset(resolveTimeZone(overrideZoneId))
         owner.post {
             if (destroyed || owner.isClosed()) return@post
             val h = handleProvider()

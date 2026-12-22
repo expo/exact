@@ -591,21 +591,16 @@ fn manifest_write_precedes_resource_compilation() {
 }
 
 #[test]
-fn minute_ticks_require_the_offset_in_the_clock_shape() {
-    for (resource, field, ty, expected) in [
-        ("exactDelivery()", "buildNumber", "string", false),
-        ("exactTime()", "epochAtZero", "number", false),
-        ("exactTime()", "utcOffset", "number", true),
+fn only_a_read_of_the_offset_selects_its_wake() {
+    for (whole, text, expected) in [
+        ("", "`${t.epochAtZero}`", false),
+        ("", "(current(t) ? t.timeZone : \"\")", false),
+        ("", "`${t.epochAtZero} ${t.utcOffset}`", true),
+        ("  derive whole = t\n", "`${whole.utcOffset}`", true),
     ] {
-        let source = format!(
-            "type Facts = {{ {field}: {ty} }}\ncomponent App\n  resource facts = {resource} as shape Facts\n  view\n    text facts.{field}"
-        );
+        let source =
+            format!("component App\n  resource t = exactTime()\n{whole}  view\n    text {text}");
         let plan = contract::compile(&source).unwrap();
-        assert_eq!(needs_minute_ticks(&plan), expected, "{source}");
+        assert_eq!(reads_utc_offset(&plan), expected, "{source}");
     }
-    let inferred = contract::compile(
-        "component App\n  resource t = exactTime()\n  view\n    text t.utcOffset",
-    )
-    .unwrap();
-    assert!(needs_minute_ticks(&inferred));
 }
