@@ -1065,6 +1065,45 @@ fn duo_sheet_buttons_move_the_same_controller() -> Result<()> {
         assert_eq!(states.len(), 5);
         check_scroll_transitions(&states);
         for (i, s) in states.iter().enumerate() {
+            let check_regions = |prefix: &str, source: &str| {
+                let expected: Vec<String> = serde_json::from_value(s[source].clone()).unwrap();
+                let labels = s["labels"].as_array().unwrap();
+                let count = if expected == ["Unavailable"] {
+                    "Unavailable".to_owned()
+                } else {
+                    expected.len().to_string()
+                };
+                assert!(
+                    labels
+                        .iter()
+                        .any(|label| label["testId"] == format!("{prefix}-regions")
+                            && label["text"] == format!("Reserved regions {count}")),
+                    "{name} {i} {source}"
+                );
+                let mut actual: Vec<_> = labels
+                    .iter()
+                    .filter(|l| {
+                        l["testId"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with(&format!("{prefix}-region-")))
+                    })
+                    .map(|l| {
+                        let words: Vec<_> =
+                            l["text"].as_str().unwrap().split_whitespace().collect();
+                        format!("{} {}", words[0], words[2])
+                    })
+                    .collect();
+                actual.sort();
+                if expected == ["Unavailable"] {
+                    assert!(actual.is_empty());
+                } else {
+                    assert_eq!(actual, expected, "{name} {i} {source}");
+                }
+            };
+            check_regions("page", "pageRegions");
+            if (1..=3).contains(&i) {
+                check_regions(scroll.strip_suffix("-scroll").unwrap(), "sheetRegions");
+            }
             let exposed = i == 0 || i == 4 || custom && i != 2;
             let access: [Vec<String>; 2] = serde_json::from_value(s["access"].clone()).unwrap();
             let counts = |label: &str| {

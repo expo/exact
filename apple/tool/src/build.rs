@@ -766,6 +766,10 @@ fn build_at(
         };
         let navigation = router || dynamic_core;
         sources.swift(owner.samples_bands(), "swift/SessionChain");
+        sources.swift(
+            (owner.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
+            "swift/ReservedRegions",
+        );
         if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "swift/AdjacentBar");
