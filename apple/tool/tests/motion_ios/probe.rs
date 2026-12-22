@@ -928,7 +928,8 @@ func runProbe() {{
   )
 
   session.syncMotionApply([heroId])
-  let opAnim = hero.layer.animation(forKey: "exact.keyframe.0.opacity") as? CAKeyframeAnimation
+  let opacityKey = "exact.keyframe.0.opacity"
+  let opAnim = hero.layer.animation(forKey: opacityKey) as? CAKeyframeAnimation
   check(opAnim != nil && opAnim!.fillMode == .both && !opAnim!.isRemovedOnCompletion, "enter anim attached with fillMode .both")
   let initialBeginTime = opAnim!.beginTime
   check(initialBeginTime > 0, "positive delay sets beginTime")
@@ -936,7 +937,7 @@ func runProbe() {{
   usleep(15_000)
   session.overrideUserInterfaceStyle = .dark
   session.refreshMotionAppearance()
-  let opAnimAfter = hero.layer.animation(forKey: "exact.keyframe.0.opacity") as? CAKeyframeAnimation
+  let opAnimAfter = hero.layer.animation(forKey: opacityKey) as? CAKeyframeAnimation
   check(opAnimAfter != nil && opAnimAfter!.beginTime == initialBeginTime, "P1: dark mode without bg track must not restart animation")
   session.overrideUserInterfaceStyle = .light
 
@@ -944,19 +945,20 @@ func runProbe() {{
   suppressLayerActions(latePaint)
   latePaint.frame = hero.frame
   session.layers[heroId] = latePaint
+  let restart = latePaint.convertTime(CACurrentMediaTime(), from: nil) + 0.120
   session.syncMotionApply([heroId])
-  check(latePaint.animation(forKey: "exact.keyframe.0.opacity") != nil, "late-created paintLayer must receive running keyframe animations")
+  let joined = latePaint.animation(forKey: opacityKey)?.beginTime ?? 0
+  check(joined > 0 && joined < restart && joined == hero.layer.animation(forKey: opacityKey)?.beginTime,
+    "the paint layer must join the entry without starting its delay again")
 
   let host = MotionHost.attached(to: session)!
-  if let animObj = hero.layer.animation(forKey: "exact.keyframe.0.opacity"),
-    let delegate = animObj.delegate
-  {{
+  if let animObj = hero.layer.animation(forKey: opacityKey), let delegate = animObj.delegate {{
     delegate.animationDidStop?(animObj, finished: true)
   }} else {{
     check(false, "finite forwards/both enter animation must attach completion delegate")
   }}
-  check(hero.layer.animation(forKey: "exact.keyframe.0.opacity") == nil, "completed forwards/both animation must remove CAKeyframeAnimation")
-  check(latePaint.animation(forKey: "exact.keyframe.0.opacity") == nil, "completed forwards/both animation must remove paintLayer CAKeyframeAnimation")
+  check(hero.layer.animation(forKey: opacityKey) == nil, "completed entry must leave the view layer")
+  check(latePaint.animation(forKey: opacityKey) == nil, "completed entry must leave the paint layer")
   check(abs(hero.alpha - 1.0) < 0.01, "completed enter animation committed final opacity 1.0")
   triggerEvent(hero, .touchDown)
   check(abs(hero.alpha - 0.5) < 0.01, "press feedback after completed forwards enter must apply alpha 0.5 without shadowing")
@@ -1263,21 +1265,35 @@ func runProbe() {{
   snap.keyframeAnims[pctId] = ExactSceneKeyframeAnim(node: pctId, flags: 1)
   snap.keyframeWires[pctId] = Array(pctTranslateWire.utf8)
   session.syncMotionApply([pctId])
-  if let animObj = pctView.layer.animation(forKey: "exact.keyframe.0.transform.translation.x"),
-    let delegate = animObj.delegate
-  {{
+  let translationKey = "exact.keyframe.0.transform.translation.x"
+  if let animObj = pctView.layer.animation(forKey: translationKey), let delegate = animObj.delegate {{
     delegate.animationDidStop?(animObj, finished: true)
   }} else {{
     check(false, "%-translate forwards anim must attach completion delegate")
   }}
-  check(pctView.layer.animation(forKey: "exact.keyframe.0.transform.translation.x") == nil, "completed %-translate anim removed")
-  check(abs(pctView.layer.transform.m41 - 100.0) < 0.01, "completed 50% of 200px expected m41=100, got \(pctView.layer.transform.m41)")
-  // Resize from 200 -> 400: MUST update committed pose to 200 WITHOUT re-attaching CAKeyframeAnimation!
+  func checkTranslation(_ layer: CALayer, _ x: CGFloat) {{
+    check(layer.animation(forKey: translationKey) == nil, "the finished entry replayed")
+    check(abs(layer.transform.m41 - x) < 0.01, "expected a held translation of \(x), got \(layer.transform.m41)")
+  }}
+  checkTranslation(pctView.layer, 100)
   pctView.bounds.size = CGSize(width: 400, height: 40)
   snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 1, width: 400, height: 40)
   session.syncMotionApply([pctId])
-  check(pctView.layer.animation(forKey: "exact.keyframe.0.transform.translation.x") == nil, "completed %-translate anim MUST NOT replay on resize")
-  check(abs(pctView.layer.transform.m41 - 200.0) < 0.01, "resized 50% of 400px expected m41=200, got \(pctView.layer.transform.m41)")
+  checkTranslation(pctView.layer, 200)
+
+  // Unequal corner radii move the fill from the view to a sibling layer.
+  let paint = CALayer()
+  suppressLayerActions(paint)
+  session.layers[pctId] = paint
+  session.syncMotionApply([pctId])
+  checkTranslation(pctView.layer, 200)
+  checkTranslation(paint, 200)
+  session.layers.removeValue(forKey: pctId)
+  session.syncMotionApply([pctId])
+  checkTranslation(pctView.layer, 200)
+  snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 2, width: 400, height: 40)
+  session.syncMotionApply([pctId])
+  check(pctView.layer.animation(forKey: translationKey) != nil, "a new node generation must play its entry")
 
   // --- 10. Round-2 Regression 7A: Declaration-order completion composition ---
   let declId: UInt32 = 42

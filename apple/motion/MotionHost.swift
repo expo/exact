@@ -30,7 +30,7 @@ final class MotionHost: NSObject {
   }
 
   private struct AnimState {
-    var generation: UInt32
+    let generation: UInt32
     var parentId: Int64
     var runToken: UInt64
     let attachedAt: CFTimeInterval
@@ -48,7 +48,7 @@ final class MotionHost: NSObject {
     var hasPercentTranslate: Bool
     var hasBackgroundTrack: Bool
     var lastSize: CGSize
-    var lastViewLayerId: ObjectIdentifier?
+    let viewLayerId: ObjectIdentifier?
     var lastPaintLayerId: ObjectIdentifier?
     var lastRestingEffect: Float?
     var lastRestingBg: (UInt32, UInt32)?
@@ -975,13 +975,14 @@ final class MotionHost: NSObject {
     }
 
     if var existing = animStates[id] {
-      existing.generation = gen
       existing.parentId = parentId
       existing.lastWire = wire
       existing.exitSpecs = exitSpecs
       let sizeUnchanged = !existing.hasPercentTranslate || existing.lastSize == size
-      let layersUnchanged =
-        existing.lastViewLayerId == viewLayerId && existing.lastPaintLayerId == paintLayerId
+      let paintUnchanged = existing.lastPaintLayerId == paintLayerId
+      let sameMount =
+        existing.generation == gen && existing.viewLayerId == viewLayerId
+        && (view != nil || paintUnchanged)
       let schemeUnchanged = !existing.hasBackgroundTrack || existing.isDark == isDark
       let sameSpecsModuloPaused =
         wireUnchanged
@@ -990,7 +991,12 @@ final class MotionHost: NSObject {
             Self.sameSpecIgnoringPaused($0, $1)
           })
 
-      if sameSpecsModuloPaused && layersUnchanged && existing.reducedMotion == reduced {
+      if sameMount && sameSpecsModuloPaused && existing.reducedMotion == reduced {
+        // A view can gain or lose a sibling paint layer without starting a new entry.
+        let reattachRunning = !paintUnchanged || !sizeUnchanged || !schemeUnchanged
+        existing.lastPaintLayerId = paintLayerId
+        existing.lastSize = size
+        existing.isDark = isDark
         let preSupersedePose = existing.committedPose
         if existing.lastRestingEffect != restEffect {
           existing.lastRestingEffect = restEffect
@@ -1010,13 +1016,10 @@ final class MotionHost: NSObject {
         updateRestingTransform(resting, in: &existing)
 
         if (wireUnchanged || existing.enterSpecs == enterSpecs)
-          && (existing.keys.isEmpty || (sizeUnchanged && schemeUnchanged))
+          && (existing.keys.isEmpty || !reattachRunning)
         {
-          let needsResizeRecompute = existing.keys.isEmpty && !sizeUnchanged
-          existing.lastSize = size
-          existing.isDark = isDark
           let restTransform = restingTransform(for: id, size: size, on: session)
-          if needsResizeRecompute {
+          if !sizeUnchanged {
             let resized = KeyframeBasis(
               size: size, alpha: restingAlpha(for: id, on: session),
               transform: restTransform, background: restBgPair)
@@ -1031,22 +1034,17 @@ final class MotionHost: NSObject {
           reapplyPressedIfNeeded(id, on: session)
           return
         } else if !reduced {
-          // Preserve elapsed time and completed fills across pause, resize and appearance changes.
           if let primaryBg = paintLayer ?? view?.layer {
             let layers = targetLayers()
             let now = CACurrentMediaTime()
             let oldSpecs = existing.enterSpecs
-            let reattachRunning = !sizeUnchanged || !schemeUnchanged
             existing.enterSpecs = enterSpecs
-            existing.lastSize = size
-            existing.isDark = isDark
             if reattachRunning {
-              let token = nextRunToken
+              existing.runToken = nextRunToken
               nextRunToken &+= 1
               for key in existing.keys {
                 removeKeyframe(key, view: view, paintLayer: paintLayer)
               }
-              existing.runToken = token
               existing.keys = []
               existing.pendingDelayedSpecs.removeAll()
             }
@@ -1117,7 +1115,7 @@ final class MotionHost: NSObject {
       generation: gen, parentId: parentId, runToken: nextRunToken,
       attachedAt: CACurrentMediaTime(), lastWire: wire, enterSpecs: enterSpecs,
       exitSpecs: exitSpecs, hasPercentTranslate: hasPct, hasBackgroundTrack: hasBgTrack,
-      lastSize: size, lastViewLayerId: viewLayerId, lastPaintLayerId: paintLayerId,
+      lastSize: size, viewLayerId: viewLayerId, lastPaintLayerId: paintLayerId,
       lastRestingEffect: restEffect, lastRestingBg: restBgPair, lastRestingTransform: resting,
       isDark: isDark, reducedMotion: reduced)
     nextRunToken &+= 1
