@@ -25,6 +25,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
   in Contract. Keep TypeScript's per-file diagnostics for imported code.
+- **Full screen.** Link `full-screen` and set `Sources::FULL_SCREEN` for
+  a Windows display such as Player. With the display focused and no
+  pointer capture, plain F11 toggles the [window frame](https://devblogs.microsoft.com/oldnewthing/20100412-00/?p=14353).
+  Keep the current window and fit its client to its monitor. Save
+  [placement](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement)
+  per window. Restore it on F11 or Escape before handling another
+  Escape in Contract. Ignore repeats of both plain keys. Keep the
+  queue, playback and picture size choice in Contract.
+  [Check](../host/windows/tests/desktop/player.rs) normal and
+  maximized windows and the original bounds after Restore.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row

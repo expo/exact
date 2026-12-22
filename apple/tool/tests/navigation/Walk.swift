@@ -73,6 +73,7 @@ extension FrameObserver {
         walkNext += 1
         walkStart = CACurrentMediaTime()
         try drive(step, controller, h, window)
+        if let name = step["press-bar"] { try pressBarItem(name, nav) }
         if let y = step["scroll"], let scroll, let offset = walkOffset(y, scroll) {
           scroll.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
         }

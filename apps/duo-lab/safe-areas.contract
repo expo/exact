@@ -707,3 +707,47 @@ component BottomToolbar:
       row role="toolbar" toolbarPlacement="bottom" testId="nav-toolbar-tools":
         view flex=1
         button "Press" press=countTap testId="nav-toolbar-press"
+
+type BarTraits = { verticalBarEdge: string? }
+type BarGeometry = { chrome: BarTraits? }
+
+component VerticalBar:
+  props:
+    routeKey: string
+  state disabled = false
+  state compression = "automatic"
+  action toggle:
+    disabled = !disabled
+  action cycle:
+    compression = (compression == "automatic" ? "prefers-bar-items" : compression == "prefers-bar-items" ? "prefers-tab-bar" : "automatic")
+  resource chain = exactNativeChain("vertical-bar-scroll") as shape Hierarchy
+  resource port = exactGeometry("vertical-bar-scroll") as shape Port
+  resource root = exactGeometry("vertical-bar-root") as shape BarGeometry
+  resource first = exactGeometry("vertical-bar-first") as shape FirstRow
+  derive edge = match root.chrome { case some(c) => match c.verticalBarEdge { case some(e) => e, case none => "unavailable" }, case none => "unavailable" }
+  derive band = values(insets(entries(chain).at(0)))
+  derive side = band.right > band.left ? "trailing" : band.left > band.right ? "leading" : "unspecified"
+  derive behavior = disabled ? "disabled" : "automatic"
+  view:
+    column navigationKey=routeKey navigationScroll="vertical-bar-scroll" hatch="navigation-bar" data-vertical-bar=behavior data-vertical-bar-compression=compression id="vertical-bar-root" testId="vertical-bar-root" class=NavigationSurface:
+      header testId="vertical-bar-header":
+        text "Vertical bar" role="heading" aria-level=2
+        button "Compression" press=cycle testId="vertical-bar-compress"
+      scroll id="vertical-bar-scroll" testId="vertical-bar-scroll" flex=1 min-height=0:
+        column id="vertical-bar-first" testId="vertical-bar-first" padding=16 gap=12:
+          text "Switch bar layouts and check which edge UIKit reserves. Tap Compression to change which items get priority." testId="vertical-bar-intro"
+          button press=toggle buttonStyle="filled" aria-pressed=disabled align-self="flex-start" testId="vertical-bar-toggle":
+            text (disabled ? "Allow the vertical bar" : "Disable the vertical bar")
+          row gap=8:
+            text "Preference" flex=1
+            text behavior testId="vertical-bar-behavior"
+          row gap=8:
+            text "Compression" flex=1
+            text compression testId="vertical-bar-compression"
+          row gap=8:
+            text "Controller edge" flex=1
+            text edge testId="vertical-bar-edge"
+          row gap=8:
+            text "Content clears that edge" flex=1
+            text (edge == "unavailable" || edge == side ? "holds" : "differs") testId="vertical-bar-side-verdict"
+          NavigationReadings(name="vertical-bar", chain=chain, port=port, first=first)

@@ -141,3 +141,69 @@ pub(super) fn toolbar_follows_the_controller() -> Result<()> {
     assert_eq!(states[2]["toolbarHidden"], true);
     Ok(())
 }
+
+pub(super) fn vertical_bar_follows_the_controller() -> Result<()> {
+    let steps = [
+        json!({"press":"Disable the vertical bar","check-vertical":"yes","wait-for-clock":"settle"}),
+        json!({"press-bar":"Compression","wait-for-clock":"settle"}),
+        json!({"press-bar":"Compression","wait-for-clock":"settle"}),
+        json!({"press":"Allow the vertical bar","wait-for-clock":"settle"}),
+        json!({"press-bar":"Compression","wait-for-clock":"settle"}),
+        json!({"press":"Disable the vertical bar","wait-for-clock":"settle"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("Vertical", "/safe-areas/vertical-bar", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, index) in [0, 0, 1, 2, 2, 0, 0].into_iter().enumerate() {
+        let s = &states[i];
+        let disabled = matches!(i, 1..=3 | 6);
+        assert_eq!(
+            label(s, "vertical-bar-behavior")["text"],
+            if disabled { "disabled" } else { "automatic" }
+        );
+        assert_eq!(
+            label(s, "vertical-bar-compression")["text"],
+            ["automatic", "prefers-bar-items", "prefers-tab-bar"][index]
+        );
+        let guide = frame(&s["stack"]["contentFrame"]);
+        assert!(first_row(
+            guide,
+            frame(&label(s, "vertical-bar-intro")["frame"])
+        ));
+        for edge in ["top", "right", "bottom", "left"] {
+            assert_eq!(
+                label(s, &format!("vertical-bar-root-{edge}-verdict"))["text"],
+                "holds"
+            );
+        }
+        assert_eq!(label(s, "vertical-bar-side-verdict")["text"], "holds");
+        if s["verticalDisabled"].is_null() {
+            assert_eq!(label(s, "vertical-bar-edge")["text"], "unavailable");
+        } else {
+            assert_eq!(s["verticalDisabled"], disabled);
+            let native = states[0]["nativeCompression"][index].as_u64().unwrap();
+            assert_eq!(s["compression"], native);
+            let expected = if disabled {
+                json!(0)
+            } else {
+                states[0]["verticalEdge"].clone()
+            };
+            assert_eq!(s["verticalEdge"], expected);
+            assert_eq!(
+                label(s, "vertical-bar-edge")["text"],
+                ["unspecified", "leading", "trailing"][expected.as_u64().unwrap() as usize]
+            );
+            if !disabled {
+                check_guide(
+                    i,
+                    &states[0]["stack"]["contentFrame"],
+                    &s["stack"]["contentFrame"],
+                );
+            }
+        }
+    }
+    assert_eq!(states[7]["url"], "/combos");
+    assert_eq!(states[7]["verticalDisabled"], states[0]["verticalDisabled"]);
+    assert_eq!(states[7]["verticalEdge"], states[0]["verticalEdge"]);
+    Ok(())
+}

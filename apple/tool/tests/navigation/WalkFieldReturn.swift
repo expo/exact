@@ -337,6 +337,14 @@ extension FrameObserver {
     return ["Unavailable"]
   }
 
+  @MainActor func pressBarItem(_ name: String, _ nav: UINavigationController?) throws {
+    guard let items = nav?.topViewController?.navigationItem.rightBarButtonItems,
+      let item = items.first(where: { $0.title == name && $0.isEnabled }),
+      let action = item.primaryAction
+    else { throw NSError(domain: "missing trailing bar action: \(name)", code: 1) }
+    action.performWithSender(item, target: nil)
+  }
+
   @MainActor func walkOffset(_ value: String, _ scroll: UIScrollView) -> CGFloat? {
     guard value == "end" else { return Double(value).map { CGFloat($0) } }
     let inset = scroll.adjustedContentInset
@@ -347,6 +355,26 @@ extension FrameObserver {
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-vertical"] != nil, #available(iOS 27.1, *),
+      let page = h.navigation.values.first(where: {
+        $0.viewIfLoaded?.window === window && !$0.view.isHidden
+      })?.topViewController
+    {
+      if walk.isEmpty {
+        // A phone without a vertical bar can keep automatic for every request.
+        let reference = UINavigationItem()
+        let choices: [UIVerticalBarCompressionBehavior] = [
+          .automatic, .prefersBarItems, .prefersTabBar,
+        ]
+        reading["nativeCompression"] = choices.map {
+          reference.verticalBarCompressionBehavior = $0
+          return reference.verticalBarCompressionBehavior.rawValue
+        }
+      }
+      reading["verticalDisabled"] = page.preferredVerticalBarBehavior == .disabled
+      reading["compression"] = page.navigationItem.verticalBarCompressionBehavior.rawValue
+      reading["verticalEdge"] = page.traitCollection.verticalBarEdge.rawValue
+    }
     if steps.first?["check-toolbar"] != nil,
       let nav = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
