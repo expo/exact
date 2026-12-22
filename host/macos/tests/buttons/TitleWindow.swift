@@ -56,6 +56,9 @@ extension ExactMacAppDelegate {
     click("box", at: point("caption"), expecting: "-LBBPLPB")
     click("painted", at: point("painted"), expecting: "-LBBPLPBP")
     checkClose()
+    window.titlebarAppearsTransparent = false
+    precondition(host.contentHit(at: point("box")) == nil)
+    window.titlebarAppearsTransparent = true
     window.toolbar?.insertItem(withItemIdentifier: .space, at: 0)
     precondition(window.toolbar?.items.count == 1)
     precondition(host.contentHit(at: point("box")) == nil)

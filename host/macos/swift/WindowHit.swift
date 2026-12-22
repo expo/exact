@@ -17,10 +17,10 @@ extension NSView {
 
   fileprivate func windowHit(at point: NSPoint) -> NSView? {
     guard let window, var root = window.contentView else { return nil }
-    // AppKit updates the layout rect before a newly attached toolbar's items can take hits.
-    // An empty toolbar only makes room for the window buttons. The content owns that strip.
+    // AppKit updates the layout rect before the newly attached toolbar can take hits.
+    // An empty one in a transparent title bar leaves its strip to the content.
     if let bar = window.toolbar, bar.isVisible, !window.contentLayoutRect.contains(point),
-      !bar.items.isEmpty
+      !window.titlebarAppearsTransparent || !bar.items.isEmpty
     {
       return nil
     }
