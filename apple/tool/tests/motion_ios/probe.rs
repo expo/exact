@@ -692,6 +692,9 @@ enum GestureSessionHost {{
   }}
 }}
 {gesture_hooks}
+@MainActor func keyframeShadows(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
+  outerShadowLayers(view, id)
+}}
 @MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
   view.outerShadows[id] ?? []
 }}
@@ -781,6 +784,7 @@ func runProbe() {{
   let snap = Snapshot()
   session.snapshot = snap
   checkKeyframeShadows(session, snap, enterWire, pausedWire, negDelayExpiredWire, premulBgWire)
+  let host = MotionHost.attached(to: session)!
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -808,7 +812,7 @@ func runProbe() {{
       session.retireMotion(id)
     }} else {{
       session.views[id] = nil
-      session.resetRecycledMotionView(id, detached)
+      host.resetRecycled(id, detached, on: session)
     }}
     for layer in targets {{
       let track = layer.queued[key]
@@ -819,7 +823,7 @@ func runProbe() {{
     let extra = CABasicAnimation(keyPath: "position")
     extra.duration = 1
     paint.add(extra, forKey: "existing")
-    session.resetPooledMotionLayer(paint)
+    host.resetPooledLayer(paint)
     check(paint.animation(forKey: "existing") == nil, "pooling must remove unrelated animations")
     if targets.contains(paint) {{
       check(paint.animation(forKey: key) is CABasicAnimation,
@@ -912,7 +916,7 @@ func runProbe() {{
 
   // --- 2. Row Recycling cleans BOTH view.layer AND paintLayer + evicts paintCache ---
   triggerEvent(control, .touchDown)
-  session.resetRecycledMotionView(btnId, control)
+  host.resetRecycled(btnId, control, on: session)
   check(control.layer.animation(forKey: "exact.press.opacity") == nil, "resetRecycled clears view press anim")
   check(paintLayer.animation(forKey: "exact.press.opacity") == nil, "resetRecycled clears paintLayer press anim")
   check(CATransform3DIsIdentity(paintLayer.transform), "resetRecycled resets paintLayer transform")
@@ -952,7 +956,6 @@ func runProbe() {{
   session.syncMotionApply([heroId])
   check(latePaint.animation(forKey: "exact.keyframe.0.opacity") != nil, "late-created paintLayer must receive running keyframe animations")
 
-  let host = MotionHost.attached(to: session)!
   if let animObj = hero.layer.animation(forKey: "exact.keyframe.0.opacity"),
     let delegate = animObj.delegate
   {{
@@ -1117,8 +1120,8 @@ func runProbe() {{
 
   // --- 6. Round-2 Regression: Recycle / Retire / Pool prunes attached activeGhosts (Neon P1) ---
   check(host.activeGhostCount == 1 && ghostLayer!.superlayer === parentView.layer, "ghost currently attached to parentView.layer")
-  session.resetRecycledMotionView(parentId, parentView)
-  check(host.activeGhostCount == 0, "resetRecycledMotionView on parent must strip attached activeGhosts, got \(host.activeGhostCount)")
+  host.resetRecycled(parentId, parentView, on: session)
+  check(host.activeGhostCount == 0, "recycling the parent must remove its exit ghosts, got \(host.activeGhostCount)")
   check(ghostLayer!.superlayer == nil, "pruned ghost must be removed from recycled parent superlayer")
 
   // Also test non-departing retire on parent strips attached ghosts:
@@ -1149,13 +1152,13 @@ func runProbe() {{
   retireParent.removeFromSuperview()
   session.views.removeValue(forKey: retireParentId)
 
-  // Also test resetPooledMotionLayer strips animations + ghosts on a pooled CALayer:
+  // A recycled layer must lose animations and exit ghosts together.
   let pooledLayer = CALayer()
   let dummyLayerAnim = CABasicAnimation(keyPath: "opacity")
   dummyLayerAnim.duration = 5.0
   pooledLayer.add(dummyLayerAnim, forKey: "stale.anim")
-  session.resetPooledMotionLayer(pooledLayer)
-  check(pooledLayer.animationKeys() == nil, "resetPooledMotionLayer must clear animations on pooled layer")
+  host.resetPooledLayer(pooledLayer)
+  check(pooledLayer.animationKeys() == nil, "pooling must clear the layer’s animations")
 
   // --- 7. Round-2 Regression: Exiting <image> captures non-blank pixels before retireImage (Neon P1) ---
   let imgId: UInt32 = 36
@@ -1185,7 +1188,7 @@ func runProbe() {{
   check(px.0 > 200 && px.1 < 30 && px.2 < 30 && px.3 > 200, "image exit ghost must capture non-blank red pixels, got \(px)")
   imgView.removeFromSuperview()
   session.views.removeValue(forKey: imgId)
-  session.resetRecycledMotionView(0, session)
+  host.resetRecycled(0, session, on: session)
 
   // Parent-removed, off-window, and 2048px giant ghost checks:
   let childId: UInt32 = 31
@@ -1402,8 +1405,8 @@ func runProbe() {{
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
 
   // Clean detach releases host and removes all active ghosts.
-  session.detachMotionHost()
-  check(MotionHost.attached(to: session) == nil, "detachMotionHost must release MotionHost")
+  MotionHost.detach(from: session)
+  check(MotionHost.attached(to: session) == nil, "detaching must release MotionHost")
 
   print("MOTION_PROBE_OK")
 }}
@@ -1421,6 +1424,7 @@ MainActor.assumeIsolated {{ runProbe() }}
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
     let shadow_exit = repo_root().join("apple/motion/ShadowExit.swift");
+    let shadows = repo_root().join("apple/motion/ShadowKeyframes.swift");
     let motion_keyframes = repo_root().join("apple/motion/MotionKeyframes.swift");
     let sdk = sim_sdk();
     let target = sim_target();
@@ -1454,7 +1458,12 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .unwrap(),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
+            shadows.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
+            repo_root()
+                .join("apple/motion/GroupedMotion.swift")
+                .to_str()
+                .unwrap(),
         ])
         .output()
         .expect("run swiftc");

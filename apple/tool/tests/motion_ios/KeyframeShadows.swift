@@ -5,17 +5,20 @@ func checkKeyframeShadows(
   _ session: SessionView, _ snap: Snapshot, _ running: String, _ paused: String,
   _ filled: String, _ background: String
 ) {
-  for id: UInt32 in [501, 502] {
+  for id: UInt32 in [503, 501, 502] {
+    let nested = id == 503
     let paint = CALayer()
     var shadows = [CALayer(), CALayer()]
     for layer in shadows + [paint] { session.layer.addSublayer(layer) }
     session.layers[id] = paint
     session.outerShadows[id] = shadows
-    if id == 501 {
+    if id != 502 {
       let view = UIView()
       session.addSubview(view)
       session.views[id] = view
+      if nested { view.layer.addSublayer(paint) }
     }
+    let face = session.views[id]?.layer ?? paint
     snap.nodes[id] = ExactSceneNode(node: id, generation: 1, width: 80, height: 80)
     snap.keyframeAnims[id] = ExactSceneKeyframeAnim(node: id, flags: 1)
     func play(_ wire: String) {
@@ -25,13 +28,16 @@ func checkKeyframeShadows(
 
     play(running)
     let late = CALayer()
-    inheritShadowKeyframes(paint, late)
-    session.layer.insertSublayer(late, below: paint)
+    inheritShadowKeyframes(face, late)
+    session.layer.insertSublayer(late, below: face)
     shadows.append(late)
     session.outerShadows[id] = shadows
     for path in ["opacity", "transform.translation.y"] {
       let key = "exact.keyframe.0." + path
-      let track = paint.animation(forKey: key) as? CAKeyframeAnimation
+      let track = face.animation(forKey: key) as? CAKeyframeAnimation
+      if nested {
+        check(paint.animation(forKey: key) == nil, "nested paint repeats the running \(path)")
+      }
       for shadow in shadows {
         let copy = shadow.animation(forKey: key) as? CAKeyframeAnimation
         let values = track?.values as? [NSNumber]
@@ -43,6 +49,12 @@ func checkKeyframeShadows(
       }
     }
     play(paused)
+    if nested {
+      check(
+        abs(face.opacity * paint.opacity - 0.5) < 0.001
+          && abs(face.transform.m42 + paint.transform.m42 - 20) < 0.001,
+        "nested paint must inherit opacity and translation exactly once")
+    }
     for shadow in shadows {
       check(
         shadow.animationKeys()?.isEmpty != false && abs(shadow.opacity - 0.5) < 0.001
