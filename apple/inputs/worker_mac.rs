@@ -344,6 +344,11 @@ impl WorkerCore {
                 let request = (request != 0).then_some(request);
                 match kind {
                     NativeEvent::Contextmenu => menu = request,
+                    // An activated shortcut carries the ordered key request above its focus interval.
+                    #[cfg(exact_mac_text_export)]
+                    NativeEvent::Activate if request.is_some_and(|r| r >> 32 != 0) => {
+                        self.requests.shortcut = request.map(|r| r >> 32);
+                    }
                     // Even a stale listener must release the following key.
                     NativeEvent::Key if request.is_some() => self.requests.shortcut = request,
                     _ => {}

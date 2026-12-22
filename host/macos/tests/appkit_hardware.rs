@@ -208,7 +208,7 @@ fn build_floor_app(out_dir: &Path) -> (PathBuf, PathBuf) {
             ws.join("apple/include").to_str().unwrap(),
             "-framework",
             "AppKit",
-            ws.join("host/macos/bench/floor.swift").to_str().unwrap(),
+            ws.join("host/macos/tests/floor.swift").to_str().unwrap(),
             clock_o.to_str().unwrap(),
             "-o",
             exec.to_str().unwrap(),
@@ -1319,6 +1319,9 @@ fn build_window_fixture(
         compile.arg(path);
     }
     let mut links = work.join("Links.swift");
+    if name == "TextExport" {
+        links = export::isolated_panel(&links, &root);
+    }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
         let counted = source
@@ -1453,6 +1456,7 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
 #[path = "mail/field_input.rs"]
 mod field_input;
 
+mod export;
 mod mail;
 
 #[path = "reader/mod.rs"]

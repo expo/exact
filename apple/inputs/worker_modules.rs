@@ -22,8 +22,9 @@ pub(super) fn gesture(event: &Event) -> bool {
         Event::Native {
             kind: exact_scene::NativeEvent::Activate,
             ref value,
+            request,
             ..
-        } if !value.is_empty() => true,
+        } if !value.is_empty() || cfg!(exact_mac_text_export) && request != 0 => true,
         _ => false,
     }
 }
