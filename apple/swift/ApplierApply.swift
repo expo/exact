@@ -1275,7 +1275,9 @@ extension SessionView {
         }
         var resolved = stripBacking(object, backing)
         #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
-          if object is SceneScroll {
+          if object is SceneScroll
+            || (object is SceneBox && target is SceneContent && target.tag == object.tag)
+          {
             resolved = titleBacking(id, target, resolved)
           }
         #endif
