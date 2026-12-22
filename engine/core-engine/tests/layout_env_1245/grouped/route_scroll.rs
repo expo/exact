@@ -448,3 +448,94 @@ component App:
         }
     }
 }
+
+#[test]
+fn opening_gap_follows_the_first_visible_section() {
+    let source = r#"
+routes nav:
+  home "/"
+component App:
+  state custom = false
+  action toggle:
+    custom = !custom
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner":
+          list listStyle="grouped" height=400 testId="list":
+            section display="none":
+              row height=52
+            if custom:
+              section testId="lead":
+                row height=52
+            for k in range(64) key=k:
+              section testId=`place-${k}`:
+                row height=52 testId=`row-${k}`
+            section testId="tail" margin-top=46:
+              row height=52
+          button "Toggle" testId="toggle" press=toggle
+"#;
+    let plan = compile(source);
+    let mut engine = uikit(&plan, host(sample_at(400., 669.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let mut report = OwnerSample {
+        width: 400.,
+        height: 669.,
+        safe_area: SafeAreaInsets {
+            top: 106.,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        engine.update_controller(owner, report, None, [20., 20.]),
+        Verdict::Accepted
+    );
+    for step in 0..3 {
+        if step != 0 {
+            press_toggle(&mut engine);
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let row = node_id(&mut engine, "row-0");
+        let card = scene.parent(row).unwrap();
+        let paint = scene.row::<exact_scene::Paint>(card).unwrap().0;
+        assert_eq!([paint.top, paint.bottom], [1.; 2]);
+        assert_eq!(scene.window_frame(row), scene.window_frame(card));
+        let mut y = node_frame(&mut engine, &scene, "list").1;
+        if step == 1 {
+            let (_, top, _, height) = node_frame(&mut engine, &scene, "lead");
+            assert_eq!(top, y);
+            y += height + 35.;
+        }
+        for k in 0..64 {
+            let (_, top, _, height) = node_frame(&mut engine, &scene, &format!("place-{k}"));
+            assert_eq!(
+                top - y,
+                if k == 0 { 0. } else { 35. },
+                "step {step} row {k}"
+            );
+            y = top + height;
+        }
+        let tail = node_frame(&mut engine, &scene, "tail").1;
+        assert_eq!(tail - y, 46.);
+        let pass = engine.viewport_layout_pass();
+        assert_eq!(
+            engine.update_controller(owner, report, None, [20., 20.]),
+            Verdict::Idle
+        );
+        assert_eq!(engine.viewport_layout_pass(), pass);
+        report.safe_area.top -= 8.;
+        assert_eq!(
+            engine.update_controller(owner, report, None, [20., 20.]),
+            Verdict::Accepted
+        );
+        let work = engine.work().unwrap().1;
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "tail").1, tail);
+        assert_eq!(work.host_measurements, 0);
+        assert!(work.child_visits <= 4, "{} visits", work.child_visits);
+    }
+}
