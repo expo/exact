@@ -149,6 +149,7 @@ selection_flags! {
         clipboard_writer: false = exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         shortcut_rows: false,
+        button_hints: false,
         invokers: true,
         arrangement: false,
         hatches: false,
