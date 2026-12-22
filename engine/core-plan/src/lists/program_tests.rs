@@ -108,7 +108,7 @@ fn seeded_live_rows_reject_ambiguous_data_and_old_inputs() {
             "  state picked",
             &format!("  state colors = {data}\n  state picked"),
         );
-    let program = build(&source).unwrap();
+    let program = build(&source.replace("${i}", "${i + 1}")).unwrap();
     let values = |items: &[&str]| Value::list(items.iter().map(|s| Value::from(*s)).collect());
     let a = values(&["#123", "#456"]);
     let b = values(&["#456", "#123"]);
@@ -131,6 +131,8 @@ fn seeded_live_rows_reject_ambiguous_data_and_old_inputs() {
     assert!(program.current(&first, |_| Some(&a)).is_none());
     assert!(program.current(&next, |_| Some(&b)).is_some());
     assert_eq!(next.fill(0), 0x445566ff);
+    assert_eq!(next.rows[0].caption, "Seat 1 • open");
+    assert_eq!(first.rows[1].caption, "Seat 2 • open");
     assert!(read(&values(&["#abc", "#abc"])).is_none());
     assert!(read(&values(&["#123", "invalid"])).is_none());
     assert!(read(&values(&[])).is_none());
@@ -200,15 +202,17 @@ fn seeded_caption_alphabet_tracks_the_displayed_text() {
 fn seeded_row_expansion_keeps_each_raw_name_and_renders_every_index() {
     let template = [
         Part::Text("Seat ".into()),
-        Part::Index,
+        Part::Index(0),
         Part::Text(" ".into()),
-        Part::Item,
-        Part::Index,
+        Part::Column(Column::Item),
+        Part::Index(0),
     ];
     let cases = [
         "A", "   B\t ", "C界", "D", "\u{a0}א", "F", "G", "H", "I", "J", "K",
     ];
-    let rows = expand(&template, Some(0xffffffff), cases.into_iter().map(Some)).unwrap();
+    let literal = |s| Some(Input::Literal(s));
+    let white = Fill::Constant(0xffffffff);
+    let rows = expand(&template, white, cases.into_iter().map(literal)).unwrap();
     assert_eq!(rows[0].caption, "Seat 0 A0");
     assert_eq!(rows[1].caption, "Seat 1 B 1");
     assert_eq!(rows[1].name(), "Seat 1    B\t 1");
@@ -216,16 +220,99 @@ fn seeded_row_expansion_keeps_each_raw_name_and_renders_every_index() {
     assert_eq!(rows[4].caption, "Seat 4 \u{a0}א4");
     assert_eq!(rows[10].name(), "Seat 10 K10");
     let long = format!("  {}  ", "x".repeat(257));
-    let items = [Some(long.as_str()), Some("ok")];
-    let more = expand(&[Part::Item], Some(0xffffffff), items.into_iter()).unwrap();
+    let items = [literal(long.as_str()), literal("ok")];
+    let more = expand(&[Part::Column(Column::Item)], white, items.into_iter()).unwrap();
     assert_eq!(more[0].name(), long);
     assert_eq!(more[0].caption, "x".repeat(257));
     assert_eq!(more[1].name(), "ok");
     assert!(rows[1].basic_latin && !rows[2].basic_latin);
-    assert!(expand(
-        &template,
-        Some(0xffffffff),
-        [Some("A"), Some("\0")].into_iter()
-    )
-    .is_none());
+    assert!(expand(&template, white, [literal("A"), literal("\0")].into_iter()).is_none());
+}
+
+#[test]
+fn seeded_numbered_caption_offsets_only_the_printed_index() {
+    let source = LIST.replace("Seat ${i}", "Seat  ${i + 1} of ${i + 30}, row ${i}");
+    let plan = contract::compile(&source).unwrap();
+    let first = Opening::lower(&plan).expect("compile the numbered caption");
+    assert_eq!(first.table.rows[0].name(), "Seat  1 of 30, row 0 • open");
+    let program = Program::compile(&plan).unwrap();
+    let picked = program.snapshot(|_| Some(&Value::Number(1.))).unwrap();
+    assert_eq!(picked.rows[1].caption, "Seat 2 of 31, row 1 • open");
+    assert_eq!(picked.fill(0), 0xaabbccff);
+    assert_eq!(picked.fill(1), 0xff0000ff);
+    assert_eq!(picked.rows[2].name(), "Seat  3 of 32, row 2 • open");
+    for expr in ["i + picked", "i + 0.5", "i * 2", "i + 4294967296"] {
+        let other = LIST.replace("${i}", &format!("${{{expr}}}"));
+        assert!(build(&other).is_none(), "{expr}");
+    }
+}
+
+const RECORDS: &str = r##"type Room = {
+  title: string,
+  code: string,
+  ink: string,
+}
+component Board:
+  state rooms: Room[] = [Room(title="North", code="n", ink="#abc"), Room(title="South", code="s", ink="#def")]
+  state picked = -1
+  action choose(i: number):
+    picked = i
+  view:
+    list virtualized=true listStyle="none" estimated-item-height=40 width="100%" height="100%":
+      for room, i in rooms key=room.code:
+        button display="flex" press=choose(i) width="100%" height=40 flex-shrink=0 appearance="none" align-items="center" justify-content="center" background-color=(picked == i ? "#ff0000" : room.ink):
+          text `${i + 1} ${room.title}` color="#fff" font-size=14 text-align="center"
+"##;
+
+#[test]
+fn seeded_record_rows_require_a_unique_key_and_exact_projection() {
+    let program = build(RECORDS).expect("compile the committed record list");
+    let row = |title: &str, code: &str, ink: &str| {
+        Value::record(vec![title.into(), code.into(), ink.into()])
+    };
+    let read = |items: &Value, picked: &Value| {
+        program.snapshot(|name| match name {
+            "rooms" => Some(items),
+            "picked" => Some(picked),
+            _ => None,
+        })
+    };
+    let open = Value::Number(-1.);
+    let items = Value::list(vec![row("Hall", "a", "#abc"), row("Hall", "b", "#123")]);
+    let first = read(&items, &open).unwrap();
+    assert!(first.live);
+    let key = first.row_key(&row("Hall", "a", "#abc")).unwrap();
+    assert!(!key.matches(&row("Hall", "b", "#abc")));
+    assert!(key.matches(&row("Renamed", "a", "#def")));
+    assert_eq!(first.rows[0].caption, "1 Hall");
+    assert_eq!(first.rows[1].caption, "2 Hall");
+    assert_eq!(first.fill(1), 0x112233ff);
+    let selected = read(&items, &Value::Number(1.)).unwrap();
+    assert!(Arc::ptr_eq(&first.rows, &selected.rows));
+    assert_eq!(selected.fill(1), 0xff0000ff);
+
+    let changed = Value::list(vec![
+        row("South  wing", "b", "#def"),
+        row("Hall", "a", "#abc"),
+    ]);
+    assert!(program.current(&first, |_| Some(&changed)).is_none());
+    let next = read(&changed, &open).unwrap();
+    assert_eq!(next.rows[0].caption, "1 South wing");
+    assert_eq!(next.rows[0].name(), "1 South  wing");
+    assert_eq!(next.fill(0), 0xddeeffff);
+    assert!(program.current(&first, |_| Some(&items)).is_none());
+
+    for bad in [
+        row("Other", "a", "#000"),
+        row("Other", "b", "#0008"),
+        row("Other", "b", &format!("#fff{}", " ".repeat((4 << 20) - 4))),
+        Value::record(vec![Value::Number(0.), "b".into(), "#123".into()]),
+        Value::record(vec!["missing".into()]),
+        "scalar".into(),
+    ] {
+        assert!(read(&Value::list(vec![row("Hall", "a", "#abc"), bad]), &open).is_none());
+    }
+    assert!(build(&RECORDS.replace("key=room.code", "key=i")).is_none());
+    assert!(build(&RECORDS.replace("key=room.code", "key=`id-${room.code}`")).is_none());
+    assert!(build(&RECORDS.replace("room.ink)", "\"#abc\")")).is_some());
 }

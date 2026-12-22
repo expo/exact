@@ -5,7 +5,7 @@ use exact_core::layout_seam::OwnerBlock;
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct PaneQuery {
     pub size: [Option<i32>; 2],
-    pub minimum_margins: Option<[i32; 2]>,
+    pub minimum_margins: Option<[i32; 3]>,
     pub bar: [i32; 2],
 }
 
@@ -87,6 +87,21 @@ impl CoreLayoutDriver {
         }
     }
 
+    // A header projected into the native bar is absent from the content hierarchy.
+    fn first_content_child(&self, node: &NodeMeta) -> bool {
+        let tree = self.job.tree();
+        match node.key.and_then(|key| tree.child_index(key)) {
+            Some(0) => true,
+            Some(1) if !self.covered.is_empty() => node
+                .parent
+                .and_then(|parent| self.key_of(parent))
+                .and_then(|parent| tree.children(parent).first())
+                .and_then(|first| self.key_to_slot.find(first))
+                .is_some_and(|first| self.covered.contains(first)),
+            _ => false,
+        }
+    }
+
     // Pane constraints are fixed before layout. A fitted axis reads the
     // next fixed ancestor, even through an intervening scroll view.
     pub(super) async fn refresh_queries(
@@ -102,14 +117,15 @@ impl CoreLayoutDriver {
         };
         let mut changed = Vec::new();
         let cache_ancestors = state.queries.len() > 1;
-        let mut cache: HashMap<SlotId, (PaneQuery, Option<SlotId>, bool)> = HashMap::default();
+        let mut cache = HashMap::<SlotId, _>::default();
         let mut ports = BTreeMap::new();
         let mut chain = Vec::new();
         for (&slot, &old) in &state.queries {
             slices.charge().await;
             let mut query = PaneQuery::default();
             let mut port = None;
-            let mut local = false;
+            let mut local = None;
+            let mut first = false;
             if !state.containers.is_empty() {
                 let mut inline = [(slot, None); 16];
                 let mut len = 0usize;
@@ -117,7 +133,7 @@ impl CoreLayoutDriver {
                 while let Some(id) = at {
                     slices.charge().await;
                     if let Some(&known) = cache.get(&id) {
-                        (query, port, local) = known;
+                        (query, port, local, first) = known;
                         break;
                     }
                     let declared = state.containers.get(&id).copied();
@@ -142,25 +158,34 @@ impl CoreLayoutDriver {
                         query.size = [Some(w), h.or(query.size[1])];
                         // Only a fitted height can inherit through a nearer pane.
                         let owner = state.owners.get(&id);
-                        query.minimum_margins = owner.and_then(|o| o.minimum_margins);
-                        local = owner.is_some_and(|o| o.grouped_card_floor.is_some());
+                        query.minimum_margins = owner.and_then(|o| {
+                            o.minimum_margins.map(|[l, r]| [l, r, o.first_section_top])
+                        });
+                        local = owner.filter(|o| o.minimum_margins.is_some());
+                        first = local
+                            .is_some_and(|o| o.first_section_top == 0 && o.title_scroll.is_none());
                         port = None;
                         query.bar = owner.map_or([0; 2], |o| o.bar);
                     }
-                    if local
-                        && self
-                            .nodes
-                            .find(&slot_key(id))
-                            .is_some_and(|m| m.kind == LayoutKind::Scroll)
-                    {
-                        port = Some(id);
+                    if let Some(owner) = local {
+                        let node = self.nodes.find(&slot_key(id)).ok_or(CoreFault::StaleSlot)?;
+                        if first && declared.is_none() {
+                            first = self.first_content_child(node);
+                        }
+                        if node.kind == LayoutKind::Scroll {
+                            if let Some(margins) = &mut query.minimum_margins {
+                                margins[2] = owner.section_top(id, first);
+                            }
+                            first = false;
+                            port = owner.grouped_card_floor.map(|_| id);
+                        }
                     }
                     if cache_ancestors {
-                        cache.insert(id, (query, port, local));
+                        cache.insert(id, (query, port, local, first));
                     }
                 }
             }
-            if let (Some(list), Some([left, right])) = (port, query.minimum_margins) {
+            if let (Some(list), Some([left, right, top])) = (port, query.minimum_margins) {
                 if self
                     .nodes
                     .find(&slot_key(slot))
@@ -168,13 +193,14 @@ impl CoreLayoutDriver {
                 {
                     let [l, r] = state.card_ports.get(&list).copied().unwrap_or_default();
                     ports.insert(list, [l, r]);
-                    query.minimum_margins = Some([(left - l).max(0), (right - r).max(0)]);
+                    query.minimum_margins = Some([(left - l).max(0), (right - r).max(0), top]);
                 }
             }
             if query != old {
                 changed.push((slot, query));
             }
         }
+        drop(cache);
         if state.card_ports != ports {
             Rc::make_mut(self.observations.as_mut().unwrap()).card_ports = ports;
         }
@@ -442,6 +468,8 @@ impl CoreLayoutDriver {
             bar: [0; 2],
             reserved: 0,
             minimum_margins: None,
+            first_section_top: 0,
+            title_scroll: None,
             grouped_card_floor: None,
             regions: observations
                 .readers
