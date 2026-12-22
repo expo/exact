@@ -82,6 +82,8 @@ fn run() -> Result<()> {
             let (count, min_sdk) = stage_hybrid(&plan, Path::new(app_dir), Path::new(out_dir))?;
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
+            let inputs = exact_android_tool::uses_single_line_inputs(&plan);
+            println!("single_line_inputs={}", u8::from(inputs));
             println!("child_order={}", u8::from(needs_child_order(&plan)));
         }
         #[cfg(windows)]

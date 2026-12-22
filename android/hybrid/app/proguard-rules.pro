@@ -38,6 +38,9 @@
     public static native <methods>;
     public static <methods>;
 }
+-keep class exact.android.images.ImageNative {
+    public static native <methods>;
+}
 -keep class exact.android.PlacementNative {
     public static native <methods>;
 }
