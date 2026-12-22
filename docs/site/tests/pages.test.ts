@@ -196,6 +196,21 @@ test('a page nests below a guide only when it is one of the pages the guide was 
   expect(bySection(listed, p => p.path, () => '')).toBe('## Home\n\n- [/](/)'.concat('\n- [/docs](/docs)\n\n## Learn\n\n- [/guide](/guide)\n    - [/guide/install](/guide/install)\n- [/guide/faq](/guide/faq)'));
 });
 
+test('every Latest guide has a link from another Latest page in Markdown', async () => {
+  const guides = latestPages.filter(page => page.path.startsWith('/docs/'));
+  const unlinked = new Set(guides.map(page => `${siteConfig.origin}${page.path}.md`));
+  for (const { path } of latestPages) {
+    const file = path === '/' ? 'index.md' : `${path.slice(1)}.md`;
+    const markdown = await Bun.file(resolve(site, 'dist.pages', file)).text();
+    marked.walkTokens(marked.lexer(markdown), token => {
+      if (token.type !== 'link') return;
+      const target = token.href.split('#')[0];
+      if (target !== `${siteConfig.origin}/${file}`) unlinked.delete(target);
+    });
+  }
+  expect([...unlinked]).toEqual([]);
+});
+
 test('every recipe has a Markdown prompt that names its source', async () => {
   const problems: string[] = [];
   for (const page of pages.filter(page => page.version === 'exact2' && page.section === 'Recipes')) {
@@ -381,7 +396,8 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
     const { pathname } = new URL(entry.url);
     expect([pathname, (await fetch(origin + pathname)).status]).toEqual([pathname, pathname === '/ask' ? 400 : 200]);
   }
-  expect(body.entries.find((entry: { identifier: string }) => entry.identifier.endsWith(':ask'))?.description).toContain('stop words');
+  expect(body.entries[3]).toMatchObject({ type: 'text/markdown', url: `${siteConfig.origin}/docs/agents/contract-card.md` });
+  expect(body.entries[4]).toMatchObject({ type: 'application/json', url: `${siteConfig.origin}/ask`, description: expect.stringContaining('stop words') });
   expect(body.entries.at(-1)).toMatchObject({ type: 'application/mcp-server-card+json', url: `${siteConfig.origin}/mcp/server-card` });
 });
 
