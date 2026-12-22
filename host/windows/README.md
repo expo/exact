@@ -227,7 +227,12 @@ Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
 When neither slider has focus, Left and Right skip ten seconds.
-Each skip starts from the time on the screen, even if the decoder
+Press 0 to return to the start, 5 for halfway or 9 for 90 percent.
+Each digit jumps to that tenth of the track, rounded down to a whole
+second. Use the number pad with Num Lock on or a key that produces
+the digit without Shift. A jump keeps the track paused or playing.
+
+Each ten-second skip starts from the time on the screen, even if the decoder
 is still catching up. The timeline and buttons work while paused too.
 Player aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
@@ -513,8 +518,16 @@ Editing the draft cancels the preview. **Save .json** opens a picker
 for a new file. It contains the displayed pairs in plain text and
 excludes your draft. Open it in [Chat](#read-a-conversation-offline)
 to read and search the conversation after you close Local Chat.
-Each message must fit in 16,384 UTF-16 units with no nulls. The
-complete JSON file must fit in 64 KiB.
+
+To edit the conversation in [Notes](#open-a-markdown-note), choose
+**Use Markdown** and then **Save .md**. Local Chat puts the original
+messages under **You** and **Assistant** headings. Messages can contain
+their own headings and links. Check the selected pairs before saving.
+**Use JSON** switches back without changing the selection. Reopening
+Export chat starts in JSON.
+
+Both formats accept messages of up to 16,384 UTF-16 units with no
+nulls. The complete file must fit in 64 KiB including formatting.
 
 A slow model can exceed the default 15-second request limit. Streaming
 allows a minute of inactivity and up to 20,000 UTF-16 units of text.
@@ -776,6 +789,9 @@ change. Choose **Save a copy** to keep the expanded table.
 [TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
 references such as `=B2*C2`, and sums such as `=SUM(D2:D7)`. Arithmetic
 supports parentheses, addition, subtraction, multiplication and division.
+Use `%` inside a formula to divide the preceding value by 100. It binds
+before multiplication and division, so `=5/25%` gives 20. Enter `=25%`
+for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
@@ -869,7 +885,7 @@ ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
-to each sale and refund. In E2, `=ROUND(D2*4.5/100,2)` rounds 0.585 to
+to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
 0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
 total sales instead gives 1.17. To rebuild the fees, clear E3 and E4,
 select E2 through E4 and press Ctrl+D.
@@ -1138,11 +1154,15 @@ Changing order clears the selection and keeps your filter and search.
 For text searches, it reads the files on the new first page.
 Back restores the parent folder's page and order.
 
-Choose **Largest on page** to put the biggest files at the top of
-the current page. Folders follow the files. Choose it again to return
-to name order. A single selection and its preview stay open. Changing
-the sort clears a group selection. Each page still contains the same
-names. To compare files across pages, narrow the folder search to
+Choose **Newest on page** to see recently modified files first, with
+their dates and times in UTC. Files with unknown dates follow dated
+files. Press F5 to pick up changes made since the page opened.
+Choose **Largest on page** to see the biggest files first.
+
+Both sorts put folders after files. Choose the active sort again to
+return to name order. A single selection and its preview stay open.
+Changing the sort clears a group selection. Each page still contains
+the same names. To compare files across pages, narrow the folder search to
 128 results or fewer. Text results and **All names** stay in name order.
 
 Press Ctrl+F or click **Filter names** and type part of a name. The
@@ -1617,8 +1637,13 @@ the chosen key and call `close()`. Treat a missing result as cancellation.
 Validate the returned key against the original choices before using it.
 The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
 
-Pointer release, Enter and Space can return any offered key. To add
-one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
+Pointer release, Enter and Space can return any offered key. With
+`button-access` and `Sources::COMMAND_BUTTONS`, UI Automation can
+also invoke a visible button to accept a choice. Moving focus alone
+cannot return a choice. In Notes the Open button names the note and
+the matching line. A new search retires the old button.
+
+To add one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
 letter and the only key the shortcut may return. In Notes the binding
 is `Some(&('n', "new"))`. The [New note button](../../apps/notes/document/search.contract)
 declares `aria-keyshortcuts="Control+N"` and returns `"new"`.

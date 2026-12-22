@@ -153,6 +153,8 @@ fn resolve(notes: Vec<SelectedNote>, choice: &str) -> Option<(SelectedNote, usiz
 impl Sources for Selection {
     const NAMES: &'static [&'static str] = &["selectedNotes"];
     const SINGLE_INPUT: bool = true;
+    const COMMAND_BUTTONS: bool = true;
+    const SCROLL_BUTTONS: bool = true;
     const PICKER_SHORTCUT: Option<&'static (char, &'static str)> = Some(&('n', "new"));
 }
 

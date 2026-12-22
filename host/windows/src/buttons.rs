@@ -85,7 +85,7 @@ impl Watch {
 
 pub(super) struct Request {
     id: Id,
-    focus: bool,
+    pub(super) focus: bool,
 }
 
 impl Request {
