@@ -536,11 +536,7 @@ final class SessionView: SessionViewBase {
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
-    case 3:
-      let prevId = activeFocusedMacNodeId()
-      let owner = macInputWindow(self)
-      _ = owner?.makeFirstResponder(owner === window ? self : nil)
-      if let prevId { deliverMacNodeFocus(prevId, focused: false) }
+    case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
   }
@@ -616,6 +612,13 @@ final class SessionView: SessionViewBase {
     if postAppNativeEvent(session, target, wire, "", snapshot) {
       take()
     }
+  }
+
+  @discardableResult func blurMacNode(_ nodeId: UInt32?) -> Bool {
+    let owner = macInputWindow(self)
+    guard owner?.makeFirstResponder(owner === window ? self : nil) == true else { return false }
+    if let nodeId { deliverMacNodeFocus(nodeId, focused: false) }
+    return true
   }
 
   func presentRefusal(_ message: String) {
