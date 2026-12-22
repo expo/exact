@@ -216,9 +216,11 @@ pub(super) fn record_flex_child_obs(
         max_content: it.clamp(0, it.nat_w + it.edges[0]),
     });
     main_ok |= intrinsic_main;
+    // A container's fitted width comes from intrinsic widths this record cannot recheck.
+    let fitted_container = a == 1 && it.is_container() && !it.stretch() && !it.size[0].is_some();
     let cross_ok = final_space.fixed[b].is_none()
-        || it.cross_known.is_some()
-        || (single_line && c_inner[b].is_some());
+        || (!fitted_container
+            && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
     cold.record_obs(ColdObs {
         parent: node,
         parent_solver: Solver::Flex,
