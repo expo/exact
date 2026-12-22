@@ -19,6 +19,12 @@ private struct Shortcut {
 
   var id: String { "\(flags.rawValue):\(input)" }
 
+  static func read(_ scene: Snapshot, _ id: UInt32) -> [Shortcut] {
+    let table = SceneTable.shortcut.rawValue
+    let text = stringBytes { exact_snapshot_side_text(scene.raw, table, UInt64(id), $0) }
+    return text.isEmpty ? [] : text.split(whereSeparator: \.isWhitespace).compactMap(Shortcut.init)
+  }
+
   init?(_ chord: Substring) {
     var token = chord.lowercased()
     if token == "+" || token.hasSuffix("++") { token = token.dropLast() + "plus" }
@@ -62,15 +68,6 @@ extension AppDelegate {
   }
 }
 
-extension Snapshot {
-  fileprivate func shortcuts(_ id: UInt32) -> [Shortcut] {
-    let text = stringBytes {
-      exact_snapshot_side_text(raw, SceneTable.shortcut.rawValue, UInt64(id), $0)
-    }
-    return text.isEmpty ? [] : text.split(whereSeparator: \.isWhitespace).compactMap(Shortcut.init)
-  }
-}
-
 extension ScreenController {
   private var windowID: String {
     viewIfLoaded?.window?.windowScene?.session.persistentIdentifier ?? ""
@@ -84,7 +81,7 @@ extension ScreenController {
     for screen in screens {
       guard let scene = screen.soleSession?.snapshot else { continue }
       for id in scene.all {
-        for key in scene.shortcuts(id) {
+        for key in Shortcut.read(scene, id) {
           guard let node = scene.node(id) else { continue }
           if buttons[key.id] == nil { keys.append(key) }
           buttons[key.id, default: [:]][screen.windowID, default: []].append([id, node.generation])
@@ -102,39 +99,34 @@ extension ScreenController {
     // A responder binding masks the same chord in the iPad menu bar.
     if usesShortcutMenu && viewIfLoaded?.window != nil { return super.keyCommands }
     return (super.keyCommands ?? [])
-      + Self.shortcuts([self]).filter {
-        validate($0)
-        return !$0.attributes.contains(.hidden)
-      }
+      + Self.shortcuts([self]).filter { resolve($0, name: true) != nil }
   }
 
-  private func target(_ command: UICommand) -> [UInt32]? {
+  private func resolve(_ command: UICommand, name: Bool = false) -> [UInt32]? {
     guard let scene = soleSession?.snapshot, let info = command.propertyList as? [Any],
       let key = info.first as? String, let buttons = info.last as? WindowButtons
     else { return nil }
-    return buttons[windowID]?.first { target in
+    let match = buttons[windowID]?.first { target in
       guard target.count == 2, let node = scene.node(target[0]) else { return false }
       return node.flags & SceneFlag.pressable != 0
         && (node.width > 0 || node.height > 0 || shortcutBarItem(scene, target[0]))
         && scene.acceptsTarget(target[0], generation: target[1])
-        && scene.shortcuts(target[0]).contains { $0.id == key }
+        && Shortcut.read(scene, target[0]).contains { $0.id == key }
     }
+    if name, let id = match?.first { command.title = scene.name(id) }
+    return match
   }
 
   override func validate(_ command: UICommand) {
     guard command.action == #selector(activateShortcut) else { return super.validate(command) }
-    if let id = target(command)?.first, let scene = soleSession?.snapshot {
-      command.title = scene.name(id)
-    } else {
-      command.attributes = [.disabled, .hidden]
-    }
+    if resolve(command, name: true) == nil { command.attributes = [.disabled, .hidden] }
   }
 
   @objc private func activateShortcut(_ command: UIKeyCommand) {
-    guard let host = soleSession, let button = target(command) else { return }
+    guard let host = soleSession, let button = resolve(command) else { return }
     if let editor = shortcutEditor(host), editor.markedTextRange != nil {
       editor.unmarkText()
-      guard host === soleSession, target(command) == button else { return }
+      guard host === soleSession, resolve(command) == button else { return }
     }
     guard let scene = host.snapshot else { return }
     host.dispatchPress(button[0], generation: button[1], snapshot: scene)
