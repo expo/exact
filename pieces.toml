@@ -3772,6 +3772,7 @@ grow = [
   [214, "Share native Find with Replace, confirm bounded whole-note edits and flush the change for autosave (LLP 1197 D2)."],
   [2, "Expose visible Notes results and commands alongside the search field (LLP 1197 D1 and D5)."],
   [5, "Share the Windows build diagnostics for Notes search and Profile (LLP 1197 D1)."],
+  [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
 ]
 
 [[piece]]

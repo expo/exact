@@ -1640,9 +1640,8 @@ Type part of a name or a phrase on one line. Press Enter in
 the search field to move to the results. Home and End move the
 caret in the field and visit the first and last notes in the
 results. Use Up and Down to choose a match. Press Enter again to
-open the first matching line, or the start of the file for a
-name match. Ctrl+F returns to the field. Escape in the field
-cancels the search.
+open the first match, or the start of the file for a name match.
+Ctrl+F returns to the field. Escape in the field cancels the search.
 
 In text search, choose **Preview** or press Ctrl+R
 from the results. The first view shows the saved Markdown source.
@@ -1654,11 +1653,14 @@ emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
-Press Escape to return to the results with that line selected.
+Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 
 From a text result or preview, **Open note** starts the editor
-at the chosen line. If another editor holds the lock or the file
+at the chosen match in the Markdown source. For example, search for
+`ferry` in a note containing `Ferry out, ferry back`. Open Preview,
+press Right once and choose **Open note**. The caret appears before
+the second `ferry`. If another editor holds the lock or the file
 changed, the search closes without opening a replacement.
 Close the other editor and search again.
 
@@ -1675,7 +1677,8 @@ Pointer release, Enter and Space can return any offered key. With
 `button-access` and `Sources::COMMAND_BUTTONS`, UI Automation can
 also invoke a visible button to accept a choice. Moving focus alone
 cannot return a choice. In Notes the Open button names the note and
-the matching line. A new search retires the old button.
+the matching line. When a note has several matches the name includes
+the match number. A new search retires the old button.
 
 To add one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
 letter and the only key the shortcut may return. In Notes the binding
