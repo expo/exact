@@ -40,14 +40,17 @@ func sheetScroll(
 }
 
 @MainActor
-func layoutPanCanBegin(_ direction: CGPoint, at touched: UIView?, within handle: UIView?) -> Bool {
+func layoutPanCanBegin(
+  _ direction: CGPoint, at touched: UIView?, within handle: UIView?, includingHandle: Bool = true
+) -> Bool {
   guard let touched, let handle, touched.isDescendant(of: handle), direction != .zero else {
     return false
   }
-  if abs(direction.x) >= abs(direction.y) {
-    return sheetScroll(at: touched, within: handle, axis: 1) == nil
+  let horizontal = abs(direction.x) >= abs(direction.y)
+  let owner = sheetScroll(at: touched, within: handle, axis: horizontal ? 1 : 2) {
+    horizontal || direction.y < 0 || !$0.panTop.reached
   }
-  return sheetScroll(at: touched, within: handle) { direction.y < 0 || !$0.panTop.reached } == nil
+  return owner == nil || (!includingHandle && owner === handle)
 }
 
 @MainActor
