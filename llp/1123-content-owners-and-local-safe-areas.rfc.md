@@ -78,6 +78,15 @@ logical edges in the reader's direction. The controller decides where
 its view extends under bars and which side carries a vertical bar.
 Taking a region changes neither that decision nor a sibling’s allocation.
 
+A route with intrinsic height can take the bottom edge without moving
+its root. Include the container bottom choice in native change detection
+and in the route’s `ControllerMargins` row. A missing row restores the
+default. A keyboard-only choice or an edge taken by a child leaves the
+route’s clearance alone. Toggle the edge on a stationary route with
+minimum margins disabled in `controller_bottom_policy_survives_a_stationary_route_and_keeps_minimum_margins`.
+Require the minimum setting to stay at 2 while the bottom flag reads
+0, 1 and 0.
+
 ### D5 — Lengths
 
 Use `max(16px, var(--exact-safe-area-inset-left, 0px))` on a box taking
