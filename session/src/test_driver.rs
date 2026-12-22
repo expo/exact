@@ -458,18 +458,20 @@ pub(crate) fn run_case<T>(
     };
     {
         let mut table = faults.lock();
-        result.failures = table.unmet();
-        result.failures.append(&mut table.errors);
-        if let Some(command) = &table.unpresented_command {
+        let step_error = if let Some(command) = &table.unpresented_command {
             let span = table.active_step.unwrap_or(test.span);
             let reason = format!(
                 "line {} requested `{command}`. Run this interaction with a native presenter.",
                 span.line
             );
             result.unknown = Some((span, reason));
+            None
         } else {
-            result.failures.extend(steps.err());
-        }
+            result.failures = table.unmet();
+            steps.err()
+        };
+        result.failures.append(&mut table.errors);
+        result.failures.extend(step_error);
         result.hits = std::mem::take(&mut table.hits);
         result.carrier_asks = table.carrier_asks;
     }

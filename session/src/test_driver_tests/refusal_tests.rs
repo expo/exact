@@ -99,6 +99,53 @@ test "wrong before selection":
 }
 
 #[test]
+fn a_presenter_stop_keeps_delivered_replies_and_leaves_later_faults_unchecked() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"source load() -> string:
+  url "https://fixture.example/item"
+component App:
+  resource item = load() as shape string else empty()
+  action refreshItem:
+    refresh item
+  action selectDraft:
+    setSelectionRange("draft", 0, 2)
+  view:
+    column:
+      input aria-label="Draft" value=item id="draft" testId="draft"
+      button "Select" press=selectDraft testId="select"
+      button "Refresh" press=refreshItem testId="refresh"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "select before refresh":
+  answer fetch "https://fixture.example/item" with 200 "\"Saved\""
+  expect text "draft" == "Saved"
+  fail fetch "https://fixture.example/item" times 1
+  tap "select"
+  tap "refresh"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    let row = &out.result["tests"][0];
+    assert_eq!(row["failures"], serde_json::json!([]));
+    assert_eq!(row["injected"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        row["inputs"],
+        serde_json::json!(["open /", "deliver 1 response 200", "press select"])
+    );
+    assert_eq!(out.findings.len(), 1);
+    let finding = &out.findings[0];
+    assert_eq!(finding.id, "verify.incomplete");
+    assert_eq!(finding.range.as_ref().unwrap().line, 5);
+    assert!(finding.message.contains("setSelectionRange"));
+}
+
+#[test]
 fn type_expect_refusal_handles_bounds_disabled_readonly_accepted_and_missing() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.json"), SAMPLE_MANIFEST).unwrap();
