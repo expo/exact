@@ -112,10 +112,12 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['/start-here', '/docs/start'],
       ['/start', '/docs/start'],
       ['/recipes/website', '/docs/start-site'],
+      ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ]) {
       await visit(page, from);
       await page.getByTestId('redirected').waitFor();
-      expect([from, new URL(page.url()).pathname]).toEqual([from, to]);
+      const { pathname, hash } = new URL(page.url());
+      expect([from, pathname + hash]).toEqual([from, to]);
       expect(await page.getByTestId('redirected').innerText()).toContain(from);
     }
   }));

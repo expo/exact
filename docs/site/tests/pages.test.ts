@@ -62,8 +62,9 @@ function groupAlive(group: number) {
 async function get(path: string, headers: Record<string, string> = {}) {
   const response = await fetch(origin + path, { headers, redirect: 'manual' });
   await response.arrayBuffer();
-  const location = response.headers.get('Location');
-  return { status: response.status, type: response.headers.get('Content-Type')?.split(';')[0] ?? null, location: location && new URL(location, origin).pathname };
+  const header = response.headers.get('Location');
+  const location = header && new URL(header, origin);
+  return { status: response.status, type: response.headers.get('Content-Type')?.split(';')[0] ?? null, location: location && location.pathname + location.hash };
 }
 
 test('a page answers at its path, and every other spelling of it redirects there once', async () => {
@@ -105,6 +106,14 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/recipes/game', '/docs/learn/games'],
     ['/docs/recipes/over-the-air-updates', '/docs/updates'],
     ['/recipes/over-the-air-updates', '/docs/updates'],
+    ['/docs/recipes/forma', '/docs/learn/forma'],
+    ['/recipes/forma', '/docs/learn/forma'],
+    ['/recipes/eas-android', '/docs/store'],
+    ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
+    ['/docs/recipes/foldables/', '/docs/learn/styles#foldables'],
+    ['/docs/recipes/foldables.md', '/docs/learn/styles.md#foldables'],
+    ['/docs/reference/developer/contract-evaluation-limits', '/docs/learn/contract-for-humans/state-derives-and-actions#evaluation-limits'],
+    ['/docs/learn/contract-for-agents/the-drivers-operations', '/docs/agents#drive-the-app'],
     ['/docs/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
     ['/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
   ]) {
@@ -124,6 +133,7 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     ['/start-here', '/docs/start.md'],
     ['/recipes/website', '/docs/start-site.md'],
     ['/agents', '/docs/agents.md'],
+    ['/docs/recipes/foldables', '/docs/learn/styles.md#foldables'],
     ['/docs/latest', '/docs.md'],
     ['/docs/latest/', '/docs.md'],
     ['/docs/latest/start-site', '/docs/start-site.md'],
@@ -391,7 +401,8 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(2, 'get_page_markdown', { path: '/docs/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
   expect(await textOf(3, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
   expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs.md`)).text());
-  expect(await textOf(5, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  expect(await textOf(5, 'get_page_markdown', { path: '/docs/recipes/foldables' })).toBe(await (await fetch(`${origin}/docs/learn/styles.md`)).text());
+  expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
