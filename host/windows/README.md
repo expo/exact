@@ -1531,6 +1531,13 @@ file as it was when you opened it. Close and reopen it to read changes.
 To fill the monitor, press F11 with the list or preview focused.
 Press F11 again or Escape to restore the window. If you expanded
 a preview, it stays expanded until you press Escape again.
+On a wide display, the filter stays above the list. Expanded text
+wraps in a narrower column. Pictures can use the full width.
+
+To keep several rows aligned, give them a shared Contract style.
+[Files](../../apps/files/app.contract) applies `style=[FolderColumn]`
+to lists, controls and status messages. The style sets `width="100%"`,
+`max-width=1120` and `align-self="center"`.
 
 In an image preview, choose **Expand** or press Ctrl+Enter. Left and
 Right move through pictures on the filtered page. Home and End jump
