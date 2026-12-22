@@ -25,18 +25,18 @@ final class Observe: XCTestCase {
     XCTAssertEqual(editor.value as? String, "abc")
 
     let window = app.windows.firstMatch
-    func swipe(to fraction: CGFloat, velocity: XCUIGestureVelocity) {
+    func swipe(to fraction: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
       let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.32))
       let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.32))
       start.press(
-        forDuration: 0.08, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0.6)
+        forDuration: 0.08, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
     }
-    swipe(to: 0.28, velocity: .slow)
+    swipe(to: min(0.28, 125 / window.frame.width), velocity: .slow, hold: 0.8)
     XCTAssertTrue(editor.exists && keyboard.exists)
     app.typeText("d")
     XCTAssertEqual(editor.value as? String, "abcd")
 
-    swipe(to: 0.91, velocity: .fast)
+    swipe(to: 0.91, velocity: .fast, hold: 0.25)
     XCTAssertTrue(target.waitForExistence(timeout: 5))
     XCTAssertTrue(keyboard.exists)
     app.typeText("xyz")
