@@ -60,13 +60,30 @@ export async function appShortcuts(build, visit, engine, dev) {
     await press([','], [3,3,7]);
     await press(['.'], [3,4,7]);
     await page.getByRole('button',{name:'Toggle toolbar'}).click();
-    await page.getByRole('button',{name:'More'}).click();
+    const more = page.getByRole('button',{name:'More'});
     const choice = page.getByRole('button',{name:'Choice'});
+    await more.press('Enter');
     await choice.waitFor();
+    await choice.focus();
     await press(['Escape'], [3,4,7]);
     await choice.waitFor({state:'hidden'});
+    expect(await more.evaluate(node => node === document.activeElement)).toBe(true);
     await press(['Escape'], [3,5,7]);
+    const hint = page.locator('#hint');
+    await hint.evaluate(node => node.showPopover());
+    await press(['Shift+Escape'], [3,6,7]);
+    expect(await hint.isVisible()).toBe(true);
+    await press(['Escape'], [3,6,7]);
+    await hint.waitFor({state:'hidden'});
+    // Browsers treat unrecognized popover values as manual.
+    for (const [id, edits] of [['manual',7], ['fallback',8]]) {
+      const panel = page.locator('#'+id);
+      await panel.evaluate(node => node.showPopover());
+      await press(['Escape'], [3,edits,7]);
+      expect(await panel.isVisible()).toBe(true);
+      await panel.evaluate(node => node.hidePopover());
+    }
     await page.getByRole('button',{name:'Dialog'}).click();
-    await press(['Space','.'], [3,6,7]);
+    await press(['Space','.'], [3,9,7]);
   });
 }
