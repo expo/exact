@@ -990,6 +990,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     function results and parenthesized expressions. Parse skipped
     branches without reading their cells. Leave literal cells such
     as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
+  - Group [expenses](../apps/sheet/Expenses.tsv) with
+    `COUNTIF(keys, criterion)` and `SUMIF(keys, criterion, amounts)`.
+    With no amounts, sum the matching keys. Require equal rectangles.
+    Accept a cell, decimal or quoted label with doubled quotes. Trim
+    text, compare decimals numerically and compare other labels in
+    uppercase. Reject a leading comparison operator or any `*`, `?`
+    or `~` in a criterion. Visit keys in row order. Read only matching
+    amounts, counting all reads against the existing budget. Preserve
+    forward dependencies and skip inactive IF branches. Fill shifts
+    references outside quotes. [Check a last-row refund, fill to
+    another group, undo, reopening and a quoted address in a 1,024-row
+    table](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
