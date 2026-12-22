@@ -509,14 +509,8 @@ impl Selected {
         if !images || !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return;
         }
-        let symbol = if worker_engine {
-            "exact_worker_image_sizes".to_owned()
-        } else {
-            match selected_inputs {
-                Some(selected) => format!("{}image_sizes", selected.prefix()),
-                None => "exact_session_image_sizes".to_owned(),
-            }
-        };
+        let prefix = CapturedInputs::session_prefix(selected_inputs, worker_engine);
+        let symbol = format!("{prefix}image_sizes");
         *header += &format!(
             "bool {symbol}(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n"
         );
@@ -565,7 +559,7 @@ impl Selected {
                     (catalogue, target, piece),
                     host_requires_std,
                 );
-                let archive = archive(out, &plan, self.links.as_deref())?;
+                let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
                 if self.bodies.is_some() {
                     let deps = fs::read_to_string(archive.with_extension("d"))
@@ -1056,7 +1050,10 @@ pub fn build_target_core_archive(
     plan: &CoreArchivePlan,
     links_source: Option<&str>,
 ) -> Result<PathBuf> {
-    archive(out, plan, links_source)
+    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let (cargo, args) = archive_command(out, plan, links_source)?;
+    run_archive(cargo, &args, library)
 }
 
 fn archive_command(
@@ -1082,13 +1079,6 @@ fn archive_command(
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }
     Ok((cargo, args))
-}
-
-fn archive(out: &Path, plan: &CoreArchivePlan, links_source: Option<&str>) -> Result<PathBuf> {
-    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let (cargo, args) = archive_command(out, plan, links_source)?;
-    run_archive(cargo, &args, library)
 }
 
 pub(super) fn run_archive(cargo: Command, args: &[String], library: &str) -> Result<PathBuf> {

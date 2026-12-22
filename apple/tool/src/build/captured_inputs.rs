@@ -71,16 +71,13 @@ impl CapturedInputs {
         );
     }
 
-    fn input_prefix(self, worker: bool) -> &'static str {
-        if worker {
-            "exact_worker_"
-        } else {
-            self.prefix()
-        }
+    pub fn session_prefix(captured: Option<Self>, worker: bool) -> &'static str {
+        let direct = captured.map_or("exact_session_", Self::prefix);
+        super::swift(worker, "exact_worker_", direct)
     }
 
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
-        let symbol = format!("{}identifiers", self.input_prefix(worker));
+        let symbol = format!("{}identifiers", Self::session_prefix(Some(self), worker));
         *header += &format!(
             "ExactIdentifierCursor *{symbol}(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);\n"
         );
@@ -89,7 +86,7 @@ impl CapturedInputs {
 
     pub fn emit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
         // Each entry pairs its Swift namespace with the C prefix that implements it.
-        let session = ("session", self.input_prefix(links.worker));
+        let session = ("session", Self::session_prefix(Some(self), links.worker));
         let images = ("images", Self::publisher(true));
         let publishes_images = links.companion && !links.worker;
         let publisher = if publishes_images {

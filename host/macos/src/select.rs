@@ -294,11 +294,7 @@ impl SelectedPlan {
     }
 
     pub(crate) fn session_prefix(&self) -> &'static str {
-        if self.worker_engine {
-            "exact_worker_"
-        } else {
-            self.captured.map_or("exact_session_", |c| c.prefix())
-        }
+        CapturedInputs::session_prefix(self.captured, self.worker_engine)
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {
