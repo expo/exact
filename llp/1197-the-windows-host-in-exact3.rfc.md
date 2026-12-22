@@ -576,6 +576,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   answer fits the 64 KiB output limit even at three bytes per unit.
   On **Export chat**, preview every retained complete exchange in
   chronological order. Warn when any are missing. Exclude drafts.
+  When more than one pair remains, allow an explicit switch to the
+  complete exchange the reader had open. Use its number in the full
+  preview. Apply the same file limits to that pair. Require a new
+  save press after changing the selection. [Check the saved messages
+  and an oversized latest reply](../host/windows/tests/loopback.rs).
+  Reopening the preview starts with all retained pairs.
   Cancel the preview on edit or model change. Prepare the
   [offline conversation](../apps/local-chat/app.ts) on the verified
   script worker while the preview is open. Keep the GET and POST on

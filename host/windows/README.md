@@ -460,6 +460,13 @@ your question or draft. Both require a complete answer of at most
 
 Choose **Export chat** to review the complete exchanges still in this
 window, oldest first. Check for a warning about missing exchanges.
+To keep one question and reply, open that exchange first, then choose
+**Export chat**. When the preview contains several exchanges, choose
+**Only #1** for the oldest one if that was the exchange you opened.
+The number follows the order in the preview. Check the question and
+answer before saving. **All exchanges** restores the full preview.
+An earlier pair can fit even if the latest reply is too long.
+
 Editing the draft cancels the preview. **Save .json** opens a picker
 for a new file. It contains the displayed pairs in plain text and
 excludes your draft. Open it in [Chat](#read-a-conversation-offline)
