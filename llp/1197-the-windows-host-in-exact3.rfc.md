@@ -5223,7 +5223,7 @@ dismissal against the picker window itself.
 an opt-in [DirectWrite reference](../host/windows/src/labels.rs). Measure
 and draw plain labels with the same family, size, weight, slant, direction,
 whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_word_wrapping).
-Use the first run for a paragraph and center a single line on a button.
+By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
 with two pixels for rasterization. On the first software draw allocate a
@@ -5234,6 +5234,19 @@ to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
+
+For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
+select just the Markdown scene table and run record from LLP 1186.005
+D1. Keep the ordinary desktop admission rules so the document can
+still set its window title. Resolve normal space to
+pre-wrap. In preserving modes, measure and draw size, weight, slant
+and code face over [UTF-16 ranges](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_text_range)
+in the displayed text. Draw strikethrough without changing the metrics.
+Reject a partial record, a range ending inside a surrogate pair or a
+length mismatch before presenting. Skip the short label cache because
+the same text can have different emphasis. Keep a single paragraph
+style when collapsing spaces. [Check a heading and a style change
+after an emoji](../host/windows/tests/labels.rs).
 
 In lists of notes, files, tracks, messages and models, author
 `text-align="start"` on the button that contains the row. This
@@ -6406,7 +6419,7 @@ In Preview, Ctrl+R switches between source lines and **Reading view**.
 Use the [Markdown label](../apps/notes/document/search.contract) over
 the whole saved body so the reader resolves code fences across lines.
 Use the shared displayed text for measurement and paint (LLP 1186.005
-D1). Keep one style in this step. Do not follow links or fetch images.
+D1). Select the D3 reader for styled text. Keep links inactive and images offline.
 Keep matches and the editing location in source coordinates. Changing
 the match returns to source. [Check a hidden match, a fenced example
 and 4,095 list items](../host/windows/form/tests/desktop/collection.rs).
