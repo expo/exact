@@ -102,6 +102,12 @@ fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
         ("view pan=shift:\n      view touch-action=\"pan-y\"", false),
         (r#"view pan=shift touch-action="pan-x""#, true),
         (r#"view pan=shift touch-action="pan-y""#, true),
+        (r#"text "Word" user-select="text""#, false),
+        ("view pan=shift:\n      text \"Word\" user-select=\"text\"", false),
+        (
+            "view pan=shift touch-action=\"pan-y\":\n      column user-select=\"text\":\n        text \"Word\"",
+            true,
+        ),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
@@ -118,6 +124,7 @@ fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
             layout_pan: LayoutPan::for_plan(&plan),
             ..Default::default()
         };
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
         let mut sources = Vec::new();
         hooks.attach_optional_bridges(&crate::root(), false, &mut String::new(), &mut sources);
         let mut links = String::new();
@@ -129,10 +136,14 @@ fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
             axis,
             "{view}"
         );
+        let pan = view.contains("pan=shift");
+        assert_eq!(links.contains("func scrollDirection("), !axis && pan, "{view}");
+        let selection = view.contains("user-select");
         assert_eq!(
-            links.contains("func scrollDirection("),
-            !axis && exact_core_plan::presentation::hears_pan(&plan),
+            sources.iter().any(|path| path.ends_with("PanSelection.swift")),
+            pan && selection,
             "{view}"
         );
+        assert_eq!(links.contains("struct PanSelection"), pan && !selection, "{view}");
     }
 }

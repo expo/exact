@@ -86,8 +86,12 @@ pub(super) fn emit_shadow(out: &mut String, hooks: &super::SwiftHooks) {
     out.push_str("}\n");
 }
 
-pub(super) fn emit_pan(out: &mut String, layout_pan: LayoutPan) {
+pub(super) fn emit_pan(out: &mut String, layout_pan: LayoutPan, pan_selection: bool) {
     out.when(layout_pan == LayoutPan::Standard, "extension LayoutPan { @inline(__always) func scrollDirection(_ fallback: CGPoint) -> CGPoint { fallback } }\n");
+    out.when(
+        layout_pan != LayoutPan::None && !pan_selection,
+        "struct PanSelection {\n  init() {}\n  init(_: LayoutPan, at: UIView?) {}\n  var active: Bool { false }\n}\n",
+    );
     out.push_str("@MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {\n");
     if layout_pan != LayoutPan::None {
         out.push_str(

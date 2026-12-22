@@ -12,6 +12,7 @@ final class LayoutPan: ScrollPolicyPan {
   private var previous: CGPoint?
   private var contact: CGPoint?
   private weak var touchedView: UIView?
+  private var selection = PanSelection()
 
   init(deliver: @escaping (Sample) -> Void) {
     self.deliver = deliver
@@ -26,6 +27,7 @@ final class LayoutPan: ScrollPolicyPan {
     guard contact == nil else { return }
     contact = point
     touchedView = view
+    selection = PanSelection(self, at: view)
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -41,6 +43,7 @@ final class LayoutPan: ScrollPolicyPan {
   }
 
   private func clearContact() {
+    selection = PanSelection()
     touchedView = nil
     contact = nil
     previous = nil
@@ -61,7 +64,7 @@ final class LayoutPan: ScrollPolicyPan {
   func track(_ phase: UIGestureRecognizer.State, translation point: CGPoint, velocity: CGPoint) {
     if phase == .began { previous = contact ?? .zero }
     guard let last = previous else { return }
-    let cancelled = phase == .cancelled || phase == .failed
+    let cancelled = phase == .cancelled || phase == .failed || selection.active
     let finished = cancelled || phase == .ended
     previous = finished ? nil : point
     if !cancelled && point != last {
@@ -80,6 +83,7 @@ final class LayoutPan: ScrollPolicyPan {
   }
 
   override func accepts(_ direction: CGPoint) -> Bool {
+    if selection.active { return false }
     if policy & 3 == 0 { return layoutPanCanBegin(direction, at: touchedView, within: view) }
     return super.accepts(scrollDirection(direction))
   }

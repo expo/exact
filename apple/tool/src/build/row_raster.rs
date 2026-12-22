@@ -217,6 +217,7 @@ impl SwiftHooks {
     ) {
         let root = crate::root();
         sources.swift(self.layout_pan != LayoutPan::None, "transform/LayoutPan");
+        sources.swift(self.pan_selection, "transform/PanSelection");
         sources.swift(
             self.layout_pan == LayoutPan::Axis,
             "transform/AxisLayoutPan",

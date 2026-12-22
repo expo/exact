@@ -195,6 +195,8 @@ impl SwiftHooks {
     ) {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
+        self.pan_selection = self.layout_pan != LayoutPan::None
+            && (reloadable || exact_core_plan::uses_text_selection(plan));
         self.window_host = navigation;
         self.shortcuts = reloadable || selection::shortcuts(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -445,6 +447,7 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub layout_pan: LayoutPan,
+    pub pan_selection: bool,
     pub window_host: bool,
     pub account_view: bool,
     pub in_app_abi: bool,
@@ -965,7 +968,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func closeBoxShadowHost(_ view: SessionView) { view.detachBoxShadowHost() }\n"];
         }
         if self.transform {
-            gesture_hooks::emit_pan(out, self.layout_pan);
+            gesture_hooks::emit_pan(out, self.layout_pan, self.pan_selection);
             out.push_str(
                 "@MainActor @inline(__always) func applyTransformOnlyHook(_ view: SessionView, _ revision: SceneRevision, _ tables: UInt64, _ whole: Bool) -> Bool { view.tryApplyTransformOnly(revision, tables: tables, whole: whole) }\n\
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
