@@ -307,6 +307,7 @@ pub(super) struct WindowRequests {
     menu: Option<u64>,
     pub(super) shortcut: Option<u64>,
     projected_shortcut: Option<u64>,
+    pub(super) probe_press: bool,
     in_flight: bool,
     #[cfg(any(exact_mac_selection, exact_mac_replacements))]
     pub(super) input_through: Option<u64>,
@@ -324,6 +325,11 @@ impl WorkerCore {
             }
         }
         let mut menu = None;
+        if let Event::Back = event {
+            let mut meta = self.meta.0.lock().unwrap();
+            self.requests.probe_press = meta.appkit.probe_backs > 0;
+            meta.appkit.probe_backs -= u32::from(self.requests.probe_press);
+        }
         if let Event::Shown { input, .. } = &event {
             if let Event::Native { kind, request, .. } = **input {
                 use exact_scene::NativeEvent;
@@ -339,8 +345,17 @@ impl WorkerCore {
         let verdict = self.post(event);
         if verdict == Verdict::Queued {
             self.requests.aiming = menu;
+        } else {
+            self.finish_press(verdict);
         }
         verdict
+    }
+
+    // An earlier press can disable or remove the target of one still in the queue.
+    fn finish_press(&mut self, verdict: Verdict) {
+        if std::mem::take(&mut self.requests.probe_press) && verdict != Verdict::Accepted {
+            self.meta.0.lock().unwrap().appkit.dropped_presses += 1;
+        }
     }
 
     pub(super) fn acknowledge_window(&mut self, ack: Acknowledgement) -> Verdict {
@@ -397,6 +412,7 @@ impl WorkerCore {
     }
 
     pub(super) fn finish_window_input(&mut self, verdict: Verdict) {
+        self.finish_press(verdict);
         if let Some(request) = self.requests.aiming.take() {
             self.requests.menu = (verdict == Verdict::Accepted).then_some(request);
         }
@@ -820,6 +836,12 @@ pub(super) struct Projection {
     pub(super) updates: Vec<WindowUpdate>,
     #[cfg(exact_native)]
     keys: KeyCompletion,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    pub(super) probe_through: Sequence,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    pub(super) probe_backs: u32,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
     #[cfg(exact_mac_modules)]
@@ -1077,6 +1099,21 @@ impl WorkerCore {
 }
 
 worker_ffi! {
+    /// Take dropped probe presses and mark whether main is posting a group.
+    /// # Safety
+    /// The main thread owns the live session.
+    #[cfg(all(exact_host_appkit, exact_native))]
+    unsafe fn exact_worker_take_dropped_presses(&s, posting: bool) -> u32 {
+        let mut meta = s.meta.0.lock().unwrap();
+        // Main posts the group synchronously. Exclude clicks that arrive while it waits.
+        meta.appkit.probe_through = if posting {
+            Sequence::MAX
+        } else {
+            meta.pending_shown.back().map_or(0, |&(sequence, _)| sequence)
+        };
+        std::mem::take(&mut meta.appkit.dropped_presses)
+    }
+
     /// Older frames must not replace newer native text or reset its undo history.
     /// # Safety
     /// The main thread owns the live session.
@@ -1164,6 +1201,45 @@ pub(super) fn install_inputs(
     Ok(engine)
 }
 
+/// # Safety
+/// The caller owns this live worker session on the main thread.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_resize_with_insets(
+    raw: *mut c_void,
+    width: f32,
+    height: f32,
+    font: f32,
+    insets: SafeAreaInsets,
+) -> i32 {
+    post_viewport(raw, host_viewport(width, height, font), insets, None)
+}
+
+#[cfg(exact_native)]
+exact_apple_session::appkit_window_entries!(
+    "exact_worker_",
+    exact_worker_resize_with_window_insets,
+    exact_worker_resize_with_window_insets_and_scheme,
+    post_viewport
+);
+
+#[cfg(exact_native)]
+unsafe fn post_viewport(
+    raw: *mut c_void,
+    viewport: Viewport,
+    insets: SafeAreaInsets,
+    window: impl Into<Option<WindowInsets>>,
+) -> i32 {
+    let session = &mut *raw.cast::<WorkerSession>();
+    let status = session.post_window("viewport update", (-1, -2), |worker| {
+        worker.resize_with_window_insets(viewport, insets, window.into())
+    });
+    if status == 1 {
+        session.viewport_height = f64::from(viewport.height).max(200.);
+    }
+    status
+}
+
 worker_ffi! {
     /// # Safety
     /// The session and shown target are live. The value is readable and queued is writable.
@@ -1214,51 +1290,9 @@ worker_ffi! {
         identity: *const ShownIdentity,
         queued: *mut bool,
     ) -> bool {
-        let target = *target;
-        s.queue_input(target, identity, Event::Submit { target }, queued)
+        s.queue_input(*target, identity, Event::Submit { target: *target }, queued)
     }
-}
 
-/// # Safety
-/// The caller owns this live worker session on the main thread.
-#[cfg(exact_native)]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_resize_with_insets(
-    raw: *mut c_void,
-    width: f32,
-    height: f32,
-    font: f32,
-    insets: SafeAreaInsets,
-) -> i32 {
-    post_viewport(raw, host_viewport(width, height, font), insets, None)
-}
-
-#[cfg(exact_native)]
-exact_apple_session::appkit_window_entries!(
-    "exact_worker_",
-    exact_worker_resize_with_window_insets,
-    exact_worker_resize_with_window_insets_and_scheme,
-    post_viewport
-);
-
-#[cfg(exact_native)]
-unsafe fn post_viewport(
-    raw: *mut c_void,
-    viewport: Viewport,
-    insets: SafeAreaInsets,
-    window: impl Into<Option<WindowInsets>>,
-) -> i32 {
-    let session = &mut *raw.cast::<WorkerSession>();
-    let status = session.post_window("viewport update", (-1, -2), |worker| {
-        worker.resize_with_window_insets(viewport, insets, window.into())
-    });
-    if status == 1 {
-        session.viewport_height = f64::from(viewport.height).max(200.);
-    }
-    status
-}
-
-worker_ffi! {
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_native)]
