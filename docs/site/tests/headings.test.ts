@@ -52,6 +52,16 @@ test('a numbered chapter keeps its number in the authored anchor and out of its 
   expect(resolve('a-page').ok).toBe(false);
 });
 
+test('chapters with the same title after numbering is removed have distinct paths', () => {
+  const md = '# Guide\n\n## Setup\n\n## 1. Setup\n\n## 2. Setup\n';
+  const { anchors } = splitDocHeadings(marked.lexer(md), '/docs/guide', true, plain);
+  expect([...anchors].map(([id, target]) => [id, target.path])).toEqual([
+    ['setup', '/docs/guide/setup'],
+    ['1-setup', '/docs/guide/setup-1'],
+    ['2-setup', '/docs/guide/setup-2'],
+  ]);
+});
+
 test('slugger avoids empty/dash IDs, keeps numbered suffixes unique, skips H1, distinguishes camel-cased split routes, and runs in linear time', () => {
   const slug = slugger();
   // Emoji- and punctuation-only headings never become "" or "-".

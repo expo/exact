@@ -62,6 +62,7 @@ export function splitDocHeadings(
   plainText: (tokens: Token[] | undefined) => string,
 ) {
   const docSlug = slugger();
+  const chapterSlug = slugger();
   let pageSlug = slugger();
   const anchors = new Map<string, AnchorTarget>();
   const intro: Token[] = [];
@@ -75,7 +76,7 @@ export function splitDocHeadings(
       } else if (split && t.depth === 2) {
         const authored = docSlug(text);
         const unnumbered = text.replace(/^\d+\.\s+/, '');
-        const anchor = unnumbered === text ? authored : slugger()(unnumbered);
+        const anchor = chapterSlug(unnumbered === text ? authored : unnumbered);
         parts.push({ title: unnumbered, anchor, tokens: [] });
         pageSlug = slugger();
         anchors.set(authored, { path: `${navPath}/${anchor}`, fragment: '' });

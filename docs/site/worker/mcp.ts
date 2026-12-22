@@ -1,7 +1,7 @@
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
-import { type MarkdownHeading, sectionsOf } from '../markdown-sections.ts';
+import { pageDetails, type PageInfo, sectionsOf } from '../markdown-sections.ts';
 import type { Assets } from './redirects.ts';
 import { bodyWithin, edgeCache, hitTitle, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
 
@@ -58,7 +58,6 @@ type Context = { origin: string; assets: Assets; paths: ReadonlySet<string>; wai
 type Params = Record<string, unknown>;
 type Message = { jsonrpc: '2.0'; id?: string | number; method: string; params?: Params };
 type Answer = { status: number; body?: object };
-type PageInfo = { path: string; title: string; description: string; modificationDate: string; headings: MarkdownHeading[] };
 type SiteData = {
   pages: { path: string; route: string }[];
   tabs: { id: string }[];
@@ -173,7 +172,7 @@ async function pageRoute(context: Context, page: string) {
 async function sectionMarkdown(context: Context, page: string, section: string) {
   const route = await pageRoute(context, page);
   const [{ headings }, markdown] = await Promise.all([pageInfo(context, route), textAt(context, `/assets/markdown/${route}.md`)]);
-  const found = sectionsOf(markdown, headings, section.replace(/^#/, ''));
+  const found = sectionsOf(markdown, headings, section);
   if (!found) throw new Error('No heading on that page matches section. get_page_info returns the headings of a page.');
   return archivedNotice(page, site.origin || context.origin) + found;
 }
@@ -243,9 +242,9 @@ const TOOLS: Tool[] = [
       'Returns the path, title, description, date of last change and headings of one page of the Exact docs as JSON, without its text. Each heading below the title has a section slug: pass it to get_page_markdown to read only that part of a long page.',
     inputSchema: { type: 'object', properties: { path: PATH }, required: ['path'], additionalProperties: false },
     annotations: { title: 'Get Exact docs page details', ...READ_ONLY },
-    async answer({ path: given }, context) {
-      const { path, title, description, modificationDate, headings } = await pageInfo(context, await pageRoute(context, pageOf(given, context)));
-      return JSON.stringify({ path, title, description, modificationDate, headings: headings.map(({ level, text, id }) => ({ level, text, ...(id && { section: id }) })) });
+    async answer({ path }, context) {
+      const route = await pageRoute(context, pageOf(path, context));
+      return pageDetails(await pageInfo(context, route));
     },
   },
   {

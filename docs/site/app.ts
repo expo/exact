@@ -3,7 +3,7 @@ import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';
 import { archivedNotice, LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias } from './constants/versions.ts';
-import { type MarkdownHeading, sectionsOf } from './markdown-sections.ts';
+import { pageDetails, type PageInfo, sectionsOf } from './markdown-sections.ts';
 
 export const appId = 'dev.exact.docs';
 const SEARCH_HOST = 'https://SNB9MIQMWS-dsn.algolia.net';
@@ -217,15 +217,6 @@ async function pageAt(given: string) {
 
 const markdownAt = (route: string, cache?: RequestCache) => textAt(`/assets/markdown/${route}.md`, cache);
 
-type PageInfo = {
-  path: string;
-  title: string;
-  description: string;
-  modificationDate: string;
-  headings: MarkdownHeading[];
-  digest: string;
-};
-
 async function pageInfoAt(route: string, cache?: RequestCache): Promise<PageInfo> {
   return JSON.parse(await textAt(`/assets/markdown/tools/${route}.json`, cache)) as PageInfo;
 }
@@ -285,8 +276,7 @@ const tools: Record<string, (path: string, text: string, count: number) => Promi
   },
   get_page_info: async given => {
     const { route } = await pageAt(given);
-    const { path, title, description, modificationDate, headings } = await pageInfoAt(route);
-    return JSON.stringify({ path, title, description, modificationDate, headings: headings.map(({ level, text }) => ({ level, text })) });
+    return pageDetails(await pageInfoAt(route));
   },
   // Serve the overview from the same build as `moved.pages` rather than fetching unversioned `llms.txt` (#1388).
   get_site_overview: async () => (await overview()).default,

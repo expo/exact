@@ -4,11 +4,19 @@ import { redirects } from '../constants/redirects.ts';
 import { search } from '../constants/search.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedNotice } from '../constants/versions.ts';
-import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { collect, visitor } from '../worker/analytics.ts';
 import createWorker, { prefersMarkdown } from '../worker/index.ts';
 
 const GUIDE = '# Guide\n\nIntro.\n\n## Run `exact dev`\n\nRun it.\n\n### Options\n\nFirst.\n\n## Test\n\nTest it.\n\n### Options\n\nSecond.\n';
+// The worker reads offsets from the build. Its gate runs without the site's Markdown parser.
+const GUIDE_HEADINGS = [
+  { level: 1, text: 'Guide', id: '', start: 0, headingEnd: 7, end: GUIDE.length },
+  { level: 2, text: 'Run `exact dev`', id: 'run-exact-dev', start: 17, headingEnd: 35, end: 67 },
+  { level: 3, text: 'Options', id: 'options', start: 46, headingEnd: 57, end: 67 },
+  { level: 2, text: 'Test', id: 'test', start: 67, headingEnd: 74, end: GUIDE.length },
+  { level: 3, text: 'Options', id: 'options-1', start: 86, headingEnd: 97, end: GUIDE.length },
+];
+const guides = [{ path: '/docs/guide', route: 'guide' }, { path: '/docs/exact2/guide', route: 'oldGuide' }];
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
 const MARKDOWN = { 'Content-Type': 'text/markdown; charset=utf-8' };
 const JSON_TYPE = 'application/json; charset=utf-8';
@@ -29,7 +37,7 @@ const FILES: Record<string, [string, Record<string, string>]> = {
   '/sitemap.md': ['# Sitemap', MARKDOWN],
   '/llms.txt': ['# Exact Docs', { 'Content-Type': 'text/plain; charset=utf-8' }],
   '/assets/content/site-data.json': [JSON.stringify({
-    pages: [{ path: '/docs/guide', route: 'guide' }, { path: '/docs/exact2/guide', route: 'oldGuide' }],
+    pages: guides,
     tabs: [{ id: 'home' }, { id: 'learn' }],
     groups: [
       { title: 'Home', tab: 'home', items: [{ title: 'Start', href: '/docs/start', route: 'start', parent: '' }] },
@@ -38,9 +46,9 @@ const FILES: Record<string, [string, Record<string, string>]> = {
     ],
   }), { 'Content-Type': JSON_TYPE }],
   '/docs/guide.md': [`---\ntitle: "Guide"\n---\n\n${GUIDE}`, MARKDOWN],
-  ...Object.fromEntries(['guide', 'oldGuide'].flatMap(route => [
+  ...Object.fromEntries(guides.flatMap(({ path, route }) => [
     [`/assets/markdown/${route}.md`, [GUIDE, MARKDOWN]],
-    [`/assets/markdown/tools/${route}.json`, [JSON.stringify({ path: '/docs/guide', title: 'Guide', description: 'A guide.', modificationDate: '2026-12-22', headings: markdownHeadings(GUIDE), digest: 'unused' }), { 'Content-Type': JSON_TYPE }]],
+    [`/assets/markdown/tools/${route}.json`, [JSON.stringify({ path, title: 'Guide', description: 'A guide.', modificationDate: '2026-12-22', headings: GUIDE_HEADINGS, digest: 'unused' }), { 'Content-Type': JSON_TYPE }]],
   ])),
 };
 const worker = createWorker(['/', '/docs', '/docs/start', '/docs/guide', '/docs/exact2/guide'], ['exact2']);

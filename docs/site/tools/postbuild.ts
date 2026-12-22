@@ -78,24 +78,26 @@ if (existsSync(ogImageSrc)) {
   copyFileSync(ogImageSrc, ogDest);
 }
 
-const webmcpSource = readFileSync(join(SITE, 'assets/webmcp.source.js'), 'utf8');
+async function bundle(entry: string, format: 'iife' | 'esm') {
+  const build = await Bun.build({ entrypoints: [join(SITE, entry)], target: 'browser', format, minify: true });
+  if (!build.success || build.outputs.length !== 1) {
+    throw new AggregateError(build.logs, `Could not bundle ${entry}`);
+  }
+  return build.outputs[0].text();
+}
+
+const webmcpSource = await bundle('assets/webmcp.source.js', 'iife');
 const webmcpHash = createHash('sha256').update(webmcpSource).digest('hex').slice(0, 12);
 const webmcpFile = `webmcp-${webmcpHash}.js`;
 writeFileSync(join(DIST, webmcpFile), webmcpSource);
 
-const landingBuild = await Bun.build({
-  entrypoints: [join(SITE, 'assets/landing-art/index.mjs')],
-  target: 'browser', format: 'esm', minify: true,
-});
-if (!landingBuild.success || landingBuild.outputs.length !== 1) {
-  throw new AggregateError(landingBuild.logs, 'Could not bundle the landing artwork');
-}
+const landingBuild = await bundle('assets/landing-art/index.mjs', 'esm');
 const landingLicense = [
   readFileSync(new URL('../LICENSE', import.meta.resolve('three')), 'utf8'),
   readFileSync(join(SITE, 'assets/landing/vgpu-NOTICE.txt'), 'utf8'),
   readFileSync(join(SITE, 'assets/landing/vgpu-LICENSE.txt'), 'utf8'),
 ].join('\n');
-const landingScript = `/*!\n${landingLicense}*/\n${await landingBuild.outputs[0].text()}`;
+const landingScript = `/*!\n${landingLicense}*/\n${landingBuild}`;
 const landingHash = createHash('sha256').update(landingScript).digest('hex').slice(0, 12);
 const landingFile = `assets/landing-art.${landingHash}.js`;
 writeFileSync(join(DIST, landingFile), landingScript);
