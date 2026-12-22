@@ -39,6 +39,7 @@ paths = [
     "apple/transform/TransitionTiming.swift",
     "apple/motion/KeyframeTracks.swift",
     "apple/motion/AppleReorder.swift",
+    "apple/motion/GestureEvents.swift",
     "layout/corpus/data/flow-square.ttf",
     "apps/apple-navigation",
     "apps/fieldbook",
