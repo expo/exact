@@ -1023,9 +1023,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     with an empty cell and an edit to F512.
     A window cannot overwrite the original file.
   - On an edit, undo or redo, keep settled rows before both the
-    changed range and the first formula. A formula above the range
-    can read a changed cell below it. Recalculate every formula in
-    the original order under the same read and depth limits.
+    changed range and the first formula that reads a later row.
+    Stop there even if the read fails or the edit is farther down.
+    Skip evaluation of retained rows before the first formula.
+    Recalculate every formula in the original order under the same
+    read and depth limits. Keep range summaries, counts and fill
+    limits for the whole table.
     Restart at row one on a size change, an error or fewer than two
     reusable rows. Sending one row to save one row breaks even.
     Otherwise pass the last retained row to carry cumulative byte
@@ -1033,7 +1036,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     while waiting. Join the reply at its first row and export the
     entire table from the replayed sources.
     [Check](../host/windows/tests/sheet/history.rs) reply length, a
-    new forward reference after undo and both copy limits at L512.
+    new forward reference after undo, a failing cell in a conditional
+    range and both copy limits at L512.
   - **Save a copy** exports the applied cells as TSV even when the grid
     displays calculated values. Pad each row to the table width. Preserve
     an initial byte order mark in a cell and a final empty row through
