@@ -824,6 +824,12 @@ matches in that message. Press Enter in the field or choose **Next**
 to see the next passage within this message. Press F3 to continue
 through all matching messages or Shift+F3 to go back, even while
 typing in Search. Both directions wrap within the current results.
+
+In a message with several lines, choose **Read here** to highlight
+the matching line in the message. Page Up and Page Down let you
+read around it. The highlight follows **Next** and F3. Choose
+**From top** to return to the beginning. A long line can wrap
+onto several pages. The reader goes to the start of that line.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
