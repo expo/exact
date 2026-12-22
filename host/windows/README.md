@@ -1636,6 +1636,12 @@ still respond where they appear. To run Hello, replace the source path with
 
 ## Try native labels and button titles
 
+Painted buttons center their labels by default. For a clickable
+row, put `text-align="start"` on the button so the name and
+excerpt share a reading edge. See [Notes search](../../apps/notes/document/search.contract).
+A child can still set its own alignment, as the row numbers do
+in [Files](../../apps/files/app.contract).
+
 Build the multilingual sample on Windows. The `directwrite` feature selects
 the reference renderer for the command-line runner.
 
