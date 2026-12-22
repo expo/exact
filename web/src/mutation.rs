@@ -1211,7 +1211,7 @@ pub(crate) fn script(
             &instance_slots,
         )?;
     }
-    js = crate::tx_opt::prune_dead_mutation_runtime(plan, development, delivery, cold_patch, js);
+    js = crate::tx_opt::prune_runtime(plan, development, delivery, cold_patch, &head, js);
     if plan.facts.tx_split {
         page.boot.writer = crate::region_tx::Writer::record(&mut js);
     }

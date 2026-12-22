@@ -85,11 +85,12 @@ pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
 
 /// Prune dead empty-resource loops and unused queue/parallel mutation branches inside the
 /// single transactional runtime (matching LLP 1172.011 E16).
-pub(crate) fn prune_dead_mutation_runtime(
+pub(crate) fn prune_runtime(
     plan: &Plan,
     development: bool,
     delivery: bool,
     cold_patch: bool,
+    head: &str,
     mut runtime: String,
 ) -> String {
     if cold_patch {
@@ -217,12 +218,12 @@ pub(crate) fn prune_dead_mutation_runtime(
         }
     }
 
-    // Drop decoders with no calls outside their own declaration.
+    // The mutation table in the script head also calls the response decoders.
     for (call, signature) in [
         ("scalar(", "function scalar("),
         ("array(", "function array("),
     ] {
-        if runtime.matches(call).nth(1).is_none() {
+        if !head.contains(call) && runtime.matches(call).nth(1).is_none() {
             runtime = runtime.replace(definition(signature), "");
         }
     }
