@@ -53,7 +53,7 @@ struct Args {
 
 components! { resources: [Args], }
 
-fn box_model(colour: [u8; 4]) -> Model {
+pub(super) fn box_model(colour: [u8; 4]) -> Model {
     let corners = [
         [-0.5, -0.5, -0.5],
         [0.5, -0.5, -0.5],
@@ -96,7 +96,7 @@ fn box_model(colour: [u8; 4]) -> Model {
     }
 }
 
-fn look_at(eye: Vec3, target: Vec3) -> Pose {
+pub(super) fn look_at(eye: Vec3, target: Vec3) -> Pose {
     let back = (eye - target).normalize_or_zero();
     let right = Vec3::Y.cross(back).normalize_or_zero();
     let up = back.cross(right);
@@ -309,7 +309,7 @@ fn mutate_shader(mut frame: Frame, pairs: &[(&str, &str)]) -> Frame {
     frame
 }
 
-fn try_submit(dev: &mut WgpuDevice, seq: &mut u64, frame: &Frame) -> Result<(), String> {
+pub(super) fn try_submit(dev: &mut WgpuDevice, seq: &mut u64, frame: &Frame) -> Result<(), String> {
     *seq += 1;
     let id = SubmissionId(*seq);
     dev.submit(id, frame);
@@ -335,7 +335,7 @@ fn try_submit(dev: &mut WgpuDevice, seq: &mut u64, frame: &Frame) -> Result<(), 
     }
 }
 
-fn readback(
+pub(super) fn readback(
     dev: &mut WgpuDevice,
     seq: &mut u64,
     tex: Handle<Texture>,

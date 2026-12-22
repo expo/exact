@@ -220,6 +220,26 @@ fn ambient_occlusion_stays_within_four_call_levels() {
     assert!(deepest(&shader.replace(centre, general)) > 4);
 }
 
+/// A game's effect may call `post_world_ray` from `effect` within the same four
+/// levels, and the shader holds one copy of it however many effects use it.
+#[test]
+fn a_games_ray_stays_within_four_call_levels_and_is_written_once() {
+    use crate::world_ray::Probe;
+    let ray = "fn post_world_ray(";
+    assert!(!text(post!(lit; builtins, Bloom)).contains("post_world_"));
+    assert!(!text(post!(lit; builtins, AmbientOcclusion, ContactShadows)).contains(ray));
+    let shader = text(post!(lit; builtins, Probe, AerialPerspective, AmbientOcclusion));
+    assert_eq!(shader.matches(ray).count(), 1);
+    let module = naga::front::wgsl::parse_str(&text(post!(Probe))).unwrap();
+    let levels = module
+        .entry_points
+        .iter()
+        .filter(|entry| entry.stage == ShaderStage::Fragment)
+        .map(|entry| call_depth(&module, &entry.function))
+        .max();
+    assert_eq!(levels, Some(4));
+}
+
 #[test]
 fn contact_shadow_fragments_stay_within_four_calls() {
     let source = text(post!(lit; builtins, ContactShadows));

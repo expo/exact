@@ -132,6 +132,12 @@ pub trait Effect: Look + Data {
     /// Ordered fractional passes, when this effect needs neighbouring pixels.
     const STEPS: Option<&'static EffectSteps> = None;
     /// A namespaced effect function, or the complete step module when STEPS is set.
+    ///
+    /// With `GLOBALS` set, `post_world_ray(point, depth.x)` returns the pixel's ray in
+    /// the world as a `PostWorldRay`: its `origin`, unit `direction` and `distance` to
+    /// the first opaque surface, for a perspective or orthographic lens. `origin` is on
+    /// the near plane, which an orthographic lens has far behind the camera. In the
+    /// sky, where depth is 0, `distance` is `1e9`. The distance also needs `DEPTH`.
     const WGSL: &'static str;
     const FIELDS: &'static [SnippetField];
     fn parameters(&self, out: &mut Parameters);
@@ -425,9 +431,9 @@ pub struct Post {
     views: KeyMap<u32, ViewState>,
     geometry: Option<GeometryId>,
     seed: Option<PostSeed>,
-    /// `world.wgsl`, once a registered effect names one of its functions.
+    /// `world.wgsl` and `world_ray.wgsl`, each once a registered effect names it.
     #[cfg(not(exact_baked_shaders))]
-    world: &'static str,
+    world: [&'static str; 2],
 }
 
 impl Post {
@@ -444,7 +450,7 @@ impl Post {
             geometry: None,
             seed: None,
             #[cfg(not(exact_baked_shaders))]
-            world: "",
+            world: [""; 2],
         }
     }
 
@@ -522,7 +528,11 @@ impl Post {
         }
         #[cfg(not(exact_baked_shaders))]
         if const { names(E::WGSL.as_bytes(), b"post_world_") } {
-            self.world = include_str!("world.wgsl");
+            self.world[0] = include_str!("world.wgsl");
+        }
+        #[cfg(not(exact_baked_shaders))]
+        if const { names(E::WGSL.as_bytes(), b"post_world_ray") } {
+            self.world[1] = include_str!("world_ray.wgsl");
         }
         self.entries.push(Entry::new::<E>());
     }
@@ -725,7 +735,7 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
 "#,
         );
         #[cfg(not(exact_baked_shaders))]
-        source.push_str(self.world);
+        self.world.iter().for_each(|text| source.push_str(text));
         #[cfg(not(exact_baked_shaders))]
         if MULTI {
             source.push_str("@group(2) @binding(2) var post_extra_0: texture_2d<f32>;\n");
