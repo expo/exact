@@ -1336,6 +1336,11 @@ or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
 
+Folder search skips the temporary files from a save. A `.md.pending`
+file may be incomplete. If Notes reports another edit in a
+`.md.previous` file, close the editor and copy that file to an
+unused `.md` name to compare the versions.
+
 To start another version, choose **File → Save As** or press
 Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
 before you keep editing. Earlier changes may already be saved in the
