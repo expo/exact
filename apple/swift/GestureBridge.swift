@@ -137,6 +137,19 @@ private func finishedReorderScroll(_ current: inout UInt32?, next: UInt32?) -> U
 
 private let gestureSessionAssocKey = UnsafeRawPointer(bitPattern: 0x6578_6773)!
 
+extension SessionView {
+  func measureReorder(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
+    guard let list = views[id] else { return false }
+    return reorderViewport(list, in: self, out, credit: reorderCredit(self, id))
+  }
+
+  var reorderRoot: CALayer? { layer }
+  func measureReorderRow(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
+    guard let layer = views[id]?.layer ?? reorderPaintLayer(id) else { return false }
+    return reorderLiftRect(layer, in: self, out)
+  }
+}
+
 @MainActor
 private final class GestureDisplayLinkProxy: NSObject {
   weak var owner: GestureSessionHost?
@@ -157,12 +170,8 @@ final class GestureSessionHost {
   weak var sessionView: SessionView?
   fileprivate var reorderContact = ReorderContact()
   private var reorderRecognizers: [UInt64: ExactReorderRecognizer] = [:]
-  private var reorderDisplaced: Set<UInt32> = []
-  private var hiddenRowId: UInt32?
-  private var overlayOriginRow: UInt64 = 0
-  private var overlayContainer: UIView?
-  private var autoScrollListId: UInt32?
-  private var lastTickTime: Double = 0
+  let preview = ReorderPreview()
+  private var grips: [UInt32: Grip] = [:]
   private var initialScrollReported: Set<UInt32> = []
 
   private init(_ host: SessionView) {
@@ -241,46 +250,20 @@ final class GestureSessionHost {
 
   fileprivate func tickDisplayLink(_ link: CADisplayLink) {
     guard raw != nil else { return setDisplayLink(false) }
-    if overlayContainer != nil {
-      refreshReorder(now: link.timestamp)
-      drainHaptics()
-    }
-    let dt = lastTickTime > 0 ? min(0.032, max(0, link.timestamp - lastTickTime)) : 0
-    var anyActive = applyReorderVisuals(now: link.timestamp, frameDelta: dt)
+    var anyActive = preview.tick(self, link.timestamp)
     for bridge in bridges.values where bridge.sampleAndApply(now: link.timestamp) {
       anyActive = true
     }
-    lastTickTime = anyActive ? link.timestamp : 0
     if !anyActive { setDisplayLink(false) }
   }
 
-  func drainHaptics() {
-    guard let view = sessionView else { return }
-    withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 8) { kinds in
-      while let raw {
-        let count = exact_gesture_take_haptics(raw, kinds.baseAddress, kinds.count)
-        guard count > 0 else { return }
-        let feedback = HapticFeedback.forSession(view)
-        for kind in kinds.prefix(count) {
-          if let cue = HapticCue(gesture: kind) { feedback.play(cue, in: view) }
-        }
-        if count < kinds.count { return }
-      }
-    }
+  func playHaptic(_ kind: UInt32, in view: SessionView) {
+    if let cue = HapticCue(gesture: kind) { HapticFeedback.forSession(view).play(cue, in: view) }
   }
 
   func drainCommits() {
-    guard let raw, let onCommit else { return }
-    typealias Commit = (UInt64, UInt32, String)
-    var items: [Commit] = []
-    withUnsafeMutablePointer(to: &items) { ptr in
-      _ = exact_gesture_take_commits(raw, ptr) { ctx, node, wire, bytes, len in
-        let payload = UnsafeBufferPointer(start: bytes, count: len)
-        let value = String(decoding: payload, as: UTF8.self)
-        ctx?.assumingMemoryBound(to: [Commit].self).pointee.append((node, wire, value))
-      }
-    }
-    for (node, wire, payload) in items {
+    guard raw != nil, let onCommit else { return }
+    for (node, wire, payload) in gestureCommits() {
       // UIKit can still send touchUpInside after a hold or swipe commits.
       if let event = SceneNativeEvent(rawValue: wire),
         event == .longpress || event == .swipeleft || event == .swiperight,
@@ -359,14 +342,12 @@ final class GestureSessionHost {
     guard let raw else { return }
     let now = CACurrentMediaTime()
     exact_gesture_reorder_reject_hold(raw, now)
-    if applyReorderVisuals(now: now) { setDisplayLink(true) }
+    if preview.start(self, now) { setDisplayLink(true) }
   }
 
   func resetRecycledRow(_ view: UIView) {
     ExactGestureBridge.detach(view)
-    let id = UInt32(clamping: view.tag)
-    if hiddenRowId == id { hiddenRowId = nil }
-    reorderDisplaced.remove(id)
+    view.layer.removeAnimation(forKey: "exact.reorder")
     for case let g as ExactReorderRecognizer in view.gestureRecognizers ?? [] {
       if reorderRecognizers[g.handleNode] === g {
         reorderRecognizers.removeValue(forKey: g.handleNode)
@@ -376,40 +357,19 @@ final class GestureSessionHost {
     (view.transform, view.alpha, view.accessibilityCustomActions) = (.identity, 1, nil)
   }
 
-  private struct SyncCtx {
-    let sv: SessionView
-    var reported: Set<UInt32>
-    var activeLists: Set<UInt32> = []
-    var handles: [(UInt32, Bool)] = []
-  }
-
   func syncReorder(in sv: SessionView) {
     for bridge in bridges.values where bridge.targetDepth != 0 { bridge.syncPhoto(in: sv) }
-    guard let raw, let snap = sv.snapshot else { return }
-    var ctx = SyncCtx(sv: sv, reported: initialScrollReported)
+    guard raw != nil, let snap = sv.snapshot else { return }
     let now = CACurrentMediaTime()
-    let contactLive = exact_gesture_reorder_sync_snapshot(
-      raw, snap.raw,
-      { rawSnap, visitCtx, emit in exact_snapshot_visit_reorders(rawSnap, visitCtx, emit) },
-      now, &ctx,
-      { ptr, lid, out in
-        guard let ptr, let out else { return false }
-        let p = ptr.assumingMemoryBound(to: SyncCtx.self)
-        return MainActor.assumeIsolated {
-          guard let v = p.pointee.sv.views[lid] else { return false }
-          p.pointee.activeLists.insert(lid)
-          if let s = v as? UIScrollView, p.pointee.reported.insert(lid).inserted {
-            p.pointee.sv.reorderEnqueueScroll(s, interactive: false)
-          }
-          let sv = p.pointee.sv
-          return reorderViewport(v, in: sv, out, credit: reorderCredit(sv, lid))
-        }
-      },
-      { ptr, hid, disabled in
-        ptr?.assumingMemoryBound(to: SyncCtx.self).pointee.handles.append((hid, disabled))
-      })
-    reorderContact.retireIfLost(contactLive)?.interruptReorder()
-    initialScrollReported = ctx.reported.intersection(ctx.activeLists)
+    let (ctx, live) = syncReorder(sv, snap, now)
+    reorderContact.retireIfLost(live)?.interruptReorder()
+    for id in ctx.lists.subtracting(initialScrollReported) {
+      if let scroll = sv.views[id] as? UIScrollView {
+        sv.reorderEnqueueScroll(scroll, interactive: false)
+      }
+    }
+    initialScrollReported = ctx.lists
+    grips = ctx.enabled
     let seen = Set(ctx.handles.map { UInt64($0.0) })
     for (h64, rec) in reorderRecognizers where !seen.contains(h64) {
       rec.view?.accessibilityCustomActions = nil
@@ -426,165 +386,54 @@ final class GestureSessionHost {
       }
       rec.isEnabled = !disabled
       reorderRecognizers[h64] = rec
-      updateHandleActions(view: view, handleNode: h64, disabled: disabled)
+      let grip = grips[hid]
+      view.accessibilityCustomActions =
+        grip == nil
+        ? nil
+        : reorderActions(h64) { title, kind, lid, msg in
+          UIAccessibilityCustomAction(name: title) { [weak self] _ in
+            guard let self, self.reorderContact.allowsAction, self.grips[hid] == grip,
+              self.moveGrip(hid, kind, lid)
+            else { return false }
+            self.drainCommits()
+            UIAccessibility.post(notification: .announcement, argument: msg)
+            return true
+          }
+        }
     }
-    if !ctx.handles.isEmpty || contactLive || overlayContainer != nil || !reorderDisplaced.isEmpty {
+    if !ctx.handles.isEmpty || live || preview.overlay != nil || !preview.displaced.isEmpty {
       drainHaptics()
       drainCommits()
-      if applyReorderVisuals(now: now) || contactLive { setDisplayLink(true) }
+      if preview.start(self, now) || live { setDisplayLink(true) }
       scheduleDeadline(now: now)
     }
   }
 
-  private func updateHandleActions(view: UIView, handleNode: UInt64, disabled: Bool) {
-    guard let raw, !disabled else {
-      view.accessibilityCustomActions = nil
-      return
-    }
-    var targets: [(UInt64, String)] = []
-    let bits = withUnsafeMutablePointer(to: &targets) { ptr in
-      exact_gesture_reorder_available_actions(raw, handleNode, ptr) { ctx, lid, bytes, len in
-        let name = String(decoding: UnsafeBufferPointer(start: bytes, count: len), as: UTF8.self)
-        ctx?.assumingMemoryBound(to: [(UInt64, String)].self).pointee.append((lid, name))
-      }
-    }
-    func make(_ title: String, _ kind: UInt32, _ lid: UInt64, _ msg: String)
-      -> UIAccessibilityCustomAction
-    {
-      UIAccessibilityCustomAction(name: title) { [weak self] _ in
-        let now = CACurrentMediaTime()
-        guard let self, let raw = self.raw, self.reorderContact.allowsAction,
-          self.refreshReorder(now: now, inputHandle: handleNode),
-          exact_gesture_reorder_step_action(raw, handleNode, kind, lid, now)
-        else { return false }
-        self.drainCommits()
-        UIAccessibility.post(notification: .announcement, argument: msg)
-        return true
-      }
-    }
-    var actions: [UIAccessibilityCustomAction] = []
-    if bits & 1 != 0 { actions.append(make("Move up", 0, 0, "Moved up")) }
-    if bits & 2 != 0 { actions.append(make("Move down", 1, 0, "Moved down")) }
-    for (lid, id) in targets { actions.append(make("Move to \(id)", 2, lid, "Moved to \(id)")) }
-    view.accessibilityCustomActions = actions.isEmpty ? nil : actions
-  }
+  func lostGrip() { reorderContact.retireIfLost(false)?.interruptReorder() }
 
-  @discardableResult
-  fileprivate func refreshReorder(now: Double, inputHandle: UInt64 = .max) -> Bool {
-    guard let raw, let sv = sessionView else { return false }
-    let ctx = Unmanaged.passUnretained(sv).toOpaque()
-    let valid = exact_gesture_reorder_refresh(raw, now, inputHandle, ctx) { ptr, lid, out in
-      guard let ptr, let out else { return false }
-      return MainActor.assumeIsolated {
-        let sv = Unmanaged<SessionView>.fromOpaque(ptr).takeUnretainedValue()
-        guard let list = sv.views[lid] else { return false }
-        return reorderViewport(list, in: sv, out, credit: reorderCredit(sv, lid))
-      }
-    }
-    reorderContact.retireIfLost(valid)?.interruptReorder()
-    return valid
-  }
-
-  @discardableResult
-  fileprivate func applyReorderVisuals(now: Double, frameDelta: Double = 0) -> Bool {
-    guard let raw, let sv = sessionView else { return false }
-    var (autoList, autoAxis, autoVel) = (UInt64(0), UInt32(0), 0.0)
+  func scrollReorder(_ sv: SessionView, _ id: UInt32?, _ dy: CGFloat, _ now: Double) {
     var scrolling: UInt32?
-    if exact_gesture_reorder_autoscroll(raw, &autoList, &autoAxis, &autoVel), abs(autoVel) > 0.5,
-      let s = sv.views[UInt32(autoList)] as? UIScrollView
-    {
+    if let id, let s = sv.views[id] as? UIScrollView {
       let inset = s.adjustedContentInset
       let top = -inset.top
       let maxOff = max(top, s.contentSize.height + inset.bottom - s.bounds.height)
-      let nextY = min(maxOff, max(top, s.contentOffset.y + CGFloat(autoVel * frameDelta)))
-      if frameDelta > 0 && abs(nextY - s.contentOffset.y) > 0.05 {
+      let nextY = min(maxOff, max(top, s.contentOffset.y + dy))
+      if abs(nextY - s.contentOffset.y) > 0.05 {
         s.contentOffset = CGPoint(x: s.contentOffset.x, y: nextY)
         // UIKit may adjust the requested position as the bar collapses.
         refreshReorder(now: now)
         drainHaptics()
         sv.reorderEnqueueScroll(s, interactive: true)
       }
-      scrolling = UInt32(autoList)
+      scrolling = id
     }
-    if let prev = finishedReorderScroll(&autoScrollListId, next: scrolling) {
+    if let prev = finishedReorderScroll(&preview.scrolling, next: scrolling) {
       if let s = sv.views[prev] as? UIScrollView { sv.reorderEnqueueScroll(s, interactive: false) }
     }
-
-    var nodes = [UInt64](repeating: 0, count: 4)
-    var vals = [Double](repeating: 0, count: 9)
-    let lifted = exact_gesture_reorder_lifted(raw, now, &nodes, &vals)
-    if lifted {
-      if overlayContainer == nil || overlayOriginRow != nodes[0] {
-        mountOverlay(
-          originRow: UInt32(nodes[0]), size: CGSize(width: vals[2], height: vals[3]), in: sv)
-        overlayOriginRow = nodes[0]
-      }
-      updateHiddenRow(nodes[2] != 0 ? UInt32(nodes[2]) : nil, in: sv)
-      if let box = overlayContainer {
-        let rect = CGRect(x: vals[0], y: vals[1], width: vals[2], height: vals[3])
-        noAnim {
-          (box.bounds, box.center) = (
-            CGRect(origin: .zero, size: rect.size), CGPoint(x: rect.midX, y: rect.midY)
-          )
-          box.transform = CGAffineTransform(translationX: CGFloat(vals[4]), y: CGFloat(vals[5]))
-            .scaledBy(x: CGFloat(vals[6]), y: CGFloat(vals[6]))
-          box.alpha = CGFloat(min(1.0, max(0.0, vals[8])))
-          box.layer.shadowOpacity = Float(0.22 * vals[7])
-          box.layer.shadowRadius = CGFloat(12.0 * vals[7])
-          box.layer.shadowPath = UIBezierPath(rect: box.bounds).cgPath
-        }
-      }
-    } else {
-      clearOverlay(in: sv)
-    }
-
-    var offsets: [UInt32: Double] = [:]
-    let siblingActive = withUnsafeMutablePointer(to: &offsets) { ptr in
-      exact_gesture_reorder_sibling_offsets(raw, now, ptr) { ctx, row, dy in
-        ctx?.assumingMemoryBound(to: [UInt32: Double].self).pointee[UInt32(row)] = dy
-      }
-    }
-    var nextDisplaced = Set<UInt32>()
-    noAnim {
-      for oldId in reorderDisplaced where offsets[oldId] == nil {
-        setRowDisplacement(oldId, dy: 0, in: sv)
-      }
-      for (rowId, dy) in offsets {
-        setRowDisplacement(rowId, dy: dy, in: sv)
-        if abs(dy) > 1e-4 { nextDisplaced.insert(rowId) }
-      }
-    }
-    reorderDisplaced = nextDisplaced
-    return lifted || siblingActive || autoScrollListId != nil
   }
 
-  private func setRowDisplacement(_ rowId: UInt32, dy: Double, in sv: SessionView) {
-    if let bridge = bridges[UInt64(rowId)] {
-      bridge.reorderOffsetY = dy
-      return
-    }
-    let tr = abs(dy) > 1e-4 ? CGAffineTransform(translationX: 0, y: CGFloat(dy)) : .identity
-    sv.views[rowId]?.transform = tr
-    sv.reorderPaintLayer(rowId)?.setAffineTransform(tr)
-  }
-
-  private func setRowOpacity(_ id: UInt32, _ alpha: CGFloat, in sv: SessionView) {
-    sv.views[id]?.alpha = alpha
-    sv.reorderPaintLayer(id)?.opacity = Float(alpha)
-  }
-
-  private func updateHiddenRow(_ want: UInt32?, in sv: SessionView) {
-    guard hiddenRowId != want else { return }
-    noAnim {
-      if let prev = hiddenRowId { setRowOpacity(prev, 1, in: sv) }
-      hiddenRowId = want
-      if let next = want { setRowOpacity(next, 0, in: sv) }
-    }
-  }
-
-  private func mountOverlay(originRow: UInt32, size: CGSize, in sv: SessionView) {
-    overlayContainer?.removeFromSuperview()
-    guard size.width > 0, size.height > 0 else { return }
+  func reorderImage(_ originRow: UInt32, _ size: CGSize, in sv: SessionView) -> CALayer? {
+    guard size.width > 0, size.height > 0 else { return nil }
     let img = UIGraphicsImageRenderer(size: size).image { ctx in
       for layer in [sv.reorderPaintLayer(originRow), sv.views[originRow]?.layer].compactMap({ $0 })
       {
@@ -594,16 +443,12 @@ final class GestureSessionHost {
         layer.opacity = saved
       }
     }
-    let box = UIView(frame: CGRect(origin: .zero, size: size))
-    box.isUserInteractionEnabled = false
-    box.layer.backgroundColor = liftBackground(originRow, in: sv)
-    box.layer.contents = img.cgImage
-    box.layer.contentsScale = img.scale
-    (box.layer.zPosition, box.layer.shadowColor, box.layer.shadowOffset) = (
-      10_000, UIColor.black.cgColor, CGSize(width: 0, height: 6)
-    )
-    sv.addSubview(box)
-    overlayContainer = box
+    let layer = CALayer()
+    layer.bounds.size = size
+    layer.backgroundColor = liftBackground(originRow, in: sv)
+    layer.contents = img.cgImage
+    layer.contentsScale = img.scale
+    return layer
   }
 
   private func liftBackground(_ row: UInt32, in sv: SessionView) -> CGColor {
@@ -625,23 +470,13 @@ final class GestureSessionHost {
       ?? UIColor.systemBackground.resolvedColor(with: sv.traitCollection).cgColor
   }
 
-  private func clearOverlay(in sv: SessionView) {
-    overlayContainer?.removeFromSuperview()
-    (overlayContainer, overlayOriginRow) = (nil, 0)
-    updateHiddenRow(nil, in: sv)
-  }
-
   func close() {
     deadlineTimer?.invalidate()
     deadlineTimer = nil
     setDisplayLink(false)
-    if let sv = sessionView {
-      clearOverlay(in: sv)
-      for id in reorderDisplaced { setRowDisplacement(id, dy: 0, in: sv) }
-    }
+    preview.cancel(self)
     for grip in reorderRecognizers.values { grip.view?.removeGestureRecognizer(grip) }
     reorderRecognizers.removeAll()
-    reorderDisplaced.removeAll()
     bridges.removeAll()
     touches.removeAll()
     guard let ptr = raw else { return }
@@ -673,7 +508,6 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private var handoffConsumedY: Double = 0
   private var handoffLockedOffset: CGFloat = 0
   private var handoffSheetOwns: Bool = false
-  fileprivate var reorderOffsetY: Double = 0
   fileprivate var targetDepth: UInt32 = 0
   private weak var photo: UIView?
   private var geometry: [Double]?
@@ -833,7 +667,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     let active = exact_gesture_sample_transform(raw, nodeId, now, &vals)
     currentTy = vals[1]
     return Sample(
-      offset: CGPoint(x: vals[0], y: vals[1] + reorderOffsetY), scale: CGFloat(vals[2]),
+      offset: CGPoint(x: vals[0], y: vals[1]), scale: CGFloat(vals[2]),
       angle: CGFloat(vals[3]), alpha: CGFloat(min(1.0, max(0.0, vals[4]))),
       height: CGFloat(vals[5]), active: active
     )
@@ -1029,7 +863,7 @@ final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
   }
 
   private func feed(_ touches: Set<UITouch>, phase: UInt32) {
-    guard let raw = hostSession.raw, let sv = hostSession.sessionView else { return }
+    guard hostSession.raw != nil, let sv = hostSession.sessionView else { return }
     guard let touch = phase == 0 ? (activeTouch == nil ? touches.first : nil) : activeTouch,
       touches.contains(touch)
     else { return }
@@ -1037,24 +871,9 @@ final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
       state = .failed
       return
     }
-    if !hostSession.refreshReorder(now: touch.timestamp, inputHandle: handleNode) {
-      if hostSession.applyReorderVisuals(now: touch.timestamp) { hostSession.setDisplayLink(true) }
-      return
-    }
     if phase == 0 { activeTouch = touch }
-    let pt = touch.location(in: sv)
-    var hit = handleNode
-    let bits = exact_gesture_reorder_step_pointer(
-      raw, pointerId, phase, Double(pt.x), Double(pt.y), touch.timestamp, &hit, phase == 0 ? 1 : 0,
-      Unmanaged.passUnretained(sv).toOpaque()
-    ) { ptr, row, out in
-      guard let ptr, let out else { return false }
-      return MainActor.assumeIsolated {
-        let sv = Unmanaged<SessionView>.fromOpaque(ptr).takeUnretainedValue()
-        guard let layer = sv.views[row]?.layer ?? sv.reorderPaintLayer(row) else { return false }
-        return reorderLiftRect(layer, in: sv, out)
-      }
-    }
+    let bits = hostSession.feedReorder(
+      handleNode, phase, touch.location(in: sv), touch.timestamp, pointer: pointerId)
     if phase >= 2 {
       activeTouch = nil
       hostSession.reorderContact.release(self)
@@ -1069,9 +888,8 @@ final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
       hostSession.reorderContact.release(self)
       interruptReorder()
     }
-    hostSession.drainHaptics()
     hostSession.drainCommits()
-    if hostSession.applyReorderVisuals(now: touch.timestamp) || active {
+    if hostSession.preview.start(hostSession, touch.timestamp) || active {
       hostSession.setDisplayLink(true)
     }
     hostSession.scheduleDeadline(now: touch.timestamp)

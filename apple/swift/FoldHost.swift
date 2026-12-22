@@ -12,6 +12,7 @@ final class FoldHost {
   private var installedInteraction: UIInteraction?
   private var last: (sample: ExactViewportSample, keyboardGap: Float)?
   private var stopBarObservation: (() -> Void)?
+  private var lastReserved: [LocalRegion]?
   private var lastDocument: [ExactNativeBand]?
   private var displayed: (fold: ExactViewportFold, width: Float, height: Float)?
   private var pendingSample = false
@@ -224,8 +225,9 @@ final class FoldHost {
     return fold
   }
 
-  func sampleFold(of view: UIView) -> ExactViewportFold {
-    if let divisions = Self.divisions(of: view) {
+  func sampleFold(of view: UIView, reserved: [LocalRegion]? = nil) -> ExactViewportFold {
+    let measured = reserved?.filter(\.division).map { (frame: $0.frame, active: $0.active) }
+    if let divisions = measured ?? Self.divisions(of: view) {
       // UIKit can change division activity after the last hinge callback without resizing.
       if !retryPending && hinge.needsRetry(active: divisions.contains { $0.active }) {
         retryPending = true
@@ -285,7 +287,8 @@ final class FoldHost {
       let up = sequence(first: view as UIView, next: \.superview)
       regions = Self.sampleRegions(of: up.first { $0.next is UIViewController } ?? view, in: view)
     }
-    let fold = sampleFold(of: view)
+    let reserved = readReserved(view, view)
+    let fold = sampleFold(of: view, reserved: reserved)
     let kb = Self.sampleKeyboardHeight(of: view)
     let gap = Self.keyboardGap(of: view, height: kb)
     var sample = ExactViewportSample(
@@ -306,16 +309,29 @@ final class FoldHost {
           && gap == $0.keyboardGap && Self.sameRegions(regions, $0.sample.regions)
           && Self.sameFold(fold, $0.sample.fold)
       } == true
-    let update = documentBands(view, insets: insets, matching: lastDocument)
+    let regionsChanged = lastReserved != reserved
+    let update = documentBands(
+      view, insets: insets, reserved: reserved != nil,
+      matching: regionsChanged ? nil : lastDocument)
     guard !unchanged || update != nil else { return nil }
     let result =
       (update ?? lastDocument)?.withUnsafeBufferPointer { entries in
-        exact_session_resize_placed_chain(session, &sample, gap, entries.baseAddress, entries.count)
+        if let reserved {
+          return withReserved(reserved) { list in
+            exact_session_resize_native(
+              session, &sample, gap, entries.baseAddress, entries.count, list)
+          }
+        }
+        return exact_session_resize_placed_chain(
+          session, &sample, gap, entries.baseAddress, entries.count)
       } ?? exact_session_resize_placed(session, &sample, gap)
     if result >= 0 {
       if let update {
         if lastDocument != nil { refreshDocumentPresentation(view) }
         lastDocument = update
+        lastReserved = reserved
+        // A fold can change activity without laying out the presenting page.
+        if regionsChanged { refreshMountedOwners(view) }
       }
       if kb != (last?.sample.keyboard_height ?? 0) || gap != (last?.keyboardGap ?? 0) {
         refreshOwnerKeyboards(view)
@@ -755,6 +771,7 @@ final class FoldHost {
   }
 }
 
+@inline(__always) private func refreshMountedOwners(_: some UIView) {}
 @inline(__always) private func refreshDocumentPresentation(_: some UIView) {}
 
 @inline(__always) private func refreshOwnerKeyboards<T: UIView>(_: T) {}
@@ -771,7 +788,7 @@ final class FoldHost {
 
 @inline(__always)
 private func documentBands<T: UIView>(
-  _ view: T, insets: ExactSafeAreaInsets, matching previous: [ExactNativeBand]?
+  _ view: T, insets: ExactSafeAreaInsets, reserved: Bool, matching previous: [ExactNativeBand]?
 )
   -> [ExactNativeBand]?
 { nil }
@@ -801,3 +818,33 @@ private func animateFoldLayout(
 }
 
 @inline(__always) private func refreshDialogKeyboards(_: some UIView) {}
+
+struct LocalRegion: Equatable {
+  let id: UInt32
+  let division: Bool
+  let active: Bool
+  let frame: CGRect
+  let margins: UIEdgeInsets
+}
+
+@inline(__always)
+func readReserved(_: some UIView, _: UIView?) -> [LocalRegion]? { nil }
+
+func withReserved(_ rows: [LocalRegion], _ send: (UnsafePointer<ExactReservedRegions>) -> Int32)
+  -> Int32
+{
+  let native = rows.map { row in
+    let f = row.frame
+    let m = row.margins
+    return ExactReservedRegion(
+      id: row.id, kind: row.division ? 0 : 1, active: row.active ? 1 : 0,
+      frame: ExactSegmentRect(
+        x: Float(f.minX), y: Float(f.minY), width: Float(f.width), height: Float(f.height)),
+      margins: ExactSafeAreaInsets(
+        top: Float(m.top), right: Float(m.right), bottom: Float(m.bottom), left: Float(m.left)))
+  }
+  return native.withUnsafeBufferPointer { buffer in
+    var list = ExactReservedRegions(rows: buffer.baseAddress, count: buffer.count)
+    return send(&list)
+  }
+}
