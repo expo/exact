@@ -228,6 +228,25 @@ left the verdict at “as expected”. The native comparison rejected the
 first toggle. The open display, folds and paired reference runs remain
 pending.
 
+## Indicator movement during a fold on 2026-12-22 (C40)
+
+In `s1_fold_host`, place a 951-point page in a 466-point window with a
+172-point right safe area on the page alone. Before the correction both
+indicator tracks took 172 points. The controlled sample now gives both
+tracks zero on the right and 140 at the top. Content keeps all 172 on
+the right. A 12-point window band with 5 already cleared by UIKit leaves
+7. The test also checks the left side, independent margins, fixed tracks,
+smaller and larger reservations, repeated writes and the settled width.
+The `stale_indicator_band` mutation restores the failure.
+
+On the iOS 27.2 Duo simulator, launch Scroll Policies on the inner
+display. Select Never, add 20 points per edge and fix the indicators.
+Close the device, bend it to 130 degrees and open it flat. The adjusted
+top and bottom stayed at 102 and 54. Returning to automatic adjustment
+and removing the margin restored 82 and 34. These samples check the
+settled content. The controlled test exercises the intermediate width
+and checks both native indicator properties.
+
 ## S3 acceptance case
 
 The `caltrain_cover_and_sheet_clear_once` test takes the deck padding

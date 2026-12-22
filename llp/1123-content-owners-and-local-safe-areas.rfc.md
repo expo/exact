@@ -166,6 +166,14 @@ credit matching padding once. Preserve refresh space, the current
 reader position and the host’s edge effects. Do not copy content
 padding into the indicator tracks.
 
+A window can narrow before its content owner during a fold. For each
+overhanging side, limit the automatic indicator contribution from the
+owner’s native band to the current window band at the scroll view. Deduct
+the part UIKit clears. Keep the content and accessibility clearance,
+independent reservations and authored track margins. Fixed tracks retain
+their own values. Resume using the owner’s full band as soon as it fits.
+Check `foldingIndicators` in `s1_fold_host`.
+
 LLP 1263.000 D5.1 specifies the five independent inputs on `scroll`
 and `list`. The `-exact-scroll-` prefix takes `inset-adjustment`,
 `content-inset`, `indicator-adjustment`, `vertical-indicator-insets`
