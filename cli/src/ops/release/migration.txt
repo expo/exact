@@ -1,4 +1,4 @@
-A file marked ready has syntax edits only. Run `exact migrate <file.contract> --write` on a copy, then `exact check <host>` for each target.
+Ready means the rewriter can update the syntax. Run `exact migrate <file.contract> --write` on a copy, then `exact check <host>` for each target.
 data-layer: on all five hosts, replace `answer` with one named export per app source in `app.ts`. Declare HTTP requests in Contract `source` blocks. Standalone iOS supports TypeScript and images in an account app. iOS and single-window macOS account builds fill `{secret:name}` headers. Linux allows only GET /api/me at the issuer. Android can read the current identity for the life of the activity with a browser Auth Tab and UserInfo.
 For cookie sessions, set `auth.web.origin` only when the account server uses another origin. For browser PKCE, set it to the API origin.
 For two APIs at one issuer, give each a distinct origin. Configure the second client in `auth.web.additionalClients` for browser PKCE or `auth.apple.additionalClients` for iOS and macOS.

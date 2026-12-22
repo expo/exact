@@ -211,8 +211,11 @@ fn migration_distinguishes_beta_support_from_syntax_edits() {
         &[
             ("beat.contract", music),
             ("midi.contract", b"component App:\n  action connect:\n    requestMIDIAccess()\n  view:\n    button \"Connect\" press=connect\n"),
+            ("sequence.contract", b"component App\n  state on = false\n  sequence groove when on\n    play([], bpm=120)\n  view\n    text \"Drums\"\n"),
+            ("timed.contract", b"component App\n  action hit\n    playSound(\"assets/kick.wav\", at=performanceNow() + 100)\n  view\n    button \"Kick\" press=hit\n"),
             ("capture.contract", b"use pcmTap from \"@exact/media-capture\"\ncomponent App\n  view\n    text \"Live\"\n"),
             ("stream.contract", b"use pcmTap from \"@exact/media\"\ncomponent App:\n  view:\n    text \"Live\"\n"),
+            ("copy.contract", b"use writeText from \"@exact/clipboard\"\ncomponent App:\n  action copy:\n    writeText(text=\"Hello\")\n  view:\n    button \"Copy\" press=copy\n"),
             ("text.contract", b"shape Entry\n  value: string\ncomponent App\n  view\n    text \"exactMIDI() and sequence\"\n"),
         ],
     );
@@ -221,8 +224,11 @@ fn migration_distinguishes_beta_support_from_syntax_edits() {
     for (file, reason) in [
         ("beat", "transport"),
         ("midi", "MIDI"),
+        ("sequence", "sequence playback"),
+        ("timed", "sampler"),
         ("capture", "@exact/media-capture"),
         ("stream", "pcmTap"),
+        ("copy", "unchanged"),
         ("text", "ready"),
     ] {
         let step = steps
@@ -231,7 +237,7 @@ fn migration_distinguishes_beta_support_from_syntax_edits() {
             .find(|s| s.starts_with(&format!("{file}.contract:")))
             .unwrap();
         assert!(step.contains(reason), "{step}");
-        if file != "text" {
+        if !matches!(file, "text" | "copy") {
             assert!(
                 step.contains("unavailable in the beta") && !step.contains("ready"),
                 "{step}"
