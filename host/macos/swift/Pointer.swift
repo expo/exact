@@ -182,9 +182,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   fileprivate func schedule(_ host: SessionView, _ c: Contact? = nil) {
-    let waiting = pending != nil
-    if let c { pending = c }
-    guard !waiting else { return }
+    guard pending == nil else { return }
+    pending = c
     sessionView = host
     let root = host.pointerRoot
     if root.window?.occlusionState.contains(.visible) == true {
