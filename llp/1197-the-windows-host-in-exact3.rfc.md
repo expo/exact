@@ -6135,12 +6135,20 @@ Accept up to 32 chosen files in one local folder, or let the user
 choose a single folder. For a folder, list direct names in order
 from the pinned directory. Fail the whole selection if the listing
 is incomplete. Count names ending in the Markdown extension `.md`
-regardless of ASCII case. Above 32, read no bodies. Otherwise open
-the names from the same directory handle. Never descend into a
-subfolder or keep a grant for another visit. If a folder yields no
-selectable notes, **Choose files** can close the results and start
-a fresh individual picker. Require an explicit choice. Cancellation
-must not start another picker.
+regardless of ASCII case. Open children through that directory
+handle. Never descend into a subfolder or keep a grant for another
+visit. In a larger folder or one without selectable notes,
+**Choose files** closes the results and starts a fresh individual
+picker. Require an explicit choice. Cancellation ends the visit.
+
+Above 32, search names only. List up to 8,192 names and 1 MiB
+of UTF-8 including four bytes per name. Above either limit, show
+no partial list. Keep the names and directory handle in the host.
+Explain that **Open note** reads the current file at that name.
+Offer neither preview nor creation. Only on that explicit command,
+resolve a canonical decimal index in the original list and read
+the selected child under the same limits as text search. Verify
+this snapshot before editing and start at the top of the file.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.
@@ -6150,8 +6158,8 @@ initial directory in the native New dialog. The user chooses the
 destination separately. Apply the existing new-file checks there.
 Never replace an existing note or create a file on cancellation.
 
-Read each regular UTF-8 Markdown file once on a worker, up to
-16 KiB with its signature.
+For text search, read each regular UTF-8 Markdown file once on a
+worker, up to 16 KiB with its signature.
 Count unreadable, invalid and oversized files as skipped. Hold the
 open files for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
@@ -6167,10 +6175,10 @@ view, note, occurrence or search term changes.
 On **Open note**, resolve the key in this selection.
 Reopen the chosen path and compare file identity before reading
 the contents. Require identical text including the signature.
-Check before creating a lock file and again under the editing lease. An already stale result
-must leave the replacement folder untouched. Never create a
-missing note from a search. Place the caret at the start of
-the matching line. [Check a changed result during a press and the
+Check before creating a lock file and again under the editing
+lease. An already stale result must leave the replacement folder
+untouched. Never create a missing note from a search. Place the
+caret at the start of the matching line. [Check a changed result during a press and the
 last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
 and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 
