@@ -146,6 +146,8 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     assert!(!focused.deliver(new, show).unwrap());
     assert_eq!(focused.host.root_string("accepted"), Some("new"));
     assert!(accepts("new") && !accepts("0:1"));
+    fs::write(root.join("Draft-early.md.pending"), "Partial").unwrap();
+    fs::write(root.join("Draft-early.md.previous"), "Displaced").unwrap();
     fs::write(root.join("Large.md"), vec![b'x'; 16385]).unwrap();
     fs::write(root.join("Invalid.MD"), [0xff]).unwrap();
     let (mut view, notes) = open();

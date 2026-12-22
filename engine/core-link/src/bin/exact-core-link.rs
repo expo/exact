@@ -122,15 +122,7 @@ fn read_plan(input: &str) -> exact_plan::Plan {
 }
 
 fn material_sp(plan: &exact_plan::Plan) -> String {
-    let links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
-    let named = |binding| exact_core_plan::names_text_style(plan, &binding, links);
-    if plan.bindings.iter().any(named) {
-        exact_core::style_ir::named::MATERIAL_SP
-            .map(|n| n.to_string())
-            .join(",")
-    } else {
-        "0".into()
-    }
+    exact_core_link::material_sp(plan).unwrap_or_else(|| "0".into())
 }
 
 #[test]

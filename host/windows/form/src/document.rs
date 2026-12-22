@@ -54,10 +54,7 @@ pub struct SelectedNote {
 #[cfg(feature = "note-search")]
 impl SelectedNote {
     pub fn read(path: &Path) -> io::Result<Self> {
-        if !path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("md"))
-        {
+        if !markdown(path) {
             return Err(io::Error::other("Choose an existing Markdown file."));
         }
         #[cfg(windows)]
@@ -112,13 +109,28 @@ impl SelectedNote {
     }
 }
 
+fn markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("md"))
+}
+
+// Both siblings can be visible to a folder search during a save.
+pub(super) fn draft(parent: &Path) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix("Draft-")
+        .suffix(".md.pending")
+        .tempfile_in(parent)
+}
+
+#[cfg(any(windows, all(test, feature = "note-search")))]
+pub(super) fn displaced(stage: &Path) -> PathBuf {
+    stage.with_extension("previous")
+}
+
 impl FileSession {
     fn acquire(path: &Path) -> io::Result<Self> {
         let path = std::path::absolute(path)?;
-        if !path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("md"))
-        {
+        if !markdown(&path) {
             return Err(io::Error::other("Choose a Markdown file ending in .md."));
         }
         let mut lock = path.as_os_str().to_owned();
@@ -174,10 +186,7 @@ impl FileSession {
             ));
         }
         let parent = self.path.parent().unwrap();
-        let mut stage = tempfile::Builder::new()
-            .prefix("Draft-")
-            .suffix(".md")
-            .tempfile_in(parent)?;
+        let mut stage = draft(parent)?;
         stage.write_all(prefix.as_bytes())?;
         stage.write_all(text.as_bytes())?;
         stage.as_file().sync_all()?;
@@ -202,7 +211,7 @@ impl FileSession {
 fn replace(stage: tempfile::TempPath, path: &Path, previous: &str) -> io::Result<()> {
     use windows::Win32::Storage::FileSystem::ReplaceFileW;
     use windows_core::HSTRING;
-    let backup = stage.with_extension("previous.md");
+    let backup = displaced(&stage);
     unsafe {
         ReplaceFileW(
             &HSTRING::from(path),
@@ -215,7 +224,7 @@ fn replace(stage: tempfile::TempPath, path: &Path, previous: &str) -> io::Result
     }
     if read(&backup)?.as_deref() != Some(previous) {
         return Err(io::Error::other(format!(
-            "Another edit is preserved in {}.",
+            "Another edit is preserved in {}. Copy it to a new .md name to read it.",
             backup.display()
         )));
     }
