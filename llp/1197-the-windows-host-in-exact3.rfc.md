@@ -222,6 +222,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
+  Give Open, Clear, Preview and Copy name an ID that includes the
+  selected entry key. Distinguish Preview from Hide. Changing the ID
+  cancels a held click, including while viewing an expanded picture
+  (LLP 1231 D11). Keep the same focus target for successive arrows.
+  [Check](../host/windows/tests/files/selection.rs) a return to the
+  same file, two folders and a fresh Enter after a canceled press.
   Include the selected name in the accessible labels of **Open**,
   **Preview**, **Hide**, **Clear** and **Copy name** for one item.
   When a keyboard step leaves focus on **Preview**, include
