@@ -185,7 +185,7 @@ open and bent to 130°. The scroll width was 382 points on the cover and
 867 on the inner display. All four local comparisons held in each state.
 The 17 Pro simulator on iOS 26.5 also checked the scroll edges against
 UIKit at each sampled commit during both changes. Run
-`cargo test -p exact-apple-tool --test navigation_phase duo_status_bar -- --ignored`.
+`cargo test -p exact-apple-tool --test navigation_phase system_bars_follow -- --ignored`.
 Physical device checks remain open.
 
 ## Scroll Policies on 2026-12-18 (C40)

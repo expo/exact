@@ -1,8 +1,6 @@
 use super::{check_guide, check_scroll_transitions, duo_presentations, json, Result};
 
-#[test]
-#[ignore = "compare Duo Lab status bar changes with the mounted UIKit controller"]
-fn toggle_follows_the_controller_guide() -> Result<()> {
+pub(super) fn toggle_follows_the_controller_guide() -> Result<()> {
     let route = "/safe-areas/status-bar";
     let hide = "Hide the status bar";
     let show = "Show the status bar";
