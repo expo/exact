@@ -576,11 +576,8 @@ fn emit_url_prelude(_plan: &Plan, write: impl FnOnce() -> String) -> String {
 const ROUTE_ENCODER: &str = include_str!("route-url-encode.js");
 
 pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
-    if plan.facts.route_encode.get() && !encodes {
-        ROUTE_ENCODER.trim_end()
-    } else {
-        ""
-    }
+    let missing = plan.facts.route_encode.get() && !encodes;
+    pick(missing, ROUTE_ENCODER.trim_end())
 }
 /// Whether a document's URL can differ from the one the build settled: a pattern with a parameter,
 /// the not-found page, a declared query or a location read. Any other stateless document ships no script.

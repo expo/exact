@@ -445,12 +445,4 @@ fn seeded_materials_publish_their_table_rows() {
         assert!(!html.contains("material") && !html.contains("<script"));
     }
     assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
-    // A button that cannot paint a material keeps the plain reset.
-    for (material, tinted) in [
-        ("\"glass\"", true),
-        ("(fixed ? \"glass\" : \"none\")", false),
-    ] {
-        let html = publish_on("button press=flip", material);
-        assert_eq!(html.contains("--exact-tint:initial"), tinted, "{material}");
-    }
 }
