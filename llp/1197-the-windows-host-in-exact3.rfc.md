@@ -507,11 +507,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   original number. Keep the result position, query and reply filter
   while the reader moves through the thread. Return to the same
   passage. A new query ends that visit and selects the first result.
+  In message details with an empty search, offer **Format** for
+  nonempty assistant replies up to 4,096 UTF-16 units. Use the
+  read-only Markdown label in D3. Keep links inactive. **Source**
+  restores the full text. Focus the top of the reading pane after
+  switching. Show the source again on navigation, search and filtering.
+  Always show source in the thread and in search results.
   Allow clipboard writing and text export. Save only the selected
   body to a new Markdown file. Use the original message number in
   the suggested name. Cancel a held Copy text or Save note when
-  selection changes. [Check](../host/windows/tests/chat/app.rs)
-  that a fresh click acts on the newly selected message.
+  selection or formatting changes. Label the copy action **Copy
+  source** when formatted. [Check](../host/windows/tests/chat/app.rs)
+  that a fresh click uses the original text of the selected message.
   Key the detail pane by message number so a new message opens at
   the top. Focus its scroll box on selection and after closing a
   picture. Page Up and Page Down move that pane independently of
@@ -983,6 +990,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     function results and parenthesized expressions. Parse skipped
     branches without reading their cells. Leave literal cells such
     as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
+  - Group [expenses](../apps/sheet/Expenses.tsv) with
+    `COUNTIF(keys, criterion)` and `SUMIF(keys, criterion, amounts)`.
+    With no amounts, sum the matching keys. Require equal rectangles.
+    Accept a cell, decimal or quoted label with doubled quotes. Trim
+    text, compare decimals numerically and compare other labels in
+    uppercase. Reject a leading comparison operator or any `*`, `?`
+    or `~` in a criterion. Visit keys in row order. Read only matching
+    amounts, counting all reads against the existing budget. Preserve
+    forward dependencies and skip inactive IF branches. Fill shifts
+    references outside quotes. [Check a last-row refund, fill to
+    another group, undo, reopening and a quoted address in a 1,024-row
+    table](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
