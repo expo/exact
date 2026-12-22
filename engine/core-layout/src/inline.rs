@@ -313,15 +313,15 @@ pub(crate) struct RunPresentation {
     pub decorations: u8,
 }
 
-/// Shaped block ellipsis metrics appended to a line-clamped Tier-2 final line
-/// when source text continues past the clamped line count.
+/// The shaped marker and the resolved horizontal space for the final line.
 pub(crate) struct ClampedEllipsis {
     face: u32,
     gid: u16,
     advance: f32,
     x_offset: f32,
     y_offset: f32,
-    max_width_px: f32,
+    left: f32,
+    width: f32,
 }
 
 /// Encode settled `LineRecord`s into a UTF-8 Base64 `EXGL` v3 glyph-line payload
@@ -363,25 +363,57 @@ pub(crate) fn encode_glyph_lines(
     let last_line_index = records.len().saturating_sub(1);
     let mut lines = Vec::with_capacity(records.len());
     for (line_idx, line) in records.iter().enumerate() {
-        let mut exgl_runs = Vec::with_capacity(usize::from(!line.glyphs.is_empty()));
+        let mut origin_x = line.origin.x.raw() as f32 / 64.0;
+        let origin_y = line.origin.y.raw() as f32 / 64.0;
+        let baseline = line.baseline.raw() as f32 / 64.0;
+        let mut used = line.used.raw() as f32 / 64.0;
+        let mut visible = line.glyphs.as_slice();
+        let mut shift = 0.;
+        let mut marker = ellipsis.filter(|_| line_idx == last_line_index);
+        if let Some(el) = marker {
+            // The solver places glyphs in visual order. Keep the start edge
+            // fixed, including the right edge of an overfull RTL paragraph.
+            let start = if rtl { origin_x + used } else { origin_x };
+            while used + el.advance > el.width {
+                let edge = if rtl {
+                    visible.split_first()
+                } else {
+                    visible.split_last()
+                };
+                let Some((glyph, rest)) = edge else {
+                    marker = None;
+                    used = 0.;
+                    break;
+                };
+                used = (used - glyph.glyph.advance).max(0.);
+                visible = rest;
+            }
+            if marker.is_some() {
+                used += el.advance;
+            }
+            let x = if rtl { start - used } else { start };
+            origin_x = x.clamp(el.left, el.left + (el.width - used));
+            shift = origin_x - x;
+        }
+        let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
         let mut i = 0;
-        while i < line.glyphs.len() {
-            let face = line.glyphs[i].face;
+        while i < visible.len() {
+            let face = visible[i].face;
             let style = if runs.is_empty() {
                 default_style
             } else {
-                style_for(line.glyphs[i].source.start)
+                style_for(visible[i].source.start)
             };
             let mut end = i + 1;
-            while end < line.glyphs.len()
-                && line.glyphs[end].face == face
-                && (runs.is_empty() || style_for(line.glyphs[end].source.start) == style)
+            while end < visible.len()
+                && visible[end].face == face
+                && (runs.is_empty() || style_for(visible[end].source.start) == style)
             {
                 end += 1;
             }
             let (sz_bits, color_rgba, decorations) = style;
             let mut glyphs = Vec::with_capacity(end - i);
-            for g in &line.glyphs[i..end] {
+            for g in &visible[i..end] {
                 let source_start = u32::try_from(g.source.start).unwrap_or(0);
                 glyphs.push(ExglGlyph {
                     gid: u16::try_from(g.glyph.id).unwrap_or(0),
@@ -401,50 +433,46 @@ pub(crate) fn encode_glyph_lines(
             });
             i = end;
         }
-        let origin_x = line.origin.x.raw() as f32 / 64.0;
-        let origin_y = line.origin.y.raw() as f32 / 64.0;
-        let baseline = line.baseline.raw() as f32 / 64.0;
-        let mut used = line.used.raw() as f32 / 64.0;
-        if line_idx == last_line_index {
-            if let Some(el) = ellipsis {
-                let mut trimmed = used;
-                if el.max_width_px > 0.0 && trimmed + el.advance > el.max_width_px {
-                    'trim: while let Some(last_run) = exgl_runs.last_mut() {
-                        while let Some(popped) = last_run.glyphs.pop() {
-                            trimmed = (trimmed - popped.advance).max(0.0);
-                            if trimmed + el.advance <= el.max_width_px {
-                                break 'trim;
-                            }
-                        }
-                        exgl_runs.pop();
-                    }
+        if let Some(el) = marker {
+            if shift != 0. {
+                for g in exgl_runs.iter_mut().flat_map(|r| &mut r.glyphs) {
+                    g.x += shift;
                 }
-                let el_x = exgl_runs
+            }
+            let el_x = if rtl {
+                origin_x
+            } else {
+                exgl_runs
                     .last()
                     .and_then(|r| r.glyphs.last())
-                    .map_or(origin_x, |g| g.x + g.advance);
-                let el_y = origin_y + baseline - el.y_offset;
-                let el_src = line.source.end.min(source_text.len()) as u32;
-                let el_glyph = ExglGlyph {
-                    gid: el.gid,
-                    x: el_x + el.x_offset,
-                    y: el_y,
-                    advance: el.advance,
-                    source_start: el_src,
-                    source_end: el_src,
+                    .map_or(origin_x, |g| g.x + g.advance)
+            };
+            let el_src = line.source.end.min(source_text.len()) as u32;
+            let glyph = ExglGlyph {
+                gid: el.gid,
+                x: el_x + el.x_offset,
+                y: origin_y + baseline - el.y_offset,
+                advance: el.advance,
+                source_start: el_src,
+                source_end: el_src,
+            };
+            let edge = if rtl {
+                exgl_runs.first_mut()
+            } else {
+                exgl_runs.last_mut()
+            };
+            if let Some(run) = edge.filter(|r| r.face_index == el.face) {
+                run.glyphs
+                    .insert(if rtl { 0 } else { run.glyphs.len() }, glyph);
+            } else {
+                let run = ExglRun {
+                    face_index: el.face,
+                    size_bits: default_size_bits,
+                    color_rgba: 0,
+                    decorations: default_decorations,
+                    glyphs: vec![glyph],
                 };
-                if let Some(last_run) = exgl_runs.last_mut().filter(|r| r.face_index == el.face) {
-                    last_run.glyphs.push(el_glyph);
-                } else {
-                    exgl_runs.push(ExglRun {
-                        face_index: el.face,
-                        size_bits: default_size_bits,
-                        color_rgba: 0,
-                        decorations: default_decorations,
-                        glyphs: vec![el_glyph],
-                    });
-                }
-                used = trimmed + el.advance;
+                exgl_runs.insert(if rtl { 0 } else { exgl_runs.len() }, run);
             }
         }
         lines.push(ExglLine {
@@ -806,9 +834,11 @@ impl CoreLayoutDriver {
             && typo.whitespace == 2
             && meta.style.overflow[0] == 1
             && typo.overflow == 1;
-        let box_width_px = meta.size.width.raw() as f32 / 64.0;
-        let ts =
-            (clamp_limit > 0 || single_line_ellipsis).then(|| text_style(meta.kind, &meta.style));
+        let (left, right) = match meta.interior.as_deref() {
+            Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
+            _ => (0, 0),
+        };
+        let width = (meta.size.width.raw() - left.saturating_add(right)).max(0);
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         Some(self.job.with_lines(lines_id, |records| {
@@ -817,12 +847,11 @@ impl CoreLayoutDriver {
                 && records
                     .last()
                     .is_some_and(|line| line.source.end < source_text.len());
-            let single_line_overflow = single_line_ellipsis
-                && box_width_px > 0.0
-                && records.len() == 1
-                && (records[0].used.raw() as f32 / 64.0) > box_width_px;
+            let single_line_overflow =
+                single_line_ellipsis && records.len() == 1 && records[0].used.raw() > width;
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
-                let input = exact_text::shaping::block_ellipsis(ts.as_ref().unwrap(), env_rev);
+                let style = text_style(meta.kind, &meta.style);
+                let input = exact_text::shaping::block_ellipsis(&style, env_rev);
                 let run = shaper_rc.borrow_mut().shape(&input.request());
                 run.glyphs.first().map(|g| ClampedEllipsis {
                     face: run.font.0,
@@ -830,7 +859,8 @@ impl CoreLayoutDriver {
                     advance: g.advance,
                     x_offset: g.x_offset,
                     y_offset: g.y_offset,
-                    max_width_px: box_width_px,
+                    left: left as f32 / 64.0,
+                    width: width as f32 / 64.0,
                 })
             });
             let ellipsis = ellipsis.flatten();

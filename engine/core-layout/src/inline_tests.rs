@@ -1,5 +1,6 @@
 //! Unit tests for Tier-2 inline text layout, line clamping, balance, and EXGL v3 wire encoding.
 use super::*;
+use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite, StyleValue};
 
 fn decode_b64(input: &str) -> Vec<u8> {
     let val = |b: u8| -> u8 {
@@ -773,42 +774,39 @@ fn late_shaper_attaches_to_block_only_and_grid_tier2_drivers_and_refuses_tier1()
     assert!(!widths.is_empty());
 }
 
+fn text_site(declarations: impl IntoIterator<Item = (StylePropId, StyleValue)>) -> StyleSite {
+    let rules: Vec<_> = declarations
+        .into_iter()
+        .map(|(property, value)| StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 0,
+            property,
+            operand: StyleOperand::Value(value),
+        })
+        .collect();
+    StyleSite::new(StyleIr::compile(&rules).unwrap())
+}
+
 #[test]
 fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
-    use exact_core::{
-        style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite, StyleValue},
-        CoreFault, CoreSession,
-    };
+    use exact_core::{CoreFault, CoreSession};
 
     let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
     let mut session = CoreSession::new(1);
     session.set_layout_driver(Some(driver_all_with_inline(shaper)));
     let long_text =
-        "One two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+        "One two abcdefgh four five six seven eight nine ten eleven twelve thirteen fourteen";
 
-    let font_rule = StyleRule {
-        selector: Default::default(),
-        specificity: 0,
-        order: 0,
-        property: StylePropId::FONT_SIZE,
-        operand: StyleOperand::Value(StyleValue::Length(16 * 64)),
-    };
-    let plain_site = StyleSite::new(StyleIr::compile(&[font_rule.clone()]).unwrap());
-    let clamped_site = StyleSite::new(
-        StyleIr::compile(&[
-            font_rule,
-            StyleRule {
-                selector: Default::default(),
-                specificity: 0,
-                order: 1,
-                property: StylePropId::LINE_CLAMP,
-                operand: StyleOperand::Value(StyleValue::Integer(2)),
-            },
-        ])
-        .unwrap(),
-    );
+    let font = (StylePropId::FONT_SIZE, StyleValue::Length(16 * 64));
+    let plain_site = text_site([font]);
+    let clamped_site = text_site([
+        font,
+        (StylePropId::LINE_CLAMP, StyleValue::Integer(2)),
+        (StylePropId::PAD_RIGHT, StyleValue::Length(30 * 64)),
+    ]);
 
-    let space = Constraints::new(140 * 64, 600 * 64);
+    let space = Constraints::new(165 * 64, 600 * 64);
     let (unclamped_slot, clamped_slot) = session
         .turn(|turn| {
             let root =
@@ -847,6 +845,7 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
         "line-clamp=2 must emit at most 2 EXGL v3 lines"
     );
     let last_line = clamped_doc.lines.last().unwrap();
+    assert_eq!(last_line.used, 128.);
     let last_glyph = last_line
         .runs
         .last()
@@ -913,101 +912,88 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
 }
 
 #[test]
-fn tier2_single_line_nowrap_hidden_ellipsis_truncates_only_when_overflowing() {
+fn tier2_ellipsis_fits_the_resolved_content_box() {
     use exact_core::{
-        style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite, StyleValue},
+        style_ir::{Direction, StylePropId as P, StyleValue as V},
         CoreSession,
     };
 
-    let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
     let mut session = CoreSession::new(1);
+    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
     session.set_layout_driver(Some(driver_all_with_inline(shaper)));
-
-    let base_rules = [
-        StyleRule {
-            selector: Default::default(),
-            specificity: 0,
-            order: 0,
-            property: StylePropId::FONT_SIZE,
-            operand: StyleOperand::Value(StyleValue::Length(17 * 64)),
-        },
-        StyleRule {
-            selector: Default::default(),
-            specificity: 0,
-            order: 1,
-            property: StylePropId::WHITE_SPACE,
-            operand: StyleOperand::Value(StyleValue::Keyword(2)), // nowrap
-        },
-        StyleRule {
-            selector: Default::default(),
-            specificity: 0,
-            order: 2,
-            property: StylePropId::OVERFLOW_X,
-            operand: StyleOperand::Value(StyleValue::Keyword(1)), // hidden
-        },
-        StyleRule {
-            selector: Default::default(),
-            specificity: 0,
-            order: 3,
-            property: StylePropId::TEXT_OVERFLOW,
-            operand: StyleOperand::Value(StyleValue::Keyword(1)), // ellipsis
-        },
-    ];
-    let ellipsis_site = StyleSite::new(StyleIr::compile(&base_rules).unwrap());
-    let plain_site = StyleSite::new(StyleIr::compile(&base_rules[..1]).unwrap());
-
-    let space = Constraints::new(140 * 64, 200 * 64);
-    let (long_slot, short_slot) = session
-        .turn(|turn| {
-            let root =
-                turn.layout_node("", None, LayoutKind::Container, space, plain_site.clone())?;
-            let long_title = turn.layout_node(
-                "Outerwear & Cold Weather Essentials Collection",
-                Some(root),
-                LayoutKind::Text,
-                Constraints::default(),
-                ellipsis_site.clone(),
-            )?;
-            let short_title = turn.layout_node(
-                "Coats",
-                Some(root),
-                LayoutKind::Text,
-                Constraints::default(),
-                ellipsis_site.clone(),
-            )?;
-            Ok((long_title, short_title))
-        })
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
         .unwrap();
 
-    let long_doc = exact_scene::exgl::decode_base64(&session.glyph_lines(long_slot).unwrap())
-        .expect("valid EXGL v3 for long nowrap title");
-    assert_eq!(long_doc.lines.len(), 1, "nowrap stays on one line");
-    assert!(
-        long_doc.lines[0].used <= 140.0 + 1e-2,
-        "trimmed line used ({}) must fit within 140pt box",
-        long_doc.lines[0].used
-    );
-    let last_long = long_doc.lines[0]
-        .runs
-        .last()
-        .and_then(|r| r.glyphs.last())
-        .expect("overflowing nowrap title emits glyphs");
-    assert_eq!(
-        last_long.gid, '…' as u16,
-        "overflowing nowrap+hidden+ellipsis title must append ellipsis"
-    );
-
-    let short_doc = exact_scene::exgl::decode_base64(&session.glyph_lines(short_slot).unwrap())
-        .expect("valid EXGL v3 for short nowrap title");
-    assert_eq!(short_doc.lines.len(), 1);
-    let last_short = short_doc.lines[0]
-        .runs
-        .last()
-        .and_then(|r| r.glyphs.last())
-        .expect("short title emits glyphs");
-    assert_ne!(
-        last_short.gid, '…' as u16,
-        "non-overflowing nowrap+hidden+ellipsis title must not append ellipsis"
+    // Each glyph, including the ellipsis, advances 16 points.
+    let mut check = |text: &str, extra: &[(P, V)], expected: &str, x| {
+        let nowrap = [
+            (P::FONT_SIZE, V::Length(16 * 64)),
+            (P::WHITE_SPACE, V::Keyword(2)),
+            (P::OVERFLOW_X, V::Keyword(1)),
+            (P::TEXT_OVERFLOW, V::Keyword(1)),
+        ];
+        let site = text_site(nowrap.into_iter().chain(extra.iter().copied()));
+        let slot = session
+            .turn(|t| {
+                t.layout_node(
+                    text,
+                    Some(root),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    site,
+                )
+            })
+            .unwrap();
+        let wire = session.glyph_lines(slot).unwrap();
+        let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
+        assert_eq!(doc.source_text, text);
+        assert_eq!(doc.lines.len(), 1);
+        let line = &doc.lines[0];
+        let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+        let shown: String = glyphs
+            .clone()
+            .map(|g| char::from_u32(g.gid.into()).unwrap())
+            .collect();
+        assert_eq!(shown, expected, "{extra:?}");
+        assert_eq!(line.origin_x, x);
+        assert_eq!(line.used, expected.chars().count() as f32 * 16.);
+        for (i, g) in glyphs.enumerate() {
+            assert_eq!(g.x, x + i as f32 * 16.);
+        }
+    };
+    let long = "abcdefghijklmnop";
+    let left = |n| (P::PAD_LEFT, V::Length(n * 64));
+    let right = |n| (P::PAD_RIGHT, V::Length(n * 64));
+    check(long, &[], "abcdefghi…", 0.);
+    check("Coats", &[right(30)], "Coats", 0.);
+    check(long, &[right(165)], "", 0.);
+    check(long, &[right(150)], "", 0.);
+    check("abcdefgh", &[right(37)], "abcdefgh", 0.);
+    check("abcdefghi", &[right(30)], "abcdefg…", 0.);
+    check(long, &[left(30)], "abcdefg…", 30.);
+    check(long, &[left(10), right(20)], "abcdefg…", 10.);
+    for align in [2, 6] {
+        check(
+            long,
+            &[right(30), (P::TEXT_ALIGN, V::Keyword(align))],
+            "abcdefg…",
+            0.,
+        );
+    }
+    let border = [
+        right(20),
+        (P::BORDER_STYLE_RIGHT, V::Keyword(2)),
+        (P::BORDER_WIDTH_RIGHT, V::Factor(2f32.to_bits())),
+    ];
+    check(long, &border, "abcdefg…", 0.);
+    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
+    check(
+        "אבגדהוזחטיכלמנסע",
+        &[left(10), right(20), rtl],
+        "…זוהדגבא",
+        17.,
     );
 }
 
