@@ -6478,13 +6478,19 @@ Filtering alone opens no files. The [Contract](../apps/notes/document/search.con
 binds the press to all matching keys, including rows outside the
 viewport. Before opening any child, [validate](../host/windows/form/src/collection.rs)
 the entire group against the complete listing. Require strictly
-increasing original indices. Consume that listing once and keep
-the same directory handle. Open a fresh text search with an empty
-query. Apply the small-folder read limits below. Omit creation,
+increasing original indices. Retain the original names and directory
+handle while searching the group. Open a fresh text search with an
+empty query. Apply the small-folder read limits below. Omit creation,
 another group choice and the file picker in this search. On close,
 allow an outstanding read to finish and stop before the next open.
+
+Offer **All names** in group results, even if every file was skipped.
+Drop the group snapshots and restore the original listing in order
+with an empty query. Do not enumerate the folder again or open a
+child on return. Bind the next group to the same directory handle.
 [Check](../host/windows/form/tests/desktop/collection.rs) a changed
-filter during a press, the exact opens and a replaced directory.
+filter during a press, the exact opens and a second group search
+after the directory has been replaced.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.
