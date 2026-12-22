@@ -50,6 +50,7 @@ private func covered(_ view: UIView, _ point: CGPoint, _ window: UIWindow, _ wor
   return false
 }
 // Native clipping and the window's hit test share one visible centre for reads and input.
+private func inBoundsClipCutout<T: CALayer>(_: T, _: CGPoint) -> Bool { false }
 func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
   guard let window = view.window else { return nil }
   var region = view.convert(view.bounds, to: window).intersection(window.bounds)

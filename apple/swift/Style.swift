@@ -800,8 +800,7 @@ typealias Radii = [(CGFloat, CGFloat)]
 
 private func boundsClip(_ r: CGRect, _ inner: Radii?, _ s: CGSize) -> (CGFloat, CACornerMask)? {
   guard r.origin == .zero, hypot(r.width - s.width, r.height - s.height) < 0.07 else { return nil }
-  guard let inner else { return (0, []) }
-  let radius = inner.map(\.0).max() ?? 0
+  guard let inner, let radius = inner.map(\.0).max() else { return (0, []) }
   guard inner.allSatisfy({ $0 == ($0.0 > 0 ? (radius, radius) : (0, 0)) }),
     radius <= min(s.width, s.height) / 2
   else { return nil }
