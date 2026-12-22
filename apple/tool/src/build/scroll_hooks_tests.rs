@@ -454,7 +454,12 @@ component App:
         );
         let plan = contract::compile(&source).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
-        let policies = exact_core_plan::presentation::resolve(&plan);
+        use exact_core_plan::{presentation, AdmissionHost};
+        let policies = presentation::resolve_for(
+            &plan,
+            Some(presentation::css_declaration),
+            AdmissionHost::UIKit,
+        );
         let actual: Vec<_> = policies
             .iter()
             .map(|(_, p)| p.grouped_edges & 224)

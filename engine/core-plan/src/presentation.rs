@@ -651,16 +651,11 @@ fn list_symbol(plan: &Plan, node: &NodesRow) -> bool {
     leading
 }
 
-const UIKIT_LIST: bool = matches!(
-    AdmissionHost::CURRENT,
-    AdmissionHost::UIKit | AdmissionHost::Portable
-);
-
-fn grouped_edges(plan: &Plan, node: &NodesRow) -> u32 {
+fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let mut edges = 1;
     for b in node_bindings(plan, node) {
-        if UIKIT_LIST && generated_delete(&b) {
+        if uikit && generated_delete(&b) {
             edges |= 16;
         } else if b.written {
             edges |= match b.style_id() {
@@ -678,22 +673,25 @@ pub fn resolve(plan: &Plan) -> Policies {
 }
 
 pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
+    resolve_for(plan, parse, AdmissionHost::CURRENT)
+}
+
+pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {
+    use exact_schema::StyleId::{BackgroundColor, BorderWidthTop};
+    let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut row = Presentation::default();
-        if UIKIT_LIST && list_symbol(plan, &node) {
+        if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
             if grouped_row(&b) {
-                row.grouped_edges |= grouped_edges(plan, &node);
-            } else if UIKIT_LIST
+                row.grouped_edges |= grouped_edges(plan, &node, uikit);
+            } else if host == AdmissionHost::UIKit
                 && !b.written
-                && matches!(
-                    b.style_id(),
-                    Some(StyleId::BackgroundColor | StyleId::BorderWidthTop)
-                )
+                && matches!(b.style_id(), Some(BackgroundColor | BorderWidthTop))
             {
                 row.grouped_edges |= match b.direct_text(plan) {
                     Some("-exact-grouped-ground" | "-exact-grouped-page-ground") => 32,
