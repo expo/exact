@@ -11,7 +11,18 @@ tests need the signed-in desktop and run one at a time. Record
 
 ## Build an app from source
 
-Start with a working app. Each guide includes its build command.
+Run `exact build windows --plan --json` to check packaging offline.
+A successful check can report `state: blocked`. The toolchain has no
+Windows packager. For a plain preview with the Contract compiler and
+the Windows runner, run these commands in your app directory.
+
+```powershell
+contract build app.contract --target windows -o app.plan
+exact-windows app.plan
+```
+
+Apps with native integrations or TypeScript need their own host.
+Each guide below includes the build command.
 
 | App | Edit the interface | Edit the logic |
 | --- | --- | --- |
