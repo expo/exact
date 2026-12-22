@@ -15,6 +15,15 @@ use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
+// Wire order shared by style observation, registration and display samples.
+const CHANNELS: [Property; 5] = [
+    Property::Translate,
+    Property::Scale,
+    Property::Rotate,
+    Property::Opacity,
+    Property::Height,
+];
+
 /// Scroll arbitration bitmask returned to UIKit's `UIGestureRecognizerDelegate`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
 /// Bit indicating the recognizer should require the ancestor `UIScrollView`'s pan to fail.
@@ -90,14 +99,12 @@ impl AppleGestureSession {
     /// iOS spring so UIKit views animate immediately out of the box.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, String> {
         let now = self.engine.now();
-        for (prop, val) in [
-            (Property::Translate, Value::new(0.0, 0.0)),
-            (Property::Scale, Value::new(1.0, 0.0)),
-            (Property::Rotate, Value::new(0.0, 0.0)),
-            (Property::Opacity, Value::new(1.0, 0.0)),
-        ] {
+        for prop in CHANNELS {
+            let Some(initial) = prop.identity() else {
+                continue;
+            };
             if self.engine.value(node, prop).is_none() {
-                let _ = self.observe(node, prop, val, now);
+                let _ = self.observe(node, prop, initial, now);
             }
         }
         let spring = Transition::new(
@@ -124,32 +131,18 @@ impl AppleGestureSession {
         let t = now_s.max(self.engine.now());
         let _ = self.engine.advance(t);
         let _ = self.engine.frame();
-        let tr = self
-            .engine
-            .value(node, Property::Translate)
-            .unwrap_or(Value::new(0.0, 0.0));
-        let sc = self
-            .engine
-            .value(node, Property::Scale)
-            .unwrap_or(Value::new(1.0, 0.0));
-        let rot = self
-            .engine
-            .value(node, Property::Rotate)
-            .unwrap_or(Value::new(0.0, 0.0));
-        let op = self
-            .engine
-            .value(node, Property::Opacity)
-            .unwrap_or(Value::new(1.0, 0.0));
-        let h = if self.height_nodes.contains(&node) {
+        let [tr, sc, rot, op, h] = CHANNELS.map(|prop| {
+            if prop == Property::Height && !self.height_nodes.contains(&node) {
+                return Value::scalar(f64::NAN);
+            }
             self.engine
-                .value(node, Property::Height)
-                .map_or(f64::NAN, |v| v.x)
-        } else {
-            f64::NAN
-        };
+                .value(node, prop)
+                .or_else(|| prop.identity())
+                .unwrap_or(Value::scalar(f64::NAN))
+        });
         let active = self.engine.settle_time().is_some()
             || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
-        ([tr.x, tr.y, sc.x, rot.x, op.x, h], active)
+        ([tr.x, tr.y, sc.x, rot.x, op.x, h.x], active)
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
@@ -326,16 +319,10 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     dsl_ptr: *const u8,
     dsl_len: usize,
 ) -> u32 {
-    if raw.is_null() || (dsl_len > 0 && dsl_ptr.is_null()) {
+    let Some(session) = raw.cast::<AppleGestureSession>().as_mut() else {
         return 0;
-    }
-    let session = &mut *raw.cast::<AppleGestureSession>();
-    let bytes = if dsl_len == 0 {
-        &[][..]
-    } else {
-        core::slice::from_raw_parts(dsl_ptr, dsl_len)
     };
-    let Ok(dsl) = core::str::from_utf8(bytes) else {
+    let Ok(dsl) = crate::read(dsl_ptr, dsl_len) else {
         return 0;
     };
     session
@@ -413,15 +400,11 @@ pub unsafe extern "C" fn exact_gesture_step_pointer(
         core::slice::from_raw_parts(hit_ptr, hit_len)
     };
     let sample = PointerSample {
-        pointer_id,
-        phase,
-        x,
-        y,
-        time_s,
         edge: EdgeDistances {
             leading: edge_leading,
             trailing: edge_trailing,
         },
+        ..PointerSample::new(pointer_id, phase, x, y, time_s)
     };
     session
         .step_pointer(sample, hit)
@@ -676,11 +659,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
         let (Some(out), Some(row)) = (ctx.cast::<Collected>().as_mut(), row.as_ref()) else {
             return;
         };
-        let text = if text_len == 0 || text.is_null() {
-            ""
-        } else if let Ok(s) = core::str::from_utf8(core::slice::from_raw_parts(text, text_len)) {
-            s
-        } else {
+        let Ok(text) = crate::read(text, text_len) else {
             return;
         };
         match row.role {
@@ -813,14 +792,9 @@ pub unsafe extern "C" fn exact_gesture_reorder_step_pointer(
     if phase == PointerPhase::Down && rphase != ReorderPhase::Armed {
         return 0;
     }
-    let mut bits = u32::from(claimed);
-    if session.runtime.reorder().is_active() {
-        bits |= 1 << 1;
-    }
-    if rphase == ReorderPhase::Dragging {
-        bits |= 1 << 2;
-    }
-    bits
+    u32::from(claimed)
+        | (u32::from(session.runtime.reorder().is_active()) << 1)
+        | (u32::from(rphase == ReorderPhase::Dragging) << 2)
 }
 
 /// Refresh geometry without revisiting the snapshot or installing handles.
@@ -1053,14 +1027,7 @@ pub unsafe extern "C" fn exact_gesture_observe_style(
     if raw.is_null() || !x.is_finite() || !y.is_finite() {
         return false;
     }
-    let Some(prop) = (match prop_code {
-        0 => Some(Property::Translate),
-        1 => Some(Property::Scale),
-        2 => Some(Property::Rotate),
-        3 => Some(Property::Opacity),
-        4 => Some(Property::Height),
-        _ => None,
-    }) else {
+    let Some(&prop) = CHANNELS.get(prop_code as usize) else {
         return false;
     };
     let session = &mut *raw.cast::<AppleGestureSession>();

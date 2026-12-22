@@ -149,6 +149,13 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
             out[5].is_nan(),
             "non-height gesture must leave height slot NaN"
         );
+        for (code, x, y) in [(0, 12., -3.), (1, 1.5, 0.), (2, 7., 0.), (3, 0.4, 0.)] {
+            assert!(exact_gesture_observe_style(raw, 24, code, x, y, 0.));
+        }
+        assert!(!exact_gesture_observe_style(raw, 24, 5, 1., 0., 0.));
+        exact_gesture_sample_transform(raw, 24, 0., out.as_mut_ptr());
+        assert_eq!(&out[..5], &[12., -3., 1.5, 7., 0.4]);
+        assert!(out[5].is_nan());
         // Height-drag program observes Property::Height and springs out[5].
         let drawer = b"height-drag(min=0, max=160, detents=0 64 160)";
         let drawer_gid = exact_gesture_register_dsl(raw, 23, drawer.as_ptr(), drawer.len());
