@@ -401,22 +401,19 @@ where
         }
         let retired = self.receiver.hold_text(&mut tables, &numbers, session);
         let overlay = matches!(tables, alloc::borrow::Cow::Owned(_));
+        let base = self.view.last.as_ref().map(|last| &last.tables);
         let (entries, bytes) = publication::extent(&projection.tables);
         core.table_work().count(|c| {
             c.bytes_copied += bytes * (1 + u64::from(overlay));
             let held = if self.view.scene.based() && self.view.scene.acknowledged_tables().is_none()
             {
-                self.view
-                    .last
-                    .as_ref()
-                    .map_or(0, |last| publication::extent(&last.tables).0)
+                base.map_or(0, |tables| publication::extent(tables).0)
             } else {
                 self.view.held.0
             };
             c.entries_compared += entries + held;
         });
         self.view.held.1 = if overlay { entries } else { 0 };
-        let base = self.view.last.as_ref().map(|last| &last.tables);
         #[allow(unused_mut)]
         let mut next = self.view.scene.walk_projection(base, tables)?;
         if next.is_none() {

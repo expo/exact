@@ -12,16 +12,25 @@ pub(super) fn hidden_label(kind: Kind, site: Site) -> bool {
     kind == Kind::Box && site.node_type == NodeType::Text as u8
 }
 
+#[cfg(any(
+    exact_native,
+    exact_host_appkit,
+    all(target_os = "linux", not(exact_core_no_std))
+))]
+type RepeatedSites = core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
+
 pub(super) struct Sites<const SELECT: u32> {
+    // Authored rows never grow. Where the cache is optional, a boxed slice
+    // saves the word its pointer needs.
+    #[cfg(any(not(exact_native), exact_host_appkit, target_os = "linux"))]
     authored: Vec<(Kind, Site)>,
+    #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+    authored: Box<[(Kind, Site)]>,
     clips: Option<&'static exact_core_plan::ClipUnit>,
-    #[cfg(any(
-        exact_native,
-        exact_host_appkit,
-        all(target_os = "linux", not(exact_core_no_std))
-    ))]
-    pub(super) repeated:
-        core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>,
+    #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
+    pub(super) repeated: RepeatedSites,
+    #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+    repeated: Option<Box<RepeatedSites>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
     #[cfg(exact_native)]
     native: Option<&'static exact_core_plan::native_tables::NativeTables>,
@@ -156,14 +165,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             SELECT & exact_core_plan::NATIVE_BAR != 0 || !navigation,
             "prop.navigationKey: regenerate the product links with its bar"
         );
+        #[cfg(exact_native)]
+        let snap = links.native.is_some_and(|n| n.snap.is_some())
+            && (has("style.scroll_snap_type") || has("style.scroll_snap_align"));
+        #[cfg(exact_native)]
+        let reorder = crate::carried::uses_reorder(_uses);
+        #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+        let authored = authored.into_boxed_slice();
         Ok(Self {
             clips: links.clips,
-            #[cfg(any(
-                exact_native,
-                exact_host_appkit,
-                all(target_os = "linux", not(exact_core_no_std))
-            ))]
+            #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
             repeated: Default::default(),
+            #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+            repeated: (snap || reorder).then(Box::default),
             columns: links.columns,
             #[cfg(exact_native)]
             native: links.native,
@@ -222,10 +236,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, exact_host_appkit))]
             pointer: crate::carried::uses_pointer(_uses),
             #[cfg(exact_native)]
-            snap: links.native.is_some_and(|n| n.snap.is_some())
-                && (has("style.scroll_snap_type") || has("style.scroll_snap_align")),
+            snap,
             #[cfg(exact_native)]
-            reorder: crate::carried::uses_reorder(_uses),
+            reorder,
             #[cfg(exact_native)]
             refresh: has("handlers.event.refresh") || has("prop.refreshing"),
             #[cfg(test)]

@@ -1241,9 +1241,12 @@ impl crate::CoreSession {
         }
         let mut updates = alloc::vec::Vec::with_capacity(pending.edits.len() as usize);
         let all_updates = pending.edits.for_each_while(|r| {
-            let (StoredEdit::Updated(node), false) = (&r.edit, r.promoted) else {
+            let StoredEdit::Updated(node) = &r.edit else {
                 return false;
             };
+            if r.promoted {
+                return false;
+            }
             updates.push(node.read(Clone::clone));
             true
         });

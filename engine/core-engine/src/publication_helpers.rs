@@ -48,25 +48,22 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         // Only declaration facts are shared. A control's live role and value
         // still select its kind each time the row is projected.
+        #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
+        let cache = {
+            let enabled = SELECT & exact_core_plan::WINDOWS != 0;
+            #[cfg(exact_native)]
+            let enabled = enabled || self.scene_wide();
+            enabled.then_some(&self.repeated)
+        };
+        #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+        let cache = self.repeated.as_deref();
         #[cfg(any(
             exact_native,
             exact_host_appkit,
             all(target_os = "linux", not(exact_core_no_std))
         ))]
-        {
-            let windows = cfg!(any(exact_host_appkit, target_os = "linux"))
-                && SELECT & exact_core_plan::WINDOWS != 0;
-            #[cfg(exact_native)]
-            let cache = windows || self.scene_wide();
-            #[cfg(not(exact_native))]
-            let cache = windows;
-            if cache {
-                return *self
-                    .repeated
-                    .borrow_mut()
-                    .entry(declared.0)
-                    .or_insert_with(read);
-            }
+        if let Some(cache) = cache {
+            return *cache.borrow_mut().entry(declaration).or_insert_with(read);
         }
         read()
     }
@@ -346,13 +343,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reader = core.reader();
         if self.reorder {
             sides.reorders.clear();
-            crate::reorder::publish_reorder(
-                core,
-                &reader,
-                numbers,
-                |id| self.site(core, id),
-                sides,
-            );
+            let site = |id| self.site(core, id);
+            crate::reorder::publish_reorder(core, &reader, numbers, site, sides);
         }
         // A full walk already emitted snap rows with each node.
         if let Some(items) = items.filter(|_| self.snap) {

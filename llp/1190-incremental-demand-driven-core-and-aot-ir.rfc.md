@@ -1586,6 +1586,11 @@ projection. Otherwise compare the resulting tables with the
 acknowledged scene. Cache repeated declarations in these scenes.
 Read each mounted control’s role and value on every projection.
 
+Reuse the window cache where the host already has one. Elsewhere
+only a snap or reorder plan allocates a cache. The authored rows
+are fixed at construction, so their slice and the cache pointer fit
+in the space of one vector (`plain_sites_fit_the_authored_vector`).
+
 Before opening a snap delta, count one read and one projection per
 edit, plus a paint input check when stacking is active. When that
 count reaches the number of retained nodes, walk the tree once and
