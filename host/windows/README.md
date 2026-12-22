@@ -873,6 +873,17 @@ row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
 If the draft would exceed 4,096 UTF-16 units, select a smaller range.
 
+With an empty draft, select a range to see the sum, average and
+number of numeric cells in the status line. Try B2 through B7 in
+[Market.tsv](../../apps/sheet/Market.tsv). The six quantities total
+139 and average 23.1667. Press Escape to return to one cell.
+
+The summary uses displayed values, even in formula view. It includes
+zeroes, skips labels and blanks, and reports errors in place of a
+partial total. It rounds to four decimal places and keeps tiny
+nonzero values visible. A formula can use more precision. Edit
+instructions and size warnings take priority over the summary.
+
 Sheet shows up to six columns at a time. Use the arrows beside the
 column letters to browse without moving the selection. Choose **Show**
 and the cell address to return. For example, from A1 press Shift+Right
