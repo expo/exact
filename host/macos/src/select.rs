@@ -138,6 +138,7 @@ selection_flags! {
         key_routes: false,
         file_picker: false,
         file_cancel: false,
+        slider_text: false,
         bound_path: true,
         date_picker: true,
         select_control: true,

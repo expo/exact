@@ -595,6 +595,11 @@ generation can release a live page.
 Detach before ending the sheet if the page survives. Clearing a
 measurement alone leaves the page in place.
 
+Use the displayed document’s fit for route sheets and inspector columns.
+The viewport supplies the same value to page placement and fitted
+height. An embedded document can change fit independently of the
+window style. A native dialog keeps its own window’s fit.
+
 A change of the document’s viewport fit can leave every sheet’s native
 geometry unchanged. Schedule the usual coalesced measurement for the
 current page of each attached sheet when the fit changes. In
@@ -696,6 +701,12 @@ presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height
 to 350 points and grow the form again. The sheet must stay at 350.
+
+Embed the session in an ordinary window, then in a full-size window.
+Keep the window style and session frame fixed while switching the
+288-point form to cover and back. With 9 points above and 17 below,
+require heights of 314, 288 and 314 in the same sheet. Check the last
+button against the corresponding safe or full edge.
 
 Open the nested sheet again. Resize the form from 350 to 310 and 360
 points. The child must follow at 175, 155 and 180 points. Set the child
@@ -1432,6 +1443,10 @@ A view extending past its parent cannot recover an edge the parent already clear
 A zoom command can change the session bounds before the next scene supplies a new column rectangle. Compare the acknowledged rectangle with the mounted split even when the bounds have already settled. In `zoomed_inspector`, a 1440-point window at 125% has 1152 page points. The inspector ends within one page point of that edge. A 52-point toolbar and 12 points of local clearance put the first row at 67 window points. Check both delivery paths, a change to local clearance, 50% and reset.
 
 At fixed window size, change the split’s left inset without moving the inspector. Its native chain must reflect the split’s new inset while the inspector keeps its own left clearance. Then add top clearance at the split and the session. Convert the session value once and keep the split and pane additions in page points. Check all four clip edges against the actual pane position. The split divider can leave a fraction of a point between the pane and the trailing edge.
+
+Embed that split 100 points below the top of an ordinary window with 130 points of top clearance. The session receives 30 window points. At 125% zoom the split receives 24 page points and the inspector adds 20 of its own. Reduce the window clearance to 70, then 28, then restore 130. The inspector must read both smaller window values even though neither reaches the session.
+
+Switch between automatic fit and cover with the split open at actual size and at 125%. Compare all four edges of each page with its own pane’s safe rectangle or bounds within one backing pixel. At 125% keep the same list 240 page points down and check its document origin against the inspector’s safe edge after each change. Keep the session frame and window style fixed.
 
 In `zoomed_inspector`, measure the scroll limit at 125% zoom with an 880-point window height. Reduce the height to 780 points and scroll one backing pixel past the measured limit. Raise the height to 880 points and return to 780. The clip must stop at the temporary limit and then return within half a backing pixel of the chosen position. On a 2× display one pixel is 0.4 page points.
 
