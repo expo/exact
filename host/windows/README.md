@@ -922,11 +922,13 @@ six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
 at 236 rows. Press End to reach the last cell even when its column
 starts outside the view.
 Omit null characters. The original file stays unchanged.
-Each change recalculates every formula. For example, if you edit
-K512 and the first formula is in L512, the worker returns just row
-512. [Contract](../../apps/sheet/app.contract) keeps the first 511
-rows. [TypeScript](../../apps/sheet/app.ts) still reads the complete
-input and edit history so formulas and exports see the whole table.
+When you edit K512, the worker can return just row 512 even if
+every row has a running total. [Contract](../../apps/sheet/app.contract)
+keeps the earlier rows up to the first formula that reads a later
+row. For example, a total in B3 that reads A512 needs a new result
+when you change A512. [TypeScript](../../apps/sheet/app.ts) still
+replays the complete input and edit history. It skips retained rows
+with only literal cells before evaluating every formula in order.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
