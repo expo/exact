@@ -127,6 +127,15 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
         ..Held::default()
     };
     let targets = another.targets();
+    let field = another.input_face().unwrap().0.field;
+    assert_eq!(another.host.focus(), Some(field.node));
+    let stale = targets.field_shortcut(field, "n", ctrl, false).unwrap();
+    another
+        .deliver(targets.field_tab(field, false), show)
+        .unwrap();
+    assert_ne!(another.host.focus(), Some(field.node));
+    assert!(another.deliver(stale, show).unwrap());
+    assert_eq!(another.host.root_string("accepted"), Some(""));
     let new = targets.capture(Input::Stroke("n", ctrl, false));
     let accepts = new.picker_acceptance();
     assert!(!another.deliver(new, show).unwrap());
@@ -156,8 +165,7 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     let field = focused.input_face().unwrap().0.field;
     let targets = focused.targets();
     let shortcut = || targets.field_shortcut(field, "n", ctrl, false).unwrap();
-    assert!(focused.deliver(shortcut(), show).unwrap());
-    assert_eq!(focused.host.root_string("accepted"), Some(""));
+    assert_eq!(focused.host.focus(), Some(field.node));
     assert!(targets.field_shortcut(field, "n", ctrl, true).is_none());
     assert!(targets.field_shortcut(field, "c", ctrl, false).is_none());
     focused
@@ -181,6 +189,7 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     assert!(view.host.find("new-note").is_none());
     assert_eq!(view.host.text("skipped").as_deref(), Some("2 skipped"));
     assert_eq!(view.host.text("name-0").as_deref(), Some("Río 01.Md"));
+    enter_results(&mut view, 0);
     key(&mut view, "End");
     assert_eq!(view.host.text("name-29").as_deref(), Some("Río 30.Md"));
     let (note, caret) = resolve(notes, "29:2").unwrap();
@@ -202,12 +211,17 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     assert!(full.host.find("preview").is_none());
     assert!(full.host.find("new-note").is_none());
     let choose = full.host.find("choose-files").unwrap();
-    for _ in 0..3 {
-        key(&mut full, "Tab");
-        if full.host.focus() == Some(choose) {
-            break;
-        }
-    }
+    let field = full.input_face().unwrap().0.field;
+    full.deliver(full.targets().field_tab(field, true), show)
+        .unwrap();
+    assert_eq!(full.host.focus(), full.host.find("cancel"));
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    assert!(full
+        .dispatch(Input::Stroke("Tab", shift, false), show)
+        .unwrap());
     assert_eq!(full.host.focus(), Some(choose));
     assert!(!full
         .dispatch(Input::Stroke("Enter", Held::default(), false), show)
@@ -491,6 +505,10 @@ fn seeded_search_inside_validates_the_whole_group_before_reading() {
         ["Day 1.md", "Day 17.md", "Day 32.md"]
     );
     assert_eq!(view.host.text("scope").as_deref(), Some("Selected notes"));
+    assert_eq!(
+        view.host.focus(),
+        Some(view.input_face().unwrap().0.field.node)
+    );
     assert_eq!(view.host.text("skipped").as_deref(), Some("1 skipped"));
     assert!(view.host.text("snippet-1").unwrap().contains("Name only"));
     assert!(!picked.can_create);
@@ -522,6 +540,69 @@ fn seeded_search_inside_validates_the_whole_group_before_reading() {
     assert_eq!(view.host.text("skipped").as_deref(), Some("1 skipped"));
     assert!(view.host.find("choose-files").is_none());
     assert!(view.host.find("open").is_none());
+}
+
+#[test]
+fn seeded_escape_from_the_focused_search_cannot_choose_a_note() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("Plan.md"), "Saturday").unwrap();
+    let (mut view, _) = scope(vec![folder.path().to_owned()], true);
+    let field = view.input_face().unwrap().0.field;
+    let targets = view.targets();
+    let escape = |held, repeat| targets.field_shortcut(field, "Escape", held, repeat);
+    let plain = Held::default();
+    assert!(escape(plain, true).is_none());
+    assert!(escape(
+        Held {
+            control: true,
+            ..plain
+        },
+        false
+    )
+    .is_none());
+    let cancel = escape(plain, false).unwrap();
+    let accepts = cancel.picker_acceptance();
+    assert!(!accepts("new") && !accepts("0:1"));
+    assert!(!view.deliver(cancel, |f, _| Ok(f)).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+}
+
+#[test]
+fn seeded_search_keeps_typing_and_traversal_while_the_file_opens() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Plan.md");
+    fs::write(&path, "Pier\nFerry").unwrap();
+    let (finish, blocked) = mpsc::channel();
+    let names = Names {
+        path: folder.path().to_owned(),
+        entries: vec!["Plan.md".into()],
+        open: Box::new(move |_| {
+            blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+            fs::File::open(&path)
+        }),
+    };
+    let (mut view, picked, wake) = begin(Source::Filtered(names));
+    let field = view.input_face().unwrap().0.field;
+    assert_eq!(view.host.focus(), Some(field.node));
+    search_field(&view)(&mut view, "ferry");
+    let show = |f, _| Ok(f);
+    view.deliver(view.targets().field_tab(field, true), show)
+        .unwrap();
+    let cancel = view.host.find("cancel").unwrap();
+    assert_eq!(view.host.focus(), Some(cancel));
+    finish.send(()).unwrap();
+    while view.host.unanswered() > 0 {
+        wake.recv_timeout(Duration::from_secs(10)).unwrap();
+        view.dispatch(Input::Tick, show).unwrap();
+    }
+    assert_eq!(picked.try_recv().unwrap().notes.len(), 1);
+    assert_eq!(view.host.field_text(field.node), "ferry");
+    assert_eq!(view.host.text("line-0").as_deref(), Some("Line 2"));
+    assert_eq!(view.host.focus(), Some(cancel));
+    assert!(!view
+        .dispatch(Input::Stroke("Escape", Held::default(), false), show)
+        .unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
 }
 
 #[test]
@@ -589,6 +670,14 @@ fn pointer(view: &Display<Selection>, name: &str) -> [Input; 2] {
         .rect;
     let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
     [Input::Down(x, y), Input::Up(x, y)]
+}
+
+fn enter_results(view: &mut Display<Selection>, revision: u64) {
+    let (face, shown) = view.input_face().unwrap();
+    assert_eq!(view.host.focus(), Some(face.field.node));
+    let submit = view.targets().submit(face.field, shown, revision);
+    assert!(view.deliver(submit, |frame, _| Ok(frame)).unwrap());
+    assert_eq!(view.host.focus(), view.host.find("open"));
 }
 
 fn key(view: &mut Display<Selection>, key: &'static str) {
@@ -688,6 +777,9 @@ fn seeded_note_search_reaches_the_last_line_at_the_selection_limit() {
     assert_eq!(notes.len(), 32);
     let show = |f, _| Ok(f);
     search_field(&view)(&mut view, "meet");
+    key(&mut view, "End");
+    assert_eq!(view.host.text("name-0").as_deref(), Some("Day 0.md"));
+    enter_results(&mut view, 1);
     key(&mut view, "End");
     assert_eq!(view.host.text("name-31").as_deref(), Some("Day 31.md"));
     assert_eq!(view.host.text("line-31").as_deref(), Some("Line 8189"));

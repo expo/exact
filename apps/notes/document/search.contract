@@ -116,7 +116,7 @@ component SearchNotes:
           button "Back" press=review testId="back" aria-keyshortcuts="Escape" appearance="none" width=86 height=32 border-radius=6 background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#364d48, #edede4)" font-size=15 display="flex" align-items="center" justify-content="center"
         else:
           button "Cancel" press=cancel testId="cancel" aria-keyshortcuts="Escape" appearance="none" width=86 height=32 border-radius=6 background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#364d48, #edede4)" font-size=15 display="flex" align-items="center" justify-content="center"
-      input id="find" testId="find" value=query input=search submit=review inputmode="search" maxlength=128 height=36 placeholder="Find notes" aria-label="Search selected notes"
+      input id="find" testId="find" autofocus=true value=query input=search submit=review inputmode="search" maxlength=128 height=36 placeholder="Find notes  ·  Enter for results" aria-label="Search selected notes"
       if pending(batch):
         text "Reading the selected notes…" font-size=16 color="light-dark(#38544a, #cfdbd6)"
       elif failed(batch):
