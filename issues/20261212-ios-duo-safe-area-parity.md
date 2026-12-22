@@ -57,6 +57,13 @@ XCTest could see the last label after a swipe but could not hit it.
 Check the rail’s native frame, the accessible area and both end cards
 independently of the six layout verdicts on each page.
 
+On a live fold, the page could shrink before the rail. Restoring the
+intermediate end moved the offset to 1677. The second report treated
+that move as a swipe and left the last card 401 points beyond the safe
+edge. Track the restored offset through that report. From Card 12,
+open and close the Duo repeatedly. At rest the label should stay
+hittable and end 12 points inside the accessible width in both poses.
+
 ## Vertical bar on 2026-12-22 (C12a)
 
 At `/safe-areas/vertical-bar` the Duo page initially reported disabled
