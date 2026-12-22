@@ -18,8 +18,8 @@ fn compact_attachment_requires_safe_width_and_the_window_bottom() {
 }
 
 pub(super) fn check_medium(states: &[Value]) {
-    let [opened, landscape, large, medium, portrait, expanded, restored] = states else {
-        panic!("expected the opening and two sets of three detent observations");
+    let [opening, opened, landscape, large, medium, portrait, expanded, restored] = states else {
+        panic!("expected two portrait observations and three stops in each orientation");
     };
     let frame = |s: &Value, key: &str| -> Frame { serde_json::from_value(s[key].clone()).unwrap() };
     let page = |s: &Value| frame(s, "sheetFrame");
@@ -38,6 +38,19 @@ pub(super) fn check_medium(states: &[Value]) {
             );
         }
     }
+    for (requested, group) in [
+        (
+            "medium",
+            &[opening, opened, landscape, medium, portrait, restored][..],
+        ),
+        ("large", &[large, expanded][..]),
+    ] {
+        for s in group {
+            assert!(s["labels"].as_array().unwrap().iter().any(|label| {
+                label["testId"] == "sheet-detents-medium-selected" && label["text"] == requested
+            }));
+        }
+    }
     for s in [landscape, large, medium] {
         assert_eq!(s["compactHeight"], true);
         let window = frame(s, "windowBounds");
@@ -51,7 +64,7 @@ pub(super) fn check_medium(states: &[Value]) {
         assert!(matches_guide([page(large), page(s)]));
     }
     // Medium is inactive in compact height. The same request takes effect on return.
-    for s in [opened, portrait, expanded, restored] {
+    for s in [opening, opened, portrait, expanded, restored] {
         assert_eq!(s["compactHeight"], false);
         let bounds = frame(s, "windowBounds");
         assert!(bounds[3] > bounds[2]);
