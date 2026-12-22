@@ -1195,63 +1195,6 @@ pub(super) fn install_inputs(
 }
 
 /// # Safety
-/// The session and shown target are live. The value is readable and queued is writable.
-#[cfg(exact_native)]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_native(
-    raw: *mut c_void,
-    target: *const Target,
-    identity: *const ShownIdentity,
-    kind: u32,
-    request: u64,
-    value: *const u8,
-    len: usize,
-    queued: *mut bool,
-) -> bool {
-    let s = &mut *raw.cast::<WorkerSession>();
-    *queued = false;
-    let (bound, _shown_rev) = {
-        let meta = s.meta.0.lock().unwrap();
-        (
-            meta.appkit.bound,
-            meta.appkit.visible.as_ref().map(|frame| frame.revision),
-        )
-    };
-    match exact_apple_session::captured_session::native_input(
-        *target, kind, request, value, len, bound,
-    ) {
-        #[cfg(exact_mac_selection)]
-        // A shared field editor can detach while a newer scene is being applied.
-        Ok(Event::Native {
-            target,
-            kind:
-                exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
-            ..
-        }) if _shown_rev != Some(target.revision) => false,
-        Ok(input) => s.queue_input(*target, identity, input, queued),
-        Err(error) => {
-            s.error = error;
-            false
-        }
-    }
-}
-
-/// # Safety
-/// The caller holds the live session and shown target. queued is writable.
-#[cfg(exact_native)]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_submit(
-    raw: *mut c_void,
-    target: *const Target,
-    identity: *const ShownIdentity,
-    queued: *mut bool,
-) -> bool {
-    let s = &mut *raw.cast::<WorkerSession>();
-    let target = *target;
-    s.queue_input(target, identity, Event::Submit { target }, queued)
-}
-
-/// # Safety
 /// The caller owns this live worker session on the main thread.
 #[cfg(exact_native)]
 #[no_mangle]
@@ -1291,6 +1234,59 @@ unsafe fn post_viewport(
 }
 
 worker_ffi! {
+    /// # Safety
+    /// The session and shown target are live. The value is readable and queued is writable.
+    #[cfg(exact_native)]
+    unsafe fn exact_worker_native(
+        &mut s,
+        target: *const Target,
+        identity: *const ShownIdentity,
+        kind: u32,
+        request: u64,
+        value: *const u8,
+        len: usize,
+        queued: *mut bool,
+    ) -> bool {
+        *queued = false;
+        let (bound, _shown_rev) = {
+            let meta = s.meta.0.lock().unwrap();
+            (
+                meta.appkit.bound,
+                meta.appkit.visible.as_ref().map(|frame| frame.revision),
+            )
+        };
+        match exact_apple_session::captured_session::native_input(
+            *target, kind, request, value, len, bound,
+        ) {
+            #[cfg(exact_mac_selection)]
+            // A shared field editor can detach while a newer scene is being applied.
+            Ok(Event::Native {
+                target,
+                kind:
+                    exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
+                ..
+            }) if _shown_rev != Some(target.revision) => false,
+            Ok(input) => s.queue_input(*target, identity, input, queued),
+            Err(error) => {
+                s.error = error;
+                false
+            }
+        }
+    }
+
+    /// # Safety
+    /// The caller holds the live session and shown target. queued is writable.
+    #[cfg(exact_native)]
+    unsafe fn exact_worker_submit(
+        &mut s,
+        target: *const Target,
+        identity: *const ShownIdentity,
+        queued: *mut bool,
+    ) -> bool {
+        let target = *target;
+        s.queue_input(target, identity, Event::Submit { target }, queued)
+    }
+
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_native)]

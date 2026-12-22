@@ -754,25 +754,6 @@ impl WorkerSession {
         session
     }
 
-    unsafe fn set_wake(
-        &mut self,
-        ctx: *mut c_void,
-        wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
-        drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
-    ) {
-        let host_wake = Arc::new(WakeBox::new(ctx, wake_fn, drop_fn));
-        let (old_wake, trigger_wake) = {
-            let mut m = self.meta.0.lock().unwrap();
-            let old = m.wake.replace(host_wake.clone());
-            let trigger = (m.ready_cond && !m.closed).then_some(host_wake);
-            (old, trigger)
-        };
-        drop(old_wake);
-        if let Some(w) = trigger_wake {
-            w.call();
-        }
-    }
-
     /// Wait up to `timeout_ms` for the worker to publish a revision (bounded non-deadlocking
     /// synchronous fast-path for discontinuous teleports/jumps so landing completes in < 12 ms).
     fn take_waiting_ms(&mut self, timeout_ms: u64) -> Option<Revision> {
@@ -1044,10 +1025,20 @@ pub unsafe extern "C" fn exact_worker_set_wake(
     wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
     drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
 ) {
-    if raw.is_null() {
+    let Some(session) = raw.cast::<WorkerSession>().as_ref() else {
         return;
+    };
+    let host_wake = Arc::new(WakeBox::new(ctx, wake_fn, drop_fn));
+    let (old_wake, trigger_wake) = {
+        let mut m = session.meta.0.lock().unwrap();
+        let old = m.wake.replace(host_wake.clone());
+        let trigger = (m.ready_cond && !m.closed).then_some(host_wake);
+        (old, trigger)
+    };
+    drop(old_wake);
+    if let Some(w) = trigger_wake {
+        w.call();
     }
-    (*raw.cast::<WorkerSession>()).set_wake(ctx, wake_fn, drop_fn);
 }
 
 // These calls borrow a live session for one turn. Entries that accept null,
@@ -1236,13 +1227,6 @@ pub unsafe extern "C" fn exact_worker_run_shown(_raw: *mut c_void, ran: *mut boo
     true
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_shown_identity(raw: *mut c_void) -> *mut ShownIdentity {
-    let s = &*raw.cast::<WorkerSession>();
-    s.shown()
-        .map_or(ptr::null_mut(), |id| Box::into_raw(Box::new(id)))
-}
-
 #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
 fn geometry_observation(input: &Event) -> bool {
     matches!(
@@ -1347,6 +1331,11 @@ impl WorkerSession {
 }
 
 worker_ffi! {
+    unsafe fn exact_worker_shown_identity(&s) -> *mut ShownIdentity {
+        s.shown()
+            .map_or(ptr::null_mut(), |id| Box::into_raw(Box::new(id)))
+    }
+
     unsafe fn exact_worker_press(
         &mut s,
         target: *const Target,
