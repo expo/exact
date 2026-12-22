@@ -1476,11 +1476,18 @@ With up to 32 Markdown names (including `.MD`), you can search
 names and saved text. For example, a 20 KiB journal appears as
 **Name only** beside a short note. You can search for the journal
 by name and open it. Only the short note offers a preview.
-In a larger folder, search names only.
+In a larger folder, start by searching names.
 Press Enter to review the selected name, then Enter again to open
 the current file with that name. It may have changed since you
 chose the folder. The list fits up to 8,192 names and 1 MiB of
 UTF-8 including four bytes per name.
+
+Filter a large folder to 32 names or fewer, for example by
+typing part of a project name. Check the count and choose
+**Search in 3 notes** for three matches. This opens a new search
+of just those files, including any matches offscreen. Type a
+phrase to find it in the saved text. Notes over 16 KiB remain
+searchable by name. To change the group, reopen the folder.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or

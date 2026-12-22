@@ -3708,6 +3708,7 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [66, "Validate a filtered set of note names before reading any child, reuse the pinned directory and stop on close (LLP 1197 D6)."],
   [3, "Order Markdown names for display after the folder limits and before assigning selection keys (LLP 1197 D6)."],
   [9, "List long journals beside searchable snapshots and open only the chosen name through the pinned folder (LLP 1197 D6)."],
   [14, "Share the saved text with the initial field while comparing the original signature on disk (LLP 1197 D6)."],
