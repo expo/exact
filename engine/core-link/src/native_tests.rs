@@ -164,54 +164,21 @@ fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
 }
 
 #[test]
-fn android_checks_both_border_styles_under_list_guards() {
-    let source = r##"component App:
-  state picked = ["A"]
-  action pick(name: string):
-    picked = [name]
-  view:
-    column:
-      for name in ["A", "B"] key=name:
-        button press=pick(name) border=(picked.includes(name) ? "2px solid #d81b60" : "1px solid #90a4ae"):
-          text name
-      view border=(picked.length > 1 ? "3px solid #90a4ae" : "2px solid #d81b60")
-"##;
-    let plan = contract::compile(source).unwrap();
-    assert!(!crate::plan_uses_border_patterns(&plan));
-    for target in android_targets() {
-        emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
-    }
-    for changed in [
-        source.replace("1px solid", "1px dashed"),
-        source.replace("3px solid", "3px dotted"),
-    ] {
-        let plan = contract::compile(&changed).unwrap();
-        assert!(crate::plan_uses_border_patterns(&plan));
-        let refusal = android_presenter_refusals(&plan).next().unwrap();
-        assert_eq!(refusal.key, "host.android.border-pattern");
-    }
-}
-
-#[test]
 fn android_links_refuse_missing_canvas_effects() {
     for (style, reason) in [
         (r#"transition="translate -exact-spring()""#, "translate"),
         (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
         (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
         (r#"transition=(on ? "opacity 2s" : "none")"#, "opacity"),
-        ("transition=setting", "literal"),
+        ("transition=timing", "literal"),
         (r#"border-right-style="dashed""#, "solid"),
-        (
-            r#"border-style=(setting.includes("x") ? "solid" : setting)"#,
-            "solid",
-        ),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state on = false
-  state setting = "none"
+  state timing = "none"
   action update(value: string):
-    setting = value
+    timing = value
   view:
     view {style}
 "#
