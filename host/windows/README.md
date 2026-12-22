@@ -9,6 +9,28 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
+## Build an app from source
+
+Start with a working app. Each guide includes its build command.
+
+| App | Edit the interface | Edit the logic |
+| --- | --- | --- |
+| [Notes](#open-a-markdown-note) | [Search](../../apps/notes/document/search.contract) | Contract |
+| [Files](#browse-a-folder) | [Folder view](../../apps/files/app.contract) | Contract |
+| [Sheet](#calculate-a-table) | [Grid](../../apps/sheet/app.contract) | [Formulas](../../apps/sheet/app.ts) |
+| [Chat](#read-a-conversation-offline) | [Conversation](../../apps/chat/app.contract) | [History](../../apps/chat/app.ts) |
+| [Local Chat](#ask-a-local-model) | [Draft and review](../../apps/local-chat/app.contract) | [Transcript](../../apps/local-chat/app.ts) |
+| [Player](#play-local-audio-and-video) | [Playback](../../apps/player/app.contract) | [Review](../../apps/player/review.contract) |
+
+For apps with an `app.ts`, [set up the TypeScript tools](#use-a-typescript-function).
+Run the same build command after editing. If the build fails, look for
+the app path in Cargo's output. For example, this error points to line 3,
+column 10 of the Contract file.
+
+```text
+apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
+```
+
 ## Name a display window
 
 Put one `head` directly inside the root column or row. Bind its
@@ -94,6 +116,12 @@ button a visible title or an `aria-label` that describes the action.
 For example, [Player](../../apps/player/app.contract) names the speed
 button **Change speed. Normal**. Invoking it changes the name to
 **Change speed. 1.25 times** on the same element.
+
+When a button confirms a choice, give it a new key each time the choice
+changes. [Local Chat](../../apps/local-chat/app.contract) keys **Send once**
+by `reviewVersion`. Changing the messages or delivery options retires the
+old button. An earlier request to invoke it cannot send the revised draft.
+The draft field keeps its native identity.
 
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
@@ -837,6 +865,12 @@ Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
 D2 should be selected. Find searches the text shown in cells, including
 columns off screen. It ignores case. Press F3 or Shift+F3 in the grid
 to move between matches. Both directions wrap.
+
+Clear Find to step through formula errors with F3 and Shift+F3. Try
+[Tickets.tsv](../../apps/sheet/Tickets.tsv). Change E2 to
+`=ROUND(Z2*4.5%,2)` and choose **Apply**. Z2 is outside this table.
+Follow the error into the net amount and the totals. Undo the edit
+to restore the results.
 
 Ctrl+F also works in **New value or formula**. Escape leaves Find
 after a miss. F3 and Shift+F3 also work in either editor. While an

@@ -2,6 +2,8 @@
 
 #[path = "../src/win32/attention.rs"]
 mod attention;
+#[path = "../build_input.rs"]
+mod build_input;
 #[path = "../chat/service.rs"]
 mod service;
 use exact_windows::{Display, Held, Input, LocalForm, LocalGet, Program};
@@ -13,6 +15,23 @@ use std::time::Duration;
 
 const UI: &str = include_str!("../../../apps/local-chat/app.contract");
 const ORIGIN: &str = "http://127.0.0.1:11434";
+
+#[test]
+fn seeded_build_diagnostic_names_the_authored_file_and_contract_span() {
+    let path = "../../apps/local-chat/app.contract";
+    let source = "component App\n  view\n    text missingValue\n";
+    let error = contract::compile(source).err().expect("unknown binding");
+    let message = build_input::diagnostic(path, &error);
+    assert!(
+        message.starts_with("apps/local-chat/app.contract:3:10 [type-unknown-name] "),
+        "{message}"
+    );
+    assert!(message.contains("missingValue"));
+    build_input::require(
+        path,
+        contract::compile(&source.replace("missingValue", "42")),
+    );
+}
 
 #[test]
 fn seeded_restore_retires_a_queued_taskbar_request() {
