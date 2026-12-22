@@ -98,8 +98,16 @@ button **Change speed. Normal**. Invoking it changes the name to
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. This preview excludes windows with native input fields
-and controls such as sliders.
+keyboard focus. The preview supports up to one permanent native input.
+Sliders and selection state still need separate providers.
+
+[Files](files/main.rs) keeps **Filter names** as a native edit control.
+Read or set its value, then find the new buttons by their accessible
+names. An old file button expires even if clearing the filter brings
+the file back. Search results can include excerpts in their labels.
+Keep full paths and private text out of labels. Menu tracking and
+text composition block button commands. Clipboard writes still
+require focus in the active parent window.
 
 By default, buttons inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
@@ -116,6 +124,13 @@ desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
+Check the native filter, stale commands and shortcut menu in Files
+from a signed-in session on a private desktop.
+
+```sh
+cargo test -p exact-windows --features files --test window -- --ignored --exact desktop::files::seeded_filter_expires_folder_commands
 ```
 
 ## Answer a Contract resource in a packaged app
@@ -652,6 +667,14 @@ on cancellation.
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
 tools as [Sheet](#calculate-a-table).
 
+With Windows UI Automation, find **Search messages** and set its value.
+Look up the visible message buttons again after each search. Each name
+includes the author, original message number and the same preview the
+list displays, up to 96 UTF-16 units of message text. An attachment
+without a caption says **Image**. Invoke a row to select it. Its name
+now ends with **selected**. Open the message to read beyond the preview.
+Button names never include attachment data.
+
 ```powershell
 cargo build --release -p exact-windows --features chat --bin exact-chat
 .\target\release\exact-chat.exe
@@ -753,6 +776,9 @@ change. Choose **Save a copy** to keep the expanded table.
 [TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
 references such as `=B2*C2`, and sums such as `=SUM(D2:D7)`. Arithmetic
 supports parentheses, addition, subtraction, multiplication and division.
+Use `%` inside a formula to divide the preceding value by 100. It binds
+before multiplication and division, so `=5/25%` gives 20. Enter `=25%`
+for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
@@ -846,7 +872,7 @@ ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
-to each sale and refund. In E2, `=ROUND(D2*4.5/100,2)` rounds 0.585 to
+to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
 0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
 total sales instead gives 1.17. To rebuild the fees, clear E3 and E4,
 select E2 through E4 and press Ctrl+D.
@@ -881,6 +907,12 @@ For example, open a three-row table and select B2 through B3.
 Ctrl+Z removes both the formula and the new row. Sheet offers
 the command only when the enlarged table fits the same limits
 as a paste.
+
+To total several columns, open Budget.tsv and select B2 through C3.
+Choose **Sum 2 columns**. Row 4 shows 32 for each day. Change a lunch
+cost to update that day's total. With space below the selection, Sheet
+offers the command only when every destination is empty. One undo
+removes the entire set of totals immediately after you add them.
 
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.

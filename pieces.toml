@@ -3979,6 +3979,8 @@ grow = [
   [2, "Test the Win32 virtual key mapping at the boundary and forward Control with every letter while preserving AltGr (LLP 1197 D1)."],
   [115, "Route system track changes to a minimized queue and reject queued skips after restore, stop, failure or close (LLP 1197 D1)."],
   [141, "Measure and paint the shared Markdown runs with DirectWrite and validate their displayed UTF-16 ranges before presenting (LLP 1197 D3)."],
+  [21, "Order file commands after pending text and refuse commands during composition or a menu (LLP 1197 D5)."],
+  [7, "Opt Chat history into visible message commands without exposing commands in a shared Sheet build (LLP 1197 D5)."],
 ]
 
 [[piece]]
@@ -4250,6 +4252,7 @@ grow = [
   [75, "Restore a surviving field after the window regains keyboard focus and expose the window focus to assistive clients (LLP 1231.000 D3)."],
   [24, "Choose the direct Wayland presenter per window in builds with command support and verify that command windows stay on GTK (LLP 1231.000 D3)."],
   [327, "Transfer plain text without blocking Wayland input and refuse stale pastes after a field or selection change (LLP 1231.000 D3)."],
+  [93, "Compose local accents and multi-key text in Wayland fields and cancel stale prefixes on editor changes (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

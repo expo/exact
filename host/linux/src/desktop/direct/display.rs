@@ -252,7 +252,12 @@ pub(super) fn run(
                         m.receive(host, *event);
                     }
                 }
-                Input::Map(map) => host.keyboard = map,
+                Input::Map(map) => {
+                    if let Some(e) = &mut host.editor {
+                        e.compose = Default::default();
+                    }
+                    host.keyboard = map;
+                }
                 Input::Modifiers(d, l, k, g) => {
                     if let Some(map) = &mut host.keyboard {
                         map.masks(d, l, k, g)
