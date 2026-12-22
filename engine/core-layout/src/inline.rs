@@ -320,7 +320,8 @@ pub(crate) struct ClampedEllipsis {
     advance: f32,
     x_offset: f32,
     y_offset: f32,
-    left: f32,
+    // The content edge, present when either horizontal inset is nonzero.
+    inset_left: Option<f32>,
     width: f32,
 }
 
@@ -369,30 +370,23 @@ pub(crate) fn encode_glyph_lines(
         let mut used = line.used.raw() as f32 / 64.0;
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
-        let mut marker = ellipsis.filter(|_| line_idx == last_line_index);
-        if let Some(el) = marker {
-            // The solver places glyphs in visual order. Keep the start edge
-            // fixed, including the right edge of an overfull RTL paragraph.
+        let marker = ellipsis.filter(|_| line_idx == last_line_index);
+        let inset = marker.and_then(|el| el.inset_left);
+        let prepend = rtl && inset.is_some();
+        if let (Some(el), Some(left)) = (marker, inset) {
+            // Keep the first glyph even when it and the marker need clipping.
             let start = if rtl { origin_x + used } else { origin_x };
-            while used + el.advance > el.width {
+            while visible.len() > 1 && used + el.advance > el.width {
                 let edge = if rtl {
-                    visible.split_first()
+                    visible.split_off_first()
                 } else {
-                    visible.split_last()
+                    visible.split_off_last()
                 };
-                let Some((glyph, rest)) = edge else {
-                    marker = None;
-                    used = 0.;
-                    break;
-                };
-                used = (used - glyph.glyph.advance).max(0.);
-                visible = rest;
+                used = (used - edge.unwrap().glyph.advance).max(0.);
             }
-            if marker.is_some() {
-                used += el.advance;
-            }
-            let x = if rtl { start - used } else { start };
-            origin_x = x.clamp(el.left, el.left + (el.width - used));
+            let width = used + el.advance;
+            let x = if rtl { start - width } else { start };
+            origin_x = x.clamp(left, left + (el.width - width).max(0.));
             shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
@@ -434,12 +428,25 @@ pub(crate) fn encode_glyph_lines(
             i = end;
         }
         if let Some(el) = marker {
+            if inset.is_none() && el.width > 0. && used + el.advance > el.width {
+                // Without insets the marker inherits the last trimmed run's style.
+                'trim: while let Some(run) = exgl_runs.last_mut() {
+                    while let Some(glyph) = run.glyphs.pop() {
+                        used = (used - glyph.advance).max(0.);
+                        if used + el.advance <= el.width {
+                            break 'trim;
+                        }
+                    }
+                    exgl_runs.pop();
+                }
+            }
+            used += el.advance;
             if shift != 0. {
                 for g in exgl_runs.iter_mut().flat_map(|r| &mut r.glyphs) {
                     g.x += shift;
                 }
             }
-            let el_x = if rtl {
+            let el_x = if prepend {
                 origin_x
             } else {
                 exgl_runs
@@ -456,14 +463,14 @@ pub(crate) fn encode_glyph_lines(
                 source_start: el_src,
                 source_end: el_src,
             };
-            let edge = if rtl {
+            let edge = if prepend {
                 exgl_runs.first_mut()
             } else {
                 exgl_runs.last_mut()
             };
             if let Some(run) = edge.filter(|r| r.face_index == el.face) {
                 run.glyphs
-                    .insert(if rtl { 0 } else { run.glyphs.len() }, glyph);
+                    .insert(if prepend { 0 } else { run.glyphs.len() }, glyph);
             } else {
                 let run = ExglRun {
                     face_index: el.face,
@@ -472,7 +479,7 @@ pub(crate) fn encode_glyph_lines(
                     decorations: default_decorations,
                     glyphs: vec![glyph],
                 };
-                exgl_runs.insert(if rtl { 0 } else { exgl_runs.len() }, run);
+                exgl_runs.insert(if prepend { 0 } else { exgl_runs.len() }, run);
             }
         }
         lines.push(ExglLine {
@@ -838,7 +845,8 @@ impl CoreLayoutDriver {
             Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
             _ => (0, 0),
         };
-        let width = (meta.size.width.raw() - left.saturating_add(right)).max(0);
+        let insets = left.saturating_add(right);
+        let width = (meta.size.width.raw() - insets).max(0) as f32 / 64.;
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         Some(self.job.with_lines(lines_id, |records| {
@@ -847,8 +855,10 @@ impl CoreLayoutDriver {
                 && records
                     .last()
                     .is_some_and(|line| line.source.end < source_text.len());
-            let single_line_overflow =
-                single_line_ellipsis && records.len() == 1 && records[0].used.raw() > width;
+            let single_line_overflow = single_line_ellipsis
+                && width > 0.
+                && records.len() == 1
+                && records[0].used.raw() as f32 / 64. > width;
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let style = text_style(meta.kind, &meta.style);
                 let input = exact_text::shaping::block_ellipsis(&style, env_rev);
@@ -859,8 +869,8 @@ impl CoreLayoutDriver {
                     advance: g.advance,
                     x_offset: g.x_offset,
                     y_offset: g.y_offset,
-                    left: left as f32 / 64.0,
-                    width: width as f32 / 64.0,
+                    inset_left: (insets > 0).then_some(left as f32 / 64.),
+                    width,
                 })
             });
             let ellipsis = ellipsis.flatten();
