@@ -29,6 +29,7 @@ fn pop_trimmed<T>(q: &mut VecDeque<T>) -> Option<T> {
     item
 }
 
+// A scripted burst in the Mac SessionView.swift posts half of this at a time.
 const WORKER_QUEUE_CAPACITY: usize = 64;
 
 /// `Send + 'static` capability token crossing between the worker thread and main transport host.

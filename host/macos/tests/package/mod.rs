@@ -616,6 +616,8 @@ final class Typist: ExactNativeInstance {
         "{burst}"
     );
     assert_eq!(burst["script"]["steps"], 5002, "{burst}");
+    // Without a worker, a timing covers the engine's turn too.
+    assert!(burst["script"].get("timing").is_none(), "{burst}");
 }
 
 #[test]

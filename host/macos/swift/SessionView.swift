@@ -870,6 +870,28 @@ final class SessionView: SessionViewBase {
     var stepsRun = 0
     var missedSteps: [String] = []
     var timeouts: [[String: Any]] = []
+    // A burst that a worker has not finished.
+    var burst: (step: String, target: String, count: Int, left: Int, accepted: Int)?
+
+    func timed(_ body: () -> Bool) -> Bool {
+      let start = CFAbsoluteTimeGetCurrent()
+      guard body() else { return false }
+      timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+      return true
+    }
+    func press(_ target: String, times: Int) -> Int {
+      var accepted = 0
+      for _ in 0..<times {
+        guard let id = nodeByTestId(target), timed({ performAccessiblePress(id) }) else { continue }
+        accepted += 1
+      }
+      return accepted
+    }
+    // Count only the presses that ran. One entry marks an incomplete burst.
+    func endBurst(_ step: String, count: Int, ran: Int) {
+      stepsRun += ran
+      if ran < count { missedSteps.append(step) }
+    }
 
     func executeNext(_ deadline: DispatchTime? = nil) {
       var localDeadline = deadline
@@ -887,20 +909,30 @@ final class SessionView: SessionViewBase {
           DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { executeNext(limit) }
           return
         }
-        guard let rawStep = steps.popFirst() else { break }
         localDeadline = nil
+        if macCoreOffMain, var run = burst {
+          if run.left > 0 {
+            // Each repeat queues an input. Half of WORKER_QUEUE_CAPACITY leaves room for
+            // acknowledgements.
+            let repeats = min(run.left, 32)
+            run.accepted += press(run.target, times: repeats)
+            run.left -= repeats
+            burst = run
+          } else {
+            // A click by a person can add a dropped press of its own.
+            let ran = max(0, run.accepted - takeDroppedMacPresses(self))
+            endBurst(run.step, count: run.count, ran: ran)
+            burst = nil
+          }
+          continue
+        }
+        guard let rawStep = steps.popFirst() else { break }
         // Keep the empty value in `type:search:`.
         let parts = rawStep.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
           .map(String.init)
         guard let op = parts.first, !op.isEmpty else { continue }
         let value = parts.count == 3 ? parts[2] : nil
         func targetId() -> UInt32? { parts.count >= 2 ? nodeByTestId(parts[1]) : nil }
-        func timed(_ body: () -> Bool) -> Bool {
-          let start = CFAbsoluteTimeGetCurrent()
-          guard body() else { return false }
-          timingsMs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
-          return true
-        }
         func performAction() -> Bool {
           if op == "shortcut" { return parts.count >= 2 && dispatchAppShortcutSpec(self, parts[1]) }
           guard let id = targetId() else { return false }
@@ -979,14 +1011,12 @@ final class SessionView: SessionViewBase {
             missedSteps.append(rawStep)
             continue
           }
-          // Count and time only accepted presses. One entry marks an incomplete burst.
-          var accepted = 0
-          for _ in 0..<count {
-            guard let id = targetId(), timed({ performAccessiblePress(id) }) else { continue }
-            accepted += 1
+          if macCoreOffMain {
+            _ = takeDroppedMacPresses(self)
+            burst = (rawStep, parts[1], count, count, 0)
+          } else {
+            endBurst(rawStep, count: count, ran: press(parts[1], times: count))
           }
-          stepsRun += accepted
-          if accepted < count { missedSteps.append(rawStep) }
           continue
         case "resize":
           guard let h = value.flatMap(Double.init), let w = Double(parts[1]), w > 0, h > 0,
@@ -1040,6 +1070,8 @@ final class SessionView: SessionViewBase {
         "vector_views": views.values.filter { isMacVectorView($0) }.count,
       ]
       if !timeouts.isEmpty { metrics["timeouts"] = timeouts }
+      // The engine's turn happens on another thread, outside every timing.
+      if macCoreOffMain { metrics["timing"] = "host" }
       completion(metrics)
     }
 

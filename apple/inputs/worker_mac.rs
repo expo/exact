@@ -315,6 +315,7 @@ pub(super) struct WindowRequests {
     menu: Option<u64>,
     pub(super) shortcut: Option<u64>,
     projected_shortcut: Option<u64>,
+    pressed: bool,
     in_flight: bool,
     #[cfg(any(exact_mac_selection, exact_mac_replacements))]
     pub(super) input_through: Option<u64>,
@@ -331,8 +332,9 @@ impl WorkerCore {
                     .set_scroll_interactive(record.interaction != 0);
             }
         }
-        let mut menu = None;
+        let (mut menu, mut pressed) = (None, false);
         if let Event::Shown { input, .. } = &event {
+            pressed = matches!(**input, Event::Press { .. });
             if let Event::Native { kind, request, .. } = **input {
                 use exact_scene::NativeEvent;
                 let request = (request != 0).then_some(request);
@@ -345,10 +347,20 @@ impl WorkerCore {
             }
         }
         let verdict = self.post(event);
+        self.requests.pressed = pressed;
         if verdict == Verdict::Queued {
             self.requests.aiming = menu;
+        } else {
+            self.finish_press(verdict);
         }
         verdict
+    }
+
+    // An earlier press can disable or remove the target of one still in the queue.
+    fn finish_press(&mut self, verdict: Verdict) {
+        if std::mem::take(&mut self.requests.pressed) && verdict != Verdict::Accepted {
+            self.meta.0.lock().unwrap().appkit.dropped_presses += 1;
+        }
     }
 
     pub(super) fn acknowledge_window(&mut self, ack: Acknowledgement) -> Verdict {
@@ -405,6 +417,7 @@ impl WorkerCore {
     }
 
     pub(super) fn finish_window_input(&mut self, verdict: Verdict) {
+        self.finish_press(verdict);
         if let Some(request) = self.requests.aiming.take() {
             self.requests.menu = (verdict == Verdict::Accepted).then_some(request);
         }
@@ -840,6 +853,8 @@ pub(super) struct Projection {
     pub(super) updates: Vec<WindowUpdate>,
     #[cfg(exact_native)]
     keys: KeyCompletion,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
     #[cfg(exact_mac_modules)]
@@ -1099,6 +1114,14 @@ impl WorkerCore {
 }
 
 worker_ffi! {
+    /// Take the presses that main posted but the engine did not run.
+    /// # Safety
+    /// The main thread owns the live session.
+    #[cfg(all(exact_host_appkit, exact_native))]
+    unsafe fn exact_worker_take_dropped_presses(&s) -> u32 {
+        std::mem::take(&mut s.meta.0.lock().unwrap().appkit.dropped_presses)
+    }
+
     /// Older frames must not replace newer native text or reset its undo history.
     /// # Safety
     /// The main thread owns the live session.
@@ -1283,8 +1306,7 @@ worker_ffi! {
         identity: *const ShownIdentity,
         queued: *mut bool,
     ) -> bool {
-        let target = *target;
-        s.queue_input(target, identity, Event::Submit { target }, queued)
+        s.queue_input(*target, identity, Event::Submit { target: *target }, queued)
     }
 
     /// # Safety

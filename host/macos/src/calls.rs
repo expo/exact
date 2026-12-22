@@ -107,6 +107,15 @@ pub(crate) fn emit(
   return exact_worker_settled(session, includingModules)
 }
 "#] else "@inline(__always) func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }\n");
+    // A worker app has a windowed list or range dividers, so its archive has native inputs.
+    let presses = selected.worker_engine && selected.test_identifiers;
+    if presses {
+        header.push_str("uint32_t exact_worker_take_dropped_presses(void *);\n");
+    }
+    swift_sources!(swift; presses => [r#"@MainActor func takeDroppedMacPresses(_ host: SessionView) -> Int {
+  Int(host.session.map { exact_worker_take_dropped_presses($0) } ?? 0)
+}
+"#] else "@inline(__always) func takeDroppedMacPresses(_ host: SessionView) -> Int { 0 }\n");
     let store = selected.archive_plan.mac_store.is_some();
     writeln!(swift, "let macOpensStore = {store}").unwrap();
     let calls = selected.archive_plan.ibex_carrier || store;
