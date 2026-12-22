@@ -767,3 +767,45 @@ fn seeded_six_rows_fit_without_scrolling_or_reducing_hit_targets() {
             .unwrap();
     }
 }
+
+#[test]
+fn seeded_grid_tracks_logical_width_and_keeps_the_active_column() {
+    let row = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t=K1+1";
+    let mut app = open(&vec![row; 512].join("\n"));
+    let resize = |app: &mut Display<Table>, width: u32, dpi: u32| {
+        let size = (width * dpi / 96, 480 * dpi / 96);
+        app.dispatch(Input::Resize(size, dpi), |f, _| Ok(f))
+            .unwrap();
+        assert_eq!(app.host.unanswered(), 0);
+    };
+    key(&mut app, "End", true);
+    assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+    for dpi in [96, 120, 144, 192] {
+        resize(&mut app, 1200, dpi);
+        assert!(
+            app.host.find("columns").is_none(),
+            "all 12 fit at {dpi} DPI"
+        );
+        for id in ["column-A", "column-L", "A512", "L512"] {
+            app.host.find(id).expect(id);
+        }
+        assert_eq!(app.host.text("value-L512").as_deref(), Some("12"));
+        assert!(app.host.find("A1").is_none());
+        resize(&mut app, 640, dpi);
+        assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+        assert_eq!(app.host.text("range").as_deref(), Some("A1:L512"));
+    }
+    resize(&mut app, 1200, 96);
+    click(&mut app, "width");
+    assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+    resize(&mut app, 640, 96);
+    assert_eq!(app.host.text("columns").as_deref(), Some("J–L"));
+    click(&mut app, "width");
+    resize(&mut app, 1200, 96);
+    click(&mut app, "J512");
+    resize(&mut app, 640, 96);
+    assert!(app.host.find("J512").is_some());
+    assert_eq!(app.host.text("address").as_deref(), Some("J512"));
+    key(&mut app, "ArrowRight", false);
+    assert_eq!(app.host.text("address").as_deref(), Some("K512"));
+}

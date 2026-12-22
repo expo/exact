@@ -961,13 +961,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas the same way in both formats. Mark CSV imports and offer
     only TSV export. [Compare copied sources with the reopened
     table](../host/windows/tests/sheet/app.rs).
-  - Show at most six adjacent columns in the header and each mounted
-    row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Offer three wider columns
-    for longer values and formulas. On a width change, show the
-    active column and preserve the range, draft and edit history.
-    Change only the view. Browse by five columns in compact mode or
-    two in the wider view to keep at least one column in common.
+  - Fit the header and each mounted row to the logical width from
+    `exactViewport()`. Reserve 32 units for margins and 40 for row
+    numbers. Allow 94 units per column in Compact or 188 in Wider.
+    Start with six or three columns respectively at 640 units.
+    [Check twelve columns](../host/windows/tests/sheet/find.rs)
+    at 1,200 units and four scales without recalculating the table.
+    Use the full address for identity. Arrow keys reveal the active
+    cell with the smallest shift. On a width change, show the active
+    column and preserve the range, draft and edit history. Keep one
+    column in common when browsing by a full step.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
