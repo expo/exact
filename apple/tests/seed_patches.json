@@ -31,6 +31,7 @@
     "chrome-scroll",
     "clears-departing-image",
     "closed-dialog-reachable",
+    "coasting-pager-keeps-touch",
     "container-swallows",
     "css-alpha",
     "css-alpha-hit",
@@ -2177,11 +2178,11 @@
     {
       "file": "Snap.swift",
       "seeds": [
-        "css-snap"
+        "coasting-pager-keeps-touch"
       ],
       "infrastructure": false,
       "find": "    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n",
-      "replace": "    return argument(\"--applier-seed\") != \"css-snap\" && gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n"
+      "replace": "    return argument(\"--applier-seed\") != \"coasting-pager-keeps-touch\" && gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n"
     },
     {
       "file": "Snap.swift",

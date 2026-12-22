@@ -36,16 +36,24 @@ fn a_list_keeps_a_drag_that_starts_while_its_pager_settles() -> Result<()> {
                 let refusal = outcome
                     .expect_err("the seeded pager keeps the drag")
                     .to_string();
-                assert!(
-                    refusal.contains("the list did not take the drag: paged:"),
-                    "{refusal}"
-                );
+                for case in [
+                    "paged",
+                    "snapped",
+                    "dismissing",
+                    "refreshing",
+                    "resized",
+                    "diagonal",
+                ] {
+                    let lost = format!("the wrong scroller took the drag: {case}:");
+                    assert!(refusal.contains(&lost), "{lost}\n{refusal}");
+                }
             }
         }
         Ok(())
     })();
-    device.delete()?;
-    result
+    let deleted = device.delete();
+    result?;
+    deleted
 }
 
 #[test]
