@@ -113,6 +113,13 @@ guide’s vertical extent. Release the space when focus leaves the session
 or the notification moves offscreen. The viewport, fold and local guide
 readers use the same rectangle (LLP 1263.002 D2).
 
+In Duo Lab, an explicit return request transfers first responder with
+UIKit’s transition coordinator. Only the returning field can claim
+focus from the editor on the outgoing page. Its ancestors stay covered
+until Back commits. On cancellation restore the cover and the editor.
+Plain Back and explicit dismissal request no transfer. Check which
+field receives the next character in `duo_keyboard_handoff`.
+
 ### D8 — Margins and readable content
 
 Read the target view’s resolved margins and readable guide. Keep
