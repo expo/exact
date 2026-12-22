@@ -217,8 +217,17 @@ fn run_solver(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (Fr
 }
 
 fn txn_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (FragmentId, u64) {
+    txn_run_in(job, root, space(w), solver)
+}
+
+fn txn_run_in(
+    job: &mut LayoutJob,
+    root: NodeKey,
+    sp: ConstraintSpace,
+    solver: Solver,
+) -> (FragmentId, u64) {
     let slices = LayoutCheckpoints::default();
-    let roots = [(root, space(w), solver)];
+    let roots = [(root, sp, solver)];
     let mut spent = 0u64;
     {
         let mut fut = job.txn_revalidate_roots(&roots, &slices);
@@ -1392,4 +1401,87 @@ fn check_scroll_rows(port_height: LengthValue) {
         fresh.arena(),
         placement.fragment,
     );
+}
+
+#[test]
+fn scrolling_sections_keep_their_own_percentage_basis() {
+    for (quirks, minimum) in [
+        (false, LengthValue::Auto),
+        (true, LengthValue::Auto),
+        (false, lpct(0.5)),
+    ] {
+        let build = || {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(
+                None,
+                BoxStyle {
+                    display: Display::Flex,
+                    flex_direction: FlexDirection::Column,
+                    ..Default::default()
+                },
+            );
+            let port = tree.insert(
+                Some(root),
+                BoxStyle {
+                    flex_grow: 1.,
+                    flex_basis: lpx(0.),
+                    min_size: [lpx(0.); 2],
+                    overflow: [Overflow::Auto; 2],
+                    ..block()
+                },
+            );
+            let section = tree.insert(
+                Some(port),
+                BoxStyle {
+                    min_size: [LengthValue::Auto, minimum],
+                    ..block()
+                },
+            );
+            tree.insert(
+                Some(section),
+                BoxStyle {
+                    size: [LengthValue::Auto, lpct(0.5)],
+                    min_size: [LengthValue::Auto, lpx(12.)],
+                    ..block()
+                },
+            );
+            let mut registry = registry();
+            if quirks {
+                registry.block = |_, kind| {
+                    Ok(Box::new(
+                        exact_layout_block::BlockFrame::new(kind)
+                            .with_quirks_percentage_heights(true),
+                    ))
+                };
+            }
+            (
+                LayoutReleases::default().into_job(1, 1, tree, registry),
+                root,
+            )
+        };
+        let (mut job, parent) = build();
+        for h in [440, 300, 0, 678] {
+            let mut sp = space(320);
+            sp.fixed = [Some((u(320), Definite(true))), Some((u(h), Definite(true)))];
+            sp.available[1] = Available::Definite(u(h));
+            job.begin_txn();
+            let (got, _) = txn_run_in(&mut job, parent, sp, Solver::Flex);
+            while !job.commit_txn(&mut Budget::new(7)) {}
+            let (mut fresh, root) = build();
+            fresh.start(root, sp, Solver::Flex).unwrap();
+            let expected = finish(&mut fresh, u32::MAX).root;
+            assert_same_geometry(job.arena(), got, fresh.arena(), expected);
+            let port = job
+                .arena()
+                .with(got, |f| f.children.get(0).unwrap().fragment);
+            let row = job
+                .arena()
+                .with(port, |f| f.children.get(0).unwrap().fragment);
+            let depends = quirks || minimum != LengthValue::Auto;
+            assert_eq!(
+                job.arena().with(row, |f| f.size.height),
+                u(if depends { 12.max(h / 2) } else { 12 })
+            );
+        }
+    }
 }
