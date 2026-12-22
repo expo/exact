@@ -1078,6 +1078,17 @@ Only the chosen expression reads cells. For example,
 syntax of both expressions. Comparisons use the underlying numbers
 before display rounding. Use whole units for exact comparisons.
 
+To track payments, open [Invoices.tsv](../../apps/sheet/Invoices.tsv).
+In E3, `=IF(B3="Paid",0,C3-D3)` subtracts the deposit from the bill
+until the status is Paid. Change B3 from Late to Paid. The amount due
+falls from 500 to 260 and the overdue amount falls from 400 to 160.
+Undo restores both totals.
+
+Use `=` or `<>` with a quoted label on either side of the test. Sheet
+ignores case and surrounding spaces. A blank cell matches `""`. A
+number differs from a quoted label, even if it looks the same. Double
+a quote inside a label. An asterisk matches only an asterisk.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
