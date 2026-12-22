@@ -474,6 +474,8 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
+  func applyButtonHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
@@ -485,7 +487,6 @@ final class SessionView: UIView {
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
   func applyLabel(_ label: UILabel, _ id: UInt32) { label.text = snapshot?.text(id) }
-  func applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
   func controlFace(_ id: UInt32) {}
   func vectorFace(_ id: UInt32) {}
   func hrefFace(_ id: UInt32) {}
@@ -640,6 +641,8 @@ struct ReadoutApplierProbeMain {
     host.onProjection = nil
     check(observations == [true], "search restoration must notify once after layout")
     check(!spinner.isUserInteractionEnabled, "updating a readout enabled touch input")
+    // Exercise the mount guard after search restoration can no longer move the spinner back.
+    host.mount(27)
     check(
       spinner.superview !== headerView && chromeOwnsReadoutView(host, 27, spinner),
       "subsequent mount reparented bar-owned readout into header")
