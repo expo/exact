@@ -42,15 +42,8 @@ final class Wake {
       }
       let next = WakeArm(raw, at)
       if let arm, arm.due == at, exact_armed_deadline_same(arm.raw, next.raw) { return }
-    #else
-      guard exact_session_deadline(session, hostNow(), &at, &leeway) else {
-        return cancel()
-      }
-      guard at != armedAt else { return }
-    #endif
-    cancel()
-    let source = DispatchSource.makeTimerSource(queue: .main)
-    #if CAPTURED_CLOCK
+      cancel()
+      let source = DispatchSource.makeTimerSource(queue: .main)
       let handler = { [weak self, weak host] in
         guard let self, let host else { return }
         if self.interceptWake(host, next: next) { return }
@@ -61,6 +54,12 @@ final class Wake {
       arm = next
       timer = source
     #else
+      guard exact_session_deadline(session, hostNow(), &at, &leeway) else {
+        return cancel()
+      }
+      guard at != armedAt else { return }
+      cancel()
+      let source = DispatchSource.makeTimerSource(queue: .main)
       let handler = { [weak self, weak host, weak source] in
         guard let self, let host else { return }
         if self.allowsUnscopedCanvasWake() { return self.fire(host) }

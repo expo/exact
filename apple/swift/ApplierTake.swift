@@ -116,12 +116,10 @@ extension SessionView {
       defer { CATransaction.commit() }
     #else
       var revision = Revision(raw)
+      let autofocus: [UInt32]
     #endif
     seedCanvasRevision(&revision)
     let applyStops = pendingSheetStops(self, revision)
-    #if !CANVAS
-      let autofocus: [UInt32]
-    #endif
     do {
       try loadVectorsIfNeeded()
       #if CANVAS
