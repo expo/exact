@@ -338,7 +338,7 @@ fn measurement_header_packs_the_line_limit_without_aliasing_text_or_flags() {
     }
     let mut headers = std::collections::HashSet::new();
     let mut limits = vec![0, 1, 2, line_limit(WhiteSpace::Normal as u32, u32::MAX)];
-    if TEXT_BOX {
+    if cfg!(any(exact_text_box, not(exact_native))) {
         limits.extend([ALPHABETIC_END, ALPHABETIC_END | 2]);
     }
     for text in ["", "A", "A\0", "文🌱"] {

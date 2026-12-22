@@ -329,11 +329,9 @@ impl SelectedPlan {
 
 /// Target triple for native Apple Silicon / Intel macOS builds.
 pub fn macos_target_triple() -> &'static str {
-    if cfg!(target_arch = "x86_64") {
-        "x86_64-apple-darwin"
-    } else {
-        "aarch64-apple-darwin"
-    }
+    cfg!(target_arch = "x86_64")
+        .then_some("x86_64-apple-darwin")
+        .unwrap_or("aarch64-apple-darwin")
 }
 
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
