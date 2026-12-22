@@ -1,4 +1,14 @@
 #if SCROLL
+  extension SessionView {
+    struct Insets {
+      struct Contribution {
+        var keyboard = true
+        var credit = UIEdgeInsets.zero
+      }
+      var applied: [UInt32: Contribution] = [:]
+    }
+  }
+
   class ViewportScroll: UIScrollView {
     var animatedReveal = CGRect.null
   }
@@ -323,6 +333,23 @@
             "reflow lost the animated field target")
           list.stopScrollingAndZooming()
         }
+        for (gap, enabled) in [(0.0, true), (12.0, true), (0.0, false)] {
+          list.isScrollEnabled = enabled
+          list.frame.size = CGSize(width: 653, height: 556)
+          list.contentSize = CGSize(width: 653, height: 943)
+          note.frame = CGRect(x: 36, y: 858, width: 180, height: 40)
+          list.contentOffset.y = 572 + gap
+          let reflow = followVisibleCaret(in: body, framing: [8])
+          list.frame.size = CGSize(width: 280, height: 564)
+          list.contentSize = CGSize(width: 280, height: 690)
+          note.frame = CGRect(x: 40, y: 604, width: 180, height: 40)
+          list.bounds.origin.y = 356
+          reflow?()
+          check(
+            list.contentOffset.y == (gap == 0 && enabled ? 310 : 356),
+            "a docked field lost its lower edge")
+        }
+        list.isScrollEnabled = true
         list.frame = frame
         list.contentSize = size
         list.contentInset = UIEdgeInsets(top: 78, left: 0, bottom: 336, right: 0)

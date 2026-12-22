@@ -188,13 +188,6 @@ final class SessionView: UIView {
     var rotatingFrom: CGSize?
     let session = UnsafeMutableRawPointer(bitPattern: 1)
     var views: [UInt32: UIView] = [:]
-    struct Insets {
-      struct Contribution {
-        var keyboard = true
-        var credit = UIEdgeInsets.zero
-      }
-      var applied: [UInt32: Contribution] = [:]
-    }
     var scrollInsets = Insets()
     var snapshot: FocusScene? = FocusScene()
     func textInputPermitsEdit(_ input: UITextField) -> Bool { input.isEnabled }
@@ -1075,7 +1068,6 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
 
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
 
-    // Each fault must trip its own assertion on the simulator.
     let race_seed_src = kb_src.replacen(
         "    observedFrame = rect",
         "    let prev = controller?.viewIfLoaded.flatMap { openKeyboardMinY(in: $0) }\n    observedFrame = rect",
@@ -1094,6 +1086,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "viewport missed the keyboard animation",
         ),
         (
+            "keyboard_lower_edge",
+            "abs(field.maxY - clip.maxY) <= tolerance",
+            "false",
+            "a docked field lost its lower edge",
+        ),
+        (
             "keyboard_animated_field",
             "port.animatedReveal == field",
             "false",
@@ -1101,8 +1099,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_inset_reader",
-            ", showsCaret(input, in: scroll, owner: owner)",
-            "",
+            "caretPosition(input, in: scroll, owner: owner) != .hidden",
+            "true",
             "a shorter keyboard reclaimed a manual scroll",
         ),
         (
