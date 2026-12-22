@@ -136,17 +136,15 @@ impl SwiftHooks {
   }}"
                 );
             }
-            let _ = match face {
+            let call = match face {
                 Picker => {
                     pickers.push(format!("child is Scene{class}"));
-                    writeln!(
-                        faces,
-                        "{case} (view.views[id] as? Scene{class})?.apply(view, id)"
-                    )
+                    format_args!("(view.views[id] as? Scene{class})?.apply(view, id)")
                 }
-                Control => writeln!(faces, "{case} view.sync{class}Face(id)"),
+                Control => format_args!("view.sync{class}Face(id)"),
                 View => continue,
             };
+            let _ = writeln!(faces, "{case} {call}");
         }
         if self.field {
             types.push_str("  case SceneKind.field.rawValue:\n");
