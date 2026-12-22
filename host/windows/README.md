@@ -667,6 +667,14 @@ on cancellation.
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
 tools as [Sheet](#calculate-a-table).
 
+With Windows UI Automation, find **Search messages** and set its value.
+Look up the visible message buttons again after each search. Each name
+includes the author, original message number and the same preview the
+list displays, up to 96 UTF-16 units of message text. An attachment
+without a caption says **Image**. Invoke a row to select it. Its name
+now ends with **selected**. Open the message to read beyond the preview.
+Button names never include attachment data.
+
 ```powershell
 cargo build --release -p exact-windows --features chat --bin exact-chat
 .\target\release\exact-chat.exe

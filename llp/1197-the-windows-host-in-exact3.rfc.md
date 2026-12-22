@@ -6347,6 +6347,15 @@ a fresh command for the same row. Select a file, open its native menu
 and refuse commands behind it. [Repeat with a queued press](../host/windows/tests/files/selection.rs)
 and require that the replacement row can still select the file.
 
+[Chat history](../apps/chat/app.contract) uses the same provider alongside
+**Search messages**. Name each visible row with the author, message
+number and list preview. Identify the current row in its name. Include
+an image indicator without decoding the attachment. Leave the message
+body in the detail pane. [Invoke a message](../host/windows/tests/chat/app.rs)
+and filter it out. Reject both a saved reference and a queued command.
+Keep the two-field spreadsheet outside this trial even when both
+applications share a build.
+
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
 The private [Notes document](../apps/notes/document/app.contract) uses
