@@ -6,21 +6,25 @@ use crate::no_std_prelude::*;
 use crate::{FragmentId, NodeKey};
 
 pub trait PageKey {
+    const U32_KEY: bool;
     fn slot(&self) -> u128;
 }
 impl PageKey for u32 {
+    const U32_KEY: bool = true;
     #[inline(always)]
     fn slot(&self) -> u128 {
         u128::from(*self)
     }
 }
 impl PageKey for FragmentId {
+    const U32_KEY: bool = true;
     #[inline(always)]
     fn slot(&self) -> u128 {
         u128::from(self.0)
     }
 }
 impl PageKey for NodeKey {
+    const U32_KEY: bool = false;
     #[inline(always)]
     fn slot(&self) -> u128 {
         (u128::from(self.generation) << 32) | u128::from(self.index)
@@ -28,6 +32,7 @@ impl PageKey for NodeKey {
 }
 
 impl PageKey for crate::SceneKey {
+    const U32_KEY: bool = false;
     #[inline(always)]
     fn slot(&self) -> u128 {
         (u128::from(self.1) << 64) | self.0.slot()
@@ -90,6 +95,8 @@ pub struct Pages<V> {
     /// The primary page number and page index a lookup last resolved: a box's tables
     /// are read many times in a row on one page. `remove_page` forgets it.
     recent: core::cell::Cell<(u32, u32)>,
+    /// Initial slot capacity for the first page pushed into this table.
+    first_cap: u16,
 }
 
 /// No primary page number: they are below `PRIMARY_LIMIT`.
@@ -97,6 +104,12 @@ const NO_RECENT: (u32, u32) = (u32::MAX, 0);
 
 impl<V> Default for Pages<V> {
     fn default() -> Self {
+        Self::with_first_page_capacity(0)
+    }
+}
+
+impl<V> Pages<V> {
+    pub(crate) fn with_first_page_capacity(cap: usize) -> Self {
         Self {
             index: PageIndex::default(),
             chunks: Vec::new(),
@@ -104,6 +117,7 @@ impl<V> Default for Pages<V> {
             live: 0,
             overflow: 0,
             recent: core::cell::Cell::new(NO_RECENT),
+            first_cap: cap.min(PAGES_PER_CHUNK) as u16,
         }
     }
 }
@@ -189,8 +203,13 @@ impl<V> Pages<V> {
     }
 
     #[inline(always)]
-    pub fn get(&self, key: &impl PageKey) -> Option<&V> {
+    pub fn get<K: PageKey>(&self, key: &K) -> Option<&V> {
         let slot = key.slot();
+        if K::U32_KEY {
+            let s = slot as u32;
+            let i = self.primary_index(u128::from(s >> 8))?;
+            return self.page(i).slots.get((s & 255) as usize)?.as_ref();
+        }
         if let Some((pnum, at, tag)) = split_primary(slot) {
             if tag == 0 || self.overflow == 0 {
                 let i = self.primary_index(pnum)?;
@@ -205,8 +224,13 @@ impl<V> Pages<V> {
     }
 
     #[inline(always)]
-    pub fn get_mut(&mut self, key: &impl PageKey) -> Option<&mut V> {
+    pub fn get_mut<K: PageKey>(&mut self, key: &K) -> Option<&mut V> {
         let slot = key.slot();
+        if K::U32_KEY {
+            let s = slot as u32;
+            let i = self.primary_index(u128::from(s >> 8))?;
+            return self.page_mut(i).slots.get_mut((s & 255) as usize)?.as_mut();
+        }
         if let Some((pnum, at, tag)) = split_primary(slot) {
             if tag == 0 || self.overflow == 0 {
                 let i = self.primary_index(pnum)?;
@@ -321,17 +345,37 @@ impl<V> Pages<V> {
     /// Insert into a slot known to be empty, constructing the value directly inside
     /// the destination slot to avoid intermediate stack copies of large fragments.
     #[inline]
-    pub(crate) fn insert_fresh_with(&mut self, key: impl PageKey, make: impl FnOnce() -> V) {
+    pub(crate) fn insert_fresh_with<K: PageKey>(&mut self, key: K, make: impl FnOnce() -> V) {
         self.insert_fresh_cap(key, 0, make);
     }
     #[inline]
-    pub(crate) fn insert_fresh_cap(
+    pub(crate) fn insert_fresh_cap<K: PageKey>(
         &mut self,
-        key: impl PageKey,
+        key: K,
         page0_cap: usize,
         make: impl FnOnce() -> V,
     ) {
         let slot = key.slot();
+        if K::U32_KEY {
+            let s = slot as u32;
+            let pnum = u128::from(s >> 8);
+            let at = (s & 255) as usize;
+            let i = self.primary_index(pnum).unwrap_or_else(|| {
+                self.push_page_with_cap(pnum, if pnum == 0 { page0_cap } else { 0 })
+            });
+            let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
+            if at == page.slots.len() {
+                page.slots.push(Some(make()));
+            } else {
+                if at >= page.slots.len() {
+                    page.slots.resize_with(at + 1, || None);
+                }
+                page.slots[at] = Some(make());
+            }
+            page.live += 1;
+            self.live += 1;
+            return;
+        }
         if let Some((pnum, at, tag)) = split_primary(slot) {
             let i = self.primary_index(pnum).unwrap_or_else(|| {
                 self.push_page_with_cap(pnum, if pnum == 0 { page0_cap } else { 0 })
@@ -656,17 +700,6 @@ impl NodeMarks {
 }
 
 impl<V> Pages<V> {
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn reserve_page0(&mut self, cap: usize) {
-        if let Some(i) = self.primary_index(0) {
-            let slots = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK].slots;
-            if cap > slots.capacity() {
-                slots.reserve(cap - slots.len());
-            }
-        }
-    }
-
     fn push_page(&mut self, number: u128) -> usize {
         self.push_page_with_cap(number, 0)
     }
@@ -677,18 +710,19 @@ impl<V> Pages<V> {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
             self.chunks.push(Vec::with_capacity(cap));
         }
-        let slots = if self
+        let cap = if self.pages == 0 {
+            usize::from(self.first_cap).max(min_cap)
+        } else if self
             .chunks
             .last()
             .and_then(|c| c.last())
             .is_some_and(|prev| prev.number.checked_add(1) == Some(number) && prev.live >= 64)
         {
-            Vec::with_capacity(PAGES_PER_CHUNK)
-        } else if min_cap > 0 {
-            Vec::with_capacity(min_cap)
+            PAGES_PER_CHUNK
         } else {
-            Vec::new()
+            min_cap
         };
+        let slots = Vec::with_capacity(cap);
         self.chunks.last_mut().unwrap().push(Page {
             number,
             slots,
@@ -697,6 +731,9 @@ impl<V> Pages<V> {
         });
         self.pages += 1;
         self.index.insert(number, index);
+        if number < PRIMARY_LIMIT {
+            self.recent.set((number as u32, index as u32));
+        }
         index
     }
 
