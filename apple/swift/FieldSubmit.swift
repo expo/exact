@@ -29,11 +29,10 @@ extension SessionView {
       return true
     }
     let title = nextFieldTitle.flatMap { field.returnKeyType == .next ? $0 : nil }
-    let action = #selector(UITextField.submitFromAccessory)
+    var action: Selector { #selector(UITextField.submitFromAccessory) }
     func submitButton() -> UIBarButtonItem {
       guard let title else {
-        return UIBarButtonItem(
-          barButtonSystemItem: pad && submits ? .done : .cancel, target: field, action: action)
+        return UIBarButtonItem(barButtonSystemItem: .done, target: field, action: action)
       }
       let button = UIBarButtonItem(title: title, style: .plain, target: field, action: action)
       button.accessibilityLabel = title
@@ -52,7 +51,8 @@ extension SessionView {
     }
     let toolbar = UIToolbar()
     toolbar.tintColor = field.tintColor
-    toolbar.items = [.flexibleSpace(), submitButton()]
+    let button = submitButton()
+    toolbar.items = [.init(barButtonSystemItem: .flexibleSpace, target: nil, action: nil), button]
     toolbar.sizeToFit()
     field.inputAccessoryView = toolbar
     return true

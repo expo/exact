@@ -535,24 +535,23 @@ pub(crate) fn field_selection(plan: &Plan) -> bool {
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
-    use crate::admit::last_prop;
+    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
 
     let may_be = |binding: Option<exact_plan::BindingsRow>, values: &[&str]| {
-        let Some(binding) = binding else { return false };
-        let mut found = false;
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |word| {
-            found |= values.iter().any(|s| s.eq_ignore_ascii_case(word));
-        });
-        found || !closed
+        let Some(b) = binding else { return false };
+        let excluded = |s: &str| !values.iter().any(|v| v.eq_ignore_ascii_case(s));
+        !all_closed_words(plan, &b, excluded)
     };
     fields::inputs(plan).any(|node| {
         let prop = |id| last_prop(plan, &node, id);
+        let mode = || prop(PropId::InputMode).or_else(|| prop(PropId::Type));
+        let otp = |token: &str| token.eq_ignore_ascii_case("one-time-code");
         handles(plan, &node, EventKind::Submit)
             && may_be(prop(PropId::EnterKeyHint), &["next"])
-            && may_be(
-                prop(PropId::InputMode).or_else(|| prop(PropId::Type)),
-                &["numeric", "number", "decimal"],
-            )
+            && may_be(mode(), &["numeric", "number", "decimal"])
+            && !prop(PropId::Autocomplete)
+                .and_then(|b| literal_string(plan, b.expr))
+                .is_some_and(|s| s.split_ascii_whitespace().any(otp))
     })
 }
 

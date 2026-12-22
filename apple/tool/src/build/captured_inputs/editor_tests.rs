@@ -8,22 +8,22 @@ fn links(entries: FieldEntries) -> (Vec<PathBuf>, String, String) {
 
 #[test]
 fn only_a_submit_pad_with_a_possible_next_hint_needs_the_title() {
-    for (attributes, expected) in [
-        (
-            r#"inputmode="numeric" enterkeyhint="next" submit=advance"#,
-            true,
-        ),
-        (
-            r#"inputmode="decimal" enterkeyhint=(last ? "done" : "next") submit=advance"#,
-            true,
-        ),
-        (r#"type="number" enterkeyhint="next" submit=advance"#, true),
-        (
-            r#"inputmode="numeric" enterkeyhint="done" submit=advance"#,
-            false,
-        ),
-        (r#"inputmode="numeric" enterkeyhint="next""#, false),
-        (r#"enterkeyhint="next" submit=advance"#, false),
+    let numeric = r#"inputmode="numeric""#;
+    let next = r#"enterkeyhint="next" submit=advance"#;
+    let decimal = r#"inputmode="decimal""#;
+    let changing_hint = r#"enterkeyhint=(last ? "done" : "next") submit=advance"#;
+    let changing_code = r#"autocomplete=(last ? "off" : "one-time-code")"#;
+    let qualified_code = r#"autocomplete="section-pin ONE-TIME-CODE webauthn""#;
+    for (field, hints, autocomplete, expected) in [
+        (numeric, next, "", true),
+        (decimal, changing_hint, "", true),
+        (r#"type="number""#, next, "", true),
+        (numeric, r#"enterkeyhint="done" submit=advance"#, "", false),
+        (numeric, r#"enterkeyhint="next""#, "", false),
+        ("", next, "", false),
+        (numeric, next, r#"autocomplete="one-time-code""#, false),
+        (decimal, next, qualified_code, false),
+        (numeric, next, changing_code, true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
@@ -32,16 +32,13 @@ fn only_a_submit_pad_with_a_possible_next_hint_needs_the_title() {
     last = true
   view:
     column:
-      input aria-label="Quantity" {attributes}
+      input aria-label="Quantity" {field} {hints} {autocomplete}
       input aria-label="Total" inputmode="decimal" submit=advance
 "#
         ))
         .unwrap();
-        assert_eq!(
-            crate::selection::next_on_pad(&plan),
-            expected,
-            "{attributes}"
-        );
+        let selected = crate::selection::next_on_pad(&plan);
+        assert_eq!(selected, expected, "{field} {hints} {autocomplete}");
     }
 }
 
