@@ -1,0 +1,45 @@
+import XCTest
+
+final class Observe: XCTestCase {
+  @MainActor func testKeyboardHandoff() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = ["--url", "exact3:///keyboard"]
+    app.launch()
+    func item(_ id: String) -> XCUIElement {
+      app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    let push = item("keyboard-open-handoff")
+    let editor = item("keyboard-editor")
+    let target = item("keyboard-return")
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(item("keyboard-open-editor").waitForExistence(timeout: 10))
+    for _ in 0..<4 {
+      if push.exists && push.isHittable { break }
+      app.swipeUp(velocity: .slow)
+    }
+    push.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
+    app.typeText("abc")
+    XCTAssertEqual(editor.value as? String, "abc")
+
+    let window = app.windows.firstMatch
+    func swipe(to fraction: CGFloat, velocity: XCUIGestureVelocity) {
+      let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.32))
+      let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.32))
+      start.press(
+        forDuration: 0.08, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0.6)
+    }
+    swipe(to: 0.28, velocity: .slow)
+    XCTAssertTrue(editor.exists && keyboard.exists)
+    app.typeText("d")
+    XCTAssertEqual(editor.value as? String, "abcd")
+
+    swipe(to: 0.91, velocity: .fast)
+    XCTAssertTrue(target.waitForExistence(timeout: 5))
+    XCTAssertTrue(keyboard.exists)
+    app.typeText("xyz")
+    XCTAssertEqual(target.value as? String, "xyz")
+  }
+}
