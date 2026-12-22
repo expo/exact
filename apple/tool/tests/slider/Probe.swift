@@ -98,11 +98,23 @@ struct Probe {
     precondition(slider.accessibilityValue == "6.0")
     slider.accessibilityDecrement()
     precondition(host.values.suffix(4) == [6, 6, 4, 4])
-    snap.form.value = 4
+    fire(.touchDown)
+    slider.value = 6
+    fire(.valueChanged)
+    // A continuous range can publish a different value within the old step.
     snap.form.step = 0
+    snap.form.value = 6.25
+    snap.valueText = "Six and a quarter"
     host.syncSliderFace(7)
+    precondition(slider.accessibilityValue == "6.0")
+    fire(.touchUpInside)
+    snap.form.value = 4
+    snap.valueText = "Four"
+    host.syncSliderFace(7)
+    precondition(slider.accessibilityValue == "Four")
     slider.value = 4.25
     fire(.valueChanged)
+    precondition(slider.accessibilityValue == "4.25")
     precondition(host.events.suffix(2) == [.controlinput, .controlchange])
     precondition(host.values.suffix(2) == [4.25, 4.25])
     let count = host.events.count
@@ -123,5 +135,34 @@ struct Probe {
     slider.value = 7
     fire(.valueChanged)
     precondition(host.events.count == count)
+
+    snap.item.flags = 0
+    // Use integer hundredths for scene replies, independent of the slider's Float arithmetic.
+    for low in [0, -100] {
+      for step in [10, 1, 25, 30] {
+        let stops = stride(from: low, through: 100, by: step).map { Float($0) / 100 }
+        let minimum = Float(low) / 100
+        snap.form = ExactSceneFormControl(
+          node: 7, flags: 4, value: minimum, min: minimum, max: 1, step: Float(step) / 100)
+        snap.valueText = "Minimum"
+        host.syncSliderFace(7)
+        for reply in stops.dropFirst() + [minimum] {
+          fire(.touchDown)
+          slider.value = reply == stops.last ? 1 : reply
+          fire(.valueChanged)
+          host.syncSliderFace(7)
+          precondition(slider.accessibilityValue == String(slider.value))
+          // The reply can arrive during tracking, with no further revision on release.
+          snap.form.value = reply
+          snap.valueText = "Level \(reply)"
+          host.syncSliderFace(7)
+          fire(.touchUpInside)
+          precondition(
+            slider.accessibilityValue == snap.valueText,
+            "step \(snap.form.step), thumb \(slider.value), scene \(reply), read \(slider.accessibilityValue!)"
+          )
+        }
+      }
+    }
   }
 }
