@@ -713,7 +713,7 @@ pub(super) fn child_is_simple_inner(
         if nested_child_unsolvable(tree, a, cs, cinfo.children)
             || cinfo.has_leaf
             || (cs.aspect_ratio.is_some() && !abs_ratio_ok)
-            || !(if cs.display == Display::Flex {
+            || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 zero_gutter_overflow(cs)
             } else {
                 non_scrolling_overflow(cs)
