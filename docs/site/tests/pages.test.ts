@@ -381,6 +381,7 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
     const { pathname } = new URL(entry.url);
     expect([pathname, (await fetch(origin + pathname)).status]).toEqual([pathname, pathname === '/ask' ? 400 : 200]);
   }
+  expect(body.entries.find((entry: { identifier: string }) => entry.identifier.endsWith(':ask'))?.description).toContain('stop words');
   expect(body.entries.at(-1)).toMatchObject({ type: 'application/mcp-server-card+json', url: `${siteConfig.origin}/mcp/server-card` });
 });
 
@@ -420,11 +421,12 @@ test("sitemap.md gives each page its section's type and names what to read first
   for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms']) {
     expect(entry(path)).toContain(` | Prerequisites: [${start.title}](${siteConfig.origin}/docs/start.md)`);
   }
-  for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web']) {
+  for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']) {
     expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
   }
   for (const [path, before] of [
     ['/docs/learn/games-3d', '/docs/learn/games'],
+    ['/docs/learn/aseprite', '/docs/learn/games'],
     ['/docs/learn/two-finger-input', '/docs/learn/games'],
     ['/docs/reference/replay', '/docs/learn/games'],
     ['/docs/learn/ios-haptics', '/docs/platforms/ios'],

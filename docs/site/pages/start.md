@@ -16,15 +16,15 @@ Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract
 Write the views, state and actions in `app.contract`:
 - Write an element as `button "Add" press=add testId="add"`. Indent its children by two spaces under a line that ends with `:`.
 - Build a record by its type's name, as in `Item(id=1, name="Milk", done=false)`. Copy one with changes as `item with { done: true }`.
-- Use `persist` only for a number, string or bool, or a list of them, in the root component. To keep records across launches, use a source or a collection.
+- Use `persist` only for a number, string or bool, or an option or list of them, in the root component. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md (collections run on macOS, Linux and per-account iOS, not on the web or Android).
 - Give every control, and every value a test reads, a `testId`.
 
 Build one feature at a time. After each one:
 1. Run `exact check` and fix every error. For an example of an error, find its ID's prefix, such as `type-`, in https://exact.expo.dev/docs/reference/compiler-diagnostics.md.
-2. Add a test to `app.test.contract` and run `exact test`.
-3. Run `exact verify`, which walks the app's screens, URLs and requests.
+2. On macOS or Linux, add a test to `app.test.contract` and run `exact test`.
+3. On macOS or Linux, run `exact verify`, which walks the app's screens, URLs and requests.
 
-At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android` and `linux` that the app runs on. Rerun `exact test` and `exact verify`, then open the app with `exact dev`. Report what each command printed, and explain any claim that `exact verify` lists as false or unknown.
+At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android` and `linux` that the app runs on. On macOS or Linux, rerun `exact test` and `exact verify`. Report what each command printed, explain any claim that `exact verify` lists as false or unknown, and show me the files to edit and how to open the app with `exact dev`.
 ```
 
 ## Install Exact

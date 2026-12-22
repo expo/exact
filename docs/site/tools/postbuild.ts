@@ -383,12 +383,17 @@ writeFileSync(
 checkSitemapSectionTypes(latestPages.map(p => p.section));
 const parentOf = (p: Page) => latestPages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = latestPages.find(p => p.path === '/docs/start');
+const latestPaths = new Set(latestPages.map(p => p.path));
 const READ_BEFORE: Record<string, string[]> = {
   '/docs/start-site': ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input'],
   '/docs/learn/games': ['/docs/learn/games-3d', '/docs/learn/aseprite', '/docs/learn/two-finger-input', '/docs/reference/replay'],
   '/docs/platforms/ios': ['/docs/learn/ios-haptics'],
   '/docs/platforms/terminal': ['/docs/examples/terminal-harness'],
 };
+const unknownReadBefore = Object.entries(READ_BEFORE).flatMap(([guide, targets]) =>
+  [guide, ...targets].filter(path => !latestPaths.has(path))
+);
+if (unknownReadBefore.length) throw new Error(`READ_BEFORE names unknown paths: ${unknownReadBefore.join(', ')}`);
 const guideBefore = (p: Page) => latestPages.find(q => READ_BEFORE[q.path]?.includes(p.path));
 const startBefore = (p: Page) => (['Home', 'Get started', 'For AI agents'].includes(p.section) ? undefined : start);
 function prerequisites(p: Page): string {
@@ -475,7 +480,7 @@ if (ORIGIN) {
       entry('sitemap', `${site.name} sitemap`, 'text/markdown', `${ORIGIN}/sitemap.md`, SITEMAP_SUMMARY, ['Which page do I read before building an app-owned module?', 'Which docs pages changed recently?']),
       ...pageEntry('agents', '/docs/agents', ['How do I give my coding agent the Exact docs?', 'How can an agent read a docs page as Markdown?']),
       ...pageEntry('contract-card', '/docs/agents/contract-card', ['Which functions and tags does Contract have?', 'Which steps can a Contract test use?']),
-      entry('ask', `${site.name} search`, 'application/json', `${ORIGIN}${ASK_PATH}`, 'Answers a question with up to 10 matching sections of the docs, as NLWeb JSON. Send GET /ask?query=<question>, or POST {"query": {"text": "<question>"}}.', ['Which docs sections cover haptics?', 'How do I persist a setting in Contract?']),
+      entry('ask', `${site.name} search`, 'application/json', `${ORIGIN}${ASK_PATH}`, 'Answers a keyword search with up to 10 matching sections of the docs, as NLWeb JSON. Every word except English stop words must match. Send GET /ask?query=<keywords>, or POST {"query": {"text": "<keywords>"}}.', ['What is Core Haptics on iOS?', 'How do I persist a setting?']),
       {
         ...entry('docs', `${site.name} MCP server`, 'application/mcp-server-card+json', `${ORIGIN}${SERVER_CARD_PATH}`, SERVER.description, ['Which Exact docs page answers my question?', 'How do I read an Exact docs page as Markdown?']),
         identifier: `urn:air:${host}:mcp:docs`,

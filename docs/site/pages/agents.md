@@ -84,14 +84,14 @@ This server runs on your machine. To search these guides, use the docs site's ow
 An agent can search the docs without a checkout or a key:
 
 - **MCP:** `https://exact.expo.dev/mcp` is a read-only server with the tools `search_docs`, `get_page_markdown` and `get_site_overview`. Its server card, `https://exact.expo.dev/mcp/server-card`, lists the protocol versions it supports.
-- **HTTP:** `https://exact.expo.dev/ask` answers a question with up to 10 matching sections as JSON, in the [NLWeb](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md) format.
+- **HTTP:** `https://exact.expo.dev/ask` answers a keyword search with up to 10 matching sections as JSON, in the [NLWeb](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md) format. Every word except English stop words must match, so send keywords rather than long questions.
 - **WebMCP:** in a browser that supports `document.modelContext`, each page offers the tools `search_docs`, `get_page_markdown`, `get_page_info`, `get_site_overview`, `list_sections` and `navigate_page`.
 
 ```sh
 curl -fsSL 'https://exact.expo.dev/ask?query=haptics'
 ```
 
-The [agent catalog](https://exact.expo.dev/.well-known/ai-catalog.json) lists the server card, `/ask` and the Markdown indexes. `/.well-known/ard.json` serves the same file.
+The [agent catalog](https://exact.expo.dev/.well-known/ai-catalog.json) lists the server card, `/ask`, the agent guides and the Markdown indexes. `/.well-known/ard.json` serves the same file.
 
 ## Markdown pages
 
