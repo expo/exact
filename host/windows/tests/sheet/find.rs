@@ -124,6 +124,61 @@ fn extend_to(app: &mut Display<Table>, address: &str) {
 }
 
 #[test]
+fn seeded_selection_summarizes_values_without_writing_a_formula() {
+    let mut app = open("Price\tItem\n0.1\tTea\n=A2*2\t\n0\tCake\n\t=1/0");
+    let summary = |app: &Display<Table>| app.host.text("selection-summary");
+    assert_eq!(summary(&app), None);
+    click(&mut app, "column-A");
+    assert_eq!(
+        summary(&app).as_deref(),
+        Some("Sum 0.3 · Avg 0.1 · 3 numbers")
+    );
+    click(&mut app, "toggle");
+    assert_eq!(
+        summary(&app).as_deref(),
+        Some("Sum 0.3 · Avg 0.1 · 3 numbers")
+    );
+    click(&mut app, "all");
+    assert_eq!(
+        summary(&app).as_deref(),
+        Some("10 cells selected · 1 error")
+    );
+    click(&mut app, "B3");
+    extend_to(&mut app, "B1");
+    assert_eq!(summary(&app).as_deref(), Some("3 cells selected"));
+    key(&mut app, "Escape", false);
+    assert_eq!(summary(&app), None);
+    assert_eq!(app.host.title(), Some("Sheet"));
+    assert_eq!(app.host.unanswered(), 0);
+
+    let mut fractions = open("=1/3\t1\t2");
+    click(&mut fractions, "C1");
+    extend_to(&mut fractions, "A1");
+    assert_eq!(
+        summary(&fractions).as_deref(),
+        Some("Sum 3.3333 · Avg 1.1111 · 3 numbers")
+    );
+    let mut large = open(&format!(
+        "1{}\t1{}\t=A1*B1\t=C1",
+        "0".repeat(200),
+        "0".repeat(108)
+    ));
+    click(&mut large, "C1");
+    extend_to(&mut large, "D1");
+    assert_eq!(
+        summary(&large).as_deref(),
+        Some("2 cells selected · Sum out of range")
+    );
+
+    let mut tall = open(&"2\n".repeat(1024));
+    click(&mut tall, "column-A");
+    assert_eq!(
+        summary(&tall).as_deref(),
+        Some("Sum 2048 · Avg 2 · 1024 numbers")
+    );
+}
+
+#[test]
 fn seeded_shift_click_and_arrows_keep_the_same_corner_and_copy_in_reading_order() {
     let mut app = open("Tea\t3\t=B1*2\nCoffee\t\t=C1+1\nSum\t2\t=SUM(C1:C2)");
     let (copy, out) = mpsc::channel();

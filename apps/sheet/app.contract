@@ -72,6 +72,27 @@ fn readCell(rows: SheetRow[], r: number, c: number) -> Cell:
 fn displayed(cell: Cell) -> string:
   cell.result == "" ? cell.source : cell.result
 
+fn shortNumber(value: number) -> string:
+  match parseNumber(value.toFixed(4)) {
+    case some(n) => n == 0 && value != 0 ? value.toString() : n.toString(),
+    case none => ""
+  }
+
+fn selectionSummary(rows: SheetRow[], left: number, right: number) -> string:
+  let cells = rows.map(row => row.cells.slice(left, right + 1)).flat()
+  let selected = `${cells.length} cells selected`
+  let errors = cells.filter(cell => cell.issue).length
+  let numeric = cells.filter(cell => cell.numeric)
+  let numbers = numeric.map(cell => match parseNumber(displayed(cell)) { case some(n) => [n], case none => [] }).flat()
+  let count = numbers.length
+  let total = sum(numbers)
+  let amount = shortNumber(total)
+  let issue = `${selected} · ${errors} ${errors == 1 ? "error" : "errors"}`
+  let limited = amount == "" || count != numeric.length
+  let label = count == 1 ? "number" : "numbers"
+  let summary = count == 0 ? selected : `Sum ${amount} · Avg ${shortNumber(total / count)} · ${count} ${label}`
+  errors > 0 ? issue : limited ? `${selected} · Sum out of range` : summary
+
 fn cellOffset(address: string, columns: string[], height: number) -> number:
   let column = columns.indexOf(address.slice(0, 1))
   let digits = address.slice(1)
@@ -570,7 +591,7 @@ component SheetApp:
                   elif fits:
                     text (alreadyMatches ? "Already matches" : "Ready to replace the selected cells") font-size=14 color="light-dark(#445a78, #b7cbe5)"
                   else:
-                    text `${(bottom - top + 1) * (right - left + 1)} cells selected` font-size=14 color="light-dark(#445a78, #b7cbe5)"
+                    text selectionSummary(tableRows.slice(top, bottom + 1), left, right) testId="selection-summary" font-size=14 font-weight=600 flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#254d92, #c5dcff)"
               else:
                 if canExpand:
                   row height=32 align-items="center" gap=10 flex-shrink=0:
