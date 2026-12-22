@@ -153,6 +153,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -358,6 +359,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
         fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
     }
@@ -415,6 +417,7 @@ object PlainStubParityTest {
         for name in [
             "CaretBinding.class",
             "CaretHint.class",
+            "ChildOrder.class",
             "GrowingEditText.class",
             "OpenUrlNative.class",
             "PageNative.class",
@@ -554,6 +557,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
@@ -654,6 +658,17 @@ object PlainStubParityTest {
     assert!(
         video_controls_stdout.contains("VideoControlsTest: all 13 suites passed"),
         "unexpected VideoControlsTest output: {video_controls_stdout}"
+    );
+    let http_stdout = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&run_cp)
+            .arg("exact.android.HttpTransportTest"),
+        "java HttpTransportTest",
+    );
+    assert!(
+        http_stdout.contains("HttpTransportTest: all cases passed"),
+        "unexpected HttpTransportTest output: {http_stdout}"
     );
 }
 

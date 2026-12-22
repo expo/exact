@@ -63,6 +63,7 @@ pub struct Node {
     pub pointer_none: bool,
     pub opacity: Option<f32>,
     pub children: Vec<u32>,
+    pub reading_children: Vec<u32>,
     pub text: String,
     pub label: String,
     pub test_id: String,
@@ -286,7 +287,14 @@ impl Mirror {
                 node.content_height = h;
             }
             if mask & MASK_CHILDREN != 0 {
-                node.children = r.ids();
+                let count = r.u32();
+                let n = count & 0x7fff_ffff;
+                node.children = (0..n).map(|_| r.u32()).collect();
+                node.reading_children = if count == n {
+                    node.children.clone()
+                } else {
+                    (0..n).map(|_| r.u32()).collect()
+                };
             }
             if mask & MASK_TEXT_STR != 0 {
                 node.text = r.string();
@@ -609,12 +617,12 @@ impl Mirror {
             }
             if node.inert {
                 if has_modal && node.flags & COVERED == 0 {
-                    stack.extend(node.children.iter().rev().copied());
+                    stack.extend(node.reading_children.iter().rev().copied());
                 }
                 continue;
             }
             out.push(id);
-            stack.extend(node.children.iter().rev().copied());
+            stack.extend(node.reading_children.iter().rev().copied());
         }
         out
     }
@@ -652,7 +660,7 @@ impl Mirror {
             if !node.text.is_empty() {
                 out.push(node.text.clone());
             }
-            stack.extend(node.children.iter().rev().copied());
+            stack.extend(node.reading_children.iter().rev().copied());
         }
         out
     }

@@ -360,6 +360,67 @@ fn seeded_preview_copy_uses_only_the_visible_file_snapshot() {
 }
 
 #[test]
+fn seeded_markdown_reader_shows_a_label_but_offers_the_original_source() {
+    let (root, mut app, copies, wait) = listing(&["Trip.MD".into(), "Walk.txt".into()]);
+    let source = "# 朝 🚆\n\n- **Pack** [Lunch](station)\n";
+    for file in ["Trip.MD", "Walk.txt"] {
+        fs::write(root.path().join(file), source).unwrap();
+    }
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    let buttons = app.targets().watch_buttons();
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    assert!(app.host.find("format").is_none());
+    key(&mut app, "Enter", ctrl);
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    let before = buttons.current();
+    let format = before
+        .iter()
+        .find(|b| b.name == "Reading view")
+        .expect("Markdown view switch");
+    assert_eq!(format.shortcuts, "Control+R");
+    fs::write(root.path().join("Trip.MD"), "next version").unwrap();
+    key(&mut app, "r", ctrl);
+    assert!(buttons.invoke(format.id).is_none());
+    let shown = app.host.text("content").unwrap();
+    assert!(shown.contains("朝 🚆") && shown.contains("•") && shown.contains("Pack Lunch"));
+    assert!(!shown.contains("station") && !shown.contains("**"));
+    assert_eq!(app.host.focus(), Some(app.host.find("reader").unwrap()));
+    assert!(buttons
+        .current()
+        .iter()
+        .any(|b| b.name == "Copy source of Trip.MD"));
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), source);
+    let (x, y) = point(&app, "drag-text");
+    let show = |f, _| Ok(f);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    let drag = app.host.take_drag_source((x as f32, y as f32)).unwrap();
+    assert_eq!(drag.text(), source);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    press(&mut app, "format");
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    press(&mut app, "format");
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Enter", ctrl);
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "End", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    assert!(app.host.find("format").is_none());
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+}
+
+#[test]
 fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
     let path = root.path().join("Trip.md");
@@ -412,6 +473,7 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     let preview = hit(&app, true, first);
     fs::write(&path, "Bridge only").unwrap();
     key(&mut app, "Enter", ctrl);
+    assert!(app.host.find("format").is_none());
     let start = hit(&app, false, first);
     assert_eq!(start, preview);
     key(&mut app, "F3", plain);
@@ -927,6 +989,53 @@ fn seeded_control_arrow_reaches_the_selected_neighbour_after_scrolling_away() {
     key(&mut app, " ", ctrl);
     key(&mut app, "c", ctrl);
     assert_eq!(receive.try_recv().unwrap(), "item-126\nitem-127");
+}
+
+#[test]
+fn seeded_extension_selection_uses_the_filtered_page_and_skips_folders() {
+    let mut names: Vec<_> = (0..40).map(|i| format!("Trip {i:02}.txt")).collect();
+    names.extend(["Trip 00.MD", "Trip 01.md.txt", "Trip 39.v2.md", "Work.md"].map(str::to_owned));
+    let (root, mut app, receive, wait) = listing(&names);
+    fs::create_dir(root.path().join("Trip 10.md")).unwrap();
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    let show = |frame, _| Ok(frame);
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "Trip").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    key(&mut app, "Home", Held::default());
+    app.dispatch(Input::Context(None), show).unwrap();
+    let menu = app.host.shortcut().unwrap();
+    let action = menu
+        .actions
+        .iter()
+        .position(|(name, enabled)| name == "Select same extension on page" && *enabled)
+        .expect("missing command for Markdown files");
+    app.host.invoke_shortcut(&menu, action).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(
+        app.host.text("range-count").as_deref(),
+        Some("2 selected on this page")
+    );
+    assert!(receive.try_recv().is_err());
+    press(&mut app, "copy-range");
+    assert_eq!(receive.try_recv().unwrap(), "Trip 00.MD\nTrip 39.v2.md");
+}
+
+#[test]
+fn seeded_extension_command_requires_a_second_file_with_a_suffix() {
+    let names = [".env", "env", "work.env"].map(str::to_owned);
+    let (_root, mut app, _receive, _wait) = listing(&names);
+    for i in 0..names.len() {
+        press(&mut app, &format!("open-{i}"));
+        app.dispatch(Input::Context(None), |frame, _| Ok(frame))
+            .unwrap();
+        let menu = app.host.shortcut().unwrap();
+        assert!(menu
+            .actions
+            .contains(&("Select same extension on page".into(), false)));
+    }
 }
 
 #[test]

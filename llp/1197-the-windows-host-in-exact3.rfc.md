@@ -25,6 +25,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
   in Contract. Keep TypeScript's per-file diagnostics for imported code.
+- **Full screen.** Link `full-screen` and set `Sources::FULL_SCREEN` for
+  a Windows display such as Player. With the display focused and no
+  pointer capture, plain F11 toggles the [window frame](https://devblogs.microsoft.com/oldnewthing/20100412-00/?p=14353).
+  Keep the current window and fit its client to its monitor. Save
+  [placement](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement)
+  per window. Restore it on F11 or Escape before handling another
+  Escape in Contract. Ignore repeats of both plain keys. Keep the
+  queue, playback and picture size choice in Contract.
+  [Check](../host/windows/tests/desktop/player.rs) normal and
+  maximized windows and the original bounds after Restore.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row
@@ -257,6 +267,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   reader, F3 and Shift+F3 wrap through matching lines without another
   read. A new preview starts at the first match. In either view,
   if none remain, say so and keep the text readable.
+  Keep text search in source view to preserve line numbers. In an
+  expanded Markdown file outside text search, start with source and
+  let Ctrl+R switch between it and a single Markdown label. Retire
+  the old command and return focus to the reader. Links stay inactive.
+  [Copy and drag](../host/windows/tests/files/selection.rs) always
+  offer the opened source, including markup. Switching views cannot
+  read the file again.
   [Check](../host/windows/tests/files/selection.rs) a moved match,
   a file that changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
@@ -306,6 +323,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Bind the filtered index on the button so Tab also changes the
   target. Use the stable entry key for both reveal and focus.
   Release the selected keys on a filter edit.
+  **Select same extension on page** in the shortcut menu replaces
+  the selection with files on the filtered page that share the
+  selected file’s final extension. Compare the lowercase suffixes
+  after the last dot. Require text before and after that dot and
+  at least two files. Keep the chosen file as the range anchor.
+  [Check a folder, a dotfile and a match outside the viewport](../host/windows/tests/files/selection.rs).
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
@@ -535,6 +558,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   original number. Keep the result position, query and reply filter
   while the reader moves through the thread. Return to the same
   passage. A new query ends that visit and selects the first result.
+  Offer **Read here** for a match in a multiline message. Count
+  line breaks before the match in lowercase text. Display the
+  original lines, treating CRLF, LF and CR as single breaks. Reveal
+  and highlight the matching line in a virtualized list. Follow
+  passage changes without taking focus from Search. Cancel a pending
+  reveal on a new search. **From top** restores the original scroll
+  box. Leave clipboard and export text unchanged.
   In message details with an empty search, offer **Format** for
   nonempty assistant replies up to 4,096 UTF-16 units. Use the
   read-only Markdown label in D3. Keep links inactive. **Source**
@@ -554,7 +584,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the last message in the current list, including filtered results.
   Offer continuous reading in the unfiltered conversation. Start
   at the selected message. Virtualize the full bodies and show
-  image counts without decoding. Page through the focused list,
+  image counts without decoding. Centre the thread in at most 768
+  layout pixels. Give the header, search row and two-pane view the
+  same 1,120-pixel limit so switching views keeps search in place.
+  [Check the field and selection](../host/windows/tests/chat/app.rs)
+  through resize and opening Details. Page through the focused list,
   including within a single reply taller than the viewport.
   Let Details select a message by its original number and Escape
   restore the starting selection. Editing the search ends reading.
@@ -800,6 +834,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - **Stop at end** applies to the current playback only. On completion,
+    show the finished track and pause before repeating or advancing.
+    Show **Stops here** and then **Finished** on the current row.
+    Omit the next track label until playback can advance again.
+    Preserve the repeat setting. Tie the control to the playback session
+    so a held command cannot follow a track change. Reordering preserves
+    the request. Replacing the track, a playback error or completion
+    clears it. [Check audio, video, reordering, cancellation and replay](../host/windows/tests/player/commands.rs).
   - With `Sources::MEDIA_VOLUME`, admit `volume` and `muted` on audio and
     video. Clamp volume to 0 through 1. Publish zero while muted and
     preserve the authored level. Send changes even when no pixels
@@ -942,7 +984,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     position survive expansion and resize. Move focus to the size
     button when hiding the queue. Keep playback controls reachable.
     Escape restores the playing row. Changing tracks reveals the new
-    row. Repeating a track keeps the chosen size.
+    row. Repeating a track keeps the chosen size. On wide displays,
+    [centre the controls](../apps/player/app.contract) and queue in
+    at most 960 layout pixels. Let the picture grow independently
+    and keep its dark surround when the queue is hidden.
+    [Check](../host/windows/tests/player/commands.rs) the picture
+    area, control bounds and pointer targets at 2,560 by 900.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
@@ -1040,17 +1087,27 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     branches without reading their cells. Leave literal cells such
     as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
   - Group [expenses](../apps/sheet/Expenses.tsv) with
-    `COUNTIF(keys, criterion)` and `SUMIF(keys, criterion, amounts)`.
-    With no amounts, sum the matching keys. Require equal rectangles.
-    Accept a cell, decimal or quoted label with doubled quotes. Trim
-    text, compare decimals numerically and compare other labels in
-    uppercase. Reject a leading comparison operator or any `*`, `?`
-    or `~` in a criterion. Visit keys in row order. Read only matching
-    amounts, counting all reads against the existing budget. Preserve
+    `COUNTIF(keys, criterion)`, `SUMIF(keys, criterion, amounts)` and
+    `AVERAGEIF(keys, criterion, amounts)`. Use keys for omitted amounts.
+    Require equal rectangles. Sum and average only numeric matches.
+    An empty average gives `#DIV/0!`. Accept a cell, decimal or quoted
+    label with doubled quotes. Trim text and compare labels in uppercase.
+    Compare decimals numerically. In [Tables](../apps/sheet/Tables.tsv),
+    `">=3"` selects parties of three or more. All six IF comparison
+    operators require a decimal operand and skip nonnumeric keys.
+    Reject wildcards (`*`, `?` and `~`). Visit keys in row order. Read
+    only matching amounts, counting reads against the budget. Preserve
     forward dependencies and skip inactive IF branches. Fill shifts
     references outside quotes. [Check a last-row refund, fill to
     another group, undo, reopening and a quoted address in a 1,024-row
     table](../host/windows/tests/sheet/conditions.rs).
+  - Retain two conditional summaries per calculation. COUNTIF counts
+    every matching key. SUMIF and AVERAGEIF share the total and count
+    of numeric amounts. Reuse only a complete prefix with the same
+    comparison, criterion, width and starting cells for keys and
+    amounts. Read any new rows in order. Apply the same depth and
+    read limits as ordinary totals. [Check a full year of trips,
+    an edit and undo](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
@@ -1059,8 +1116,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the result in subsequent formulas. [Check individual charges,
     fill, undo and export](../host/windows/tests/sheet/conditions.rs)
     with [Tickets](../apps/sheet/Tickets.tsv).
-  - Evaluate `IF(test, yes, no)` with numeric arguments. The test
-    accepts one arithmetic expression or two joined by `=`, `<>`,
+  - Evaluate `IF(test, yes, no)` with numeric branches. A test with a
+    quoted label compares it to a cell or literal using `=` or `<>`.
+    Trim both labels and compare their uppercase forms. A blank
+    cell matches an empty label. Numbers never match labels.
+    [Check balances by payment status](../apps/sheet/Invoices.tsv).
+    A numeric test accepts one expression or two joined by `=`, `<>`,
     `<`, `<=`, `>` or `>=`. Zero alone is false. Compare finite
     values before display rounding. Parse the whole conditional
     before any reads. Count nested calls against the same syntax
@@ -4775,6 +4836,11 @@ dismissal against the picker window itself.
     replace a task marker. Keep the selection and restore the full
     source, including check marks, on undo. Reuse the field's
     captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
+  - Offer **Increase indent** and **Decrease indent** on Format.
+    Apply the shared indentation command to the lines touched by the
+    selection. Keep Tab for focus navigation. [Check both directions
+    and undo](../host/windows/editor/tests/tsf.rs) on a partial
+    selection across checked and unchecked tasks.
   - In Markdown documents, add next and previous heading to Search.
     Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
     its line and wrap once. Ignore key repeats. Use the [shared heading
@@ -6476,6 +6542,42 @@ The [provider](../host/windows/src/win32/access.rs) queues focus and
 [Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
 on the window's input channel. Check the presentation version on delivery.
 
+In a watched window with timed playback, [let queued input run before
+an optional clock update](../host/windows/tests/player/turn.rs). Check
+for pending input and claim the update under the same lock that guards
+the provider's version check and nonblocking send. Refuse new commands
+while draining input for a due update and until the display processes
+the update, even for an unchanged frame. Release the lock before calling
+the app or presenting. Completion and failure still take priority.
+Never retarget a command to a new presentation.
+
+With `slider` and `RANGE_CONTROLS`, include named horizontal sliders
+in the same snapshot. Keep `Watch::current` and invocation exclusive
+to buttons. Read committed values and keyboard increments through
+`Watch::sliders`. Queue one `set_value` at a time per window. Release
+the reservation on delivery or cancellation. Refuse a drag in progress,
+a disabled target or an invalid number. Only invocation may accept a
+picker result. Slider focus shows keyboard focus. An adjustment leaves
+focus alone.
+
+[Player](../apps/player/app.contract) keeps its volume control across
+tracks. Key the timeline by playback session. A saved reference must
+expire on replacement, replay or failure. [Check the same duration
+twice](../host/windows/tests/player/commands.rs), including a return to
+the original track. At the upper limit, seek to the final playable
+second. Keep the end position for completion.
+
+Expose a horizontal [Slider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportslidercontroltype)
+with [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue).
+Keep Invoke on buttons. Reject a disabled, retired or busy target and
+an invalid number at the provider. Successful SetValue queues a single
+adjustment. It grants no clipboard access. A client can request focus
+separately, including through [automatic focus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation2-put_autosetfocus).
+Publish changes to limits, increments and values after presentation.
+Release the snapshot lock before raising events. [Read the result](../host/windows/tests/desktop/player.rs)
+through the same provider and require the event to carry the snapped
+value. Reject a later write through a closed window.
+
 [Invoke Speed](../host/windows/tests/desktop/player.rs) from another
 process. Require the new name on the original element, unchanged playback
 and refusal after close. Scroll to the last track and back. Reject
@@ -6589,6 +6691,31 @@ single child on the document worker under the 16 MiB editor limit,
 including the signature. State the limit beside the results. Retain
 the handle through both identity and content checks below. Start
 at the top of the file.
+
+In a names-only listing, **Find in text** reviews a literal phrase
+and the scope of a search through saved Markdown. Search all listed
+names in order, including names outside the current filter. Only a
+fresh **Search folder** press authorizes the first pass. Bind that
+command to the reviewed input. Trim in Contract. Start a new search
+at the beginning even when requested from results.
+
+Check at most 1,024 names per pass. Count every attempted open.
+Use the same directory handle, cancellation between opens and 16 KiB
+snapshot bound as for a small group. Count failures and oversized
+files as skipped. Apply the whole-string lowercase mapping used by
+Contract to the phrase and the body without its signature. Keep a
+snapshot only for a literal body match. Drop other handles before
+the next open. Stop at 32 matching notes. Return positions and
+excerpts through the existing Contract preview and editor checks.
+
+Keep the confirmed phrase fixed over results. Report the covered
+range, total names, skips and number of matches for this pass.
+Offer **Continue** if names remain, even after an empty pass.
+It drops this group and authorizes one pass starting at the next
+name. Keep that position with the directory in the worker. Allow
+**All names** without another enumeration. [Check an edited phrase,
+a late invocation, 1,024 skips and the first match after a full
+group](../host/windows/form/tests/desktop/collection.rs).
 
 When 1 to 32 names match, offer to search inside those notes.
 Filtering alone opens no files. The [Contract](../apps/notes/document/search.contract)
