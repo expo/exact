@@ -907,10 +907,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
   - Offer to sum two or more selected cells in one column or row.
     Name the destination immediately below or to the right. Require
-    empty source text there and an empty draft. Keep fill, copy and
-    revision warnings visible. Insert the formula as one undoable
-    edit and reveal its cell. [Check both directions and a late
+    an empty draft. Within the table, require an empty destination.
+    At an edge, offer to add one row or column under the paste limits.
+    Keep fill, copy and revision warnings visible. A change of range
+    or destination requires a fresh press. Insert the formula and
+    any added cells as one edit. Reveal the selected row after the
+    new dimensions arrive. Undo returns to the adjacent source cell
+    when removing a row or column. [Check both directions and a late
     click after typing](../host/windows/tests/sheet/history.rs).
+    [Check the new edge, size limits and a change of selection during
+    a press](../host/windows/tests/sheet/find.rs).
   - Within one calculation, retain at most one completed summary
     per pair of column endpoints. Reuse it for an equal rectangle
     or extend it down from the same first row. Visit new cells in
@@ -5154,6 +5160,12 @@ Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
+In lists of notes, files, tracks, messages and models, author
+`text-align="start"` on the button that contains the row. This
+keeps titles and excerpts aligned when labels inherit the button's
+default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
+after loading the folder.
+
 Keep up to 32 recent DirectWrite layouts per window for labels of at most
 256 UTF-8 bytes each. A scroll can reuse a label when the source text,
 style, logical width and height, alignment and trimming all match.
@@ -6270,8 +6282,14 @@ Never replace an existing note or create a file on cancellation.
 
 For text search, read each regular UTF-8 Markdown file once on a
 worker, up to 16 KiB with its signature.
-Count unreadable, invalid and oversized files as skipped. Hold the
-open files for identity checks. Leave the parent folder and paths
+Within a folder of up to 32 names, check the size on each open
+handle. For a file over 16 KiB through 16 MiB, keep only its name
+and place in the listing. Mark the row **Name only** and omit
+preview and body matches. Open it by the explicit name choice
+above. Keep these names separate from the searchable snapshots.
+Individual file selection still skips files over 16 KiB. Count
+other unreadable, invalid or oversized files as skipped. Keep the
+snapshot handles for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
 
 Search the file names and saved text locally in lowercase. Show an
