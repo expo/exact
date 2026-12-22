@@ -1244,6 +1244,9 @@ fn duo_sheet_grabber_preserves_the_native_stop() -> Result<()> {
     Ok(())
 }
 
+#[path = "fitted_sheet.rs"]
+mod fitted_sheet;
+
 #[path = "../support/ui.rs"]
 mod drag_ui;
 
