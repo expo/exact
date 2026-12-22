@@ -1096,6 +1096,31 @@ mod entry {
         Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
     }
     #[test]
+    fn seeded_filter_clears_transient_keys_with_an_empty_list_only() {
+        let source = SOURCE
+            .replace(
+                "  action update",
+                "  state keys: string[] = [\"a\"]\n  action update",
+            )
+            .replace("query = value", "query = value\n    keys = []")
+            .replace("text query", "text `Selected ${keys.length}`");
+        let open = |s: &str| {
+            Display::with_calls(contract::compile(s).unwrap(), App, (360, 200), 96, || {})
+        };
+        let mut app = open(&source).unwrap();
+        app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+        assert_eq!(app.host.text("result").as_deref(), Some("Selected 1"));
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let edit = draft.replace(0..0, "海").unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        assert_eq!(app.host.text("result").as_deref(), Some("Selected 0"));
+        for rhs in ["[value]", "[\"d\"]", "keys.slice(0, 0)"] {
+            assert!(open(&source.replace("keys = []", &format!("keys = {rhs}"))).is_err());
+        }
+        assert!(open(&source.replace("[\"a\"]", "[\"a\"] persist")).is_err());
+    }
+    #[test]
     fn seeded_field_colours_follow_the_local_scheme_without_remounting() {
         let open = |source: &str| {
             let plan = contract::compile(source).unwrap();

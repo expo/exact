@@ -3858,6 +3858,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [1, "Allow an empty list to clear a transient selection after the input assignment (LLP 1197 D2)."],
   [17, "Carry primary release modifiers through the displayed scale, cancellation and foreground checks (LLP 1197 D1)."],
   [15, "Admit one root listener for horizontal steps and let Player opt in (LLP 1197 D1)."],
   [48, "Offer F3 in a single search input while preserving text services, focus and draft revision checks (LLP 1197 D1 and D2)."],
