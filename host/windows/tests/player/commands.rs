@@ -388,12 +388,18 @@ fn seeded_stop_at_end_follows_the_load_once_even_on_repeat() {
     click(&mut app, "stop-at-end");
     click(&mut app, "move-2");
     click(&mut app, "first-2");
+    click(&mut app, "move-0");
     assert_eq!(track(&app), last);
+    let badge = |app: &Display<Playlist>, row| app.host.text(&format!("badge-{row}"));
+    assert_eq!(badge(&app, 0).as_deref(), Some("Stops here"));
+    assert_eq!(badge(&app, 1).unwrap_or_default(), "");
     end(&mut app);
     assert!(track(&app).paused);
     assert_eq!(track(&app).source, last.source);
     assert_eq!(app.host.text("status").as_deref(), Some("Finished"));
+    assert_eq!(badge(&app, 0).as_deref(), Some("Finished"));
     click(&mut app, "toggle");
+    assert_eq!(badge(&app, 1).as_deref(), Some("Up next"));
     end(&mut app);
     assert!(!track(&app).paused);
     assert_ne!(track(&app).source, last.source);
@@ -416,6 +422,8 @@ fn seeded_stop_at_end_follows_the_load_once_even_on_repeat() {
     click(&mut app, "toggle");
     click(&mut app, "stop-at-end");
     click(&mut app, "stop-at-end");
+    click(&mut app, "expand");
+    assert_eq!(badge(&app, 2).as_deref(), Some("Repeating"));
     let replay = track(&app);
     let stop = buttons
         .current()
