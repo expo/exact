@@ -3,15 +3,15 @@
 //! semantics (LLP 1174 D1).
 //!
 //! @ref LLP 1174 D1 (the executables find exact3's files at run time)
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
+static BUILT_IN: OnceLock<&Path> = OnceLock::new();
 
 /// The checkout this process reads exact3's files from: the one an
-/// executable found as it started ([`find_for_executable`]), else the one
-/// this library was compiled in. The second is right for an app's build
-/// script, which Cargo compiles in the checkout that runs it.
+/// executable found as it started ([`find_for_executable`]), else an
+/// installed core, else the one it was built in ([`checkout`]).
 pub fn sdk_root() -> &'static Path {
     ROOT.get_or_init(|| {
         // The bootstrap supplies the installed core. A directly invoked
@@ -25,8 +25,52 @@ pub fn sdk_root() -> &'static Path {
                 (bin.ends_with("bin") && core.join("modules/registry/declarations").is_dir())
                     .then(|| core.to_path_buf())
             })
-            .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
+            .unwrap_or_else(checkout)
     })
+}
+
+/// Names the checkout a program is built in. Call it first in `main` with the
+/// program's `CARGO_MANIFEST_DIR`, which is `depth` directories below that
+/// checkout. A library holding this path could not be shared between checkouts.
+pub fn built_in(package: &'static str, depth: usize) {
+    if let Some(checkout) = Path::new(package).ancestors().nth(depth) {
+        let _ = BUILT_IN.set(checkout);
+    }
+}
+
+/// The checkout this code was built in. A program names it with [`built_in`], so
+/// this still returns its path once it is gone. Other code gets the checkout
+/// holding this source file.
+/// Cargo compiles this file by its absolute path when it is outside the
+/// workspace being built, as for most apps' build scripts. Inside, as for a test
+/// here, it uses the path from the workspace's root, which is above the package
+/// Cargo runs, or above a program run directly from `target/`.
+///
+/// Flags that rewrite source paths can hide the checkout. This then returns the
+/// rewritten path, which usually has no checkout at it. If a flag removes the
+/// checkout's path entirely, the rest looks like a path from the workspace's
+/// root, and an app inside another checkout gets that other checkout.
+pub fn checkout() -> PathBuf {
+    if let Some(named) = BUILT_IN.get() {
+        return named.to_path_buf();
+    }
+    let source = Path::new(file!());
+    let found = match source.components().next() {
+        Some(Component::Normal(_)) => std::env::var_os("CARGO_MANIFEST_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_exe().ok())
+            .and_then(|from| {
+                let mut sources = from.ancestors().map(|dir| dir.join(source));
+                sources.find(|source| source.is_file())
+            }),
+        // Cargo writes no `.` or `..` here; a flag does.
+        _ => source.is_absolute().then(|| source.into()),
+    };
+    // The checkout is four levels above `contract/cli/src/root.rs`.
+    let root = found
+        .as_deref()
+        .and_then(|source| source.ancestors().nth(4));
+    root.unwrap_or(source).to_path_buf()
 }
 
 /// An installed executable uses the core chosen by the bootstrap.
@@ -76,6 +120,6 @@ pub fn find_for_executable() -> Result<(), String> {
     Ok(())
 }
 
-fn is_checkout(dir: &Path) -> bool {
+pub(crate) fn is_checkout(dir: &Path) -> bool {
     dir.join("contract/cli/Cargo.toml").is_file()
 }
