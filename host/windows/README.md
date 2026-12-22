@@ -470,8 +470,14 @@ clears both the chat and the draft. Press Escape at either prompt
 to go back. Typing in the editor also cancels the choice. To keep
 the complete exchanges on disk, export them first.
 
-**Copy reply** puts just the displayed answer on the Windows
-clipboard. Clipboard history may keep a copy. **Save as .md** lets
+Choose **Format** to read a complete reply of up to 4,096 UTF-16
+units without the Markdown marks. The [styled build](#format-read-only-markdown)
+also draws headings, emphasis and code. The reader leaves links inactive.
+Choose **Source** to see the original punctuation and link destinations.
+Changing replies or switching to your question returns to source.
+
+**Copy reply** puts just the original answer on the Windows
+clipboard. In the formatted view the button says **Copy source**. Clipboard history may keep a copy. **Save as .md** lets
 you choose a new file for the same text. Neither action includes
 your question or draft. Both require a complete answer of at most
 20,000 UTF-16 units without a null character.
