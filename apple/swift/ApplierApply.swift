@@ -94,6 +94,7 @@ extension SessionView {
     #if SCROLL || NOTES
       var translated = Set<UInt32>()
     #endif
+    var moving = false
     let shapeFlags = viewShapeFlags() | SceneFlag.stickyTopHeader
     for n in revision.nodes {
       let old = snapshot.node(n.node)
@@ -129,7 +130,10 @@ extension SessionView {
         }
       #endif
       guard !sameChildren else { continue }
-      for child in children where snapshot.parent(child) != Int64(n.node) {
+      for child in children {
+        let parent = snapshot.parent(child)
+        guard parent != Int64(n.node) else { continue }
+        noteMountMove(self, child, parent, &moving)
         geometry.append(child)
         movedChildren.append(child)
       }
@@ -143,6 +147,7 @@ extension SessionView {
     }
     let newRoots = Array(revision.children.prefix(Int(header.roots)))
     let movedRoots = newRoots.filter { snapshot.parent($0) >= 0 }
+    let movingRoot = !movedRoots.isEmpty
     geometry += movedRoots
     #if CANVAS_DEVELOPMENT
       let oldRoots = snapshot.all.filter {
@@ -538,7 +543,8 @@ extension SessionView {
       orderIndex = [:]
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
-      for id in mountOrder(whole ? newRoots : ordered + tailOrdered + frames)
+      for id in mountOrder(
+        movingMountRoots(self, ordered + tailOrdered + frames, moving, movingRoot))
       where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
         let framing = frameSet.contains(id)
         #if SCROLL || NOTES
@@ -823,33 +829,6 @@ extension SessionView {
   #if !APPEARANCE
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
   #endif
-  func mountOrder(_ ids: [UInt32]) -> [UInt32] {
-    guard let snapshot else { return [] }
-    // A recycled view can still contain its new parent. Start at the outermost
-    // scheduled nodes, even when unchanged ancestors separate them from a child.
-    var covered = [UInt32: Bool]()
-    let unique = ids.filter { covered.updateValue(true, forKey: $0) == nil }
-    var path = [UInt32]()
-    var stack = [UInt32]()
-    for id in unique.reversed() {
-      var at = snapshot.parent(id)
-      while at >= 0, covered[UInt32(at)] == nil {
-        path.append(UInt32(at))
-        at = snapshot.parent(at)
-      }
-      let nested = at >= 0 && covered[UInt32(at)] == true
-      if !nested { stack.append(id) }
-      // Siblings share the answer for every ancestor along this path.
-      for ancestor in path { covered[ancestor] = nested }
-      path.removeAll(keepingCapacity: true)
-    }
-    var result = [UInt32]()
-    while let id = stack.popLast() {
-      result.append(id)
-      stack.append(contentsOf: paintChildren(id, in: snapshot).reversed())
-    }
-    return result
-  }
   func remove(_ id: UInt32) {
     prepareExitMotionHook(self, id)
     #if IMAGES
@@ -1343,6 +1322,10 @@ extension SessionView {
     #endif
     return target
   }
+}
+private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
+private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {
+  ids
 }
 private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],

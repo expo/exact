@@ -391,6 +391,7 @@ final class SessionView: UIView {
   func takePooledView(_ type: UIView.Type) -> UIView? { nil }
   func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
+  func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
   func canvasViewType() -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
@@ -433,7 +434,6 @@ final class SessionView: UIView {
   func imageFace(_ id: UInt32) {}
   func worldFace(_ id: UInt32) {}
   func glyphTextFace(_ id: UInt32) {}
-  func applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func clearDepartingLayers() {}

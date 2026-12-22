@@ -476,6 +476,7 @@ final class SessionView: UIView {
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
+  func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() { finishedLayout = true }
   func applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
