@@ -972,6 +972,21 @@ On the SE the presenting window contributed 20 points before the sheet had bound
 
 In the release probe the first row began at 142 on the SE and 134 on the open Duo in both appearances with Increase Contrast off and on. These match the grouped table and collection list. Opening the sheet with a button also placed both the bar’s lower edge and the first row at those coordinates. The navigation probe rejects a replaced root, forced layout while detached, skipped layout on attachment and loss of the distinction between window and sheet measurements.
 
+### R124. Does the sheet move a row twice as its title collapses?
+
+Present a large sheet with a large title and 32 grouped rows of 52 points. On the iOS 27.2 simulators drag up 180 points at 120 points per second and hold before releasing. Drag back 86 and then 190 points. Compare the fifth row in window points with a grouped UIKit table at each stop.
+
+| Host | Open | Up | Partway back | Top |
+|---|---:|---:|---:|---:|
+| SE, native table and release list | 350 | 180 | 256 | 350 |
+| Open Duo, native table and release list | 342 | 172 | 248 | 342 |
+
+A scroll view fitted to the moving safe rectangle shifted the row 222 points on the first drag. UIKit shifted it 170. The other 52 points came from moving the scroll view as the title collapsed. Extending just the list through its parent recovered the travel but lost the top clearance. The first row appeared 122 points too high on the SE and 126 on the Duo.
+
+When the route paints the ground around its sole list, extend the native route and list together. The controller supplies automatic clearance to both. Keep the scene’s safe frame for the document and the accessible viewport. A separate control above the list needs its own space. Leave authored boundaries, explicit inset policies and ordinary scroll views in place.
+
+Use the same pixel placement for the route and its list. A difference of 0.01 point before snapping can otherwise give them different backing heights. In the default window fit, insert a 60-point control above the list and remove it without closing the sheet. The fifth row moved down 60 points, returned to its opening position, then travelled 170 points on the next upward drag on both simulators.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
