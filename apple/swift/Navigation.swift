@@ -512,6 +512,11 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         self.recordInteractiveDeferral(
           nav: nav, desiredStack: stack, key: item.group, modal: true,
           modalTopmost: index == desired.count - 1, coordinator: coordinator)
+      } else if registered == nil, item.presentation == .sheet, stack.count == 1,
+        nav.viewControllers.isEmpty, let root = stack.first
+      {
+        // Replacing an empty stack can start a wide sheet with a collapsed large title.
+        nav.pushViewController(root, animated: false)
       } else if nav.viewControllers != stack {
         let visible =
           registered != nil && index == desired.count - 1
@@ -569,6 +574,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         if let self { scheduleModalBoundsSyncHook(self) }
       }
     }
+  }
+  func awaitingSheetBounds(_ route: UInt32?) -> Bool {
+    guard let route, let entry = entryByNode[route],
+      entry.presentation == ScenePresentation.sheet.rawValue
+    else { return false }
+    return modals.reportedBounds[entry.modal_group] == nil
   }
   private func changedModalSize(_ entry: ExactSceneEntry) -> CGSize? {
     let size = entryContent(entry).size

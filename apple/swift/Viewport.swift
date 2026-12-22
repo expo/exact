@@ -650,6 +650,10 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         if usesScrollTerms(self) && reported == nil { return }
         let terms = reported ?? ExactScrollTerms()
         var overlap = terms.overlap
+        #if NAV_CHROME
+          // Before the first sheet report this is the presenting window's overlap.
+          if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }
+        #endif
         let old = scrollInsets.applied[id] ?? .init()
         let policy = scrollPolicyHook(self, id)
         let modeChanged = policy?.mode != old.policy?.mode
