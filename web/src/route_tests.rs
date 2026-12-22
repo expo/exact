@@ -434,6 +434,10 @@ fn seeded_materials_publish_their_table_rows() {
         assert!(html.contains(&format!("blur({}px) saturate({}%)", row.blur, row.saturate)));
         assert!(html.contains(&format!(r#"data-exact-material="{name}""#)));
         assert!(!html.contains("<script"));
+        // Reduced transparency and forced colors leave the opaque page color.
+        assert!(html.contains(&format!(
+            "@media (prefers-reduced-transparency:reduce),(forced-colors:active){{:where([data-exact-material={name}]){{background-color:Canvas}}[data-exact-material={name}]{{--exact-tint:Canvas!important;backdrop-filter:none!important}}}}"
+        )));
     }
     for unpainted in ["\"none\"", "(fixed ? \"glass\" : \"none\")"] {
         let html = publish(unpainted);

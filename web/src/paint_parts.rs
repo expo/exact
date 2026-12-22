@@ -63,19 +63,17 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
         return Err(format!("invalid {part}"));
     }
     let mut rules = plan.facts.part_rules.borrow_mut();
-    if property == "transition" {
-        for pseudo in ["::-webkit-slider-thumb", "::-moz-range-thumb"] {
-            rules.insert(format!("@media (prefers-reduced-motion:no-preference) and (forced-colors:none){{input[{name}=\"{value}\"]{pseudo}{{transition:{value}}}}}"));
-        }
-    } else if property == "box-shadow" {
+    if matches!(property, "transition" | "box-shadow") {
         // Active wins over hover regardless of the order of the collected rules.
         let state = match part.split_once("::").map(|(state, _)| state) {
             Some(":active") => ":enabled:active",
             Some(":hover") => ":enabled:where(:hover)",
             _ => "",
         };
+        let motion = "(prefers-reduced-motion:no-preference) and ";
+        let motion = crate::control_emission::pick(property == "transition", motion);
         for pseudo in ["::-webkit-slider-thumb", "::-moz-range-thumb"] {
-            rules.insert(format!("@media (forced-colors:none){{input[{name}=\"{value}\"]{state}{pseudo}{{box-shadow:{value}}}}}"));
+            rules.insert(format!("@media {motion}(forced-colors:none){{input[{name}=\"{value}\"]{state}{pseudo}{{{property}:{value}}}}}"));
         }
     } else if part.starts_with("::slider-") {
         let scalar = if matches!(property, "height" | "width") {
@@ -169,8 +167,11 @@ pub(crate) fn install_materials(plan: &Plan) -> String {
 pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
     use crate::projection::{props, RESET};
     let id = exact_kernel_style::PropId::BackgroundMaterial;
-    if !props::has_prop(plan, site, id) || props::literal(plan, site, id).as_deref() == Some("none")
-    {
+    let paints = props::binding(plan, site, id).is_some_and(|binding| {
+        let name = crate::bindings::constant_value(plan, binding.expr);
+        name.as_ref().and_then(exact_plan::Value::as_str) != Some("none")
+    });
+    if !paints {
         return RESET.into();
     }
     let tint = "--exact-tint:initial;background:var(--exact-tint,none)";
