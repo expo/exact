@@ -140,7 +140,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Close the preview when the filter or selection changes. Retire previous keys on a
   successful page read. **Search folder** submits a term of up
   to 128 UTF-16 units. Match immediate names by lowercase substring
-  before sorting and paging. Return the applied term, count and page
+  before sorting and paging. On Windows with `file-picker`, provide
+  [`sort_file_names`](../host/windows/src/win32/choose.rs) for display.
+  Use the [Windows shell comparison](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-strcmplogicalw)
+  on the worker. Break ties by the exact name. Files uses this order
+  for both searches and All names. Reverse the whole listing for Z–A.
+  [Check a numbered series across pages](../host/windows/tests/files/folder.rs).
+  The order can vary by Windows release. Keep filesystem results and
+  entry identity independent of it. Return the applied term, count and page
   with the rows. Clamp the page if the directory shrinks. Request
   metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Retire it when the listing changes.
@@ -6260,10 +6267,12 @@ Keep the native picker, results and editor in one apartment.
 Read nothing if the user cancels the picker. Follow the selected-document walk in D1.
 
 Accept up to 32 chosen files in one local folder, or let the user
-choose a single folder. For a folder, list direct names in order
-from the pinned directory. Fail the whole selection if the listing
-is incomplete. Count names ending in the Markdown extension `.md`
-regardless of ASCII case. Open children through that directory
+choose a single folder. List direct names from the pinned directory.
+Fail the whole selection if the listing is incomplete. Apply the
+Windows shell order from D1 after checking the folder limits and
+before assigning result keys. Keep the picker order for individual
+choices. [Open the second journal by its displayed index](../host/windows/form/tests/desktop/collection.rs).
+Count names ending in `.md` regardless of ASCII case. Open children through that directory
 handle. Never descend into a subfolder or keep a grant for another
 visit. In a larger folder or one without selectable notes,
 **Choose files** closes the results and starts a fresh individual
