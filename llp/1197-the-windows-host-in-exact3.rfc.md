@@ -191,7 +191,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   characters. Mark omitted ends. Count hits and skipped entries per
   page and keep Next available on an empty page with more names.
   Only submitting a text search, changing its page or refreshing it
-  starts a scan. Preview reopens the selected result.
+  starts a scan. Preview reopens the selected result. On expansion,
+  find the matching lines in that copy. Treat CRLF, LF and CR as
+  line endings. Reveal the first matching line in a numbered virtual
+  list. F3 and Shift+F3 wrap through those lines without another
+  read. If none remain, say so and keep the text readable.
+  [Check](../host/windows/tests/files/selection.rs) a moved match,
+  a file that changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -1134,6 +1140,8 @@ and use the single-line submit queue. [Check the field](../host/windows/src/fiel
 generation, focus and accepted revision before activation. Keep the
 binding local to the editor and ordinary Enter available for newlines.
 
+Map [F3 on the display](../host/windows/tests/window.rs) regardless
+of how many editors the app has. Leave system F3 to the window.
 With two editors, offer Ctrl+F, F3, Shift+F3 and Escape to desktop
 key handling after the text service and editor decline them. Require
 the original field to remain focused. Refuse repeats and composition,
