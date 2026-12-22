@@ -391,7 +391,12 @@ const start = latestPages.find(p => p.path === '/docs/start');
 const latestPaths = new Set(latestPages.map(p => p.path));
 const READ_BEFORE: Record<string, string[]> = {
   '/docs/start-site': ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input'],
-  '/docs/learn/games': ['/docs/learn/games-3d', '/docs/learn/aseprite', '/docs/learn/two-finger-input', '/docs/reference/replay'],
+  '/docs/learn/games': [
+    ...latestPages.filter(p => p.section === 'Games' && p.path !== '/docs/learn/games').map(p => p.path),
+    '/docs/reference/replay',
+    '/docs/reference/game-effects',
+    '/docs/reference/game-crates',
+  ],
   '/docs/platforms/ios': ['/docs/learn/ios-haptics'],
   '/docs/platforms/terminal': ['/docs/examples/terminal-harness'],
 };

@@ -749,6 +749,16 @@ with **Replies only** or type part of a caption. **Show in chat**
 opens the surrounding conversation. **Back to results** returns
 to the filtered message.
 
+For an assistant reply up to 4,096 UTF-16 units, clear Search and
+choose **Format** above the message to read Markdown. Choose **Source**
+to see the original punctuation. Links stay inactive. The styled build
+uses the [Markdown reader](#format-read-only-markdown). Larger replies
+and the thread view always show the original text.
+
+**Copy source** and **Save note** keep the whole reply, including
+Markdown. Switching messages or searching returns to source, so a
+search can find a link destination even when Format hides it.
+
 Choose **View image** or press Right
 outside the search field. Use Left and Right to move between images.
 Escape returns to the text. Open still PNG, JPEG or WebP images up to
@@ -925,6 +935,21 @@ To average the prices in the sample, select C8 and apply
 Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
+
+Open [Expenses.tsv](../../apps/sheet/Expenses.tsv). In E2,
+`=COUNTIF($A$2:$A$6,D2)` counts two travel entries. In F2,
+`=SUMIF($A$2:$A$6,D2,$B$2:$B$6)` includes a refund and gives 20.
+Change A6 to Food. Travel rises to 24 and Food falls to 7.5.
+The two totals in F5 and F6 still agree. Undo restores the refund
+to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
+
+Use a cell, a decimal or a quoted label such as `"Food"` as the
+criterion. Double a quote inside a label. Sheet trims spaces,
+ignores case and compares decimals as numbers. Comparisons such as
+`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
+matching cells and ignores labels and blanks in the amounts.
+Use two rectangles of the same shape. Leave out the last range to
+sum the matching numbers in the first range.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
@@ -1634,7 +1659,10 @@ typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
-searchable by name. To change the group, reopen the folder.
+searchable by name. To search a different group, choose **All names**
+in the results and type another filter. This restores the original list
+with an empty search field, even if every file was skipped. Reopen the
+folder to include new names.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or
