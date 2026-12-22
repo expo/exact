@@ -245,12 +245,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
 
   // More supplies Back at the root. Set its bar before attaching a detail
   // so the inner controller never inherits clearance for both bars.
-  private func syncMoreBar(_ slot: UIViewController, depth: Int) {
-    let detail = depth > 1
+  private func syncMore(_ slot: UIViewController, detail: Bool) {
     guard let more = slot.navigationController, more === tabController?.moreNavigationController,
       more.topViewController === slot, more.isNavigationBarHidden != detail
     else { return }
     more.setNavigationBarHidden(detail, animated: false)
+    if detail { more.viewIfLoaded?.layoutIfNeeded() }
   }
 
   func layout(on session: SessionView) {
@@ -271,7 +271,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
       } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
-        syncMoreBar(container, depth: nav.viewControllers.count)
+        syncMore(container, detail: nav.viewControllers.count > 1)
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
         }
@@ -889,7 +889,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           retained.contains(where: { vc in ownerNav.viewControllers.contains { $0 === vc } })
         else { continue }
         if entries.count > 1, entries.allSatisfy({ $0.column == 0 }) {
-          syncMoreBar(slot, depth: entries.count)
+          syncMore(slot, detail: true)
         }
         if adoptedNav !== ownerNav {
           detachOutgoingSplit()
@@ -956,7 +956,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           enteredFromOutside =
             enteredFromOutside || !self.slotControllers.contains { $0 === controller.parent }
           Self.detachController(controller)
-          if !multiColumn { self.syncMoreBar(container, depth: controller.viewControllers.count) }
+          if !multiColumn { self.syncMore(container, detail: controller.viewControllers.count > 1) }
           container.addChild(controller)
           container.view.addSubview(controller.view)
           controller.didMove(toParent: container)
