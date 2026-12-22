@@ -42,55 +42,55 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
 /// Intrinsic measurements update layout without invoking a handler.
 #[cfg(exact_native)]
 pub(super) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
-    use exact_scene::NativeEvent as E;
+    use exact_scene::NativeEvent;
     Some(match kind {
-        E::Activate => EventKind::Press,
-        E::Close => EventKind::Close,
-        E::Toggle => EventKind::Toggle,
-        E::RequestClose | E::FileCancel => EventKind::Cancel,
-        E::Navigate => EventKind::Navigate,
-        E::Key => EventKind::Key,
-        E::HoverEnter | E::HoverLeave => EventKind::Hover,
-        E::PointerDown => EventKind::Pointerdown,
-        E::PointerMove => EventKind::Pointermove,
-        E::PointerUp => EventKind::Pointerup,
-        E::Wheel => EventKind::Wheel,
-        E::HistorySwipe => EventKind::Historyswipe,
-        E::SwipeRight => EventKind::Swiperight,
-        E::SwipeLeft => EventKind::Swipeleft,
-        E::DetentRelease => EventKind::Detentrelease,
-        E::HeightRelease => EventKind::Heightrelease,
-        E::TransformRelease => EventKind::Transformrelease,
-        E::TransformGeometry => EventKind::Transformgeometry,
-        E::DoubleTap => EventKind::Dblclick,
-        E::LongPress => EventKind::Longpress,
-        E::Pan => EventKind::Pan,
-        E::PanCancel => EventKind::Pancancel,
-        E::PanRelease => EventKind::Panrelease,
-        E::ReorderDrop => EventKind::Reorderdrop,
-        E::Focus => EventKind::Focus,
-        E::Blur => EventKind::Blur,
-        E::Contextmenu => EventKind::Contextmenu,
-        E::DragStart => EventKind::Dragstart,
-        E::DragEnd => EventKind::Dragend,
-        E::LocalDrop | E::LocalDropPreviewed => EventKind::Drop,
-        E::LocalEnter => EventKind::Dragenter,
-        E::LocalOver => EventKind::Dragover,
-        E::LocalLeave => EventKind::Dragleave,
-        E::SelectionChange => EventKind::Selectionchange,
-        E::ControlInput | E::RangeReplacement => EventKind::Input,
-        E::ControlChange => EventKind::Change,
-        E::Load => EventKind::Load,
-        E::ImageError => EventKind::Error,
-        E::Message => EventKind::Message,
-        E::IntrinsicSize => return None,
-        E::Submit => EventKind::Submit,
-        E::Refresh => EventKind::Refresh,
-        E::ScrollDragStart => EventKind::Scrolldragstart,
+        NativeEvent::Activate => EventKind::Press,
+        NativeEvent::Close => EventKind::Close,
+        NativeEvent::Toggle => EventKind::Toggle,
+        NativeEvent::RequestClose | NativeEvent::FileCancel => EventKind::Cancel,
+        NativeEvent::Navigate => EventKind::Navigate,
+        NativeEvent::Key => EventKind::Key,
+        NativeEvent::HoverEnter | NativeEvent::HoverLeave => EventKind::Hover,
+        NativeEvent::PointerDown => EventKind::Pointerdown,
+        NativeEvent::PointerMove => EventKind::Pointermove,
+        NativeEvent::PointerUp => EventKind::Pointerup,
+        NativeEvent::Wheel => EventKind::Wheel,
+        NativeEvent::HistorySwipe => EventKind::Historyswipe,
+        NativeEvent::SwipeRight => EventKind::Swiperight,
+        NativeEvent::SwipeLeft => EventKind::Swipeleft,
+        NativeEvent::DetentRelease => EventKind::Detentrelease,
+        NativeEvent::HeightRelease => EventKind::Heightrelease,
+        NativeEvent::TransformRelease => EventKind::Transformrelease,
+        NativeEvent::TransformGeometry => EventKind::Transformgeometry,
+        NativeEvent::DoubleTap => EventKind::Dblclick,
+        NativeEvent::LongPress => EventKind::Longpress,
+        NativeEvent::Pan => EventKind::Pan,
+        NativeEvent::PanCancel => EventKind::Pancancel,
+        NativeEvent::PanRelease => EventKind::Panrelease,
+        NativeEvent::ReorderDrop => EventKind::Reorderdrop,
+        NativeEvent::Focus => EventKind::Focus,
+        NativeEvent::Blur => EventKind::Blur,
+        NativeEvent::Contextmenu => EventKind::Contextmenu,
+        NativeEvent::DragStart => EventKind::Dragstart,
+        NativeEvent::DragEnd => EventKind::Dragend,
+        NativeEvent::LocalDrop | NativeEvent::LocalDropPreviewed => EventKind::Drop,
+        NativeEvent::LocalEnter => EventKind::Dragenter,
+        NativeEvent::LocalOver => EventKind::Dragover,
+        NativeEvent::LocalLeave => EventKind::Dragleave,
+        NativeEvent::SelectionChange => EventKind::Selectionchange,
+        NativeEvent::ControlInput | NativeEvent::RangeReplacement => EventKind::Input,
+        NativeEvent::ControlChange => EventKind::Change,
+        NativeEvent::Load => EventKind::Load,
+        NativeEvent::ImageError => EventKind::Error,
+        NativeEvent::Message => EventKind::Message,
+        NativeEvent::IntrinsicSize => return None,
+        NativeEvent::Submit => EventKind::Submit,
+        NativeEvent::Refresh => EventKind::Refresh,
+        NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
         #[cfg(exact_geometry_observers)]
-        E::Resize => EventKind::Resize,
+        NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]
-        E::Intersect => EventKind::Intersect,
+        NativeEvent::Intersect => EventKind::Intersect,
     })
 }
 
@@ -644,7 +644,7 @@ where
         value: &mut String,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        use exact_scene::NativeEvent as E;
+        use exact_scene::NativeEvent;
         let session = self.session.as_ref().expect("mounted target");
         if !self.native_receiver(kind) {
             return Verdict::AppRefused;
@@ -657,7 +657,7 @@ where
                 .filter(|&id| session.handler(id, event_kind).is_some())
         };
         match kind {
-            E::Navigate => {
+            NativeEvent::Navigate => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
@@ -672,11 +672,14 @@ where
                 }
                 verdict
             }
-            E::Activate | E::Close | E::Toggle | E::RequestClose => {
+            NativeEvent::Activate
+            | NativeEvent::Close
+            | NativeEvent::Toggle
+            | NativeEvent::RequestClose => {
                 self.dispatch_native_dialog(target, event_kind, request, value, writes)
             }
-            E::Focus | E::Blur => {
-                let check = kind == E::Focus;
+            NativeEvent::Focus | NativeEvent::Blur => {
+                let check = kind == NativeEvent::Focus;
                 let Some(id) = self.live_native_slot(target, check) else {
                     return Verdict::Dropped;
                 };
@@ -684,7 +687,11 @@ where
                 self.session.as_mut().unwrap().forget_selection_frame();
                 self.dispatch_focus(id, check, writes, Verdict::Accepted)
             }
-            E::LocalDrop | E::LocalDropPreviewed | E::LocalEnter | E::LocalOver | E::LocalLeave => {
+            NativeEvent::LocalDrop
+            | NativeEvent::LocalDropPreviewed
+            | NativeEvent::LocalEnter
+            | NativeEvent::LocalOver
+            | NativeEvent::LocalLeave => {
                 if request != 0 {
                     return Verdict::AppRefused;
                 }
@@ -703,7 +710,7 @@ where
                 // A queued edit can disable the target or add the same member.
                 // Only a receiver with an open preview still needs its leave.
                 let Some((id, event, payload)) = delivery(event_kind).or_else(|| {
-                    if kind == E::LocalDropPreviewed {
+                    if kind == NativeEvent::LocalDropPreviewed {
                         delivery(EventKind::Dragleave)
                     } else {
                         None
@@ -713,11 +720,11 @@ where
                 };
                 self.deliver_action(id, event, Some(payload), writes)
             }
-            E::DragStart | E::DragEnd => {
+            NativeEvent::DragStart | NativeEvent::DragEnd => {
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;
                 }
-                let slot = if kind == E::DragStart {
+                let slot = if kind == NativeEvent::DragStart {
                     self.live_native_slot(target, true)
                 } else {
                     session.shown_target(&self.view.numbers, target.node, target.generation)
@@ -727,7 +734,10 @@ where
                 };
                 self.deliver_action(id, event_kind, None, writes)
             }
-            E::Load | E::ImageError | E::Message | E::Submit => {
+            NativeEvent::Load
+            | NativeEvent::ImageError
+            | NativeEvent::Message
+            | NativeEvent::Submit => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
@@ -738,9 +748,9 @@ where
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
                 };
-                if (kind == E::ImageError && !image)
+                if (kind == NativeEvent::ImageError && !image)
                     || node == Some(Kind::Field)
-                    || (kind == E::Submit && node != Some(Kind::NativeView))
+                    || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
                 {
                     return Verdict::Dropped;
                 }
@@ -755,16 +765,18 @@ where
                 self.deliver_action(id, event_kind, payload, writes)
             }
             #[cfg(exact_selection_events)]
-            E::SelectionChange | E::RangeReplacement => {
+            NativeEvent::SelectionChange | NativeEvent::RangeReplacement => {
                 self.dispatch_selection(target, event_kind, request, value, writes)
             }
             #[cfg(exact_geometry_observers)]
-            E::Resize | E::Intersect => self.observe(target, event_kind, request, value, writes),
-            E::Refresh | E::ScrollDragStart => {
+            NativeEvent::Resize | NativeEvent::Intersect => {
+                self.observe(target, event_kind, request, value, writes)
+            }
+            NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
-            E::FileCancel => {
+            NativeEvent::FileCancel => {
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;
                 }
@@ -779,14 +791,14 @@ where
                 }
                 self.cancel_file_pick(id, writes)
             }
-            E::Contextmenu | E::ControlInput | E::ControlChange => {
+            NativeEvent::Contextmenu | NativeEvent::ControlInput | NativeEvent::ControlChange => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
                 if session.handler(id, event_kind).is_none() {
                     return Verdict::Accepted;
                 }
-                if kind == E::Contextmenu {
+                if kind == NativeEvent::Contextmenu {
                     return self.deliver_action(id, event_kind, None, writes);
                 }
                 let Some((payload, input_record)) = self.control_value(id, value) else {
@@ -795,8 +807,8 @@ where
                 self.deliver_action_args(id, event_kind, &[payload, input_record], writes)
             }
             #[cfg(exact_host_appkit)]
-            E::HistorySwipe => self.history_swipe(target, request, value, writes),
-            E::Key => {
+            NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
+            NativeEvent::Key => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
@@ -810,14 +822,14 @@ where
                 }
                 self.deliver_key(id, EventKind::Key, event, writes)
             }
-            E::HoverEnter | E::HoverLeave => {
+            NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
                 let Some(id) = listener() else {
                     return Verdict::Dropped;
                 };
-                let entered = kind == E::HoverEnter;
+                let entered = kind == NativeEvent::HoverEnter;
                 self.deliver_action(id, event_kind, Some(Value::Bool(entered)), writes)
             }
-            E::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
+            NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
             _ => {
                 let Some(args) = gesture_commit::parse_core_gesture_commit(kind, value) else {
@@ -826,7 +838,8 @@ where
                 let Some(id) = listener() else {
                     return Verdict::Dropped;
                 };
-                if kind == E::HeightRelease && !gesture_commit::height_release_allowed(session, id)
+                if kind == NativeEvent::HeightRelease
+                    && !gesture_commit::height_release_allowed(session, id)
                 {
                     return Verdict::Dropped;
                 }

@@ -5,7 +5,7 @@
 //! changed children is one splice of the items, and the rows after it move by its length.
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
-use exact_core::scene_delta::{PendingChange, StringProperty as Sp};
+use exact_core::scene_delta::PendingChange;
 use exact_core::scene_names::StagedNumbers;
 use exact_scene::{Entry, Removal, Rows, Sides, Table};
 
@@ -1005,7 +1005,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             let node = numbers.stage(&reader, &mut staged, id).map_err(fault)?;
             // A back action added to or removed from a node that stays moves the outlet of
             // every keyed node below it: only a walk finds them.
-            if row.properties.string(Sp::NavigationBack).is_some()
+            if row
+                .properties
+                .string(StringProperty::NavigationBack)
+                .is_some()
                 != last.keyed.backs.contains(&node)
             {
                 return Ok(None);
@@ -1116,7 +1119,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 pending.extend(ids.iter().copied().zip(children.iter().copied()).rev());
                 children
             };
-            if row.properties.string(Sp::NavigationBack).is_some() {
+            if row
+                .properties
+                .string(StringProperty::NavigationBack)
+                .is_some()
+            {
                 built.backs.push((node, true));
             }
             if let Some(key) = key_of(&row) {
@@ -1338,7 +1345,7 @@ fn entry_back_guarded(
     let Some(outlet_row) = slot_of(outlet).and_then(|s| reader.get(s)) else {
         return false;
     };
-    let Some(back_id) = outlet_row.properties.string(Sp::NavigationBack) else {
+    let Some(back_id) = outlet_row.properties.string(StringProperty::NavigationBack) else {
         return false;
     };
     if back_id == "" {
@@ -1354,7 +1361,7 @@ fn entry_back_guarded(
         };
         if row
             .properties
-            .string(Sp::Id)
+            .string(StringProperty::Id)
             .is_some_and(|id| id == back_id)
             && guards(
                 slot,
@@ -1393,7 +1400,7 @@ pub(crate) fn apply_back_guards(
 /// sentinels per `LLP 1212.003` D1).
 fn key_of(row: &TextNode) -> Option<u64> {
     row.properties
-        .string(Sp::NavigationKey)
+        .string(StringProperty::NavigationKey)
         .and_then(|key| key.with_str(|s| s.parse().ok()))
         .or_else(|| super::is_split_placeholder(row).then_some(exact_route::PLACEHOLDER_VISIT_BIT))
 }
@@ -1408,7 +1415,11 @@ fn outlet(
     let mut parent = row.layout.and_then(|l| l.parent);
     while let Some(id) = parent {
         let above = reader.get(id).ok_or("an ancestor is not mounted")?;
-        if above.properties.string(Sp::NavigationBack).is_some() {
+        if above
+            .properties
+            .string(StringProperty::NavigationBack)
+            .is_some()
+        {
             return numbers.stage(reader, staged, id).map(Some).map_err(fault);
         }
         parent = above.layout.and_then(|l| l.parent);

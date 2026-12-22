@@ -8,7 +8,7 @@ use exact_scene::{
     field_returnkey as return_key, ControllerMargins, FieldHints, ScrollPolicy, Side, Sides,
     SnapArea, SnapPort, SystemBars, ViewMargins, ViewportFit,
 };
-use exact_schema::{NodeType, PropId as P};
+use exact_schema::{NodeType, PropId};
 
 pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
     plan: &Plan,
@@ -18,9 +18,11 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
     let mut targets = None;
     for node in plan.nodes.iter() {
         for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
-            let validate: fn(&str) -> bool = match P::from_wire(binding.id) {
-                Some(prop @ (P::Command | P::Commandfor)) if MASK & super::DIALOG_PART != 0 => {
-                    let valid = if prop == P::Command {
+            let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
+                Some(prop @ (PropId::Command | PropId::Commandfor))
+                    if MASK & super::DIALOG_PART != 0 =>
+                {
+                    let valid = if prop == PropId::Command {
                         crate::code::word_domain::<true>(plan, &binding, |s| {
                             (POPOVERS || cfg!(exact_host_appkit) || !super::is_popover_command(s))
                                 && exact_scene::native_command(s).is_ok()
@@ -37,30 +39,36 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
                     }
                     continue;
                 }
-                Some(P::ViewportFit) if MASK & super::VIEWPORT != 0 => {
+                Some(PropId::ViewportFit) if MASK & super::VIEWPORT != 0 => {
                     |s| viewport_cover(s).is_ok()
                 }
-                Some(P::NavigationDetent | P::NavigationGrabber) if MASK & super::DIALOG != 0 => {
+                Some(PropId::NavigationDetent | PropId::NavigationGrabber)
+                    if MASK & super::DIALOG != 0 =>
+                {
                     super::check_sheet(plan, &node, &binding, sheet_host, admission);
                     continue;
                 }
-                Some(P::Closedby) if MASK & super::DIALOG != 0 => |s| closedby_value(s).is_ok(),
-                Some(P::AlertPart) if MASK & super::DIALOG_PART != 0 => |s| part_value(s).is_ok(),
+                Some(PropId::Closedby) if MASK & super::DIALOG != 0 => {
+                    |s| closedby_value(s).is_ok()
+                }
+                Some(PropId::AlertPart) if MASK & super::DIALOG_PART != 0 => {
+                    |s| part_value(s).is_ok()
+                }
                 _ if MASK & super::FIELD == 0 || node.node_type != NodeType::TextInput as u8 => {
                     continue;
                 }
-                Some(P::InputMode) => |s| keyboard(&s.to_ascii_lowercase()).is_ok(),
-                Some(P::EnterKeyHint) => |s| return_key(&s.to_ascii_lowercase()).is_ok(),
-                Some(P::Autocapitalize)
-                    if crate::sites::literal_prop(plan, &node, P::Type).is_some_and(|id| {
-                        ignores_capitalization(&plan.str(id).to_ascii_lowercase())
-                    }) =>
+                Some(PropId::InputMode) => |s| keyboard(&s.to_ascii_lowercase()).is_ok(),
+                Some(PropId::EnterKeyHint) => |s| return_key(&s.to_ascii_lowercase()).is_ok(),
+                Some(PropId::Autocapitalize)
+                    if crate::sites::literal_prop(plan, &node, PropId::Type).is_some_and(
+                        |id| ignores_capitalization(&plan.str(id).to_ascii_lowercase()),
+                    ) =>
                 {
                     // Special fields ignore the spelling, but numbers are not keywords.
                     |_| true
                 }
-                Some(P::Autocapitalize) => |s| capitalization(&s.to_ascii_lowercase()).is_ok(),
-                Some(P::Autocomplete) => |s| autocomplete(s).is_ok(),
+                Some(PropId::Autocapitalize) => |s| capitalization(&s.to_ascii_lowercase()).is_ok(),
+                Some(PropId::Autocomplete) => |s| autocomplete(s).is_ok(),
                 _ => continue,
             };
             if !crate::code::word_domain::<true>(plan, &binding, validate) {
@@ -81,7 +89,7 @@ impl DeclaredTargets {
         let mut targets = Self::default();
         for (index, node) in plan.nodes.iter().enumerate() {
             let binding = node_bindings(plan, &node)
-                .filter(|b| b.is_prop(P::Id))
+                .filter(|b| b.is_prop(PropId::Id))
                 .last();
             let Some(binding) = binding else { continue };
             if let Some(id) = crate::direct(&plan.code_at(binding.expr), super::Opcode::Str) {
@@ -131,14 +139,14 @@ pub type Snap =
 
 pub(super) fn dialog(props: &Properties) -> Result<(u32, String, u32), String> {
     let closes = closedby_value(
-        word(props, P::Closedby)?
+        word(props, PropId::Closedby)?
             .as_deref()
             .unwrap_or("closerequest"),
     )?;
-    let detents = word(props, P::NavigationDetent)?
+    let detents = word(props, PropId::NavigationDetent)?
         .filter(|s| !s.trim_matches(' ').is_empty())
         .unwrap_or_default();
-    let grabber = word(props, P::NavigationGrabber)?;
+    let grabber = word(props, PropId::NavigationGrabber)?;
     let grabber = super::grabber(grabber.as_deref().unwrap_or("auto"))
         .ok_or("navigationGrabber needs visible, hidden or auto")?;
     Ok((closes, detents, grabber))
@@ -156,11 +164,11 @@ fn closedby_value(value: &str) -> Result<u32, String> {
 }
 
 pub(super) fn part(props: &Properties) -> Result<(Option<u32>, bool), String> {
-    let part = word(props, P::AlertPart)?
+    let part = word(props, PropId::AlertPart)?
         .as_deref()
         .map(part_value)
         .transpose()?;
-    Ok((part, props.flag(P::Destructive as u16) == Some(true)))
+    Ok((part, props.flag(PropId::Destructive as u16) == Some(true)))
 }
 
 fn part_value(value: &str) -> Result<u32, String> {
@@ -174,7 +182,7 @@ fn part_value(value: &str) -> Result<u32, String> {
     }
 }
 
-fn word(props: &Properties, key: P) -> Result<Option<String>, String> {
+fn word(props: &Properties, key: PropId) -> Result<Option<String>, String> {
     match props.carried().and_then(|set| set.get(key as u16).cloned()) {
         Some(Value::Str(word)) => word.try_string().map(Some).map_err(|e| format!("{e:?}")),
         _ => Ok(None),
@@ -187,33 +195,34 @@ fn ignores_capitalization(ty: &str) -> bool {
 
 pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Result<(), String> {
     let read = |id| word(props, id);
-    row.markdown = if read(P::Markup)?.as_deref() == Some("markdown") {
-        let data = read(P::Dataset)?.unwrap_or_default();
+    row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
+        let data = read(PropId::Dataset)?.unwrap_or_default();
         let paragraphs = string_property(&data, "markdown-paragraphs");
         1 + u32::from(paragraphs.as_deref() == Some("true"))
     } else {
         0
     };
-    row.multiple = u32::from(ty == "email" && props.flag(P::Multiple as u16) == Some(true));
+    row.multiple = u32::from(ty == "email" && props.flag(PropId::Multiple as u16) == Some(true));
     let hint = |id, current, parse: fn(&str) -> Result<u32, String>| {
         read(id)?.map_or(Ok(current), |s| parse(&s.to_ascii_lowercase()))
     };
     if !ignores_capitalization(ty) {
-        row.capitalization = hint(P::Autocapitalize, row.capitalization, capitalization)?;
+        row.capitalization = hint(PropId::Autocapitalize, row.capitalization, capitalization)?;
     }
-    row.keyboard = hint(P::InputMode, row.keyboard, keyboard)?;
-    row.returnkey = hint(P::EnterKeyHint, row.returnkey, return_key)?;
-    if let Some(value) = read(P::Autocomplete)? {
+    row.keyboard = hint(PropId::InputMode, row.keyboard, keyboard)?;
+    row.returnkey = hint(PropId::EnterKeyHint, row.returnkey, return_key)?;
+    if let Some(value) = read(PropId::Autocomplete)? {
         let (content, off) = autocomplete(&value)?;
         row.content = content.unwrap_or(row.content);
         row.spelling_off = off.into();
         row.correction_off |= u32::from(off);
     }
-    row.correction_off |= u32::from(read(P::Autocorrect)?.as_deref() == Some("off"));
-    row.spelling_off |= u32::from(read(P::Spellcheck)?.as_deref() == Some("false"));
-    let off = |prop: P| u32::from(props.flag(prop as u16) == Some(false));
-    row.substitutions_off =
-        off(P::SmartQuotes) | off(P::SmartDashes) << 1 | off(P::TextReplacement) << 2;
+    row.correction_off |= u32::from(read(PropId::Autocorrect)?.as_deref() == Some("off"));
+    row.spelling_off |= u32::from(read(PropId::Spellcheck)?.as_deref() == Some("false"));
+    let off = |prop: PropId| u32::from(props.flag(prop as u16) == Some(false));
+    row.substitutions_off = off(PropId::SmartQuotes)
+        | off(PropId::SmartDashes) << 1
+        | off(PropId::TextReplacement) << 2;
     Ok(())
 }
 
@@ -261,7 +270,7 @@ pub(super) fn viewport(
     root: bool,
     sides: &mut Sides,
 ) -> Result<(), String> {
-    if let Some(value) = word(props, P::ViewportFit)? {
+    if let Some(value) = word(props, PropId::ViewportFit)? {
         let cover = viewport_cover(&value)?;
         if root {
             let row = ViewportFit::new(node, cover);
@@ -271,11 +280,11 @@ pub(super) fn viewport(
     if let Some(set) = props.carried() {
         // Skip inset declarations for the common case without native inset overrides.
         let last = set.rows().last().map_or(0, |(key, _)| *key);
-        if last >= P::ScrollInsetAdjustment as u16 {
+        if last >= PropId::ScrollInsetAdjustment as u16 {
             use exact_schema::safe_area::{
                 inset_value, InsetValue, MARGIN_PROPERTIES, SCROLL_PROPERTIES,
             };
-            let read = |key: P| {
+            let read = |key: PropId| {
                 let Value::Str(text) = set.get(key as u16)? else {
                     return None;
                 };
@@ -289,11 +298,11 @@ pub(super) fn viewport(
                 Some(InsetValue::Edges(edges)) => edges,
                 _ => [0.; 4],
             };
-            if let Some(value) = read(P::RespectsSystemMinimumLayoutMargins) {
+            if let Some(value) = read(PropId::RespectsSystemMinimumLayoutMargins) {
                 let row = ControllerMargins::new(node, choice(Some(value)));
                 ControllerMargins::of_mut(sides).insert(row.key(), (row, String::new()));
             }
-            if last >= P::LayoutMargins as u16 {
+            if last >= PropId::LayoutMargins as u16 {
                 let values = MARGIN_PROPERTIES.map(read);
                 // Keep a declared unset on the view tier. UIKit's getters
                 // already include the safe area after attachment.
@@ -344,7 +353,7 @@ pub(super) fn viewport(
                 ScrollPolicy::of_mut(sides).insert(row.key(), (row, String::new()));
             }
         }
-        let code = |key: P, choices: &[&str]| {
+        let code = |key: PropId, choices: &[&str]| {
             let Some(Value::Str(text)) = set.get(key as u16) else {
                 return 0;
             };
@@ -356,16 +365,16 @@ pub(super) fn viewport(
             })
         };
         let style = code(
-            P::StatusBarStyle,
+            PropId::StatusBarStyle,
             &["auto", "light-content", "dark-content"],
         );
-        let visibility = match set.get(P::SystemBarsHidden as u16) {
+        let visibility = match set.get(PropId::SystemBarsHidden as u16) {
             Some(Value::Bool(false)) => 1,
             Some(Value::Bool(true)) => 2,
             _ => 0,
         };
         if style != 0 || visibility != 0 {
-            let fade = code(P::StatusBarAnimation, &["fade"]);
+            let fade = code(PropId::StatusBarAnimation, &["fade"]);
             let row = SystemBars::new(node, style, visibility, fade);
             SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
         }
@@ -385,7 +394,7 @@ fn viewport_cover(value: &str) -> Result<u32, String> {
 
 #[cfg(exact_scene_admission)]
 pub(super) fn title(props: &Properties, node: u32, sides: &mut Sides) -> Result<(), String> {
-    if let Some(title) = word(props, P::HeadTitle)? {
+    if let Some(title) = word(props, PropId::HeadTitle)? {
         let row = exact_scene::DocumentTitle::new(node);
         exact_scene::DocumentTitle::of_mut(sides).insert(row.key(), (row, title));
     }

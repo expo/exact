@@ -444,7 +444,7 @@ impl MeasureLeaf for CoreLeaf {
     }
 
     fn natural_block_is_final(&self) -> bool {
-        use LayoutKind::*;
+        use LayoutKind::{Image, NativeView, Svg, Video, WebView};
         !matches!(self.kind, Image | Svg | WebView | Video | NativeView)
             && !self.measurer.borrow().uses_custom_measurer()
     }
@@ -480,7 +480,7 @@ impl super::CoreLayoutDriver {
     }
 
     pub(crate) fn is_measured_leaf(kind: LayoutKind) -> bool {
-        use LayoutKind::*;
+        use LayoutKind::{Button, Image, NativeView, Progress, ProgressBar, Svg, Video, WebView};
         kind.is_text()
             || kind.is_form_control()
             || matches!(
@@ -663,7 +663,7 @@ impl super::CoreLayoutDriver {
         id: SlotId,
         size: Option<(f32, f32)>,
     ) -> Result<(), CoreFault> {
-        use LayoutKind::*;
+        use LayoutKind::{Field, Image, NativeView, Svg, TextArea, WebView};
         let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
             return Ok(());
         };

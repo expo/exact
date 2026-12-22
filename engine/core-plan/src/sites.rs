@@ -1,5 +1,5 @@
 //! Static publications in the same mount order as the session.
-use crate::vocab::{NodeType, PropId, StyleId as S};
+use crate::vocab::{NodeType, PropId, StyleId};
 use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
@@ -10,8 +10,8 @@ pub fn node_bindings<'a>(p: &'a Plan, node: &NodesRow) -> impl Iterator<Item = B
 
 pub trait BindingKey {
     fn is_prop(&self, key: PropId) -> bool;
-    fn is_style(&self, key: S) -> bool;
-    fn style_id(&self) -> Option<S>;
+    fn is_style(&self, key: StyleId) -> bool;
+    fn style_id(&self) -> Option<StyleId>;
     /// Only a direct string counts here. The host cannot assume a computed value is fixed.
     fn direct_text<'p>(&self, p: &'p Plan) -> Option<&'p str>;
 }
@@ -20,12 +20,12 @@ impl BindingKey for BindingsRow {
     fn is_prop(&self, key: PropId) -> bool {
         self.kind == BindingKind::Prop && self.id == key as u16
     }
-    fn is_style(&self, key: S) -> bool {
+    fn is_style(&self, key: StyleId) -> bool {
         self.kind == BindingKind::Style && self.id == key as u16
     }
-    fn style_id(&self) -> Option<S> {
+    fn style_id(&self) -> Option<StyleId> {
         if self.kind == BindingKind::Style {
-            S::from_bit(self.id.into())
+            StyleId::from_bit(self.id.into())
         } else {
             None
         }
@@ -76,7 +76,7 @@ pub fn enclosing_row(p: &Plan, node: &NodesRow) -> Option<NodesId> {
 pub(super) fn styles<'p>(
     p: &'p Plan,
     node: &NodesRow,
-) -> impl Iterator<Item = (S, BindingsRow)> + 'p {
+) -> impl Iterator<Item = (StyleId, BindingsRow)> + 'p {
     node_bindings(p, node).filter_map(|b| Some((b.style_id()?, b)))
 }
 
@@ -109,7 +109,8 @@ pub(super) fn native_paragraph<const SELECT: u32>(
         }
         if !promoted.is_empty()
             && styles(p, &node).any(|(id, b)| {
-                matches!(id, S::OverflowWrap | S::TextAlign) && b.direct_text(p).is_none()
+                matches!(id, StyleId::OverflowWrap | StyleId::TextAlign)
+                    && b.direct_text(p).is_none()
             })
         {
             return false;
@@ -124,6 +125,7 @@ pub(super) fn foreground_text(
     id: NodesId,
     opt_out: &impl Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
+    use crate::vocab::StyleId as S;
     let node = plan.node(id);
     if node.node_type != NodeType::Text as u8 || !node.handlers.is_empty() {
         return false;
@@ -246,7 +248,7 @@ impl Site {
     pub fn growing_textarea(p: &Plan, node: &NodesRow) -> bool {
         node.node_type == NodeType::TextInput as u8
             && node_bindings(p, node)
-                .any(|b| b.is_style(S::FieldSizing) && b.direct_text(p) == Some("content"))
+                .any(|b| b.is_style(StyleId::FieldSizing) && b.direct_text(p) == Some("content"))
     }
 
     /// The site with the product's style and clip links; admission through the same
@@ -268,7 +270,7 @@ impl Site {
             selection_change: node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Selectionchange),
             placeholder_colour: node_bindings(p, &node)
-                .filter(|b| b.is_style(S::PlaceholderColor))
+                .filter(|b| b.is_style(StyleId::PlaceholderColor))
                 .last()
                 .and_then(|b| {
                     let id = crate::direct(&p.code_at(b.expr), Opcode::Str)?;
@@ -293,7 +295,7 @@ impl Site {
         }
         let mut found = false;
         for b in node_bindings(p, &p.node(NodesId(self.declaration))) {
-            if b.is_style(S::BackgroundColor) {
+            if b.is_style(StyleId::BackgroundColor) {
                 if b.written {
                     return false;
                 }
@@ -320,7 +322,7 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
 pub(super) const BUTTON_METRICS: bool = cfg!(any(not(exact_core_product), exact_button_metrics));
 
 fn control_size(b: &BindingsRow) -> bool {
-    b.is_style(S::ControlSize)
+    b.is_style(StyleId::ControlSize)
 }
 
 /// The grouped sheet carries a switch metric for the Mac. It never
@@ -333,29 +335,32 @@ pub fn button_size_binding(b: &BindingsRow) -> bool {
     b.written && control_size(b)
 }
 
-fn written_style(b: &BindingsRow) -> Option<S> {
+fn written_style(b: &BindingsRow) -> Option<StyleId> {
     b.style_id().filter(|_| b.written)
 }
 
-fn caption_style(id: S) -> bool {
-    matches!(id, S::TextAlign | S::WhiteSpace | S::LineClamp)
+fn caption_style(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::TextAlign | StyleId::WhiteSpace | StyleId::LineClamp
+    )
 }
 
-fn face_geometry(id: S) -> bool {
+fn face_geometry(id: StyleId) -> bool {
     caption_style(id)
         || matches!(
             id,
-            S::PaddingTop
-                | S::PaddingRight
-                | S::PaddingBottom
-                | S::PaddingLeft
-                | S::RowGap
-                | S::ColumnGap
-                | S::ControlCornerStyle
-                | S::BorderRadiusTopLeft
-                | S::BorderRadiusTopRight
-                | S::BorderRadiusBottomRight
-                | S::BorderRadiusBottomLeft
+            StyleId::PaddingTop
+                | StyleId::PaddingRight
+                | StyleId::PaddingBottom
+                | StyleId::PaddingLeft
+                | StyleId::RowGap
+                | StyleId::ColumnGap
+                | StyleId::ControlCornerStyle
+                | StyleId::BorderRadiusTopLeft
+                | StyleId::BorderRadiusTopRight
+                | StyleId::BorderRadiusBottomRight
+                | StyleId::BorderRadiusBottomLeft
         )
 }
 
@@ -363,14 +368,14 @@ fn face_geometry(id: S) -> bool {
 /// `UIButton.Configuration` metrics (`LLP 1258.004`).
 fn button_custom_face_binding(p: &Plan, b: &BindingsRow) -> bool {
     written_style(b).is_some_and(|id| match id {
-        S::FontSize
-        | S::FontWeight
-        | S::FontFamily
-        | S::FontStyle
-        | S::FontVariantNumeric
-        | S::LetterSpacing
-        | S::LineHeight => true,
-        S::FlexDirection => {
+        StyleId::FontSize
+        | StyleId::FontWeight
+        | StyleId::FontFamily
+        | StyleId::FontStyle
+        | StyleId::FontVariantNumeric
+        | StyleId::LetterSpacing
+        | StyleId::LineHeight => true,
+        StyleId::FlexDirection => {
             !crate::binding_literal_value(p, b).is_some_and(|v| v.as_str() == Some("row"))
         }
         _ => face_geometry(id),
@@ -431,7 +436,10 @@ pub fn needs_button_face(p: &Plan, active_style: impl Fn(&BindingsRow) -> bool) 
                 b.is_prop(PropId::ButtonStyle) && active_style(&b)
                     || written_style(&b).is_some_and(|id| {
                         face_geometry(id)
-                            || matches!(id, S::ControlSize | S::FlexDirection | S::GlassTint)
+                            || matches!(
+                                id,
+                                StyleId::ControlSize | StyleId::FlexDirection | StyleId::GlassTint
+                            )
                     })
             }) {
                 return true;
@@ -558,7 +566,7 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
         return false;
     }
     let value = binding.direct_text(plan);
-    if binding.id == S::Resize as u16 {
+    if binding.id == StyleId::Resize as u16 {
         return value == Some("none");
     }
     match value {
@@ -604,7 +612,7 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
             tag = b.direct_text(p);
         } else if b.is_prop(PropId::Popover) {
             popover = b.direct_text(p).is_some();
-        } else if b.written && b.is_style(S::PositionType) {
+        } else if b.written && b.is_style(StyleId::PositionType) {
             sticky = b.direct_text(p) == Some("sticky");
         }
     }
@@ -722,7 +730,8 @@ fn may_emit_none(code: &[u8]) -> bool {
 /// overflow declaration on any node.
 pub fn needs_clips(p: &Plan, n: &NodesRow) -> bool {
     NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default)
-        || node_bindings(p, n).any(|b| b.is_style(S::OverflowX) || b.is_style(S::OverflowY))
+        || node_bindings(p, n)
+            .any(|b| b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
 }
 
 /// The bound horizontal axes used by nodes and whether any belongs to a list.
@@ -746,7 +755,7 @@ pub fn bound_overflows(p: &Plan) -> (Vec<bool>, bool) {
 
 /// Only a computed X axis can defer admission until a node uses it.
 pub fn bound_overflow(p: &Plan, b: &BindingsRow) -> bool {
-    b.is_style(S::OverflowX)
+    b.is_style(StyleId::OverflowX)
         && matches!(
             crate::code::Scan::default().literal(&p.code_at(b.expr)),
             Err(crate::code::ExpressionError::Opcode(_))
@@ -760,7 +769,7 @@ pub(super) fn axes(clips: Option<&'static crate::ClipUnit>, p: &Plan, n: &NodesR
 
 // Horizontal input can only move right from the start of the scrollport.
 fn scrolls_right(p: &Plan, mut id: NodesId, all_ltr: &mut Option<bool>) -> bool {
-    let direction = |b: &BindingsRow| b.is_style(S::Direction);
+    let direction = |b: &BindingsRow| b.is_style(StyleId::Direction);
     let ltr = |b: BindingsRow| {
         b.direct_text(p) == Some("ltr") && crate::theme::any_token(p, "ltr").is_none()
     };
@@ -783,7 +792,7 @@ fn scrolls_right(p: &Plan, mut id: NodesId, all_ltr: &mut Option<bool>) -> bool 
 // A native host can report vertical movement if any leaf extends below the row.
 // An id can make the row a search result whose controller replaces its height.
 fn frame_height(p: &Plan, n: &NodesRow, port: bool) -> Option<f64> {
-    use S::{self, *};
+    use StyleId::{self, *};
     let node = NodeType::from_wire(n.node_type)?;
     if !port && !matches!(node, NodeType::View | NodeType::Text) {
         return None;
@@ -807,7 +816,7 @@ fn frame_height(p: &Plan, n: &NodesRow, port: bool) -> Option<f64> {
             }
             continue;
         }
-        match S::from_bit(b.id.into())? {
+        match StyleId::from_bit(b.id.into())? {
             Height if height.is_none() => {
                 let h = crate::literal_value(p, &b)?.as_number()?;
                 if h <= 0. || h * 64. != f64::from((h * 64.) as i32) || h != f64::from(h as f32) {
@@ -909,7 +918,7 @@ fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Optio
     };
     let unthemed = |word| crate::theme::any_token(p, word).is_none();
     for b in node_bindings(p, &n) {
-        if b.is_style(S::JustifyContent)
+        if b.is_style(StyleId::JustifyContent)
             && !b.direct_text(p).is_some_and(|word| {
                 matches!(word, "flex-start" | "start" | "normal") && unthemed(word)
             })
@@ -922,12 +931,12 @@ fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Optio
             return false;
         }
     }
-    let unique = |key: S| {
+    let unique = |key: StyleId| {
         let mut rows = node_bindings(p, &n).filter(|b| b.is_style(key));
         let row = rows.next()?;
         rows.next().is_none().then_some(row)
     };
-    let Some(binding) = unique(S::OverflowX) else {
+    let Some(binding) = unique(StyleId::OverflowX) else {
         return false;
     };
     let Some((_, arms)) = crate::code::string_choice(p, &binding) else {
@@ -954,29 +963,29 @@ fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Optio
         return false;
     }
     [
-        (S::Display, "flex"),
-        (S::FlexDirection, "row"),
-        (S::OverflowY, "hidden"),
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "row"),
+        (StyleId::OverflowY, "hidden"),
     ]
     .into_iter()
     .all(|(key, word)| {
         unique(key)
             // Scroll layout replaces an implied Y axis with auto.
-            .filter(|b| key != S::OverflowY || b.written)
+            .filter(|b| key != StyleId::OverflowY || b.written)
             .is_some_and(|b| b.direct_text(p) == Some(word) && unthemed(word))
     })
 }
 
 /// Resolve the two authored axes with the kernel rule and the scroll node's default.
 pub(super) fn clip_axes(p: &Plan, n: &NodesRow) -> [bool; 2] {
-    use crate::vocab::{NodeType, Overflow};
+    use crate::vocab::{NodeType, Overflow, StyleId};
     let mut axes = [Overflow::Visible; 2];
     if NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default) {
         axes[1] = Overflow::Auto;
     }
     for b in node_bindings(p, n) {
-        let y = b.is_style(S::OverflowY);
-        if y || b.is_style(S::OverflowX) {
+        let y = b.is_style(StyleId::OverflowY);
+        if y || b.is_style(StyleId::OverflowX) {
             if let Some(v) = b.direct_text(p).and_then(Overflow::from_name) {
                 axes[usize::from(y)] = v;
             }
