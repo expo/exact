@@ -12,6 +12,7 @@ mod tests;
 #[cfg(feature = "paired-arrows")]
 const ROOT_GRID: Option<&str> = None;
 const INPUTS: usize = 1;
+const CTRL_ENTER: Option<(&str, &str)> = None;
 const INPUT: &str = "conversationText";
 const EXPORT: &str = "history";
 const SOURCES: &[&str] = &[EXPORT, INPUT, "embeddedPicture"];

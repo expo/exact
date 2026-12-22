@@ -149,10 +149,13 @@ and blocks new writers until you close it. Renaming a file or putting a
 different file at the same path leaves playback on the original file.
 Avoid junctions, symbolic links and files stored only in the cloud.
 
-To open a saved order, choose one UTF-8 `.m3u8` file **together with**
-all the tracks it lists. In the picker, hold Ctrl to add individual
-files. The playlist only orders the selected tracks. In PowerShell,
-pass the tracks and playlist in any order.
+To open a saved order, choose one UTF-8 `.m3u8` file. Review the track
+names, then press Ctrl+O or click **Choose tracks**. In the next picker,
+select all the listed files. Hold Ctrl to add individual files.
+Player reads only the files you select and starts paused.
+
+To skip review, select the playlist and its tracks together. In
+PowerShell, pass the tracks and playlist in any order.
 
 ```powershell
 .\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
@@ -224,7 +227,7 @@ order.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
-file. To reopen, select the new playlist and its tracks together.
+file. To reopen, choose the new playlist and select its tracks.
 If the tracks have duplicate names or a filename the playlist cannot
 represent, you can still play them. Use unique, plain filenames to
 enable saving. Close the window to discard unsaved changes.
@@ -636,8 +639,8 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 
 Choose one local TSV or CSV file, or pass its path at launch.
 For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
-Select B2 and enter `=20+20` in **New value or formula**. Press Tab
-and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+Select B2 and enter `=20+20` in **New value or formula**. Press
+Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
@@ -678,7 +681,9 @@ Inside the input, Delete edits the draft.
 
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
-Tab and Enter to apply the change. The selected cell changes only
+Ctrl+Enter in the draft to apply it and return to the grid. Enter
+alone starts another row. Use the buttons to clear a cell, apply
+only whitespace or expand the table. The selected cell changes only
 when you apply the draft. To load another cell, first apply or clear
 any different text you typed. In the grid, Escape reduces a range
 to one cell.
@@ -1150,6 +1155,20 @@ separate areas outside any scrolling or conditional content. Each
 keeps its own text selection and undo history. In
 [Sheet](../../apps/sheet/app.contract), Enter in the single-line
 Find field runs a search without editing the multiline draft.
+
+To give one textarea a Ctrl+Enter command, set the following constant
+in `Sources`. The first id names the textarea. The second names a
+button with a press action.
+
+```rust
+const CTRL_ENTER: Option<(&'static str, &'static str)> = Some(("draft", "commit"));
+```
+
+Use Contract `id` on both controls. Assign the button id only while
+the action is appropriate. For example, Sheet removes the binding
+when the draft becomes empty. The key acts only in the named editor
+and requires a single enabled target. It leaves Enter available for
+line breaks. A button's `aria-keyshortcuts` applies across the window.
 
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first

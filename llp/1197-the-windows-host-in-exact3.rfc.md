@@ -598,12 +598,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the snapshot boundary, writer exclusion, rename, seek and release.
   - A selected `.m3u8` document can supply the opening order for
     explicitly chosen tracks. Accept one UTF-8 list up to 64 KiB
-    alongside the 32 tracks. Match every entry to an exact selected
-    filename once. Refuse partial matches, extras, repeats, names
+    with up to 32 tracks or on its own. For a list alone, show the
+    validated names in [a review window](../apps/player/review.contract)
+    without media access. Open a separate media picker only on explicit
+    acceptance. Dismissal at either step ends the launch. Match every
+    entry in the displayed snapshot to an exact selected filename once
+    before reading media. Refuse partial matches, extras, repeats, names
     with equal uppercase forms, directives and path syntax. Open only
     the original selected paths. Never use playlist text as a file
-    path or URL. [Check](../host/windows/tests/player/app.rs)
-    unselected siblings, Unicode, extra entries and the track limit.
+    path, picker default or URL. [Check](../host/windows/tests/player/app.rs)
+    replacement during review, unselected siblings, Unicode, extra
+    entries and the track limit.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
     clock and pause state when the current position changes. Restore
@@ -919,6 +924,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - In the draft, Ctrl+Enter applies a valid replacement containing
+    at least one non-whitespace character. Return focus to the grid.
+    Keep blank cells within a rectangle. Require an explicit button
+    for clearing, whitespace alone or expansion. [Check](../host/windows/tests/sheet/find.rs)
+    a stale revision, focus moving to Find, a formula, a rectangle
+    and one-step undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
@@ -1110,6 +1121,15 @@ surrogate, null character, carriage return or overflow before changing
 the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. Tab traverses the display.
+
+An embedding can bind Ctrl+Enter in one multiline editor to a
+presented button by Contract id. Require Ctrl alone with Enter,
+one initial keydown and one matching press target. Give text services
+first refusal. Disallow active composition and a key that ends it.
+Flush edits, then capture the [unlocked draft](../host/windows/editor/src/tsf.rs)
+and use the single-line submit queue. [Check the field](../host/windows/src/field.rs),
+generation, focus and accepted revision before activation. Keep the
+binding local to the editor and ordinary Enter available for newlines.
 
 With two editors, offer Ctrl+F, F3, Shift+F3 and Escape to desktop
 key handling after the text service and editor decline them. Require
