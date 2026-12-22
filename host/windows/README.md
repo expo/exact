@@ -913,8 +913,10 @@ because its count is blank. Move across to G to check the batches.
 Ctrl+Z undoes the sort in one step.
 
 Select two or more cells in one column of a table without formulas.
-Sorting moves complete rows across all columns in that span. Numbers
-come first, then text, then blanks. The direction applies within
+Sorting moves complete rows across all columns in that span. One
+undo step can restore all 4,096 rows. Each row uses one UTF-16 unit
+of edit history. Numbers come first, then text, then blanks.
+The direction applies within
 the number and text groups. Equal keys keep their order. Press
 Escape to cancel. Editing the draft also cancels the choice.
 Sorting leaves the draft and the original file alone.
@@ -1055,7 +1057,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 1,024 rows, 26 columns and
+one step. The table must still fit in 4,096 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -1151,11 +1153,11 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
-Count every row at the width of the widest row. A table can span
-six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
-at 236 rows. Press End to reach the last cell even when its column
-starts outside the view.
+The preview opens up to 64 KiB, 4,096 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. One column can hold
+4,096 readings. Two columns fit 3,072 rows, six fit 1,024 rows and
+all 26 fit 236 rows. Press End to reach the last cell even when
+its column starts outside the view.
 Omit null characters. The original file stays unchanged.
 When you edit K512, the worker can return just row 512 even if
 every row has a running total. [Contract](../../apps/sheet/app.contract)
