@@ -2,6 +2,9 @@ use exact_android::{launch_urls, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use exact_scene::flag;
 
+#[path = "../compile/child_order.rs"]
+mod child_order;
+
 mod wire;
 
 const LIST_APP: &str = r##"
@@ -434,6 +437,63 @@ fn find_text_node(session: &Session, needle: &str) -> Option<u32> {
         .iter()
         .copied()
         .find_map(|root| find_text_in(session.snapshot(), root, needle))
+}
+
+#[test]
+fn every_published_sibling_rank_selects_child_order() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform};
+
+    struct Fixed;
+    impl StyledPlatform for Fixed {
+        fn measure(&self, _: &Measurement<'_>) -> Metrics {
+            Metrics::new(40., 16., 12.)
+        }
+    }
+
+    // Exercise publication directly so the test also runs without Android presenters.
+    let check = |child: &str, popover: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      {child}{popover}\n      text \"Next\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let host = HostInputs {
+            column: exact_core_plan::StyleColumn::Web,
+            viewport: exact_engine_api::DEFAULT_VIEWPORT,
+            platform: Box::new(Fixed),
+        };
+        let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
+        engine.open("/").unwrap();
+        let revision = engine.take_revision().unwrap().unwrap();
+        let ranked = revision.stacking.iter().any(|row| row.rank != 0);
+        assert!(ranked || !popover.is_empty(), "missing rank for {child}");
+        assert!(
+            !ranked || child_order::needs_child_order(&plan),
+            "{child}{popover}"
+        );
+    };
+    for child in [
+        r#"view position="relative""#,
+        r#"view position="absolute""#,
+        r#"view position="sticky" top=0"#,
+        "view z-index=3",
+        "view opacity=0.9",
+        r#"view translate="2px 0px""#,
+        "view scale=1",
+        #[cfg(exact_android_canvas)]
+        r#"view rotate="0deg""#,
+        r#"view backgroundMaterial="glass""#,
+        "canvas",
+        r#"image "symbol:star""#,
+        #[cfg(exact_canvas_images)]
+        r##"image "assets/photo.png" -exact-tint-color="#ff0000""##,
+    ] {
+        check(child, "");
+        check(child, r#" popover="auto""#);
+    }
+    // Contract forbids popover on a native button.
+    check(r#"button "OK" buttonStyle="glass""#, "");
+    check(r#"button "OK" buttonStyle="filled" disabled=true"#, "");
 }
 
 #[test]

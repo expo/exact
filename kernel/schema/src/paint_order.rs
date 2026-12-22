@@ -148,7 +148,7 @@ pub fn button_policy(style: &str, disabled: bool) -> bool {
     style.ends_with("glass") || disabled && !matches!(style, "bordered" | "gray")
 }
 
-/// A metadata node, SVG element or top-layer box has no sibling rank.
+/// Full stacking excludes metadata, SVG elements and top-layer boxes.
 /// Keep the property reads lazy so the scene only reads the columns it needs.
 #[macro_export]
 macro_rules! outside_paint_order {
