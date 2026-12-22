@@ -21,6 +21,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Build diagnostics.** Name the authored input relative to the workspace.
+  Preserve the compiler's location, diagnostic code and message. For a
+  [missing binding](../host/windows/tests/loopback.rs), point to the name
+  in Contract. Keep TypeScript's per-file diagnostics for imported code.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row
@@ -6394,7 +6398,8 @@ Two queued invocations of the current button can send only one request.
 
 [Notes search](../apps/notes/document/search.contract) exposes visible
 results and commands alongside the search field. Name the Open button
-with the note and the matching line when available. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
+with the note and the matching line when available. For several matches
+in one note, include the position and count. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
 before changing the selection and again before filtering. Neither can
 open a note. Invoke the new button and check the returned choice and
 UTF-16 caret position against the original notes.
@@ -6402,8 +6407,15 @@ UTF-16 caret position against the original notes.
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
 The private [Notes document](../apps/notes/document/app.contract) uses
-one fixed textarea. A build with `documents` can load a companion plan
-named after the executable. [Accept](../host/windows/form/src/files.rs)
+one fixed textarea. Build the [Notes executable](../host/windows/form/src/notes.rs)
+with its editor and search plans. Check both with the same admission
+rules as the form and picker. Never look for an adjacent plan when
+launching Notes. This keeps the host and both plans together through
+a portable upgrade or rollback. [Check the embedded editor and reject
+a stale schema](../host/windows/form/tests/document.rs).
+
+The general Windows form runner with `documents` can still load a
+companion plan named after the executable. [Accept](../host/windows/form/src/files.rs)
 up to eight distinct Markdown paths from the launch arguments or the
 Windows file picker. Check the count and extensions before opening
 any note. Use the first path in the launching process and start
@@ -6506,7 +6518,11 @@ the contents. Require identical text including the signature.
 Check before creating a lock file and again under the editing
 lease. An already stale result must leave the replacement folder
 untouched. Never create a missing note from a search. Place the
-caret at the start of the matching line. [Check a changed result during a press and the
+caret at the chosen match in the original source, or at the start for
+a name match. Return the UTF-16 position in the lowercase text and map
+it back to the originating character. For example, both parts of a
+lowercase `İ` refer to one original character.
+[Check two matches on one line, a changed result during a press and the
 last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
 and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 

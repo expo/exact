@@ -1,5 +1,6 @@
 [package]
 name = "exact-windows-form"
+default-run = "exact-windows-form"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +13,13 @@ bench = false
 [[bin]]
 name = "exact-windows-form"
 path = "src/main.rs"
+bench = false
+
+[[bin]]
+name = "exact-notes"
+path = "src/notes.rs"
+required-features = ["note-search", "format-bar"]
+test = false
 bench = false
 
 [features]

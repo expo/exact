@@ -1019,6 +1019,27 @@ Use the release list from R127. Let the first class omit bottom padding. Derive 
 
 Keep the fixed length when the choice returns it. Scroll to the end, switch classes, then switch back. After each switch drag to the end again. Row 32 moved from 577½ to 585½ and back on the SE and from 545⅔ to 553⅔ and back on the open Duo. In the Mac layout test the gap after the last card went from 10 to 22 points and back. The extra 20 points belong to iOS alone.
 
+### R129. Does the closing space survive selection in a sheet?
+
+Open collection 1002 in the release app on iOS 27.2. Choose Edit and Select landmarks. Scroll to the end of the inset-grouped list, tap Uyuni Salt Flat twice, then choose Done. Measure the top of the 78-point row in window coordinates and check for a return to the editor.
+
+| Simulator | First row at opening | Last row without the closing space | Last row with the closing space | Distance from row bottom to window bottom |
+|---|---:|---:|---:|---:|
+| SE | 130½ | 571½ | 551½ | 37½ |
+| Open Duo | 122⅓ | 539⅔ | 519⅔ | 71⅓ |
+
+Only the last stop changed. The row held its frame as the checkmark appeared. The distance includes the empty footer and the 20 points from R127. The open Duo also has 34 points below the safe edge. Check the sheet on the active display. An attachment from the other display can be black even when the test reads the correct frames.
+
+### R130. Does a long wait in the menu test measure the lift?
+
+On the SE simulator, put a 196 by 140 point photo in a horizontal UIKit scroll view. Add a context menu with three actions and target the controller’s view for the highlight as in R107. Press for 1.1 seconds, read the menu, tap outside and check the card’s return. With only the menu interaction, the XCTest case finished in 8.8 seconds.
+
+Add an enabled `UIDragInteraction` to the same view and offer a single string. The menu was visible while XCTest waited for an animation completion notification. XCTest waited 60 seconds after the press and another 60 before delivering the outside tap. The case finished in 128 seconds. The release app on both simulators showed the same two waits.
+
+Measure the release lift at a photo width of 210 points, before the menu appears. The photo cleared both edges by ten pixels on the SE and fifteen on the open Duo. On the SE the menu was visible within 0.82 seconds of that frame. The photo returned to its original frame on both displays.
+
+Check the animation in the recording and the return in the final frame. A missing notification in this test can occur in UIKit alone. The total test duration cannot establish how long the user waited for the menu.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

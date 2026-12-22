@@ -9,6 +9,28 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
+## Build an app from source
+
+Start with a working app. Each guide includes its build command.
+
+| App | Edit the interface | Edit the logic |
+| --- | --- | --- |
+| [Notes](#open-a-markdown-note) | [Search](../../apps/notes/document/search.contract) | Contract |
+| [Files](#browse-a-folder) | [Folder view](../../apps/files/app.contract) | Contract |
+| [Sheet](#calculate-a-table) | [Grid](../../apps/sheet/app.contract) | [Formulas](../../apps/sheet/app.ts) |
+| [Chat](#read-a-conversation-offline) | [Conversation](../../apps/chat/app.contract) | [History](../../apps/chat/app.ts) |
+| [Local Chat](#ask-a-local-model) | [Draft and review](../../apps/local-chat/app.contract) | [Transcript](../../apps/local-chat/app.ts) |
+| [Player](#play-local-audio-and-video) | [Playback](../../apps/player/app.contract) | [Review](../../apps/player/review.contract) |
+
+For apps with an `app.ts`, [set up the TypeScript tools](#use-a-typescript-function).
+Run the same build command after editing. If the build fails, look for
+the app path in Cargo's output. For example, this error points to line 3,
+column 10 of the Contract file.
+
+```text
+apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
+```
+
 ## Name a display window
 
 Put one `head` directly inside the root column or row. Bind its
@@ -94,6 +116,12 @@ button a visible title or an `aria-label` that describes the action.
 For example, [Player](../../apps/player/app.contract) names the speed
 button **Change speed. Normal**. Invoking it changes the name to
 **Change speed. 1.25 times** on the same element.
+
+When a button confirms a choice, give it a new key each time the choice
+changes. [Local Chat](../../apps/local-chat/app.contract) keys **Send once**
+by `reviewVersion`. Changing the messages or delivery options retires the
+old button. An earlier request to invoke it cannot send the revised draft.
+The draft field keeps its native identity.
 
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
@@ -838,6 +866,12 @@ D2 should be selected. Find searches the text shown in cells, including
 columns off screen. It ignores case. Press F3 or Shift+F3 in the grid
 to move between matches. Both directions wrap.
 
+Clear Find to step through formula errors with F3 and Shift+F3. Try
+[Tickets.tsv](../../apps/sheet/Tickets.tsv). Change E2 to
+`=ROUND(Z2*4.5%,2)` and choose **Apply**. Z2 is outside this table.
+Follow the error into the net amount and the totals. Undo the edit
+to restore the results.
+
 Ctrl+F also works in **New value or formula**. Escape leaves Find
 after a miss. F3 and Shift+F3 also work in either editor. While an
 input method is composing text, finish the composition first.
@@ -1551,13 +1585,17 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar,note-search
-Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
-cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
-.\target\release\Notes.exe
+cargo build --release -p exact-windows-form --features format-bar,note-search --bin exact-notes
+.\target\release\exact-notes.exe
 ```
 
-Keep the executable and plan together. Choose up to eight local
+You can copy `exact-notes.exe` on its own and rename it to `Notes.exe`.
+It includes the editor and search plans. It ignores any `Notes.plan`
+left by a previous version. For a portable upgrade, close all Notes
+windows before switching executables. Keep your notes outside the
+download folder.
+
+Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
@@ -1606,9 +1644,8 @@ Type part of a name or a phrase on one line. Press Enter in
 the search field to move to the results. Home and End move the
 caret in the field and visit the first and last notes in the
 results. Use Up and Down to choose a match. Press Enter again to
-open the first matching line, or the start of the file for a
-name match. Ctrl+F returns to the field. Escape in the field
-cancels the search.
+open the first match, or the start of the file for a name match.
+Ctrl+F returns to the field. Escape in the field cancels the search.
 
 In text search, choose **Preview** or press Ctrl+R
 from the results. The first view shows the saved Markdown source.
@@ -1620,11 +1657,14 @@ emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
-Press Escape to return to the results with that line selected.
+Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 
 From a text result or preview, **Open note** starts the editor
-at the chosen line. If another editor holds the lock or the file
+at the chosen match in the Markdown source. For example, search for
+`ferry` in a note containing `Ferry out, ferry back`. Open Preview,
+press Right once and choose **Open note**. The caret appears before
+the second `ferry`. If another editor holds the lock or the file
 changed, the search closes without opening a replacement.
 Close the other editor and search again.
 
@@ -1641,7 +1681,8 @@ Pointer release, Enter and Space can return any offered key. With
 `button-access` and `Sources::COMMAND_BUTTONS`, UI Automation can
 also invoke a visible button to accept a choice. Moving focus alone
 cannot return a choice. In Notes the Open button names the note and
-the matching line. A new search retires the old button.
+the matching line. When a note has several matches the name includes
+the match number. A new search retires the old button.
 
 To add one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
 letter and the only key the shortcut may return. In Notes the binding
