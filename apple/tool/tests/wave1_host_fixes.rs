@@ -175,16 +175,6 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
 
     let tmp = tempfile::tempdir().unwrap();
     let bin = compile(tmp.path(), &style_src, "style_hit");
-    let seeded_src = style_src.replacen(
-        "if subviews.count > 1 && subviews.contains(where: { $0.layer.zPosition != 0 })",
-        "if false",
-        1,
-    );
-    assert_ne!(
-        seeded_src, style_src,
-        "W1 seed anchor must exist in Style.swift"
-    );
-    let seeded_bin = compile(tmp.path(), &seeded_src, "style_hit_seeded");
     let lost = style_src.replacen("node = parent", "return 0", 1);
     assert_ne!(lost, style_src);
     let flattened = compile(tmp.path(), &lost, "style_flattened");
@@ -248,6 +238,18 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         "return path.contains(view.layer.convert(point, to: mask))",
         "return path.contains(point)",
     );
+    let sort = "depths.indices.sorted { depths[$0] < depths[$1] }";
+    let unsorted = seed("style_hit_seeded", sort, "nil");
+    let repeated = seed(
+        "style_repeated_depth_reads",
+        sort,
+        "depths.indices.sorted { depth($0) < depth($1) }",
+    );
+    let short_sort = seed(
+        "style_short_depth_sort",
+        sort,
+        "depths.indices.prefix(64).sorted { depths[$0] < depths[$1] } + depths.indices.dropFirst(64)",
+    );
     let flat_mask = seed(
         "style_flat_mask",
         "return path.contains(view.layer.convert(point, to: mask))",
@@ -288,12 +290,14 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     expect_failure(&unscrolled, "scrolled content lost its tap");
     expect_failure(&unmasked, "offset mask lost its tap");
     expect_failure(&flat_mask, "flattened mask lost its tap");
+    expect_failure(&repeated, "unexpected depth reads for 8 rows");
+    expect_failure(&short_sort, "later of two raised rows must win");
     expect_failure(&clipped_layout, "clipped list layout lost its tap");
     expect_failure(&overriding, "an overriding hit test lost its tap");
     expect_failure(&unvouched, "a control's own point(inside:) lost its tap");
     expect_failure(&singular, "a flattened child lost its tap");
     expect_failure(&flattened, "positioned wrapper lost its paint rank");
-    expect_failure(&seeded_bin, "higher zPosition child must win hitTest");
+    expect_failure(&unsorted, "higher zPosition child must win hitTest");
     expect_failure(
         &no_menu_bin,
         "SceneBox with UIEditMenuInteraction must receive hits",
@@ -1243,9 +1247,10 @@ mod tab_stacks;
 
 #[test]
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
-    let src = fs::read_to_string(repo_root().join("apple/swift/GestureBridge.swift")).unwrap();
-    let geometry = src
-        .split_once("private let gestureSessionAssocKey")
+    let src = include_str!("../../motion/ReorderGesture.swift");
+    let geometry = src.split_once("extension SessionView {").unwrap().0;
+    let resize = include_str!("../../swift/GestureBridge.swift")
+        .split_once("@MainActor private func cancelFoldAnimations")
         .unwrap()
         .0;
     let probe = include_str!("gestures/ReorderViewport.swift");
@@ -1256,7 +1261,11 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let reset = &recognizer[recognizer.find("override func reset()").unwrap()
         ..recognizer.find("  func gestureRecognizer(").unwrap()];
     let probe = probe.replace("// Recognizer reset implementation", reset);
-    check_gesture_probe(geometry, &probe, "reorder geometry passed");
+    check_gesture_probe(
+        &format!("{resize}\n{geometry}"),
+        &probe,
+        "reorder geometry passed",
+    );
 }
 
 #[test]

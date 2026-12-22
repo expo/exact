@@ -151,13 +151,13 @@ impl CoreLayoutDriver {
         style: &ComputedStyle,
     ) -> Result<BoxStyle, CoreFault> {
         let uniform_border = style.border.length(0)?.unwrap_or(0).max(0);
-        let painted = style.painted_border();
-        let border = if uniform_border == 0 && painted == [0.0; 4] {
+        let sides = style.layout_border();
+        let border = if uniform_border == 0 && sides == [0.0; 4] {
             LayoutSides::default()
         } else {
             let border_side = |i: usize| -> Result<LayoutUnit, CoreFault> {
                 let sum = uniform_border
-                    .checked_add(exact_core::layout_seam::point_units(painted[i])?)
+                    .checked_add(exact_core::layout_seam::point_units(sides[i])?)
                     .ok_or(CoreFault::IntegerOverflow)?;
                 Ok(LayoutUnit::from_raw(sum))
             };
@@ -193,8 +193,7 @@ impl CoreLayoutDriver {
         };
         let (ar_auto, ar_pair) = style.aspect_ratio();
         let mut aspect_ratio = ar_pair.and_then(|[w, h]| {
-            let r = w / h;
-            (w > 0. && h > 0. && r.is_finite() && r > 0.).then(|| AspectRatio::new(w, h))
+            exact_core::style_ir::valid_aspect_ratio([w, h]).then(|| AspectRatio::new(w, h))
         });
         let aspect_ratio_content_box = ar_auto && aspect_ratio.is_some();
         let leaf_sizing = match kind {

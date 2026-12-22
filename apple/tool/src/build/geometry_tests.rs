@@ -717,6 +717,7 @@ fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
     for (style, section, expected) in [
         ("plain", "", false),
         ("grouped", "", true),
+        ("grouped", "loop", true),
         ("inset-grouped", "", true),
         ("inset-grouped", "margin-top=12", true),
     ] {
@@ -733,12 +734,15 @@ component App:
           header:
             text "Places" role="heading" aria-level=1
           list id="places" listStyle="STYLE" height=300:
-            section ATTR:
-              row height=52:
-                text "Mount Fuji"
+            BODY
 "#;
+        let body = if section == "loop" {
+            "for n in range(2) key=n:\n              section:\n                row height=52".into()
+        } else {
+            format!("section {section}:\n              row height=52")
+        };
         let plan =
-            contract::compile(&source.replace("STYLE", style).replace("ATTR", section)).unwrap();
+            contract::compile(&source.replace("STYLE", style).replace("BODY", &body)).unwrap();
         let fixed = owner_policy(&plan);
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
         assert_eq!(fixed.reports_owners(), expected, "{style}");
