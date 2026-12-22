@@ -211,16 +211,8 @@ fn try_answer_cold_block_inner(
         }
         visible_kids += 1;
     }
-    if abs_kids > 0 {
-        if s.position == Position::Static {
-            return None;
-        }
-        if visible_kids == 0 {
-            return abs::solve_abs_only_block(
-                node, s, sp, key, info.deps, info.hints, info.epoch, kids, abs_kids, ctx, cold,
-                budget, depth,
-            );
-        }
+    if abs_kids > 0 && s.position == Position::Static {
+        return None;
     }
     let total_kids = visible_kids + abs_kids;
     let mut metrics = Metrics::new(s, sp, calc).ok()?;
