@@ -1001,11 +1001,13 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         json!({"sheet-orientation":"portrait"}),
         json!({"press":"Large","wait-for-clock":"settle"}),
         json!({"press":"Medium","wait-for-clock":"settle"}),
-        json!({"press": "Done"}),
+        json!({"sheet-note":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Done","wait-for-clock":"settle"}),
     ];
     let states = duo_presentations("detents", route, &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
-    let medium = 4..steps.len();
+    let typing = steps.len() - 1;
+    let medium = 4..typing;
     compact_sheet::check_medium(&states[medium.clone()]);
     for (index, state) in states.iter().enumerate() {
         let labels = state["labels"].as_array().unwrap();
@@ -1013,6 +1015,10 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {labels:?}"
         );
+        if index == typing {
+            compact_sheet::check_keyboard(&states[index - 1], state, &states[index + 1]);
+            continue;
+        }
         let custom = matches!(index, 1 | 2);
         let medium = medium.contains(&index);
         if custom || medium {
@@ -1255,7 +1261,13 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         "",
         &[],
         |device, shot, record, i, _| {
-            if let Some(turn) = steps.get(i).and_then(|s| s["sheet-orientation"].as_str()) {
+            let step = steps.get(i);
+            if step.is_some_and(|s| s["sheet-note"].is_string()) {
+                let before = device.screenshot(shot)?;
+                compact_sheet::type_note(device, &product.identifier)?;
+                return Ok(Some(before));
+            }
+            if let Some(turn) = step.and_then(|s| s["sheet-orientation"].as_str()) {
                 let before = device.screenshot(shot)?;
                 let test = format!("testDuo{name}{i}");
                 let source = format!(

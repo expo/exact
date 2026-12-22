@@ -1,8 +1,6 @@
 import UIKit
 
 extension SessionView {
-  private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
-
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -311,6 +309,8 @@ extension SessionView {
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
     #endif
+    // UIKit validates visibility and order when the menu opens. Only its bindings need rebuilding.
+    updateShortcutMenu(revision, whole, generations)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
     var touched = Set(revision.presented)
@@ -1077,7 +1077,18 @@ extension SessionView {
       func entryPlacement(_ node: UInt32) {
         guard let entry = entryByNode[node], let c = controllers[entry.visit] else { return }
         // The reported root already carries the controller's offset.
-        let rect: CGRect = acceptsOwner(self, entry.route) ? .zero : entryContent(entry)
+        let reported = acceptsOwner(self, entry.route)
+        let rect: CGRect = reported ? .zero : entryContent(entry)
+        if !reported && entry.column == 0 && entry.modal_group == 0 && node != entry.outlet {
+          var ancestor = snapshot.parent(node)
+          var origin = frame.origin
+          while ancestor != Int64(entry.outlet), let box = snapshot.node(ancestor) {
+            origin.x += CGFloat(box.x)
+            origin.y += CGFloat(box.y)
+            ancestor = snapshot.parent(ancestor)
+          }
+          if ancestor == Int64(entry.outlet) { frame.origin = origin }
+        }
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
@@ -1316,6 +1327,8 @@ extension SessionView {
     #endif
     return target
   }
+
+  private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
 }
 private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],

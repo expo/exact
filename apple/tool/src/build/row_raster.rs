@@ -223,6 +223,7 @@ impl SwiftHooks {
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
         header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
+        sources.swift(self.gestures, "motion/AppleReorder");
         sources.swift(self.gestures, "swift/GestureBridge");
         self.row_raster = self.row_recycle
             && enabled(

@@ -91,7 +91,7 @@ pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 pub(crate) mod button_metrics;
 mod captured_inputs;
-pub use captured_inputs::{CapturedInputs, LinkSelection};
+pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
 mod catalogue;
 mod core_product;
@@ -146,8 +146,8 @@ pub(crate) use swift_hooks::is_gesture_commit;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, standalone_search_hooks,
-    text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION,
-    TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
+    text_input_hints, GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
+    TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
 pub mod resident;
@@ -584,6 +584,7 @@ fn build_at(
         hooks.sdui = selection::sdui(&plan);
         own.config.file_picker = hooks.file_picker;
         own.config.file_cancel = hooks.file_cancel;
+        own.config.slider_text = hooks.slider_text;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -926,6 +927,10 @@ fn build_at(
         }
         if dialog_sheet || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
+            let opening = enabled(|p| {
+                selection::style_reads(p, |_, _, value| value == "-exact-grouped-section-top-first")
+            });
+            registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {
@@ -1103,6 +1108,12 @@ fn build_at(
             &mut registry,
         );
         if hooks.field {
+            if field_submit {
+                crate::swift_sources! { registry;
+                    enabled(selection::next_on_pad) => [include_str!("../../swift/FieldNext.swift")]
+                        else "let nextFieldTitle: String? = nil\n";
+                }
+            }
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,
@@ -1126,10 +1137,10 @@ fn build_at(
                 },
             );
         }
-        captured_inputs::emit_installers(
+        emit_installers(
             &mut header,
             &mut registry,
-            canvas,
+            swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
             resident_submit,
             [
                 flags.field_policy,
