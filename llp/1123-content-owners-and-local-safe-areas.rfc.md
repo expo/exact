@@ -97,8 +97,10 @@ change can start evaluation again.
 ### D7 — Presentations and keyboards
 
 Use the immediate presenter for nested sheets. Follow the presented
-controller through detents, adaptation and dismissal. Convert a docked
-keyboard rectangle to that controller before intersecting it. When
+controller through detents, adaptation and dismissal. Determine docking
+at the screen controller. A floating keyboard can span a narrower
+child and touch its bottom. Convert the docked rectangle into the
+child’s coordinates before intersecting it with the child’s bounds. When
 the system has already enlarged or moved the sheet, clear only the
 remaining overlap. A 34-point bottom band inside 200 points of docked
 overlap requires 200 points in total. An undocked keyboard is an
