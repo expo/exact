@@ -100,7 +100,8 @@ impl TxDoc {
                     .extend(split.shells.iter().map(|(_, file)| (file.clone(), script)));
             }
             document_files.extend(split.shells.iter().map(|(_, file)| file.clone()));
-        } else if tx_split {
+        } else if tx_split && !tx_docs.is_empty() && census.refusals.is_empty() {
+            // A refused projection has no activation script for the splitter to read.
             split = split_tx(plan, routes, tx_docs, files, census, import_map, all_tabs)
                 .map_err(err("Restore the transactional region split boundary"))?;
         }
@@ -357,10 +358,6 @@ fn split_tx(
     all_tabs: &tab_keys::Selection,
 ) -> Result<SplitOutcome, String> {
     let mut outcome = SplitOutcome::default();
-    // A refused projection has no activation script for the splitter to read.
-    if tx_docs.is_empty() || !census.refusals.is_empty() {
-        return Ok(outcome);
-    }
 
     // 1. Collect one concrete sample URL per declared route.
     let samples = regions::samples(plan, documents);
@@ -437,9 +434,17 @@ fn split_tx(
     let mut any_dynamic_validators = false;
     let mut artwork = BTreeSet::new();
     let mut raw_templates = BTreeMap::new();
+    // Check only nodes with a binding or handler missing from the initial documents.
+    let mut unshown: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter(|node| crate::census::sites(node).any(|key| !census.emitted.contains_key(&key)))
+        .collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {
         let name = plan.str(route_row.name).to_string();
         let Some((sample_url, _)) = sample else {
+            // A route without a sample could select any remaining site.
+            unshown.clear();
             continue;
         };
         let runner = plan.boot(sample_url).map_err(|d| d.message)?;
@@ -525,10 +530,14 @@ fn split_tx(
             Ok(format!("(()=>{{{css_install}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
+        unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
         for (key, classes) in local.emitted {
             census.emitted.entry(key).or_default().extend(classes);
         }
         raw_templates.insert(name, emitted?);
+    }
+    for node in unshown {
+        census.unshown(&node);
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
