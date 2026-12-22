@@ -4,6 +4,86 @@ const SAMPLE_MANIFEST: &str =
     r#"{"app":{"id":"com.example.sample","name":"Sample"},"host":{"ios":{}}}"#;
 
 #[test]
+fn seeded_hostless_tests_stop_at_the_first_command_that_needs_a_presenter() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  note "/note"
+component App:
+  state selecting = false
+  action arm:
+    selecting = true
+  action edit:
+    if selecting:
+      selectText("draft")
+    else:
+      focus("draft")
+  action open:
+    openWindow(path("note"))
+  view:
+    column:
+      input aria-label="Draft" id="draft" testId="draft"
+      button "Arm" press=arm testId="arm"
+      button "Edit" press=edit testId="edit"
+      button "Open" press=open testId="open"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "select":
+  tap "arm"
+  tap "edit"
+  expect tree has "draft"
+  tap "open"
+test "focus":
+  tap "edit"
+  expect focused "draft"
+test "open":
+  reload
+  tap "open"
+  expect tree has "draft"
+test "unavailable is not a refused input":
+  tap "open" expect refusal
+test "wrong":
+  tap "edit"
+  expect tree missing "draft"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(
+        out.text, "5 tests, 1 failed, 3 unknown",
+        "{:?}",
+        out.findings
+    );
+    let rows = &out.result["tests"];
+    for (row, finding, line, command) in [
+        (&rows[0], &out.findings[0], 3, "selectText"),
+        (&rows[2], &out.findings[1], 11, "openWindow"),
+        (&rows[3], &out.findings[2], 14, "openWindow"),
+    ] {
+        let why = row["unknown"].as_str().unwrap();
+        assert!(why.contains(command) && why.contains("presenter"), "{why}");
+        assert_eq!(finding.id, "verify.incomplete");
+        assert_eq!(finding.range.as_ref().unwrap().line, line);
+        assert_eq!(row["failures"], serde_json::json!([]));
+        assert!(row["checkpoint"].is_string());
+    }
+    assert_eq!(
+        rows[0]["inputs"],
+        serde_json::json!(["open /", "press arm", "press edit"])
+    );
+    assert_eq!(
+        rows[2]["inputs"],
+        serde_json::json!(["open /", "open /", "press open"])
+    );
+    assert_eq!(out.findings[3].id, "verify.false");
+}
+
+#[test]
 fn type_expect_refusal_handles_bounds_disabled_readonly_accepted_and_missing() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.json"), SAMPLE_MANIFEST).unwrap();

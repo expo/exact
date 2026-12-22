@@ -40,6 +40,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Inspect committed requests without taking work from a presenter. The
+    /// portable engine leaves editor commands in the session's command queue.
+    pub fn unpresented_command(&self) -> Option<&str> {
+        if !self.authored_test() {
+            return None;
+        }
+        if self
+            .window
+            .intents
+            .iter()
+            .any(|intent| matches!(intent, exact_engine_api::WindowIntent::Open { .. }))
+        {
+            return Some("openWindow");
+        }
+        for command in &self.window.resolved_host_commands {
+            match command {
+                HostCommand::SelectText(_) => return Some("selectText"),
+                HostCommand::TextRange(..) => return Some("setSelectionRange"),
+                HostCommand::ReplaceText(..) => return Some("setRangeText"),
+                _ => {}
+            }
+        }
+        self.session
+            .as_ref()?
+            .commands()
+            .iter()
+            .find_map(|(name, _)| exact_core_plan::text_method(name).map(|_| name.as_str()))
+    }
+
     /// Resize, scroll and focus handlers can mount more listeners. Settle their
     /// writes and outgoing work before recording the turn so they replay together.
     pub(crate) fn present_authored(

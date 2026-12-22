@@ -209,6 +209,7 @@ type Request = (String, String, Vec<u8>);
 
 #[derive(Debug, Default)]
 pub struct TestResult {
+    pub unknown: Option<(contract_syntax::Span, String)>,
     pub assertions: Vec<String>,
     pub failures: Vec<String>,
     pub hits: Vec<Hit>,
@@ -221,8 +222,15 @@ pub struct TestResult {
 
 /// A hostless replay cannot substitute a press for a hit test or a transfer.
 pub fn host_requirement(test: &TestDecl) -> Option<String> {
+    host_requirement_at(test).map(|(_, reason)| reason)
+}
+
+pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(contract_syntax::Span, String)> {
     if !test.hosts.is_empty() {
-        return Some(format!("requires a host from {}", test.hosts.join(", ")));
+        return Some((
+            test.span,
+            format!("requires a host from {}", test.hosts.join(", ")),
+        ));
     }
     for step in &test.steps {
         let input = match step {
@@ -236,9 +244,10 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
             Step::Drag { .. } => "a drag",
             _ => continue,
         };
-        return Some(format!(
-            "line {} requires a host for {input}",
-            step.span().line
+        let span = step.span();
+        return Some((
+            span,
+            format!("line {} requires a host for {input}", span.line),
         ));
     }
     None
@@ -433,7 +442,16 @@ pub(crate) fn run_case<T>(
         let mut table = faults.lock();
         result.failures = table.unmet();
         result.failures.append(&mut table.errors);
-        result.failures.extend(steps.err());
+        if let Some(command) = &table.unpresented_command {
+            let span = table.active_step.unwrap_or(test.span);
+            let reason = format!(
+                "line {} requested `{command}`. Run this interaction with a native presenter.",
+                span.line
+            );
+            result.unknown = Some((span, reason));
+        } else {
+            result.failures.extend(steps.err());
+        }
         result.hits = std::mem::take(&mut table.hits);
         result.carrier_asks = table.carrier_asks;
     }
@@ -530,7 +548,10 @@ fn run_lines(
     let mut fold = Fold::default();
     for step in launch {
         match step {
-            Step::At { location: at, .. } => location = at,
+            Step::At { location: at, span } => {
+                location = at;
+                faults.lock().active_step = Some(*span);
+            }
             Step::BeforeData { .. }
             | Step::Stored { .. }
             | Step::Epoch { .. }
@@ -572,8 +593,15 @@ fn run_lines(
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
     for step in steps {
-        if faults.lock().arm(step) {
-            continue;
+        {
+            let mut table = faults.lock();
+            if table.unpresented_command.is_some() {
+                break;
+            }
+            if table.arm(step) {
+                continue;
+            }
+            table.active_step = Some(step.span());
         }
         match step {
             Step::Request {
