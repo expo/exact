@@ -1,40 +1,45 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: a second window
 
+Open a second window from a link on the Mac, with the same saved state as the first window.
+
+`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+
 A `link` whose `target` names a window opens that window at the link's route,
-as HTML's does (LLP 1030.004). On the Mac it is its own session, rooted at the
+as HTML's does. On the Mac it is its own session, rooted at the
 route (that screen alone, no sidebar), sharing the app's store. The next press
-brings it forward, at the link's route. On the web it is the browser window or
-tab of that name. Other hosts navigate in place.
+brings it forward, at the link's route. iPhone, iPad and Android navigate in place.
 
 ```contract
-routes nav
-  inbox "/"
+routes nav:
+  inbox "/":
     compose "/compose"
 
 type Page = {
   name: string,
 }
 
-component App
+component App:
   state draft = "" persist
   resource page = exactPage() as shape Page
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "inbox"
-          column navigationKey=`${e.id}` position="absolute" inset=0
-            header display="flex" align-items="center"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "inbox":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header display="flex" align-items="center":
               text "Inbox" role="heading" aria-level=1 flex=1
-              link href="/compose" target="compose" aria-label="New Message" testId="new-message"
+              link href="/compose" target="compose" aria-label="New Message" testId="new-message":
                 image "symbol:compose"
             text (draft == "" ? "No draft" : `Draft: ${draft}`) testId="draft-line"
-        if e.name == "compose"
-          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12
-            header display="flex" align-items="center"
+        if e.name == "compose":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12:
+            header display="flex" align-items="center":
               text "New Message" role="heading" aria-level=1 flex=1
             textarea value=draft input=edit aria-label="Message" flex=1 testId="draft"
             text `This window is ${page.name}` testId="window-name"

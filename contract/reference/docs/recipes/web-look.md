@@ -1,4 +1,8 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: the web look
+
+Style buttons for the web, and see how each native control and bar looks in a browser.
 
 The web ignores `buttonStyle`. A `button` keeps the browser's default appearance
 even with `buttonStyle="bordered-prominent"`. An enabled `destructive=true`
@@ -22,9 +26,12 @@ component App:
   parts:
     control: paint text shape space
   view:
-    button `Count: ${count}` press=add part="control" appearance="none"
-      background-color="-exact-secondary-background" color="-exact-label"
-      border-radius=8 padding=12
+    button `Count: ${count}` press=add part="control"
+      appearance="none"
+      background-color="-exact-secondary-background"
+      color="-exact-label"
+      border-radius=8
+      padding=12
 ```
 
 ## Other controls and navigation

@@ -4,40 +4,43 @@
 `-exact-exit-animation` for removal, `-exact-layout-transition` for layout.
 
 ```contract
-keyframes rise
+keyframes rise:
   from opacity=0 translate="0px 8px"
-keyframes leave
+keyframes leave:
   to opacity=0 scale=0.96 animation-timing-function="ease-in"
-keyframes breathe
+keyframes breathe:
   50% opacity=0.4
 
 type Media = {
   prefersReducedMotion: bool,
 }
 
-component App
+component App:
   resource media = exactViewport() as shape Media
   derive still = media.prefersReducedMotion
   state items = ["Kick", "Snare", "Hat"]
   state open = false
-  action toggle
+  action toggle:
     open = !open
-  action remove(name: string)
+  action remove(name: string):
     items = items.filter(i => i != name)
-  view
-    column padding=16 gap=8
-      button press=toggle testId="toggle"
+  view:
+    column padding=16 gap=8:
+      button press=toggle testId="toggle":
         text "Details"
       text "Saving…" animation=(still ? "none" : "breathe 1.6s ease-in-out infinite")
-      column height=(open ? "auto" : "0px") overflow="hidden" inert=(!open)
+      column height=(open ? "auto" : "0px")
+        overflow="hidden"
+        inert=(!open)
         -exact-layout-transition=(still ? "none" : "320ms ease")
         text "Shown" opacity=(open ? 1 : 0) transition=(still ? "none" : "opacity 200ms ease")
-      for name, i in items key=name
-        row gap=8 animation=(still ? "none" : `rise 300ms ${i * 60}ms both`)
+      for name, i in items key=name:
+        row gap=8
+          animation=(still ? "none" : `rise 300ms ${i * 60}ms both`)
           -exact-layout-transition=(still ? "none" : "320ms ease")
           -exact-exit-animation=(still ? "none" : "leave 200ms ease-in both")
           text name flex=1
-          button press=remove(name) testId=`remove-${name}`
+          button press=remove(name) testId=`remove-${name}`:
             text "Remove"
 ```
 
@@ -74,20 +77,20 @@ In the first example, both branches name the same preview and request an
 directions because switching branches replaces the box.
 
 ```contract
-style Resize
+style Resize:
   -exact-layout-transition="800ms ease"
 
-component App
+component App:
   state large = false
-  action toggle
+  action toggle:
     large = !large
-  view
-    column padding=24 gap=16
-      button press=toggle
+  view:
+    column padding=24 gap=16:
+      button press=toggle:
         text "Toggle size"
-      if large
+      if large:
         box class=Resize sharedElement="preview" width=260 height=160 background-color="AccentColor"
-      else
+      else:
         box class=Resize sharedElement="preview" width=80 height=60 background-color="AccentColor"
 ```
 
@@ -95,16 +98,19 @@ When both sizes belong to one screen, keep the box mounted. This version
 animates the same box in both directions.
 
 ```contract
-style Resize
+style Resize:
   -exact-layout-transition="800ms ease"
 
-component App
+component App:
   state large = false
-  action toggle
+  action toggle:
     large = !large
-  view
-    column padding=24 gap=16
-      button press=toggle
+  view:
+    column padding=24 gap=16:
+      button press=toggle:
         text "Toggle size"
-      box class=Resize width=(large ? 260 : 80) height=(large ? 160 : 60) background-color="AccentColor"
+      box class=Resize
+        width=(large ? 260 : 80)
+        height=(large ? 160 : 60)
+        background-color="AccentColor"
 ```

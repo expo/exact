@@ -1,46 +1,62 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: a first-launch screen
 
-A welcome shown until the person taps Continue, then never again. The main screen is the
-root route; while a `persist` flag is unset, that route shows the welcome instead, as a
-UIKit app swaps its window's root view controller.
+Show a welcome screen until the person taps Continue, then open on the main screen at every later launch.
+
+`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
+
+The main screen is the root route. While a `persist` flag is unset, that route shows
+the welcome instead, as a UIKit app swaps its window's root view controller. The web
+needs the `notfound` route to build a page for an unknown URL.
 
 ```contract
-routes nav
+routes nav:
   habits "/"
+  notfound render=build
 
-component App
+component App:
   state welcomed = false persist
   state habits = ["Drink water", "Take a walk"]
-  action begin
+  action begin:
     welcomed = true
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "habits"
-          if welcomed
-            column navigationKey=`${e.id}` position="absolute" inset=0
-              header padding="8px 16px"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "habits":
+          if welcomed:
+            column navigationKey=`${e.id}` position="absolute" inset=0:
+              header padding="8px 16px":
                 text "Habits" role="heading" aria-level=1
-              list listStyle="inset-grouped" flex=1 min-height=0 testId="habits"
-                section
-                  for h in habits key=h
-                    row
+              list listStyle="inset-grouped" flex=1 min-height=0 testId="habits":
+                section:
+                  for h in habits key=h:
+                    row:
                       text h
-          else
-            column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0
-              scroll flex=1 min-height=0
-                column min-height="100%" box-sizing="border-box" padding=24 gap=16
-                  justify-content="center" text-align="center"
+          else:
+            column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
+              scroll flex=1 min-height=0:
+                column min-height="100%"
+                  box-sizing="border-box"
+                  padding=24
+                  gap=16
+                  justify-content="center"
+                  text-align="center"
                   text "Build better habits" role="heading" aria-level=1 font="-exact-large-title"
                   text "Small steps add up." color="-exact-secondary-label"
-              button press=begin buttonStyle="filled" margin=24 testId="continue"
+              button press=begin buttonStyle="filled" margin=24 testId="continue":
                 text "Continue"
+        if e.name == "notfound":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header padding="8px 16px":
+              text "Page not found" role="heading" aria-level=1
+            link "Go to Habits" href=path("habits") padding=16 testId="not-found-home"
 ```
 
 ```contract-test
-test "the welcome shows until Continue, then never again"
+test "the welcome shows until Continue, then never again":
   expect tree missing "habits"
   tap "continue"
   expect tree missing "continue"

@@ -1,4 +1,8 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: files and grants
+
+Pass values to a function in `app.ts`, and choose where an app keeps settings, files and records.
 
 A named function in `app.ts` receives exactly the arguments in its Contract
 call. To keep a small value across launches, mark root state with `persist`
@@ -39,7 +43,6 @@ This example needs no grant. Use a literal `export const grants` in
   and expose each transaction as one async operation. On iOS and in the
   hostless runner, each named call starts with fresh TypeScript module state.
 
-`Storage` and `Database` in `app.contract.d.ts` describe interfaces. The host
-does not pass a `Storage` object to a named source. Native builds and the
-hostless runner refuse `sqlite.open` in `app.ts`. Export the function
-Contract calls by name. An `answer` dispatcher cannot supply `summarize`.
+The host does not pass a `Storage` object to a named source. Native builds and
+the hostless runner refuse `sqlite.open` in `app.ts`. Export each function that
+Contract calls by its own name, as `summarize` is here.

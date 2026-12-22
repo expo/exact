@@ -1,30 +1,36 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: a tip that teaches a control
 
+Show a one-time tip that teaches a control, with TipKit on iOS, iPadOS and macOS.
+
+`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+
 A tip names a control's use the first time the person sees it, and goes away for good once
-they have used it: TipKit's popover on iOS, iPadOS and macOS. Write what the tip says and
+they have used it. Write what the tip says and
 when its lesson is done; the platform decides when it shows, draws it, and remembers.
 
 ```contract
-routes nav
+routes nav:
   stations "/"
 
-component App
+component App:
   state filtered = false
   state saved = 0
-  action filter
+  action filter:
     filtered = !filtered
-  action save
+  action save:
     saved = saved + 1
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
-          header padding="8px 16px"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header padding="8px 16px":
             text "Stations" role="heading" aria-level=1
-            button id="filter-tip" press=filter aria-label="Filter" tip="Filter stations" tipMessage="Show only the stations near you." tipImage="symbol:filter" tipDone=filtered testId="filter"
+            button id="filter-tip" press=filter aria-label="Filter" tip="Filter stations" tipMessage="Show only the stations near you." tipImage="symbol:filter" tipDone=filtered testId="filter":
               image "symbol:filter"
-          column padding=16 gap=12 align-items="flex-start"
-            button id="save-tip" press=save tip="Save a station" tipDone=(saved > 0) testId="save"
+          column padding=16 gap=12 align-items="flex-start":
+            button id="save-tip" press=save tip="Save a station" tipDone=(saved > 0) testId="save":
               text "Save"
 ```
 
@@ -43,10 +49,5 @@ component App
   launch, once a list has rows): an empty title is no tip.
 - **A header's button keeps its tip.** Where the navigation bar (iOS) or the window's
   toolbar (macOS) draws the button, the tip points at that item.
-- Tips carry nothing the person needs (HIG, Offering help): the web, Android, Linux and
-  Windows have no tip system and show none, so put anything essential in the screen itself.
-- The driver's `state` lists each tip under `tips`: its TipKit status, whether it shows,
-  and whether it points at the element or a bar item. TipKit decides on its own clock, not
-  the drive's: just after launch a tip may still be `pending`. What TipKit remembers is the drive's
-  store's: a drive without `--storage` starts having seen no tip, one with a named store
-  starts with what that store remembers, and `--reset-storage` forgets it.
+- Tips carry nothing the person needs (HIG, Offering help). Android has no tip system and shows
+  none, so put anything essential in the screen itself.

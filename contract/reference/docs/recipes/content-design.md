@@ -1,4 +1,11 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: content design
+
+Give a screen a clear focal point with native controls and the parts in `exact:content`, such as round buttons, answer tiles and badges.
+
+`exact check` accepts both examples for iOS, Android and macOS. The web accepts the quiz
+but refuses the timer's `RoundButton`. Linux refuses both.
 
 - **Chrome is the platform's** (bars, sheets, alerts, tabs, a form's controls: unsaid, native,
   dark-aware); **the content is yours:** rows, grouping, where actions sit. The screen's
@@ -15,32 +22,48 @@
   `footer`), never left enabled to refuse after the tap.
 - **A wide window gets the composition the content wants.** One number and its actions (a
   tracker, a timer): a focused column, centred, with a `max-width`. A list and its detail, or a
-  dashboard of cards (the hero leads, `pattern dashboard`): two columns (`flex="1 1 320px"` in a
+  dashboard of cards (the hero leads, `contract vocab dashboard`): two columns (`flex="1 1 320px"` in a
   wrapping row).
 - **A value is shown once:** a `SummaryCard`'s number with a second, larger copy beside it is a slip.
 
-This timer uses `RoundButton` on iOS, macOS and Android. The centred column
+The centred column
 grows with the root font. A long [readout](numeric-readout.md) ends in an
 ellipsis. The row uses `align-self="stretch"` to spread the buttons apart.
 
 ```contract
 use RoundButton from "exact:content"
 
-component Stopwatch
+component Stopwatch:
   state running = false
   state laps = 0
-  action toggle
+  action toggle:
     running = !running
-  action lapOrReset
+  action lapOrReset:
     laps = running ? laps + 1 : 0
-  view
-    column align-items="center" gap=32 padding=24 max-width="22.5rem" margin-left="auto" margin-right="auto"
-      text "00:12.40" font-size="4.5rem" font-variant-numeric="tabular-nums"
-        max-width="100%" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+  view:
+    column align-items="center" gap=32 padding=24 max-width="22.5rem" margin-left="auto" margin-right="auto":
+      text "00:12.40" font-size="4.5rem"
+        font-variant-numeric="tabular-nums"
+        max-width="100%"
+        white-space="nowrap"
+        overflow="hidden"
+        text-overflow="ellipsis"
         testId="readout"
-      row align-self="stretch" justify-content="space-between"
-        RoundButton(label=(running ? "Lap" : "Reset"), tint=none, press=lapOrReset, disabled=(!running && laps == 0), testId="lap")
-        RoundButton(label=(running ? "Stop" : "Start"), tint=some(running ? "-exact-system-red" : "-exact-system-green"), press=toggle, disabled=false, testId="start")
+      row align-self="stretch" justify-content="space-between":
+        RoundButton(
+          label=(running ? "Lap" : "Reset"),
+          tint=none,
+          press=lapOrReset,
+          disabled=(!running && laps == 0),
+          testId="lap"
+        )
+        RoundButton(
+          label=(running ? "Stop" : "Start"),
+          tint=some(running ? "-exact-system-red" : "-exact-system-green"),
+          press=toggle,
+          disabled=false,
+          testId="start"
+        )
 ```
 
 A quiz: one tile an answer, told in place.
@@ -48,12 +71,17 @@ A quiz: one tile an answer, told in place.
 ```contract
 use AnswerTile from "exact:content"
 
-component Quiz
+component Quiz:
   state picked = ""
-  action pick(a: string)
+  action pick(a: string):
     picked = a
-  view
-    column gap=12 padding=16
-      for a in ["Mars", "Jupiter", "Venus"] key=a
-        AnswerTile(label=a, status=(picked == "" ? "idle" : a == "Jupiter" ? "correct" : a == picked ? "wrong" : "dimmed"), press=pick(a), testId=`answer-${a}`)
+  view:
+    column gap=12 padding=16:
+      for a in ["Mars", "Jupiter", "Venus"] key=a:
+        AnswerTile(
+          label=a,
+          status=(picked == "" ? "idle" : a == "Jupiter" ? "correct" : a == picked ? "wrong" : "dimmed"),
+          press=pick(a),
+          testId=`answer-${a}`
+        )
 ```

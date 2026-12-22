@@ -10,45 +10,40 @@ type Reply = {
   error: string,
 }
 
-component App
+component App:
   state draft = ""
   state problem = ""
   mutation saved as shape Reply then afterSave
   derive refusal = match saved { case some(r) => r.ok ? "" : r.error, case none => "" }
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  action save
+  action save:
     send saved = saveNote(draft)
-  action afterSave
-    if refusal != ""
+  action afterSave:
+    if refusal != "":
       problem = refusal
       showModal("failed")
-  view
-    column padding=16 gap=8
+  view:
+    column padding=16 gap=8:
       input value=draft input=edit aria-label="Note" testId="draft"
-      button press=save disabled=pending(saved) buttonStyle="filled" testId="save"
+      button press=save disabled=pending(saved) buttonStyle="filled" testId="save":
         text "Save"
-      dialog id="failed" role="alertdialog" aria-label="Couldn’t Save Note"
+      dialog id="failed" role="alertdialog" aria-label="Couldn’t Save Note":
         text problem testId="problem"
-        button commandfor="failed" command="close" testId="failed-ok"
+        button commandfor="failed" command="close" testId="failed-ok":
           text "OK"
 ```
 
 ```ts
-import type { Answer, Sources } from './app.contract.d.ts';
-
-export const grants = '';
-
-const sources: Sources = {
-  saveNote: ([text]) => text.length > 40
-    ? { ok: false, error: 'A note is at most 40 characters.' }
-    : { ok: true, error: '' },
-};
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+export function saveNote(text: string): { ok: boolean; error: string } {
+  return text.length > 40
+    ? { ok: false, error: "A note is at most 40 characters." }
+    : { ok: true, error: "" };
+}
 ```
 
 ```contract-test
-test "a refused save says why, and OK keeps the draft"
+test "a refused save says why, and OK keeps the draft":
   type "draft" "A note far too long to be saved in one go"
   tap "save"
   clock data

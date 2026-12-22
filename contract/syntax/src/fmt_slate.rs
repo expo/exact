@@ -385,7 +385,7 @@ fn rewrite_declarations_and_blocks_slate(
             }
         }
 
-        // Keep inline `use { ... }`, `type X = { ... }`, test JSON lines (`expect request ... { ... }`),
+        // Keep inline `use { ... }`, `type X = { ... }`, test JSON lines (`expect request ... { ... }`, `answer fetch ... { ... }`),
         // and inline `match x { ... }` (single-line or multi-line expression `match`) braced!
         let is_inline_match_expr = code_trimmed.ends_with('{')
             && next_line_has_fat_arrow(&lines[i + 1..])
@@ -396,6 +396,7 @@ fn rewrite_declarations_and_blocks_slate(
             || code_trimmed.starts_with("type ")
             || code_trimmed.starts_with("expect ")
             || code_trimmed.starts_with("respond ")
+            || code_trimmed.starts_with("answer fetch ")
             || (code_trimmed.contains("match ")
                 && !code_trimmed.starts_with("else if ")
                 && code_trimmed.contains('{')

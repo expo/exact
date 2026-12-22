@@ -1,3 +1,5 @@
+import { recipePages } from './recipes.ts';
+
 export type NavPage = {
   route: string;
   path: string;
@@ -336,6 +338,11 @@ export const sections: NavSection[] = [
         description: 'Explore a train schedule app with Rust data, a widget, a watch screen and Live Activities.',
       },
     ],
+  },
+  {
+    title: 'Recipes',
+    tab: 'learn',
+    pages: recipePages,
   },
   {
     title: 'Delivery',

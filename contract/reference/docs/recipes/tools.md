@@ -1,4 +1,11 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: tools for agents and system callers
+
+Offer an app's actions as tools that an AI agent in the browser can call through WebMCP.
+
+`exact check` accepts this app for the web. iOS, Android, macOS and Linux refuse the
+`tool` declarations.
 
 Declare a root action as a `tool`. Its entry under `intents.tools` in `app.json` is its
 *face*. The compiler uses it to describe the tool to callers such as a browser's agent
@@ -6,10 +13,10 @@ Declare a root action as a `tool`. Its entry under `intents.tools` in `app.json`
 run these tools through Siri or Shortcuts.
 
 ```contract
-routes nav
+routes nav:
   home "/" render=build
 
-component App
+component App:
   state items: string[] = []
   state lastFailed = false
   tool listItems reads "The shopping list, one item per line." = listItems
@@ -21,17 +28,17 @@ component App
   tool clearList destroys "Remove every item." = clearList
     available when items.length > 0
   action listItems
-  action addItem(name: string, aisle: enum<"produce", "dairy", "other">, quantity: number)
+  action addItem(name: string, aisle: enum<"produce", "dairy", "other">, quantity: number):
     let refused = name.trim() == ""
     lastFailed = refused
-    if !refused
+    if !refused:
       items = items.concat([`${quantity} × ${name.trim()} (${aisle})`])
-  action clearList
+  action clearList:
     items = []
-  view
-    main
+  view:
+    main:
       text "Shopping" role="heading" aria-level=1
-      for i in items key=i
+      for i in items key=i:
         text i
 ```
 
@@ -73,7 +80,7 @@ Add this `intents` entry to `app.json`.
 - **On the web** a page registers its faced tools with `document.modelContext` once its script
   runs. A route with no `activate=` that would otherwise wait for the reader is `idle` in an app
   with a faced tool on the web door, so the tools are registered after load; a route that says
-  `activate=interaction` registers them only when its script starts (the pitfall's triggers).
+  `activate=interaction` registers them only when its script starts.
   `document.modelContext` exists only in a secure context: `https`, `localhost` or `127.0.0.1`,
   not a LAN address over `http`. Chrome: `chrome://flags/#enable-webmcp-testing`, or
   `--enable-features=WebMCPTesting`; without it the page runs as before.

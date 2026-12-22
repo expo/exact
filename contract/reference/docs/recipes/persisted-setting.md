@@ -6,25 +6,25 @@ JSON to write: the runner reads the store before the first frame and writes it
 after every commit that changes the state.
 
 ```contract
-component App
+component App:
   state tipPercent = 18 persist
   state units = "C" persist
-  action tip(p: number)
+  action tip(p: number):
     tipPercent = p
-  action unit(u: string)
+  action unit(u: string):
     units = u
-  view
-    column padding=16 gap=12
+  view:
+    column padding=16 gap=12:
       text "Tip" role="heading" aria-level=2
-      row role="radiogroup" aria-label="Tip"
-        for p in [15, 18, 20, 25] key=p
-          button role="radio" aria-checked=(tipPercent == p) press=tip(p) testId=`tip-${p}` flex=1
+      row role="radiogroup" aria-label="Tip":
+        for p in [15, 18, 20, 25] key=p:
+          button role="radio" aria-checked=(tipPercent == p) press=tip(p) testId=`tip-${p}` flex=1:
             text `${p}%`
       text "Temperature" role="heading" aria-level=2
-      row role="radiogroup" aria-label="Temperature"
-        button role="radio" aria-checked=(units == "C") press=unit("C") testId="unit-c" flex=1
+      row role="radiogroup" aria-label="Temperature":
+        button role="radio" aria-checked=(units == "C") press=unit("C") testId="unit-c" flex=1:
           text "°C"
-        button role="radio" aria-checked=(units == "F") press=unit("F") testId="unit-f" flex=1
+        button role="radio" aria-checked=(units == "F") press=unit("F") testId="unit-f" flex=1:
           text "°F"
 ```
 
@@ -32,14 +32,14 @@ The test, in `app.test.contract`. Each test starts from an empty store, as a
 fresh install does; `reload` relaunches on the store the test has so far:
 
 ```contract-test
-test "the settings survive a relaunch"
+test "the settings survive a relaunch":
   tap "tip-20"
   tap "unit-f"
   reload
   expect state tipPercent == 20
   expect state units == "F"
 
-test "a fresh install starts from the declared values"
+test "a fresh install starts from the declared values":
   expect state tipPercent == 18
   expect state units == "C"
 ```

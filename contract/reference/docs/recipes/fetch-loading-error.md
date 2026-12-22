@@ -1,4 +1,8 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: fetch with loading, error and retry
+
+Load a feed from a server with a loading state, an error with a retry button and a message for an empty list.
 
 Declare the endpoint and its response in `app.contract`. Point the URL at a
 feed service that returns the requested account and its post titles, for

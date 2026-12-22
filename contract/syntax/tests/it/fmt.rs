@@ -1,6 +1,9 @@
 //! Source preservation is independent of AST equivalence: the AST discards
 //! comments, and numbers lose their spelling.
-use contract_syntax::{fmt::format, Lexer, TokenKind};
+use contract_syntax::{
+    fmt::{format, format_canonical},
+    Lexer, TokenKind,
+};
 
 fn trivia(src: &str) -> Vec<String> {
     let tokens = Lexer::tokenize(src, 1).unwrap();
@@ -741,7 +744,7 @@ component Detail:
 
 #[test]
 fn llp1223_cst_formatter_and_canonical() {
-    use contract_syntax::fmt::{format, format_canonical, semantic_eq};
+    use contract_syntax::fmt::semantic_eq;
     use contract_syntax::parse;
 
     let slate_src = r#"app App uses [routes]
@@ -882,6 +885,17 @@ component App(ready: bool, a: string, b: string):
         parse(props_src).unwrap(),
         parse(&props_canon).unwrap()
     ));
+}
+
+#[test]
+fn canonical_format_keeps_a_json_answer_on_its_line() {
+    let source = "answer fetch \"https://a.test/x\" method GET with 200 {\"title\":\"Breakfast\"}\n\ntest \"it loads\":\n  tap \"reload\"\n";
+    let canonical = format_canonical(source).unwrap();
+    assert_eq!(
+        canonical,
+        source.replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
+    );
+    assert_eq!(format_canonical(&canonical).unwrap(), canonical);
 }
 
 #[test]

@@ -1,4 +1,8 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: a read declared in Contract (a GET, a GraphQL query)
+
+Read JSON from one endpoint, or run a GraphQL query, by declaring the request in `app.contract` with no TypeScript.
 
 JSON from one endpoint needs no data module: declare the request as a `source` in
 `app.contract`. With no `app.ts`, the native build links no JavaScript engine.
@@ -6,24 +10,24 @@ JSON from one endpoint needs no data module: declare the request as a `source` i
 ```contract
 type Current = {
   temperature_2m: number,
-  is_day: option<number>,
+  is_day: number?,
 }
 
-source weather(latitude: number, longitude: number) -> Current
+source weather(latitude: number, longitude: number) -> Current:
   url "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&current=temperature_2m"
   pointer "/current"
 
-component Now
+component Now:
   resource now = weather(52.52, 13.41) as shape Current
-  action again
+  action again:
     refresh now
-  view
-    column padding=20 gap=8
-      if failed(now)
+  view:
+    column padding=20 gap=8:
+      if failed(now):
         text "The forecast couldn't be reached." testId="error"
-        button press=again testId="retry"
+        button press=again testId="retry":
           text "Try Again"
-      elif !current(now)
+      elif pending(now):
         progress aria-label="Loading" testId="loading"
       text `${round(now.temperature_2m)}°` testId="temp"
 ```

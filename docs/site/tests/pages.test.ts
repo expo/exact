@@ -110,15 +110,16 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/docs/recipes/forma', '/docs/learn/forma'],
     ['/recipes/forma', '/docs/learn/forma'],
     ['/recipes/eas-android', '/docs/store'],
-    ['/docs/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
-    ['/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
+    ['/docs/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/tabs', '/docs/recipes/tabs'],
     ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables/', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables.md', '/docs/learn/styles.md#foldables'],
     ['/docs/reference/developer/contract-evaluation-limits', '/docs/learn/contract-for-humans/state-derives-and-actions#evaluation-limits'],
     ['/docs/learn/contract-for-agents/the-drivers-operations', '/docs/agents#drive-the-app'],
-    ['/docs/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
-    ['/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
+    ['/docs/recipes/nfc', '/docs/exact2/recipes/nfc'],
+    ['/recipes/nfc', '/docs/exact2/recipes/nfc'],
   ]) {
     expect([oldPath, await get(oldPath)]).toMatchObject([oldPath, { status: 301, location: target }]);
   }
