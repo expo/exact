@@ -38,11 +38,6 @@ pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declar
     parse_with_roles(plan, binding, value, supports_colour_roles(None))
 }
 
-/// Resolve roles to their Apple colour pairs for literal products (LLP 1252 D2.2).
-pub fn parse_literal_colours(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_with_roles(plan, b, value, false)
-}
-
 // A class choice can omit the list padding on one arm. The product
 // evaluates that arm through the parser instead of the literal metric link.
 pub(super) fn product_literal(
@@ -1179,30 +1174,22 @@ pub(super) fn open_padding(
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
 ) -> Option<()> {
     use exact_plan::{Opcode, StrId};
-    use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
-    if ![PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]
-        .iter()
-        .any(|id| *id as u16 == binding.id)
-    {
+    let property = StyleId::from_bit(binding.id.into()).and_then(super::style_operand);
+    if property.and_then(|p| p.padding_side()).is_none() {
         return Some(());
     }
     let code = plan.code_at(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(&code);
-    let mut word = None;
     while !reader.is_empty() {
         let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
-        if let Some(id) = word.take() {
-            if op == Opcode::Return || (op == Opcode::Jump && args[0] == code.len() as u64 - 1) {
-                let value = Value::str(plan.str(id));
-                if let Some(d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))) =
-                    parse(plan, binding, &value)
-                {
-                    arm(&value, d)?;
-                }
-            }
+        if op != Opcode::Str || !returns(&code, reader.position()) {
+            continue;
         }
-        if op == Opcode::Str {
-            word = Some(StrId(args[0] as u32));
+        let value = Value::str(plan.str(StrId(args[0] as u32)));
+        if let Some(d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))) =
+            parse(plan, binding, &value)
+        {
+            arm(&value, d)?;
         }
     }
     Some(())
