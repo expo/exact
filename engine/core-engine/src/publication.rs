@@ -1270,7 +1270,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         let fields = {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
-            self.describe_slider(&mut fields, kind, carried_ref)?;
+            if kind == Kind::Range {
+                #[cfg(exact_dynamic_slider_text)]
+                let carried_ref = carried_ref.filter(|_| self.slider_text);
+                if let Some(text) = carried_ref
+                    .and_then(|set| carried::column_text(set, PropId::AccessibilityValueText))
+                    .filter(|text| !text.with_str(str::is_empty))
+                {
+                    fields.text = Some(text.try_string().map_err(fault)?);
+                }
+            }
             fields.role = fields.role.or(implicit_role);
             fields
         };
