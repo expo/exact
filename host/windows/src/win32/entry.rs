@@ -193,6 +193,19 @@ impl Port {
         } else {
             None
         };
+        // A text service may end composition without consuming the key.
+        let find = if self.find_keys
+            && msg.message == WM_KEYDOWN
+            && msg.wParam == usize::from(VK_F3.0)
+            && msg.lParam & (1 << 30) == 0
+            && msg.lParam as u16 == 1
+            && field.store().submit_target().is_some()
+        {
+            let held = super::modifiers();
+            (!held.control && !held.alt && !held.meta).then_some((held.shift, field.revision.get()))
+        } else {
+            None
+        };
         if field.key(
             self,
             &MSG {
@@ -203,6 +216,14 @@ impl Port {
                 ..Default::default()
             },
         )? {
+            return Ok(true);
+        }
+        if let Some((back, shown)) = find {
+            if field.prepare_command(self)? {
+                if let Some((id, revision)) = field.store().submit_target() {
+                    self.post_field(self.targets.find_again(id, shown, revision, back))?;
+                }
+            }
             return Ok(true);
         }
         #[cfg(any(feature = "picker-result", feature = "paired-fields"))]

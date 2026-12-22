@@ -574,7 +574,9 @@ whole conversation, including text beyond the previews. It ignores
 case. The count beside the field is the number of matching messages.
 Above the selected message, see a passage and its position among the
 matches in that message. Press Enter in the field or choose **Next**
-to see the next passage. At the last match, both wrap to the first.
+to see the next passage within this message. Press F3 to continue
+through all matching messages or Shift+F3 to go back, even while
+typing in Search. Both directions wrap within the current results.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -961,7 +963,12 @@ Each result shows the first matching line number and an excerpt.
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
 Preview reads the file again, so its contents may have changed.
-Press Enter in the field to switch back to searching names.
+Choose **Expand** or press Ctrl+Enter to jump to the first line
+that still matches. Press F3 or Shift+F3 to move between matching
+lines in this copy. Both wrap. A line with several matches counts
+once. If the phrase is gone, the reader shows the current text
+and says so. Escape returns to the list. Press Enter in the field
+to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
@@ -1049,13 +1056,15 @@ step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
-the id of its focus target. [Sheet](../../apps/sheet/app.contract)
-uses `selection`. Its root updates the cursor synchronously, so
-End followed by Left selects the cell beside the last one even
-when both keys arrive on the same frame. Each handler must keep
-the same grid and focus target. The display checks the queue once.
-It can take two identical arrows or Home or End followed by an
-arrow. A field or a competing shortcut keeps ordinary dispatch.
+the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Update the cursor synchronously in the root
+handler, focus the target and call `preventDefault()` on every
+move. With no focus yet, the first arrow can establish it if the
+display shows just one eligible target. Up to four adjacent plain
+arrows can share a frame, even when they change direction. In Sheet,
+three Rights and a Down from A1 select D2. With the grid focused,
+Home or End can also pair with one arrow. A field, a competing
+shortcut, a focus change or a request ends the sequence.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -1147,6 +1156,15 @@ must assign the argument directly to the bound state, before any reset.
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
+
+For one permanent single-line search field, set `inputmode="search"`
+and `const FIND_KEYS: bool = true;` in the display's `Sources`
+implementation. Leave `PICKER_SHORTCUT` unset. Handle F3 in Contract
+`keydown` and use `event.shiftKey` for direction as in
+[Chat history](../../apps/chat/app.contract). Move the result cursor
+without setting focus. This keeps the caret in Search. The text
+service gets the key first. A change of focus or draft revision
+cancels a pending command.
 
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
@@ -1317,6 +1335,11 @@ A dot before the file name means a save is pending. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
+
+Folder search skips the temporary files from a save. A `.md.pending`
+file may be incomplete. If Notes reports another edit in a
+`.md.previous` file, close the editor and copy that file to an
+unused `.md` name to compare the versions.
 
 To start another version, choose **File → Save As** or press
 Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
