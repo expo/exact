@@ -622,6 +622,8 @@ struct ReadoutApplierProbeMain {
     host.onProjection = nil
     check(observations == [true], "search restoration must notify once after layout")
     check(!spinner.isUserInteractionEnabled, "updating a readout enabled touch input")
+    // Exercise the mount guard after search restoration can no longer move the spinner back.
+    host.mount(27)
     check(
       spinner.superview !== headerView && chromeOwnsReadoutView(host, 27, spinner),
       "subsequent mount reparented bar-owned readout into header")
