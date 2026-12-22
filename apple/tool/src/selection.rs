@@ -407,6 +407,17 @@ pub(crate) fn shortcuts(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityKeyShortcuts])
 }
 
+pub(crate) fn accessibility_hints(plan: &Plan) -> bool {
+    use exact_scene_images::Kind;
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, PropId::AccessibilityHint)
+            && matches!(
+                native_kind(plan, &node),
+                Some(Kind::Button | Kind::Pressable)
+            )
+    })
+}
+
 pub fn shared_native_hints(plan: &Plan) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()

@@ -128,6 +128,7 @@ selection_flags! {
         clipboard_writer: false,
         bar_menus: false,
         shortcut_rows: false,
+        advisory_rows: false,
         arrangement: false,
         hatches: false,
         key_routes: false,

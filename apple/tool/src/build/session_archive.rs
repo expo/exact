@@ -15,6 +15,7 @@ pub(super) struct SessionArchive {
     pub grouped_rows: bool,
     pub key_routes: bool,
     pub shortcuts: bool,
+    pub hints: bool,
     pub wall_clock: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
@@ -56,6 +57,7 @@ impl SessionArchive {
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
             shortcuts: crate::selection::shortcuts(plan),
+            hints: crate::selection::accessibility_hints(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
@@ -88,9 +90,14 @@ impl SessionArchive {
         // Computed timers select a per-app core before session archive selection.
         let mut flags = vec!["--cfg", "exact_literal_timers"];
         catalogue_flags(&mut flags, catalogue, false);
-        let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
+        let standalone = !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
-            (shortcuts, "-shortcuts", "exact_shortcuts"),
+            (
+                standalone && self.shortcuts,
+                "-shortcuts",
+                "exact_shortcuts",
+            ),
+            (standalone && self.hints, "-advisory", "exact_advisory"),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),

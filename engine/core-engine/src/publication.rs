@@ -1323,16 +1323,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(keys) = carried::shortcut_prop(&row.properties) {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
+        #[cfg(any(exact_native, exact_advisory))]
+        if let Some(help) = carried_ref.and_then(|set| carried::advisory_text(set, self.uikit)) {
+            let help = help.try_string().map_err(fault)?;
+            if !help.is_empty() {
+                insert(sides, exact_scene::AdvisoryTitle::new(node), help);
+            }
+        }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
             #[cfg(exact_host_appkit)]
             crate::carried::keyboard_hints(carried, node, sides);
-            if let Some(help) = crate::carried::column_text(carried, PropId::Title) {
-                let help = help.try_string().map_err(fault)?;
-                if !help.is_empty() {
-                    insert(sides, exact_scene::AdvisoryTitle::new(node), help);
-                }
-            }
             let [menu_placement, key_shortcuts] =
                 [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts].map(|id| {
                     crate::carried::column_text(carried, id)

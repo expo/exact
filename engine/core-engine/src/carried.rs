@@ -51,6 +51,16 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     }
 }
 
+#[cfg(any(exact_native, exact_advisory))]
+pub(super) fn advisory_text(set: &dyn Set, uikit: bool) -> Option<&Text> {
+    let source = if uikit {
+        PropId::AccessibilityHint
+    } else {
+        PropId::Title
+    };
+    column_text(set, source)
+}
+
 pub(super) fn owned_text(props: &Properties, key: PropId) -> Option<String> {
     column_text(props.carried()?.as_ref(), key)?
         .try_string()

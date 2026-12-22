@@ -740,6 +740,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.shortcut_rows, "exact_shortcuts"),
+            (plan.advisory_rows, "exact_advisory"),
             (plan.arrangement, "exact_arrangement"),
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
@@ -888,6 +889,7 @@ pub struct CoreArchivePlan {
     pub audio: bool,
     pub bar_menus: bool,
     pub shortcut_rows: bool,
+    pub advisory_rows: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -968,8 +970,9 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) =>
-        "Generate per-app links for audio, hatches, shortcuts, wakelock or orientationlock.".into());
+    let standalone = plan.shortcut_rows || plan.advisory_rows;
+    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || screen || standalone) =>
+        "Generate per-app links for audio, hatches, shortcuts, hints, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[

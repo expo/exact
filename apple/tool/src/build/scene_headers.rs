@@ -13,8 +13,13 @@ impl super::core_product::Selected {
         let tier2 = self.is_tier2();
         let hatches = self.packages.has_hatches();
         let audio = self.config.audio;
-        if self.config.shortcut_rows {
-            exact_scene::OptionalHeaders::Shortcuts(typography, vectors, images, tier2).headers()
+        let shortcuts = self.config.shortcut_rows;
+        let advisory = self.config.advisory_rows;
+        if shortcuts || advisory {
+            exact_scene::OptionalHeaders::Standalone(
+                shortcuts, advisory, typography, vectors, images, tier2,
+            )
+            .headers()
         } else if audio || hatches {
             exact_scene::optional_headers((audio, hatches, admission, vectors, images, tier2))
         } else {
