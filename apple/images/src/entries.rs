@@ -518,6 +518,7 @@ mod field_completion_tests {
         assert_eq!(target.generation, 1);
         let raw = (&raw mut session).cast();
         let p = &raw mut target;
+        // SAFETY: The target is writable and clearing its first generation byte leaves a valid u32.
         unsafe {
             let flag = (&raw mut (*p).generation).cast::<bool>();
             assert!(exact_images_clock_shown_text_with_capture(

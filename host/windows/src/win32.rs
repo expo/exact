@@ -253,6 +253,8 @@ struct Port {
     #[cfg(feature = "player")]
     media_keys: bool,
     #[cfg(feature = "fields")]
+    find_keys: bool,
+    #[cfg(feature = "fields")]
     children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
     hwnd: HWND,
     targets: Targets,
@@ -355,6 +357,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         folders: C::OPEN_FOLDER.map(incoming::Folders::new),
         #[cfg(feature = "player")]
         media_keys: C::MEDIA_KEYS && app.calls.media().is_some(),
+        #[cfg(feature = "fields")]
+        find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: Default::default(),
         hwnd,
@@ -578,7 +582,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
-            if matches!(input, Input::Up(..) | Input::Stroke(_, _, false)) && foreground() {
+            if matches!(
+                input,
+                Input::Up(..) | Input::MouseUp(..) | Input::Stroke(_, _, false)
+            ) && foreground()
+            {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
@@ -654,7 +662,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
         }
         WM_LBUTTONUP => {
-            post(Input::Up(x, y));
+            const MK_SHIFT: usize = 0x0004;
+            const MK_CONTROL: usize = 0x0008;
+            let held = Held {
+                shift: wparam & MK_SHIFT != 0,
+                control: wparam & MK_CONTROL != 0,
+                ..modifiers()
+            };
+            post(Input::MouseUp(x, y, held));
             if GetCapture() == hwnd {
                 ReleaseCapture();
             }

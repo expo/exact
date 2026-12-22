@@ -112,6 +112,7 @@ fn canvas_posts_read_the_payload_before_writing_an_overlapping_flag() {
     let flag = &raw mut queued;
     let value = flag.cast::<u8>();
     let kind = NativeEvent::Key;
+    // SAFETY: The session is exclusive and each post copies the bool byte before borrowing the flag.
     unsafe {
         assert!(exact_canvas_post_text(raw, &field, &shown, value, 1, flag) && queued);
         assert!(
