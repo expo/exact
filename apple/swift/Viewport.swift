@@ -941,8 +941,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       _ saved: ViewportScrollInsets.Position?,
       _ authored: UIScrollView.ContentInsetAdjustmentBehavior? = nil, _ changed: Bool = false
     ) -> ViewportScrollInsets.Position? {
-      let cover = scrollInsets.cover
-      let never = cover && !hasScrollInsetBar(route)
+      let never = scrollInsets.cover && !hasScrollInsetBar(route)
       let policy = authored ?? (never ? .never : .automatic)
       let mount = scrollInsets.mounted[id]
       let created = mount == true
@@ -962,13 +961,13 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       let live = ViewportScrollInsets.Position(scroll)
       let lost = prior.offset.y + prior.leading.y - live.offset.y - live.leading.y
       if prior.bottom ? !live.bottom : lost > scroll.halfPixel {
-        restoreScrollOrigin(scroll, prior, rebase: true)
+        restoreScrollOrigin(scroll, prior, rebase: true, keepingX: live.offset.x)
       }
     }
     private func restoreScrollOrigin(
       _ scroll: UIScrollView, _ position: ViewportScrollInsets.Position,
       rebase: Bool, shift: CGPoint = .zero, searchY: CGFloat? = nil,
-      beforeExchange: UIEdgeInsets? = nil
+      beforeExchange: UIEdgeInsets? = nil, keepingX: CGFloat? = nil
     ) {
       // Leave active scrolling to UIKit, including elastic offsets.
       guard scroll.canRestoreReader else { return }
@@ -991,9 +990,10 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       }
       let origin = position.bottom ? searchY : nil
       let restored = CGPoint(
-        x: resolve(
-          offset.x + shift.x, position.left, position.right,
-          -after.left, scroll.contentSize.width + after.right - scroll.bounds.width),
+        x: keepingX
+          ?? resolve(
+            offset.x + shift.x, position.left, position.right,
+            -after.left, scroll.contentSize.width + after.right - scroll.bounds.width),
         y: resolve(
           (origin ?? offset.y) + shift.y, position.top,
           position.bottom && origin == nil,
