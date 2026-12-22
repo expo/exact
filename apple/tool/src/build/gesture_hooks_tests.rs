@@ -238,22 +238,34 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 
 #[test]
 fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
-    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    use crate::build::{BuildAction, core_product::Selected, swift_link::select_opt_in_hosts};
     let outer = r#"box-shadow="0 4px 12px #000000""#;
     let inset = r#"box-shadow="inset 0 4px 12px #000000""#;
     let conditional = r#"box-shadow=(on ? "none" : "0 4px 12px #000000")"#;
+    let sunken = "class=(on ? Sunken : Flat)";
+    let raised = "class=(on ? Raised : Flat)";
     let motion = r#"animation="away 1s linear infinite""#;
+    let exit = r#"-exact-exit-animation="away 1s linear""#;
     for (shadow, animation, reloadable, expected) in [
         ("", motion, false, false),
         (outer, "", false, false),
         (inset, motion, false, false),
         (outer, motion, false, true),
         (conditional, motion, false, true),
+        (sunken, motion, false, false),
+        (raised, motion, false, true),
+        (outer, exit, false, false),
         ("", "", true, true),
     ] {
         let plan = contract::compile(&format!(
             r#"keyframes away:
   0%, 100% translate="140px 0"
+style Sunken:
+  box-shadow="inset 0 4px 12px #000000"
+style Raised:
+  box-shadow="0 4px 12px #000000"
+style Flat:
+  opacity=1
 component App:
   state on = false
   view:

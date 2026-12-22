@@ -1,7 +1,7 @@
 //! Swift compiler invocation assembly, linker flags, and executable verification
 //! helpers extracted from `build.rs`.
 use super::*;
-use exact_core_plan::{handles, BindingKey};
+use exact_core_plan::{BindingKey, handles};
 use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
@@ -89,7 +89,7 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 fn needs_ink_edges(plan: &Plan) -> bool {
     use exact_core_link::parse_style;
     use exact_core_plan::StyleValue::{Auto, Factor, Length};
-    use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
+    use exact_core_plan::{Declaration::Set, binding_closed_values, literal_value, node_bindings};
     let custom = plan.bindings.iter().any(|b| b.is_style(FontFamily));
     let fits = |ratio: f32| (!custom && ratio >= 1.2).then_some(());
     plan.nodes.iter().any(|node| {
@@ -255,8 +255,7 @@ pub(super) fn select_opt_in_hosts(
     );
     sources.swift(hooks.material, "glass/GlassHost");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let animations = link::plan_uses_animations(plan);
-    let motion = animations || link::plan_uses_press_feedback(plan);
+    let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
@@ -264,7 +263,7 @@ pub(super) fn select_opt_in_hosts(
         sources.group("motion", &tracks);
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
-            hooks.box_shadow && (reloadable || animations && super::motion::outer_shadow(plan));
+            hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
         sources.swift(hooks.keyframe_shadows, "motion/ShadowKeyframes");
     }
     hooks.refresh =
@@ -362,7 +361,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub piece: &'static str,
 }
 
-pub(super) use exact_native_cache::swift::{incremental_jobs, SimulatorJobs};
+pub(super) use exact_native_cache::swift::{SimulatorJobs, incremental_jobs};
 
 fn diagnostic(jobs: &SimulatorJobs, mut error: Failure) -> Failure {
     if let Failure::Internal(text) = &mut error {

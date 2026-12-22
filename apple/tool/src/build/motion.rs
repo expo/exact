@@ -2,8 +2,7 @@
 
 use super::swift_hooks::SwiftHooks;
 
-pub(super) const MOTION_HOOKS: &str =
-    "@MainActor @inline(__always) func syncMotionApplyHook(_ view: SessionView, _ touched: Set<UInt32>) { view.syncMotionApply(touched) }\n\
+pub(super) const MOTION_HOOKS: &str = "@MainActor @inline(__always) func syncMotionApplyHook(_ view: SessionView, _ touched: Set<UInt32>) { view.syncMotionApply(touched) }\n\
      @MainActor @inline(__always) func restoreExitOrderHook(_ view: SessionView) { MotionHost.attached(to: view)?.restoreExitOrder() }\n\
      @MainActor @inline(__always) func reapplyMotionTransformsHook(_ view: SessionView, _ revision: SceneRevision) { view.reapplyMotionTransforms(revision) }\n\
      @MainActor @inline(__always) func prepareExitMotionHook(_ view: SessionView, _ id: UInt32) { view.prepareExitMotion(id) }\n\
@@ -57,15 +56,24 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
     }
 }
 
-pub(super) fn outer_shadow(plan: &exact_plan::Plan) -> bool {
-    use exact_core_plan::{binding_closed_values, BindingKey};
+/// An entry animation can run beside an outer shadow. An exit fades one snapshot
+/// that already holds the shadows.
+pub(super) fn keyframe_shadows(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{BindingKey, binding_closed_values};
     use exact_kernel_style::style::BoxShadows;
-    plan.bindings.iter().any(|b| {
-        b.is_style(exact_schema::StyleId::BoxShadow)
-            && binding_closed_values(plan, &b, |v| {
-                let shadows = BoxShadows::parse(v.as_str()?)?;
-                shadows.shadows().iter().all(|s| s.inset).then_some(())
-            })
-            .is_none()
-    })
+    use exact_plan::Value;
+    use exact_schema::StyleId;
+    let mut animations = exact_core_link::animation_bindings(plan);
+    animations.any(|id| plan.binding(id).is_style(StyleId::Animation))
+        && plan.bindings.iter().any(|b| {
+            b.is_style(StyleId::BoxShadow)
+                && binding_closed_values(plan, &b, |v| {
+                    if matches!(v, Value::Option(None)) {
+                        return Some(());
+                    }
+                    let shadows = BoxShadows::parse(v.as_str()?)?;
+                    shadows.shadows().iter().all(|s| s.inset).then_some(())
+                })
+                .is_none()
+        })
 }
