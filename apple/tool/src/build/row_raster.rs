@@ -227,6 +227,7 @@ impl SwiftHooks {
         }
         if self.gestures {
             header.push_str(super::GESTURE_BRIDGE_C_HEADER);
+            sources.push(root.join("apple/motion/AppleReorder.swift"));
             sources.push(root.join("apple/swift/GestureBridge.swift"));
         }
         self.row_raster = self.row_recycle
