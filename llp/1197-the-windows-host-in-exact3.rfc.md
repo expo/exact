@@ -368,6 +368,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     for the same list node and generation. A later scroll on that
     list [cancels the correction](../host/linux/src/host/stage_tests.rs).
     A fixed-height row at its destination needs no further scroll.
+    To focus a distant control, give it the same id as its row's
+    string key. Follow the reveal with `focus(key)`. If the control
+    has yet to mount, retry once with the measured correction.
+    Require the same list and key, an enabled control inside that
+    list and unchanged focus and focus visibility. A later scroll
+    cancels both requests. [Check a different key, scrolling away
+    and moving focus elsewhere](../host/linux/src/host/stage_tests.rs).
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
