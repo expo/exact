@@ -540,34 +540,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         Some(fresh)
     }
 
-    pub(super) fn update_stacking_inputs(
-        &self,
-        projection: &mut Projection,
-        removed: &[SlotId],
-        created: Vec<(SlotId, crate::stacking::Inputs)>,
-    ) {
-        if removed.is_empty() && created.is_empty() {
-            return;
-        }
-        if projection.stacking_inputs.is_none() && !created.is_empty() {
-            projection.stacking_inputs = Some(alloc::rc::Rc::new(crate::stacking::Retained::new(
-                &self.stacking_written,
-            )));
-        }
-        if let Some(rc) = &mut projection.stacking_inputs {
-            let map = alloc::rc::Rc::make_mut(rc);
-            for id in removed {
-                map.remove(id);
-            }
-            for (id, inputs) in created {
-                map.insert(id, inputs);
-            }
-            if map.is_empty() {
-                projection.stacking_inputs = None;
-            }
-        }
-    }
-
     pub(super) fn stacking_inputs(
         core: &exact_core_plan::paint::Reader<'_>,
         row: &TextNode,
@@ -1329,10 +1301,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(keys) = carried::shortcut_prop(&row.properties) {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
+        #[cfg(exact_advisory)]
+        if let Some(hint) = carried::button_hint(kind, carried_ref).map_err(fault)? {
+            insert(sides, exact_scene::AdvisoryTitle::new(node), hint);
+        }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
             #[cfg(exact_host_appkit)]
             crate::carried::keyboard_hints(carried, node, sides);
+            #[cfg(not(exact_advisory))]
             if let Some(help) = crate::carried::column_text(carried, PropId::Title) {
                 let help = help.try_string().map_err(fault)?;
                 if !help.is_empty() {

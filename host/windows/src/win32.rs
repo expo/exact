@@ -253,6 +253,8 @@ struct Port {
     #[cfg(feature = "player")]
     media_keys: bool,
     #[cfg(feature = "fields")]
+    find_keys: bool,
+    #[cfg(feature = "fields")]
     children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
     hwnd: HWND,
     targets: Targets,
@@ -355,6 +357,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         folders: C::OPEN_FOLDER.map(incoming::Folders::new),
         #[cfg(feature = "player")]
         media_keys: C::MEDIA_KEYS && app.calls.media().is_some(),
+        #[cfg(feature = "fields")]
+        find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: Default::default(),
         hwnd,

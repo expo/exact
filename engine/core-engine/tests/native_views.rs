@@ -564,7 +564,9 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(row(&snapshot, panel).tx, -60.);
 }
 
-fn motion_engine(plan: Plan) -> CoreEngine {
+include!("native_views/accessibility.rs");
+
+fn uikit_engine(plan: Plan) -> CoreEngine {
     let host = HostInputs {
         column: StyleColumn::Ios,
         platform: Box::new(FixedMeasure),
@@ -603,7 +605,7 @@ component App:
           transition=(dragging == (name == "badge") ? "scale 450ms ease-in" : "none")
           -exact-layout-transition=(dragging ? "none" : "180ms ease")
 "#).unwrap();
-    let mut engine = motion_engine(plan);
+    let mut engine = uikit_engine(plan);
     let mut scene = Snapshot::default();
     apply_next(&mut engine, &mut scene);
     let mut find = |name: &str| match engine
@@ -658,7 +660,7 @@ fn layout_transition_publishes_the_duration_its_state_selects() {
       button "Step" testId="step" press=step
       view testId="panel" width=(100 + ms) height=80 -exact-layout-transition=(ms > 0 ? (ms <= 100 ? "100ms ease-out" : ms <= 200 ? "200ms ease-out" : "400ms ease-out") : "none")
 "#).unwrap();
-    let mut engine = motion_engine(plan);
+    let mut engine = uikit_engine(plan);
     let mut scene = Snapshot::default();
     apply_next(&mut engine, &mut scene);
     let mut find = |name: &str| match engine
@@ -1036,43 +1038,6 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
 }
 
 #[test]
-fn slider_value_text_follows_the_page_and_clears_without_moving_the_thumb() {
-    use exact_scene::{FormControl, Text};
-    let plan = contract::compile(
-        r#"component Seek:
-  state page = 2
-  state describe = true
-  action choose(n: number):
-    page = n
-  action clear:
-    describe = false
-  view:
-    column:
-      input type="range" min=1 max=5 step=1 value=page input=choose aria-label="Page" aria-valuetext=(describe ? `${page} of 5` : "") testId="page"
-      button "Clear" press=clear testId="clear"
-"#,
-    ).unwrap();
-    let (mut engine, mut scene, ids) = mount(plan, &["page", "clear"]);
-    let page = scene.item(ids[0]).unwrap().node;
-    assert_eq!(scene.row::<Text>(page.node).unwrap().1, "2 of 5");
-    let choose = Event::Native {
-        target: Target::new(scene.header.revision, page.node, page.generation),
-        kind: NativeEvent::ControlInput,
-        request: 0,
-        value: "3".into(),
-    };
-    let clear = Event::Press { node: ids[1] };
-    for (event, expected) in [(choose, Some("3 of 5")), (clear, None)] {
-        assert_eq!(engine.post(event), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-        apply_next(&mut engine, &mut scene);
-        let text = scene.row::<Text>(page.node).map(|r| r.1.as_str());
-        assert_eq!(text, expected);
-        assert_eq!(scene.row::<FormControl>(page.node).unwrap().0.value, 3.);
-    }
-}
-
-#[test]
 fn date_picker_publishes_iso_dates_and_delivers_both_events() {
     check_picker(
         "date",
@@ -1420,7 +1385,7 @@ fn mount_voice(source: &str, names: &[&str]) -> (CoreEngine, Snapshot, Vec<u32>)
 }
 
 fn mount(plan: Plan, names: &[&str]) -> (CoreEngine, Snapshot, Vec<u32>) {
-    let mut engine = motion_engine(plan);
+    let mut engine = uikit_engine(plan);
     let mut scene = Snapshot::default();
     apply_next(&mut engine, &mut scene);
     let nodes: Vec<_> = names
