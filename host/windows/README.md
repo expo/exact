@@ -320,8 +320,9 @@ directives, blank lines, leading and trailing spaces, `#` and `%`.
 Keep the list within 64 KiB. Player accepts LF or CRLF and an optional
 UTF-8 byte order mark. A missing or extra track prevents playback.
 
-Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
-queue. Once the duration appears, click the timeline or drag its thumb.
+Space activates the focused button. With no button focused, Space
+plays or pauses the track. Ctrl+Left and Ctrl+Right move through
+the queue. Once the duration appears, click the timeline or drag its thumb.
 Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
@@ -370,9 +371,9 @@ another track or press Play to retry.
 To finish the current track and stop, choose **Stop at end** or press
 Ctrl+Shift+R. **Cancel stop** or the same shortcut restores normal
 playback. A scheduled stop survives pausing and reordering the queue.
-It takes priority over Repeat once. Press Play to replay the finished
-track with your previous Repeat setting. Changing tracks or a playback
-error clears the scheduled stop.
+The current row reads **Stops here** and then **Finished**. The track
+stops even with Repeat on. Press Play to replay it with your previous
+Repeat setting. Changing tracks or a playback error clears the stop.
 
 Choose **Move** beside a track. **First** and **Last** send it to
 either end of the queue. **Up** and **Down** move it one place.

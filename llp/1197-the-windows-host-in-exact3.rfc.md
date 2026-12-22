@@ -822,6 +822,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     replay of the original track and a duplicate completion.
   - **Stop at end** applies to the current playback only. On completion,
     show the finished track and pause before repeating or advancing.
+    Show **Stops here** and then **Finished** on the current row.
+    Omit the next track label until playback can advance again.
     Preserve the repeat setting. Tie the control to the playback session
     so a held command cannot follow a track change. Reordering preserves
     the request. Replacing the track, a playback error or completion

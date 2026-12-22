@@ -64,6 +64,9 @@ component Player:
   state limited = false
   derive pace = speed == 1 ? "Normal" : `${speed} times`
   state notice = "Ready"
+  derive finished = notice == "Finished"
+  derive currentLabel = finished ? "Finished" : stopAtEnd ? "Stops here" : mode == "one" ? "Repeating" : "Current"
+  derive nextLabel = finished || stopAtEnd || mode == "one" ? "" : "Up next"
   state elapsed = 0
   state duration = 0
   state requested = -1
@@ -114,7 +117,7 @@ component Player:
         resetSeek()
   action onDuration(seconds: number):
     duration = max(1, floor(seconds + 0.5))
-  derive seekable = duration > 0 && notice != "Finished"
+  derive seekable = duration > 0 && !finished
   action jump(seconds: number):
     if seekable:
       let target = max(0, min(seconds, duration - 1))
@@ -129,7 +132,7 @@ component Player:
     if marked >= 0:
       jump(marked)
   action prepare(index: number):
-    if index != position || notice == "Finished":
+    if index != position || finished:
       resetTrack()
   action toggle:
     prepare(position)
@@ -278,7 +281,7 @@ component Player:
               text (paused ? notice : "Now playing") color="#99e0ce" font-size=14 testId="status"
               text time color="#ffffff" font-size=14 testId="time"
               for session in [seekSession] key=session:
-                button (stopAtEnd ? "Cancel stop" : "Stop at end") press=toggleStop disabled=(notice == "Finished") testId="stop-at-end" aria-label=(stopAtEnd ? "Cancel stop after this track" : "Stop after this track") aria-keyshortcuts="Control+Shift+R" width=106 height=26 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color=(stopAtEnd ? "#492711" : "#e3faf3") background-color=(stopAtEnd ? "#f2ab70" : "#28534c")
+                button (stopAtEnd ? "Cancel stop" : "Stop at end") press=toggleStop disabled=finished testId="stop-at-end" aria-label=(stopAtEnd ? "Cancel stop after this track" : "Stop after this track") aria-keyshortcuts="Control+Shift+R" width=106 height=26 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color=(finished ? "#aec3c2" : stopAtEnd ? "#492711" : "#e3faf3") background-color=(finished ? "#203635" : stopAtEnd ? "#f2ab70" : "#28534c")
               button (expanded ? "Show queue" : "Expand") id="size" testId="expand" press=togglePicture aria-keyshortcuts="Control+E" width=102 height=26 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color="#e3faf3" background-color="#28534c"
         else:
           for load in [playback] key=load:
@@ -296,7 +299,7 @@ component Player:
               row align-items="center" gap=8:
                 text (paused ? notice : "Now playing") color="#99e0ce" font-weight=600 font-size=14 flex=1 testId="status"
                 for session in [seekSession] key=session:
-                  button (stopAtEnd ? "Cancel stop" : "Stop at end") press=toggleStop disabled=(notice == "Finished") testId="stop-at-end" aria-label=(stopAtEnd ? "Cancel stop after this track" : "Stop after this track") aria-keyshortcuts="Control+Shift+R" width=106 height=26 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color=(stopAtEnd ? "#492711" : "#e3faf3") background-color=(stopAtEnd ? "#f2ab70" : "#28534c")
+                  button (stopAtEnd ? "Cancel stop" : "Stop at end") press=toggleStop disabled=finished testId="stop-at-end" aria-label=(stopAtEnd ? "Cancel stop after this track" : "Stop after this track") aria-keyshortcuts="Control+Shift+R" width=106 height=26 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color=(finished ? "#aec3c2" : stopAtEnd ? "#492711" : "#e3faf3") background-color=(finished ? "#203635" : stopAtEnd ? "#f2ab70" : "#28534c")
               text track.title color="#ffffff" font-size=25 font-weight=700 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="title"
               row align-items="center" gap=8:
                 text `${track.format}    /    Track ${position + 1} of ${tracks.length}` color="#c2d8d3" font-size=14 flex=1 min-width=0
@@ -348,7 +351,7 @@ component Player:
                   for step in steps(i, tracks.length - 1) key=step.name:
                     button step.name press=shiftTrack(item, step.target) testId=`${step.name.toLowerCase()}-${i}` aria-label=`${step.name} · Move ${item.title} · ${item.format} from ${i + 1} to ${step.target + 1}` disabled=(step.target == i) width=54 height=30 appearance="none" font-size=14 font-weight=600 display="flex" align-items="center" justify-content="center" border-radius=5 background-color="light-dark(#e0eeec, #34494b)" color=(step.target == i ? "light-dark(#596967, #a1afa9)" : "light-dark(#1a554c, #bce6dc)")
                 elif i == position || i == position + 1 || (mode == "all" && i == 0 && position + 1 == tracks.length):
-                  text (mode == "one" ? (i == position ? "Repeating" : "") : i == position ? "Current" : "Up next") width=88 text-align="center" font-size=14 font-weight=600 color="light-dark(#146558, #a7e3d2)"
+                  text (i == position ? currentLabel : nextLabel) testId=`badge-${i}` width=88 text-align="center" font-size=14 font-weight=600 color="light-dark(#146558, #a7e3d2)"
                 else:
                   button "Play next" press=playNext(i) testId=`queue-${i}` aria-label=`Play ${item.title} · ${item.format} next` width=88 height=30 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color="light-dark(#193e39, #cdf7ea)" background-color="light-dark(#e1ebe7, #29433f)"
                 if tracks.length > 1:
