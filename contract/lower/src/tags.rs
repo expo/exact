@@ -656,6 +656,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "toolbarPlacement" => Prop(ToolbarPlacement),
         "navigationTabAccessory" => Prop(ToolbarPlacement),
         "retainFocus" => Prop(RetainFocus),
+        "reportComposition" => Prop(ReportComposition),
         "focusGuide" => Prop(FocusGuide),
         "swipeIndicator" => Prop(SwipeIndicator),
         "aria-live" => Prop(AccessibilityLive),

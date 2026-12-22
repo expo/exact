@@ -22,6 +22,20 @@ const TYPES: &[&str] = &[
     "text", "email", "password", "search", "tel", "url", "number",
 ];
 
+pub(super) fn check_report_composition(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+    let Some(a) = attrs.iter().find(|a| a.name == "reportComposition") else {
+        return Ok(());
+    };
+    if tag != "textarea" || !field(tag, attrs) || !matches!(a.value, Expr::Bool(..)) {
+        return err(
+            "lower-report-composition",
+            "use a literal reportComposition=true or false on a plain textarea",
+            a.span,
+        );
+    }
+    Ok(())
+}
+
 fn typed(value: &Expr) -> bool {
     match value {
         Expr::Str(t, _) => TYPES.iter().any(|k| t.eq_ignore_ascii_case(k)),

@@ -598,7 +598,7 @@ fn link_menu() -> Probe {
 import UIKit
 
 enum SceneTable { case invocation, authored, dialogpart, contextmenu }
-enum SceneRole { case menu, none }
+enum SceneRole { case menu, none, menuitemradio, group }
 final class SceneButton: UIButton {}
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2 }
 enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
@@ -626,19 +626,29 @@ final class Snapshot {
   var enabled = true
   var checked = false
   func hrefValue(_ id: UInt32) -> String { destination }
-  func role(_ id: UInt32) -> SceneRole { id == 2 || id == 4 ? .menu : .none }
+  func role(_ id: UInt32) -> SceneRole {
+    if id == 12 { return .group }
+    return id == 2 || id == 4 ? .menu : id == 5 ? .menuitemradio : .none
+  }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let flags: UInt32 = id == 2 && menuInert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : 1,
       flags: id == 3 && !enabled ? SceneFlag.disabled : flags)
   }
-  func children(_ id: UInt32) -> [UInt32] { id == 2 ? [3, 4] : [5] }
+  func children(_ id: UInt32) -> [UInt32] {
+    if id == 11 { return [10, 12, 4] }
+    return id == 2 ? [3, 4] : [5]
+  }
   func parent(_ id: UInt32) -> Int64 {
+    if id == 10 || id == 12 { return 11 }
     if id == 2 { return menuParent }
     if id == 4 { return groupParent }
     return id == 5 ? 4 : 2
   }
-  func name(_ id: UInt32) -> String { id == 3 ? "Collections" : "Trip" }
+  func name(_ id: UInt32) -> String {
+    if id == 12 { return "Trip" }
+    return id == 3 ? "Collections" : "Trip\nToday"
+  }
   func inert(_ id: UInt32) -> Bool { covered }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
     !inert(id) && node(id)?.generation == generation
@@ -660,6 +670,7 @@ final class Snapshot {
 final class SessionView: UIView {
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  func testIdentifier(_ id: UInt32) -> String? { id == 5 ? "trip" : nil }
   var acknowledgement: Int?
   var presses: [UInt32] = []
   func nativeInput(_ id: UInt32, _ event: Event) { presses.append(id) }
@@ -790,6 +801,11 @@ final class SessionView: UIView {
     checkBarReturn(host, scene)
     let button = SceneButton()
     button.tag = 10
+    button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+    let art = UIView(frame: button.frame.insetBy(dx: 6, dy: 6))
+    art.backgroundColor = .systemRed
+    host.addSubview(art)
+    host.views[12] = art
     host.views[10] = button
     host.addSubview(button)
     scene.binding = 4
@@ -798,8 +814,18 @@ final class SessionView: UIView {
           "the page button has no deferred pull-down")
     func pageChoice() -> UIAction { buttonMenuElements(host, button).first as! UIAction }
     let original = pageChoice()
+    check(original.title == "Trip" && original.subtitle == "Today"
+          && original.accessibilityIdentifier == "trip", "the menu lost its label or identifier")
+    check(original.image?.size == art.bounds.size, "the action lost its trigger artwork")
+    art.frame.origin.x = button.frame.maxX + 1
+    check(pageChoice().image == nil, "a label match copied unrelated artwork")
+    art.removeFromSuperview()
+    host.views[12] = nil
     let choiceButton = UIButton(primaryAction: original)
     scene.checked = true
+    if #available(iOS 17, *) {
+      check(button.accessibilityValueBlock?() == scene.name(5), "the trigger lost its checked value")
+    }
     check(original.state == .off && pageChoice().state == .on, "the reopened menu lost its checkmark")
     choiceButton.sendActions(for: .primaryActionTriggered)
     check(host.presses.isEmpty, "the page button delivered an outdated checkmark")

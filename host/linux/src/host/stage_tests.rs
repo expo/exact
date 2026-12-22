@@ -167,7 +167,7 @@ fn seeded_measured_seek_retires_when_the_reader_moves() {
         Value::Option(None),
         Value::Number(0.),
     ];
-    host.command("scrollIntoView", &args);
+    host.command("scrollIntoView", &args).unwrap();
     host.apply_aims();
     assert_eq!(host.offset(feed), 680.);
     assert_eq!(host.aimed.len(), 1);

@@ -29,7 +29,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.recycle-selection*//*control.padding-selection*/
+    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.recycle-selection*//*control.padding-selection*//*control.tail*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };
@@ -44,7 +44,7 @@ function windowRows(node,row){
     /*control.listen-pins*/
   }
   /*control.check-pitch*//*control.declared-pins*/if(state.next===rows)return;
-  const before=state.next||[],keys=state.keys,changed=[];
+  /*control.note-scroll*/const before=state.next||[],keys=state.keys,changed=[];
   /*control.discover-open*/for(let i=/*control.discover-start*/0;i<rows.length;i++){
     /*control.work-discover*/
     if(keys.get(rows[i].key)!==i)changed.push(i);
@@ -92,7 +92,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   let actual=/*control.read-offset*/;
   /*control.work-frame*/
   if(!height/*control.hidden-pins*//*control.hidden-document-rail*/)return;
-  /*control.observe-approach*/const previous=state.rows;
+  /*control.observe-tail*//*control.observe-approach*/const previous=state.rows;
   let offset=actual,changed=previous!==rows;
   /*control.saved-pixel*/
   const at=rowAt(actual),key=previous?.[at]?.key;
@@ -107,7 +107,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
     /*control.shrink-source*/
     if(!state.keys.has(key))offset=actual=/*control.read-clamped*/;
   }
-  /*control.fragment-offset*/const start=rowAt(offset),bottom=offset+height,last=rowAt(bottom);
+  /*control.choose-end*//*control.fragment-offset*/const start=rowAt(offset),bottom=offset+height,last=rowAt(bottom);
   const delta=offset-state.offset;
   if(!start)state.lead=1;
   else if(start!==state.start&&delta)state.lead=Math.sign(delta);
@@ -167,7 +167,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   state.first=first;
   state.end=end;
   /*control.save-pins*/
-  if(/*control.fragment-write*/offset!==actual)/*control.scroll-owner*/
+  if(/*control.fragment-write*/offset!==actual)/*control.scroll-owner*//*control.placed*/
 }
 function windowDropTree(node){/*control.disconnect-intersection*//*control.drop-node-scope*/
   const state=windowLists.get(node);

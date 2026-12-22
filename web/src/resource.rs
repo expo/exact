@@ -684,6 +684,7 @@ impl<'a> NodeContext<'a> {
                         && ((pressable || implicit_button && !b.written) && value == r#""button""#
                             || node.node_type == NodeType::Control as u8
                                 && value == r#""progressbar""#)
+                        || crate::list_window::owns_placement(plan, node_site, prop)
                         || props::omitted(prop, &value)
                             && !(prop == PropId::Checked && controlled()))
                     {
@@ -926,7 +927,10 @@ impl<'a> NodeContext<'a> {
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 let mut turn = format!("turn(({mode_arg})=>{{{body}}})");
                 if census.data_regions && link {
-                    turn = format!("/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/", plain_link(plan));
+                    turn = format!(
+                        "/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/",
+                        plain_link(plan)
+                    );
                 }
                 if !(census.development || transactional(plan)) {
                     if scope.guarded_resource
@@ -1167,7 +1171,9 @@ impl<'a> NodeContext<'a> {
             };
             let row = if crate::active::events::form(plan, &node) {
                 let style = crate::projection::SUBMIT_FORM_STYLE;
-                format!("{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:'',style:'{style}'}},children:[{row}]}}")
+                format!(
+                    "{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:'',style:'{style}'}},children:[{row}]}}"
+                )
             } else {
                 row
             };

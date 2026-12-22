@@ -62,7 +62,7 @@ impl TerminalCompanion {
         let surface = ancestors(scene, node).find(|id| {
             self.nodes
                 .get(id)
-                .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
+                .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog") && m.popover.is_none())
         });
         let modal = surface.and_then(|id| self.nodes.get(&id)?.id.as_ref());
         if modal != self.open_modals.last()
@@ -96,7 +96,16 @@ impl TerminalCompanion {
                 return None;
             }
             let to = self.mounted(scene, n)?;
-            (from.visit == to.visit && from.surface == to.surface).then_some(to)
+            // A window-level popover can serve a visit. Include it in the
+            // same uniqueness check, never a sibling visit or another modal.
+            let shared = to.visit == 0
+                && self.menu_root(n)
+                && self
+                    .nodes
+                    .get(&from.node)
+                    .and_then(|m| m.popover.as_ref())
+                    .is_some();
+            ((from.visit == to.visit || shared) && from.surface == to.surface).then_some(to)
         });
         let first = candidates.next()?;
         candidates.next().is_none().then_some(first)

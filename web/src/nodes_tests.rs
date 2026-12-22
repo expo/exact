@@ -233,6 +233,7 @@ fn cases() -> Value {
                 | props::Target::Disableable
                 | props::Target::Field
                 | props::Target::Value => (N::TextInput, "input"),
+                props::Target::Textarea => (N::TextInput, "textarea"),
                 props::Target::Image => (N::Image, "img"),
                 props::Target::Media | props::Target::Video => (N::Video, "video"),
                 props::Target::Svg(tags) => match tags.split_ascii_whitespace().next().unwrap() {

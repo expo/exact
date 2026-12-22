@@ -107,7 +107,7 @@ struct MacInlineRuns: Hashable {
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
 }
 "#);
-    swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
+    swift_sources!(swift; selected.inline_links || selected.origin => [include_str!("../swift/InlineLinks.swift")]
         else r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }

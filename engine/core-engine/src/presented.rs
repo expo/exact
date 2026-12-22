@@ -36,11 +36,9 @@ impl Presented {
     pub fn sample(&mut self, scene: &Snapshot) -> Vec<RouteAllocation> {
         let mut layers = BTreeMap::<_, Vec<_>>::new();
         let entries = scene.entries();
-        #[cfg(exact_native)]
         let tabbed = entries.iter().any(|(e, _)| e.stack().is_some());
         let mut first = 0;
         for &(entry, _) in entries {
-            #[cfg(exact_native)]
             if tabbed && entry.stack().is_none() {
                 continue;
             }

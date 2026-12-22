@@ -1,5 +1,5 @@
 {
-  "version": 222,
+  "version": 299,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -1688,11 +1688,8 @@
         "backGuarded": 31,
         "presenterLive": 30
       },
+      "default_fields": [["presented_stack"]],
       "native_fields": [
-        [
-          "presented_stack",
-          "u32"
-        ],
         [
           "back_withheld",
           "u32",
@@ -1750,6 +1747,10 @@
             3
           ],
           "adaptive split column ordinal (0..=3); distinct from outlet (scene container NodeId) and modal_group (LLP 1212.000 D2)"
+        ],
+        [
+          "presented_stack",
+          "u32"
         ]
       ],
       "rules": {
@@ -5636,8 +5637,8 @@
       ]
     }
   ],
-  "core_version": 241,
-  "typography_version": 242,
+  "core_version": 300,
+  "typography_version": 301,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -6310,8 +6311,8 @@
       }
     ]
   },
-  "vector_version": 225,
-  "typography_vector_version": 226,
+  "vector_version": 302,
+  "typography_vector_version": 303,
   "native_vector_version": 297,
   "admission_vector_version": 298,
   "vector_kinds": [

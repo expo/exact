@@ -1,6 +1,6 @@
 //! A linked worker drains and completes calls on the session owner thread.
 use alloc::{collections::BTreeMap, vec::Vec};
-use exact_engine_api::{Call, CallFailure, Calls, Engine, Reply, Ticket, Verdict};
+use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
 use exact_plan::Value;
 
 use crate::{Capability, CoreEngine, DataPath};
@@ -18,11 +18,13 @@ pub trait SourceSession {
     fn source_slot(&self, name: &str) -> Option<&Value>;
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> SourceSession
-    for CoreEngine<true, EDITS, ROUTES, SELECT>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> SourceSession
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
 {
     fn take_source_calls(&mut self, _: u64) -> Vec<Call<Capability>> {
-        self.take_calls()
+        self.released_calls()
     }
     fn take_source_cancels(&mut self) -> Vec<Ticket> {
         self.take_cancelled()
@@ -35,7 +37,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> SourceSession
     }
     fn source_slot(&self, name: &str) -> Option<&Value> {
         let session = self.session.as_ref()?;
-        session.slot_by_name(name).or_else(|| session.derive_by_name(name))
+        session
+            .slot_by_name(name)
+            .or_else(|| session.derive_by_name(name))
     }
 }
 
@@ -97,6 +101,14 @@ impl<E: SourceSession + DataPath> SourceSession for SourceTurn<'_, E> {
 }
 
 impl IssuedSources {
+    /// Count released calls still awaiting a reply. A revoked read cannot hold close open.
+    pub fn pending(&self, engine: &impl DataPath) -> usize {
+        self.0
+            .values()
+            .filter(|cap| engine.check_reply_admitted(cap).is_ok())
+            .count()
+    }
+
     pub fn turn<'a, E>(
         &'a mut self,
         engine: &'a mut E,

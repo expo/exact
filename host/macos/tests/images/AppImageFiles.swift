@@ -75,6 +75,14 @@ extension MacImageLoader {
       data: nil, width: 30, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpaceCreateDeviceRGB(),
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+    let tile = SceneImageView(nodeId: 8, frame: view.frame)
+    tile.displayBitmap(wide, cover: true)
+    let pixels = tile.layer!.sublayers!.first { $0.contents != nil }!
+    precondition(pixels.contentsGravity == .resizeAspectFill && tile.layer!.masksToBounds)
+    tile.displayBitmap(wide, cover: false)
+    precondition(pixels.contentsGravity == .resizeAspect && tile.currentImage === wide)
+    tile.displayBitmap(nil, cover: false)
+    precondition(tile.currentImage == nil && pixels.contents == nil)
     let replacement = NSMutableData()
     let destination = CGImageDestinationCreateWithData(
       replacement, "public.png" as CFString, 1, nil)!

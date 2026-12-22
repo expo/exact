@@ -116,6 +116,15 @@ pub struct Painted {
     rows: Option<RowRun>,
 }
 
+impl Painted {
+    /// Frontmost pointer target at these frame coordinates, also used to clip native fields.
+    pub fn control_at(&self, x: i32, y: i32) -> Option<&Control> {
+        self.controls
+            .iter()
+            .rfind(|c| !c.pointer_ignored && c.rect.intersect(c.clip).contains(x, y))
+    }
+}
+
 /// The largest distance a row's ink can reach above or below its top.
 /// The displayed hit targets already hold the individual row positions.
 #[derive(Clone, Copy, Debug)]
@@ -302,7 +311,7 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
         dark: surface.is_some_and(|s| s.dark),
         ..Palette::default()
     };
-    let nav = Navigation::read(view.snapshot, view.companion, None, palette);
+    let nav = Navigation::read(view.snapshot, view.companion, palette);
     let effect = |_| Effect::default();
     let pixels = Vec::new();
     paint_with::<false>(
@@ -693,7 +702,10 @@ fn node<'scene, const HARDWARE: bool>(
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
-        out.frame.blit(picture, dest, mask, clip, alpha);
+        let tint = meta
+            .and_then(|m| m.tint)
+            .map(|[light, dark]| if palette.dark { dark } else { light });
+        out.frame.blit(picture, dest, mask, clip, alpha, tint);
     }
     if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);

@@ -283,10 +283,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Gesture(t, _, kind) => self.gesture(t.node, t.generation, kind),
             Action::Hover(t, entered) => self.hover(t.node, entered),
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
-            Action::Dismiss(_, _, depth) => {
-                self.dismiss_menu(depth);
-                Ok(())
-            }
+            Action::Dismiss(_, _, depth) => self.dismiss_menu(depth),
             Action::Press(t) | Action::Menu(t, _) => self.press(t.node),
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {

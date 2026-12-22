@@ -58,6 +58,16 @@ pub trait Calls {
 
     fn cancel(&mut self, _key: u64) {}
 
+    /// Pump a linked worker on this thread. Return true if the engine has work
+    /// to run. Unclaimed calls go to `call`. Revocations stay with their owner.
+    #[cfg(feature = "linked-worker")]
+    fn service(&mut self, _session: &mut impl exact_core_engine::sources::SourceSession) -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
         None
@@ -228,6 +238,8 @@ pub struct Host<
     #[cfg(all(target_os = "linux", feature = "activities"))]
     pub(crate) activities: Option<Box<crate::desktop::activity::Service>>,
     calls: C,
+    #[cfg(feature = "linked-worker")]
+    issued: exact_core_engine::sources::IssuedSources,
     #[cfg(feature = "copy-output")]
     copy: Option<Box<dyn Fn(&str)>>,
     #[cfg(feature = "text-export")]
@@ -544,6 +556,15 @@ where
                 });
             }
             let commands = self.engine.drain_terminal_commands();
+            #[cfg(not(feature = "linked-worker"))]
+            let serviced = false;
+            #[cfg(feature = "linked-worker")]
+            let (calls, serviced) = {
+                let mut calls = calls;
+                let mut session = self.issued.turn(&mut self.engine, Some(&mut calls));
+                let serviced = self.calls.service(&mut session);
+                (calls, serviced)
+            };
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
                 self.ask(call, press && turn == 0);
@@ -551,8 +572,11 @@ where
             // What a function answered at once is here already; the rest arrives later.
             let mail = self.take_mail();
             self.deliveries += mail.len() as u64;
-            let quiet =
-                calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
+            let quiet = !serviced
+                && calls.is_empty()
+                && work.is_empty()
+                && commands.is_empty()
+                && mail.is_empty();
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -601,7 +625,7 @@ where
                 self.export_text(&commands);
             }
             for (name, arguments) in commands {
-                self.command(&name, &arguments);
+                self.command(&name, &arguments)?;
             }
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
@@ -672,7 +696,7 @@ where
             if self.native_aim.is_none() {
                 for (&node, offset) in &mut self.scroll {
                     if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
+                        offset[1] = top as f32;
                     }
                 }
             }
@@ -735,7 +759,19 @@ where
 
     /// How many calls the app's functions have yet to answer.
     pub fn unanswered(&self) -> usize {
-        self.asked.len()
+        #[cfg(feature = "linked-worker")]
+        let linked = self.issued.pending(&self.engine);
+        #[cfg(not(feature = "linked-worker"))]
+        let linked = 0;
+        self.asked.len() + linked
+    }
+
+    pub fn calls(&self) -> &C {
+        &self.calls
+    }
+
+    pub fn calls_mut(&mut self) -> &mut C {
+        &mut self.calls
     }
 
     fn acknowledgement(&self, revision: u64) -> Acknowledgement {
@@ -764,7 +800,7 @@ where
     }
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
-        if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat) {
+        if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat)? {
             return Ok(self.after());
         }
         if let Some(name) = key.name() {
@@ -1006,18 +1042,28 @@ where
         })
     }
 
-    fn menu_back(&mut self, repeat: bool) -> bool {
+    fn menu_back(&mut self, repeat: bool) -> Result<bool, String> {
         let depth = self.menus.stack.len();
         if depth > 0 && !repeat {
-            self.dismiss_menu(depth - 1);
+            self.dismiss_menu(depth - 1)?;
         }
-        depth > 0
+        Ok(depth > 0)
     }
 
-    pub(crate) fn dismiss_menu(&mut self, depth: usize) {
+    pub(crate) fn dismiss_menu(&mut self, depth: usize) -> Result<(), String> {
+        self.close_menu(depth)?;
+        self.settle()
+    }
+
+    fn close_menu(&mut self, depth: usize) -> Result<(), String> {
+        let Some(binding) = self.menus.stack.get(depth) else {
+            return Ok(());
+        };
+        let root = binding.root.node;
         self.menus.dismiss(depth);
         self.project_panes();
         self.stale = true;
+        self.engine.terminal_dialog_event(root, false)
     }
 
     fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {
@@ -1047,33 +1093,6 @@ where
         field_value(&self.snapshot, &self.companion, &self.typed, node)
     }
 
-    /// Give the field `node` the text `text`, as typing it would.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.nodes.get(&field).is_some_and(read_only)
-        {
-            return;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.clone());
-        }
-        self.typed.insert(field, text.clone());
-        self.stale = true;
-        self.posted = true;
-        self.engine.post(Event::Text { node: field, text });
-    }
-
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) fn size_images(
         &mut self,
@@ -1093,6 +1112,12 @@ where
     /// Use `pictures` as the app's pictures: each image the scene holds shows the picture
     /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
     /// when it has a new picture, and the session asks for it as it settles.
+    /// Give this session immutable bundled artwork. A live picture provider is optional.
+    pub fn bundled_pictures(&mut self, pictures: HashMap<String, Picture>) {
+        self.given = pictures;
+        self.stale = true;
+    }
+
     pub fn pictures_with(&mut self, pictures: Pictures) {
         self.pictures = Some(pictures);
         self.refresh();

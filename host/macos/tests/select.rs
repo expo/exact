@@ -672,13 +672,21 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             "text:\n      text \"A\" href=\"https://example.test/\"\n      text \"B\"",
             true,
         ),
+        (
+            "text:\n      text \"A\" role=\"custom link\" press=choose\n      text \"B\"",
+            true,
+        ),
         (r#"text "**Updated**" markup="markdown""#, true),
         (r#"text "Today" markup="none""#, false),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let plan = contract::compile(&format!(
+            "component App:\n  state chosen = false\n  action choose:\n    chosen = true\n  view:\n    {view}\n"
+        ))
+        .unwrap();
         for release in [false, true] {
             let features = select_for_plan(&plan, &config, release);
             assert_eq!(features.inline_paragraphs, expected);
+            assert_eq!(features.hrefs, view.contains("href="));
             let reader = view.contains("markdown");
             assert_eq!(features.archive_plan.markdown_runs, reader);
             if reader {
@@ -695,7 +703,7 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             );
             assert_eq!(
                 links.contains(include_str!("../swift/InlineLinks.swift")),
-                expected && view.contains("href="),
+                expected && (view.contains("href=") || view.contains("custom link")),
                 "{view}"
             );
             assert_eq!(

@@ -1161,6 +1161,28 @@ pub(crate) fn url_for<'a>(plan: &Plan, source: &'a str) -> std::borrow::Cow<'a, 
     url(source)
 }
 
+pub(crate) fn image_runtime(plan: &Plan) -> String {
+    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
+}
+pub(crate) fn media_runtime(plan: &Plan) -> String {
+    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
+}
+fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
+    if plan.facts.asset_urls.is_empty() {
+        return base;
+    }
+    let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
+    let table = crate::sanitize::escape_inline_script(&urls);
+    let guard = base.replacen(
+        "return s;}",
+        &format!(
+            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+        ),
+        1,
+    );
+    format!("const {name}={table};{guard}")
+}
+
 #[cfg(test)]
 #[path = "assets_tests.rs"]
 mod tests;

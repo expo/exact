@@ -9,7 +9,8 @@ use crate::keymap;
 use crate::keys::{Held, Keys};
 use crate::paint::field_value;
 use exact_core_engine::{CoreEngine, DataPath};
-use exact_scene::Kind;
+use exact_engine_api::{Engine, Event, ShownInputs, Verdict};
+use exact_scene::{Kind, Target};
 
 impl<
         C: Calls,
@@ -22,6 +23,75 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    /// Deliver text from an acknowledged control. Another keystroke may arrive
+    /// on the same frame before the first edit appears on screen.
+    pub fn enter_shown(&mut self, target: Target, text: String) -> Result<bool, String> {
+        let node = target.node;
+        if !self.snapshot.accepts_target(&target) || !self.writable(node) {
+            return Ok(false);
+        }
+        let identity = self.engine.shown_identity();
+        let event = Event::Text {
+            node,
+            text: text.clone(),
+        };
+        if self
+            .engine
+            .post_shown(identity, target.revision, target.generation, event)
+            != Verdict::Queued
+        {
+            return Ok(false);
+        }
+        self.queue_text(node, text);
+        self.settle()?;
+        Ok(true)
+    }
+
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        self.engine.field_edit_queued(target)
+    }
+
+    /// Give the field `node` the text `text`, as typing it would.
+    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
+        self.type_text(node, text);
+        self.settle()
+    }
+
+    fn writable(&self, node: u32) -> bool {
+        self.editable(node)
+            && self.enabled(node)
+            && !self.inert(node)
+            && !self
+                .companion
+                .nodes
+                .get(&node)
+                .and_then(|m| m.preferences.as_ref())
+                .is_some_and(|p| p.read_only)
+    }
+
+    pub(super) fn type_text(&mut self, node: u32, text: String) {
+        if self.writable(node) {
+            self.engine.post(Event::Text {
+                node,
+                text: text.clone(),
+            });
+            self.queue_text(node, text);
+        }
+    }
+
+    fn queue_text(&mut self, node: u32, text: String) {
+        if let Some(e) = self
+            .editor
+            .as_mut()
+            .filter(|e| e.field.node == node && e.initial.is_some())
+        {
+            e.changed = Some(text.clone());
+        }
+        self.typed.insert(node, text);
+        self.stale = true;
+        self.posted = true;
+    }
+
     /// Focus events share the input queue with text changes. A blur
     /// belongs to the edit that started it, even if the field survives.
     pub fn editor_focus(&mut self, field: Editor, entered: bool) -> Result<(), String> {
@@ -228,7 +298,7 @@ where
             return Ok(self.after());
         }
         let back = name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control);
-        if (back || name == "Escape") && self.menu_back(repeat) {
+        if (back || name == "Escape") && self.menu_back(repeat)? {
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));

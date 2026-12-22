@@ -9,8 +9,14 @@ pub(super) enum Aim {
     Row(Vec<Value>, Option<(u32, u32)>),
 }
 
-impl<C: Calls, H: Http, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    Host<C, H, DATA, EDITS, ROUTES, SELECT>
+impl<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
@@ -124,12 +130,8 @@ where
     }
 
     pub(super) fn refresh_navigation(&mut self) {
-        let navigation = crate::navigation::Navigation::read(
-            &self.snapshot,
-            &self.companion,
-            self.engine.selected_tab_orders(),
-            self.palette(),
-        );
+        let navigation =
+            crate::navigation::Navigation::read(&self.snapshot, &self.companion, self.palette());
         if (navigation.visit, &navigation.panels)
             != (self.navigation.visit, &self.navigation.panels)
         {
@@ -155,19 +157,19 @@ where
         }
     }
 
-    pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
+    pub(super) fn command(&mut self, name: &str, arguments: &[Value]) -> Result<(), String> {
         #[cfg(feature = "range-text")]
         if self.native_aim.is_none() && name == "setRangeText" {
             use exact_core_engine::EditorCommand;
             if let Some((id, EditorCommand::Replace(edit))) = EditorCommand::read(name, arguments) {
                 self.aimed.push(Aim::Replace(id, edit));
             }
-            return;
+            return Ok(());
         }
         #[cfg(feature = "commands")]
         if let Some((id, edit)) = exact_core_engine::EditorCommand::read(name, arguments) {
             self.aimed.push(Aim::Element(Aimed::Edit(edit), id));
-            return;
+            return Ok(());
         }
         let word = |at: usize| arguments.get(at).and_then(Value::as_str);
         match (name, word(0)) {
@@ -192,7 +194,16 @@ where
             ("preventDefault", _) => self.prevented = true,
             ("close", None | Some("")) => self.closed = true,
             ("close", Some(dialog)) => {
-                self.engine.close_terminal_modal_silently(dialog);
+                let menu = self.menus.stack.iter().rposition(|b| {
+                    let root = self.companion.nodes.get(&b.root.node);
+                    root.and_then(|m| m.id.as_deref()) == Some(dialog)
+                });
+                if let Some(depth) = menu {
+                    self.close_menu(depth)?;
+                    self.posted = true;
+                } else {
+                    self.engine.close_terminal_modal_silently(dialog);
+                }
             }
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
@@ -211,6 +222,7 @@ where
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// A seek names a unique element in the committed action's input frame.

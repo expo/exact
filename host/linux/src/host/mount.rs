@@ -97,6 +97,8 @@ where
             #[cfg(feature = "paired-arrows")]
             defer_replies: false,
             asked: HashMap::new(),
+            #[cfg(feature = "linked-worker")]
+            issued: Default::default(),
             calls_asked: 0,
             size,
             snapshot: Snapshot::default(),

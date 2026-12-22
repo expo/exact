@@ -7,7 +7,7 @@ use exact_apple_tool::selection::appkit::{
 };
 use exact_apple_tool::{
     build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
-    selection,
+    selection::{self, has_role},
 };
 use exact_core_plan::{presentation, BindingKey};
 use exact_plan::Plan;
@@ -256,6 +256,7 @@ selection_flags! {
         text_selection: true = exact_core_plan::uses_text_selection,
         paragraph_links: true,
         inline_paragraphs: true,
+        inline_links: true,
         transform: true @hint,
         fades: true @hint = exact_core_link::plan_uses_animations,
         transitions: true,
@@ -648,6 +649,7 @@ pub(crate) fn select_with_modules(
     s.spring_links = has_prop(PropId::Springload);
     s.paragraph_links = markdown_reader && presentation::uses_paragraph_links(plan);
     s.inline_paragraphs = markdown_reader || selection::inline_paragraphs(plan);
+    s.inline_links = s.inline_paragraphs && (s.hrefs || has_role(plan, exact_scene::Role::Link));
     s.prewarm_reader = s.webview && config.prewarm_reader;
     s.reader_messages = crate::reader::listeners(plan, exact_plan::EventKind::Message);
     s.reader_closes = crate::reader::listeners(plan, exact_plan::EventKind::Close);
@@ -656,10 +658,4 @@ pub(crate) fn select_with_modules(
     s.workspace = config.workspace.is_some();
     s.styled_measure = !s.no_std;
     s
-}
-
-fn has_role(plan: &Plan, role: exact_scene::Role) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.is_prop(PropId::AccessibilityRole) && b.direct_text(plan).is_none_or(|r| r == role.name())
-    })
 }

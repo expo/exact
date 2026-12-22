@@ -187,6 +187,118 @@ async function compose(cdp, value) {
   await cdp.send('Input.imeSetComposition', {text:value,selectionStart:value.length,selectionEnd:value.length});
 }
 for (const mode of ['release','development']) {
+  test(`${mode} a stale press cannot activate a button or move focus`, async () => {
+    const source = `component App:
+  state locked = false
+  state heard = ""
+  action toggle:
+    locked = !locked
+  action tap(id: string):
+    heard = heard + id
+  view:
+    column:
+      button "Keep" press=tap("B") testId="b"
+      if locked:
+        button "Confirm" press=tap("C") testId="confirm"
+      button "Remove" press=tap("A") destructive=true disabled=locked testId="a"
+      button "Toggle" press=toggle testId="toggle"
+      text heard testId="log"
+`;
+    await drive(chromium, publish('enable', mode, source), async page => {
+      const toggle = () => page.getByTestId('toggle').evaluate(n => n.click());
+      const a = page.getByTestId('a');
+      for (const button of [a, page.getByTestId('b')]) {
+        await button.hover();
+        await page.mouse.down();
+        await toggle();
+        expect(await a.isDisabled()).toBe(true);
+        await toggle();
+        await page.mouse.up();
+      }
+      expect(await text(page, 'log')).toBe('B');
+      await toggle();
+      const timestamp = await page.evaluate(() => (performance.timeOrigin + performance.now()) / 1000);
+      await toggle();
+      const {x,y,width,height} = await a.boundingBox();
+      const touchPoints = [{x:x+width/2, y:y+height/2}];
+      const cdp = await page.context().newCDPSession(page);
+      const down = timestamp => cdp.send('Input.dispatchTouchEvent', {type:'touchStart', timestamp, touchPoints});
+      const up = () => cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+      await down(timestamp);
+      await up();
+      expect(await text(page, 'log')).toBe('B');
+      await down();
+      await toggle(); // Confirm now occupies the original touch point.
+      await page.getByTestId('b').focus();
+      await up();
+      await page.keyboard.press('Space');
+      expect(await text(page, 'log')).toBe('BB');
+      await down();
+      await up();
+      expect(await text(page, 'log')).toBe('BBC');
+      await toggle();
+      await a.click();
+      await a.press('Enter');
+      expect(await text(page, 'log')).toBe('BBCAA');
+    });
+  });
+  test(`${mode} a textarea can report a composition when its text stays the same`, async () => {
+    const source = `component App:
+  state shown = true
+  state log = ""
+  state draft = ""
+  action edit(name: string, value: string, e: InputEvent):
+    log = log + name + (e.isComposing ? "~" : "=") + value + "|"
+    if name=="a":
+      draft = value
+  action plain(value: string):
+    log = log + "c=" + value + "|"
+  action retire:
+    shown = false
+  view:
+    column:
+      if shown:
+        textarea value=draft reportComposition=true input=edit("a") aria-label="Draft" testId="field"
+      textarea input=edit("b") aria-label="Note" testId="note"
+      textarea input=plain aria-label="Memo" testId="memo"
+      button "Hide" press=retire testId="hide"
+      text log testId="log"
+`;
+    await drive(chromium, publish('report', mode, source), async page => {
+      const cdp = await page.context().newCDPSession(page);
+      let log = '';
+      const heard = async edits => expect(await text(page, 'log')).toBe(log += edits);
+      await field(page).focus();
+      await compose(cdp, '字');
+      await heard('a~|a~字|');
+      await page.keyboard.insertText('字');
+      await heard('a=字|');
+      await compose(cdp, 'ni');
+      await page.keyboard.insertText('你');
+      await heard('a~字|a~字ni|a~字你|a=字你|');
+      await compose(cdp, 'shi');
+      await compose(cdp, '');
+      await heard('a~字你|a~字你shi|a~字你|a=字你|');
+      await compose(cdp, '好');
+      await page.getByTestId('note').focus();
+      await heard('a~字你|a~字你好|a=字你好|');
+      expect(await field(page).inputValue()).toBe('字你好');
+      await compose(cdp, '安');
+      await page.keyboard.insertText('安');
+      await page.getByTestId('memo').focus();
+      await compose(cdp, '好');
+      await page.keyboard.insertText('好');
+      await heard('b~安|c=好|');
+      await field(page).focus();
+      await field(page).press('End');
+      const retired = await field(page).elementHandle();
+      await compose(cdp, 'x');
+      await page.getByTestId('hide').evaluate(n => n.click());
+      await field(page).waitFor({state:'detached'});
+      await retired.evaluate(n => n.dispatchEvent(new CompositionEvent('compositionend')));
+      await heard('a~字你好|a~字你好x|');
+    });
+  });
   test(`1 ${mode} key wiring crosses the control classes`, async () => {
     const failures = [];
     for (const [kind, sibling] of [

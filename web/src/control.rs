@@ -403,6 +403,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
 #[derive(Clone, Default)]
 pub(crate) struct Hooks {
     input_detail: bool,
+    report_composition: bool,
     selected: bool,
     retired_events: bool,
     unread: bool,
@@ -592,6 +593,10 @@ impl Hooks {
                 hooks.text_multi |= node.handlers.len > 1;
                 hooks.change_only_text |= change && !input;
                 hooks.bound_change |= change && props::has_prop(plan, site, PropId::Value);
+                hooks.report_composition |= input
+                    && props::binding(plan, site, PropId::ReportComposition)
+                        .and_then(|b| crate::plan::scalar_literal(plan, b.expr))
+                        == Some(exact_plan::Value::Bool(true));
                 let reader = match events().position(|kind| kind == Input) {
                     Some(index) if node.handlers.len > 1 => text::Reader::Multi(index),
                     Some(_) => text::Reader::Single,
@@ -976,12 +981,15 @@ impl Hooks {
         #[rustfmt::skip]
         let editor = (self.text || self.editable).then(|| compact_parts(include_str!("control/editor.js"), &[
             ("editor-input", &editor_input),
+            ("report", pick(self.report_composition, "const report=n.hasAttribute('data-exact-report-composition');")),
             ("ime", self.retire_ime(!self.ordinary && adopting)),
             ("start-live", &start_live),
             ("end-live", &end_live),
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
             ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
+            ("report-start", pick(self.report_composition, "if(report){n._heard=undefined;controlRun(n,new InputEvent('input'),n._input);}")),
+            ("report-end", pick(self.report_composition, "if(report){n._heard=undefined;n.composing=false;}")),
             ("commit", &commit),
             ("debt", &debt),
             ("settle", &settle),

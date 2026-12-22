@@ -255,7 +255,7 @@ extension SessionView {
         node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
       else { return nil }
       if hasCommandPresentation(node, in: snapshot) { return node }
-      guard MacInlineRuns.enabled, macosHasHrefs, let link = views[id] as? SceneLinkTextView
+      guard MacInlineRuns.enabled, let link = views[id] as? SceneLinkTextView
       else { return nil }
       if let mouse { return contentHit(at: mouse.locationInWindow) === link ? node : nil }
       return link.accessibilityFrame().isEmpty ? nil : node

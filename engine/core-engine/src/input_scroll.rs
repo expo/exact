@@ -116,7 +116,8 @@ where
     #[cfg(feature = "display-list-seek")]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
         let (session, id) = self.mounted_node(node)?;
-        Some(session.observed_window_position(id)?.0)
+        let (offset, max) = session.window_position(id)?;
+        Some(offset.min(max))
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row

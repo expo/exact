@@ -282,7 +282,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     {
         entries.history = Some(Box::new(crate::input::wheel::History::new(&router)));
     }
-    #[cfg(exact_native)]
     let selected = routes
         .table
         .routes
@@ -308,13 +307,13 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             order: order as u32,
             presentation: scene_presentation(item.presentation) as u32,
             column: item.column.into(),
+            presented_stack: selected.map_or(0, |_| item.presented_stack),
             modal_group,
             ..Default::default()
         };
         #[cfg(exact_native)]
         {
             if selected.is_some() {
-                row.presented_stack = item.presented_stack;
                 row.order = item.order;
             }
             let pushed = if modal_group == 0 {
@@ -357,7 +356,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                     route: ph_route,
                     column: ph_col.into(),
                     presentation: Presentation::Push as u32,
-                    #[cfg(exact_native)]
                     presented_stack: selected.map_or(0, |idx| idx as u32 + 1),
                     ..Default::default()
                 };

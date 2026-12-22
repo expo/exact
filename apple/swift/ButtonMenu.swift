@@ -15,10 +15,23 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
     if button.showsMenuAsPrimaryAction {
       button.showsMenuAsPrimaryAction = false
       button.menu = nil
+      if #available(iOS 17, *) { button.accessibilityValueBlock = nil }
     }
     return
   }
   if button.showsMenuAsPrimaryAction { return }
+  if #available(iOS 17, *) {
+    button.accessibilityValueBlock = { [weak host, weak button] in
+      guard let scene = host?.snapshot, let button, let id = UInt32(exactly: button.tag),
+        let target = menuTarget(scene, id)
+      else { return nil }
+      return scene.children(target).first { child in
+        let state: ExactSceneAuthored? = scene.row(child, .authored)
+        return scene.role(child) == .menuitemradio
+          && (state?.state ?? 0) & (SceneState.displayNone | SceneState.checked) == SceneState.checked
+      }.map { scene.name($0) }
+    }
+  }
   let deferred = UIDeferredMenuElement.uncached { [weak host, weak button] complete in
     complete(buttonMenuElements(host, button))
   }
@@ -34,7 +47,7 @@ func buttonMenuElements(_ host: SessionView?, _ button: SceneButton?) -> [UIMenu
     let target = menuTarget(snapshot, id), let menu = snapshot.node(target)
   else { return [] }
   let opening = snapshot.header
-  return menuElements(host, snapshot, menu, allowsGroup: false) { [weak host, weak button] live in
+  return menuElements(host, snapshot, menu, allowsGroup: false, trigger: id) { [weak host, weak button] live in
     guard let host, let button, button.isEnabled, host.views[id] === button,
       live.header.session == opening.session, live.header.generation == opening.generation
     else { return false }
@@ -49,6 +62,7 @@ typealias MenuSelection =
 func menuElements(
   _ host: SessionView, _ snapshot: Snapshot, _ menu: ExactSceneNode,
   allowsGroup: Bool = true, pop: MenuSelection? = nil,
+  trigger: UInt32? = nil, barImage: UIImage? = nil,
   valid: @escaping @MainActor (Snapshot) -> Bool
 ) -> [UIMenuElement] {
   snapshot.children(menu.node).compactMap { child -> UIMenuElement? in
@@ -66,7 +80,26 @@ func menuElements(
       row.flags & SceneFlag.disabled == 0 && (row.flags | menu.flags) & SceneFlag.authoredInert == 0
       && (pop != nil || snapshot.acceptsTarget(child, generation: row.generation))
     let title = snapshot.name(child)
-    let image = menuSymbol(host, snapshot, child)
+    // A text-only choice can reuse matching trigger artwork. Snapshot the
+    // current face on opening so badges and clipping follow the live view.
+    let lines = title.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+    let label = String(lines[0])
+    func triggerImage() -> UIImage? {
+      guard let trigger, !label.isEmpty, snapshot.children(child).count == 1 else { return nil }
+      if let barImage {
+        return snapshot.children(trigger).contains { snapshot.name($0) == label } ? barImage : nil
+      }
+      guard let parent = UInt32(exactly: snapshot.parent(trigger)),
+        let art = snapshot.children(parent).first(where: {
+          snapshot.role($0) == .group && snapshot.name($0) == label
+        }), let view = host.views[art], let button = host.views[trigger],
+        !view.bounds.isEmpty, view.convert(view.bounds, to: button).intersects(button.bounds)
+      else { return nil }
+      return UIGraphicsImageRenderer(bounds: view.bounds).image {
+        view.layer.render(in: $0.cgContext)
+      }.withRenderingMode(.alwaysOriginal)
+    }
+    let image = menuSymbol(host, snapshot, child) ?? triggerImage()
     @MainActor func current(_ live: Snapshot) -> Bool {
       guard let owner: ExactSceneDialogPart = live.row(child, .dialogpart),
         owner.owner == menu.node, owner.part == 4, owner.style == part.style,
@@ -103,12 +136,16 @@ func menuElements(
       else { return }
       host.nativeInput(target, .activate)
     }
-    return UIAction(title: title, image: image, attributes: attributes, state: checked ? .on : .off)
-    {
+    let action = UIAction(
+      title: label, image: image, attributes: attributes, state: checked ? .on : .off
+    ) {
       [weak host] _ in
       guard enabled, let host else { return }
       if let pop { return pop(host, deliver) }
       deliver(host)
     }
+    action.accessibilityIdentifier = host.testIdentifier(child)
+    if lines.count == 2 { action.subtitle = String(lines[1]) }
+    return action
   }
 }

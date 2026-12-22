@@ -487,3 +487,30 @@ fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
         );
     }
 }
+
+#[test]
+fn native_field_accepts_an_edit_burst_and_refuses_a_recycled_control() {
+    fn target(host: &Host, id: &str) -> exact_scene::Target {
+        let node = host.find(id).unwrap();
+        let scene = host.snapshot();
+        exact_scene::Target::new(
+            scene.header.revision,
+            node,
+            scene.item(node).unwrap().node.generation,
+        )
+    }
+    let mut host = boot(&FORM.replace("input aria-label", "input readonly=true aria-label"));
+    host.frame().unwrap();
+    let field = target(&host, "name");
+    for value in ["東", "東京"] {
+        assert!(host.enter_shown(field, value.into()).unwrap());
+    }
+    let mut stale = field;
+    stale.generation += 1;
+    for refused in [stale, target(&host, "note"), target(&host, "save")] {
+        assert!(!host.enter_shown(refused, "late".into()).unwrap());
+    }
+    host.frame().unwrap();
+    assert_eq!(host.field_text(field.node), "東京");
+    assert_eq!(text(&host, "shown"), "東京");
+}

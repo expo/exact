@@ -524,10 +524,16 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && plan.code_at(left.subject) == plan.code_at(right.subject)
     };
     let names = |id, root| same_guard(id, root) && expr(id, Popovertarget) == expr(root, Id);
+    let labelled = |id| match child_ids(id) {
+        &[label] => text_label(id, label),
+        &[image, label] => {
+            plan.node(image).node_type == NodeType::Image as u8
+                && plan.node(image).parent == Some(id)
+                && text_label(id, label)
+        }
+        _ => false,
+    };
     let choice = |id: NodesId, root| {
-        let &[label] = child_ids(id) else {
-            return false;
-        };
         button(id)
             && match word(id, AccessibilityRole).as_deref() {
                 Some("menuitemradio") => has(id, AccessibilityChecked),
@@ -538,7 +544,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 || word(root, Id).is_some_and(|s| word(id, Popovertarget) == Some(s)))
             && word(id, Popovertargetaction).is_some_and(|s| is_popover_hide_action(&s))
             && handles(&plan.node(id), EventKind::Press)
-            && text_label(id, label)
+            && labelled(id)
     };
     let opener = |id, root| {
         button(id)
@@ -611,15 +617,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 {
                     return None;
                 }
-                let mut labels = children(id);
-                let mut label = labels.next()?;
-                if plan.node(label).node_type == NodeType::Image as u8 {
-                    if plan.node(label).parent != Some(id) {
-                        return None;
-                    }
-                    label = labels.next()?;
-                }
-                if !text_label(id, label) || labels.next().is_some() {
+                if !labelled(id) {
                     return None;
                 }
                 let n = plan.node(id);

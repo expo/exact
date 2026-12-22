@@ -16,6 +16,8 @@ pub(crate) struct Window {
     pub document: bool,
     pub measured: bool,
     padded: bool,
+    follow: Option<bool>,
+    end_padding: bool,
     pub pins: bool,
     keep: Option<exact_plan::Code>,
     estimate: Option<exact_plan::Code>,
@@ -56,6 +58,8 @@ impl Window {
         }
         let mixed = |fact: fn(&Window) -> bool| windows(plan).values().any(|w| !fact(w));
         for (selected, property) in [
+            (self.follow == Some(true), ",windowFollow:true"),
+            (self.end_padding, ",windowEndPadding:true"),
             (self.padded, ",windowPadded:true"),
             (
                 self.document && mixed(|w| w.document),
@@ -259,7 +263,13 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         patch_items,
         &|p, pa, ar, d, f| descendants(p, pa, ar, d, &|n, dep| f(n, dep)),
     );
+    let follow = prop(node, PropId::ScrollFollowEnd)
+        .filter(|_| !document)
+        .and_then(|v| v.as_bool());
+    let end_padding = follow == Some(true) && has_style(node, PaddingBottom);
     Some(Window {
+        follow,
+        end_padding,
         pitch,
         port,
         document,
@@ -338,6 +348,12 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// Other sites retain their refusal. An attribute alone cannot position a list.
+pub(crate) fn owns_placement(plan: &Plan, site: usize, prop: PropId) -> bool {
+    prop == PropId::ScrollFollowEnd
+        && pitch(plan, NodesId(site as u32)).is_some_and(|w| w.follow.is_some())
 }
 
 pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
@@ -543,6 +559,7 @@ window_flags! {
     measured_document => window.measured && window.document,
     measured_element => window.measured && !window.document,
     padded => window.padded,
+    tail => window.follow == Some(true),
     pins => window.pins,
     keep => window.keep.is_some(),
     resize_pitch => window.estimate.is_some(),
@@ -717,6 +734,10 @@ pub(crate) fn runtime(
     );
     // Window offsets are relative to the first row. Only DOM reads and writes
     // include the gap between the top of the scrollport and the rail.
+    let tail = when(selection.tail);
+    let choose_end = tail("if(state.tail)offset=state.tail.offset(state,offset,height);");
+    let observe = tail("state.tail?.observe();");
+    let placed = tail("state.tail?.placed();");
     let padded = when(selection.padded);
     let inset = padded("-(state.inset??0)");
     let padding = padded("+(state.inset??0)");
@@ -784,7 +805,10 @@ pub(crate) fn runtime(
     };
     // A retained key must move inside the last index unless the list grows.
     // Remember the transition here; two accepted turns can precede one band.
-    let rearm = pick(selection.end, "const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;");
+    let rearm = pick(
+        selection.end,
+        "const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;",
+    );
     #[rustfmt::skip]
     let mut source = crate::control_emission::parts(
         include_str!("list-window.js"),
@@ -819,6 +843,11 @@ pub(crate) fn runtime(
             ("make-extent", pick(selection.proven, "offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),")),
             ("item-selection", if mixed_items { "patchItems:row.windowPatch," } else { "" }),
             ("padding-selection", padded("padded:row.windowPadded,")),
+            ("tail", tail("tail:windowTail(row,port),")),
+            ("observe-tail", observe),
+            ("note-scroll", observe),
+            ("choose-end", choose_end),
+            ("placed", placed),
             ("read-padding", padded("state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;")),
             ("recycle-selection", lazy_parts.recycle_selection),
             ("close-scopes", &lazy_parts.close_scopes),
@@ -854,7 +883,7 @@ pub(crate) fn runtime(
                 } else {
                     "offset=state.restore(offset,actual-top,placing);"
                 };
-                format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
+                format!("{restore}if(placing){{{choose_end}if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}{placed}return;}}")
             } else {
                 String::new()
             }),
@@ -1027,6 +1056,7 @@ pub(crate) fn runtime(
             baked || selection.scroll || selection.keep,
             include_str!("list-window-item.js"),
         ),
+        (selection.tail, include_str!("list-window-end.js")),
         (selection.scroll, include_str!("list-window-scroll.js")),
         (selection.keep, include_str!("list-window-keep.js")),
         (intersection, include_str!("list-window-intersection.js")),
@@ -1136,10 +1166,34 @@ pub(crate) fn runtime(
         let extent = crate::control_emission::parts(
             &template,
             &[
-                ("pitch-binding", if selection.resize_pitch {"let"}else{"const"}),
-                ("apply-pitch",if selection.resize_pitch {"if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}"}else{""}),
-                ("width-parameter", if direct_width { "" } else { "widthTarget," }),
-                ("width-target", if direct_width { measured_port } else { "widthTarget" }),
+                (
+                    "pitch-binding",
+                    if selection.resize_pitch {
+                        "let"
+                    } else {
+                        "const"
+                    },
+                ),
+                (
+                    "apply-pitch",
+                    if selection.resize_pitch {
+                        "if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}"
+                    } else {
+                        ""
+                    },
+                ),
+                (
+                    "width-parameter",
+                    if direct_width { "" } else { "widthTarget," },
+                ),
+                (
+                    "width-target",
+                    if direct_width {
+                        measured_port
+                    } else {
+                        "widthTarget"
+                    },
+                ),
                 ("indexed-rows", keep("state.indexed=")),
                 ("fresh-heights", fresh_only("const fresh=new Set();")),
                 ("clear-fresh", fresh_only("fresh.clear();")),

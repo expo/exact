@@ -237,6 +237,7 @@ impl Lowerer<'_> {
         };
         let expanded = &*expanded;
         decorations::check_field(tag, expanded)?;
+        crate::fields::check_report_composition(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;

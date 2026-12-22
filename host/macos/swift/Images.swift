@@ -327,7 +327,7 @@ final class MacImageLoader {
 
 /// Native macOS layer-backed image view supporting remote HTTP(S), bundled `Resources/assets/`,
 /// SF Symbols (`symbol:sf/<name>`), all 5 `object-fit` modes, tinting, and `RowRecycle`.
-final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
+class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   var nodeId: UInt32
   var incarnation: UInt64 = 1
@@ -360,6 +360,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var symbolDrawing: SymbolDrawing?
   private var lastSymbolBounds: CGSize { symbolDrawing?.size ?? .zero }
   var axHidden = false
+  private var catalog: NSImage?
+  private var isVector: Bool { kind == 2 || catalog != nil }
   private let imageLayer = CALayer()
   weak var edgeBinding: NSLayoutConstraint?
   private var backdrop: NSView?
@@ -418,9 +420,19 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     layer?.addSublayer(imageLayer)
   }
 
+  /// For host-owned views whose caller controls decoding and revocation.
+  func displayBitmap(_ image: CGImage?, cover: Bool) {
+    precondition(loader == nil)
+    fit = cover ? 3 : 2
+    updateClip()
+    currentImage = image
+    applyImageLayer()
+  }
+
   private func clearImage() {
     incarnation &+= 1
     if let (url, ticket) = interest { loader?.cancel(url, ticket) }
+    catalog = nil
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
   }
@@ -429,7 +441,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     (imageEdges, nodeId) = (0, newId)
     // A finished bundled raster is immutable, unlike a file the app wrote. The new row still
     // owns a fresh size report, even if both nodes had the same generation.
-    if kind == 1, !loadingRaster, currentImage != nil, renderedTint == nil,
+    if kind == 1, !isVector, !loadingRaster, currentImage != nil, renderedTint == nil,
       !source.utf8.starts(with: "app:/".utf8),
       let next = bundledSource(), source.utf8.elementsEqual(next.utf8)
     {
@@ -458,7 +470,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     onNatural: ((CGSize?) -> Void)?
   ) {
     (self.onNatural, self.tintColor, symbolAppearance) = (
-      onNatural, tint, kind == 2 ? drawing : nil
+      onNatural, tint, drawing
     )
     if imageGeneration != generation {
       (imageGeneration, needsMeasurement) = (generation, true)
@@ -479,13 +491,16 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if changed {
       clearImage()
       (self.loader, self.source, self.kind) = (loader, source, kind)
+      if kind == 1, !source.isEmpty, !source.contains("/"), !source.contains(".") {
+        catalog = Bundle.main.image(forResource: NSImage.Name(source))
+      }
     }
     if source.isEmpty {
       if changed { onNatural?(nil) }
       return
     }
     displayScale = scale
-    if kind == 2 {
+    if isVector {
       (requestedPointSize, requestedWeight) = (
         symbolPointSize ?? NSFont.systemFontSize, symbolWeight
       )
@@ -589,7 +604,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     var cfg = NSImage.SymbolConfiguration(pointSize: drawing.pointSize, weight: drawing.weight)
     if let paint = drawing.paint { cfg = cfg.applying(paint) }
     guard
-      let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
+      let img = catalog ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
         .withSymbolConfiguration(cfg)
     else {
       if currentImage == nil { onNatural?(nil) }
@@ -597,12 +612,12 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
     let refSize = drawing.size
     let targetSize = refSize.width > 1 && refSize.height > 1 ? refSize : img.size
-    // Untinted template SF Symbols default to adaptive light/dark foreground ink instead of
-    // hard black so they remain legible in dark mode (`Wave 3b Bug #6`).
-    let effectiveTint =
-      drawing.tint
-      ?? (drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ? Self.darkSymbolInk : Self.lightSymbolInk)
+    // Preserve untinted catalog colors. Only SF Symbols default to adaptive ink.
+    var effectiveTint = drawing.tint
+    if catalog == nil && effectiveTint == nil {
+      effectiveTint = drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? Self.darkSymbolInk : Self.lightSymbolInk
+    }
     if let cg = symbolBitmap(
       img, size: targetSize, tint: drawing.paint == nil ? effectiveTint : nil)
     {
@@ -650,7 +665,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     super.layout()
     updateDisplayScale()
     edgeLayers?.layout(self)
-    if kind == 2 && !source.isEmpty && bounds.width > 1 && bounds.height > 1
+    if isVector && !source.isEmpty && bounds.width > 1 && bounds.height > 1
       && (bounds.size != lastSymbolBounds || displayScale != symbolDrawing?.scale)
     {
       renderSymbol(source, tint: tintColor, hintSize: bounds.size)
@@ -691,7 +706,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private func applyImageLayer() {
     if imageLayer.frame != bounds { imageLayer.frame = bounds }
     // The layer already holds the tinted pixels. Layout only changes how they fit.
-    if let cg = currentImage, kind != 2, let tint = tintColor?.cgColor {
+    if let cg = currentImage, !isVector, let tint = tintColor?.cgColor {
       if renderedTint != tint || imageLayer.contents == nil {
         let result = tintedRasterImage(cg, tint: tint)
         imageLayer.contents = result
@@ -705,7 +720,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       fit == 4
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
     // At natural size each raster pixel occupies one point, including on Retina.
-    let nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    let nextScale = usesCenter && !isVector ? 1.0 : displayScale
     if layerScale != nextScale {
       imageLayer.contentsScale = nextScale
       layerScale = nextScale

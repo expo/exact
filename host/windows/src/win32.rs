@@ -176,7 +176,15 @@ unsafe fn window(
         return Err(error("SetThreadDpiAwarenessContext"));
     }
     let sized = |hwnd| initial_size(hwnd).and_then(|()| pump(hwnd));
-    with_window_class(proc, w!("ExactWindow"), w!("Exact"), style, INITIAL, sized)
+    with_window_class(
+        proc,
+        w!("ExactWindow"),
+        0,
+        w!("Exact"),
+        style,
+        INITIAL,
+        sized,
+    )
 }
 
 /// Run a window with a caller-owned apartment, DPI policy and message loop.
@@ -188,12 +196,14 @@ unsafe fn window(
 pub unsafe fn with_window_class(
     proc: WNDPROC,
     name: windows_sys::core::PCWSTR,
+    class_style: WNDCLASS_STYLES,
     caption: windows_sys::core::PCWSTR,
     style: WINDOW_EX_STYLE,
     size: (i32, i32),
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
     let class = WNDCLASSW {
+        style: class_style,
         hInstance: GetModuleHandleW(null()),
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
         lpszClassName: name,
@@ -985,15 +995,20 @@ impl TryFrom<Frame> for Bitmap {
     type Error = String;
 
     fn try_from(frame: Frame) -> Result<Self, String> {
-        if frame.width > i32::MAX as u32
-            || frame.height > i32::MAX as u32
-            || frame.pixels.is_empty()
-            || (frame.width as usize).checked_mul(frame.height as usize) != Some(frame.pixels.len())
-        {
-            return Err("expected a full CPU frame".into());
-        }
+        check_frame(&frame)?;
         Ok(Self(frame))
     }
+}
+
+fn check_frame(frame: &Frame) -> Result<(), String> {
+    if frame.width > i32::MAX as u32
+        || frame.height > i32::MAX as u32
+        || frame.pixels.is_empty()
+        || (frame.width as usize).checked_mul(frame.height as usize) != Some(frame.pixels.len())
+    {
+        return Err("expected a full CPU frame".into());
+    }
+    Ok(())
 }
 
 /// Validate the update region and repaint it if a frame is available.
@@ -1024,8 +1039,12 @@ fn info(frame: &Frame) -> BITMAPINFO {
     info
 }
 
-#[cfg(not(feature = "warp"))]
-fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
+/// Blit a staged CPU frame without copying its pixels into a retained bitmap.
+pub fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
+    check_frame(frame)?;
+    if w > i32::MAX as u32 || h > i32::MAX as u32 {
+        return Err("invalid window dimensions".into());
+    }
     unsafe {
         let dc = GetDC(hwnd);
         if dc.is_null() {

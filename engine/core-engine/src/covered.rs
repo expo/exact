@@ -33,7 +33,7 @@ fn number(id: SlotId) -> u64 {
 
 #[derive(Default)]
 pub(super) struct Covered {
-    /// Selected tab range, change length and contents, then covered node numbers.
+    /// Change length and contents, then covered node numbers.
     held: core::cell::Cell<Vec<u64>>,
     /// Whether the pending delta at this epoch preserves published input and coverage.
     preserved: core::cell::Cell<Option<(u64, bool)>>,
@@ -56,29 +56,16 @@ impl Covered {
         self.preserved.set(None);
         #[cfg(exact_native)]
         self.input.take();
-        held.truncate(2);
+        held.clear();
         if held.capacity() > 64 {
             held.shrink_to(16);
         }
         self.held.set(held);
     }
 
-    /// The selected tab's orders, read once of a router.
-    #[cfg(not(exact_native))]
-    fn seat(&self, read: impl FnOnce() -> core::ops::Range<u32>) -> core::ops::Range<u32> {
-        let mut held = self.held.take();
-        if held.is_empty() {
-            let seat = read();
-            held.extend([seat.start, seat.end].map(u64::from));
-        }
-        let seat = held[0] as u32..held[1] as u32;
-        self.held.set(held);
-        seat
-    }
-
     fn hold(&self, moved: &[u64], nodes: &BTreeSet<SlotId>) {
         let mut held = self.held.take();
-        held.resize(2, 0);
+        held.clear();
         held.push(moved.len() as u64);
         held.extend(moved);
         let start = held.len();
@@ -90,57 +77,13 @@ impl Covered {
     /// What `read` finds in the covered nodes held under `moved`, or nothing.
     fn read<T>(&self, moved: &[u64], read: impl FnOnce(&[u64]) -> T) -> Option<T> {
         let held = self.held.take();
-        let found = held.get(2..).and_then(|of| {
-            let (&width, rest) = of.split_first()?;
+        let found = held.split_first().and_then(|(&width, rest)| {
             let (change, nodes) = rest.split_at(width as usize);
             (change == moved).then(|| read(nodes))
         });
         self.held.set(held);
         found
     }
-}
-
-/// The nodes of the entries that are covered: each not on the selected stack, where a
-/// declared tab is selected, and each that is not its outlet's top among those that are. An
-/// entry not mounted keeps the outlet of the entry under it.
-#[cfg(not(exact_native))]
-fn covered<'a>(
-    entries: impl Iterator<Item = &'a (exact_scene::Entry, String)>,
-    selected: Option<&core::ops::Range<u32>>,
-) -> Vec<u32> {
-    let mut entries: Vec<_> = entries.map(|(entry, _)| entry).collect();
-    entries.sort_by_key(|entry| entry.stack_order());
-    let on =
-        |entry: &&&exact_scene::Entry| selected.is_none_or(|s| s.contains(&entry.stack_order()));
-    let partition = |entry: &exact_scene::Entry, outlet| {
-        if entry.presenter_live() {
-            (entry.modal_group, u32::MAX)
-        } else {
-            (outlet, entry.column)
-        }
-    };
-    let (mut top, mut outlet) = (alloc::collections::BTreeMap::new(), 0);
-    let mut modal_top = None;
-    for entry in entries.iter().filter(on) {
-        if entry.node != 0 {
-            outlet = entry.outlet;
-        }
-        if entry.modal_group != 0 && !entry.presenter_live() {
-            modal_top = Some((entry.modal_group, entry.stack_order()));
-        } else {
-            top.insert(partition(entry, outlet), entry.stack_order());
-        }
-    }
-    let takes = |entry: &&&exact_scene::Entry| {
-        if let Some((group, order)) = modal_top.filter(|(g, _)| entry.modal_group <= *g) {
-            (entry.modal_group, entry.stack_order()) == (group, order)
-        } else {
-            top.get(&partition(entry, entry.outlet)) == Some(&entry.stack_order())
-        }
-    };
-    let shown = entries.iter().filter(|entry| entry.node != 0);
-    let covered = shown.filter(|entry| !(on(entry) && takes(entry)));
-    covered.map(|entry| entry.node).collect()
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -315,22 +258,20 @@ where
         ROUTES && self.plan.router.is_some()
     }
 
-    /// The orders of the selected tab's visits, or none where the tab is not declared.
-    #[cfg(not(exact_native))]
-    fn seated(&self) -> Option<core::ops::Range<u32>> {
-        #[cfg(test)]
-        if self.tests.seed == Seed::FlatTabs {
-            return None;
-        }
-        let session = self.session.as_ref()?;
-        let seat = self.view.covered.seat(|| routing::seat(session));
-        (!seat.is_empty()).then_some(seat)
-    }
-
-    /// The same, by the published scene: its own rule, but that the stack of a declared tab
-    /// is the one selected. A node newly mounted while a revision is held is not yet in the
+    /// A node newly mounted while a revision is held is not yet in the
     /// published scene, so its nearest published ancestor stands for it.
     fn published_covers(&self, id: SlotId, node: u32) -> bool {
+        #[cfg(all(test, not(exact_native)))]
+        if matches!(self.tests.seed, Seed::FlatTabs | Seed::RepeatedCoverage) {
+            return self.live_coverage().is_none_or(|nodes| {
+                self.session
+                    .as_ref()
+                    .unwrap()
+                    .reader()
+                    .ancestor(id, |n| nodes.contains(&n))
+                    .is_some()
+            });
+        }
         self.published_covers_in(&self.view.scene.snapshot(), id, node)
     }
 
@@ -356,70 +297,7 @@ where
         } else {
             node
         };
-        #[cfg(not(exact_native))]
-        if let Some(last) = &self.view.last {
-            return self.covered_in(scene, last, target);
-        }
         scene.inert(target)
-    }
-
-    /// Whether a covered entry holds a node of `scene`, whose projection is `last`. Where a
-    /// declared tab is selected, the entries of its stack are covered by the entries over
-    /// them there, and every other entry is; an entry not mounted keeps the outlet of the
-    /// one under it. The scene's own rule, which numbers the visits of every tab in one
-    /// order, stands for a router with none, and is asked at once where the product's links
-    /// select no tab.
-    #[cfg(not(exact_native))]
-    fn covered_in(
-        &self,
-        scene: &exact_scene::Snapshot,
-        last: &publication::Projection,
-        node: u32,
-    ) -> bool {
-        let tabs = SELECT & self.links.property_mask & exact_core_plan::TABS != 0;
-        #[cfg(test)]
-        let tabs = tabs || self.tests.seed == Seed::ScannedRoutes;
-        if !tabs {
-            return scene.inert(node);
-        }
-        let route = self.session.as_ref().and_then(Session::route);
-        let read = || {
-            #[cfg(test)]
-            self.tests
-                .declarations_read
-                .set(self.tests.declarations_read.get() + 1);
-        };
-        let selected = route.and_then(|(routes, value)| routes.selected(value, read));
-        #[cfg(test)]
-        let selected = selected.filter(|_| self.tests.seed != Seed::FlatTabs);
-        let Some(selected) = selected else {
-            return scene.inert(node);
-        };
-        let entry = |visit: u64| {
-            #[cfg(test)]
-            self.tests
-                .entries_read
-                .set(self.tests.entries_read.get() + 1);
-            Some(last.tables.sides.entries.get(&visit)?.0)
-        };
-        let covered = |node: u32| {
-            let keyed = last.keyed.nodes.get(&node);
-            let held = keyed.and_then(|(visit, _)| entry(*visit));
-            let Some(held) = held.filter(|held| held.node == node) else {
-                return false;
-            };
-            let Some(mut over) = selected.over(held.order) else {
-                return true;
-            };
-            let mut outlet = held.outlet;
-            over.any(|visit| {
-                if let Some(over) = entry(visit).filter(|over| over.node != 0) {
-                    outlet = over.outlet;
-                }
-                outlet == held.outlet
-            })
-        };
-        core::iter::successors(Some(node), |node| scene.parent(*node)).any(covered)
     }
 
     /// The change the pending delta makes to the rows coverage is read from.
@@ -505,7 +383,17 @@ where
         core.table_work()
             .count(|c| c.pending_projected += tables.items.len() as u64);
         #[cfg(not(exact_native))]
-        let nodes = covered(tables.sides.entries.values(), self.seated().as_ref());
+        let nodes = {
+            let entries = tables.sides.entries.values().map(|&(e, _)| e);
+            #[cfg(test)]
+            let entries = entries.map(|mut e| {
+                if self.tests.seed == Seed::FlatTabs {
+                    e.presented_stack = 0;
+                }
+                e
+            });
+            exact_scene::Snapshot::covered_entry_roots(entries)
+        };
         #[cfg(exact_native)]
         let nodes = {
             let mut producer =

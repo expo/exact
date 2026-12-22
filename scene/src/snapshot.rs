@@ -831,7 +831,6 @@ impl Snapshot {
         self.covered.clear();
         let (mut top, mut outlet_col) = (alloc::collections::BTreeMap::new(), (0u32, 0u32));
         let mut modal_top = None::<(u32, u32)>;
-        #[cfg(exact_native)]
         let tabbed = self.sides.entries.values().any(|(entry, _)| {
             #[cfg(test)]
             if COUNT {
@@ -839,7 +838,6 @@ impl Snapshot {
             }
             entry.stack().is_some()
         });
-        #[cfg(exact_native)]
         let mut pending = false;
         for (e, _) in self.ordered_entries::<COUNT>(
             #[cfg(all(test, exact_native))]
@@ -849,7 +847,6 @@ impl Snapshot {
             if COUNT {
                 self.work.count(|work| work.entry_reads += 1);
             }
-            #[cfg(exact_native)]
             if tabbed {
                 if e.stack().is_none() {
                     continue;
@@ -882,7 +879,6 @@ impl Snapshot {
             } else {
                 top.get(&entry_partition(entry)) != Some(&order)
             };
-            #[cfg(exact_native)]
             let covered = covered || pending || (tabbed && entry.stack().is_none());
             if covered {
                 self.covered.insert(entry.node);
@@ -1106,10 +1102,6 @@ fn navigation_changes(
 
 /// Fields that affect entry references or coverage. URL, route and Back guard can change alone.
 fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
-    #[cfg(exact_native)]
-    let selected = entry.stack().is_some();
-    #[cfg(not(exact_native))]
-    let selected = false;
     (
         entry.stack_order(),
         entry.node,
@@ -1118,7 +1110,7 @@ fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
         entry.modal_group,
         entry.presentation == Presentation::Sheet as u32,
         entry.presenter_live(),
-        selected,
+        entry.stack().is_some(),
     )
 }
 
@@ -1133,7 +1125,7 @@ fn entry_partition(entry: &Entry) -> (u32, u32) {
 
 #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
 fn coverage_partition(previous: (u32, u32), entry: &Entry) -> (u32, u32) {
-    if entry.node != 0 || cfg!(exact_native) {
+    if entry.node != 0 || entry.stack().is_some() || cfg!(exact_native) {
         entry_partition(entry)
     } else {
         previous

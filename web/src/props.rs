@@ -32,6 +32,7 @@ pub(crate) enum Printer {
 pub(crate) enum Target {
     Any,
     Input,
+    Textarea,
     FormControl,
     Disableable,
     Field,
@@ -257,6 +258,9 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::MenuOrder => Inert("the browser keeps authored menu rows in document order"),
         P::MenuPlacement => Inert("desktop menu placement retains the ordinary button on the web"),
         P::RetainFocus => Attribute("data-exact-retain-focus", Printer::Presence, Target::Any),
+        P::ReportComposition => {
+            Attribute("data-exact-report-composition", Printer::Presence, Target::Textarea)
+        }
         P::HeightDragFor => Inert("the validated target site supplies the drag attachment"),
         P::TransformDragFor => Attribute("data-transformdragfor", Printer::Reference, Target::Any),
         P::ReorderFor => Attribute("data-reorderfor", Printer::String, Target::Any),
@@ -579,6 +583,7 @@ pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
     match target {
         Target::Any => true,
         Target::Input => matches!(tag, "input" | "textarea"),
+        Target::Textarea => tag == "textarea",
         Target::FormControl => matches!(tag, "input" | "textarea" | "button" | "select"),
         Target::Disableable => matches!(tag, "input" | "textarea" | "button" | "select" | "option"),
         Target::Field => matches!(tag, "input" | "textarea" | "select"),
@@ -726,7 +731,7 @@ fn attribute_with_plan(
                 Some(v) if v == (printer == Printer::Presence) => Ok(format!(" {name}")),
                 Some(_) => Ok(String::new()),
                 None => Err(bad()),
-            }
+            };
         }
         Printer::Boolean => value.as_bool().ok_or_else(bad)?.to_string(),
         Printer::Number => match value {
@@ -801,7 +806,10 @@ fn references(id: PropId, printer: Printer, text: &str, ids: &[String]) -> Resul
         }
         for name in names {
             if ids.iter().filter(|id| id.as_str() == name).count() != 1 {
-                return Err(format!("property {} references unresolved or duplicate id {name}; give exactly one element that id", id.name()));
+                return Err(format!(
+                    "property {} references unresolved or duplicate id {name}; give exactly one element that id",
+                    id.name()
+                ));
             }
         }
     }
@@ -885,7 +893,9 @@ fn expression(
 /// Other schemes require a separate publication policy.
 pub(crate) fn image_url(source: &str) -> Result<(), String> {
     if source.starts_with("symbol:") {
-        return Err(format!("imageSource {source} has no licensed web symbol asset; supply licensed application SVG art or a browser image URL"));
+        return Err(format!(
+            "imageSource {source} has no licensed web symbol asset; supply licensed application SVG art or a browser image URL"
+        ));
     }
     browser_url(source, UrlSink::ImageSrc)
 }
@@ -1356,6 +1366,9 @@ pub(crate) fn attribute_at(
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
     let site = site.0 as usize;
+    if crate::list_window::owns_placement(plan, site, id) {
+        return Ok(String::new());
+    }
     if let Disposition::GroupedRow(name) = disposition(id) {
         return Ok(crate::grouped::row(plan, site, value.as_bool())?
             .map(|text| html_attribute(name, &text))
@@ -1385,7 +1398,10 @@ pub(crate) fn attribute_at(
             .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
             .collect();
         if found.len() != 1 {
-            return Err(format!("id reference {name:?} from site {site} matches {} instances of target site {target}; keep exactly one in this row",found.len()));
+            return Err(format!(
+                "id reference {name:?} from site {site} matches {} instances of target site {target}; keep exactly one in this row",
+                found.len()
+            ));
         }
         Ok(format!("{name}@{:?}", found[0]))
     };
@@ -1445,27 +1461,7 @@ pub(crate) fn attribute_at(
     Ok(out)
 }
 
-pub(crate) fn image_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
-}
-pub(crate) fn media_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
-}
-fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
-    if plan.facts.asset_urls.is_empty() {
-        return base;
-    }
-    let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
-    let table = crate::sanitize::escape_inline_script(&urls);
-    let guard = base.replacen(
-        "return s;}",
-        &format!(
-            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
-        ),
-        1,
-    );
-    format!("const {name}={table};{guard}")
-}
+pub(crate) use crate::assets::{image_runtime, media_runtime};
 
 #[path = "symbol.rs"]
 pub(crate) mod artwork;

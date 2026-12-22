@@ -58,6 +58,16 @@ fn nested(source: &str) -> String {
 }
 
 impl Driver {
+    fn present_pending(&mut self) {
+        for _ in 0..8 {
+            if !self.host.stale() {
+                return;
+            }
+            self.show();
+        }
+        panic!("the window kept requesting frames");
+    }
+
     fn folded(source: &str) -> Self {
         Self::launch(&nested(source), "/mid/item", 1024)
     }
@@ -201,4 +211,41 @@ fn split_dialog_stays_interactive_when_its_column_folds() {
 fn split_menu_survives_a_fold_but_dismisses_with_its_visit() {
     check_layer(true, true);
     check_layer(true, false);
+}
+
+#[test]
+fn only_the_selected_tabs_panes_take_input() {
+    let mut d = Driver::launch(include_str!("presented.contract"), "/", 1024);
+    d.tap("open");
+    let detail = d.host.find("choose:detail").unwrap();
+    let mut count = 0;
+    for width in [1024, 393, 720] {
+        d.width(width);
+        for (active, hidden) in [("detail", "second"), ("second", "detail")] {
+            d.present_pending();
+            assert_eq!(d.host.url(), format!("/{active}"), "at width {width}");
+            d.tap(&format!("choose:{active}"));
+            count += 1;
+            d.present_pending();
+            assert!(d.host.find(&format!("{active}:{count}:shown")).is_some());
+            assert!(d.host.find(&format!("{hidden}:{count}:shown")).is_none());
+            d.tap("switch");
+        }
+        assert_eq!(d.host.find("choose:detail"), Some(detail));
+    }
+}
+
+#[test]
+fn the_second_tabs_empty_pane_takes_its_shown_press() {
+    let source = include_str!("../split.contract")
+        .replace(
+            "  home \"/\"",
+            "  tab start \"/\" Missing\n  tab home \"/library\"",
+        )
+        .replace("\"/item\"", "\"/library/item\"");
+    let mut d = Driver::launch(&source, "/library", 720);
+    d.tap("add");
+    assert_eq!(d.host.text("total").as_deref(), Some("Total 1"));
+    d.tap("list");
+    assert_eq!(d.host.url(), "/library/item");
 }

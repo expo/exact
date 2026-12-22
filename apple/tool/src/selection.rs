@@ -751,8 +751,13 @@ pub(crate) fn status_announcements(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))
 }
 
+pub fn has_role(plan: &Plan, role: exact_scene::Role) -> bool {
+    property_values(plan, PropId::AccessibilityRole)
+        .any(|code| names_role(plan, code, &[role.name()]))
+}
+
 pub fn status_role(plan: &Plan) -> bool {
-    property_values(plan, PropId::AccessibilityRole).any(|code| names_role(plan, code, &["status"]))
+    has_role(plan, exact_scene::Role::Status)
 }
 
 pub(crate) fn radio_segments(plan: &Plan) -> bool {

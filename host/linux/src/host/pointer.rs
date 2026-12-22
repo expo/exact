@@ -211,9 +211,7 @@ where
     /// A disabled control still shields the controls below it.
     fn hit(&self, x: f32, y: f32) -> Option<u32> {
         let (x, y) = (x.floor() as i32, y.floor() as i32);
-        let mut controls = self.presented()?.controls.iter();
-        let hit = controls.rfind(|c| !c.pointer_ignored && c.rect.intersect(c.clip).contains(x, y));
-        hit.map(|c| c.node)
+        self.presented()?.control_at(x, y).map(|c| c.node)
     }
 
     fn scroll_chain(&self, x: f32, y: f32) -> impl Iterator<Item = &Scroller> {

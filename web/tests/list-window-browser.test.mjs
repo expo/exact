@@ -8,6 +8,7 @@ import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { once, rejectionMessage } from './support/differential.mjs';
 import { fragmentLanding, fragmentCost, fragmentSource } from './support/list-window-fragments.mjs';
+import { registerTailCases } from './support/list-window-tail.mjs';
 import { registerFirstMeasuredPaint } from './support/list-window-paint.mjs';
 import { measuredSelections, measuredSource, registerMeasuredCases } from './support/list-window-measured.mjs';
 import { keptHeightSelections, keptHeightSource, registerKeptHeights } from './support/list-window-kept-heights.mjs';
@@ -49,7 +50,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-tail', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -105,7 +106,8 @@ beforeAll(async () => {
       authored = once(authored, '          row height=40:', '          row height=40:\n            button press=fill(0) testId="fill-0":\n              text "Empty"');
     }
     if (selection === '-estimate') authored = once(authored,'estimated-item-height=96','estimated-item-height=64');
-    if (selection === '-variable') {
+    if (selection === '-variable' || selection === '-variable-tail') {
+      if (selection === '-variable-tail') authored = once(authored, 'virtualized=true', 'virtualized=true scrollFollowEnd=true');
       authored = once(authored,'component App:\n',
         'type WindowMetrics = { width: number }\ncomponent App:\n  resource metrics = exactViewport() as shape WindowMetrics\n  state growRow = false\n  action changeHeight:\n    growRow = !growRow\n');
       authored = once(authored,'            text `${edges}`',
@@ -356,6 +358,7 @@ test('an excess retained-row walk fails the counted scroll acceptance', async ()
   seed(port, mode, 'excess', line, line + 'for(const row of rows)windowWork.positions++;');
   expect(await rejectionMessage(withPage(port, mode, page => counts(page, port, mode), '-excess'))).toMatch('scroll work in row positions at 24');
 });
+registerTailCases({ withPage, fill, frames, scroll, seed });
 registerFirstMeasuredPaint(withPage, seed, engine);
 registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl });
 registerMountedControls({ cli, engine });

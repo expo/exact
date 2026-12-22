@@ -1165,6 +1165,7 @@ fn page_button_opens_the_menu_beside_it() {
         column id="picker" popover="auto" role="menu":
           for a in ["First", "Second"] key=a:
             button press=pick(a) popovertarget="picker" popovertargetaction="hide" role="menuitemradio" aria-checked=(a == picked) testId=a:
+              image "symbol:sf/star"
               text a
       text picked
 "#;

@@ -762,7 +762,7 @@ fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
 }
 
 /// `scrollIntoView("list-id", key, block=, inline=, behavior=, row=)` (LLP
-/// 1070.000 §1): a virtualized list's `id` as a literal, a row key, and the
+/// 1070.000 §1): a virtualized list's `id`, a row key, and the
 /// web's `ScrollIntoViewOptions` by name with literal values; `row=` names an
 /// inner list's outer row. Lowering checks literal targets in the expanded view.
 /// With one positional argument, `scrollIntoView("element-id", block=,
@@ -812,10 +812,10 @@ fn into_view_args(
         }
         return into_view_options(args, scope, shapes, USAGE);
     };
-    if !matches!(list, Expr::Str(..)) {
+    if !infer(list, scope, shapes)?.is_string() {
         return err(
             "type-scroll-into-view",
-            format!("the list is named by its literal `id`: {USAGE}"),
+            format!("the list is named by its `id`, a string: {USAGE}"),
             list.span(),
         );
     }

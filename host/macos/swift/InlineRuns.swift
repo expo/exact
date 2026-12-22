@@ -11,6 +11,7 @@ struct MacInlineRuns: Hashable {
     let font: NSFont
     let spacing: Float
     let decoration: UInt32
+    let backgroundLight, backgroundDark: UInt32
     let light, dark, link: UInt32?
   }
 
@@ -45,6 +46,7 @@ struct MacInlineRuns: Hashable {
       guard !source.isEmpty else { continue }
       let row: ExactSceneTextStyle? = snapshot.row(child, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
+      let paint: ExactScenePaint? = standalone ? nil : snapshot.row(child, .paint)
       let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
@@ -65,6 +67,7 @@ struct MacInlineRuns: Hashable {
           runs.append(
             Run(
               font: font, spacing: spacing, decoration: span?.decoration ?? style?.decoration ?? 0,
+              backgroundLight: paint?.background_light ?? 0, backgroundDark: paint?.background_dark ?? 0,
               light: ink?.light ?? (link == nil ? nil : 0x0066_CCFF),
               dark: ink?.dark ?? (link == nil ? nil : 0x409C_FFFF), link: link))
         }
@@ -107,7 +110,9 @@ struct MacInlineRuns: Hashable {
       attrs[.font] = run.font
       if run.spacing != 0 { attrs[.kern] = CGFloat(run.spacing) }
       attrs[.foregroundColor] = (dark ? run.dark : run.light).map(packedNSColor) ?? fallback
-      if macosHasHrefs, let link = run.link { attrs[Self.linkKey] = link }
+      let background = dark ? run.backgroundDark : run.backgroundLight
+      if background & 255 != 0 { attrs[.backgroundColor] = packedNSColor(background) }
+      if let link = run.link { attrs[Self.linkKey] = link }
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
       start += run.length
     }
