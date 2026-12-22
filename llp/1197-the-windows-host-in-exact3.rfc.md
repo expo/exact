@@ -105,8 +105,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   A packaged [picker](../host/windows/src/win32.rs) can return a
   string to its caller. Opt in with `picker-result`. Name an initially
   empty root string. Set it only in an accept action that closes the
-  window. Deliver it on a pointer release or a nonrepeated Enter or
-  Space activation after a successful close. A packaged picker may
+  window. After a successful close, deliver the result for a pointer
+  release, nonrepeated Enter or Space, or a UI Automation invocation
+  of a current button under D5. Focus alone cannot accept a choice.
+  A packaged picker may
   additionally bind one Ctrl+letter to one [explicit result](../host/windows/src/picker.rs).
   Require that exact result, a lowercase ASCII letter, Ctrl alone
   and no repeat. In a native input let the text service
@@ -135,7 +137,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
-  kinds and opaque navigation keys. Resolve only the root, current
+  modification times, kinds and opaque navigation keys. Resolve only the root, current
   directory, parent and folders on the current page for navigation.
   Keep separate keys for regular files. Read contents only for
   **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
@@ -176,13 +178,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   names before paging, including the candidate names for text search.
   Changing name order returns to the first page with the current filter
   and search. New folders inherit the current name order.
-  In a name listing, **Largest on page** sorts the current page in
-  Contract by descending byte count. Keep name order for ties. Put
-  folders after files and unavailable entries last. Use only metadata
-  already on the page. Keep the setting through filtering, paging and
-  refresh. Reset it on a change of name order, a new folder or a text
-  search. Keep All names in name order. When toggling size order,
-  clear groups and reveal a single selection by key. Keep its preview.
+  In a name listing, sort the current page in Contract. **Largest on
+  page** uses descending byte count. **Newest on page** uses descending
+  modification time in milliseconds from the same stat result. Show
+  the date and time to the minute in UTC, including in the button name.
+  Treat zero as unknown and put those files last among files. Keep name
+  order for ties. Put folders after files and unavailable entries last.
+  Keep the page sort through filtering, paging and refresh. Reset it on
+  a change of name order, a new folder or a text search. Keep All names
+  in name order. Changing the page sort clears groups and reveals a
+  single selection by key. Keep its preview.
   [Check page boundaries, copying, history and photo order](../host/windows/tests/files/selection.rs).
   Paging and refresh keep the submitted term and page filter.
   Opening a folder, Home, Up and **End search** start a read without
@@ -632,8 +637,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [offline conversation](../apps/local-chat/app.ts) on the verified
   script worker while the preview is open. Keep the GET and POST on
   the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
-  units or JSON over 64 KiB. Offer a separate press to save the
-  complete preview as plain text in a new JSON file. Never replay it.
+  units or a file over 64 KiB including formatting. Default to JSON
+  for Chat. Offer Markdown for Notes with each question and answer
+  under separate headings. Keep the original text and the selected
+  pairs when switching formats. Bind Save to the format and scope.
+  [Require a fresh press](../host/windows/tests/loopback.rs) to save
+  the complete preview as plain text in a new file. Never replay it.
   Default to [a single reply](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -807,6 +816,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Apply each ten-second skip to the displayed target and clamp
     before the next skip. [Check](../host/windows/tests/player/app.rs)
     reversal at either end and a paused burst beyond the queue limit.
+  - Outside native editors, forward unmodified number pad digits and
+    number row keys whose [unshifted character](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-mapvirtualkeyw)
+    is that digit. Leave system keys and dead keys alone. In Player,
+    [jump to a tenth](../host/windows/tests/player/commands.rs) of
+    the displayed duration with 0 through 9. Round down to a whole
+    second. Ignore repeat and wait for a seekable load. Keep the
+    latest pending target and preserve the playback state.
   - In Player, **Mark** or Ctrl+B remembers one whole second per
     track ID in the window. Use the displayed timeline target during
     a seek. Bound it below the duration. **Go to** or Ctrl+J uses
@@ -952,6 +968,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - In a formula, each trailing `%` divides the preceding operand by
+    100 before multiplication or division. Accept numbers, references,
+    function results and parenthesized expressions. Parse skipped
+    branches without reading their cells. Leave literal cells such
+    as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
@@ -1089,6 +1110,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - When Find is empty, count formula errors across the whole sheet.
+    Use Previous, Next, F3 and Shift+F3 to visit them in row order,
+    including in formula view. Collect offsets while calculating, even
+    when replaying retained rows. Exclude labels that resemble errors.
+    Entering text restores ordinary search. [Check](../host/windows/tests/sheet/find.rs)
+    both directions, the pending draft, recalculation and undo.
   - **Go to** beside Find selects one cell or a range. Accept a
     column letter and a row number starting at one, with a colon
     between endpoints. Ignore case and surrounding space. Check
@@ -6334,8 +6361,9 @@ offscreen item navigation and multiple native fields separately.
 
 [Files](../host/windows/files/main.rs) combines one permanent native edit
 control with the same opt-in button provider. Keep **Filter names** on its
-own window and expose named buttons in the parent. Include displayed
-file names, sizes and search excerpts. Leave out paths and preview bodies.
+own window and expose named buttons in the parent. Include displayed file
+names, sizes, modification times and search excerpts. Leave out paths
+and preview bodies.
 Before sending a command, reject menu tracking, disabled windows and a
 busy or composing editor. Deliver any buffered edit ahead of the command
 so a filter change can retire its target. Keep clipboard authorization
@@ -6355,6 +6383,21 @@ body in the detail pane. [Invoke a message](../host/windows/tests/chat/app.rs)
 and filter it out. Reject both a saved reference and a queued command.
 Keep the two-field spreadsheet outside this trial even when both
 applications share a build.
+
+[Local Chat](../apps/local-chat/app.contract) exposes visible model choices
+and commands alongside its draft editor. Name history buttons by exchange
+number. Name **Send once** with the reviewed model and message count.
+Keep draft and reply text out of command names. The same review revision
+governs pointer and automation presses. [Check](../host/windows/tests/loopback.rs)
+that changing a review option or editing the draft retires the old button.
+Two queued invocations of the current button can send only one request.
+
+[Notes search](../apps/notes/document/search.contract) exposes visible
+results and commands alongside the search field. Name the Open button
+with the note and the matching line when available. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
+before changing the selection and again before filtering. Neither can
+open a note. Invoke the new button and check the returned choice and
+UTF-16 caret position against the original notes.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 

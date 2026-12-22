@@ -425,6 +425,56 @@ fn seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
 }
 
 #[test]
+fn seeded_find_errors_skips_literal_labels_and_returns_to_the_draft() {
+    let mut rows = vec![vec![""; 12]; 512];
+    rows[0][1] = "#DIV/0!";
+    rows[1][0] = "=IF(0,1/0,7)";
+    rows[510][11] = "=1/0";
+    rows[511][1] = "=L511";
+    let text = rows
+        .iter()
+        .map(|row| row.join("\t"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut app = open(&text);
+    assert_eq!(app.host.text("matches").as_deref(), Some("2 errors"));
+    let (draft, frame) = app.input_face().unwrap();
+    let mut doc = Document::new(draft.field, frame, "").unwrap();
+    let edit = doc.replace(0..0, "Keep me").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    key(&mut app, "F3", false);
+    at(&app, "L511", "Error 1 of 2");
+    assert!(app.host.find("apply").is_none());
+    key(&mut app, "F5", false);
+    key(&mut app, "F3", true);
+    at(&app, "B512", "Error 2 of 2");
+    click(&mut app, "next-match");
+    at(&app, "L511", "Error 1 of 2");
+    key(&mut app, "Escape", false);
+    at(&app, "A1", "2 errors");
+    assert_eq!(app.host.field_text(draft.field.node), "Keep me");
+    search(&mut app, "#DIV/0!");
+    at(&app, "B1", "1 of 1");
+}
+
+#[test]
+fn seeded_find_errors_refreshes_after_recalculation_and_undo() {
+    let (mut app, wake) = open_with_wake("=Z1\n2\n3\n=1/0\n=A4");
+    click(&mut app, "previous-match");
+    at(&app, "A5", "Error 3 of 3");
+    key(&mut app, "ArrowUp", false);
+    click(&mut app, "clear-cells");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("matches").as_deref(), Some("1 error"));
+    key(&mut app, "F3", false);
+    at(&app, "A1", "Error 1 of 1");
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    key(&mut app, "F3", true);
+    at(&app, "A5", "Error 3 of 3");
+}
+
+#[test]
 fn seeded_find_reveals_both_axes_wraps_and_returns_to_the_draft() {
     let mut rows = vec![vec![""; 12]; 512];
     rows[510][11] = "Joanna";

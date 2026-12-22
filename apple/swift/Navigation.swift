@@ -240,8 +240,15 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           continue
         }
         // Placement reads the first controller's safe area before bar items are installed.
-        if nav.topViewController == nil, hidesNavigationBar(self, group) {
-          nav.isNavigationBarHidden = true
+        if nav.topViewController == nil {
+          if hidesNavigationBar(self, group) { nav.isNavigationBarHidden = true }
+          #if NAV_CHROME
+            if !nav.isNavigationBarHidden, let top = group.last, let page = stack.last,
+              chrome(top.node)?.large == 1
+            {
+              projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)
+            }
+          #endif
         }
         nav.setViewControllers(stack, animated: false)
       }
