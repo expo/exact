@@ -1,4 +1,4 @@
-//! Select the child-list format for both Android build paths.
+//! Read the compiled plan and select the Android child-list format.
 use exact_core_plan::{
     binding_closed_values, node_bindings,
     paint::PaintValue,
@@ -6,6 +6,12 @@ use exact_core_plan::{
     BindingKey, Declaration, Mounts, StyleValue,
 };
 use exact_plan::{BindingsRow, NodesRow, Plan, Value};
+use std::path::Path;
+
+pub fn read_plan(path: &Path) -> crate::Result<Plan> {
+    let bytes = std::fs::read(path).map_err(|e| format!("read plan {}: {e}", path.display()))?;
+    Plan::decode(&bytes).map_err(|e| format!("decode plan {}: {e}", path.display()))
+}
 
 /// The root never receives a rank. Follow component calls and slot fills to
 /// find the sites that can be children, including compiler-positioned lists.

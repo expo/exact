@@ -8,9 +8,6 @@ macro_rules! bail {
 
 mod activity;
 mod build;
-#[path = "../../hybrid/compile/child_order.rs"]
-mod child_order;
-pub use child_order::needs_child_order;
 mod delivery;
 mod game;
 #[cfg(test)]
@@ -19,6 +16,9 @@ mod hybrid_fixture;
 mod hybrid_verify;
 mod ledger;
 mod native_views;
+#[path = "../../hybrid/compile/plan.rs"]
+mod plan;
+pub use plan::{needs_child_order, read_plan};
 mod verify;
 mod world_table;
 
