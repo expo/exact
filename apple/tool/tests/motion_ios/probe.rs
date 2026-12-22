@@ -498,6 +498,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let mut bad_trailing = valid_raw.clone();
     bad_trailing.push(0x99);
     let round3_checks = round3::swift_checks();
+    let shadow_checks = include_str!("KeyframeShadows.swift");
     let exit_checks = include_str!("ExitSnapshots.swift");
 
     let harness = format!(
@@ -673,7 +674,7 @@ final class SessionView: UIView {{
   var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
   var departingLayers: Set<CALayer> = []
   var shadowTransforms: [UInt32: CATransform3D] = [:]
-  var pressShadows: [UInt32: CALayer] = [:]
+  var outerShadows: [UInt32: [CALayer]] = [:]
   fileprivate var gesture: GestureProbe?
   var activateCount = 0
 
@@ -692,7 +693,7 @@ enum GestureSessionHost {{
 }}
 {gesture_hooks}
 @MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
-  view.pressShadows[id].map {{ [$0] }} ?? []
+  view.outerShadows[id] ?? []
 }}
 @MainActor @inline(__always)
 func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) {{
@@ -731,6 +732,7 @@ func triggerEvent(_ control: UIControl, _ event: UIControl.Event) {{
 }}
 
 {exit_checks}
+{shadow_checks}
 @MainActor
 func runProbe() {{
   let enterWire = {enter_wire:?}
@@ -778,6 +780,7 @@ func runProbe() {{
   window.makeKeyAndVisible()
   let snap = Snapshot()
   session.snapshot = snap
+  checkKeyframeShadows(session, snap, enterWire, pausedWire, negDelayExpiredWire, premulBgWire)
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -787,6 +790,8 @@ func runProbe() {{
     let detached = DeferredView(frame: CGRect(x: 0, y: 0, width: 80, height: 20))
     let backing = detached.layer as! DeferredLayer
     let paint = DeferredLayer()
+    let shadow = DeferredLayer()
+    session.outerShadows[id] = [shadow]
     session.views[id] = detached
     session.layers[id] = paint
     snap.nodes[id] = ExactSceneNode(node: id, generation: 1, width: 80, height: 20)
@@ -794,7 +799,7 @@ func runProbe() {{
     snap.keyframeWires[id] = Array(wire.utf8)
     session.syncMotionApply([id])
     let key = "exact.keyframe.0." + suffix
-    let targets = suffix == "delay" ? [backing] : [backing, paint]
+    let targets = suffix == "delay" ? [backing] : [backing, paint, shadow]
     for layer in targets {{
       check(layer.queued[key] is CAKeyframeAnimation, "expected a deferred \(path) track")
       check(layer.animation(forKey: key) == nil, "deferred track must be outside the live dictionary")
@@ -809,7 +814,7 @@ func runProbe() {{
       let track = layer.queued[key]
       check(track?.keyPath == path && track?.isRemovedOnCompletion == true
         && track?.repeatCount == 0 && (track?.duration ?? 1) < 0.001,
-        "retired \(path) must not replay on the next occupant of either layer")
+        "retired \(path) must not replay on the next occupant of the layer")
     }}
     let extra = CABasicAnimation(keyPath: "position")
     extra.duration = 1

@@ -17,3 +17,13 @@ func drawExitShadows(
   context.clear(rect)
   return false
 }
+
+// A new outer shadow joins the running tracks. Only the owner signals completion.
+@MainActor func inheritShadowKeyframes(_ owner: CALayer, _ shadow: CALayer) {
+  for key in owner.animationKeys() ?? []
+  where key.hasPrefix("exact.keyframe.") && MotionHost.KeyframeLayers.movesShadow(key) {
+    guard let track = owner.animation(forKey: key)?.copy() as? CAKeyframeAnimation else { continue }
+    track.delegate = nil
+    shadow.add(track, forKey: key)
+  }
+}
