@@ -85,7 +85,7 @@ use exact_game_audio::{self as audio, Audio, Samples, SoundId, Source, Voice};
 use exact_game_clips::{self as clips, Clip, Key, Kind, Library, Mode, Playing};
 use exact_game_collide::{self as collide, Collider, Shape as ColliderShape};
 use exact_game_core::math::{Pose, Vec2, Vec3};
-use exact_game_physics_kinematic::{self as kinematic, touching, Character};
+use exact_game_physics_kinematic::{self as kinematic, Character, touching};
 use exact_game_spatial::{self as spatial, Extent, Filter, Grid, Layers, Within};
 
 const ACTOR_LAYER: u32 = 1;
@@ -619,7 +619,7 @@ Construct `Limits` with speed, turn rate, and tick rate, then optionally choose 
 
 ```rust
 use exact_game_steer::{
-    arrive, blend_priority, school_each, wander, Limits as SteerLimits, Plane, SchoolRule, Steer,
+    Limits as SteerLimits, Plane, SchoolRule, Steer, arrive, blend_priority, school_each, wander,
 };
 
 fn steer_actor(world: &mut World, entity: Entity) {
@@ -994,7 +994,7 @@ Tile queries cross cells along the motion, cache each chunk, and refuse after 65
 A tile layer has sparse 8 by 8 chunks in signed cell coordinates, with y increasing upward. Text lists its top row first. Tile ids are one-based atlas cells; zero is invisible. Flags are `SOLID`, `ONE_WAY`, `FLIP_X` and `FLIP_Y`. `set`, `get`, `fill` and `rectangle` read or write saved cells. Empty cells are implicit. The vector and text examples below run in the guide's check.
 
 ```rust
-use exact_game_tiles::{Cell, Layer, Obstacles, TileLayer, ONE_WAY, SOLID};
+use exact_game_tiles::{Cell, Layer, ONE_WAY, Obstacles, SOLID, TileLayer};
 pub fn paged_values() -> PagedVec<u32> {
     let mut values: PagedVec<u32> = (0..262_144).collect();
     let checkpoint = values.clone();
