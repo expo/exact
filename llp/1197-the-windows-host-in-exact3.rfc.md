@@ -233,7 +233,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   when one remains and clear it when none remain. Ctrl+Shift adds a
   range by click, Up, Down, Home or End. Shift alone replaces it.
   Resolve membership in filtered list order and expose it through
-  `aria-pressed`. Release the selected keys on a filter edit.
+  `aria-pressed`. Show check marks for a multiple selection.
+  Ctrl with Up or Down focuses a row and preserves selection.
+  From a focused row, Ctrl+Space toggles that row once per press.
+  Bind the filtered index on the button so Tab also changes the
+  target. Use the stable entry key for both reveal and focus.
+  Release the selected keys on a filter edit.
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
@@ -1070,6 +1075,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
+  - With `ROOT_ARROWS`, `BUTTON_KEYS` permits additional bindings
+    of the same action on buttons below that root. A pressable row
+    can bind its own index. Reject other key actions and keep the
+    grid and horizontal policies separate. Before each sampled step,
+    walk from the focused node toward the root. A key listener below
+    the root requires individual dispatch because bound arguments
+    can change without replacing the node. [Check both paths and
+    the index after Tab](../host/windows/tests/files/selection.rs).
   - A grid with one persistent focus target and synchronous cursor
     updates may take up to four adjacent plain arrows in any direction.
     With no focus, allow the first arrow to focus the unique displayed,
