@@ -357,10 +357,8 @@ open class TextMeasurer(
             if (ellipsize) builder.setEllipsize(TextUtils.TruncateAt.END)
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
-            // StaticLayout advances in whole pixels. Round the target before subtracting the face's advance.
-            val natural = paint.getFontMetricsInt(null)
-            val pitch = (lineHeight * density).roundToInt()
-            if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
+            val addPx = computeLineSpacingAddPx(lineHeight, density, paint.layoutAdvancePx())
+            if (addPx != 0f) builder.setLineSpacing(addPx, 1f)
         }
         return builder.build()
     }
@@ -395,6 +393,17 @@ open class TextMeasurer(
             out[2] = clampBaseline((firstBaseline + shift) / density, out[1])
         }
     }
+}
+
+internal fun TextPaint.layoutAdvancePx(): Int {
+    // StaticLayout and DynamicLayout omit the leading included in getFontMetricsInt(null).
+    val metrics = fontMetricsInt
+    return metrics.descent - metrics.ascent
+}
+
+internal fun computeLineSpacingAddPx(lineHeightDp: Float, density: Float, naturalLinePx: Int): Float {
+    if (lineHeightDp <= 0f || density <= 0f || naturalLinePx <= 0) return 0f
+    return ((lineHeightDp * density).roundToInt() - naturalLinePx).toFloat()
 }
 
 internal fun clampBaseline(baseline: Float, height: Float): Float {

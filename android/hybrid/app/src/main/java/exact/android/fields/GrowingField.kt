@@ -80,19 +80,6 @@ internal fun applyGrowingTextMetricFlags(
 }
 
 /**
- * Compute Android `TextView.setLineSpacing(add, 1f)` line-spacing delta matching
- * `TextMeasurer.measureLines` (`Native.kt`, `P11`).
- */
-internal fun computeLineSpacingAddPx(
-    lineHeightDp: Float,
-    density: Float,
-    naturalLinePx: Int,
-): Float {
-    if (lineHeightDp <= 0f || density <= 0f || naturalLinePx <= 0) return 0f
-    return ((lineHeightDp * density).roundToInt() - naturalLinePx).toFloat()
-}
-
-/**
  * Return the target pixel line height for `LineHeightSpan.Standard` when an explicit [lineHeightDp]
  * is tighter than the font's natural height (`ascent..descent`), or `0` when normal `setLineSpacing`
  * applies. Using `LineHeightSpan.Standard` for tight line heights distributes the reduction across
@@ -345,7 +332,7 @@ internal fun syncGrowingField(
         growing.appliedLineHeight = node.lineHeight
         growing.appliedFontSize = fSize
         growing.appliedTypeface = face
-        val natural = growing.paint.getFontMetricsInt(null)
+        val natural = if (node.lineHeight > 0f) growing.paint.layoutAdvancePx() else 0
         val tightPx = resolveTightLineHeightPx(node.lineHeight, density, natural)
         if (tightPx > 0) {
             growing.setLineSpacing(0f, 1f)

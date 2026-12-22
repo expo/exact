@@ -89,6 +89,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(20f, paragraphHeight(24, 1, 20f, true, false), "plain text uses explicit height")
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
         testShortLineHeightBaselineMetrics()
+        testWrappedLineSpacing()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         ImageEventsTest.run()
@@ -110,6 +111,27 @@ object AndroidHybridRegressionTest {
         testGrowingFieldSizing()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
+    }
+
+    private fun testWrappedLineSpacing() {
+        // Poppins at 32 dp and 460 dpi. Paint counts the 9 px gap in its return value.
+        val paint = object : android.text.TextPaint() {
+            var gap = 9
+
+            override fun getFontMetricsInt(out: android.graphics.Paint.FontMetricsInt?): Int {
+                out?.ascent = -97
+                out?.descent = 32
+                out?.leading = gap
+                return 129 + gap
+            }
+        }
+        val measurer = TextMeasurer(2.875f)
+        fun spacing(height: Float) = measurer.layout("One two three four", paint, 317, height, 0).spacingAdd
+        requireHybridEquals(9f, spacing(48f), "wrapped lines advance 138 px from a 129 px face")
+        requireHybridEquals(-2f, spacing(44f), "round 126.5 px before subtracting the face height")
+        requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
+        paint.gap = 0
+        requireHybridEquals(9f, spacing(48f), "removing the gap preserves the requested line height")
     }
 
     private fun testRootSettingsEntry() {
