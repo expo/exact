@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
 import { dirname, join, resolve } from 'node:path';
 import { nonPageRules, redirects } from '../constants/redirects.ts';
 import { ogSiteName, ogTitle, site } from '../constants/site.ts';
-import { archivedVersions, LATEST_VERSION, type ArchivedVersion } from '../constants/versions.ts';
+import { archivedNotice, archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
 import { ASK_PATH } from '../worker/ask.ts';
 import { SERVER, SERVER_CARD_PATH } from '../worker/mcp.ts';
 import { bySection, checkSitemapSectionTypes, SITEMAP_SECTION_TYPES, siteOverview, versionOverview } from './page-lists.ts';
@@ -105,7 +105,6 @@ const landingHead = [
   `<script type="module" src="/${landingFile}"></script>`,
 ].join('');
 
-const archivedById = new Map<string, ArchivedVersion>(archivedVersions.map(v => [v.id, v]));
 const versionOf = (p: Page) => p.version ?? LATEST_VERSION;
 const isArchived = (p: Page) => versionOf(p) !== LATEST_VERSION;
 const latestPages = pages.filter(p => !isArchived(p));
@@ -178,13 +177,9 @@ The note goes to Expo only as that status allows. Include no secrets or personal
 </AgentInstructions>
 `;
 
-const markdownCallout = (p: Page) => {
-  const archived = archivedById.get(versionOf(p));
-  if (archived) {
-    return `> ## Archived documentation\n> You are reading archived ${archived.label} documentation. For the latest documentation, fetch: ${ORIGIN}/llms.txt\n> Fetch the archived ${archived.label} index at: ${ORIGIN}/docs/${archived.id}/llms.txt\n\n`;
-  }
-  return `> ## Documentation index\n> Fetch the complete documentation index at: ${ORIGIN}/llms.txt\n> Use this file to discover all available pages before exploring further.\n\n`;
-};
+const markdownCallout = (p: Page) =>
+  archivedNotice(p.path, ORIGIN) ||
+  `> ## Documentation index\n> Fetch the complete documentation index at: ${ORIGIN}/llms.txt\n> Use this file to discover all available pages before exploring further.\n\n`;
 
 for (const p of pages) {
   const markdown = join(DIST, 'assets/markdown', `${p.route}.md`);

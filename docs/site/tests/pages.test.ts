@@ -464,6 +464,10 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs.md`)).text());
   expect(await textOf(5, 'get_page_markdown', { path: '/docs/recipes/foldables' })).toBe(await (await fetch(`${origin}/docs/learn/styles.md`)).text());
   expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
+  expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
+  expect(await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' })).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
@@ -474,10 +478,6 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(named.filter(path => !latestPages.some(page => page.path === path))).toEqual([]);
 });
 
-test("sitemap.md gives each page its section's type and names what to read first", async () => {
-  const sitemap = await Bun.file(resolve(site, 'dist.pages/sitemap.md')).text();
-  const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
-  const start = latestPages.find(page => page.path === '/docs/start')!;
 test('a bookmark that moved from a split guide opens a page with its heading', async () => {
   const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
     movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
@@ -504,6 +504,10 @@ test("an article's section slugs are the IDs of its headings, in order", async (
   }
 });
 
+test("sitemap.md gives each page its section's type and names what to read first", async () => {
+  const sitemap = await Bun.file(resolve(site, 'dist.pages/sitemap.md')).text();
+  const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
+  const start = latestPages.find(page => page.path === '/docs/start')!;
   const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
   const game = latestPages.find(page => page.path === '/docs/learn/games')!;
   expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
