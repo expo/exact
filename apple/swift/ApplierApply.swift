@@ -1,8 +1,6 @@
 import UIKit
 
 extension SessionView {
-  private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
-
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -308,6 +306,8 @@ extension SessionView {
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
     #endif
+    // UIKit validates visibility and order when the menu opens. Only its bindings need rebuilding.
+    updateShortcutMenu(revision, whole, generations)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
     var touched = Set(revision.presented)
@@ -811,7 +811,6 @@ extension SessionView {
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
-    refreshShortcutMenu(self, revision, whole || !generations.isEmpty)
     applySystemBars(self, revision)
     return autofocus
   }
@@ -1310,6 +1309,8 @@ extension SessionView {
     #endif
     return target
   }
+
+  private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
 }
 private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
@@ -1423,7 +1424,6 @@ private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncArrangements(_: some UIView, _: Revision) {}
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
-private func refreshShortcutMenu(_: some UIView, _: Revision, _: Bool) {}
 private func applySystemBars(_: some UIView, _: Revision) {}
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}

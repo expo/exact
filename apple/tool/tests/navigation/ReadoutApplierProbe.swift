@@ -473,6 +473,7 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }

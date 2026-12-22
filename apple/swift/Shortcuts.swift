@@ -49,22 +49,21 @@ private struct Shortcut {
   return false
 }
 
-@MainActor func refreshShortcutMenu(_: SessionView, _ revision: Revision, _ replaced: Bool) {
-  if replaced || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu {
-    UIMenuSystem.main.setNeedsRebuild()
-  }
-}
-
 extension AppDelegate {
   override func buildMenu(with builder: UIMenuBuilder) {
     super.buildMenu(with: builder)
-    guard usesShortcutMenu, builder.system === UIMenuSystem.main else { return }
+    guard #available(iOS 26, *), usesShortcutMenu, builder.system == .main else { return }
     let screens = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .flatMap(\.windows).compactMap { $0.rootViewController as? ScreenController }
-    let entries = ScreenController.shortcuts(screens)
-    guard !entries.isEmpty else { return }
-    builder.insertChild(
-      UIMenu(options: .displayInline, children: entries), atStartOfMenu: .application)
+    func bindings(_ item: UIMenuElement) -> [UIKeyCommand] {
+      if let key = item as? UIKeyCommand { return [key] }
+      return (item as? UIMenu)?.children.flatMap(bindings) ?? []
+    }
+    let native = builder.menu(for: .root).map(bindings) ?? []
+    let entries = ScreenController.shortcuts(screens).filter { key in
+      !native.contains { $0.input == key.input && $0.modifierFlags == key.modifierFlags }
+    }
+    builder.insertElements(entries, atStartOfMenu: .application)
   }
 }
 
@@ -106,13 +105,20 @@ extension ScreenController {
     guard let scene = soleSession?.snapshot, let info = command.propertyList as? [Any],
       let key = info.first as? String, let buttons = info.last as? WindowButtons
     else { return nil }
-    let match = buttons[windowID]?.first { target in
+    let match = buttons[windowID]?.lazy.filter { target in
       guard target.count == 2, let node = scene.node(target[0]) else { return false }
+      #if ALERTS
+        if usesShortcutMenu, let dialogs = self.soleSession?.dialogues {
+          let path = sequence(first: target[0]) { UInt32(exactly: scene.parent($0)) }
+          guard path.first(where: { dialogs.row($0) != nil }) == dialogs.presentedChain().last
+          else { return false }
+        }
+      #endif
       return node.flags & SceneFlag.pressable != 0
         && (node.width > 0 || node.height > 0 || shortcutBarItem(scene, target[0]))
         && scene.acceptsTarget(target[0], generation: target[1])
         && Shortcut.read(scene, target[0]).contains { $0.id == key }
-    }
+    }.min { (scene.place($0[0]) ?? .max) < (scene.place($1[0]) ?? .max) }
     if name, let id = match?.first { command.title = scene.name(id) }
     return match
   }

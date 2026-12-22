@@ -21,7 +21,7 @@ final class Observe: XCTestCase {
       let rows = system.collectionViews.buttons
       XCTAssertTrue(rows.firstMatch.exists)
       let commands = rows.matching(
-        NSPredicate(format: "label BEGINSWITH 'Share' OR label BEGINSWITH 'Body'"))
+        NSPredicate(format: "label MATCHES %@", "(Share|Body|Popup)(,.*)?"))
       // SpringBoard appends the key to the label only when the menu shows the shortcut.
       let matches = commands.allElementsBoundByIndex
       XCTAssertEqual(matches.map(\.label), expected)
@@ -43,5 +43,14 @@ final class Observe: XCTestCase {
     press("Share 0 Body 1 Field 2", "missing body key command")
     checkMenu([])
     press("Share 0 Body 1 Field 3", "disabled command fired")
+    if #available(iOS 27, *) {
+      app.buttons["Open sheet"].tap()
+      XCTAssertTrue(app.buttons["Popup"].exists)
+      // Find Next owns Command-G. It must leave the other menu shortcuts available.
+      checkMenu(["Popup, , p"], activate: true)
+      app.buttons["Dismiss"].tap()
+      XCTAssertEqual(status.label, "Share 1 Body 1 Field 3")
+      checkMenu([])
+    }
   }
 }
