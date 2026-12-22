@@ -886,6 +886,22 @@ Open Mount Fuji and tap Info on the SE. Turn to landscape, choose Activities, re
 
 Check a native split separately. On the open Duo an inline primary column 320 points wide gave an inset-grouped collection list 35 points and a sidebar collection list zero. Keep the first sidebar row at (20, 82) through selection (R29). On the SE the ordinary list opens at 74 and the first row begins at (16, 109). Giving both lists 35 points would move the sidebar row to 117.
 
+Push a page with an automatic title after a page that sets `largeTitleDisplayMode` to `.never`. With large titles enabled on the navigation bar, the SE kept a 35-point opening gap in both a table and a collection list. The gap stayed at 35 with one or two automatic pages between them. A nearer large title removed it. On the open Duo the vertical bar kept the gap at zero throughout.
+
+On each simulator, vary the bar preference, the four display modes of each of the first and last items, zero to two intervening automatic items and two text sizes (Large and Accessibility Extra Extra Extra Large). Of the 192 combinations, assuming every automatic title was large when the bar allowed it missed six on the SE. Reading the nearest preceding explicit request on the same bar matched both list types in all cases. The second gap stayed at 35 points.
+
+Turn the SE from 375 by 667 to 667 by 375 points and back. With the same title settings and text sizes, omit the intervening items. In landscape the horizontal bar kept the first gap at 35 even when it allowed a large title and the item requested one. Using the bar preference alone missed 22 of 64 landscape cases. The compact height check matched the table and collection list in all 128 cases. Varying the vertical size class without rotating gave the same result on the SE. The open Duo kept its vertical bar and a zero first gap in both size classes. Later gaps stayed at 35.
+
+Override only the page’s height class on the SE. A compact page under a regular bar kept its large title and zero gap. Then give the navigation controller and its bar opposite height classes. Across the same 128 cases the gap followed the bar in both directions. Read the bar’s trait directly.
+
+The measurement above mounts each list separately. Keep a table and a collection list together through two round trips on the SE. With a large title in portrait, the first mounted list opened at zero and the other at 35. Reversing their order exchanged those gaps. Selecting the second list with `setContentScrollView(_:for:)` for the top edge gave both zero in portrait. In landscape the selected list opened at 35 and the table kept zero. A single controller margin cannot describe both lists in those cases.
+
+On the SE and open Duo, give each of two lists half the width of the controller. Try all four pairings of tables and collection lists. Set the top scroll view before presentation. Whenever the title removes the opening gap, the chosen list gets zero and its sibling 35 even though their adjusted top insets agree. Without a selection, the first child gets zero through a wrapper. Put an ordinary view or a different scroll view before the pair and both get 35. Hiding the first list, disabling its scrolling or turning off automatic inset adjustment did not pass the zero gap to its sibling.
+
+Setting the second list after presentation can leave the first flush even after a data reload. The rule in LLP 1245.000 S3 follows the current selection as on a fresh presentation. It does not retain the previous list’s gap. In `only_the_primary_grouped_list_takes_the_title_gap`, move the binding from the second list to the first and back without changing the owner’s allocation. Check both gaps and the projected bar before repeating the controller report. The repeated report must cause no layout.
+
+Check a release build with two 176-point inset-grouped lists under a native heading. Give each list two sections and name the right list as the top scroll view. Use no custom inset policy. Without a controller report, both first rows appeared 35½ points below their list origins on the SE. With the report, the rows began at 109 and 74 on the SE and at 117 and 82 on the open Duo. Switching to the left list exchanged the two positions. Switching back restored them. Both second gaps stayed at 35 through all three readings on each simulator.
+
 ### R116. Which window receives a click in the landmark picker?
 
 On macOS 27.0.1, edit collection 1002 and open the picker. Deliver a mouse down and up at the center of Deadvlei through the active sheet. Choose Done and wait for the sheet to close. The editor stayed open with the new tile at 390 by 550, 540 by 420, 900 by 700 and 1100 by 840 points.
@@ -901,6 +917,54 @@ On the open Duo simulator with iOS 27.2, type `e` in Search. Hold Alps for 1.25 
 With the results root one level above the controller’s normal content, both the thumbnail and the label disappeared for 705 ms on the Duo. A menu without a drag offer still lost them for 698 ms on the SE. Removing press dimming or using the default drag preview left the gap. A UIKit control with the same two interactions kept its contents visible. The settled menu alone missed the problem.
 
 Keep the controller-relative target of R107. Stop inheriting paint order at the result controller (LLP 1263.002 D1). The thumbnail remained visible throughout the hold on both displays. Use the same rounded background for the menu and drag. With the card’s transfer on the result, dropping Alps into the field changed `e` to `e Alps` on both. Without the offer, the field kept `e`. Share, Favorite and Collections appeared on the Duo. The simulator did not offer Ask Siri.
+
+### R118. Can the last badge scroll into view without moving the map button?
+
+Open Map in the active window on macOS 27.0.1 and click Show Badges. Start with 900 by 700 points of content. Add 13 points of clearance at the top, 31 at the left and bottom, and 23 at the right. Shrink the content to 320 by 240 with the toolbar hidden. The native map’s safe area measured 266 by 196. The button ended 29 points from its right edge and 16 from its bottom. The strip was 98 points tall, with 16 points above it and 20 between it and the button.
+
+Send a wheel event to the view hit at the center of the strip. The vertical scroll offset moved from 258 to 338 points. All 76 points of the last badge came into view. A hit 55 points left of the center went to MapKit. Remove the extra insets and restore the toolbar and window. The same map occupied the 580-point detail pane and all five badges fit. Window captures showed tiles and markers in both sizes.
+
+In the AppKit navigation tests, reduce the safe height to 196 by changing only the bottom inset. Giving the badge group the full safe height lets the strip extend 16 points above the safe area. Check both ends of the strip, the button after scrolling and the hit beside the strip (LLP 1263.000 D1).
+
+Check visibility by intersecting the item’s bounds with its AppKit `visibleRect`. Before scrolling, AppKit reported a 76 by 98 rectangle starting at y = −360 in the last item’s coordinates. That rectangle is nonempty and lies entirely outside the item.
+
+### R119. Does a long hold start a drag or select a menu action?
+
+On the open Duo simulator with iOS 27.2, add Mount Fuji to Favorites and scroll to the trailing end of the strip in Collections. The card occupied (657, 132, 196, 140) and the empty 2023 Trip tile occupied (606⅔, 330, 246⅓, 297⅔) in window points. Repeat with a plain UIKit control in a horizontal scroll view at the same position. Attach a drag interaction and a context menu with Share, Unfavorite and a Collections submenu. Give the tile a drop interaction. Record the menu action and the drag and drop callbacks separately.
+
+Set the XCTest drag velocity to 360. Each path produced the same visible outcome in Landmarks and the UIKit control.
+
+| Hold | Path and time at destination | UIKit control | Landmarks |
+|---|---|---|---|
+| 0.5 s | Center to center, 0.3 s | Drag began and the receiver got a drop. | The trip gained Mount Fuji. Repeating the drop left one tile. |
+| 1.1 s | Center to center, 0.2 s | The menu stayed open without a drag. | The menu covered the empty tile. |
+| 1.1 s | From (90%, 65%) of the card to (10%, 14%) of the tile, 0.2 s | The menu invoked Unfavorite without a drag. | Unfavorite highlighted, Mount Fuji left Favorites and the trip remained empty. |
+
+For a drop check, confirm that a drag began before attributing a missing item to the receiver. Preserve the native menu’s tracking after a long hold (LLP 1263.003 D1). The times above describe these gestures on this simulator. UIKit chooses when to open the menu.
+
+### R120. Which row takes the opening gap after insertion?
+
+Start a grouped table and a grouped collection list with two headerless sections of one row each. Insert a section at index zero without animation, then delete it. Repeat with both inset styles, a large visible title and a hidden bar on the SE and open Duo simulators with iOS 27.2. Across 48 readings the first row started at zero under the large title and at 35 points with the bar hidden. Each later gap measured 35 points.
+
+An opening margin attached only to the first section in source order put the first repeated row 35 points too low. Resolve the position in the mounted list instead (LLP 1245.000 S3). In `opening_gap_follows_the_first_visible_section` skip a hidden section, toggle a section before 64 repeated ones and retain the final authored margin. Move the safe edge by eight points after each change. The move requires at most four layout child visits and no host measurements.
+
+Check the rows as well as the sections. The native full-width card occupied 52 points including one point at either end for the separators. Reserving those points again put two 52-point rows at 75 and 164 in the SE window. With the separators inside the card (LLP 1263.004 D5), the release app put them at 74 and 161 on the SE and 82 and 169 on the open Duo. Inserting a leading row moved both down by 87 points. Deleting it restored the original pixels on each display.
+
+### R121. Does Increase Contrast change a grouped list in place?
+
+Show two headerless sections with one 52-point row each in a grouped table and a grouped collection list. On the SE and open Duo simulators running iOS 27.2, change contrast in each appearance without replacing the controller. Read the system colours in that controller’s traits. Sample the centre of each row, the space between sections and both edges away from the labels.
+
+The light ground changed from RGB (242, 242, 247) to (235, 235, 240). The dark card changed from (28, 28, 30) to (36, 36, 38). A stored light and dark pair kept both surfaces at normal contrast. With UIKit resolving the generated colours, the release build followed both changes on each simulator. Both light edges measured (232, 232, 232). The dark edges changed from (56, 56, 59) to (60, 60, 63). The card still occupied 52 points including its two lines, with 35 points between cards.
+
+### R122. Does a system sheet use its own colours through the safe area?
+
+Present two grouped sections in a large sheet without an authored colour scheme. On the SE and open Duo simulators running iOS 27.2, compare a grouped table and a collection list with the release build. Read the colours in the presented page’s traits. Sample the card away from its label, the gap, the top band and the bottom of the page. Repeat with increased contrast and launch directly in dark mode.
+
+In dark appearance the window gave black behind a card at RGB (28, 28, 30). The sheet requested (28, 28, 30) behind (44, 44, 46), rising to (36, 36, 38) behind (54, 54, 56) at high contrast. In light appearance the controller’s white bands interrupted the grouped ground. Reading the layer owner’s traits and giving the sheet controller the generated dynamic page colour matched the native samples in both appearances on both simulators.
+
+Check the frame before comparing automatic insets. In the Duo sheet a scroll view ending 17 points above the bottom received 17 points of automatic adjustment. A scroll view filling the page received all 34. A short document and a long one gave the same readings. Leave that calculation to UIKit.
+
+Check the title separately. With a large title the native lists began at window y = 142 on the SE and 134 on the Duo. The release probe matched the SE but opened with an inline title and a first row at 82 on the Duo.
 
 ## Confidence and exit criteria
 
