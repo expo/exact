@@ -2,7 +2,7 @@
 
 //! Automated iOS Simulator regression tests for recycled UILabel attributedText / typography state
 //! (`apple/swift/RowRecycle.swift`, `apple/swift/Typography.swift`, `apple/swift/TextStyle.swift`,
-//! `apple/swift/Button.swift`, and `apple/swift/Href.swift`).
+//! `apple/swift/Button.swift`, and `apple/controls/TextControl.swift`).
 //!
 //! Runs inside the `text_styles` simulator-qualified unit (`--ignored`) on an owned simulator via
 //! bounded `simctl` invocations and verifies that:
@@ -18,7 +18,7 @@
 //!    (including same alignment/mode, changed alignment only, changed lineBreakMode only, and
 //!    attributed -> attributed alignment/mode updates followed by pooling) never poison UILabel's
 //!    internal default `NSParagraphStyle`.
-//! 4. `SceneButton` and `LinkTextControl` attributed -> plain transitions and button recycling
+//! 4. `SceneButton` and `TextControl` attributed -> plain transitions and button recycling
 //!    drop stale `NSAttributedString` lineHeight/baselineOffset/underline.
 //! 5. Paired W1 negative controls (omitting `resetRecycledLabel`, omitting `attributedText = nil`
 //!    separately for `PlainTypographyLabel` and `TypographyLabel`, reading before clearing,
@@ -536,7 +536,7 @@ struct RecycledLabelMain {
       )
     }
 
-    // --- Case 6: SceneButton configuration recycle and LinkTextControl.label attributed -> plain ---
+    // --- Case 6: SceneButton configuration recycle and TextControl.label attributed -> plain ---
     if shouldRun("button_and_link") {
       let btn = SceneButton(type: .system)
       btn.frame = CGRect(x: 0, y: 0, width: 160, height: 40)
@@ -584,18 +584,18 @@ struct RecycledLabelMain {
         check(btn.titleLabel?.text == "Plain Button", "a plain button kept the old styled face")
       }
 
-      let link = LinkTextControl(frame: CGRect(x: 0, y: 0, width: 160, height: 24))
+      let link = TextControl(frame: CGRect(x: 0, y: 0, width: 160, height: 24))
       host.views[60] = link
       snap.styles[60] = snap.styles[6]
       snap.texts[60] = "Styled Link"
-      host.hrefFace(60)
+      link.apply(host, 60)
       let lp = link.label.attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
       check((lp?.maximumLineHeight ?? 0) == 36, "link setup must apply 36pt lineHeight")
       snap.styles[60] = ExactSceneTextStyle()
       snap.texts[60] = "Plain Link"
-      host.hrefFace(60)
-      check(link.label.text == "Plain Link", "LinkTextControl must display new plain text")
-      checkNoStaleAttributes(link.label, context: "LinkTextControl.label attributed->plain")
+      link.apply(host, 60)
+      check(link.label.text == "Plain Link", "TextControl must display new plain text")
+      checkNoStaleAttributes(link.label, context: "TextControl.label attributed->plain")
     }
 
     if shouldRun("insets") {
@@ -692,7 +692,11 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
         fs::read_to_string(swift_dir.join("ButtonCaption.swift")).unwrap(),
         fs::read_to_string(swift_dir.join("Button.swift")).unwrap()
     );
-    let href_src = fs::read_to_string(swift_dir.join("Href.swift")).unwrap();
+    let href_src = format!(
+        "{}\n{}",
+        fs::read_to_string(swift_dir.join("Href.swift")).unwrap(),
+        include_str!("../../../controls/TextControl.swift")
+    );
 
     let tmp = tempfile::tempdir().unwrap();
     let recycle_path = tmp.path().join("RowRecycle.swift");

@@ -325,6 +325,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub inline_controls: bool,
+    pub text_controls: bool,
     pub button: bool,
     pub button_face: bool,
     pub radio_segments: bool,
@@ -612,7 +613,12 @@ impl SwiftHooks {
             (true, false) => "buttonFace(id)",
             _ => "",
         };
-        let face = format!("{field} {button}");
+        let text = swift(
+            self.text_controls,
+            "(views[id] as? TextControl)?.apply(self, id); ",
+            "",
+        );
+        let face = format!("{field} {text}{button}");
         out.method("@inline(__always) ", "controlFace(_ id: UInt32)", &face);
         if !self.text_styles {
             // NSString compares UTF-16 code units literally and keeps the UTF-8 iterator out of Hello.
