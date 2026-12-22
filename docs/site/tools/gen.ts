@@ -695,6 +695,7 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
 }
 
 const allPageData: Record<string, unknown>[] = [];
+const sectionPaths = new Set<string>();
 for (const built of builtVersions) {
   const markdownHref = (href: string, from: string, image: boolean): string => {
     if (image) {
@@ -717,6 +718,12 @@ for (const built of builtVersions) {
   for (const page of built.pages) {
     const { prev, next } = built.neighbours(page.route);
     const { blocks, toc } = renderPage(page, built);
+    // Landing pages use custom layouts that omit the article's heading IDs.
+    if (!page.landing) {
+      for (const block of blocks) {
+        if (block.kind === 'heading') sectionPaths.add(`${page.path}#${block.href}`);
+      }
+    }
     const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
     const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.repoSource;
     const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
@@ -912,10 +919,6 @@ if (pathCollisions.length) {
   console.error(pathCollisions.join('\n'));
   process.exit(1);
 }
-const sectionPaths = new Set(builtVersions
-  .flatMap(built => built.docs.flatMap(doc => [...doc.anchors.values()]))
-  .filter(({ path, fragment }) => fragment && paths.has(path))
-  .map(({ path, fragment }) => `${path}#${fragment}`));
 const badRedirects = Object.entries(redirects).flatMap(([from, to]) => [
   ...(paths.has(from) ? [`redirect from ${from}: a page lives there`] : []),
   ...(paths.has(to) || sectionPaths.has(to) ? [] : [`redirect ${from} -> ${to}: no page or section lives at ${to}`]),
