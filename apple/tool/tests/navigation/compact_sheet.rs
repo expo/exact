@@ -73,3 +73,63 @@ pub(super) fn check_medium(states: &[Value]) {
     assert!(matches_guide([page(opened), page(portrait)]));
     assert!(matches_guide([page(opened), page(restored)]));
 }
+
+pub(super) fn type_note(device: &super::Simulator, identifier: &str) -> super::Result<()> {
+    let source = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testSheetNote() {{
+    let app = XCUIApplication(bundleIdentifier: "{identifier}")
+    let field = app.textFields["Note"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    field.typeText("Duo")
+    XCTAssertEqual(field.value as? String, "Duo")
+  }}
+}}"#
+    );
+    super::drag_ui::run_xctest(device, "testSheetNote", &source)
+}
+
+pub(super) fn check_keyboard(before: &Value, typing: &Value, dismissed: &Value) {
+    let frame = |v: &Value| -> Frame { serde_json::from_value(v.clone()).unwrap() };
+    let keyboard = frame(&typing["windowKeyboard"]);
+    assert!(keyboard[3] > typing["windowBottom"].as_f64().unwrap());
+    assert_eq!(typing["sheetIdentity"], before["sheetIdentity"]);
+    assert!(frame(&typing["sheetFrame"])[3] > frame(&before["sheetFrame"])[3]);
+    for (name, guide, scroll) in [
+        (
+            "sheet-detents",
+            &typing["stack"]["contentFrame"],
+            &typing["contentScroll"]["frame"],
+        ),
+        (
+            "sheet-detents-medium",
+            &typing["sheetContentFrame"],
+            &typing["sheetScrollFrame"],
+        ),
+    ] {
+        let mut clear = frame(guide);
+        assert!(keyboard[1] < clear[1] + clear[3]);
+        clear[3] = keyboard[1] - clear[1];
+        assert!(
+            matches_guide([clear, frame(scroll)]),
+            "{name} {clear:?} {scroll}"
+        );
+        let id = format!("{name}-root-bottom-verdict");
+        assert!(
+            typing["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["testId"] == id && l["text"] == "holds"),
+            "{id}"
+        );
+    }
+    assert_eq!(dismissed["modalDepth"], 0);
+    assert_eq!(
+        before["contentScroll"]["frame"],
+        dismissed["contentScroll"]["frame"]
+    );
+}

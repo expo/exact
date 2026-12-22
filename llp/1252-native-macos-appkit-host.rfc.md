@@ -1371,7 +1371,13 @@ Expose one accessibility element per progress view. A bar reports the same fract
 
 #### Content under window chrome
 
-For a session with `viewport-fit`, map cover to the window’s `.fullSizeContentView` style. Read the effective fit on startup and after a whole revision or a change to the viewport table, including removal. Suppress synchronous layout reports while AppKit changes the style.
+When the session is the window’s content view, map cover to the window’s `.fullSizeContentView` style. Read the effective fit on startup and after a whole revision or a change to the viewport table, including removal. Suppress synchronous layout reports while AppKit changes the style.
+
+For an embedded session, leave the window style and title bar to the
+embedder. In ordinary and full-size windows, open a child with the
+opposite fit, remove and restore its fit, and attach and remove a
+toolbar. Check the child’s own safe edges at fixed size and after a
+resize. Reject a child changing the window style, even during opening.
 
 Make the title bar transparent during cover so AppKit can hit the page
 beside the window controls. Restore the opaque title bar when cover ends.
