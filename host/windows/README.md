@@ -244,8 +244,11 @@ Press Ctrl+Up or Ctrl+Down once per position. The focus follows
 the track. You can even move the playing track without restarting it.
 To put another track immediately after it, choose **Play next**.
 Previous, Next and automatic playback follow the new order.
-**Restore order** returns to the opening order and keeps the current
-track and time.
+**Restore** returns to the opening order and keeps the current
+track and time. Choose **Undo** or press Ctrl+Z to undo one queue
+change, including a shuffle or a restore. Choose **Redo** or press
+Ctrl+Y to put it back. Player remembers the last 32 changes in this
+window. A new change clears Redo. Undo leaves saved playlists alone.
 
 With at least three tracks, choose **Shuffle** or press Ctrl+H
 in the queue. The playing or paused track moves to the top.

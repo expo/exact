@@ -696,10 +696,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     using the window's 32-bit seed and a shuffle count in Contract.
     If the entire order would stay the same, rotate the following
     tracks by one. Keep the current load, time and repeat setting.
-    Save, Play next and Restore order use the same queue as after
+    Save, Play next and Restore use the same queue as after
     a manual move. [Check](../host/windows/tests/player/app.rs)
     completion, repeated titles, pause and reproducible variation
     across seeds and steps on a complete 32-track export.
+  - Keep the last 32 queue changes in the window. Include manual
+    moves, Play next, Shuffle and Restore. **Undo** (Ctrl+Z) and
+    **Redo** (Ctrl+Y) restore only the order. Locate the current
+    track by ID even after a skip. Leave playback and saved files
+    alone. A new change clears Redo. Keep Shuffle in place as the
+    editing buttons appear. Key Save playlist by the order revision
+    so a held press cannot export a later order.
+    [Check the exported sequence and history limit](../host/windows/tests/player/app.rs).
   - Keep one [MediaPlayer](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplayer)
     on a worker for the window. Give the worker the latest committed
     track and a single pending wake. Preserve a load across pause and
