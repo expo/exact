@@ -1397,8 +1397,8 @@
       "file": "Field.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      if self.dirtyFields[id] == nil {\n        self.dirtyFields[id] = (composition.settlementText, .composition)\n      }\n",
-      "replace": "      if self.dirtyFields[id] == nil {\n        self.dirtyFields[id] = (writesDuringSelection ? nil : composition.settlementText, .composition)\n      }\n"
+      "find": "        self.dirtyFields[id] = (composition.settlementText, source)\n",
+      "replace": "        self.dirtyFields[id] = (writesDuringSelection ? nil : composition.settlementText, source)\n"
     },
     {
       "file": "Field.swift",

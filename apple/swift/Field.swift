@@ -399,7 +399,8 @@ extension SessionView: UITextFieldDelegate {
         let composition = self.composingFields.removeValue(forKey: id)
       else { return }
       if self.dirtyFields[id] == nil {
-        self.dirtyFields[id] = (composition.settlementText, .composition)
+        let source: FieldUpdate = composition.atAssignment == nil ? .input : .composition
+        self.dirtyFields[id] = (composition.settlementText, source)
       }
       if let field = field as? UITextField {
         self.holdUnpostedFieldCapture(id, field, composition)

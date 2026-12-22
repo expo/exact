@@ -60,21 +60,26 @@ extension TextAreaProbeMain {
     let decomposed = "か\u{3099}X"
     enum Finish { case blur, enter, burst, unchanged, nextEdit }
     for single in [true, false] {
-      for finish in [Finish.enter, .blur, .burst, .unchanged, .nextEdit] {
-        if !single && finish == .enter { continue }
+      let name = single ? "field" : "textarea"
+      func editor(_ initial: String, submit: Bool) -> (SessionView, TextInputView) {
         let host = SessionView()
         let scene = host.snapshot!
         let field: TextInputView = single ? UITextField() : SceneTextArea(frame: .zero)
-        let name = single ? "field" : "textarea"
         field.tag = 1
         host.views[1] = field
-        let flags = SceneFlag.editable | SceneFlag.fieldInput | SceneFlag.fieldChange
-        scene.nodes[1] = ExactSceneNode(
-          node: 1, generation: 1,
-          flags: flags | (single ? SceneFlag.fieldSubmit : SceneFlag.fieldMultiline))
-        if finish == .unchanged { scene.texts[1] = composed }
+        var flags = SceneFlag.editable | SceneFlag.fieldInput | SceneFlag.fieldChange
+        if !single { flags |= SceneFlag.fieldMultiline }
+        if submit { flags |= SceneFlag.fieldSubmit }
+        scene.nodes[1] = ExactSceneNode(node: 1, generation: 1, flags: flags)
+        scene.texts[1] = initial
         host.fieldFace(1)
         host.textInputDidBegin(field)
+        return (host, field)
+      }
+      for finish in [Finish.enter, .blur, .burst, .unchanged, .nextEdit] {
+        if !single && finish == .enter { continue }
+        let (host, field) = editor(finish == .unchanged ? composed : "", submit: single)
+        let scene = host.snapshot!
         func publish(_ text: String, queued: Bool = false) {
           scene.header.revision += 1
           scene.texts[1] = text
@@ -128,6 +133,57 @@ extension TextAreaProbeMain {
             && host.posts.map { Array($0.1.utf16) } == payloads.map { Array($0.utf16) }
             && field.textInputText.utf16.elementsEqual(expected.utf16),
           "\(name) lost events on \(finish) during normalization")
+      }
+      for (initial, edit) in [(composed, decomposed), ("nǐ", "ni\u{30C}")] {
+        for finalEdit in [false, true] {
+          let (host, field) = editor(initial, submit: single)
+          field.selectedTextRange = field.textInputRange(NSRange(0..<initial.utf16.count))
+          field.setMarkedText(edit, selectedRange: NSRange(location: edit.utf16.count, length: 0))
+          host.textInputDidEdit(field)
+          host.settleFields()
+          host.fieldCompletionInputsDrained(0)
+          check(field.markedTextRange != nil, "\(name) lost the mark on \(edit)")
+          field.unmarkText()
+          host.textInputDidChangeSelection(field)
+          if finalEdit { host.textInputDidEdit(field) }
+          settleSelection()
+          host.textInputDidEnd(field)
+          host.fieldCompletionInputsDrained(0)
+          check(
+            host.posts.map(\.2) == [.input, .change]
+              && host.posts.allSatisfy { $0.1.utf16.elementsEqual(edit.utf16) }
+              && field.textInputText.utf16.elementsEqual(edit.utf16),
+            "\(name) lost the committed \(edit) with unchanged binding, final edit \(finalEdit)")
+        }
+        for submit in single ? [true, false] : [false] {
+          let (host, field) = editor("", submit: submit)
+          field.textInputText = edit
+          host.textInputDidEdit(field)
+          if let line = field as? UITextField {
+            check(host.textFieldShouldReturn(line) == !submit, "wrong Return disposition")
+          } else {
+            // A textarea has no submit key. Exercise the shared completion boundary directly.
+            host.fieldCompletion(field, .returnKey)
+          }
+          host.snapshot!.header.revision += 1
+          host.snapshot!.texts[1] = initial
+          host.fieldFace(1)
+          host.settleFields()
+          host.fieldCompletionInputsDrained(0)
+          host.fieldCompletionDidRun(host.session!, reported: true)
+          host.fieldCompletionInputsDrained(0)
+          let events: [FieldPost] = submit ? [.input, .change, .submit] : [.input, .change]
+          check(
+            host.posts.map(\.2) == events
+              && host.posts.prefix(2).allSatisfy { $0.1.utf16.elementsEqual(edit.utf16) }
+              && field.textInputText.utf16.elementsEqual(initial.utf16),
+            "\(name) changed the completed \(edit) on Return, submit \(submit)")
+          host.textInputDidEnd(field)
+          host.fieldCompletionInputsDrained(0)
+          check(
+            host.posts.map(\.2) == events,
+            "\(name) repeated Change on blur after Return for \(edit), submit \(submit)")
+        }
       }
     }
   }
