@@ -56,6 +56,7 @@ final class MacTextExport: NSObject, NSOpenSavePanelDelegate {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [type]
     panel.nameFieldStringValue = name
+    panel.showsTagField = false
     panel.isExtensionHidden = false
     panel.delegate = self
     panel.message = "Choose a new file for this copy."

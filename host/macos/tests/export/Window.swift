@@ -49,6 +49,7 @@ extension ExactMacAppDelegate {
       guard panel.sheetParent === window, panel.nameFieldStringValue == name else {
         fail("wrong panel owner or name")
       }
+      guard !panel.showsTagField else { fail("the panel offers tags the export cannot preserve") }
       return panel
     }
     func choose(_ panel: NSSavePanel, _ name: String) -> URL {
