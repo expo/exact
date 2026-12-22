@@ -618,7 +618,8 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
         );
     }
     duo_navigation::titles_follow_the_controller()?;
-    duo_navigation::toolbar_follows_the_controller()
+    duo_navigation::toolbar_follows_the_controller()?;
+    duo_navigation::vertical_bar_follows_the_controller()
 }
 
 #[test]
