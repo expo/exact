@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import java.util.Locale
+import java.util.SimpleTimeZone
 import java.util.TimeZone
 
 /**
@@ -90,7 +91,11 @@ object WallClockTest {
         val context = (unsafe.get(null) as sun.misc.Unsafe)
             .allocateInstance(ReceiverContext::class.java) as ReceiverContext
         // The refresh reads the elapsed time, then fails on the native library this JVM lacks.
-        Thread.setDefaultUncaughtExceptionHandler { _, error -> check(error is UnsatisfiedLinkError) { error } }
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        val unexpected = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        Thread.setDefaultUncaughtExceptionHandler { _, error ->
+            if (error !is UnsatisfiedLinkError) unexpected.add(error)
+        }
         val clock = ExactWallClock(context, owner, { 1L }, { refreshes++; 0L }, {})
         // Kotlin compiles against Android's Handler. The field is on the one this JVM loads.
         @Suppress("UNCHECKED_CAST")
@@ -122,17 +127,24 @@ object WallClockTest {
             clock.onPause()
             clock.onResume()
             takeWake()
+            for (zone in listOf(TimeZone.getTimeZone("Asia/Singapore"), SimpleTimeZone(7_200_000, "Office Time"))) {
+                clock.onConfigurationChanged()
+                check(delayed.size == 1) { "A configuration change must arm the wake" }
+                TimeZone.setDefault(zone)
+                clock.onConfigurationChanged()
+                check(delayed.isEmpty()) { "${zone.id} has no change to wake for" }
+                TimeZone.setDefault(newYork)
+            }
             clock.onConfigurationChanged()
-            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Singapore"))
-            clock.onConfigurationChanged()
-            check(delayed.isEmpty()) { "Singapore has no change to wake for" }
-            TimeZone.setDefault(newYork)
-            clock.onConfigurationChanged()
+            check(delayed.size == 1)
             clock.onDestroy()
             check(delayed.isEmpty()) { "A destroyed activity must not wake" }
+            owner.submitSync {}
+            check(unexpected.isEmpty()) { unexpected }
         } finally {
             TimeZone.setDefault(original)
             owner.close {}
+            Thread.setDefaultUncaughtExceptionHandler(handler)
         }
     }
 

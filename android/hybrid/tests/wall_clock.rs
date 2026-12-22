@@ -582,6 +582,7 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
     assert!(build_sh.contains("clock/InstalledVersionStub.kt"));
     assert!(build_sh.contains("Java_exact_android_WallClockNative_*;"));
     assert!(build_sh.contains("ExactWallClockStubKt.class"));
+    assert!(build_sh.contains("OffsetWakeStubKt.class"));
     assert!(proguard.contains("exact.android.WallClockNative"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_create"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_refresh"));

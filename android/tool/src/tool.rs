@@ -76,7 +76,7 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
-/// Every `exactTime()` record carries `utcOffset`, so look for a read of that field or of the whole record.
+/// An `exactTime()` record carries `utcOffset` by default, so look for a read of that field or of the whole record.
 pub fn reads_utc_offset(plan: &exact_plan::Plan) -> bool {
     use exact_plan::Opcode;
     let mut found = false;
