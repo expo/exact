@@ -1,8 +1,8 @@
 //! The Apple worker owns Core, the loader and each transport exchange (LLP 1250.001 D2/D3).
 //! Only ticket identities cross to main. Main reads the published frame without waiting on Core.
 use exact_apple_session::{
-    core_engine, core_styled_engine, host_viewport, CoreEngine, Measure, PlatformMeasure,
-    PlatformStyledMeasure, SessionLoader, StyledMeasure, BODY_CEILING,
+    core_engine, core_styled_engine, host_viewport, let_or_return, return_if, CoreEngine, Measure,
+    PlatformMeasure, PlatformStyledMeasure, SessionLoader, StyledMeasure, BODY_CEILING,
 };
 use exact_engine_api::*;
 use exact_engine_worker::{Mailbox, Notification, Sequence, Worker};
@@ -222,9 +222,7 @@ impl WorkerCore {
         if let Some(ticket) = &capability.app_call {
             return self.loaded.engine.deliver(ticket, reply);
         }
-        let Some(exchange) = self.live_exchanges.remove(&capability.ticket) else {
-            return Verdict::Dropped;
-        };
+        let_or_return!(Some(exchange) = self.live_exchanges.remove(&capability.ticket) => Verdict::Dropped);
         self.loaded.deliver(&exchange, reply)
     }
 
@@ -381,9 +379,7 @@ impl WorkerCore {
                     self.requests.input_through = Some(_sequence);
                 }
                 #[cfg(exact_mac_reader)]
-                if !self.reader_event_current(&input) {
-                    return Verdict::Dropped;
-                }
+                return_if!(!self.reader_event_current(&input) => Verdict::Dropped);
                 return self
                     .loaded
                     .engine
@@ -524,9 +520,7 @@ impl Engine for WorkerCore {
         #[cfg(all(exact_host_appkit, exact_core_product))]
         self.loaded.engine.sync_auth_fence();
         #[cfg(any(exact_host_appkit, test))]
-        if matches!(self.recovery, mac::Recovery::Waiting) {
-            return Ok(None);
-        }
+        return_if!(matches!(self.recovery, mac::Recovery::Waiting) => Ok(None));
         #[cfg(exact_host_appkit)]
         self.loaded
             .engine
@@ -633,9 +627,7 @@ impl WorkerSession {
         name: &str,
         send: impl FnOnce(&Worker<WorkerCore>) -> Result<u64, Verdict>,
     ) -> bool {
-        let Some(worker) = &self.worker else {
-            return false;
-        };
+        let_or_return!(Some(worker) = &self.worker => false);
         if let Err(error) = send(worker) {
             self.error = format!("worker {name} {error:?}");
             return false;
@@ -804,17 +796,13 @@ impl WorkerSession {
     }
 
     fn drain_mailbox(&mut self) -> Option<Revision> {
-        let Some(ref worker) = self.worker else {
-            return None;
-        };
+        let_or_return!(Some(ref worker) = self.worker => None);
         #[cfg(all(exact_host_appkit, exact_native))]
         {
             // A command may arrive after AppKit drained its updates. Its wake
             // must deliver it before a later frame can replace the target.
             let meta = self.meta.0.lock().unwrap();
-            if !meta.appkit.updates.is_empty() {
-                return None;
-            }
+            return_if!(!meta.appkit.updates.is_empty() => None);
             worker.drain_into(&mut self.drained);
         }
         #[cfg(not(all(exact_host_appkit, exact_native)))]
@@ -1106,9 +1094,7 @@ worker_ffi! {
         maximum: f64,
         completed: bool,
     ) -> bool {
-        let Some(ref worker) = s.worker else {
-            return false;
-        };
+        let_or_return!(Some(ref worker) = s.worker => false);
         if !offset.is_finite() || !maximum.is_finite() || maximum < 0. {
             s.error = "invalid worker scroll offset or range".into();
             return false;
@@ -1165,9 +1151,7 @@ worker_ffi! {
             .and_then(|frame| mac::lookup(&frame.quiet, node));
         #[cfg(not(exact_host_appkit))]
         let interval = m.quiet.get(&node);
-        let Some(&(lo, hi)) = interval else {
-            return false;
-        };
+        let_or_return!(Some(&(lo, hi)) = interval => false);
         *min = lo;
         *max = hi;
         true
@@ -1204,26 +1188,20 @@ pub unsafe extern "C" fn exact_worker_take_renewed(
 
 worker_ffi! {
     unsafe fn exact_worker_open(&mut s, url: *const u8, len: usize) -> bool {
-        let Some(ref worker) = s.worker else {
-            return false;
-        };
+        let_or_return!(Some(ref worker) = s.worker => false);
         let slice = if url.is_null() || len == 0 {
             b"/"
         } else {
             slice::from_raw_parts(url, len)
         };
-        let Ok(u) = core::str::from_utf8(slice) else {
-            return false;
-        };
+        let_or_return!(Ok(u) = core::str::from_utf8(slice) => false);
         let stripped = exact_apple_session::strip_app_scheme(u);
         worker.open(stripped).is_ok()
     }
 
     unsafe fn exact_worker_resize(&mut s, width: f32, height: f32, font: f32) -> bool {
         s.viewport_height = f64::from(height).max(200.0);
-        let Some(ref worker) = s.worker else {
-            return false;
-        };
+        let_or_return!(Some(ref worker) = s.worker => false);
         worker.resize(host_viewport(width, height, font)).is_ok()
     }
 }
@@ -1279,9 +1257,7 @@ impl WorkerSession {
             self.error = "missing shown identity; query shown_identity first".into();
             return false;
         };
-        let Some(worker) = &self.worker else {
-            return false;
-        };
+        let_or_return!(Some(worker) = &self.worker => false);
         #[cfg(any(exact_host_appkit, test))]
         let editing = match input {
             Event::Text { .. } => true,

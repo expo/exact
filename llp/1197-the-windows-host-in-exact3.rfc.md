@@ -701,6 +701,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     value. A speed change alone must reach the presenter. Preserve the
     node, generation, source and paused state. [Check a rate change
     without a repaint](../engine/core-engine/src/terminal_companion/tests/carried.rs).
+  - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
+    [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
+    on the session. Apply the latest ratio before the first play.
+    Report `ratechange` without arguments after the session confirms it,
+    or `error("playbackRate")` if it refuses. Keep the track playable
+    and preserve pending seeks. Discard replies for a superseded request
+    or load. Let Player carry the preference to the next track and
+    restore normal speed on Ctrl+Shift+K.
   - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
     and `durationchange` on the selected media elements. Register for
     position and duration changes on the playback session before setting
@@ -1015,9 +1023,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     with an empty cell and an edit to F512.
     A window cannot overwrite the original file.
   - On an edit, undo or redo, keep settled rows before both the
-    changed range and the first formula. A formula above the range
-    can read a changed cell below it. Recalculate every formula in
-    the original order under the same read and depth limits.
+    changed range and the first formula that reads a later row.
+    Stop there even if the read fails or the edit is farther down.
+    Skip evaluation of retained rows before the first formula.
+    Recalculate every formula in the original order under the same
+    read and depth limits. Keep range summaries, counts and fill
+    limits for the whole table.
     Restart at row one on a size change, an error or fewer than two
     reusable rows. Sending one row to save one row breaks even.
     Otherwise pass the last retained row to carry cumulative byte
@@ -1025,7 +1036,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     while waiting. Join the reply at its first row and export the
     entire table from the replayed sources.
     [Check](../host/windows/tests/sheet/history.rs) reply length, a
-    new forward reference after undo and both copy limits at L512.
+    new forward reference after undo, a failing cell in a conditional
+    range and both copy limits at L512.
   - **Save a copy** exports the applied cells as TSV even when the grid
     displays calculated values. Pad each row to the table width. Preserve
     an initial byte order mark in a cell and a final empty row through
@@ -6175,6 +6187,22 @@ the bookmark. The original button reference expires after navigation.
 Require this behavior from either candidate. The prototype rebuilds a flat
 tree and replaces identities on revision changes. It cannot establish
 incremental cost, stable identity for surviving nodes or Narrator support.
+
+Player opts into a [server-side provider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
+for named buttons outside scrolling content in a window without native
+fields. Keep this trial separate from the choice in open question 1.
+Only a reader holds the [button snapshot](../host/windows/src/buttons.rs)
+alive. Publish names, enabled state, focus and clipped bounds after
+presentation. Preserve identity across name changes. Retire a command
+when it leaves the snapshot, its generation changes or the window closes.
+The [provider](../host/windows/src/win32/access.rs) queues focus and
+[Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
+on the window's input channel. Check the presentation version on delivery.
+
+[Invoke Speed](../host/windows/tests/desktop/player.rs) from another
+process. Require the new name on the original element, unchanged playback
+and refusal after close. Qualify foreground focus, Narrator, scrolling
+and mixed native controls separately.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
