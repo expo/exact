@@ -30,7 +30,7 @@ pub fn emit_native_with_colours(
         scene_admission: Some(scene),
         host: AdmissionHost::Portable,
     });
-    emit_for(p, false, images, tier2, target, colours, false).map(|(src, ..)| src)
+    emit_for(p, false, images, tier2, target, colours, false).map(|(src, _)| src)
 }
 
 #[derive(Clone, Copy)]
@@ -54,7 +54,7 @@ macro_rules! apple_emitter {
                 scene_admission: native.then_some(scene_admission),
                 host: AdmissionHost::$host,
             });
-            emit_for(p, false, with_images, tier2, target, true, $development).map(|(src, ..)| src)
+            emit_for(p, false, with_images, tier2, target, true, $development).map(|(src, _)| src)
         }
     };
 }
@@ -91,26 +91,9 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
-/// Return the runtime links and their property mask for the compiled host.
-pub fn emit_current(
-    p: &Plan,
-    images: bool,
-    tier2: bool,
-    development: bool,
-) -> Result<(String, u32), String> {
-    let canvas = (cfg!(exact_native)
-        && AdmissionHost::CURRENT.presenter() == AdmissionHost::AndroidCanvas)
-        .then_some(NativeTarget {
-            host: AdmissionHost::CURRENT,
-            scene_admission: None,
-        });
-    let images = images || exact_core_plan::IMAGE_NODES;
-    emit_for(p, false, images, tier2, canvas, false, development).map(|(src, _, mask)| (src, mask))
-}
-
 /// Android supplies its native selection via the tool's own build configuration.
 pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<String, String> {
-    emit_current(p, images, tier2, true).map(|(src, _)| src)
+    super::emit_current(p, images, tier2, true)
 }
 
 /// Select the reader for replacement plans before compiling the product.
@@ -359,9 +342,10 @@ pub(super) fn emit_for(
     target: Option<NativeTarget>,
     colours: bool,
     dev: bool,
-) -> Result<(String, bool, u32), String> {
+) -> Result<(String, bool), String> {
     let mut sites = Vec::new();
     link_product::<true>(p, term, images, tier2, target, colours, dev, &mut sites)
+        .map(|(src, data, _)| (src, data))
 }
 
 pub(super) fn supports_open_paint(

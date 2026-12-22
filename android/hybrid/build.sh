@@ -335,6 +335,11 @@ nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
+child_order=$(sed -n 's/^child_order=//p' "$stage/providers.meta")
+case "$child_order" in
+    0|1) ;;
+    *) echo "Update exact-android-tool to report child order." >&2; exit 1 ;;
+esac
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -461,6 +466,9 @@ if [ "$has_colour_roles" = "1" ]; then
     rustflags="--cfg exact_dynamic_colours $rustflags"
 else
     rustflags="--cfg exact_no_scene_colours $rustflags"
+fi
+if [ "$child_order" = 1 ]; then
+    rustflags="--cfg exact_android_child_order $rustflags"
 fi
 if [ "$has_placement" = "1" ]; then
     rustflags="--cfg exact_android_placement $rustflags"
@@ -678,18 +686,14 @@ if [ "$installed" = 1 ]; then
         exit 1
     fi
     # shellcheck disable=SC2086
-    has_paint_order=$("$emitter" "$stage/assets/app.plan" "$stage/core-links.rs" --print-paint-order $link_extra_flags)
+    "$emitter" "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
 else
     # shellcheck disable=SC2086
-    has_paint_order=$(
+    (
         export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg"
-        host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" --print-paint-order $link_extra_flags
+        host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-case "$has_paint_order" in
-    0|1) ;;
-    *) echo "Update the Android core linker to report paint order." >&2; exit 1 ;;
-esac
 # Published module previews admit each plan above, then read its styles and
 # layout through the dynamic engine. Releases keep the emitted product links.
 links=""
@@ -794,7 +798,7 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
     fi
-    if [ "$base" = ChildOrderStub.kt ] && [ "$has_paint_order" = 1 ]; then
+    if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/order/ChildOrder.kt"
     fi
     if [ "$base" = SceneOverflowStub.kt ] && [ "$has_native_views$has_scene_overflow" != "00" ]; then

@@ -3,6 +3,7 @@
 pub use exact_schema::{
     material,
     metrics::{column_index, Column},
+    paint_order::button_policy,
     NodeType, Overflow, PropId, ScrollEdgeEffect, StyleId, WhiteSpace, MATERIALS,
 };
 

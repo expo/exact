@@ -8,6 +8,9 @@ macro_rules! bail {
 
 mod activity;
 mod build;
+#[path = "../../hybrid/compile/child_order.rs"]
+mod child_order;
+pub use child_order::needs_child_order;
 mod delivery;
 mod game;
 #[cfg(test)]

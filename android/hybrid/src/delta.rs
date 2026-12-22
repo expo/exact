@@ -1,7 +1,5 @@
 //! Scene delta wire encoding for [`Session`].
 
-mod children;
-
 use exact_scene::{
     flag, state, Authored, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot,
     Table, Text, TextColour, TextStyle,
@@ -191,9 +189,7 @@ impl Session {
                 self.sent_nodes.remove(&id);
                 self.test_ids.remove(&id);
                 self.sent_children.remove(&id);
-                // Preserve prior inert/entry/scope state when a node ID is replaced in place
-                // (`rev.removals` + `rev.nodes`) so the replacement diffs against its previous
-                // state and retains tracking for untouched descendants.
+                // A same-ID replacement needs the old inert and scope state of its subtree.
                 if self.snapshot.item(id).is_none() {
                     self.sent_inert.remove(&id);
                     self.sent_entry_nodes.remove(&id);
@@ -549,11 +545,8 @@ impl Session {
             for row in &rev.imagery {
                 add_mask(row.node, MASK_TEXT_STYLE);
             }
-            if crate::core_engine::PAINT_ORDER {
-                children::restack(snapshot, rev, &mut self.sent_children, |parent| {
-                    add_mask(parent, MASK_CHILDREN)
-                });
-            }
+            #[cfg(any(exact_android_child_order, not(target_os = "android")))]
+            children::restack(snapshot, rev, &mut self.sent_children, &mut add_mask);
             for r in &rev.removals {
                 let id = r.key as u32;
                 let bit = match Table::of(r.table) {
@@ -1091,7 +1084,7 @@ impl Session {
 
             if mask & MASK_SCROLL != 0 {
                 let scroll = if let Some((lo, hi, _)) = feedback {
-                    let (ew, eh) = children::scroll_extent(&self.snapshot, item);
+                    let (ew, eh) = scroll_extent(&self.snapshot, item);
                     [ew.max(n.width), eh.max(n.height), lo, hi]
                 } else {
                     [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
@@ -1100,7 +1093,10 @@ impl Session {
             }
 
             if mask & MASK_CHILDREN != 0 {
+                #[cfg(any(exact_android_child_order, not(target_os = "android")))]
                 children::encode(&mut buf, &self.snapshot, &item.children);
+                #[cfg(all(target_os = "android", not(exact_android_child_order)))]
+                push_ids(&mut buf, &item.children);
             }
 
             if mask & MASK_TEXT_STR != 0 {
@@ -1269,34 +1265,7 @@ impl Session {
             &mut self.dialogs,
         );
         #[cfg(any(exact_list_reveals, exact_field_commands))]
-        if !self.host_commands.is_empty() {
-            use exact_core_engine::{HostCommand as Command, RevealPosition::*};
-            push_u32(&mut buf, 0x4558_5256); // EXRV
-            push_u32(&mut buf, self.host_commands.len() as u32);
-            for command in self.host_commands.drain(..) {
-                let words = match command {
-                    Command::RevealInsets(id, edges) => {
-                        let [t, r, b, l] = edges.map(|v| v as u32);
-                        [id, 0, t, r, b, l]
-                    }
-                    Command::Reveal(
-                        id,
-                        Align {
-                            block,
-                            inline,
-                            smooth,
-                        },
-                    ) => [id, 1, block.into(), inline.into(), smooth.into(), 0],
-                    Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
-                    Command::Focus(id) => [id, 3, 0, 0, 0, 0],
-                    Command::Blur => [0, 4, 0, 0, 0, 0],
-                    #[cfg(exact_field_commands)]
-                    Command::BlurField(id) => [id, 4, 0, 0, 0, 0],
-                    _ => unreachable!("only list and field commands enter this tail"),
-                };
-                buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
-            }
-        }
+        commands::encode(&mut buf, &mut self.host_commands);
         #[cfg(all(exact_native, exact_android_placement))]
         self.encode_placements(&mut buf);
         #[cfg(all(exact_native, exact_native_views))]
@@ -1336,6 +1305,37 @@ impl Session {
 
         self.delta_buf = buf;
     }
+}
+
+fn scroll_extent(snap: &Snapshot, item: &exact_scene::Item) -> (f32, f32) {
+    let (w, h) = snap
+        .row::<exact_scene::ScrollExtent>(item.node.node)
+        .map_or((0., 0.), |(e, _)| (e.width, e.height));
+    if w > 0. && h > 0. {
+        return (w, h);
+    }
+    let (iw, ih) = child_extent(snap, &item.children, 0., 0.);
+    (if w > 0. { w } else { iw }, if h > 0. { h } else { ih })
+}
+
+fn child_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
+    let mut mw = 0.0f32;
+    let mut mh = 0.0f32;
+    for &id in ids {
+        let Some(item) = snap.item(id) else {
+            continue;
+        };
+        let x = ox + item.node.x;
+        let y = oy + item.node.y;
+        mw = mw.max(x + item.node.width);
+        mh = mh.max(y + item.node.height);
+        if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
+            let (iw, ih) = child_extent(snap, &item.children, x, y);
+            mw = mw.max(iw);
+            mh = mh.max(ih);
+        }
+    }
+    (mw, mh)
 }
 
 #[inline]
@@ -1471,3 +1471,8 @@ fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
         push_floats(buf, [curve.stiffness, curve.damping, curve.mass]);
     }
 }
+
+#[cfg(any(exact_android_child_order, not(target_os = "android")))]
+mod children;
+#[cfg(any(exact_list_reveals, exact_field_commands))]
+mod commands;

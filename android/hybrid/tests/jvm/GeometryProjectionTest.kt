@@ -48,6 +48,12 @@ internal fun testSiblingPaintOrder() {
     }
     apply(true, 2)
     apply(false, 3)
+    apply(true, 2)
+    parent.reset(4)
+    check(parent.readingChildren.isEmpty())
+    val short = ByteBuffer.allocate(12)
+    check(!short.hasBothOrders(Int.MIN_VALUE or 2))
+    check(!short.hasBothOrders(Int.MIN_VALUE))
 }
 
 internal fun testRoundedBoxClips() {
@@ -108,6 +114,33 @@ internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Floa
     if (tag == 3 || tag == 4 || tag == 6) buf.putFloat(3f).putFloat(right).putFloat(5f).putFloat(19f)
     repeat(4) { buf.putInt(0) }
     applyDelta(buf.array().copyOf(buf.position()))
+}
+
+internal fun testWrappedLineSpacing() {
+    // Poppins at 32 dp and 460 dpi. Paint counts the 9 px gap in its return value.
+    val paint = object : android.text.TextPaint() {
+        var gap = 9
+
+        override fun getFontMetricsInt(out: android.graphics.Paint.FontMetricsInt?): Int {
+            out?.ascent = -97
+            out?.descent = 32
+            out?.leading = gap
+            return 129 + gap
+        }
+    }
+    val measurer = TextMeasurer(2.875f)
+    fun spacing(height: Float) = measurer.layout("One two three four", paint, 317, height, 0).spacingAdd
+    requireHybridEquals(9f, spacing(48f), "request 9 px extra for a 129 px advance")
+    requireHybridEquals(-11f, spacing(44f), "tight lines keep the gap in the spacing calculation")
+    requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
+    requireHybridEquals(0f, spacing(45f), "a rounded 129 px pitch needs no extra spacing")
+    val out = FloatArray(3)
+    multilineMetrics(90f, 1055, 5f, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
+    requireHybridEquals(1055f / 2.625f, out[1], "keep the physical layout height")
+    multilineMetrics(90f, 446, 5f, 11, 27, -27f, 9f, 20.25f, false, 2f, out)
+    requireHybridEquals(223f, out[1], "eleven lines fit the requested frame")
+    paint.gap = 0
+    requireHybridEquals(9f, spacing(48f), "removing the gap preserves the requested line height")
 }
 
 internal fun testLabelInsets() {

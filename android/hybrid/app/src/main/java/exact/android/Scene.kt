@@ -185,7 +185,6 @@ class SceneNode(var id: Int) : ChildOrder() {
     var axValue: Int = 0
     internal var lastApplyStamp: Long = 0
 
-    // Visual walks use paint order. Text and sequential accessibility use readingChildren.
     var children: IntArray = EMPTY_INTS
     var text: String = ""
     var label: String = ""
@@ -275,8 +274,7 @@ class SceneNode(var id: Int) : ChildOrder() {
         contentWidth = 0f; contentHeight = 0f
         scrollFlags = 0
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
-        sourceChildren = null
-        inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
+        inert = false; axValue = 0; lastApplyStamp = 0; children = if (PAINT_ORDER) resetOrder() else EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
         fieldHints = null
         motion = null
@@ -742,24 +740,18 @@ class SceneState : PlacementOwner() {
 
             var childrenChanged = isNew
             if ((mask and MASK_CHILDREN) != 0) {
-                val count = buf.int
-                val separate = PAINT_ORDER && count < 0
-                val childCount = if (separate) count and Int.MAX_VALUE else count
-                val stride = if (separate) 8 else 4
-                check(childCount >= 0 && childCount <= buf.remaining() / stride) {
+                val childCount = buf.int
+                check(childCount >= 0 && childCount <= buf.remaining() / 4 || PAINT_ORDER && buf.hasBothOrders(childCount)) {
                     "invalid child count $childCount for node $id (remaining=${buf.remaining()})"
                 }
                 val newChildren = if (childCount == 0) {
                     SceneNode.EMPTY_INTS
                 } else {
-                    IntArray(childCount) { buf.int }
+                    IntArray(if (PAINT_ORDER) childCount and Int.MAX_VALUE else childCount) { buf.int }
                 }
-                val source = if (separate) IntArray(childCount) { buf.int } else null
-                childrenChanged = isNew || !oldChildren.contentEquals(newChildren) ||
-                    (PAINT_ORDER && !node.sourceChildren.contentEquals(source))
+                childrenChanged = PAINT_ORDER && node.readOrder(buf, childCount) || isNew || !oldChildren.contentEquals(newChildren)
                 if (childrenChanged) {
                     node.children = newChildren
-                    node.sourceChildren = source
                 }
             }
 
@@ -1412,7 +1404,7 @@ class SceneState : PlacementOwner() {
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
             }
-            val children = part.readingChildren
+            val children = if (PAINT_ORDER) part.readingChildren else part.children
             for (i in children.lastIndex downTo 0) {
                 val child = nodes[children[i]] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.kind == KIND_FIELD || child.isEditable) continue

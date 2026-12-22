@@ -414,6 +414,30 @@ fn find_text_node(session: &Session, needle: &str) -> Option<u32> {
 }
 
 #[test]
+fn a_positioned_child_paints_above_an_in_flow_sibling_without_z_index() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      view position="absolute" testId="front" width=20 height=20
+      view testId="back" width=20 height=20
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.painted(), session.snapshot().paint_order());
+    assert_eq!(scene.painted().last().copied(), scene.by_test_id("front"));
+    assert_eq!(scene.reachable().last().copied(), scene.by_test_id("back"));
+}
+
+#[test]
 fn sibling_paint_order_changes_without_reordering_accessibility() {
     let plan = compile_plan(
         r#"component App:

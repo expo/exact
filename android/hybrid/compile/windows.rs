@@ -16,7 +16,7 @@ pub(crate) struct Features {
     images: bool,
     paragraphs: bool,
     gradients: bool,
-    paint_order: bool,
+    child_order: bool,
     tier2: bool,
     colours: bool,
     material: Option<String>,
@@ -60,7 +60,7 @@ impl Features {
             images,
             tier2,
             gradients: link::plan_uses_gradient(plan),
-            paint_order: false,
+            child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             colours,
             material,
@@ -76,7 +76,7 @@ impl Features {
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
         }
-        if self.paint_order {
+        if self.child_order {
             sources.retain(|p| !p.ends_with("ChildOrderStub.kt"));
             sources.push(src.join("order/ChildOrder.kt"));
         }
@@ -253,7 +253,7 @@ pub(crate) fn compile_rust(
     sdk: &Sdk,
     dir: &Path,
     input: &Path,
-    features: &mut Features,
+    features: &Features,
     min_sdk: u32,
 ) -> Result<()> {
     let clang = linker(sdk, min_sdk)?;
@@ -283,24 +283,21 @@ pub(crate) fn compile_rust(
         cmd
     };
     let mut flags = features.link_flags.clone();
-    let order = run(
+    run(
         command("run", "exact-core-link")
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
             .arg("--")
             .arg(input)
             .arg(&links)
-            .arg("--print-paint-order")
             .args(features.images.then_some("--images"))
             .args(features.tier2.then_some("--tier2")),
         "generate Android core links",
     )?;
-    features.paint_order = match order.trim() {
-        "1" => true,
-        "0" => false,
-        _ => return Err("Update the Android core linker to report paint order.".into()),
-    };
     if features.colours {
         flags.push("--cfg=exact_dynamic_colours");
+    }
+    if features.child_order {
+        flags.push("--cfg=exact_android_child_order");
     }
     if features.gradients {
         flags.push("--cfg=exact_gradients");

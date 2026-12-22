@@ -515,7 +515,7 @@ internal class ExactFieldHost(
             out.add(nodeId)
             return
         }
-        for (cid in node.readingChildren) {
+        for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
             collectPromptFieldsInOrder(cid, out, depth + 1)
         }
     }
