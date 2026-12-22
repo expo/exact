@@ -25,10 +25,8 @@ mod viewport;
 type Mount = (SlotId, u32);
 
 fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
-    let generation = style
-        .list_generation(row.id)
-        .unwrap_or(row.mount_generation);
-    (row.id, generation)
+    let list_generation = style.list_generation(row.id);
+    (row.id, list_generation.unwrap_or(row.mount_generation))
 }
 
 /// One turn's detail, beside the turn of the same index.

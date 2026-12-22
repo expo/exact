@@ -6,7 +6,7 @@ use exact_plan::Value;
 #[derive(Clone, Default)]
 pub(super) struct Sizes {
     epoch: Option<u64>,
-    reported: BTreeMap<SlotId, (u32, [f64; 2])>,
+    reported: BTreeMap<Mount, [f64; 2]>,
 }
 
 fn aligned(
@@ -140,10 +140,10 @@ where
                 .map(|bits| f64::from(f32::from_bits(bits)));
             let w = (width - l - r - bl - br).max(0.);
             let h = (height - t - b - bt - bb).max(0.);
-            let (_, generation) = mount(&row, &session.style_reader());
-            let size = (generation, [w, h]);
-            next.insert(id, size);
-            if sizes.reported.get(&id) == Some(&size) {
+            let target = mount(&row, &session.style_reader());
+            let size = [w, h];
+            next.insert(target, size);
+            if sizes.reported.get(&target) == Some(&size) {
                 continue;
             }
             let mut args = vec![Value::Number(w), Value::Number(h)];
@@ -153,15 +153,15 @@ where
                     [l, t, w, h, t, l + w, t + h, l].map(Value::Number).into(),
                 ));
             }
-            changes.push((id, row.number, generation, args));
+            changes.push((target, row.number, args));
         }
         sizes.epoch = Some(reader.epoch());
         sizes.reported = next;
         let changed = !changes.is_empty();
-        for (id, node, mount, args) in changes {
+        for ((id, generation), node, args) in changes {
             // An earlier listener can remove or replace a later one.
             let session = self.session.as_ref().unwrap();
-            if session.shown_target(&self.view.numbers, node, mount) != Some(id) {
+            if session.shown_target(&self.view.numbers, node, generation) != Some(id) {
                 continue;
             }
             let verdict = self.deliver_action_args(id, EventKind::Resize, &args, writes);
