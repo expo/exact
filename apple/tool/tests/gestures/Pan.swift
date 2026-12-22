@@ -49,6 +49,13 @@ private final class TestPan: LayoutPan {
       precondition(pan.accepts(drag), "selection must stay local to its text")
       pan.reset()
 
+      text.isEditable = true
+      text.selectedRange = word
+      pan.touchDown(.zero, on: hit)
+      precondition(pan.accepts(drag), "editing has its own gesture policy")
+      pan.reset()
+
+      text.isEditable = false
       text.selectedRange = NSRange()
       pan.touchDown(.zero, on: hit)
       precondition(pan.accepts(drag), "a fresh swipe must reach the card")

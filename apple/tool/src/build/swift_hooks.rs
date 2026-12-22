@@ -297,17 +297,24 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
-impl LayoutPan {
-    pub(super) fn for_plan(plan: &exact_plan::Plan, reloadable: bool) -> Option<Self> {
-        use exact_core_plan::presentation;
-        presentation::hears_pan(plan).then(|| Self {
-            // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-            axis: presentation::resolve(plan)
-                .iter()
-                .any(|(_, row)| row.touch & 6 == 6),
-            selection: reloadable || exact_core_plan::uses_text_selection(plan),
-        })
-    }
+pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<LayoutPan> {
+    use exact_core_plan::presentation::{hears_pan, resolve};
+    use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
+    // A region, component or slot can add children beyond the static node tree.
+    let mut candidates = mount_parents(plan).chain(plan.nodes.iter().filter_map(|n| {
+        node_bindings(plan, &n).find(|b| selection_binding(plan, b))?;
+        n.parent
+    }));
+    let under_pan = |id| {
+        std::iter::successors(Some(id), |&i| plan.node(i).parent)
+            .any(|i| handles(plan, &plan.node(i), exact_plan::EventKind::Pan))
+    };
+    hears_pan(plan).then(|| LayoutPan {
+        // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        selection: reloadable
+            || exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
+    })
 }
 
 /// Optional Swift host hooks emitted into generated `Links.swift`.
@@ -665,13 +672,11 @@ impl SwiftHooks {
             self.heading, "headingFont(_ id: UInt32) -> UIFont?", "nil";
         }
         if self.gestures {
-            let paint = if self.appearance { "layers[id]" } else { "nil" };
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
-            let _ = writeln!(
-                out,
-                "  @inline(__always) func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
-            );
+            methods! { out, "@inline(__always) ";
+                self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => "layers[id]", "nil";
+            }
             swift_sources! { out;
                 self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]
                     else "  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n";
@@ -690,15 +695,13 @@ impl SwiftHooks {
 "#]
                     else "  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? { nil }\n";
             }
-            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { GestureSessionHost.forHost(self).resetRecycledRow(view) }\n");
-            out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
-            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self) }\n");
-        } else {
-            out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func syncReorderScene() {}\n");
-            out.push_str("  @inline(__always) func resetRecycledGesture(_ view: UIView) {}\n");
-            out.push_str("  @inline(__always) func detachGestureBridge(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func detachAllGestureBridges() {}\n");
+        }
+        methods! { out, "@MainActor ";
+            self.gestures, "gestureFace(_ id: UInt32)";
+            self.gestures, "syncReorderScene()";
+            self.gestures, "resetRecycledGesture(_ view: UIView)" => "GestureSessionHost.forHost(self).resetRecycledRow(view)";
+            self.gestures, "detachGestureBridge(_ id: UInt32)" => "if let view = views[id] { ExactGestureBridge.detach(view) }";
+            self.gestures, "detachAllGestureBridges()" => "views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self)";
         }
         if super::motion::presents_transforms(self) {
             out.push_str(TRANSFORM_FRAME_VIEW_HOOK);

@@ -1,25 +1,21 @@
 import UIKit
 
-@MainActor struct PanSelection {
-  // Capture the input at touch-down. A long press can change its range before the first move.
+class PanSelection: ScrollPolicyPan {
   private weak var input: UITextInput?
-  var active: Bool { input?.selectedTextRange?.isEmpty == false }
+  var selecting: Bool { input?.selectedTextRange?.isEmpty == false }
 
-  init() {}
-
-  init(_ pan: LayoutPan, at touched: UIView?) {
-    let handle = pan.view
-    var current = touched
-    while let view = current, view !== handle {
-      current = view.superview
-      guard let text = view as? UITextInput else { continue }
-      let readOnly =
-        (view as? UITextView).map { $0.isSelectable && !$0.isEditable }
-        ?? view.interactions.contains {
-          ($0 as? UITextInteraction)?.textInteractionMode == .nonEditable
-        }
-      if readOnly { input = text }
-      return
+  func captureSelection(at hit: UIView?) {
+    input = hit.flatMap {
+      let handle = view
+      let chain = sequence(first: $0, next: \.superview).lazy.prefix { $0 !== handle }
+      guard let target = chain.first(where: { $0 is UITextInput }) else { return nil }
+      if let text = target as? UITextView {
+        return text.isSelectable && !text.isEditable ? text : nil
+      }
+      let readOnly = target.interactions.contains {
+        ($0 as? UITextInteraction)?.textInteractionMode == .nonEditable
+      }
+      return readOnly ? target as? UITextInput : nil
     }
   }
 }

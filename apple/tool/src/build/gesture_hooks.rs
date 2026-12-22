@@ -87,13 +87,8 @@ pub(super) fn emit_shadow(out: &mut String, hooks: &super::SwiftHooks) {
 }
 
 pub(super) fn emit_pan(out: &mut String, layout_pan: Option<LayoutPan>) {
-    if let Some(pan) = layout_pan {
-        out.when(!pan.axis, "extension LayoutPan { @inline(__always) func scrollDirection(_ fallback: CGPoint) -> CGPoint { fallback } }\n");
-        out.when(
-            !pan.selection,
-            "struct PanSelection {\n  init() {}\n  init(_: LayoutPan, at: UIView?) {}\n  var active: Bool { false }\n}\n",
-        );
-    }
+    out.when(layout_pan.is_some_and(|p| !p.axis), "extension LayoutPan { @inline(__always) func scrollDirection(_ fallback: CGPoint) -> CGPoint { fallback } }\n");
+    out.when(layout_pan.is_some_and(|p| !p.selection), "typealias PanSelection = ScrollPolicyPan\nextension LayoutPan {\n  @inline(__always) func captureSelection(at _: UIView?) {}\n  @inline(__always) var selecting: Bool { false }\n}\n");
     out.push_str("@MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {\n");
     if layout_pan.is_some() {
         out.push_str(

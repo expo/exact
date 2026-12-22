@@ -681,23 +681,18 @@ fn build_at(
         }
         flags.field_input =
             reloadable || flags.field_change || selection::field_handles(&plan, EventKind::Input);
-        let gestures = swift_hooks::needs_gesture_bridge(&plan);
-        own.config.gestures = gestures;
-        let layout_pan = swift_hooks::LayoutPan::for_plan(&plan, reloadable);
-        let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
+        hooks.gestures = swift_hooks::needs_gesture_bridge(&plan);
+        own.config.gestures = hooks.gestures;
+        hooks.layout_pan = swift_hooks::layout_pan(&plan, reloadable);
+        hooks.gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         let separator_keys = resident_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
-        let native_interactions = hooks.alerts
-            || hooks.hrefs
-            || keys
-            || hooks.hover
-            || gesture_commits
-            || search
-            || hooks.refresh;
+        let direct_input = hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
+        let native_interactions = direct_input || keys || hooks.gesture_commits || search;
         captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -712,24 +707,20 @@ fn build_at(
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
+        let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
         let main_thread_host = flags.scene_admission
-            || hooks.alerts
+            || direct_input
+            || main_thread_paint
             || hooks.visual_effects
             || hooks.snap
             || flags.nav_chrome
-            || hooks.hrefs
             || hooks.viewport
             || flags.field_policy
-            || hooks.hover
-            || gestures
+            || hooks.gestures
             || media
             || hooks.select_control
             || input_controls
-            || hooks.box_shadow
             || hooks.scroll_edge
-            || hooks.refresh
-            || hooks.motion
-            || hooks.native_tab_bar
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
@@ -786,10 +777,8 @@ fn build_at(
             || hooks.colour_scopes
             || hooks.hover
             || hooks.material
-            || hooks.box_shadow
+            || main_thread_paint
             || hooks.transform
-            || hooks.motion
-            || hooks.native_tab_bar
             || selection::appearance(&plan);
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
@@ -879,9 +868,6 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
-            gestures,
-            layout_pan,
-            gesture_commits,
             account_view: account,
             tier2_text: own.is_tier2(),
             ..hooks
@@ -1144,7 +1130,7 @@ fn build_at(
                 field_submit,
                 keys,
                 hooks.hover,
-                gesture_commits && !account,
+                hooks.gesture_commits && !account,
             ],
         );
         hooks.fields_acceptance = development && app == "apple-fields";
@@ -1178,7 +1164,7 @@ fn build_at(
             "tool/tests/images/MixedChecks",
         );
         sources.swift(
-            gestures || layout_pan.is_some() || flags.back_guards,
+            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards,
             "swift/GestureScroll",
         );
         hooks.attach_optional_bridges(app_dir, simulator, &mut header, &mut sources);
@@ -1270,7 +1256,7 @@ fn build_at(
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
-            press_feedback || gestures || !app_worlds.is_empty(),
+            press_feedback || hooks.gestures || !app_worlds.is_empty(),
             &mut header,
             &mut registry,
             &mut sources,
