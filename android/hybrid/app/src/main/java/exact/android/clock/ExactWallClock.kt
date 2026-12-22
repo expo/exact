@@ -70,7 +70,7 @@ internal data class WallClockSnapshot(
         WallClockNative.refresh(handle, nowMs, epochMs, utcOffsetMinutes, timeZone, locale, formatLocale)
 }
 
-/** Refresh a live session on time, zone and locale changes and after a pause (LLP 1027.000.000). */
+/** Refresh a live session on time, zone, offset and locale changes and after a pause (LLP 1027.000.000). */
 internal class ExactWallClock(
     private val context: Context,
     private val owner: OwnerGate,
@@ -79,13 +79,15 @@ internal class ExactWallClock(
     private val onChanged: () -> Unit,
 ) {
     @Volatile private var destroyed = false
-    private var pausedOnce = false
+    private var paused = false
+    private var offset = currentOffset()
     private var receiver: BroadcastReceiver? = null
 
     fun register() {
         if (destroyed || receiver != null) return
         val r = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_TIME_TICK && (paused || currentOffset() == offset)) return
                 val overrideZone = if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
                     intent.getStringExtra("time-zone")?.takeIf { it.isNotBlank() }
                 } else {
@@ -97,6 +99,8 @@ internal class ExactWallClock(
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
+            // Android announces no daylight saving change; the minute tick catches it.
+            addAction(Intent.ACTION_TIME_TICK)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -108,11 +112,12 @@ internal class ExactWallClock(
     }
 
     fun onPause() {
-        pausedOnce = true
+        paused = true
     }
 
     fun onResume() {
-        if (pausedOnce) {
+        if (paused) {
+            paused = false
             postRefresh()
         }
     }
@@ -133,6 +138,7 @@ internal class ExactWallClock(
 
     private fun postRefresh(overrideZoneId: String? = null) {
         if (destroyed) return
+        offset = currentOffset()
         owner.post {
             if (destroyed || owner.isClosed()) return@post
             val h = handleProvider()
@@ -169,6 +175,8 @@ internal class ExactWallClock(
             val minutes = timeZone.getOffset(epochMs).toDouble() / 60_000.0
             return if (minutes == 0.0) 0.0 else minutes
         }
+
+        private fun currentOffset(): Double = offsetMinutes(TimeZone.getDefault(), System.currentTimeMillis())
 
         /** Normalize a Java `Locale` to a BCP 47 tag, returning empty when undetermined (`und`). */
         fun normalizeLanguageTag(locale: Locale): String {

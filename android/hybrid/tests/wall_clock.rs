@@ -536,6 +536,8 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         "elapsedMs()",
         "Intent.ACTION_TIMEZONE_CHANGED",
         "Intent.ACTION_TIME_CHANGED",
+        "addAction(Intent.ACTION_TIME_TICK)",
+        "Intent.ACTION_TIME_TICK && (paused || currentOffset() == offset)",
         "intent.getStringExtra(\"time-zone\")",
         "TimeZone.getDefault()",
         "Locale.getDefault(Locale.Category.DISPLAY)",
