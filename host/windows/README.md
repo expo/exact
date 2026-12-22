@@ -1940,6 +1940,12 @@ to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
 
+To nest tasks, select the lines and choose **Format → Increase indent**
+or press Alt+O, then C. Each line moves in two spaces. **Decrease indent**
+(Alt+O, then D) removes up to two spaces or one tab. In a block quote,
+the indentation follows the quote marker. Ctrl+Z restores all the lines
+in one step.
+
 For a heading, put the caret anywhere on the line. Press Alt+O,
 then 1, 2 or 3 to choose a level. Repeat the same command to remove
 the heading. To format several lines, select them and choose
