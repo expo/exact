@@ -749,6 +749,16 @@ with **Replies only** or type part of a caption. **Show in chat**
 opens the surrounding conversation. **Back to results** returns
 to the filtered message.
 
+For an assistant reply up to 4,096 UTF-16 units, clear Search and
+choose **Format** above the message to read Markdown. Choose **Source**
+to see the original punctuation. Links stay inactive. The styled build
+uses the [Markdown reader](#format-read-only-markdown). Larger replies
+and the thread view always show the original text.
+
+**Copy source** and **Save note** keep the whole reply, including
+Markdown. Switching messages or searching returns to source, so a
+search can find a link destination even when Format hides it.
+
 Choose **View image** or press Right
 outside the search field. Use Left and Right to move between images.
 Escape returns to the text. Open still PNG, JPEG or WebP images up to
@@ -1634,7 +1644,10 @@ typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
-searchable by name. To change the group, reopen the folder.
+searchable by name. To search a different group, choose **All names**
+in the results and type another filter. This restores the original list
+with an empty search field, even if every file was skipped. Reopen the
+folder to include new names.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or
