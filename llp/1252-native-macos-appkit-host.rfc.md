@@ -661,6 +661,15 @@ On return, measure the revealed page in the current pane. Restore
 the previous focus only if the page and target are still mounted,
 eligible and in the foreground window, and focus is free.
 
+Apply the same rule when a split collapses and two retained pages
+share a column. Disable the focused field on the covered page before
+hiding its ancestor. Otherwise AppKit can detach the shared editor
+before the field saves its selection. In the retained split tests on
+the worker and main thread, narrow the window from 1,000 to 640 points
+and widen it again. Restore the selection of `blue` in `red blue` and,
+on a second resize, the caret at offset 1. If the detail field took
+focus while narrow, leave its caret at offset 2.
+
 Fit the initial page to the presenting content. Let a resizable presenter
 on a screen open resizable sheets. Without a screen AppKit can constrain
 a resizable sheet to one pixel. After opening, measure the native content

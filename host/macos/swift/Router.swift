@@ -71,6 +71,8 @@ final class AppRouteRoots {
         view.isDescendant(of: root), let node = snapshot.node(target),
         let parent = snapshot.node(page)
       else { return }
+      // Hiding an ancestor can detach the shared editor before the field saves its range.
+      if let field = view as? NSTextField, snapshot.inert(target) { field.isEnabled = false }
       coveredFocus[page] = ReturnFocus(
         page: page, generation: parent.generation, target: target, targetGeneration: node.generation
       )
@@ -109,7 +111,11 @@ final class AppRouteRoots {
     var modals: [UInt32: [ExactSceneEntry]] = [:]
     for e in entries where !tabbed || entryPresentedStack(e) != 0 {
       if e.modal_group == 0 {
-        columns[SlotKey(outlet: e.outlet, column: e.column)] = e.node
+        // On collapse, a retained detail covers the page before it in the same column.
+        let key = SlotKey(outlet: e.outlet, column: e.column)
+        if let page = columns.updateValue(e.node, forKey: key), nodes.contains(e.node) {
+          covering(page)
+        }
         if e.column != 3 {
           stacks[e.outlet] = Stack(top: e.node, pushed: stacks[e.outlet] != nil)
         }
