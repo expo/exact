@@ -4277,6 +4277,7 @@ grow = [
   [93, "Compose local accents and multi-key text in Wayland fields and cancel stale prefixes on editor changes (LLP 1231.000 D3)."],
   [31, "Deliver validated web links through the active Linux window and expose the link role and action to assistive clients (LLP 1231.000 D1)."],
   [53, "Share numeric slider values and explicit adjustments with desktop accessibility clients (LLP 1197 D1, LLP 1231.000 D22)."],
+  [117, "Keep bounded Undo and Redo history in direct Wayland text fields and restore the selection with each edit (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
