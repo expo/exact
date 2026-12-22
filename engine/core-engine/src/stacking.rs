@@ -98,12 +98,9 @@ impl Inputs {
             .map(|z| z.clamp(-Z_MAX, Z_MAX));
         let authored = z.is_some()
             || layout.is_some_and(|l| l.sticky())
-            || paint
-                .as_ref()
-                .and_then(|p| p.opacity)
-                .is_some_and(|v| v < 1.)
             || paint.as_ref().is_some_and(|p| {
-                p.translate.is_some()
+                p.opacity.is_some_and(|v| v < 1.)
+                    || p.translate.is_some()
                     || p.scale.is_some()
                     || matches!(p.rotation, Some(Rotation::Axis(..)))
             });
