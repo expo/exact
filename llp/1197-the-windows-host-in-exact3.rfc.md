@@ -6270,8 +6270,14 @@ Never replace an existing note or create a file on cancellation.
 
 For text search, read each regular UTF-8 Markdown file once on a
 worker, up to 16 KiB with its signature.
-Count unreadable, invalid and oversized files as skipped. Hold the
-open files for identity checks. Leave the parent folder and paths
+Within a folder of up to 32 names, check the size on each open
+handle. For a file over 16 KiB through 16 MiB, keep only its name
+and place in the listing. Mark the row **Name only** and omit
+preview and body matches. Open it by the explicit name choice
+above. Keep these names separate from the searchable snapshots.
+Individual file selection still skips files over 16 KiB. Count
+other unreadable, invalid or oversized files as skipped. Keep the
+snapshot handles for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
 
 Search the file names and saved text locally in lowercase. Show an
