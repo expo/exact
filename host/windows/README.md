@@ -31,6 +31,11 @@ column 10 of the Contract file.
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
 
+Windows checks the whole plan before opening a window. A drag
+source or drop target in a hidden branch still requires drag and
+drop support. The current host rejects those declarations. For
+text, offer a [copy button](#keep-a-reply) with `clipboard.write`.
+
 ## Name a display window
 
 Put one `head` directly inside the root column or row. Bind its

@@ -76,6 +76,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   turn so a full queue cannot strand a reply. A late answer holds
   neither the window nor its input channel open. [Check the idle
   and closed cases](../host/windows/tests/window.rs).
+- **Drag and drop.** Inspect the decoded plan with the same
+  [transfer check](../engine/core-plan/src/native_tables.rs) as
+  LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
+  and transfer handlers before opening a window without a presenter.
+  Include [inactive branches](../host/windows/tests/window/pointer.rs).
+  The Windows shell can still supply a folder at launch.
 - **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
   only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
   bundled bytecode against the plan and its native source partition
