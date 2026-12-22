@@ -3,6 +3,40 @@ use crate::sites::{node_bindings, BindingKey};
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Inspect the whole plan, including inactive branches (LLP 1263.003).
+pub fn plan_uses_transfers(p: &Plan) -> bool {
+    use EventKind::*;
+    p.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop && PropId::from_wire(b.id).is_some_and(transfer_property)
+    }) || p.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            Dragstart | Dragend | Dragenter | Dragover | Dragleave | Drop
+        )
+    })
+}
+
+pub fn transfer_property(prop: PropId) -> bool {
+    use PropId::*;
+    matches!(
+        prop,
+        Springload
+            | Draggable
+            | LiftInset
+            | LiftRadius
+            | LiftBackground
+            | TransferText
+            | TransferHtml
+            | TransferPictures
+            | TransferFiles
+            | TransferNames
+            | TransferType
+            | TransferData
+            | DropAccept
+            | DropReject
+    )
+}
+
 /// Ordinals of the lift background on a native DragOffer (LLP 1263.003).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
