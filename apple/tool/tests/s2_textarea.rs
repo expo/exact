@@ -348,7 +348,9 @@ fn seeded_sources(
         "Field.swift",
         "input",
         "guard !live.utf8.elementsEqual(value.utf8) else { return }",
-        "guard $active || !live.utf8.elementsEqual(value.utf8) else { return }",
+        "let rewrite = $active && live.utf8.elementsEqual(value.utf8)
+        guard rewrite || !live.utf8.elementsEqual(value.utf8) else { return }
+        let source: FieldUpdate = rewrite ? .composition : source",
         ("rewrite", "rewrote the mixed textarea value on commit"),
         (
             "field-rewrite",
