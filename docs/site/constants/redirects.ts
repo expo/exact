@@ -245,6 +245,7 @@ export const redirects: Record<string, string> = {
   '/learn/contract-for-humans/writing-the-data-module': '/docs/learn/data',
   '/learn/contract-for-humans/your-first-component': '/docs/learn/contract-for-humans/your-first-component',
   '/modules': '/docs/modules',
+  '/recipes': '/docs/recipes',
   '/recipes/after-a-write': '/docs/recipes/after-a-write',
   '/recipes/alternate-app-icons': '/docs/exact2/recipes/alternate-app-icons',
   '/recipes/announce': '/docs/exact2/recipes/announce',

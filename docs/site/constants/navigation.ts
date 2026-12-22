@@ -347,7 +347,7 @@ export const sections: NavSection[] = [
         route: 'recipes',
         path: '/docs/recipes',
         source: 'site/pages/recipes.md',
-        description: 'Copy a complete example for a common task, such as native tabs, a form, a chat thread or a timer.',
+        description: 'Copy an example for a common task, such as a form, a chat thread, a sheet or a timer.',
       },
       ...recipePages,
     ],
