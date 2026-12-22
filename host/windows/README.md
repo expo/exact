@@ -1115,6 +1115,11 @@ A text price gives `#VALUE!`. A missing product gives `#N/A` unless
 you supply a fourth argument, such as `=XLOOKUP(C2,A2:A5,B2:B5,0)`.
 Only use zero if a missing product should be free.
 
+For a long price list, use the same key range for each order.
+Keep both ends fixed with dollar signs when filling down.
+Sheet remembers the first match for each product it sees during
+one calculation. An edit or undo starts with fresh prices.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
