@@ -1241,17 +1241,20 @@ impl crate::CoreSession {
         }
         let mut updates = alloc::vec::Vec::with_capacity(pending.edits.len() as usize);
         let all_updates = pending.edits.for_each_while(|r| {
-            let StoredEdit::Updated(node) = &r.edit else {
+            let (StoredEdit::Updated(node), false) = (&r.edit, r.promoted) else {
                 return false;
             };
-            if r.promoted {
-                return false;
-            }
             updates.push(node.read(Clone::clone));
             true
         });
         all_updates.then_some(updates)
     }
+
+    /// Number of edited rows, including removals, without opening the delta.
+    pub fn pending_edit_count(&self) -> u32 {
+        self.scene.pending.edits.len()
+    }
+
     /// Row edits in slot order, including removals. Sibling reordering alone
     /// changes no row. Readers that only need identities can skip the row copies.
     pub fn pending_edit_ids(&self) -> impl Iterator<Item = SlotId> + '_ {
