@@ -1171,10 +1171,7 @@ pub(crate) fn natural_fragment_matches(
         };
         fits && frag.out_of_flow.is_empty()
             && (frag.scroll.is_none()
-                || style
-                    .overflow
-                    .iter()
-                    .all(|o| matches!(o, Overflow::Visible | Overflow::Clip | Overflow::Hidden)))
+                || (style.gutter_extent(0) == ZERO && style.gutter_extent(1) == ZERO))
     })
 }
 

@@ -338,6 +338,15 @@ pub(crate) fn cyclic_baseline(
             .any(|size| depends_on_area(size[axis], calc))
 }
 
+pub(crate) fn default_item_alignment(parent: &BoxStyle) -> [(AlignSelf, bool); 2] {
+    let container = &parent.grid_container;
+    let w = parent.writing;
+    [
+        resolve_alignment(container.justify_items, AlignSelf::Normal, 0, w, w),
+        resolve_alignment(container.align_items, as_self(parent.align_items), 1, w, w),
+    ]
+}
+
 pub(crate) fn item_alignment(
     parent: &BoxStyle,
     child: &BoxStyle,

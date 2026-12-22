@@ -111,7 +111,27 @@ cancels the drag. A committed adjustment dispatches `input` and then
 in your handler. Use `change` alone for work such as a media seek.
 The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
-adjustment. This preview has no UI Automation range provider.
+adjustment.
+
+For Windows UI Automation, enable both `slider` and `button-access`.
+Set these two constants in your [`Sources` implementation](player/main.rs).
+
+```rust
+const COMMAND_BUTTONS: bool = true;
+const RANGE_CONTROLS: bool = true;
+```
+
+Find **Level** by name and read its [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue)
+pattern. A request for 5.8 should produce 6 in this example.
+Wait for the value change or read it back after presentation.
+An accepted request can expire if the control changes before delivery.
+A drag only updates the accessible value on release. The client
+can request keyboard focus independently.
+
+Give the slider a new key when its target changes. In
+[Player](../../apps/player/app.contract), **Volume percent** stays
+with the window. Find **Playback position in seconds** again after
+each track change or replay. Check that it is enabled before seeking.
 
 ## Expose command buttons to Windows UI Automation
 
@@ -140,7 +160,19 @@ The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
 keyboard focus. The preview supports up to one permanent native input.
-Sliders and selection state still need separate providers.
+Selection state is outside this preview.
+
+A successful UI Automation request queues a command. Check the result
+on the control before sending another command. In Player, a clock
+update waits for queued commands. During the update a new request
+can return `UIA_E_INVALIDOPERATION`. A track change can also retire a
+queued command. Read the current track and action again before deciding
+whether to invoke Play or Pause. Repeating a toggle can undo the first
+request.
+
+This coordination covers the Windows provider. If you capture a
+message yourself with `Watch`, delivery still requires the same
+presentation. A clock update can expire a message you hold.
 
 [Files](files/main.rs) keeps **Filter names** as a native edit control.
 Read or set its value, then find the new buttons by their accessible
@@ -150,18 +182,18 @@ Keep full paths and private text out of labels. Menu tracking and
 text composition block button commands. Clipboard writes still
 require focus in the active parent window.
 
-By default, buttons inside scrolling content stay private. With
+By default, buttons and sliders inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
-the visible portion of each button there too. Give list items stable
+the visible portion of each control there too. Give list items stable
 keys and label commands with information the reader should hear.
 Player exposes track titles and formats. It leaves out directory paths.
 A command that scrolls entirely out of view expires. Find it again
 after scrolling back.
 
-From a signed-in Windows session, check the speed change, scroll to
-the last track and back, and invoke Play next. Try the old command
-again after closing Player. The test uses its own
-desktop and leaves playback stopped.
+From a signed-in Windows session, check the volume change and its
+notification. Change the speed, scroll to the last track and back,
+and invoke Play next. Try the old command again after closing Player.
+The test uses its own desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio

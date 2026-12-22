@@ -265,8 +265,15 @@ bottoms in points from the top of a full-window session.
 
 The focused keyboard test also moves the guide to the left, resigns
 the editor and checks an unrelated first responder. The transition
-comparison exercises the host with native fields. The app’s own focus
-request and physical devices still need separate checks.
+comparison exercises the host with native fields.
+
+On the Duo cover, choose “Open editor; return focus here”. Type in
+the editor, cancel a Back swipe and type again. The editor received
+both edits. Complete the next swipe and type without tapping. The
+returning field received the edit and the keyboard remained visible
+at each stop. Plain Back and explicit dismissal both left it hidden.
+The simulator test `duo_keyboard_handoff` checks input delivery at
+each stop of the handoff. Physical devices still need a separate check.
 
 ## S3 acceptance case
 

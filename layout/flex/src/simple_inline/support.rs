@@ -708,7 +708,8 @@ pub(super) fn child_is_simple_inner(
             || (a == 1
                 && cs.size[1] == LengthValue::Auto
                 && cs.flex_basis == LengthValue::Auto
-                && (cinfo.deps.percentage[1] != 0 || cinfo.deps.calc[1] != 0))
+                && (cinfo.deps.percentage[1] != 0 || cinfo.deps.calc[1] != 0)
+                && reads_incoming_percent(tree, ch, 1, 8))
         {
             return SubtreeCheck::No;
         }
@@ -946,9 +947,11 @@ pub(super) fn held_max_content_width(
     it: &SimpleItem,
     env: EnvRevision,
     leaf_memos: &mut Pages<LeafMemo>,
+    intrinsic_memos: &mut Pages<(bool, MinMaxSizes)>,
     depth: u8,
 ) -> Option<U> {
-    simple_max_content_width(tree, it.node, env, leaf_memos, depth).map(|w| it.clamp(0, w))
+    simple_max_content_width(tree, it.node, env, leaf_memos, intrinsic_memos, depth)
+        .map(|w| it.clamp(0, w))
 }
 
 /// A grid child's max-content width, from the cold grid path's answer to an
@@ -1114,6 +1117,7 @@ pub(super) fn leaf_layout_space(
             && (!single_line || m.c_inner[b].is_none())
             && cross == it.cross_used
             && (it.has_ratio() || natural_height_item(ctx.tree, ctx.arena, it.node, style)));
+    let fitted = a == 1 && !it.stretch() && !it.has_ratio() && m.c_inner[0].is_some();
     let natural = !it.basis_definite()
         && it.target == it.base
         && (it.grow == 0. || m.c_inner[a].is_none())
@@ -1123,10 +1127,9 @@ pub(super) fn leaf_layout_space(
                 && crate::item::natural_width_item(ctx.tree, ctx.arena, it.node, style)
         } else {
             ((single_line && it.stretch() && m.c_definite[0] && !it.size[0].is_some())
-                || (it.size[0].is_some() && !it.stretch()))
+                || (!it.stretch() && (it.size[0].is_some() || fitted)))
                 && natural_height_item(ctx.tree, ctx.arena, it.node, style)
         };
-    let fitted = a == 1 && !it.stretch() && !it.has_ratio() && m.c_inner[0].is_some();
     child_layout_space(
         space.env,
         m,
@@ -1177,17 +1180,38 @@ pub(super) fn reads_incoming_percent(
     depth: u8,
 ) -> bool {
     let calc = tree.calc_table();
+    let node_s = tree.style(node);
+    let col_flex = axis == 1
+        && matches!(node_s.display, Display::Flex | Display::InlineFlex)
+        && matches!(
+            node_s.flex_direction,
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        );
     for &ch in tree.children(node) {
         let d = tree.deps(ch);
-        if d.percentage[axis] == 0 && d.calc[axis] == 0 {
+        if d.percentage[axis] == 0 && d.calc[axis] == 0 && !col_flex {
             continue;
         }
         let cs = tree.style(ch);
         if cs.display == Display::None {
             continue;
         }
-        let own = cs.dependencies(calc);
-        if own.percentage[axis] != 0 || own.calc[axis] != 0 {
+        if col_flex && cs.flex_basis.reads_basis(calc) {
+            return true;
+        }
+        if d.percentage[axis] == 0 && d.calc[axis] == 0 {
+            continue;
+        }
+        if cs.writing.mode != WritingMode::HorizontalTb {
+            return true;
+        }
+        let reads = if axis == 1 {
+            own_reads_block_basis(cs, col_flex, calc)
+        } else {
+            let own = cs.dependencies(calc);
+            own.percentage[0] != 0 || own.calc[0] != 0
+        };
+        if reads {
             return true;
         }
         if matches!(
@@ -1299,6 +1323,37 @@ pub(super) fn measure_leaf_cross(
         }
     };
     it.baselines.first = baseline.map(|bl| bl + it.padding.top + it.border.top);
+    Some(())
+}
+
+/// Fill exact automatic content minimums for shrinking row container items.
+pub(super) fn fill_container_minimums(
+    line: &mut [SimpleItem],
+    tree: &dyn LayoutTree,
+    env: EnvRevision,
+    memos: &mut Pages<LeafMemo>,
+    intrinsic_memos: &mut Pages<(bool, MinMaxSizes)>,
+    depth: u8,
+) -> Option<()> {
+    for it in line.iter_mut() {
+        if !it.needs_auto_min() || factor(it.shrink) == 0. || !it.is_container() {
+            continue;
+        }
+        let min_w = crate::intrinsic::simple_min_content_width(
+            tree,
+            it.node,
+            env,
+            memos,
+            intrinsic_memos,
+            depth,
+        )?;
+        let sugg = min_w
+            .min(it.size[0].unwrap_or(U::MAX))
+            .min(it.max[0].unwrap_or(U::MAX));
+        it.min_content_main = (sugg - it.edges[0]).max(ZERO);
+        it.set_needs_auto_min(false);
+        it.set_obs_content_main(true);
+    }
     Some(())
 }
 
