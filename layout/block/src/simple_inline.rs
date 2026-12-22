@@ -211,57 +211,55 @@ fn try_answer_cold_block_inner(
         }
         visible_kids += 1;
     }
-    if abs_kids > 0 {
-        if s.position == Position::Static {
-            return None;
-        }
-        if visible_kids == 0 {
-            return abs::solve_abs_only_block(
-                node, s, sp, key, info.deps, info.hints, info.epoch, kids, abs_kids, ctx, cold,
-                budget, depth,
-            );
-        }
+    if abs_kids > 0 && s.position == Position::Static {
+        return None;
     }
     let total_kids = visible_kids + abs_kids;
     let mut metrics = Metrics::new(s, sp, calc).ok()?;
     let mut shrink_intrinsics = [None; 8];
     if metrics.size[0].is_none() || metrics.grows[0] {
-        if !shrink_to_fit
-            || metrics.grows[0]
-            || prev.is_some()
-            || visible_kids > shrink_intrinsics.len()
-        {
+        if !shrink_to_fit || metrics.grows[0] || prev.is_some() {
             return None;
         }
-        let intrinsic_sp = ConstraintSpace {
-            available: [Available::MaxContent; 2],
-            env: sp.env,
-            ..Default::default()
-        };
-        let mut max_content_acc = Z;
-        let mut sidx = 0usize;
-        for &ch in kids {
-            let cinfo = tree.node_info(ch);
-            let cs = cinfo.style;
-            if cs.display == Display::None || cs.position == Position::Absolute {
-                continue;
-            }
-            if cs.display != Display::Block || !cinfo.children.is_empty() {
+        if !cold.recording_obs() {
+            let inp = IntrinsicInput {
+                writing: Writing::default(),
+                epoch: info.epoch,
+                env: sp.env,
+                percent_basis: sp.percent_basis,
+                max_content_only: true,
+                ..Default::default()
+            };
+            let sz =
+                intrinsic::try_answer_cold_block_intrinsic(node, &inp, ctx, cold, budget, depth)?;
+            metrics.size[0] = Some(sz.max_content);
+            metrics.definite[0] = false;
+        } else {
+            if visible_kids > shrink_intrinsics.len() {
                 return None;
             }
-            let m = block_margins(cs, None, calc).ok()?;
-            let cm = Metrics::new(cs, &intrinsic_sp, calc).ok()?;
-            let (lo, hi) = if let Some(w) = cm.size[0].filter(|_| !cm.grows[0]) {
-                (w, w)
-            } else if cinfo.has_leaf {
-                let src = tree.leaf_source(ch).flatten()?;
-                if !cold.recording_obs() && src.natural_block_is_final() {
-                    let (_, lmax, _, _) =
-                        measure_leaf_natural(tree, ch, src.as_ref(), sp.env, cold.leaf_memos)
-                            .ok()??;
-                    let hi = cm.used(0, lmax);
-                    (hi, hi)
-                } else {
+            let intrinsic_sp = ConstraintSpace {
+                available: [Available::MaxContent; 2],
+                env: sp.env,
+                ..Default::default()
+            };
+            let mut max_content_acc = Z;
+            let mut sidx = 0usize;
+            for &ch in kids {
+                let cinfo = tree.node_info(ch);
+                let cs = cinfo.style;
+                if cs.display == Display::None || cs.position == Position::Absolute {
+                    continue;
+                }
+                if cs.display != Display::Block || !cinfo.children.is_empty() {
+                    return None;
+                }
+                let m = block_margins(cs, None, calc).ok()?;
+                let cm = Metrics::new(cs, &intrinsic_sp, calc).ok()?;
+                let (lo, hi) = if let Some(w) = cm.size[0].filter(|_| !cm.grows[0]) {
+                    (w, w)
+                } else if cinfo.has_leaf {
+                    let src = tree.leaf_source(ch).flatten()?;
                     let (lmin, lmax, _, _) = measure_leaf_cached(
                         tree,
                         ch,
@@ -271,22 +269,20 @@ fn try_answer_cold_block_inner(
                         cold.leaf_memos,
                     )?;
                     (cm.used(0, lmin), cm.used(0, lmax))
-                }
-            } else {
-                let w = cm.used(0, Z);
-                (w, w)
-            };
-            if cold.recording_obs() {
+                } else {
+                    let w = cm.used(0, Z);
+                    (w, w)
+                };
                 shrink_intrinsics[sidx] = Some(MinMaxSizes {
                     min_content: lo,
                     max_content: hi,
                 });
+                sidx += 1;
+                max_content_acc = max_content_acc.max((hi + m.left + m.right).max(Z));
             }
-            sidx += 1;
-            max_content_acc = max_content_acc.max((hi + m.left + m.right).max(Z));
+            metrics.size[0] = Some(metrics.used(0, max_content_acc));
+            metrics.definite[0] = false;
         }
-        metrics.size[0] = Some(metrics.used(0, max_content_acc));
-        metrics.definite[0] = false;
     }
     let inner_w = metrics.inner(0)?;
     let inner_h = metrics.inner(1).filter(|_| metrics.definite[1]);
@@ -488,7 +484,8 @@ fn try_answer_cold_block_inner(
         } else {
             base + lead
         };
-        let flow_offset = point(metrics.start.x + m.left, offset_y);
+        let start = margin_start(cs, m, inner_w, child_size.width);
+        let flow_offset = point(metrics.start.x + start, offset_y);
         let offset = if cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4] {
             let Ok(shift) = relative_offset(cs.inset, basis, Writing::default(), calc) else {
                 ctx.arena.release(child_id);

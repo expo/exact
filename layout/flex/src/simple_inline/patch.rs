@@ -12,6 +12,7 @@ use exact_layout::*;
 
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
 /// then synchronous cold-inline solve. Updates `it.obs_serial` and `it.obs_reused_prev`.
+/// `again` is the item's fragment from earlier in this run.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_flex_child_container(
@@ -20,6 +21,7 @@ pub(super) fn resolve_flex_child_container(
     child_space: &ConstraintSpace,
     provisional: Option<EstimateRevision>,
     prev: Option<FragmentId>,
+    again: Option<FragmentId>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -61,9 +63,12 @@ pub(super) fn resolve_flex_child_container(
             return Some(cached);
         }
     }
-    let child_prev = prev
-        .and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
-        .map(|(id, _)| id);
+    // Laid out again in a run that records nothing, the item reuses what its layout
+    // earlier in the run can.
+    let child_prev = again.filter(|_| !cold.recording_obs()).or_else(|| {
+        prev.and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
+            .map(|(id, _)| id)
+    });
     let id = solve_child_container(
         ch,
         it.child_display,

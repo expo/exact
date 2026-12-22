@@ -148,6 +148,16 @@ by `reviewVersion`. Changing the messages or delivery options retires the
 old button. An earlier request to invoke it cannot send the revised draft.
 The draft field keeps its native identity.
 
+Changing a Contract button's `id` alone can leave an old UI Automation
+reference live. When the button changes purpose, key it by the target
+and the next action. [Files](../../apps/files/app.contract) uses the
+open file and the view the button will show.
+
+```text
+for next in [formatted ? "Source" : "Reading view"] key=`${reading}-${next}`:
+  button next press=toggleFormat aria-keyshortcuts="Control+R"
+```
+
 Use `aria-keyshortcuts` to expose keyboard commands through
 [AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
 The property keeps the authored spelling and the space between
@@ -814,6 +824,12 @@ matches in that message. Press Enter in the field or choose **Next**
 to see the next passage within this message. Press F3 to continue
 through all matching messages or Shift+F3 to go back, even while
 typing in Search. Both directions wrap within the current results.
+
+In a message with several lines, choose **Read here** to highlight
+the matching line in the message. Page Up and Page Down let you
+read around it. The highlight follows **Next** and F3. Choose
+**From top** to return to the beginning. A long line can wrap
+onto several pages. The reader goes to the start of that line.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -1002,6 +1018,17 @@ SUMIF and AVERAGEIF read amounts only for matching cells. They include
 zero and skip labels and blanks. An average with no numbers gives
 `#DIV/0!`. Use two rectangles of the same shape. Omit the last range
 to sum or average the matching numbers in the first range.
+
+To track bike trips, put the travel mode in B and distance in C,
+starting at row 2. Fill these formulas down for a running count,
+total distance and mean distance.
+
+- D2 counts trips with `=COUNTIF(B$2:B2,"Bike")`.
+- E2 adds distances with `=SUMIF(B$2:B2,"Bike",C$2:C2)`.
+- F2 averages them with `=AVERAGEIF(B$2:B2,"Bike",C$2:C2)`.
+
+Keep the first row fixed with `$`. Each new day extends the previous
+calculation. Editing an earlier distance updates the totals below.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
@@ -1373,6 +1400,13 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+Select a nonempty `.md` file in a name listing. Press Enter to
+preview it and Ctrl+Enter to expand it. Press Ctrl+R for **Reading
+view**, then again for **Source**. The [styled build](#format-read-only-markdown)
+also shows headings, emphasis and code. Links stay inactive.
+**Copy source** and **Drag source** include the Markdown punctuation.
+Text search keeps the source lines so F3 can find each match.
 
 In a text preview, choose **Copy text** or press Ctrl+Shift+C to
 copy the whole open text. This includes lines outside the window

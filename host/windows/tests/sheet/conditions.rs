@@ -425,3 +425,68 @@ fn seeded_thresholds_follow_later_edits_and_survive_fill_undo_and_export() {
     check(&app, before);
     assert_eq!(export(&mut app), original);
 }
+
+#[test]
+fn seeded_running_groups_reach_day_365_after_an_edit_and_undo() {
+    let mut log = String::from("Day\tMode\tDistance\tTrips\tTotal\tMean\n");
+    let formula = |name: &str, row, amounts: &str| format!("={name}(B$2:B{row},\"Bike\"{amounts})");
+    for day in 1..=365 {
+        let mode = if day % 2 == 1 { "Bike" } else { "Bus" };
+        let row = day + 1;
+        let amounts = format!(",C$2:C{row}");
+        log.push_str(&format!(
+            "{day}\t{mode}\t{day}\t{}\t{}\t{}\n",
+            formula("COUNTIF", row, ""),
+            formula("SUMIF", row, &amounts),
+            formula("AVERAGEIF", row, &amounts)
+        ));
+    }
+    let (mut app, rx) = open_with_wake(&log);
+    let key = |app: &mut Display<Table>, name| {
+        app.dispatch(Input::Stroke(name, Held::default(), false), |f, _| Ok(f))
+            .unwrap();
+    };
+    let check = |app: &mut Display<Table>, total: &str, mean: &str| {
+        key(app, "End");
+        assert_eq!(app.host.text("value-D366").as_deref(), Some("183"));
+        assert_eq!(app.host.text("value-E366").as_deref(), Some(total));
+        assert_eq!(app.host.text("value-F366").as_deref(), Some(mean));
+    };
+    check(&mut app, "33489", "183");
+    key(&mut app, "Home");
+    click(&mut app, "C2");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "184").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    check(&mut app, "33672", "184");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    check(&mut app, "33489", "183");
+}
+
+#[test]
+fn seeded_running_groups_require_the_same_test_and_aligned_sources() {
+    let app = open(
+        "2\t10\t100\t=COUNTIF(A1:A2,\">=2\")\t=SUMIF(A1:A2,\">=2\",B1:B2)\t=AVERAGEIF(A1:A2,\">2\",B1:B2)\n\
+         3\t20\t200\t=COUNTIF(A1:A2,\"<=2\")\t=SUMIF(A1:A2,\">2\",C1:C2)\t=SUMIF(A1:A2,\">2\",C2:C3)\n\
+         1\t30\t300\t=COUNTIF(A1:A2,\"<=3\")\t=SUMIF(A2:A3,\">2\",C2:C3)\t=SUMIF(A2:A3,\">=1\",C2:C3)\n\
+         3\t=1/0\t400\t=COUNTIF(B1:B2,\"<=3\")\t=SUMIF(A1:A4,\">=1\",B1:B4)\t=SUMIF(A1:A3,\">=1\",B1:B3)",
+    );
+    for (row, expected) in [
+        ["2", "30", "20"],
+        ["1", "200", "300"],
+        ["2", "200", "500"],
+        ["0", "#DIV/0!", "60"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (column, value) in ["D", "E", "F"].into_iter().zip(expected) {
+            let id = format!("value-{column}{}", row + 1);
+            assert_eq!(app.host.text(&id).as_deref(), Some(value), "{id}");
+        }
+    }
+}

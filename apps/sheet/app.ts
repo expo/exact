@@ -24,6 +24,17 @@ type Summary = {
   count: number, sum: number, min: number, max: number,
 }
 
+type Rectangle = { row: number, col: number, height: number, width: number }
+type Group = {
+  keys: Rectangle, amounts: Rectangle, op: string | undefined, target: number | string,
+  count: number, total: number,
+}
+type Summaries = {
+  ranges: Map<number, Summary>,
+  counts?: Group,
+  amounts?: Group,
+}
+
 // Shift the decimal point in the shortest spelling. Multiplying by a
 // power of ten first can turn 1.005 into a value just below 100.5.
 function round(value: number, precision: number): number {
@@ -61,7 +72,7 @@ function formula(
   rows: number,
   columns: number,
   read: (row: number, col: number) => number | string,
-  ranges: Map<number, Summary> | undefined,
+  summaries: Summaries | undefined,
 ): number {
   const text = source.toUpperCase()
   const conditional = text.includes("IF(")
@@ -87,7 +98,7 @@ function formula(
     if (evaluate && (row >= rows || col < 0 || col >= columns)) throw "#REF!"
     return [row, col]
   }
-  function range(evaluate: boolean) {
+  function range(evaluate: boolean): Rectangle {
     const first = address(evaluate)
     if (!take(":")) throw "#ERROR!"
     const last = address(evaluate)
@@ -131,9 +142,16 @@ function formula(
       else target = label
     }
     if (typeof target === "number" && !Number.isFinite(target)) throw "#NUM!"
-    let total = 0
-    let count = 0
-    for (let r = 0; r < keys.height; r++) {
+    // COUNTIF counts matching labels too. SUMIF and AVERAGEIF share
+    // the sum and count of numeric amounts, in the original row order.
+    const saved = kind === "count" ? summaries?.counts : summaries?.amounts
+    const prefix = saved && saved.op === op && saved.target === target &&
+      saved.keys.row === keys.row && saved.keys.col === keys.col &&
+      saved.keys.width === keys.width && saved.keys.height <= keys.height &&
+      saved.amounts.row === amounts.row && saved.amounts.col === amounts.col ? saved : undefined
+    let total = prefix?.total ?? 0
+    let count = prefix?.count ?? 0
+    for (let r = prefix?.keys.height ?? 0; r < keys.height; r++) {
       for (let c = 0; c < keys.width; c++) {
         const key = read(keys.row + r, keys.col + c)
         const match = typeof target === "number"
@@ -150,6 +168,11 @@ function formula(
           count++
         }
       }
+    }
+    if (summaries && prefix?.keys.height !== keys.height) {
+      const group = { keys, amounts, target, op, total, count }
+      if (kind === "count") summaries.counts = group
+      else summaries.amounts = group
     }
     if (kind === "count") return count
     if (kind === "sum") return total
@@ -203,7 +226,7 @@ function formula(
       // Keep one completed prefix per column span. Extend in row order so
       // a running total rounds exactly as it would on a fresh scan.
       const span = a[1] * columns + b[1]
-      const saved = ranges?.get(span)
+      const saved = summaries?.ranges.get(span)
       const prefix = saved && saved.first === a[0] && saved.last <= b[0] ? saved : undefined
       let count = prefix?.count ?? 0
       let sum = prefix?.sum ?? 0
@@ -220,7 +243,7 @@ function formula(
         }
       }
       if (prefix?.last !== b[0]) {
-        ranges?.set(span, { first: a[0], last: b[0], count, sum, min, max })
+        summaries?.ranges.set(span, { first: a[0], last: b[0], count, sum, min, max })
       }
       if (aggregate === "MIN") return min
       if (aggregate === "MAX") return max
@@ -537,7 +560,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const rows: Row[] = []
   const limits: FillLimit[] = []
   const results = new Map<number, number | string>()
-  const ranges = new Map<number, Summary>()
+  const summaries: Summaries = { ranges: new Map<number, Summary>() }
   const errors: number[] = []
   let formulas = 0
   let reads = 0
@@ -558,7 +581,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     results.set(index, "#CYCLE!")
     try {
       const n = source.startsWith("=")
-        ? formula(source, data.length, width, (r, c) => read(r, c, depth + 1), depth < maxDepth ? ranges : undefined)
+        ? formula(source, data.length, width, (r, c) => read(r, c, depth + 1), depth < maxDepth ? summaries : undefined)
         : Number(source)
       if (!Number.isFinite(n)) throw "#NUM!"
       results.set(index, n)

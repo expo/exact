@@ -202,15 +202,28 @@ impl SimpleItem {
     // The leaf's min-content width is not measured yet: `nat_min_w` is zero and
     // `min_content_main` holds no automatic minimum until a shrinking line fills it.
     item_flag!(obs_flags, 3, min_deferred, set_min_deferred);
-    // A content-sized row item laid out at one of its bounds: its flex base size, which a
-    // shrinking line weighs, is unknown.
+    // A content-sized item laid out at its maximum: its flex base size, which a shrinking
+    // line weighs, is unknown.
     item_flag!(obs_flags, 4, base_clamped, set_base_clamped);
+    // A content-sized item whose subtree reads its main size once that size is definite:
+    // its probe resolved those lengths against an indefinite size, so it is laid out again.
+    item_flag!(obs_flags, 5, reads_definite_main, set_reads_definite_main);
 
     #[inline(always)]
     pub(super) fn clamp(&self, axis: usize, border: U) -> U {
         border
             .min(self.max[axis].unwrap_or(U::MAX))
             .max(self.min[axis])
+    }
+
+    /// Whether a content-sized container was measured held at its minimum: its flex base
+    /// size, which a line that grows it reads, is then unknown.
+    #[inline]
+    pub(super) fn base_held_at_minimum(&self, a: usize) -> bool {
+        self.is_container()
+            && !self.basis_definite()
+            && self.min[a] > self.edges[a]
+            && self.base + self.edges[a] <= self.min[a]
     }
 
     #[inline(always)]
@@ -700,7 +713,7 @@ pub(super) fn child_is_simple_inner(
         if nested_child_unsolvable(tree, a, cs, cinfo.children)
             || cinfo.has_leaf
             || (cs.aspect_ratio.is_some() && !abs_ratio_ok)
-            || !(if cs.display == Display::Flex {
+            || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 zero_gutter_overflow(cs)
             } else {
                 non_scrolling_overflow(cs)
@@ -715,15 +728,6 @@ pub(super) fn child_is_simple_inner(
                 && !(a == 0
                     && cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
-            // A content-sized column item whose subtree reads percentages of its height
-            // declines once laid out if the column's height is definite (CSS Flexbox 1
-            // §9.8), which is often known only then; refusing it here spares its ancestors
-            // the work before that.
-            || (a == 1
-                && cs.size[1] == LengthValue::Auto
-                && cs.flex_basis == LengthValue::Auto
-                && (cinfo.deps.percentage[1] != 0 || cinfo.deps.calc[1] != 0)
-                && reads_incoming_percent(tree, ch, 1, 8))
         {
             return SubtreeCheck::No;
         }
@@ -1144,11 +1148,13 @@ pub(super) fn child_layout_space(
 }
 
 /// Whether making `node`'s cross axis `axis` definite can be observed by any unshielded
-/// descendant percentage/calc length on `axis`.
+/// descendant percentage/calc length on `axis`. With `same_height`, `node` was laid out at
+/// its automatic height, no maximum held it below its content, and it keeps that height.
 pub(super) fn reads_incoming_percent(
     tree: &dyn LayoutTree,
     node: NodeKey,
     axis: usize,
+    same_height: bool,
     depth: u8,
 ) -> bool {
     let calc = tree.calc_table();
@@ -1159,16 +1165,34 @@ pub(super) fn reads_incoming_percent(
             node_s.flex_direction,
             FlexDirection::Column | FlexDirection::ColumnReverse
         );
+    // The only growing item of a line that does not overflow takes the space its siblings
+    // leave, whether its `0%` basis is its content height or zero (CSS Flexbox 1 §9.7).
+    let sole_grower = same_height
+        && col_flex
+        && node_s.flex_wrap == FlexWrap::Nowrap
+        && tree
+            .children(node)
+            .iter()
+            .filter(|&&c| grows(tree, c))
+            .count()
+            == 1;
     for &ch in tree.children(node) {
         let d = tree.deps(ch);
         if d.percentage[axis] == 0 && d.calc[axis] == 0 && !col_flex {
             continue;
         }
         let cs = tree.style(ch);
-        if cs.display == Display::None {
+        // An absolute box resolves percentages against its containing block's final size.
+        if cs.display == Display::None
+            || matches!(cs.position, Position::Absolute | Position::Fixed)
+        {
             continue;
         }
-        if col_flex && cs.flex_basis.reads_basis(calc) {
+        let fills = sole_grower
+            && cs.flex_grow >= 1.
+            && cs.flex_basis.is_percentage()
+            && resolve_length(cs.flex_basis, Some(U::MAX), calc) == Ok(Some(ZERO));
+        if col_flex && !fills && cs.flex_basis.reads_basis(calc) {
             return true;
         }
         if d.percentage[axis] == 0 && d.calc[axis] == 0 {
@@ -1178,7 +1202,7 @@ pub(super) fn reads_incoming_percent(
             return true;
         }
         let reads = if axis == 1 {
-            own_reads_block_basis(cs, col_flex, calc)
+            own_reads_block_basis(cs, col_flex && !fills, calc)
         } else {
             let own = cs.dependencies(calc);
             own.percentage[0] != 0 || own.calc[0] != 0
@@ -1198,11 +1222,16 @@ pub(super) fn reads_incoming_percent(
         {
             continue;
         }
-        if depth == 0 || reads_incoming_percent(tree, ch, axis, depth - 1) {
+        if depth == 0 || reads_incoming_percent(tree, ch, axis, false, depth - 1) {
             return true;
         }
     }
     false
+}
+
+fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
+    let s = tree.style(item);
+    s.flex_grow > 0. && s.display != Display::None && crate::fast_path::in_flow(s)
 }
 
 /// Measure or reuse a `natural_block_is_final()` leaf item's cross size and baseline
