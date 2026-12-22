@@ -31,10 +31,9 @@ column 10 of the Contract file.
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
 
-Windows checks the whole plan before opening a window. A drag
-source or drop target in a hidden branch still requires drag and
-drop support. The current host rejects those declarations. For
-text, offer a [copy button](#keep-a-reply) with `clipboard.write`.
+Windows checks the whole plan before opening a window, including
+hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
+from a packaged link. Other transfers and drop handlers are unavailable.
 
 ## Name a display window
 
@@ -914,8 +913,10 @@ because its count is blank. Move across to G to check the batches.
 Ctrl+Z undoes the sort in one step.
 
 Select two or more cells in one column of a table without formulas.
-Sorting moves complete rows across all columns in that span. Numbers
-come first, then text, then blanks. The direction applies within
+Sorting moves complete rows across all columns in that span. One
+undo step can restore all 4,096 rows. Each row uses one UTF-16 unit
+of edit history. Numbers come first, then text, then blanks.
+The direction applies within
 the number and text groups. Equal keys keep their order. Press
 Escape to cancel. Editing the draft also cancels the choice.
 Sorting leaves the draft and the original file alone.
@@ -1056,7 +1057,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 1,024 rows, 26 columns and
+one step. The table must still fit in 4,096 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -1099,11 +1100,16 @@ partial total. It rounds to four decimal places and keeps tiny
 nonzero values visible. A formula can use more precision. Edit
 instructions and size warnings take priority over the summary.
 
-Sheet shows up to six columns at a time. Use the arrows beside the
-column letters to browse without moving the selection. Choose **Show**
-and the cell address to return. For example, from A1 press Shift+Right
-six times to select A1 through G1. The grid shows B through G. Copy
-includes A1 even though it is out of view.
+Sheet starts with room for six columns. Widen the window to see
+more. At 1,200 logical pixels, a table with twelve columns fits
+across the grid. Choose **Wider** to use that space for six longer
+values. **Compact** restores the twelve columns.
+
+Use the arrows beside the column letters to browse without moving
+the selection. Choose **Show** and the cell address to return.
+For example, at the starting size, press Shift+Right six times
+from A1 to select A1 through G1. The grid shows B through G.
+Copy includes A1 even though it is out of view.
 
 For a table with column names in row 1, choose **Headers**.
 Each letter stays visible beside its heading as you scroll. A blank
@@ -1111,11 +1117,10 @@ heading leaves the letter alone. A formula shows its result even in
 formula view. Choose **Letters** to hide the headings. Row 1 still
 belongs to the table. Leave it out of a sort selection.
 
-Choose **Wider** to read three columns at a time. Choose **Compact**
-to return to six. Both views bring the active column back into view
-and keep the selected range, draft and edit history. The arrows
-advance by two columns in the wider view and five in the compact
-view, stopping at the edge of the table.
+Switching between **Wider** and **Compact** brings the active cell
+back into view and keeps the range, draft and edit history. When
+browsing, one column stays in view between pages. More can stay
+visible at the edge of the table.
 
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
@@ -1148,11 +1153,11 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
-Count every row at the width of the widest row. A table can span
-six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
-at 236 rows. Press End to reach the last cell even when its column
-starts outside the view.
+The preview opens up to 64 KiB, 4,096 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. One column can hold
+4,096 readings. Two columns fit 3,072 rows, six fit 1,024 rows and
+all 26 fit 236 rows. Press End to reach the last cell even when
+its column starts outside the view.
 Omit null characters. The original file stays unchanged.
 When you edit K512, the worker can return just row 512 even if
 every row has a running total. [Contract](../../apps/sheet/app.contract)
@@ -1197,6 +1202,29 @@ ending in `.m3u8`. The picker opens only for a complete permutation
 of those names. On import, `order()` returns indices into the original
 selection. See [Player](player/main.rs) and its
 [save action](../../apps/player/app.contract).
+
+## Drag text to an editor
+
+Enable `text-drag` on `exact-windows`, set `Sources::DRAG_TEXT` to
+`true` and grant `clipboard.write` in the packaged app. Include a
+[copy command](#keep-a-reply) so the same text is available by
+keyboard. Use a link to the reader as the mouse grip.
+
+```contract
+      link href="#reader" draggable=true dataTransfer=DataTransfer(text=content) press=readPreview:
+        text "Drag text"
+```
+
+In [Files](../../apps/files/app.contract), a click opens the reader.
+Moving the held mouse beyond the system threshold offers the open
+text to other apps. A target can read it during hover, even if the
+user then presses Escape. Only offer content the user chose to share.
+
+Windows offers a copy as Unicode text. Use a nonempty string of up
+to 64 KiB in UTF-8 without a null character. The host converts line
+breaks to CRLF without opening the clipboard. It sends no paths,
+HTML or private items. The link must stay visible with the same ID
+and presentation until the drag starts.
 
 ## Browse a folder
 
@@ -1304,7 +1332,9 @@ In a text preview, choose **Copy text** or press Ctrl+Shift+C to
 copy the whole open text. This includes lines outside the window
 and leaves out search highlighting and line numbers. To pick up
 edits on disk, close and reopen the preview first. Ctrl+C copies
-the file name when the filter is out of focus.
+the file name when the filter is out of focus. To send the open
+text directly to an editor, [drag from **Drag text**](#drag-text-to-an-editor).
+The receiving app can read the text before you release the button.
 
 In a folder with more than 128 items, press End to select the last
 row on the first page. Press Down for the first row on the next page.

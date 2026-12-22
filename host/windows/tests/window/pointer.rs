@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(feature = "text-drag")]
+#[path = "transfer.rs"]
+mod transfer;
+
 #[test]
 fn pointer_and_keyboard_reach_the_visible_controls() {
     let mut display = boot();

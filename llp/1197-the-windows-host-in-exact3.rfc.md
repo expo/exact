@@ -82,6 +82,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   and transfer handlers before opening a window without a presenter.
   Include [inactive branches](../host/windows/tests/window/pointer.rs).
   The Windows shell can still supply a folder at launch.
+  With `text-drag` and `Sources::DRAG_TEXT`, accept the
+  [text link](1263.003-typed-drag-and-drop.rfc.md) in a package
+  with an admitted clipboard writer. Keep a separate copy button.
+  [Check](../host/windows/tests/window/transfer.rs) the grant, plan,
+  pressed target, gesture threshold, cancellation, stale presentation,
+  repeated reads and import by a Windows rich edit control.
 - **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
   only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
   bundled bytecode against the plan and its native source partition
@@ -163,6 +169,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   complete open text without line numbers, even if the file changes.
   Include the file key in the command ID and its name in the
   accessible label. Keep Ctrl+C for names outside the filter.
+  Offer the same text from a link to the reader. A click opens
+  the reader. A drag leaves the current preview in place.
   [Check](../host/windows/tests/files/selection.rs) a stale command,
   a changed file, empty and invalid files and the 12 KiB boundary.
   Close the preview when the filter or selection changes. Retire previous keys on a
@@ -930,9 +938,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   native names to the declaration generator and the exported names
   to the bytecode builder. The document worker dispatches only the
   declared snapshot and picture bindings to native code. Limit the
-  grid to 1,024 rows, 26 columns and 6,144 cells including padding to
-  the widest row. A complete row order at this height takes 4,009
-  UTF-16 units including commas, within the 4,096-unit edit limit.
+  grid to 4,096 rows, 26 columns and 6,144 cells including padding to
+  the widest row. One column fits 4,096 rows and two fit 3,072.
+  [Check the last row](../host/windows/tests/sheet/find.rs) after
+  appending or summing. [Reject a paste beyond it](../host/windows/tests/sheet/history.rs).
+  Give the address box 64 units across the table when row numbers
+  need four digits. Keep the editing controls beside it stationary.
   [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
   Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
   [expansion with undo](../host/windows/tests/sheet/history.rs).
@@ -953,13 +964,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas the same way in both formats. Mark CSV imports and offer
     only TSV export. [Compare copied sources with the reopened
     table](../host/windows/tests/sheet/app.rs).
-  - Show at most six adjacent columns in the header and each mounted
-    row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Offer three wider columns
-    for longer values and formulas. On a width change, show the
-    active column and preserve the range, draft and edit history.
-    Change only the view. Browse by five columns in compact mode or
-    two in the wider view to keep at least one column in common.
+  - Fit the header and each mounted row to the logical width from
+    `exactViewport()`. Reserve 32 units for margins and 40 for row
+    numbers. Allow 94 units per column in Compact or 188 in Wider.
+    Start with six or three columns respectively at 640 units.
+    [Check twelve columns](../host/windows/tests/sheet/find.rs)
+    at 1,200 units and four scales without recalculating the table.
+    Use the full address for identity. Arrow keys reveal the active
+    cell with the smallest shift. On a width change, show the active
+    column and preserve the range, draft and edit history. Keep one
+    column in common when browsing by a full step.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
@@ -1123,8 +1137,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Compare trimmed decimal literals by sign and digits, then
     compare text in lowercase UTF-16 order. Keep blanks last and
     preserve ties in both directions. Leave source strings intact.
-    Store the chosen permutation within the existing edit and text
-    budgets. Validate it on replay and resolve deferred fills before
+    Store each zero-based row offset as one private-use character
+    from U+E000 through U+EFFF. This keeps a full sort within the
+    4,096-unit edit limit. The order stays in window history.
+    Reject missing, duplicate or out-of-range offsets on replay.
+    [Sort and reopen all 4,096 rows](../host/windows/tests/sheet/sort.rs)
+    using the exported cell text. Resolve deferred fills before
     moving rows. Invalidate from the first affected row. [Check
     precision, offscreen cells, cancellation, undo and replay at
     128 edits](../host/windows/tests/sheet/sort.rs).
