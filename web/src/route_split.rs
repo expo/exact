@@ -613,12 +613,11 @@ pub(crate) fn runtime_for(
         let mut splits = serde_json::Map::new();
         for s in &plan.route_splits {
             if let Some(row) = plan.routes.get(s.route.0 as usize) {
-                let entry = if resizable {
-                    serde_json::json!([s.width, threshold(s), s.min_pane, s.max_pane])
-                } else {
-                    serde_json::json!([s.width, threshold(s)])
-                };
-                splits.insert(plan.str(row.name).to_owned(), entry);
+                let mut entry = vec![s.width, threshold(s)];
+                if resizable {
+                    entry.extend([s.min_pane, s.max_pane]);
+                }
+                splits.insert(plan.str(row.name).to_owned(), entry.into());
             }
         }
         js.push_str(&format!(
@@ -630,10 +629,8 @@ pub(crate) fn runtime_for(
             ",routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')",
         );
         if resizable {
-            js.push_str(&format!(
-                ",routeSplitKeyPrefix='exact:pane:{}:'",
-                pane_app_hash(plan, app_id)
-            ));
+            let app = pane_app_hash(plan, app_id);
+            js.push_str(&format!(",routeSplitKeyPrefix='exact:pane:{app}:'"));
         }
         js.push(';');
     }
@@ -644,8 +641,15 @@ pub(crate) fn runtime_for(
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     js.push_str(&crate::output::split_input_js(plan));
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // Only a panel with an empty detail states its own inertness. Its split follows it.
+    let split_tabs = plan.routes.iter().any(|r| r.tab)
+        && (0..plan.nodes.len()).any(|site| {
+            props::has_prop(plan, site, PropId::Inert)
+                && props::direct(plan, site, PropId::AccessibilityRole) == Some("tabpanel")
+        });
+    // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        ("split-tabs", split_tabs),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-resize", resizable),

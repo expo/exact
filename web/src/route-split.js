@@ -1,7 +1,7 @@
 let routeSplitPane, routeSplitShown=false, routeSplitProject/*split-inert{*/, routeSplitAuthored=false/*}else{*//*}split-inert*/;
 /*split-decl{*/const routeSplitNodes=new Map(),routeSplitPanes=[];let routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
 function routeSplitHost(){
-  for(const [n]of routeSplitNodes)if(n.isConnected&&n.parentElement)return n.parentElement;
+  for(const [n]of routeSplitNodes)if(n.isConnected&&n.parentElement/*split-tabs{*/&&!n.matches('[role=tabpanel][inert] *')/*}else{*//*}split-tabs*/)return n.parentElement;
   return r;
 }
 function routeSplitObserve(host){
@@ -10,9 +10,9 @@ function routeSplitObserve(host){
   routeSplitHostEl=host;
   routeSplitMeasuredW=null;
   if(typeof ResizeObserver==='function'){
-    routeSplitRo=new ResizeObserver(entries=>{
+    routeSplitRo/*split-tabs{*/??/*}else{*//*}split-tabs*/=new ResizeObserver(entries=>{
       const e=entries[entries.length-1];
-      const w=e?.contentBoxSize?.[0]?.inlineSize??host.clientWidth;
+      const w=e?.contentBoxSize?.[0]?.inlineSize??/*split-tabs{*/routeSplitHostEl/*}else{*/host/*}split-tabs*/.clientWidth;
       if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
     });
     routeSplitRo.observe(host);
@@ -49,6 +49,7 @@ function routeSplitSyncRail(host,activeCols,w,fold,modal){
     return;
   }
   if(!routeSplitRail||routeSplitRail.parentElement!==host){
+    /*split-tabs{*/routeSplitRail?.remove();/*}else{*//*}split-tabs*/
     routeSplitRail=document.createElement('div');
     routeSplitRail.dataset.routeSplitRail='';
     host.appendChild(routeSplitRail);

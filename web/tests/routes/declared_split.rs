@@ -165,6 +165,22 @@ fn declared_split_regression_publication() {
             .replacen("            button press=second testId=\"more\":", "            button press=growList testId=\"grow-list\":\n              text \"Grow list\"\n            button press=second testId=\"more\":", 1)
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
+        "empty-tabs" => EMPTY_TABS.to_owned(),
+        "shared-detail" => EMPTY_TABS.replacen("\"/thing\" Thing", "\"/thing\" Item", 1),
+        "field-tab" => {
+            let (first, second) = EMPTY_TABS.split_once("component Two:\n").unwrap();
+            let second = second
+                .replacen("  action more:", "  state draft = \"\"\n  action edit(value: string):\n    draft = value\n  action more:", 1)
+                .replacen("column width=\"100%\" height=\"100%\" padding-top=40:\n      button `${count}` testId=\"press\" press=more", "input value=draft input=edit submit=more aria-label=\"Search\" id=\"closest\" margin-top=40 testId=\"press\"", 1);
+            format!("{first}component Two:\n{second}")
+        }
+        "guarded-tab" => format!(
+            "type Auth = {{ ok: bool }}\nsource check() -> Auth:\n  url \"https://session.example/check\"\n{}",
+            EMPTY_TABS
+                .replacen("routes nav:", "routes nav pending=Nothing:", 1)
+                .replacen("empty=Nothing:\n    item", "empty=Nothing:\n    when auth.ok else redirect two\n    item", 1)
+                .replacen("component App:\n", "component App:\n  resource auth = check() as shape Auth else empty()\n", 1)
+        ),
         "root-replace" => CONTRACT
             .replacen("  action rename:", "  action replaceRoot:\n    nav = replace(nav, \"/?q=new\")\n  action rename:", 1)
             .replacen("            scroll height=170", "            button press=replaceRoot testId=\"replace-root\":\n              text \"Replace root\"\n            text searchParam(top(nav), \"q\") testId=\"root-query\"\n            scroll height=170", 1),
@@ -241,6 +257,60 @@ component App:
               text "Detail"
       if top(nav).name == "notfound":
         text "Missing"
+"#;
+
+const EMPTY_TABS: &str = r#"routes nav:
+  tab one "/" split One width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    item "/item" Item
+  tab two "/two" split Two width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    thing "/thing" Thing
+  notfound NotFound
+component App:
+  action one:
+    nav = select(nav, "one")
+  action two:
+    nav = select(nav, "two")
+  action renew:
+    nav = reset(nav, "/")
+  action open:
+    nav = push(nav, "/thing")
+  view:
+    row:
+      main position="relative" height=400 testId="main":
+        row width=640 height=30 position="relative" z-index=3:
+          button "One" press=one
+          button "Two" press=two
+          button "Renew" press=renew
+          button "Open" press=open
+        outlet
+component One:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding-top=40:
+      button `${count}` testId="press" press=more
+component Two:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding-top=40:
+      button `${count}` testId="press" press=more
+component Nothing:
+  view:
+    text "Nothing selected"
+component Item:
+  view:
+    text "Item"
+component Thing:
+  view:
+    text "Thing"
+component NotFound:
+  props:
+    url: string
+  view:
+    text url
 "#;
 
 fn retained_tab(rows: usize) -> String {
