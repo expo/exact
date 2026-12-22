@@ -994,7 +994,13 @@ pub(crate) fn script(
         } else {
             js.push_str(&runtime);
         }
-        inert = format!("if(!row.split){{{inert}}}");
+        // The split commit owns visible lists. Making one inert mid-patch can
+        // flush layout before the detail regains its width and clamp its scroll.
+        let shown = pick(
+            !plan.route_splits.is_empty(),
+            "&&!routeSplitPanes.includes(node)",
+        );
+        inert = format!("if(!row.split{shown}){{{inert}}}");
     }
     row_hooks
         .attrs
