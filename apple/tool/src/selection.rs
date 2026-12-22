@@ -736,6 +736,34 @@ pub fn reports(plan: &Plan) -> bool {
             )
         })
 }
+
+pub(crate) fn material_container(plan: &Plan) -> bool {
+    container_nodes(plan).any(|id| {
+        let node = plan.node(id);
+        has_prop(plan, &node, PropId::BackgroundMaterial)
+            || has_prop(plan, &node, PropId::GlassGroup)
+    })
+}
+
+/// A list of leaf rows cannot enclose another row. Include conditional
+/// containers, component bodies and custom overlays as well as native ones.
+pub(crate) fn moving_mounts(plan: &Plan) -> bool {
+    let scroll = has_node(plan, NodeType::ScrollView);
+    alerts(plan)
+        || sdui(plan)
+        || scroll && reports(plan)
+        || (scroll || has_node(plan, NodeType::List))
+            && (native_property(plan, &[PropId::ReorderGroup])
+                || container_nodes(plan).any(|id| {
+                    let node = plan.node(id);
+                    node.arm.is_some()
+                        || node_styles(plan, &node).any(|b| {
+                            b.id == StyleId::PositionType as u16
+                                && literal_string(plan, b.expr).is_none_or(|s| s == "absolute")
+                        })
+                }))
+}
+
 /// Select a native wake handler when the engine can report a deadline.
 pub fn clock(plan: &Plan) -> bool {
     !exact_core_plan::never_wakes(plan)
@@ -934,6 +962,7 @@ fn native_style_group(plan: &Plan, group: &str) -> bool {
 }
 pub fn colour_scopes(plan: &Plan) -> bool {
     native_style_group(plan, "colour_scope")
+        || (route_sheets(plan) && exact_core_plan::presentation::has_grouped_rows(plan))
 }
 pub fn scroll_indicators(plan: &Plan) -> bool {
     native_style_group(plan, "indicators")
