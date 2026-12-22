@@ -18,39 +18,8 @@ fn boot() -> Display {
     .unwrap()
 }
 
-#[test]
-fn pointer_and_keyboard_reach_the_visible_controls() {
-    let mut display = boot();
-    let mut frames = Vec::new();
-    let mut show = |frame: Frame, _| {
-        frames.push(frame.clone());
-        Ok(frame)
-    };
-    display.dispatch(Expose, &mut show).unwrap();
-    let button = display.host.presented().unwrap().controls[0].rect;
-    let (x, y) = (button.x + 8, button.y + 8);
-    let targets = display.targets();
-    let pressed = targets.capture(Down(x, y));
-    let released = targets.capture(Up(x, y));
-    display.deliver(pressed, &mut show).unwrap();
-    display.deliver(released, &mut show).unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 1"));
-    let added = display.host.presented().unwrap().frame.clone();
-    display
-        .dispatch(Stroke("Enter", Held::default(), true), &mut show)
-        .unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 1"));
-    display
-        .dispatch(Stroke("Tab", Held::default(), false), &mut show)
-        .unwrap();
-    display
-        .dispatch(Stroke("Enter", Held::default(), false), &mut show)
-        .unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 0"));
-    display.dispatch(Resize((640, 300), 96), &mut show).unwrap();
-    assert_eq!(frames.last().unwrap().width, 640);
-    assert_ne!(frames[0], added);
-}
+#[path = "window/pointer.rs"]
+mod pointer;
 
 const TITLE: &str = "head title=`来場者 ${count}`";
 

@@ -1005,8 +1005,11 @@ units. A KiB is 1,024 bytes. For a range of files, the count includes
 a combined size, rounded once. A folder or unavailable item in the
 range hides the total. Refresh the page to check for size changes.
 
-To copy a list of names, select a row with an arrow. Hold Shift and
-press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+To copy a list of names, click a file or select a row with an arrow.
+Hold Shift and click the last row. A folder joins the selection
+without opening. Keep holding Shift and click another row to move
+the same end, or press Up, Down, Home or End.
+Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
 choose **Copy names** or press Ctrl+C. Paste into a text editor to
 see one name per line in list order. Clipboard history can keep a
@@ -1184,6 +1187,16 @@ implementation. Leave `PICKER_SHORTCUT` unset. Handle F3 in Contract
 without setting focus. This keeps the caret in Search. The text
 service gets the key first. A change of focus or draft revision
 cancels a pending command.
+
+For a primary click, a `press` action can take a `MouseEvent` after
+its bound arguments. In [Files](../../apps/files/app.contract),
+`press=choose(item, i)` calls
+`action choose(item: Entry, index: number, event: MouseEvent)`.
+Use `event.shiftKey` to extend the selection from its first row.
+The other modifiers are `ctrlKey`, `altKey` and `metaKey`.
+`clientX` and `clientY` locate the release in layout pixels from
+the top left of the client area. Keyboard activation supplies false
+modifiers and zero coordinates. Windows does not supply a click count.
 
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
