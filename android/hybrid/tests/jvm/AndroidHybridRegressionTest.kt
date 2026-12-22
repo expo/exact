@@ -83,11 +83,11 @@ object AndroidHybridRegressionTest {
         testLabelInsets()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
-        requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
-        requireHybridEquals(71f, paragraphHeight(71, 2, 20f, true, true), "retain wrapped extents")
-        requireHybridEquals(60f, paragraphHeight(48, 2, 30f, true, true), "retain extra leading")
-        requireHybridEquals(20f, paragraphHeight(24, 1, 20f, true, false), "plain text uses explicit height")
-        requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
+        requireHybridEquals(48f, paragraphHeight(48, 1, 20f, 1f, true), "retain the larger run's descent")
+        requireHybridEquals(71f, paragraphHeight(71, 2, 20f, 1f, true), "retain wrapped extents")
+        requireHybridEquals(60f, paragraphHeight(48, 2, 30f, 1f, true), "retain extra leading")
+        requireHybridEquals(20f, paragraphHeight(24, 1, 20f, 1f, false), "plain text uses explicit height")
+        requireHybridEquals(48f, paragraphHeight(48, 1, 0f, 1f, true), "natural height")
         testShortLineHeightBaselineMetrics()
         testWrappedLineSpacing()
         testFontStackGenericBeforeBundledDoesNotInvert()
@@ -127,9 +127,14 @@ object AndroidHybridRegressionTest {
         }
         val measurer = TextMeasurer(2.875f)
         fun spacing(height: Float) = measurer.layout("One two three four", paint, 317, height, 0).spacingAdd
-        requireHybridEquals(9f, spacing(48f), "wrapped lines advance 138 px from a 129 px face")
-        requireHybridEquals(-2f, spacing(44f), "round 126.5 px before subtracting the face height")
+        requireHybridEquals(9f, spacing(48f), "request 9 px extra for a 129 px face")
+        requireHybridEquals(127, linePitchPx(44f, 2.875f), "round 126.5 px up")
         requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
+        val out = FloatArray(3)
+        multilineMetrics(90f, 1055, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
+        requireHybridEquals(404f, out[1], "twenty rounded 53 px advances need 404 dp")
+        multilineMetrics(90f, 101, 2, 36, -36f, 12f, 20f, false, 2.625f, out)
+        requireHybridEquals(40f, out[1], "a 105 px frame already fits two lines")
         paint.gap = 0
         requireHybridEquals(9f, spacing(48f), "removing the gap preserves the requested line height")
     }
@@ -1467,12 +1472,12 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(9f, out[1], "min-content single line uses explicit 9dp height")
         requireHybridTrue(out[2] in 0f..out[1]) { "min-content 9dp baseline (${out[2]}) must stay within ${out[1]}" }
 
-        multilineMetrics(24f, 55, 2, 34, ascPx, descPx, 4f, styled = false, density = density, out = out)
+        multilineMetrics(24f, 24, 2, 34, ascPx, descPx, 4f, styled = false, density = density, out = out)
         requireHybridEquals(8f, out[1], "two lines at 4dp height")
         requireClose((34f - 15.09f) / density, out[2], "two lines at 4dp half-leading baseline")
         requireHybridTrue(out[2] in 0f..out[1]) { "two-line 4dp invariant" }
 
-        multilineMetrics(24f, 46, 2, 34, ascPx, descPx, 1f, styled = false, density = density, out = out)
+        multilineMetrics(24f, 6, 2, 34, ascPx, descPx, 1f, styled = false, density = density, out = out)
         requireHybridEquals(2f, out[1], "two lines at 1dp height")
         requireHybridEquals(2f, out[2], "two lines at 1dp baseline clamps to box height")
 

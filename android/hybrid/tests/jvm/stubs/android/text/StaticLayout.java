@@ -1,6 +1,6 @@
 package android.text;
 
-// Record the spacing requested by the host without laying out glyphs on the JVM.
+// Record only the requested spacing. This stub does not advance lines or lay out glyphs.
 public class StaticLayout {
     private float extra;
 

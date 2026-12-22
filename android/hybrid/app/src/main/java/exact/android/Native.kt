@@ -2,9 +2,12 @@ package exact.android
 
 import android.graphics.Typeface
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.LineHeightSpan
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -349,17 +352,23 @@ open class TextMeasurer(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
     ): StaticLayout {
-        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
+        val pitch = linePitchPx(lineHeight, density)
+        val addPx = paint.lineSpacingAddPx(pitch)
+        // StaticLayout skips the spacing adjustment on the last line. For tight plain text,
+        // shorten each descent instead so the last line fits without moving any baseline.
+        val tight = addPx < 0 && text !is Spanned
+        val content = if (tight) {
+            val span = LineHeightSpan { _, _, _, _, _, fm -> fm.descent = fm.ascent + pitch }
+            SpannableString(text).apply { setSpan(span, 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE) }
+        } else text
+        val builder = StaticLayout.Builder.obtain(content, 0, content.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
             .setIncludePad(false)
         if (maxLines > 0) {
             builder.setMaxLines(maxLines)
             if (ellipsize) builder.setEllipsize(TextUtils.TruncateAt.END)
         }
-        if (lineHeight.isFinite() && lineHeight > 0f) {
-            val addPx = computeLineSpacingAddPx(lineHeight, density, paint.layoutAdvancePx())
-            if (addPx != 0f) builder.setLineSpacing(addPx, 1f)
-        }
+        if (!tight && addPx != 0) builder.setLineSpacing(addPx.toFloat(), 1f)
         return builder.build()
     }
 
@@ -383,7 +392,7 @@ open class TextMeasurer(
             fm.ascent,
             fm.descent,
             lineHeight,
-            content is android.text.Spanned,
+            content is Spanned,
             density,
             out,
         )
@@ -395,15 +404,16 @@ open class TextMeasurer(
     }
 }
 
-internal fun TextPaint.layoutAdvancePx(): Int {
+internal fun TextPaint.lineSpacingAddPx(pitch: Int): Int {
+    if (pitch == 0) return 0
     // StaticLayout and DynamicLayout omit the leading included in getFontMetricsInt(null).
     val metrics = fontMetricsInt
-    return metrics.descent - metrics.ascent
+    return pitch - (metrics.descent - metrics.ascent)
 }
 
-internal fun computeLineSpacingAddPx(lineHeightDp: Float, density: Float, naturalLinePx: Int): Float {
-    if (lineHeightDp <= 0f || density <= 0f || naturalLinePx <= 0) return 0f
-    return ((lineHeightDp * density).roundToInt() - naturalLinePx).toFloat()
+internal fun linePitchPx(lineHeightDp: Float, density: Float): Int {
+    if (!lineHeightDp.isFinite() || lineHeightDp <= 0f || density <= 0f) return 0
+    return (lineHeightDp * density).roundToInt().coerceAtLeast(1)
 }
 
 internal fun clampBaseline(baseline: Float, height: Float): Float {
@@ -455,15 +465,8 @@ internal fun multilineMetrics(
     out: FloatArray,
 ) {
     val scale = if (density.isFinite() && density > 0f) density else 1f
-    val explicit = lineHeight.isFinite() && lineHeight > 0f
-    val targetLinePx = if (explicit) lineHeight * scale else descentPx - ascentPx
-    val heightPx = paragraphHeight(layoutHeightPx, lines, targetLinePx, explicit, styled)
-    val height = if (explicit && !styled) {
-        ceil((lines * lineHeight).coerceAtLeast(0f))
-    } else {
-        ceil((heightPx / scale).coerceAtLeast(0f))
-    }
-    val shiftPx = if (explicit && !styled) lineLeadingShiftPx(ascentPx, descentPx, targetLinePx) else 0f
+    val height = paragraphHeight(layoutHeightPx, lines, lineHeight, scale, styled)
+    val shiftPx = if (styled) 0f else lineLeadingShiftPx(ascentPx, descentPx, lineHeight * scale)
     val rawBaselinePx = if (lines > 0) firstBaselinePx.toFloat() + shiftPx else 0f
     out[0] = ceil((widestPx / scale).coerceAtLeast(0f))
     out[1] = height
@@ -471,10 +474,15 @@ internal fun multilineMetrics(
 }
 
 internal fun paragraphHeight(
-    layoutPx: Int, lines: Int, targetPx: Float, explicit: Boolean, styled: Boolean,
+    layoutPx: Int, lines: Int, lineHeight: Float, density: Float, styled: Boolean,
 ): Float {
-    if (!explicit) return layoutPx.toFloat()
-    val requested = lines * targetPx
+    if (!lineHeight.isFinite() || lineHeight <= 0f) return ceil(layoutPx / density)
     // StaticLayout includes the ascent and descent of every span, including later runs.
-    return if (styled) maxOf(requested, layoutPx.toFloat()) else requested
+    if (styled) return ceil(maxOf(lines * (lineHeight * density), layoutPx.toFloat()) / density)
+    val requested = ceil(lines * lineHeight)
+    if (lines <= 1 || (requested * density).roundToInt() >= layoutPx) return requested
+    // Each advance rounds to a pixel. Reserve the full pitch on the last line too,
+    // since the canvas centres the text in its line box.
+    val pixels = lines.toFloat() * linePitchPx(lineHeight, density)
+    return ceil(maxOf(layoutPx.toFloat(), pixels) / density)
 }
