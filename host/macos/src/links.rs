@@ -85,9 +85,9 @@ func workerLabelText(_ owner: WorkerCoreTextMeasurer, _ text: String, _ whitespa
 }
 func workerSingleLabel(
   _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont, _ spacing: Float,
-  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
+  _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?, _ alphabetic: Bool
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? {
-  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight)
+  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight, alphabetic: alphabetic)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int

@@ -86,13 +86,13 @@ func workerLabelText(_: WorkerCoreTextMeasurer, _ text: String, _ whitespace: UI
 }
 func workerSingleLabel(
   _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont,
-  _ spacing: Float, _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
+  _ spacing: Float, _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?, _ alphabetic: Bool
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? {
   macLabelCalls += 1
   if text == genericPreview || text == genericTitle { return nil }
   return measureMacLabel(
     text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp,
-    lineHeight: lineHeight)
+    lineHeight: lineHeight, alphabetic: alphabetic)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
