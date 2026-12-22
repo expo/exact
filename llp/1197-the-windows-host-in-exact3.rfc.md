@@ -6305,16 +6305,29 @@ visit. In a larger folder or one without selectable notes,
 **Choose files** closes the results and starts a fresh individual
 picker. Require an explicit choice. Cancellation ends the visit.
 
-Above 32, search names only. List up to 8,192 names and 1 MiB
+Above 32, start with a name search. List up to 8,192 names and 1 MiB
 of UTF-8 including four bytes per name. Above either limit, show
 no partial list. Keep the names and directory handle in the host.
 Explain that **Open note** reads the current file at that name.
-Offer neither preview nor creation. Only on that explicit command,
+Offer neither preview nor creation in that list. For **Open note**,
 resolve a canonical decimal index in the original list. Read that
 single child on the document worker under the 16 MiB editor limit,
 including the signature. State the limit beside the results. Retain
 the handle through both identity and content checks below. Start
 at the top of the file.
+
+When 1 to 32 names match, offer to search inside those notes.
+Filtering alone opens no files. The [Contract](../apps/notes/document/search.contract)
+binds the press to all matching keys, including rows outside the
+viewport. Before opening any child, [validate](../host/windows/form/src/collection.rs)
+the entire group against the complete listing. Require strictly
+increasing original indices. Consume that listing once and keep
+the same directory handle. Open a fresh text search with an empty
+query. Apply the small-folder read limits below. Omit creation,
+another group choice and the file picker in this search. On close,
+allow an outstanding read to finish and stop before the next open.
+[Check](../host/windows/form/tests/desktop/collection.rs) a changed
+filter during a press, the exact opens and a replaced directory.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.
