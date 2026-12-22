@@ -429,6 +429,9 @@ pub enum StyleValue {
     GridPlacement([u32; 2]),
 }
 impl StyleValue {
+    /// An implied declaration that wins the cascade without supplying an alignment.
+    pub const UNSET_ALIGNMENT: Self = Self::Keyword(0);
+
     pub fn math_input(self) -> Option<(u32, f64)> {
         match self {
             Self::Math(id) => Some((id, 0.)),
@@ -510,6 +513,7 @@ impl StylePropId {
             return Err(MalformedStyle);
         }
         let value = match operand {
+            StyleOperand::Implied(StyleValue::UNSET_ALIGNMENT) if self == Self::TEXT_ALIGN => None,
             StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
             StyleOperand::Var { token, fallback } => {
                 StylePropId::custom(token)?;
@@ -741,9 +745,9 @@ impl TextPresentation {
     pub fn aligned(self) -> bool {
         self.presence & 64 != 0
     }
-    /// Decide which text properties reach the scene. A compiler default can
-    /// affect presentation without counting as an authored override.
-    /// Native controls keep the platform's defaults for properties they omit.
+    /// The nearest declaration decides each text property, even when implied.
+    /// At a native control, inheritance stops for colour, size, weight,
+    /// alignment, leading and face so the platform supplies omitted values.
     fn author(
         &mut self,
         implied: u64,
@@ -785,9 +789,10 @@ impl TextPresentation {
         if written & bit(P::WEIGHT) == 0 {
             self.presence &= !8;
         }
-        if written & bit(P::TEXT_ALIGN) != 0
-            || (kind == K::ButtonBox && implied & bit(P::TEXT_ALIGN) != 0)
-        {
+        let align = bit(P::TEXT_ALIGN);
+        // A painted button keeps its implied centre even when href makes it a link.
+        let button = kind == K::ButtonBox || (kind == K::Link && self.alignment == 2);
+        if written & align != 0 || (button && implied & align != 0) {
             self.presence |= 64;
         } else if unauthored(P::TEXT_ALIGN, true) {
             self.presence &= !64;

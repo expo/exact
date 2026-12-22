@@ -6349,7 +6349,12 @@ title and format. Omit directory paths, reorder grips and offscreen
 rows. Keep this trial separate from the choice in open question 1.
 Only a reader holds the [button snapshot](../host/windows/src/buttons.rs)
 alive. Publish names, enabled state, focus and clipped bounds after
-presentation. Preserve identity across name changes. Retire a command
+presentation. Expose the presented `aria-keyshortcuts` through
+[AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
+Preserve [alternative shortcuts](../host/windows/tests/player/commands.rs)
+in declaration order. Leave the property empty when absent, as on
+[ordinary file rows](../host/windows/tests/desktop/files.rs).
+Preserve identity across name changes. Retire a command
 when it leaves the snapshot, its generation changes or the window closes.
 The [provider](../host/windows/src/win32/access.rs) queues focus and
 [Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)

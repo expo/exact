@@ -368,6 +368,9 @@ Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
 
+On iOS, you can [bind a cue to your own Core Haptics
+pattern](../docs/site/pages/ios-haptics.md) in `app.json`.
+
 ```contract
 component App:
   action done:

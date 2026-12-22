@@ -166,7 +166,7 @@ extension SessionView {
       guard let parent = placement(id)?.0 else { return nil }
       return parent === self ? -1 : Int64(parent.tag)
     }
-    var containers = Set<Int64>()
+    var containers = orderMaterialMounts(self, revision, &oldChildren, &moving)
     #if NAVIGATION
       let removedEntries = Set(
         removals.filter { $0.table == SceneTable.entry.rawValue }.map(\.key))
@@ -1235,7 +1235,7 @@ extension SessionView {
         }
       }
       if ordering && !tail && !fixedTextRoot(self) {
-        let (prev, prevL) = (lastView[key], lastLayer[key])
+        let (prev, prevL) = (previousView(lastView[key], in: target), lastLayer[key])
         let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
         if !keeps.contains(ObjectIdentifier(object.layer))
           && (!keeps.isEmpty || object.superview !== target
@@ -1337,7 +1337,11 @@ extension SessionView {
   }
 
   private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
+  private func previousView<T>(_ view: UIView?, in _: T) -> UIView? { view }
 }
+private func orderMaterialMounts(
+  _: some UIView, _: Revision, _: inout [UInt32: [UInt32]], _: inout Bool
+) -> Set<Int64> { [] }
 private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {
   ids
