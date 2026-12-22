@@ -13,7 +13,7 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 93] {
+) -> [(PathBuf, &'static str, bool); 94] {
     [
         (
             "sheet_window_overlap",
@@ -120,6 +120,12 @@ pub fn viewport_seeds(
             "let trimExcess = policy?.mode != nil",
             "let trimExcess = policy?.mode != nil || (policy?.content ?? .zero) != .zero",
             "margin replaced native space",
+        ),
+        (
+            "inline_editor_footer",
+            "position.bottom = next.keyboardDepth <= old.keyboardDepth",
+            "position.bottom = true",
+            "the list carried its footer above the keyboard",
         ),
         (
             "indicator_keyboard",

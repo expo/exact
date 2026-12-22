@@ -91,13 +91,32 @@ final class KeyboardHost: NSObject {
       return input
     }
 
-    static func revealCaret(
+    fileprivate static func showsCaret(
+      _ input: UIView & UITextInput, in scroll: UIScrollView, owner: SessionView
+    ) -> Bool {
+      let clip = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        .inset(by: credit(scroll, in: owner))
+      let field = input.convert(input.bounds, to: scroll)
+      guard !clip.isEmpty, !field.isEmpty, clip.intersects(field) else { return false }
+      // Only a partially clipped editor needs a text layout query.
+      if clip.contains(field) { return true }
+      guard let end = input.selectedTextRange?.end else { return false }
+      let caret = input.convert(input.caretRect(for: end), to: scroll)
+      return !caret.isEmpty && clip.contains(caret)
+    }
+
+    static func prepareCaretReveal(
       in scroll: UIScrollView, owner: SessionView, previous: CGFloat?, clearance: CGFloat
-    ) {
-      guard previous != clearance, let input = inlineEditor(in: owner, search: true),
-        input.isDescendant(of: scroll)
-      else { return }
-      reveal(input, in: scroll, owner: owner)
+    ) -> (() -> Void)? {
+      guard previous != clearance, scroll.isScrollEnabled,
+        let input = inlineEditor(in: owner, search: true),
+        input.isDescendant(of: scroll), showsCaret(input, in: scroll, owner: owner)
+      else { return nil }
+      return {
+        guard inlineEditor(in: owner, search: false) === input, input.isDescendant(of: scroll)
+        else { return }
+        reveal(input, in: scroll, owner: owner)
+      }
     }
 
     static func revealInsertionPoint(
@@ -530,17 +549,9 @@ final class KeyboardHost: NSObject {
     else { return nil }
     var ports: [(UInt32, UIScrollView, CGFloat)] = []
     forEditorScroll(input, in: owner) { scroll, id in
-      guard framing.contains(id), !(scroll is UITextView) else { return }
-      let clip = scroll.bounds.inset(by: scroll.adjustedContentInset)
-        .inset(by: reorderCredit(owner, id))
-      // Only a partially clipped editor needs a text layout query.
-      let field = input.convert(input.bounds, to: scroll)
-      guard !clip.isEmpty, !field.isEmpty, clip.intersects(field) else { return }
-      if !clip.contains(field) {
-        guard let end = input.selectedTextRange?.end else { return }
-        let caret = input.convert(input.caretRect(for: end), to: scroll)
-        guard !caret.isEmpty, clip.contains(caret) else { return }
-      }
+      guard framing.contains(id), !(scroll is UITextView),
+        KeyboardHost.showsCaret(input, in: scroll, owner: owner)
+      else { return }
       ports.append((id, scroll, scroll.bounds.height))
     }
     guard !ports.isEmpty else { return nil }

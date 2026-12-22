@@ -1079,15 +1079,6 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "P9: binary compiled without KeyboardHost.swift must contain zero KeyboardHost symbols"
     );
 
-    fault(
-        "keyboard_late",
-        kb_src.replacen(
-            "view.publishPendingViewport(forKeyboard: true)",
-            "_ = view",
-            1,
-        ),
-        "viewport missed the keyboard animation",
-    );
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
 
     // Each fault must trip its own assertion on the simulator.
@@ -1102,6 +1093,18 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "keyboard_late",
+            "view.publishPendingViewport(forKeyboard: true)",
+            "_ = view",
+            "viewport missed the keyboard animation",
+        ),
+        (
+            "keyboard_inset_reader",
+            ", showsCaret(input, in: scroll, owner: owner)",
+            "",
+            "a shorter keyboard reclaimed a manual scroll",
+        ),
         (
             "short_keyboard_spring",
             "duration: duration, dampingRatio: 1",
@@ -1260,8 +1263,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_resize_reader",
-            "guard !caret.isEmpty, clip.contains(caret)",
-            "guard !caret.isEmpty",
+            "return !caret.isEmpty && clip.contains(caret)",
+            "return !caret.isEmpty",
             "a shorter list reclaimed a manual scroll",
         ),
         (

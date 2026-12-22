@@ -828,18 +828,22 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         var position =
           scrollInsets.beforeWindowChange.removeValue(forKey: id) ?? returning ?? positions[id]
           ?? .init(scroll)
+        // Measure before applying the inset. Pinning the footer to the
+        // new edge can push the editor past UIKit’s reveal target.
+        let reveal =
+          next.keyboard
+          ? prepareEditorReveal(
+            self, scroll, old.keyboard ? CGFloat(old.keyboardDepth) : nil, CGFloat(bottom))
+          : nil
+        if position.bottom, reveal != nil {
+          position.bottom = next.keyboardDepth <= old.keyboardDepth
+        }
+        defer { reveal?() }
         scrollInsets.applied[id] = next == .init() ? nil : next
         next.replace(old, on: scroll)
         after = scroll.adjustedContentInset
         if after.left != before.left || after.right != before.right || marginChanged {
           refitScrollWidth(self, scroll, id)
-        }
-        // The docked keyboard can settle before this port receives its new inset.
-        defer {
-          if next.keyboard {
-            revealEditor(
-              self, scroll, old.keyboard ? CGFloat(old.keyboardDepth) : nil, CGFloat(bottom))
-          }
         }
         guard next.content != old.content || padding != old.padding else { return }
         let rebase = returning != nil
@@ -1146,7 +1150,9 @@ private func sendViewportSample<T: UIView>(
 @inline(__always) func refreshScrollTerms<T: UIView>(_: T, within: UIView? = nil) {}
 private func usesScrollTerms(_: some UIView) -> Bool { false }
 private func scrollTermsHook(_: some UIView, _: UInt64, _: UInt32) -> ExactScrollTerms? { nil }
-private func revealEditor(_: some UIView, _: UIScrollView, _: CGFloat?, _: CGFloat) {}
+private func prepareEditorReveal(_: some UIView, _: UIScrollView, _: CGFloat?, _: CGFloat) -> (
+  () -> Void
+)? { nil }
 private func takeSearchOrigin(_: some UIView, _: UInt32, _: UIScrollView) -> CGFloat? { nil }
 private func setHeaderCredit(_: some UIScrollView, _: CGFloat) {}
 @inline(__always) func usesScrollPadding<T: UIView>(_: T) -> Bool { false }

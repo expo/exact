@@ -1058,6 +1058,14 @@ Check the opening before resizing. The top of the list moved from 71 to 211 poin
 
 On the SE simulator the keyboard frame began at 711 points, below the 667-point window. The field held its distance of 651½ points below the list top as the list moved from 91 to 231. Limiting reveals to lists with keyboard clearance accepted the next digit but left the field at 882½–922½. Checking the adjusted opening on the edit brought the field back to 627–667 without another tap.
 
+### R133. How far should a list scroll when the keyboard covers its last field?
+
+Compare the Landmarks test from R132 with a UIKit scroll view and a single text field on the Duo simulator running iOS 27.2. In one control, end the scroll view at the keyboard layout guide. In the other, use the overlap as a content inset. Neither control requests a scroll. Type a digit, scroll back to the map, fold into the sheet and reopen the column.
+
+Both controls brought the field back on the fold. The bottom of the field reached 405 points in the column, 374 in the sheet and 405 on reopening. Pinning the end of the document left 45⅓ points below the field in the column. Letting the visible field set the distance matched both controls in three release runs. The next digit reached the same field without a tap.
+
+Isolate the inset change from the presentation change. In an 844-point list with 1,500 points of content, a field ends at 1,455. Start at the end of the document and add 336 points of keyboard clearance. The field needs an offset of 947. Following the footer moves to 992. Separately, scroll away from a multiline editor and change the inset from 662 to 612 points and back. Neither change should request a scroll.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
