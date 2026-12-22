@@ -227,4 +227,4 @@ animation, focus or pixels.
 | C47 | Window chrome and screen exclusions can change independently. | `window_content_and_display_do_not_follow_view_clearance` and the D14 AppKit check. |
 | C48 | Mobile browser viewport, local overrides and segments follow the browser. | D17. Compare computed edges on the cover and inner screens with a dialog open. |
 | C49, C49a | Other hosts report their own insets. A painted app bar clears content once. | Compare system and app bars separately on Android and test an unobstructed host. |
-| C50 | Modal focus enters and returns. Reached controls expose their visible accessibility frames. | Check focus order with VoiceOver, including dismissal and a nonmodal stop. |
+| C50 | Modal focus enters and returns. Reached controls expose their visible accessibility frames. | `duo_sheet_buttons_move_the_same_controller` checks published buttons through detent changes. Check focus order and frames with VoiceOver. |
