@@ -450,6 +450,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   failure and late replies against the displayed pixels.
   Reject unsupported content before displaying the thread. Keep
   selection, full-message search and reply filtering in Contract.
+  Intersect these filters with **With images** by counting attachments.
+  Include messages with no caption. Decode only on request. Keep the
+  search field in place when showing the surrounding messages.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
   message number and body for each match. Count nonoverlapping
