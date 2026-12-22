@@ -1369,6 +1369,12 @@ to add or remove rows. The other modifiers are `altKey` and `metaKey`.
 the top left of the client area. Keyboard activation supplies false
 modifiers and zero coordinates. Windows does not supply a click count.
 
+To start with a permanent input ready for typing, add
+`autofocus=true`. Use a literal boolean. If two inputs request
+focus, the first in reading order wins. This applies once when
+the display opens. A later reply or resize leaves focus where
+the user put it. See [Notes search](../../apps/notes/document/search.contract).
+
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
 Give each field its own string and input action. Place both in fixed,
@@ -1507,10 +1513,13 @@ through 16 MiB remain searchable by name. Opening a name reads
 the current file under the 16 MiB editor limit. Both limits include
 any UTF-8 byte order mark. Repeat the search to refresh the list.
 
-Press Ctrl+F and type part of a name or a phrase on one line. Press
-Enter in the search field to move to the results. Use Up, Down, Home
-and End. Press Enter again to open the first matching line, or the
-start of the file for a name match.
+Type part of a name or a phrase on one line. Press Enter in
+the search field to move to the results. Home and End move the
+caret in the field and visit the first and last notes in the
+results. Use Up and Down to choose a match. Press Enter again to
+open the first matching line, or the start of the file for a
+name match. Ctrl+F returns to the field. Escape in the field
+cancels the search.
 
 In text search, choose **Preview** or press Ctrl+R
 from the results. Left and Right visit matches in this note. Page Up

@@ -1261,6 +1261,14 @@ in the same action without replacing the editor. When the assignment
 fails admission, name the bound state. Explain that in a display the
 direct assignment must come first.
 
+On a permanent display input, accept a literal boolean for
+`autofocus`. When no other control has focus at startup, request
+the first such input in reading order whose value is true.
+Use the existing field placement to transfer focus only within
+the active window. Do not repeat the request on a redraw or reply.
+[Check](../host/windows/tests/window/fields.rs) Tab after a request,
+two requests, false and a dynamic value.
+
 Allow a keyed change task in that display to reveal a row after a
 resource settles. Accept one `scrollIntoView` command with string or
 number literals, omitted arguments and direct reads of slots or derives.
@@ -6292,6 +6300,12 @@ With `note-search`, start a separate process for **Find in notes**
 (`--find-notes`) or **Open notes folder** (`--notes-folder`).
 Keep the native picker, results and editor in one apartment.
 Read nothing if the user cancels the picker. Follow the selected-document walk in D1.
+Request focus in the search field on each new visit. Enter moves
+to the results before Home and End navigate the list. In pickers
+with a field shortcut, offer the first unmodified Escape after
+the editor and text service decline it outside composition.
+Allow cancellation without accepting any choice. [Check](../host/windows/form/tests/desktop/collection.rs)
+a stale shortcut after Tab and a delayed read after typing.
 
 Accept up to 32 chosen files in one local folder, or let the user
 choose a single folder. List direct names from the pinned directory.
