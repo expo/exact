@@ -48,7 +48,7 @@ final class MotionHost: NSObject {
     var hasPercentTranslate: Bool
     var hasBackgroundTrack: Bool
     var lastSize: CGSize
-    let viewLayerId: ObjectIdentifier?
+    let lastViewLayerId: ObjectIdentifier?
     var lastPaintLayerId: ObjectIdentifier?
     var lastRestingEffect: Float?
     var lastRestingBg: (UInt32, UInt32)?
@@ -983,9 +983,6 @@ final class MotionHost: NSObject {
       existing.exitSpecs = exitSpecs
       let sizeUnchanged = !existing.hasPercentTranslate || existing.lastSize == size
       let paintUnchanged = existing.lastPaintLayerId == paintLayerId
-      let sameMount =
-        existing.generation == gen && existing.viewLayerId == viewLayerId
-        && (view != nil || paintUnchanged)
       let schemeUnchanged = !existing.hasBackgroundTrack || existing.isDark == isDark
       let sameSpecsModuloPaused =
         wireUnchanged
@@ -994,8 +991,10 @@ final class MotionHost: NSObject {
             Self.sameSpecIgnoringPaused($0, $1)
           })
 
-      if sameMount && sameSpecsModuloPaused && existing.reducedMotion == reduced {
-        // A view can gain or lose a sibling paint layer without starting a new entry.
+      // A view can gain or lose a sibling paint layer without starting a new entry.
+      if existing.generation == gen, existing.lastViewLayerId == viewLayerId,
+        view != nil || paintUnchanged, sameSpecsModuloPaused, existing.reducedMotion == reduced
+      {
         let reattachRunning = !paintUnchanged || !sizeUnchanged || !schemeUnchanged
         existing.lastPaintLayerId = paintLayerId
         existing.lastSize = size
@@ -1118,7 +1117,7 @@ final class MotionHost: NSObject {
       generation: gen, parentId: parentId, runToken: nextRunToken,
       attachedAt: CACurrentMediaTime(), lastWire: wire, enterSpecs: enterSpecs,
       exitSpecs: exitSpecs, hasPercentTranslate: hasPct, hasBackgroundTrack: hasBgTrack,
-      lastSize: size, viewLayerId: viewLayerId, lastPaintLayerId: paintLayerId,
+      lastSize: size, lastViewLayerId: viewLayerId, lastPaintLayerId: paintLayerId,
       lastRestingEffect: restEffect, lastRestingBg: restBgPair, lastRestingTransform: resting,
       isDark: isDark, reducedMotion: reduced)
     nextRunToken &+= 1

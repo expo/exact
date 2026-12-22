@@ -2,6 +2,8 @@
 mod gesture;
 #[path = "gesture_motion.rs"]
 mod gesture_motion;
+#[path = "held_translation.rs"]
+mod held_translation;
 #[path = "probe_round3.rs"]
 mod round3;
 
@@ -348,41 +350,6 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
         )],
         &[],
     );
-    // 6B: %-translate forwards enter (0% -> 50% width) for completed resize without replay
-    let pct_translate_wire = wire(
-        &[WireAnim {
-            name: "pctSlide".into(),
-            duration_ms: 100.0,
-            delay_ms: 0.0,
-            iterations: 1.0,
-            infinite: false,
-            paused: false,
-            direction: 0,
-            fill_mode: 1,
-            easing: WireEasing::Linear,
-            stops: vec![
-                WireStop {
-                    offset: 0.0,
-                    easing: None,
-                    opacity: None,
-                    translate: Some([0.0, 0.0, 0.0, 0.0]),
-                    scale: None,
-                    rotate: None,
-                    background: None,
-                },
-                WireStop {
-                    offset: 1.0,
-                    easing: None,
-                    opacity: None,
-                    translate: Some([0.0, 0.0, 50.0, 0.0]),
-                    scale: None,
-                    rotate: None,
-                    background: None,
-                },
-            ],
-        }],
-        &[],
-    );
     // 7A: declaration-order completion (spec 0 slow -> 0.4, spec 1 fast -> 0.9)
     let decl_order_wire = wire(
         &[
@@ -497,6 +464,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     bad_unsorted[38..42].copy_from_slice(&(0.2f32).to_le_bytes());
     let mut bad_trailing = valid_raw.clone();
     bad_trailing.push(0x99);
+    let held_translation_checks = held_translation::checks();
     let round3_checks = round3::swift_checks();
     let exit_checks = include_str!("ExitSnapshots.swift");
 
@@ -745,7 +713,6 @@ func runProbe() {{
   let revEaseInWire = {rev_ease_in_wire:?}
   let pausedWire = {paused_wire:?}
   let shortForwardsWire = {short_forwards_wire:?}
-  let pctTranslateWire = {pct_translate_wire:?}
   let declOrderWire = {decl_order_wire:?}
   let premulBgWire = {premul_bg_wire:?}
   let zeroDurDelayBothWire = {zero_dur_delay_both_wire:?}
@@ -952,7 +919,9 @@ func runProbe() {{
     "the paint layer must join the entry without starting its delay again")
 
   let host = MotionHost.attached(to: session)!
-  if let animObj = hero.layer.animation(forKey: opacityKey), let delegate = animObj.delegate {{
+  if let animObj = hero.layer.animation(forKey: opacityKey),
+    let delegate = animObj.delegate
+  {{
     delegate.animationDidStop?(animObj, finished: true)
   }} else {{
     check(false, "finite forwards/both enter animation must attach completion delegate")
@@ -1256,44 +1225,7 @@ func runProbe() {{
   check(abs(fromOp - 0.8) < 0.02 && abs(toOp - 0.4) < 0.02 && abs(fromOp - toOp) > 0.3,
     "press-down after elapsed forwards anim must animate fromValue(0.8) != toValue(0.4), got from=\(fromOp) to=\(toOp)")
 
-  // --- 9. Round-2 Regression 6B: Completed %-translate forwards anim does NOT replay on resize ---
-  let pctId: UInt32 = 41
-  let pctView = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
-  session.addSubview(pctView)
-  session.views[pctId] = pctView
-  snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 1, width: 200, height: 40)
-  snap.keyframeAnims[pctId] = ExactSceneKeyframeAnim(node: pctId, flags: 1)
-  snap.keyframeWires[pctId] = Array(pctTranslateWire.utf8)
-  session.syncMotionApply([pctId])
-  let translationKey = "exact.keyframe.0.transform.translation.x"
-  if let animObj = pctView.layer.animation(forKey: translationKey), let delegate = animObj.delegate {{
-    delegate.animationDidStop?(animObj, finished: true)
-  }} else {{
-    check(false, "%-translate forwards anim must attach completion delegate")
-  }}
-  func checkTranslation(_ layer: CALayer, _ x: CGFloat) {{
-    check(layer.animation(forKey: translationKey) == nil, "the finished entry replayed")
-    check(abs(layer.transform.m41 - x) < 0.01, "expected a held translation of \(x), got \(layer.transform.m41)")
-  }}
-  checkTranslation(pctView.layer, 100)
-  pctView.bounds.size = CGSize(width: 400, height: 40)
-  snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 1, width: 400, height: 40)
-  session.syncMotionApply([pctId])
-  checkTranslation(pctView.layer, 200)
-
-  // Unequal corner radii move the fill from the view to a sibling layer.
-  let paint = CALayer()
-  suppressLayerActions(paint)
-  session.layers[pctId] = paint
-  session.syncMotionApply([pctId])
-  checkTranslation(pctView.layer, 200)
-  checkTranslation(paint, 200)
-  session.layers.removeValue(forKey: pctId)
-  session.syncMotionApply([pctId])
-  checkTranslation(pctView.layer, 200)
-  snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 2, width: 400, height: 40)
-  session.syncMotionApply([pctId])
-  check(pctView.layer.animation(forKey: translationKey) != nil, "a new node generation must play its entry")
+{held_translation_checks}
 
   // --- 10. Round-2 Regression 7A: Declaration-order completion composition ---
   let declId: UInt32 = 42
