@@ -245,8 +245,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
 
   // More supplies Back at the root. Set its bar before attaching a detail
   // so the inner controller never inherits clearance for both bars.
-  private func syncMoreBar(_ slot: UIViewController, stack: UINavigationController) {
-    let detail = stack.viewControllers.count > 1
+  private func syncMoreBar(_ slot: UIViewController, depth: Int) {
+    let detail = depth > 1
     guard let more = slot.navigationController, more === tabController?.moreNavigationController,
       more.topViewController === slot, more.isNavigationBarHidden != detail
     else { return }
@@ -271,7 +271,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
       } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
-        syncMoreBar(container, stack: nav)
+        syncMoreBar(container, depth: nav.viewControllers.count)
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
         }
@@ -879,18 +879,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           Self.detachController(outgoing)
         }
       }
-      // Resolve an existing primary slot owner for any retained incoming visit before
-      // checking the current bar row or slot indices, so collapsing from 2 tabs to 1,
-      // replacing the tab list node, or hiding/reordering tabs never gives one visit
-      // controller two UINavigationController parents.
-      let primaryControllers = entries.compactMap {
+      // A retained visit still belongs to its stack when tabs move or disappear.
+      // Resolve its owner before consulting the new slot indices.
+      let retained = entries.compactMap {
         $0.column == 0 ? session.controllers[$0.visit] : nil
       }
-      if let ownerNav = slotControllers.compactMap({ $0.children.first as? UINavigationController })
-        .first(where: { nav in
-          primaryControllers.contains { vc in nav.viewControllers.contains { $0 === vc } }
-        })
-      {
+      for slot in slotControllers {
+        guard let ownerNav = slot.children.first as? UINavigationController,
+          retained.contains(where: { vc in ownerNav.viewControllers.contains { $0 === vc } })
+        else { continue }
+        if entries.count > 1, entries.allSatisfy({ $0.column == 0 }) {
+          syncMoreBar(slot, depth: entries.count)
+        }
         if adoptedNav !== ownerNav {
           detachOutgoingSplit()
           adoptedNav = ownerNav
@@ -956,7 +956,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           enteredFromOutside =
             enteredFromOutside || !self.slotControllers.contains { $0 === controller.parent }
           Self.detachController(controller)
-          if !multiColumn { self.syncMoreBar(container, stack: controller) }
+          if !multiColumn { self.syncMoreBar(container, depth: controller.viewControllers.count) }
           container.addChild(controller)
           container.view.addSubview(controller.view)
           controller.didMove(toParent: container)

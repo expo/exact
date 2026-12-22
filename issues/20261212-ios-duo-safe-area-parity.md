@@ -176,7 +176,8 @@ The shipping lab also exercises C3. Open Combinations → Status bar or
 launch `/safe-areas/status-bar` directly. On a phone, use More to reach
 Combinations. Check the first frame before tapping. More owns Back at the
 root and the stack owns it on the detail. Counting both bars on launch
-left 54 extra points until the first status bar change.
+left 54 extra points until the first status bar change. Go back to Combinations, scroll
+the button above the tab bar, push the detail and repeat the check.
 
 On iOS 27.2 simulators, the SE scroll view’s top moved 74 → 64 → 74
 points as the bar hid and returned. Its bottom inset stayed at 83. The
