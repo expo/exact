@@ -1075,6 +1075,12 @@ and the cell address to return. For example, from A1 press Shift+Right
 six times to select A1 through G1. The grid shows B through G. Copy
 includes A1 even though it is out of view.
 
+For a table with column names in row 1, choose **Headers**.
+Each letter stays visible beside its heading as you scroll. A blank
+heading leaves the letter alone. A formula shows its result even in
+formula view. Choose **Letters** to hide the headings. Row 1 still
+belongs to the table. Leave it out of a sort selection.
+
 Choose **Wider** to read three columns at a time. Choose **Compact**
 to return to six. Both views bring the active column back into view
 and keep the selected range, draft and edit history. The arrows

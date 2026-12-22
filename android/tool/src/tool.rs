@@ -6,6 +6,14 @@ macro_rules! bail {
     };
 }
 
+macro_rules! reject_if {
+    ($invalid:expr => $($message:tt)+) => {
+        if $invalid {
+            bail!($($message)+);
+        }
+    };
+}
+
 mod activity;
 mod build;
 mod delivery;
