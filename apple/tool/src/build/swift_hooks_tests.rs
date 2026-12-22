@@ -1214,7 +1214,7 @@ fn draggable_link_is_opt_in() {
             "component App:\n  view:\n    link href=\"/items\" {attr}:\n      text \"Items\"\n"
         ))
         .unwrap();
-        let hooks = SwiftHooks {
+        let mut hooks = SwiftHooks {
             hrefs: crate::selection::hrefs(&plan),
             drag_links: crate::selection::drag_links(&plan),
             ..Default::default()
@@ -1222,6 +1222,12 @@ fn draggable_link_is_opt_in() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("UIDragInteractionDelegate"), expected);
+        assert_eq!(links.contains("func linkLiftParameters("), expected);
+        hooks.menu_interactions = true;
+        links.clear();
+        hooks.emit(&mut links);
+        assert_eq!(links.matches("func linkLiftParameters(").count(), 1);
+        assert_eq!(links.contains("UIDragPreviewParameters"), expected);
         assert_eq!(
             crate::selection::drag_assets(&plan),
             attr.contains("assets/")
