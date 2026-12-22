@@ -553,13 +553,11 @@ fn valid_asset_path(rel: &str, extensions: &[&str]) -> bool {
 }
 
 #[cfg(any(windows, test))]
-mod package;
+pub(crate) mod package;
 
-#[cfg(any(windows, test))]
-pub use package::check_resource_plan;
 /// Sign a plain hybrid stage with a fresh test key and publish only after verification.
 #[cfg(windows)]
-pub use package::{package_hybrid, package_hybrid_to};
+pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
 // Video and font payloads have independent per-entry and total budgets in MiB.
 fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<()> {
@@ -1050,14 +1048,14 @@ pub(crate) fn verify_hybrid_with(
         }
     } else {
         const OVERFLOW_INDEX: &str = "exact.android.SceneOverflowIndex";
-        let reveals = exact_core_link::plan_uses_element_scroll(&decoded_plan);
-        if reveals && !dex_classes.contains(OVERFLOW_INDEX) {
-            bail!("Element scrolling requires DEX class {OVERFLOW_INDEX}");
+        let overflow = exact_core_link::plan_uses_android_overflow(&decoded_plan);
+        if overflow && !dex_classes.contains(OVERFLOW_INDEX) {
+            bail!("Scrolling requires DEX class {OVERFLOW_INDEX}");
         }
         let leaked = dex_classes.iter().find(|c| {
             let outer = c.split_once('$').map_or(c.as_str(), |(name, _)| name);
             match outer {
-                OVERFLOW_INDEX | "exact.android.SceneOverflowKt" => !reveals,
+                OVERFLOW_INDEX | "exact.android.SceneOverflowKt" => !overflow,
                 // Call-only Kotlin libraries share the module API with native views.
                 NATIVE_VIEW_MODULE_CLASS
                 | NATIVE_VIEW_INSTANCE_CLASS

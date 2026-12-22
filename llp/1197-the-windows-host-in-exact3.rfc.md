@@ -450,6 +450,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   failure and late replies against the displayed pixels.
   Reject unsupported content before displaying the thread. Keep
   selection, full-message search and reply filtering in Contract.
+  Intersect these filters with **With images** by counting attachments.
+  Include messages with no caption. Decode only on request. Keep the
+  search field in place when showing the surrounding messages.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
   message number and body for each match. Count nonoverlapping
@@ -527,6 +530,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   guarantee. Keep operations that need a warning across restarts
   on their own path under LLP 1231.000 D16.
   Show the selected model and the draft before asking for confirmation.
+  Focus the messages on review. Reset their scroll position when
+  the reader adds or removes the prior pair. Escape returns to the
+  draft without sending. Key **Send once** by the review revision.
+  Changing the pair, streaming or taskbar flash cancels a held press.
+  [Check the outgoing messages and keyboard navigation](../host/windows/tests/loopback.rs).
   Editing cancels review. Start each review with just the new user
   message. Allow one explicit addition of the last complete exchange
   with the selected model. Show the prior question, assistant reply
@@ -573,6 +581,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   answer fits the 64 KiB output limit even at three bytes per unit.
   On **Export chat**, preview every retained complete exchange in
   chronological order. Warn when any are missing. Exclude drafts.
+  When more than one pair remains, allow an explicit switch to the
+  complete exchange the reader had open. Use its number in the full
+  preview. Apply the same file limits to that pair. Require a new
+  save press after changing the selection. [Check the saved messages
+  and an oversized latest reply](../host/windows/tests/loopback.rs).
+  Put the messages in the tab order. Escape cancels the preview
+  and returns focus to **Export chat**. Reopening the preview starts
+  with all retained pairs.
   Cancel the preview on edit or model change. Prepare the
   [offline conversation](../apps/local-chat/app.ts) on the verified
   script worker while the preview is open. Keep the GET and POST on
@@ -691,6 +707,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     load, clock and pause state through level changes. Leave the system
     mixer alone. [Check](../host/windows/tests/player/turn.rs) a mute
     during opening and late validation of a replaced video.
+  - Desktop presenters opt into `playbackRate` independently of volume
+    with `NativeTables::with_media_rate`. Pass the authored speed for
+    audio and video through the display companion, bounded to 0.25–4
+    like foreground audio. Omit absent rates and use 1 for a nonfinite
+    value. A speed change alone must reach the presenter. Preserve the
+    node, generation, source and paused state. [Check a rate change
+    without a repaint](../engine/core-engine/src/terminal_companion/tests/carried.rs).
+  - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
+    [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
+    on the session. Apply the latest ratio before the first play.
+    Report `ratechange` without arguments after the session confirms it,
+    or `error("playbackRate")` if it refuses. Keep the track playable
+    and preserve pending seeks. Discard replies for a superseded request
+    or load. Let Player carry the preference to the next track and
+    restore normal speed on Ctrl+Shift+K.
   - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
     and `durationchange` on the selected media elements. Register for
     position and duration changes on the playback session before setting
@@ -854,6 +885,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     bounds for display, copy and paste without mounting hidden cells.
     Even a single-cell row or column requires a matching paste. Escape
     reveals the active cell. Start the next arrow selection from it.
+  - In the selection status, sum displayed numbers in row order.
+    Show their average and count. Use the same values in formula
+    view. Keep the selection count for a range without numbers and
+    report errors or overflow in place of a partial result. Preserve
+    instructions about the current edit. [Check](../host/windows/tests/sheet/find.rs)
+    hidden rows, empty cells, errors and a reversed selection.
+    Selecting a range issues no calculation and leaves the file clean.
   - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
     rectangle. Check both corners against the grid before reading.
     Count each visit against the calculation limit. Include zeroes,
@@ -876,10 +914,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
   - Offer to sum two or more selected cells in one column or row.
     Name the destination immediately below or to the right. Require
-    empty source text there and an empty draft. Keep fill, copy and
-    revision warnings visible. Insert the formula as one undoable
-    edit and reveal its cell. [Check both directions and a late
+    an empty draft. Within the table, require an empty destination.
+    At an edge, offer to add one row or column under the paste limits.
+    Keep fill, copy and revision warnings visible. A change of range
+    or destination requires a fresh press. Insert the formula and
+    any added cells as one edit. Reveal the selected row after the
+    new dimensions arrive. Undo returns to the adjacent source cell
+    when removing a row or column. [Check both directions and a late
     click after typing](../host/windows/tests/sheet/history.rs).
+    [Check the new edge, size limits and a change of selection during
+    a press](../host/windows/tests/sheet/find.rs).
   - Within one calculation, retain at most one completed summary
     per pair of column endpoints. Reuse it for an equal rectangle
     or extend it down from the same first row. Visit new cells in
@@ -1005,9 +1049,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     with an empty cell and an edit to F512.
     A window cannot overwrite the original file.
   - On an edit, undo or redo, keep settled rows before both the
-    changed range and the first formula. A formula above the range
-    can read a changed cell below it. Recalculate every formula in
-    the original order under the same read and depth limits.
+    changed range and the first formula that reads a later row.
+    Stop there even if the read fails or the edit is farther down.
+    Skip evaluation of retained rows before the first formula.
+    Recalculate every formula in the original order under the same
+    read and depth limits. Keep range summaries, counts and fill
+    limits for the whole table.
     Restart at row one on a size change, an error or fewer than two
     reusable rows. Sending one row to save one row breaks even.
     Otherwise pass the last retained row to carry cumulative byte
@@ -1015,7 +1062,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     while waiting. Join the reply at its first row and export the
     entire table from the replayed sources.
     [Check](../host/windows/tests/sheet/history.rs) reply length, a
-    new forward reference after undo and both copy limits at L512.
+    new forward reference after undo, a failing cell in a conditional
+    range and both copy limits at L512.
   - **Save a copy** exports the applied cells as TSV even when the grid
     displays calculated values. Pad each row to the table width. Preserve
     an initial byte order mark in a cell and a final empty row through
@@ -5119,6 +5167,12 @@ Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
+In lists of notes, files, tracks, messages and models, author
+`text-align="start"` on the button that contains the row. This
+keeps titles and excerpts aligned when labels inherit the button's
+default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
+after loading the folder.
+
 Keep up to 32 recent DirectWrite layouts per window for labels of at most
 256 UTF-8 bytes each. A scroll can reuse a label when the source text,
 style, logical width and height, alignment and trimming all match.
@@ -6166,6 +6220,22 @@ Require this behavior from either candidate. The prototype rebuilds a flat
 tree and replaces identities on revision changes. It cannot establish
 incremental cost, stable identity for surviving nodes or Narrator support.
 
+Player opts into a [server-side provider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
+for named buttons outside scrolling content in a window without native
+fields. Keep this trial separate from the choice in open question 1.
+Only a reader holds the [button snapshot](../host/windows/src/buttons.rs)
+alive. Publish names, enabled state, focus and clipped bounds after
+presentation. Preserve identity across name changes. Retire a command
+when it leaves the snapshot, its generation changes or the window closes.
+The [provider](../host/windows/src/win32/access.rs) queues focus and
+[Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
+on the window's input channel. Check the presentation version on delivery.
+
+[Invoke Speed](../host/windows/tests/desktop/player.rs) from another
+process. Require the new name on the original element, unchanged playback
+and refusal after close. Qualify foreground focus, Narrator, scrolling
+and mixed native controls separately.
+
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
 The private [Notes document](../apps/notes/document/app.contract) uses
@@ -6219,8 +6289,14 @@ Never replace an existing note or create a file on cancellation.
 
 For text search, read each regular UTF-8 Markdown file once on a
 worker, up to 16 KiB with its signature.
-Count unreadable, invalid and oversized files as skipped. Hold the
-open files for identity checks. Leave the parent folder and paths
+Within a folder of up to 32 names, check the size on each open
+handle. For a file over 16 KiB through 16 MiB, keep only its name
+and place in the listing. Mark the row **Name only** and omit
+preview and body matches. Open it by the explicit name choice
+above. Keep these names separate from the searchable snapshots.
+Individual file selection still skips files over 16 KiB. Count
+other unreadable, invalid or oversized files as skipped. Keep the
+snapshot handles for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
 
 Search the file names and saved text locally in lowercase. Show an
