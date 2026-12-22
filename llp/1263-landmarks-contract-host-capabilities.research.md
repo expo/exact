@@ -900,6 +900,8 @@ On the SE and open Duo, give each of two lists half the width of the controller.
 
 Setting the second list after presentation can leave the first flush even after a data reload. The rule in LLP 1245.000 S3 follows the current selection as on a fresh presentation. It does not retain the previous list’s gap. In `only_the_primary_grouped_list_takes_the_title_gap`, move the binding from the second list to the first and back without changing the owner’s allocation. Check both gaps and the projected bar before repeating the controller report. The repeated report must cause no layout.
 
+Check a release build with two 176-point inset-grouped lists under a native heading. Give each list two sections and name the right list as the top scroll view. Use no custom inset policy. Without a controller report, both first rows appeared 35½ points below their list origins on the SE. With the report, the rows began at 109 and 74 on the SE and at 117 and 82 on the open Duo. Switching to the left list exchanged the two positions. Switching back restored them. Both second gaps stayed at 35 through all three readings on each simulator.
+
 ### R116. Which window receives a click in the landmark picker?
 
 On macOS 27.0.1, edit collection 1002 and open the picker. Deliver a mouse down and up at the center of Deadvlei through the active sheet. Choose Done and wait for the sheet to close. The editor stayed open with the new tile at 390 by 550, 540 by 420, 900 by 700 and 1100 by 840 points.
