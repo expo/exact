@@ -388,12 +388,8 @@ fn mount_order_links_for_overlays_and_recycled_containers() {
         links.contains("func movingMountRoots(")
     };
     let hello = include_str!("../../../../apps/hello/app.contract");
-    let list = include_str!("../../../../apps/apple-list/app.contract");
-    let tabs = include_str!("../../../../apps/apple-tabs/app.contract");
     assert!(!linked(hello, false));
-    assert!(!linked(list, false));
     assert!(linked(hello, true));
-    assert!(linked(tabs, false));
 
     let flat = r#"component App:
   state open = false
@@ -404,6 +400,13 @@ fn mount_order_links_for_overlays_and_recycled_containers() {
           text "Row"
 "#;
     assert!(!linked(flat, false));
+    let paged = flat.replace(
+        "list height",
+        "list virtualized=true estimated-item-height=44 height",
+    );
+    assert!(!linked(&paged, false));
+    let tabs = format!("routes nav:\n  tab home \"/\"\n  tab search \"/search\"\n{flat}");
+    assert!(linked(&tabs, false));
     let nested = flat.replace("text", "row:\n            text");
     assert!(linked(&nested, false));
     for overlay in [
