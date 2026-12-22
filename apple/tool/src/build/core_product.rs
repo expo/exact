@@ -872,6 +872,8 @@ pub struct CoreArchivePlan {
     pub mac_reader: bool,
     pub selection_events: bool,
     pub mac_replacements: bool,
+    pub mac_text_export: bool,
+    pub mac_export_check: bool,
     pub markdown_runs: bool,
     pub geometry_observers: bool,
     /// Swift entry points that need the full session even in the minimal scene catalogue.
@@ -1009,6 +1011,8 @@ fn host_cfgs(
         (plan.selection_events, "exact_selection_events"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
+        (mac && plan.mac_text_export, "exact_mac_text_export"),
+        (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),

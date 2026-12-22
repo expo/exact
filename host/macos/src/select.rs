@@ -113,6 +113,8 @@ selection_flags! {
         mac_reader: false,
         selection_events: true,
         mac_replacements: false,
+        mac_text_export: false,
+        mac_export_check: false,
         markdown_runs: true,
         geometry_observers: true,
         host_requires_std: true,
@@ -216,7 +218,7 @@ selection_flags! {
         shortcuts: true,
         menu_shortcuts: true,
         opening_keys: false,
-        ordered_keys: false,
+        ordered_keys: false => "macOrderedKeys",
         prepare_editor: false,
         select_text: true,
         field_selection: true,
@@ -253,7 +255,7 @@ selection_flags! {
         pointer: true,
         wheel: true,
         history_swipe: true,
-        mouse_press: true,
+        mouse_press: true => "macMouseValues",
         field_keys: true,
         editor_keys: true,
         key_capture: true,
@@ -368,10 +370,11 @@ pub(crate) fn select_with_modules(
     };
     let images = selection::native(plan, "Image") || s.vectors;
     s.reveal = exact_core_link::plan_uses_element_scroll(plan);
+    let mac_text_export = exact_core_plan::text_export_required(plan);
     s.share = exact_core_plan::any_command(plan, |name, _| name == "share");
     s.open_url = exact_core_plan::open_url_required(plan);
-    s.host_commands =
-        exact_core_link::plan_uses_host_commands(plan) || s.reveal || s.share || s.open_url;
+    let effects = s.reveal || s.share || s.open_url || mac_text_export;
+    s.host_commands = effects || exact_core_link::plan_uses_host_commands(plan);
     s.multi_window = exact_core_link::plan_uses_open_window(plan)
         || !plan.route_windows.is_empty()
         || plan_uses_window_links(plan);
@@ -465,7 +468,8 @@ pub(crate) fn select_with_modules(
         s.refresh || s.hover || s.pointer || s.mouse_press || s.field_keys || geometry_observers;
     s.scroll_policy = has_props(&exact_schema::safe_area::SCROLL_PROPERTIES);
     s.scroll_geometry = selection::geometry_scroll(plan);
-    let shown = selection_input
+    let shown = mac_text_export
+        || selection_input
         || s.native_views
         || s.dialogs
         || s.form_controls
@@ -542,6 +546,8 @@ pub(crate) fn select_with_modules(
         literal_colours: true,
         debug_info: release,
         appkit_host: true,
+        mac_text_export,
+        mac_export_check: mac_text_export || exact_core_plan::declares_text_export(plan),
         markdown_runs: markdown_reader,
         selection_events: selection_input,
         geometry_observers,

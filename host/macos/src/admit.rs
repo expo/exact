@@ -296,6 +296,19 @@ pub(super) fn plan_refusals(
     }
     let (mut out, has_motion) = presentation_refusals(plan, is_origin);
     out.extend(refusals.into_values());
+    if exact_core_plan::text_export_required(plan) {
+        let granted = contract::Manifest::read(app_dir).is_ok_and(|m| {
+            m.json["grants"]
+                .as_array()
+                .is_some_and(|grants| grants.iter().any(|g| g == "fs.write doc:/"))
+        });
+        if is_origin || !granted {
+            out.push(keyed(
+                "command.saveFile.text",
+                "Export text with saveFile in a standalone Mac app with the fs.write doc:/ grant.",
+            ));
+        }
+    }
     if exact_core_plan::clipboard_writer_required(plan) {
         use exact_apple_tool::build::clipboard::clipboard_writer;
         let result = if is_origin {

@@ -347,20 +347,17 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
         else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
 
-    let installers = if shown && !selected.worker_engine {
-        // The inputs piece keeps the site for a plan update that adds a handler.
-        let submit =
-            selected.field_submit || (selected.field && selected.archive_plan.piece == "inputs");
-        [
-            selected.field,
-            submit,
-            selected.field_keys,
-            selected.hover,
-            false,
-        ]
-    } else {
-        [false; 5]
-    };
+    // The inputs piece keeps the site for a plan update that adds a handler.
+    let submit =
+        selected.field_submit || (selected.field && selected.archive_plan.piece == "inputs");
+    let installers = [
+        selected.field,
+        submit,
+        selected.field_keys,
+        selected.hover,
+        false,
+    ]
+    .map(|enabled| enabled && shown && !selected.worker_engine);
     exact_apple_tool::build::emit_installers(header, swift, prefix, false, installers);
 
     swift.push_str(

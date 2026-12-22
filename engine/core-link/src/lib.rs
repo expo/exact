@@ -799,7 +799,8 @@ fn emit_for_with_sites(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
-            || apple && has("command.share"),
+            || apple && has("command.share")
+            || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let failures = !p.mutation_failures.is_empty();
