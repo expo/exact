@@ -3717,6 +3717,7 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [13, "Bring a pending save forward when leaving a document app and keep failed saves paused (LLP 1197 D6)."],
   [57, "Enable text drops on a writable Windows document outside modal operations and reserve edit capacity (LLP 1197 D6)."],
   [66, "Validate a filtered set of note names before reading any child, reuse the pinned directory and stop on close (LLP 1197 D6)."],
   [3, "Order Markdown names for display after the folder limits and before assigning selection keys (LLP 1197 D6)."],

@@ -1972,7 +1972,9 @@ in a separate process. Cancel to keep working in the current window.
 **File → Close** or Ctrl+W closes just that window.
 
 Use test copies. The editor saves automatically, including on close.
-A dot before the file name means a save is pending. Choose **File → Save**
+A dot before the file name means a save is pending. Switching to
+another app asks the worker to save pending changes early. A switch
+doesn't wait for the write to finish. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
