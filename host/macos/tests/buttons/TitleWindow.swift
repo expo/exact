@@ -40,11 +40,25 @@ extension ExactMacAppDelegate {
     precondition(host.contentHit(at: point("ground"))?.mouseDownCanMoveWindow == true)
     click("below", at: point("below"), expecting: "-LBBPL")
     click("painted", at: point("painted"), expecting: "-LBBPLP")
-    let close = window.standardWindowButton(.closeButton)!
-    let center = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
-    precondition(host.superview?.hitTest(center) === close)
+    func checkClose() {
+      let close = window.standardWindowButton(.closeButton)!
+      let center = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
+      precondition(host.superview?.hitTest(center) === close)
+      precondition(host.contentHit(at: center) == nil)
+    }
+    checkClose()
     window.toolbar = NSToolbar(identifier: "navigation")
     window.layoutIfNeeded()
+    precondition(host.contentHit(at: point("box")) == nil)
+    window.toolbarStyle = .unified
+    window.toolbar = ContentTitlebar(identifier: "content")
+    window.layoutIfNeeded()
+    precondition(window.toolbar?.isVisible == true)
+    click("box", at: point("caption"), expecting: "-LBBPLPB")
+    click("painted", at: point("painted"), expecting: "-LBBPLPBP")
+    checkClose()
+    window.toolbar?.insertItem(withItemIdentifier: .space, at: 0)
+    precondition(window.toolbar?.items.count == 1)
     precondition(host.contentHit(at: point("box")) == nil)
   }
 }

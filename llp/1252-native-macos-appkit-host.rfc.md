@@ -115,6 +115,9 @@ Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
 While AppKit installs a toolbar, its content layout rectangle bounds pointer hits.
+An empty `ContentTitlebar` lets full-size content own controls in a transparent
+title bar. AppKit still hit-tests the window buttons first. Adding a toolbar
+item restores the content layout boundary.
 
 The [native view recipe](../contract/reference/docs/recipes/native-views.md) describes the
 manifest and Swift entry points. A plan with a custom element selects the Apple module
