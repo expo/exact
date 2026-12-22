@@ -1110,6 +1110,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - When Find is empty, count formula errors across the whole sheet.
+    Use Previous, Next, F3 and Shift+F3 to visit them in row order,
+    including in formula view. Collect offsets while calculating, even
+    when replaying retained rows. Exclude labels that resemble errors.
+    Entering text restores ordinary search. [Check](../host/windows/tests/sheet/find.rs)
+    both directions, the pending draft, recalculation and undo.
   - **Go to** beside Find selects one cell or a range. Accept a
     column letter and a row number starting at one, with a colon
     between endpoints. Ignore case and surrounding space. Check
