@@ -806,6 +806,18 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
+to each sale and refund. In E2, `=ROUND(D2*4.5/100,2)` rounds 0.585 to
+0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
+total sales instead gives 1.17. To rebuild the fees, clear E3 and E4,
+select E2 through E4 and press Ctrl+D.
+
+`ROUND(value, places)` changes the value used in later calculations.
+A negative number of places rounds to the left of the decimal point.
+Sheet drops the fractional part of the places argument and rounds
+decimal ties away from zero. The input to ROUND still uses the
+floating-point result of any earlier calculations.
+
 Open [Restock.tsv](../../apps/sheet/Restock.tsv). In E2,
 `=IF(B2<C2,C2-B2,0)` orders only the missing pencils. Change B2
 from 6 to 14 and apply. E2 drops to zero and the total in F6 falls

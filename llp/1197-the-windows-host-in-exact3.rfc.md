@@ -924,6 +924,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - Evaluate `ROUND(value, places)` on the shortest decimal spelling
+    of the finite input. Truncate places toward zero. Round ties away
+    from zero, including to the left of the decimal point for negative
+    places. Carry through nines before converting the rounded digits
+    back to a number. Reject nonfinite arguments and overflow. Use
+    the result in subsequent formulas. [Check individual charges,
+    fill, undo and export](../host/windows/tests/sheet/conditions.rs)
+    with [Tickets](../apps/sheet/Tickets.tsv).
   - Evaluate `IF(test, yes, no)` with numeric arguments. The test
     accepts one arithmetic expression or two joined by `=`, `<>`,
     `<`, `<=`, `>` or `>=`. Zero alone is false. Compare finite
