@@ -128,7 +128,7 @@ impl Viewport {
             return;
         }
         #[cfg(feature = "fields")]
-        if C::INPUTS != 0 {
+        if C::INPUTS > 1 {
             return;
         }
         let Some(slot) = self

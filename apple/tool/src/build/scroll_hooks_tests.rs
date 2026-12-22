@@ -468,3 +468,31 @@ component App:
         assert_eq!(actual, expected, "{source}");
     }
 }
+
+#[test]
+fn grouped_sheet_paint_uses_local_traits_without_an_authored_scheme() {
+    for (route, list, expected) in [
+        (" modal", "grouped", true),
+        (" modal", "inset-grouped", true),
+        ("", "grouped", false),
+        (" modal", "none", false),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    detail "/info"{route}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` position="absolute" inset=0:
+          list listStyle="{list}":
+            section:
+              row:
+                text "Trail"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::colour_scopes(&plan), expected, "{source}");
+    }
+}

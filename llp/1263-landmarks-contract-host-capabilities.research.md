@@ -956,6 +956,22 @@ Show two headerless sections with one 52-point row each in a grouped table and a
 
 The light ground changed from RGB (242, 242, 247) to (235, 235, 240). The dark card changed from (28, 28, 30) to (36, 36, 38). A stored light and dark pair kept both surfaces at normal contrast. With UIKit resolving the generated colours, the release build followed both changes on each simulator. Both light edges measured (232, 232, 232). The dark edges changed from (56, 56, 59) to (60, 60, 63). The card still occupied 52 points including its two lines, with 35 points between cards.
 
+### R122. Does a system sheet use its own colours through the safe area?
+
+Present two grouped sections in a large sheet without an authored colour scheme. On the SE and open Duo simulators running iOS 27.2, compare a grouped table and a collection list with the release build. Read the colours in the presented page’s traits. Sample the card away from its label, the gap, the top band and the bottom of the page. Repeat with increased contrast and launch directly in dark mode.
+
+In dark appearance the window gave black behind a card at RGB (28, 28, 30). The sheet requested (28, 28, 30) behind (44, 44, 46), rising to (36, 36, 38) behind (54, 54, 56) at high contrast. In light appearance the controller’s white bands interrupted the grouped ground. Reading the layer owner’s traits and giving the sheet controller the generated dynamic page colour matched the native samples in both appearances on both simulators.
+
+Check the frame before comparing automatic insets. In the Duo sheet a scroll view ending 17 points above the bottom received 17 points of automatic adjustment. A scroll view filling the page received all 34. A short document and a long one gave the same readings. Leave that calculation to UIKit.
+
+### R123. What sets the opening height of a sheet title?
+
+In the same large sheet, give the root a large title and nominate its grouped list. On the open Duo, replacing an empty stack placed the first row at window y = 82. Giving UIKit its root at initialization or pushing it without animation put the row at 134. Forcing layout before the sheet joined a window reproduced the 52-point loss even with the root initializer.
+
+On the SE the presenting window contributed 20 points before the sheet had bounds. UIKit already adjusted the list by 122 points. Applying both contributions could collapse the title as the list moved to its final safe frame. Ignore the provisional window overlap while the sheet is detached. The opening adjustment then comes entirely from UIKit. Once the frame meets the safe top, the adjustment falls to zero.
+
+In the release probe the first row began at 142 on the SE and 134 on the open Duo in both appearances with Increase Contrast off and on. These match the grouped table and collection list. Opening the sheet with a button also placed both the bar’s lower edge and the first row at those coordinates. The navigation probe rejects a replaced root, forced layout while detached, skipped layout on attachment and loss of the distinction between window and sheet measurements.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

@@ -605,10 +605,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   from the latest complete exchange. Bind the press to that view.
   Replace the draft in one reversible edit. Keep the original exchange
   intact. Require a fresh review and send press.
-  Offer separate presses to copy or save the displayed assistant
-  text alone. Bind the buttons to the displayed pair so a held press
-  cannot cross a change of reply. Exclude pending and incomplete
-  replies and the review screen. Require the respective output grant
+  Open each answer as received. For replies of at most 4,096 UTF-16
+  units that allow copying, offer the Markdown label (D3). Keep the same limit as the draft so the whole reply
+  fits within the Notes reader's tested 16 KiB input. Return focus
+  to the reading pane. Leave partial and incomplete streams in
+  source form. Changing the part or exchange restores source.
+  Offer separate presses to copy or save the original assistant
+  text alone. In the formatted view label the copy action **Copy
+  source**. Bind the buttons to the pair and view so a held press
+  cannot cross a change of reply or formatting. Exclude pending and
+  incomplete replies and the review screen. Require the respective output grant
   in the same packaged manifest. Suggest a fixed Markdown filename.
   Refuse nulls and replies over 20,000 UTF-16 units so the whole
   answer fits the 64 KiB output limit even at three bytes per unit.
@@ -946,6 +952,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - In a formula, each trailing `%` divides the preceding operand by
+    100 before multiplication or division. Accept numbers, references,
+    function results and parenthesized expressions. Parse skipped
+    branches without reading their cells. Leave literal cells such
+    as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
@@ -973,11 +984,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     to the previous edge. [Check keyboard focus, stale presses and
     reopening](../host/windows/tests/sheet/find.rs).
   - Offer to sum two or more selected cells in one column or row.
-    Name the destination immediately below or to the right. Require
-    an empty draft. Within the table, require an empty destination.
+    Name the destination immediately below or to the right. For a
+    rectangle spanning several rows and columns, total each column
+    separately in the row below. Name the full destination range.
+    Require an empty draft and room in history for all formulas.
+    Within the table, require every destination to be empty.
     At an edge, offer to add one row or column under the paste limits.
     Keep fill, copy and revision warnings visible. A change of range
-    or destination requires a fresh press. Insert the formula and
+    or destination requires a fresh press. Insert the formulas and
     any added cells as one edit. Reveal the selected row after the
     new dimensions arrive. Undo returns to the adjacent source cell
     when removing a row or column. [Check both directions and a late
@@ -5223,7 +5237,7 @@ dismissal against the picker window itself.
 an opt-in [DirectWrite reference](../host/windows/src/labels.rs). Measure
 and draw plain labels with the same family, size, weight, slant, direction,
 whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_word_wrapping).
-Use the first run for a paragraph and center a single line on a button.
+By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
 with two pixels for rasterization. On the first software draw allocate a
@@ -5234,6 +5248,19 @@ to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
+
+For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
+select just the Markdown scene table and run record from LLP 1186.005
+D1. Keep the ordinary desktop admission rules so the document can
+still set its window title. Resolve normal space to
+pre-wrap. In preserving modes, measure and draw size, weight, slant
+and code face over [UTF-16 ranges](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_text_range)
+in the displayed text. Draw strikethrough without changing the metrics.
+Reject a partial record, a range ending inside a surrogate pair or a
+length mismatch before presenting. Skip the short label cache because
+the same text can have different emphasis. Keep a single paragraph
+style when collapsing spaces. [Check a heading and a style change
+after an emoji](../host/windows/tests/labels.rs).
 
 In lists of notes, files, tracks, messages and models, author
 `text-align="start"` on the button that contains the row. This
@@ -6308,7 +6335,31 @@ and refusal after close. Scroll to the last track and back. Reject
 old commands even if the same row is visible again. Invoke **Play next**
 without starting playback. [Check clipping and duplicate titles](../host/windows/tests/player/commands.rs)
 through reordering and undo. Qualify foreground focus, Narrator,
-offscreen item navigation and mixed native controls separately.
+offscreen item navigation and multiple native fields separately.
+
+[Files](../host/windows/files/main.rs) combines one permanent native edit
+control with the same opt-in button provider. Keep **Filter names** on its
+own window and expose named buttons in the parent. Include displayed
+file names, sizes and search excerpts. Leave out paths and preview bodies.
+Before sending a command, reject menu tracking, disabled windows and a
+busy or composing editor. Deliver any buffered edit ahead of the command
+so a filter change can retire its target. Keep clipboard authorization
+bound to the parent's foreground focus interval.
+
+[Change the filter](../host/windows/tests/desktop/files.rs) and immediately
+invoke the old folder. It must stay closed. Clear the filter and require
+a fresh command for the same row. Select a file, open its native menu
+and refuse commands behind it. [Repeat with a queued press](../host/windows/tests/files/selection.rs)
+and require that the replacement row can still select the file.
+
+[Chat history](../apps/chat/app.contract) uses the same provider alongside
+**Search messages**. Name each visible row with the author, message
+number and list preview. Identify the current row in its name. Include
+an image indicator without decoding the attachment. Leave the message
+body in the detail pane. [Invoke a message](../host/windows/tests/chat/app.rs)
+and filter it out. Reject both a saved reference and a queued command.
+Keep the two-field spreadsheet outside this trial even when both
+applications share a build.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
@@ -6406,7 +6457,7 @@ In Preview, Ctrl+R switches between source lines and **Reading view**.
 Use the [Markdown label](../apps/notes/document/search.contract) over
 the whole saved body so the reader resolves code fences across lines.
 Use the shared displayed text for measurement and paint (LLP 1186.005
-D1). Keep one style in this step. Do not follow links or fetch images.
+D1). Select the D3 reader for styled text. Keep links inactive and images offline.
 Keep matches and the editing location in source coordinates. Changing
 the match returns to source. [Check a hidden match, a fenced example
 and 4,095 list items](../host/windows/form/tests/desktop/collection.rs).

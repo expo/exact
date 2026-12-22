@@ -98,8 +98,16 @@ button **Change speed. Normal**. Invoking it changes the name to
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. This preview excludes windows with native input fields
-and controls such as sliders.
+keyboard focus. The preview supports up to one permanent native input.
+Sliders and selection state still need separate providers.
+
+[Files](files/main.rs) keeps **Filter names** as a native edit control.
+Read or set its value, then find the new buttons by their accessible
+names. An old file button expires even if clearing the filter brings
+the file back. Search results can include excerpts in their labels.
+Keep full paths and private text out of labels. Menu tracking and
+text composition block button commands. Clipboard writes still
+require focus in the active parent window.
 
 By default, buttons inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
@@ -116,6 +124,13 @@ desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
+Check the native filter, stale commands and shortcut menu in Files
+from a signed-in session on a private desktop.
+
+```sh
+cargo test -p exact-windows --features files --test window -- --ignored --exact desktop::files::seeded_filter_expires_folder_commands
 ```
 
 ## Answer a Contract resource in a packaged app
@@ -470,8 +485,14 @@ clears both the chat and the draft. Press Escape at either prompt
 to go back. Typing in the editor also cancels the choice. To keep
 the complete exchanges on disk, export them first.
 
-**Copy reply** puts just the displayed answer on the Windows
-clipboard. Clipboard history may keep a copy. **Save as .md** lets
+Choose **Format** to read a complete reply of up to 4,096 UTF-16
+units without the Markdown marks. The [styled build](#format-read-only-markdown)
+also draws headings, emphasis and code. The reader leaves links inactive.
+Choose **Source** to see the original punctuation and link destinations.
+Changing replies or switching to your question returns to source.
+
+**Copy reply** puts just the original answer on the Windows
+clipboard. In the formatted view the button says **Copy source**. Clipboard history may keep a copy. **Save as .md** lets
 you choose a new file for the same text. Neither action includes
 your question or draft. Both require a complete answer of at most
 20,000 UTF-16 units without a null character.
@@ -646,6 +667,14 @@ on cancellation.
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
 tools as [Sheet](#calculate-a-table).
 
+With Windows UI Automation, find **Search messages** and set its value.
+Look up the visible message buttons again after each search. Each name
+includes the author, original message number and the same preview the
+list displays, up to 96 UTF-16 units of message text. An attachment
+without a caption says **Image**. Invoke a row to select it. Its name
+now ends with **selected**. Open the message to read beyond the preview.
+Button names never include attachment data.
+
 ```powershell
 cargo build --release -p exact-windows --features chat --bin exact-chat
 .\target\release\exact-chat.exe
@@ -747,6 +776,9 @@ change. Choose **Save a copy** to keep the expanded table.
 [TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
 references such as `=B2*C2`, and sums such as `=SUM(D2:D7)`. Arithmetic
 supports parentheses, addition, subtraction, multiplication and division.
+Use `%` inside a formula to divide the preceding value by 100. It binds
+before multiplication and division, so `=5/25%` gives 20. Enter `=25%`
+for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
@@ -840,7 +872,7 @@ ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
-to each sale and refund. In E2, `=ROUND(D2*4.5/100,2)` rounds 0.585 to
+to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
 0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
 total sales instead gives 1.17. To rebuild the fees, clear E3 and E4,
 select E2 through E4 and press Ctrl+D.
@@ -875,6 +907,12 @@ For example, open a three-row table and select B2 through B3.
 Ctrl+Z removes both the formula and the new row. Sheet offers
 the command only when the enlarged table fits the same limits
 as a paste.
+
+To total several columns, open Budget.tsv and select B2 through C3.
+Choose **Sum 2 columns**. Row 4 shows 32 for each day. Change a lunch
+cost to update that day's total. With space below the selection, Sheet
+offers the command only when every destination is empty. One undo
+removes the entire set of totals immediately after you add them.
 
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
@@ -1560,7 +1598,8 @@ from the results. The first view shows the saved Markdown source.
 Press Ctrl+R again for **Reading view**. This uses one Contract
 `text` with `markup="markdown"` for the whole note. Lists and
 checkboxes become text. Links show their labels and stay inactive.
-This version uses one font style. Choose **Source** to see the
+The [styled build](#format-read-only-markdown) also shows headings,
+emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
@@ -1750,6 +1789,31 @@ Click **Admit** once. The total should change to 1. Press **Tab** and **Enter**
 to reset it. Resize the window or move it between displays. The controls should
 still respond where they appear. To run Hello, replace the source path with
 `apps/hello/app.contract` and use `target/hello.plan` in both commands.
+
+## Format read-only Markdown
+
+Use a single Contract label so fences and lists span the whole note.
+
+```contract
+text current.body markup="markdown" white-space="pre-wrap" width="100%" font-size=17
+```
+
+Select the Markdown runs for the Windows display. In a fresh
+PowerShell session at the repository root, build and check Notes.
+
+```powershell
+$env:RUSTFLAGS = "--cfg exact_markdown_labels"
+cargo build -p exact-windows-form --features note-search,format-bar --bin exact-windows-form
+cargo test -p exact-windows --features directwrite --test labels
+Remove-Item Env:RUSTFLAGS
+```
+
+Headings use their own size. Bold, italic, code and strikethrough
+follow the displayed text, including after emoji. Code uses Consolas.
+The label uses one ink color. Normal white space becomes pre-wrap.
+Use pre-wrap or pre to keep styles. Modes that collapse spaces and
+builds without the reader use the paragraph font. The editor still
+shows the Markdown source.
 
 ## Try native labels and button titles
 
