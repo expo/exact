@@ -117,6 +117,56 @@ component Field(name: string):
     });
   });
 
+  test('materials paint alike from a split link and from the address', async () => {
+    const source = splitPage(`        column backgroundMaterial=(on ? "glass" : "none") testId="glass":
+          text (on ? "On" : "Off")
+        column backgroundMaterial="sidebar" backdrop-filter="blur(4px)" testId="bar":
+          button press=toggle backgroundMaterial=(on ? "none" : "regular") testId="toggle":
+            text "Toggle"
+        column backgroundMaterial=(fixed ? "thin" : "none"):
+          text "Fixed"
+        text (searchParam(top(nav), "q") == "shoes" ? "Shoes" : "Other")`).replace('component App:\n', `component App:
+  state on = false
+  state fixed = false
+  action toggle:
+    on = !on
+`);
+    const {result, out} = build('split-materials', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const [home, search] = ['index.html', 'search/index.html'].map(file => readFileSync(join(out, file), 'utf8'));
+    expect(home).not.toContain('exact-material');
+    expect(search).not.toContain('=thin]');
+    const clear = ['rgba(0, 0, 0, 0)', 'none'];
+    const sidebar = ['rgba(238, 238, 238, 0.7)', 'blur(30px) saturate(1.8)'];
+    const off = [clear, sidebar, ['rgba(255, 255, 255, 0.3)', 'blur(30px) saturate(1)']];
+    const on = [['rgba(255, 255, 255, 0.7)', 'blur(20px) saturate(1.5)'], sidebar, clear];
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const host = await suiteBrowser(engine);
+      try {
+        await visit(home, async (page, url) => {
+          const paint = () => page.evaluate(() => ['glass', 'bar', 'toggle'].map(id => {
+            const style = getComputedStyle(document.querySelector(`[data-testid=${id}]`));
+            return [style.backgroundColor, style.backdropFilter.replace('saturate(100%)', 'saturate(1)')];
+          }));
+          for (const link of [false, true]) {
+            await page.goto(new URL(link ? '/' : '/search', url).href);
+            if (link) await page.getByRole('link', {name: 'Search'}).click();
+            await page.getByText('Off', {exact: true}).waitFor();
+            expect(await paint(), `${engine} link=${link}`).toEqual(off);
+            await page.getByTestId('toggle').click();
+            await page.getByText('On', {exact: true}).waitFor();
+            expect(await paint(), `${engine} link=${link}`).toEqual(on);
+          }
+        }, path => {
+          if (path === '/search') return new Response(search, {headers: {'content-type': 'text/html'}});
+          if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+        }, host);
+      } finally {
+        await host.close();
+      }
+    }
+  });
+
   test('a split page reads a query passed only to a shared component', async () => {
     const source = splitPage(`        Field(name=searchParam(top(nav), "q"))
         Field(name="Last")`);

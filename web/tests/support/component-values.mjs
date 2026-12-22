@@ -39,9 +39,9 @@ component Bar:
       const style = getComputedStyle(el);
       return [style.backgroundColor, style.backdropFilter];
     });
-    const tint = 'rgb(18, 52, 86)', blur = 'blur(20px) saturate(1.5)';
-    expect(await paint('tracks')).toEqual([tint, 'none']);
-    expect(await paint('part')).toEqual(['rgba(0, 0, 0, 0)', blur]);
+    const tint = 'rgb(18, 52, 86)', blur = 'blur(20px) saturate(1.5)', sidebar = 'blur(30px) saturate(1.8)';
+    expect(await paint('tracks')).toEqual([tint, sidebar]);
+    expect(await paint('part')).toEqual(['rgba(255, 255, 255, 0.3)', 'blur(30px) saturate(1)']);
     await page.getByRole('button', {name: 'Grow'}).click();
     expect(await widths()).toEqual([150, 100]);
     expect(await paint('tracks')).toEqual([tint, blur]);
@@ -54,7 +54,7 @@ component Bar:
     expect(await page.getByTestId('part').evaluate(el => el.style.width)).toBe('2%');
     expect(await page.getByTestId('bar').evaluateAll(nodes => nodes.map(n => n.style.opacity))).toEqual(['0.75', '0.5']);
     await page.getByRole('button', {name: 'Grow'}).click();
-    expect(await paint('tracks')).toEqual([tint, 'none']);
+    expect(await paint('tracks')).toEqual([tint, sidebar]);
     const media = await page.context().newCDPSession(page);
     await media.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-transparency', value: 'reduce'}]});
     expect(await paint('part')).toEqual([expect.stringMatching(/^rgb\(/), 'none']);

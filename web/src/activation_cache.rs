@@ -66,11 +66,12 @@ struct ActivationOutput {
     // Plan fact flags toggled during script generation
     expr_helpers: crate::expr::Helpers,
     flags: ScriptFlags<bool>,
+    materials: BTreeSet<String>,
     local_insets_fact: u32,
 }
 
 // Replay enables the flags captured for this script and preserves earlier selections.
-type ScriptFlags<T> = [T; 21];
+type ScriptFlags<T> = [T; 20];
 
 fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
     [
@@ -90,7 +91,6 @@ fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
         &facts.embed_non_doc,
         &facts.dynamic_setter,
         &facts.transition_css,
-        &facts.material_blur,
         &facts.container_units,
         &facts.emitted_press_haptic,
         &facts.scoped_dialog,
@@ -184,6 +184,8 @@ impl ActivationCache {
         let prev_mode_css = census.mode_css.clone();
         let prev_emitted_handlers = census.emitted_handlers;
         let prev_css_uses = census.css_sheet.snapshot_uses();
+        // The document's own materials are not the script's.
+        let materials = plan.facts.materials.take();
         crate::resource::script(plan, page, census)?;
         if census.refusals.is_empty() {
             let output = capture_output(
@@ -201,6 +203,7 @@ impl ActivationCache {
             }
             cache.entries.insert(key, output);
         }
+        plan.facts.materials.borrow_mut().extend(materials);
         Ok(())
     }
 }
@@ -254,6 +257,7 @@ fn capture_output(
         list_windows: census.list_windows,
         expr_helpers: plan.facts.expr_helpers.get(),
         flags: script_flags(&plan.facts).map(Cell::get),
+        materials: plan.facts.materials.borrow().clone(),
         local_insets_fact: plan.facts.local_insets.get(),
     }
 }
@@ -310,6 +314,8 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     census.list_windows.merge_from(&out.list_windows);
 
     let facts = &plan.facts;
+    let materials = out.materials.clone();
+    facts.materials.borrow_mut().extend(materials);
     facts.expr_helpers.set(out.expr_helpers);
     facts
         .local_insets

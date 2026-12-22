@@ -50,7 +50,7 @@ component App:
     assert_eq!(path, &format!("assets/session.{}.js", &digest[..12]));
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert!(html.contains(&format!(r#"src="/{path}""#)));
-    assert!(html.contains("[data-exact-material=blur]"));
+    assert!(html.contains("[data-exact-material=glass]"));
 }
 
 #[test]
@@ -370,4 +370,74 @@ fn route_projection_threads_share_constant_guards() {
         .map(|(path, _)| path.as_str())
         .collect();
     assert_eq!(helpers, ["index.html"]);
+}
+
+/// A document of a shared publication carries its own route's rules, so the last route's
+/// template brings the material that the other documents lack.
+#[test]
+fn seeded_shared_route_template_brings_its_material() {
+    let mut source = String::from("routes nav:\n  home \"/\" render=request\n");
+    for n in 1..=9 {
+        source += &format!("  s{n} \"/s{n}/:id\" render=request\n");
+    }
+    source += r#"component App:
+  derive page = top(nav).name
+  state on = false
+  action toggle:
+    on = !on
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if page == "s9":
+        button "Toggle" press=toggle backgroundMaterial=(on ? "glass" : "none")
+"#;
+    for n in 1..=8 {
+        source += &format!("      if page == \"s{n}\":\n        link \"Last\" href=\"/s9/x\"\n");
+    }
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
+    let has = |file: &str| {
+        let text = std::str::from_utf8(&site.files[file]).unwrap();
+        text.contains(":where([data-exact-material=glass])")
+    };
+    assert!(!has("routes/2.html") && has("routes/9.html"));
+    assert!(site
+        .files
+        .keys()
+        .any(|file| file.starts_with("regions/") && has(file)));
+}
+
+/// Every name in the table keeps its own filter and tints, and a state that nothing writes
+/// leaves only the branch it selects.
+#[test]
+fn seeded_materials_publish_their_table_rows() {
+    let publish = |material: &str| {
+        let source = format!(
+            "component App:\n  state fixed = false\n  view:\n    column backgroundMaterial={material}:\n      text \"A\"\n"
+        );
+        let (_temp, mut request) = regressions_tests::fixture(&source);
+        request.development = false;
+        let site =
+            crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
+        String::from_utf8(site.files["index.html"].clone()).unwrap()
+    };
+    let glass = publish("\"glass\"");
+    assert!(glass.contains("light-dark(#ffffffb3,#262629b3)"));
+    for name in exact_kernel_style::generated::MATERIALS {
+        let row = exact_kernel_style::generated::material(name).unwrap();
+        let html = publish(&format!("\"{name}\""));
+        assert!(html.contains(&format!(
+            "[data-exact-material={name}]{{--exact-tint:light-dark("
+        )));
+        assert!(html.contains(&format!("blur({}px) saturate({}%)", row.blur, row.saturate)));
+        assert!(html.contains(&format!(r#"data-exact-material="{name}""#)));
+        assert!(!html.contains("<script"));
+    }
+    for unpainted in ["\"none\"", "(fixed ? \"glass\" : \"none\")"] {
+        let html = publish(unpainted);
+        assert!(!html.contains("material") && !html.contains("<script"));
+    }
+    assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
 }

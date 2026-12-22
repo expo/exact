@@ -1,5 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
@@ -500,7 +500,7 @@ fn publisher_data_names_are_reserved() {
 
 #[path = "paint_parts.rs"]
 mod paint_parts;
-pub(crate) use paint_parts::{part_rule, surface_paint};
+pub(crate) use paint_parts::{install_materials, part_rule, pressable_reset, surface_paint};
 
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");
@@ -553,6 +553,15 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
     })
 }
 
+/// The document's markup already holds everything this binding can show.
+pub(crate) fn fixed_markup(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    inert_binding(binding)
+        || dataset(binding)
+        || crate::bindings::fixed_style(plan, binding)
+        || crate::grouped::is_prop(binding, PropId::BackgroundMaterial)
+            && !crate::active::reads_changing_state(plan, binding.expr)
+}
+
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
@@ -564,9 +573,11 @@ pub(crate) fn live(plan: &Plan) -> bool {
             (b.kind == exact_plan::BindingKind::Prop
                 && matches!(
                     PropId::from_wire(b.id),
-                    Some(PropId::Editable | PropId::RetainFocus | PropId::BackgroundMaterial)
+                    Some(PropId::Editable | PropId::RetainFocus)
                 )
                 && crate::active::reads_state(plan, b.expr))
+                || crate::grouped::is_prop(&b, PropId::BackgroundMaterial)
+                    && crate::active::reads_changing_state(plan, b.expr)
                 || (dataset(&b) && crate::active::depends(plan, b.expr))
         })
 }
@@ -646,8 +657,10 @@ pub(crate) fn attribute(
         return Ok(String::new());
     }
     if id == PropId::BackgroundMaterial {
-        let blur = paint_parts::material(plan, value.as_str())?;
-        return Ok(pick(blur, r#" data-exact-material="blur""#).into());
+        let name = value.as_str();
+        return Ok(optional(paint_parts::material(plan, name)?, || {
+            html_attribute("data-exact-material", name.unwrap_or_default())
+        }));
     }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
@@ -955,18 +968,7 @@ pub(crate) fn expression_scoped(
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
     if id == PropId::BackgroundMaterial {
-        let mut has_blur = false;
-        let (paint, _) = crate::expr::finite(plan, code, scope, &mut |value| {
-            let blur = paint_parts::material(Some(plan), value.as_str())?;
-            has_blur |= blur;
-            Ok(choose(blur, "'blur'", "'none'").into())
-        })?;
-        // Live attributes must clear the previous material when its branch stops matching.
-        return Ok(if has_blur {
-            script_attribute("data-exact-material", &paint)
-        } else {
-            "...{}".into()
-        });
+        return paint_parts::live_material(plan, code, scope);
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);

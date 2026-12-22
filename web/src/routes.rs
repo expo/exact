@@ -705,9 +705,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
-        if selected.facts.material_blur.get() {
-            plan.facts.material_blur.set(true);
-        }
+        let materials = selected.facts.materials.take();
+        plan.facts.materials.borrow_mut().extend(materials);
         page.route_href |= selected.facts.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {

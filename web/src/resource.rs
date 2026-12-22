@@ -483,11 +483,11 @@ impl<'a> NodeContext<'a> {
         let mut base = String::new();
         if pressable {
             attrs.push("type:\"button\"".into());
-            let reset = crate::projection::RESET;
+            let reset = props::pressable_reset(plan, id);
             base.push_str(if implied {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
-                reset
+                &reset
             });
         }
         if demand.pin {
