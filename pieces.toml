@@ -2269,6 +2269,7 @@ grow = [
   [465, "Emit Table::ButtonFace surgical overrides, decouple control size from mandatory metrics refusal, and size unmeasured column/row button captions in CoreLeaf (LLP 1069.011.001, LLP 1258.004)."],
   [23, "Select public account reads and sends for the Android host without enabling private account partitions (LLP 1172.009 E5)."],
   [1, "Select the shared Markdown label producer independently of the Apple host (LLP 1186.005 D1)."],
+  [5, "Include standalone rows when comparing restored scenes and select Markdown labels within the integrated engine budget (LLP 1186.005 D1)."],
 ]
 
 [[piece]]
