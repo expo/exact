@@ -1,14 +1,25 @@
 import UIKit
 
 #if SNAP
-  private final class NarrowRail: SnapScroll {
+  private final class TestRail: SnapScroll {
     var coasting = false
+    var caught = false
+    var destination: CGPoint?
     override var isDecelerating: Bool { coasting }
+    override var isDragging: Bool { caught }
+    override func setContentOffset(_ point: CGPoint, animated: Bool) {
+      guard animated else { return super.setContentOffset(point, animated: false) }
+      // UIKit ends the interrupted deceleration inside the replacement request.
+      delegate?.scrollViewDidEndDecelerating?(self)
+      destination = point
+    }
   }
 #endif
 
 final class ReferenceSnap: NSObject, UIScrollViewDelegate {
   var mode = 0
+  var ends = 0
+  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { ends += 1 }
   func scrollViewWillEndDragging(
     _ scrollView: UIScrollView, withVelocity velocity: CGPoint,
     targetContentOffset: UnsafeMutablePointer<CGPoint>
@@ -229,6 +240,7 @@ final class AppearanceChecks {
             "page at \(page.x) expected \(expected)")
           if stage == 0 {
             checkNarrowRail(host, pages, reverse: reverse)
+            checkNestedDrag(host, pages, reverse: reverse)
           }
         }
       } else {
@@ -291,9 +303,47 @@ final class AppearanceChecks {
     }
   }
   #if SNAP
+    private func checkNestedDrag(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
+      let pager = TestRail(frame: pages.bounds)
+      pager.tag = pages.tag
+      pager.contentSize = pages.contentSize
+      let list = SnapScroll(frame: pager.bounds)
+      list.contentSize = CGSize(width: 100, height: 300)
+      pager.addSubview(list)
+      let observer = ReferenceSnap()
+      pager.delegate = observer
+      func sharesPan() -> Bool {
+        let pan = list.panGestureRecognizer
+        return pan.delegate?.gestureRecognizer?(
+          pan, shouldRecognizeSimultaneouslyWith: pager.panGestureRecognizer) == true
+      }
+      func x(_ value: CGFloat) -> CGFloat { reverse ? 400 - value : value }
+      pager.contentOffset.x = x(0)
+      MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+      check(!sharesPan(), "a fresh page drag stays exclusive")
+      pager.contentOffset.x = x(40)
+      var stop = CGPoint(x: x(100), y: 0)
+      host.scrollViewWillEndDragging(pager, withVelocity: .zero, targetContentOffset: &stop)
+      pager.contentOffset.x = x(80)
+      pager.coasting = true
+      pager.caught = true
+      MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+      list.contentSize.width = 300
+      check(!sharesPan(), "a two-axis scroller keeps normal pan arbitration")
+      list.contentSize.width = 100
+      check(sharesPan(), "list pan survives page touch at \(x(80))")
+      MainActor.assumeIsolated { beginSnapDrag(host, list) }
+      check(pager.destination == stop, "resume page at \(x(100))")
+      check(observer.ends == 0 && pager.delegate === observer, "no completion between pages")
+      check(!pager.isPagingEnabled, "no second page animation")
+      pager.coasting = false
+      MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+      check(pager.isPagingEnabled, "the next flick uses native paging")
+    }
+
     private func checkNarrowRail(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
       // Use the same five 100-point cards in a port wide enough to disable native paging.
-      let rail = NarrowRail(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+      let rail = TestRail(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
       rail.tag = pages.tag
       rail.contentSize = pages.contentSize
       func x(_ offset: CGFloat) -> CGFloat { reverse ? 300 - offset : offset }
