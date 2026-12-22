@@ -1295,6 +1295,12 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
 
+In a text preview, choose **Copy text** or press Ctrl+Shift+C to
+copy the whole open text. This includes lines outside the window
+and leaves out search highlighting and line numbers. To pick up
+edits on disk, close and reopen the preview first. Ctrl+C copies
+the file name when the filter is out of focus.
+
 In a folder with more than 128 items, press End to select the last
 row on the first page. Press Down for the first row on the next page.
 Press Up to go back. Check the name before pressing Enter. The
