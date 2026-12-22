@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { marked, type Token, type Tokens } from 'marked';
-import { headingSlug } from '../markdown-sections.ts';
+import { headingSlug } from './descriptions.ts';
 
 export type AnchorTarget = { path: string; fragment: string };
 export type DocSection = { title: string; anchor: string; tokens: Token[] };

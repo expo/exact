@@ -7,6 +7,7 @@ import { extname, resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { serveStatic } from '../../../web/serve/serve.mjs';
+import { sections } from '../constants/navigation.ts';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { registerFragmentLinkTests } from './fragment-links.mjs';
@@ -906,7 +907,7 @@ test("a page offers its tools to a browser's agent, and each tool answers a call
   expect((await call('get_site_overview', {})).value).toBe(readFileSync(resolve(dist, 'llms.txt'), 'utf8'));
   expect(JSON.parse((await call('list_sections', { area: '', section: '' })).value)).toEqual([
     { area: 'home', sections: ['Get started', 'For AI agents'] },
-    { area: 'learn', sections: ['Core', 'Platforms', 'Modules', 'Games', 'Examples', 'Delivery'] },
+    { area: 'learn', sections: sections.filter(group => group.tab === 'learn').map(group => group.title) },
     { area: 'reference', sections: ['CLI & config', 'Language & UI', 'Web & games'] },
   ]);
   expect(JSON.parse((await call('list_sections', { area: 'home', section: 'Get started' })).value)[0]).toEqual({

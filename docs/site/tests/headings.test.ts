@@ -287,7 +287,7 @@ test('tools/gen.ts catches broken site-page links, escaped @main paths, malforme
   };
   try {
     for (const file of [
-      '../markdown-sections.ts', '../constants/site.ts', '../constants/search.ts', '../markdown-fences.ts',
+      '../constants/site.ts', '../constants/search.ts', '../markdown-fences.ts',
       '../tools/markdown-headings.ts', '../tools/gen.ts', '../tools/descriptions.ts',
       '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',

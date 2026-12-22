@@ -1,4 +1,5 @@
 import { archivedNotice } from './constants/versions.ts';
+import { headingSlug } from './tools/descriptions.ts';
 
 export type MarkdownHeading = { level: number; text: string; id: string; start: number; headingEnd: number; end: number };
 export type MovedHeading = { path: string; fragment: string };
@@ -20,13 +21,6 @@ export function pageDetails({ path, title, description, modificationDate, headin
   });
 }
 
-const rawSlug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
-
-export function headingSlug(text: string): string {
-  const stripped = rawSlug(text);
-  return /[\p{L}\p{N}]/u.test(stripped) ? stripped : 'section';
-}
-
 const plain = (heading: string) => heading.replaceAll('`', '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 function sectionSlug(section: string): string {
@@ -44,8 +38,8 @@ export function movedTarget(moved: Record<string, MovedHeading> | undefined, sec
   const slug = sectionSlug(section);
   if (!slug) return undefined;
   if (Object.hasOwn(moved, slug)) return moved[slug];
-  const key = rawSlug(slug);
-  return /[\p{L}\p{N}]/u.test(key) && Object.hasOwn(moved, key) ? moved[key] : undefined;
+  const key = headingSlug(slug, '');
+  return key && Object.hasOwn(moved, key) ? moved[key] : undefined;
 }
 
 export function sectionsOf(markdown: string, headings: MarkdownHeading[], section: string): string {
