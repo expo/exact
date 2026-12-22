@@ -202,3 +202,41 @@ fn migrate_reports_nested_files_and_only_rewrites_the_selected_source() {
     let invalid = exact_cli::run(&["migrate".into(), "--write".into()], &scratch.0);
     assert_ne!(invalid.exit_code, 0);
 }
+
+#[test]
+fn migration_distinguishes_beta_support_from_syntax_edits() {
+    let music = b"shape Clock\n  bpm: number\ncomponent App\n  resource beat = exactTransport() as shape Clock\n  view\n    text beat.bpm\n";
+    let (out, dir) = super::run(
+        "exact migrate --from-exact2",
+        &[
+            ("beat.contract", music),
+            ("midi.contract", b"component App:\n  action connect:\n    requestMIDIAccess()\n  view:\n    button \"Connect\" press=connect\n"),
+            ("capture.contract", b"use pcmTap from \"@exact/media-capture\"\ncomponent App\n  view\n    text \"Live\"\n"),
+            ("stream.contract", b"use pcmTap from \"@exact/media\"\ncomponent App:\n  view:\n    text \"Live\"\n"),
+            ("text.contract", b"shape Entry\n  value: string\ncomponent App\n  view\n    text \"exactMIDI() and sequence\"\n"),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let steps = out.result["checklist"].as_array().unwrap();
+    for (file, reason) in [
+        ("beat", "transport"),
+        ("midi", "MIDI"),
+        ("capture", "@exact/media-capture"),
+        ("stream", "pcmTap"),
+        ("text", "ready"),
+    ] {
+        let step = steps
+            .iter()
+            .filter_map(|s| s.as_str())
+            .find(|s| s.starts_with(&format!("{file}.contract:")))
+            .unwrap();
+        assert!(step.contains(reason), "{step}");
+        if file != "text" {
+            assert!(
+                step.contains("unavailable in the beta") && !step.contains("ready"),
+                "{step}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read(dir.0.join("beat.contract")).unwrap(), music);
+}
