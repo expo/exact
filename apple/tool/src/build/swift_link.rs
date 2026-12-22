@@ -1,7 +1,7 @@
 //! Swift compiler invocation assembly, linker flags, and executable verification
 //! helpers extracted from `build.rs`.
 use super::*;
-use exact_core_plan::{BindingKey, handles};
+use exact_core_plan::{handles, BindingKey};
 use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
@@ -89,7 +89,7 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 fn needs_ink_edges(plan: &Plan) -> bool {
     use exact_core_link::parse_style;
     use exact_core_plan::StyleValue::{Auto, Factor, Length};
-    use exact_core_plan::{Declaration::Set, binding_closed_values, literal_value, node_bindings};
+    use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
     let custom = plan.bindings.iter().any(|b| b.is_style(FontFamily));
     let fits = |ratio: f32| (!custom && ratio >= 1.2).then_some(());
     plan.nodes.iter().any(|node| {
@@ -361,7 +361,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub piece: &'static str,
 }
 
-pub(super) use exact_native_cache::swift::{SimulatorJobs, incremental_jobs};
+pub(super) use exact_native_cache::swift::{incremental_jobs, SimulatorJobs};
 
 fn diagnostic(jobs: &SimulatorJobs, mut error: Failure) -> Failure {
     if let Failure::Internal(text) = &mut error {
@@ -583,7 +583,7 @@ pub(super) fn compile_and_link(
             }
         }
     }
-    fs::write(ctx.out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
+    fs::write(ctx.out.join("Bridge.h"), bridge)?;
     if hooks.vectors || hooks.sdui {
         let archive = vectors::swift(
             ctx.out,
@@ -763,9 +763,9 @@ pub fn compile_macos_release(
     let app_swift = has_app_swift(packages, has_launch_parts);
     let obj_dir = work.join("obj");
     if obj_dir.exists() {
-        fs::remove_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&obj_dir)?;
     }
-    fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&obj_dir)?;
     let object = obj_dir.join("host_swift.o");
     args.extend(macos_release_swift_flags(app_swift));
     args.extend(["-o".into(), object.display().to_string()]);
@@ -1039,8 +1039,8 @@ fn link_and_finalize(
         "xcrun",
         &["nm".into(), ctx.executable.display().to_string()],
     )?;
-    fs::write(ctx.out.join("symbols.txt"), &symbols).map_err(|e| e.to_string())?;
-    let binary = fs::read(ctx.executable).map_err(|e| e.to_string())?;
+    fs::write(ctx.out.join("symbols.txt"), &symbols)?;
+    let binary = fs::read(ctx.executable)?;
     let index = selection::SymbolIndex::parse(&symbols)?;
     let image_roots = index.image_roots();
     reject_if!(!ctx.hooks.images && !ctx.hooks.vectors && !image_roots.is_empty() =>

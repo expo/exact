@@ -59,7 +59,7 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 /// An entry animation can run beside an outer shadow. An exit fades one snapshot
 /// that already holds the shadows.
 pub(super) fn keyframe_shadows(plan: &exact_plan::Plan) -> bool {
-    use exact_core_plan::{BindingKey, binding_closed_values};
+    use exact_core_plan::{binding_closed_values, BindingKey};
     use exact_kernel_style::style::BoxShadows;
     use exact_plan::Value;
     use exact_schema::StyleId;

@@ -238,7 +238,7 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 
 #[test]
 fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
-    use crate::build::{BuildAction, core_product::Selected, swift_link::select_opt_in_hosts};
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
     let outer = r#"box-shadow="0 4px 12px #000000""#;
     let inset = r#"box-shadow="inset 0 4px 12px #000000""#;
     let conditional = r#"box-shadow=(on ? "none" : "0 4px 12px #000000")"#;
