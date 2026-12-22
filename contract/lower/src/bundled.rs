@@ -1,15 +1,11 @@
-//! A literal file an `image`, `video` or `audio` names is read from the
-//! app's `assets/` (or `deck/`), the folders every host ships for them, so
-//! `image "public/logo.png"` built green and drew nothing on the phone
-//!. A `host.*.resources` tree is not one: it ships
-//! separately, for native code and `fs.read bundle:/` (docs/reference.md). A
-//! URL, a symbol, a host path (`/…`) or a computed source is not a file of
-//! the app's; a bare word is `lower-image-source`'s warning.
+//! The build ships media from `assets/` and `deck/`. A `host.*.resources`
+//! tree ships separately for native code and `fs.read bundle:/`.
+//! Check literal paths at their source and leave computed paths to the host.
 
 use crate::LowerError;
-use contract_syntax::{Expr, File, Node, Span};
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use contract_syntax::{Expr, File, Node, Span, TemplatePart};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// The folders the build bundles into the app.
 const BUNDLED: &[&str] = &["assets", "deck"];
@@ -25,7 +21,9 @@ pub(crate) fn check(
     let (mut out, mut warnings) = (Vec::new(), Vec::new());
     let mut images = HashMap::new();
     let mut seen = HashSet::new();
-    sources(view, |what, source, span| {
+    sources(view, |what, expr| {
+        let Some(source) = literal(expr) else { return };
+        let span = expr.span();
         // Inlined components can repeat a literal at the same source location.
         if !seen.insert((what, source.clone(), span)) {
             return;
@@ -64,71 +62,119 @@ pub(crate) fn check(
 /// Literal bundled SVG images the build may read, including files not yet
 /// present. Watchers use the same path and expression rules as lowering.
 pub fn image_svg_paths(file: &File) -> Vec<String> {
-    let mut paths = Vec::new();
-    let mut seen = HashSet::new();
-    let view = contract_syntax::inline(file).unwrap_or_default();
-    sources(&view, |what, source, _| {
-        if what == "image source" {
-            if let Some(path) = svg_path(&source) {
-                if seen.insert(path.to_owned()) {
-                    paths.push(path.to_string());
+    image_sources(file).paths
+}
+
+/// Bundled SVG candidates for a native image loader.
+#[derive(Default)]
+pub struct SvgImages {
+    /// Literal paths relative to the app root, in source order.
+    pub paths: Vec<String>,
+    // A list entry or other unconstrained value has two empty bounds.
+    patterns: BTreeSet<(String, String)>,
+}
+
+impl SvgImages {
+    /// Ask the host for staged paths relative to the folder only when a
+    /// computed source can select files beyond the literal choices.
+    pub fn in_folder<E, I: IntoIterator<Item = String>>(
+        &self,
+        folder: &str,
+        staged: impl FnOnce(&str) -> Result<I, E>,
+    ) -> Result<BTreeSet<PathBuf>, E> {
+        let mut paths: BTreeSet<_> = self
+            .paths
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.starts_with(folder))
+            .collect();
+        let root = format!("{folder}/");
+        if self
+            .patterns
+            .iter()
+            .any(|(prefix, _)| root.starts_with(prefix) || prefix.starts_with(&root))
+        {
+            for file in staged(folder)? {
+                let path = format!("{root}{file}");
+                if svg_path(&path).is_some()
+                    && self
+                        .patterns
+                        .iter()
+                        .any(|(prefix, suffix)| path.starts_with(prefix) && path.ends_with(suffix))
+                {
+                    paths.insert(path.into());
                 }
             }
         }
-    });
-    paths
+        Ok(paths)
+    }
 }
 
-fn sources(view: &[Node], mut visit: impl FnMut(&'static str, String, Span)) {
-    let mut stack: Vec<&Node> = view.iter().rev().collect();
-    while let Some(node) = stack.pop() {
-        let children: Vec<&Node> = match node {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                ..
-            } => {
-                let mut sources: Vec<(&str, &Expr)> = Vec::new();
-                let what = match tag.as_str() {
-                    "image" => Some("image source"),
-                    "video" => Some("video source"),
-                    "audio" => Some("audio source"),
-                    _ => None,
-                };
-                if let Some(what) = what {
-                    sources.extend(positional.first().map(|e| (what, e)));
-                }
-                if matches!(tag.as_str(), "video" | "audio") {
-                    for a in attrs {
-                        match a.name.as_str() {
-                            "src" => sources.push((what.unwrap_or_default(), &a.value)),
-                            "poster" => sources.push(("video poster", &a.value)),
-                            _ => {}
-                        }
-                    }
-                }
-                for (what, e) in sources {
-                    let mut found = Vec::new();
-                    literals(e, &mut found);
-                    for (source, span) in found {
-                        visit(what, source, span);
-                    }
-                }
-                children.iter().collect()
-            }
-            other => other.child_lists().flatten().collect(),
+/// Collect literal paths even when another arm can select a file at runtime.
+pub fn image_sources(file: &File) -> SvgImages {
+    let mut images = SvgImages::default();
+    let mut seen = HashSet::new();
+    let view = contract_syntax::inline(file).unwrap_or_default();
+    sources(&view, |what, expr| {
+        if what != "image source" {
+            return;
+        }
+        let Some(source) = literal(expr) else {
+            images.patterns.insert(bounds(expr));
+            return;
         };
-        stack.extend(children.into_iter().rev());
+        if let Some(path) = svg_path(&source) {
+            if seen.insert(path.to_owned()) {
+                images.paths.push(path.to_owned());
+            }
+        }
+    });
+    images
+}
+
+fn literal(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Str(s, _) => Some(s.clone()),
+        Expr::Template(parts, _) => crate::symbols::constant(parts),
+        _ => None,
+    }
+}
+
+fn sources(view: &[Node], mut visit: impl FnMut(&'static str, &Expr)) {
+    let mut source = |what, value: &Expr| results(value, &mut |expr| visit(what, expr));
+    for node in Node::walk(view) {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        let what = match tag.as_str() {
+            "image" => "image source",
+            "video" => "video source",
+            "audio" => "audio source",
+            _ => continue,
+        };
+        if let Some(value) = positional.first() {
+            source(what, value);
+        }
+        if matches!(tag.as_str(), "video" | "audio") {
+            for a in attrs {
+                match a.name.as_str() {
+                    "src" => source(what, &a.value),
+                    "poster" => source("video poster", &a.value),
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
 fn svg_path(source: &str) -> Option<&str> {
-    let mut path = source;
-    while let Some(relative) = path.strip_prefix("./") {
-        path = relative;
-    }
+    let path = source.trim_start_matches("./");
     (exact_plan::is_portable_asset_path(path)
         && path.to_ascii_lowercase().ends_with(".svg")
         && path
@@ -180,23 +226,42 @@ fn raster(bytes: &[u8]) -> bool {
             ))
 }
 
-/// The literal strings `e` can be: a string, a template of literals, either
-/// arm of a choice.
-fn literals(e: &Expr, out: &mut Vec<(String, Span)>) {
+/// A condition or match subject can mention a file without displaying it.
+fn results(e: &Expr, visit: &mut impl FnMut(&Expr)) {
     match e {
-        Expr::Str(s, at) => out.push((s.clone(), *at)),
-        Expr::Template(parts, at) => {
-            if let Some(s) = crate::symbols::constant(parts) {
-                out.push((s, *at));
+        Expr::Ternary(_, a, b, _)
+        | Expr::Match {
+            some: a, none: b, ..
+        } => {
+            results(a, visit);
+            results(b, visit);
+        }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                results(&arm.body, visit);
             }
         }
-        Expr::Ternary(_, a, b, _) => {
-            literals(a, out);
-            literals(b, out);
-        }
-        Expr::Let { body, .. } => literals(body, out),
-        _ => {}
+        Expr::Let { body, .. } => results(body, visit),
+        _ => visit(e),
     }
+}
+
+/// A template fixes the text before its first hole and after its last.
+fn bounds(expr: &Expr) -> (String, String) {
+    let Expr::Template(parts, _) = expr else {
+        return Default::default();
+    };
+    let prefix = match parts.first() {
+        Some(TemplatePart::Text(t)) => t.trim_start_matches("./"),
+        _ => "",
+    };
+    // The first hole can complete a leading `./`.
+    let prefix = if prefix == "." { "" } else { prefix };
+    let suffix = match parts.last() {
+        Some(TemplatePart::Text(t)) => t.as_str(),
+        _ => "",
+    };
+    (prefix.to_owned(), suffix.to_owned())
 }
 
 /// The refusal for one literal source, when it is a relative file path

@@ -16,10 +16,14 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
         app.path().join("app.contract"),
         r#"component App:
   state wide = false
+  state names = ["assets/marks/unused.svg"]
   view:
     row:
       image "assets/marks/path.svg" width=28 height=28
       image (wide ? "./assets/marks/wide.svg" : "assets/marks/gradient.SVG") width=28 height=28
+      image (match names.at(0) { case some(_) => "assets/marks/matched.svg", case none => "assets/marks/path.svg" })
+      image `assets/marks/number-${names.length}.svg`
+      image `https://example.org/${names.length}.svg`
       image "assets/marks/path.png"
       image "assets/marks/raster.svg"
       text "assets/marks/unused.svg"
@@ -31,6 +35,8 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
     let plain = include_str!("../marks/path.svg");
     let gradient = include_str!("../marks/gradient.svg");
     fs::write(dir.join("path.svg"), plain).unwrap();
+    fs::write(dir.join("matched.svg"), plain).unwrap();
+    fs::write(dir.join("number-1.svg"), plain).unwrap();
     fs::write(dir.join("gradient.SVG"), gradient).unwrap();
     let wide = plain.replace("width=\"28\"", "width=\"800\"");
     fs::write(dir.join("wide.svg"), &wide).unwrap();
@@ -76,7 +82,10 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
             .width(),
         800
     );
-    assert_eq!(fs::read_dir(images).unwrap().count(), 3);
+    assert!(images.join("matched.svg.3x.png").is_file());
+    assert!(images.join("number-1.svg.3x.png").is_file());
+    assert!(!images.join("unused.svg.3x.png").exists());
+    assert_eq!(fs::read_dir(images).unwrap().count(), 5);
 
     fs::write(
         dir.join("wide.svg"),
@@ -87,6 +96,33 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
     assert_eq!(rejected.code, "stamp.svg-bake-failed");
     assert!(rejected.message.contains("wide.svg") && rejected.message.contains("4096"));
     assert_eq!(fs::read_to_string(original.join("wide.svg")).unwrap(), wide);
+}
+
+#[test]
+fn seeded_image_from_a_list_can_select_any_staged_svg() {
+    let app = TempDir::new().unwrap();
+    let (_, map) = contract::compile_path_source_mapped(
+        &app.path().join("app.contract"),
+        r#"component App:
+  state names = ["assets/marks/from-list.svg"]
+  view:
+    image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" })
+"#,
+    )
+    .unwrap();
+    let bundle = TempDir::new().unwrap();
+    let dir = bundle.path().join("assets/marks");
+    fs::create_dir_all(&dir).unwrap();
+    let files = ["from-list.svg", "fallback.svg", "later.SVG"];
+    for name in files {
+        fs::write(dir.join(name), include_str!("../marks/path.svg")).unwrap();
+    }
+    exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &map).unwrap();
+    let images = bundle.path().join("ExactImages/assets/marks");
+    for name in files {
+        let png = Pixmap::load_png(images.join(format!("{name}.3x.png"))).unwrap();
+        assert_eq!(png.pixel(20, 40).unwrap().red(), 204, "{name}");
+    }
 }
 
 #[test]

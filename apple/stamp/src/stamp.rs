@@ -486,8 +486,12 @@ pub fn assemble(
 /// Use only staged files so every builder observes its own asset copy policy.
 pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), StampError> {
     use resvg::{tiny_skia, usvg};
-    for path in map.bundled_svg_images().filter(|p| p.starts_with("assets")) {
-        let source = join_confined(bundle, path)?;
+    let paths = map.svg_images().in_folder("assets", |folder| {
+        dir_bytes(&join_confined(bundle, folder)?)
+            .map(|(_, files)| files.into_iter().map(|(path, _)| path))
+    })?;
+    for path in paths {
+        let source = join_confined(bundle, &path)?;
         if !source.is_file() {
             continue;
         }
@@ -498,12 +502,10 @@ pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), S
             continue;
         }
         let fail = |reason: String| {
+            let file = path.display();
             StampError::new(
                 "stamp.svg-bake-failed",
-                format!(
-                    "Cannot draw {} ({reason}). Use static SVG shapes or a PNG.",
-                    path.display()
-                ),
+                format!("Cannot draw {file} ({reason}). Use static SVG shapes or a PNG."),
             )
         };
         let resolvers = usvg::Resolvers {

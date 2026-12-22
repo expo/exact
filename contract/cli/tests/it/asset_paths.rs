@@ -351,6 +351,42 @@ fn a_windows_crate_makes_svg_parser_refusals_errors() {
 }
 
 #[test]
+fn svg_match_inputs_follow_the_results_even_beside_a_computed_arm() {
+    let dir = AppDir::new(
+        r#"enum Mark = Small | Large
+component App:
+  state mark = Mark.Small
+  state names = ["assets/subject.svg"]
+  view:
+    column:
+      image (match names.at(0) { case some(name) => name, case none => "./assets/fallback.svg" })
+      image (match mark { case Small => "assets/small.svg", case Large => `assets/large.SVG` })
+"#,
+    );
+    let entry = dir.0.join("app.contract");
+    let (_, map) = contract::compile_path_mapped(&entry).unwrap();
+    let paths = [
+        "assets/fallback.svg",
+        "assets/small.svg",
+        "assets/large.SVG",
+    ];
+    assert_eq!(
+        map.bundled_svg_images().collect::<Vec<_>>(),
+        paths.map(std::path::Path::new)
+    );
+    let graph = contract::source_graph(&entry);
+    for path in paths {
+        assert!(graph.consulted.contains(&dir.0.join(path)), "{graph:?}");
+    }
+    std::fs::write(dir.0.join("assets/small.svg"), "<svg><script/></svg>").unwrap();
+    let (result, warnings) = contract::compile_path_all_warned(&entry, false);
+    result.unwrap();
+    assert!(warnings
+        .iter()
+        .any(|w| w.id == "lower-image-svg" && w.span.line == 8));
+}
+
+#[test]
 fn literal_svg_images_are_build_inputs_even_before_the_file_exists() {
     let dir = AppDir::new("use Logo from \"./logo.contract\"\ncomponent App\n  state on = false\n  view\n    column\n      image (on ? \"assets/picture.svg\" : `./deck/missing.svg`)\n      image \"https://example.com/remote.svg\"\n      image \"assets/raster.png\"\n      Logo(picture=\"assets/nested.svg\")\n");
     std::fs::write(
