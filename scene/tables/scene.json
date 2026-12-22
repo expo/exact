@@ -3819,7 +3819,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit reads aria-description as the accessibility hint. Other hosts receive the advisory title.",
+      "source": "UIKit builds with button hints publish aria-description on buttons and pressables. Other builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [

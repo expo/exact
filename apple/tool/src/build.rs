@@ -732,7 +732,7 @@ fn build_at(
             || hooks.native_tab_bar
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
-        let hints = selection::accessibility_hints(&plan);
+        let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
             || selection::native_hints(&plan)
             || markdown
@@ -743,9 +743,8 @@ fn build_at(
             || hooks.hatches
             || hooks.material
             || hooks.transform
-            || (dedicated && !own.is_core() && (shortcuts || hints));
+            || (dedicated && !own.is_core() && buttons);
         own.config.shortcut_rows = !native_hints && shortcuts;
-        own.config.advisory_rows = !native_hints && hints;
         if hooks.alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
             hooks.dialog_access_fixture = simulator_checks && products::is_dialog_fixture(source);

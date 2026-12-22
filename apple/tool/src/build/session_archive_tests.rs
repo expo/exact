@@ -1,7 +1,7 @@
 use super::SessionArchive;
 
 #[test]
-fn button_rows_are_added_only_when_the_catalogue_lacks_them() {
+fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
     for (prop, feature) in [
         (r#"aria-keyshortcuts="Meta+Shift+S""#, "shortcuts"),
         (r#"aria-description="Sends a copy""#, "advisory"),
@@ -18,10 +18,11 @@ fn button_rows_are_added_only_when_the_catalogue_lacks_them() {
             ("rust-admission", false),
         ] {
             let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            let enabled = standalone || feature == "advisory";
             let flag = format!("exact_{feature}");
             let suffix = format!("-{feature}");
-            assert_eq!(args.iter().any(|arg| arg.contains(&flag)), standalone);
-            assert_eq!(args.iter().any(|arg| arg.ends_with(&suffix)), standalone);
+            assert_eq!(args.iter().any(|arg| arg.contains(&flag)), enabled);
+            assert_eq!(args.iter().any(|arg| arg.ends_with(&suffix)), enabled);
         }
     }
 }
@@ -62,6 +63,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
     for simulator in [false, true] {
         for args in crate::build::archive_recipes(simulator) {
             assert!(!args.iter().any(|arg| arg.contains("exact_key_routes")));
+            assert!(!args.iter().any(|arg| arg.contains("exact_advisory")));
             assert!(!args.iter().any(|arg| arg.contains("exact_select_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_switch_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_wall_clock")));
@@ -80,7 +82,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
             shortcuts: false,
-            hints: false,
+            button_hints: false,
             wall_clock: mask & 8 != 0,
         };
         let (_, _, args) = selected.recipe(
@@ -213,8 +215,9 @@ fn resident_rust_flags_match_the_uikit_host() {
     ] {
         let recipe = Recipe::new(kind);
         for development in [false, true] {
-            let flags = recipe.rust_flags(development, true);
+            let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_advisory"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
             assert_eq!(

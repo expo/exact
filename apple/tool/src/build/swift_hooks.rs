@@ -197,7 +197,7 @@ impl SwiftHooks {
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
         self.shortcuts = reloadable || selection::shortcuts(plan);
-        self.accessibility_hints = reloadable || selection::accessibility_hints(plan);
+        self.button_hints = reloadable || selection::button_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
         self.in_app_abi = in_app_abi;
@@ -340,7 +340,7 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
-    pub accessibility_hints: bool,
+    pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub growing_textarea: bool,
@@ -746,11 +746,9 @@ impl SwiftHooks {
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
-            self.accessibility_hints, "applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+            self.button_hints, "applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
     guard node.kind == SceneKind.button.rawValue || node.kind == SceneKind.pressable.rawValue else { return }
-    let hint = stringBytes {
-      exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(node.node), $0)
-    }
+    let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(node.node), $0) }
     view.accessibilityHint = hint.isEmpty ? nil : hint
   ";
             self.accessibility, "announceModal()";

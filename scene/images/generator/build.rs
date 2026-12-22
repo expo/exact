@@ -792,7 +792,7 @@ fn main() {
         generate_pair(native, &format!("-{catalogue}"));
     }
     select_standalone(&mut table, |name| {
-        env::var_os(format!("CARGO_CFG_EXACT_{}", name.to_uppercase())).is_some()
+        !runtime.native && env::var_os(format!("CARGO_CFG_EXACT_{}", name.to_uppercase())).is_some()
     });
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
