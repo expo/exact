@@ -176,7 +176,7 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     let tmp = tempfile::tempdir().unwrap();
     let bin = compile(tmp.path(), &style_src, "style_hit");
     let seeded_src = style_src.replacen(
-        "if subviews.count > 1 && subviews.contains(where: { $0.layer.zPosition != 0 })",
+        "if subviews.count > 1 && depths.contains(where: { $0 != 0 })",
         "if false",
         1,
     );
@@ -248,6 +248,11 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         "return path.contains(view.layer.convert(point, to: mask))",
         "return path.contains(point)",
     );
+    let short_sort = seed(
+        "style_short_depth_sort",
+        "subviews.indices.sorted { depths[$0] < depths[$1] }",
+        "(subviews.indices.prefix(64).sorted { depths[$0] < depths[$1] } + subviews.indices.dropFirst(64))",
+    );
     let flat_mask = seed(
         "style_flat_mask",
         "return path.contains(view.layer.convert(point, to: mask))",
@@ -288,6 +293,7 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     expect_failure(&unscrolled, "scrolled content lost its tap");
     expect_failure(&unmasked, "offset mask lost its tap");
     expect_failure(&flat_mask, "flattened mask lost its tap");
+    expect_failure(&short_sort, "later of two raised rows must win");
     expect_failure(&clipped_layout, "clipped list layout lost its tap");
     expect_failure(&overriding, "an overriding hit test lost its tap");
     expect_failure(&unvouched, "a control's own point(inside:) lost its tap");

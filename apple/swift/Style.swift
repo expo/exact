@@ -191,9 +191,10 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   var scrollSurface: UIView?
   if !clipped {
     var subviews = view.subviews
-    if subviews.count > 1 && subviews.contains(where: { $0.layer.zPosition != 0 }) {
+    let depths = subviews.map { $0.layer.zPosition }
+    if subviews.count > 1 && depths.contains(where: { $0 != 0 }) {
       // Stable order puts the last sibling first when walking equal depths backwards.
-      subviews.sort { $0.layer.zPosition < $1.layer.zPosition }
+      subviews = subviews.indices.sorted { depths[$0] < depths[$1] }.map { subviews[$0] }
     }
     for child in subviews.reversed() {
       if let hit = sceneHitChild(view, child, point, event, &scrollSurface) { return hit }
