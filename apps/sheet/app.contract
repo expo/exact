@@ -71,6 +71,12 @@ fn readCell(rows: SheetRow[], r: number, c: number) -> Cell:
 fn displayed(cell: Cell) -> string:
   cell.result == "" ? cell.source : cell.result
 
+fn cellOffset(address: string, columns: string[], height: number) -> number:
+  let column = columns.indexOf(address.slice(0, 1))
+  let digits = address.slice(1)
+  let row = match parseNumber(digits) { case some(n) => n, case none => 0 }
+  column >= 0 && row >= 1 && row <= height && row == floor(row) && digits == `${row}` ? (row - 1) * columns.length + column : -1
+
 fn matchingCells(rows: SheetRow[], columns: number, formulas: bool, term: string) -> number[]:
   rows.map(line => line.cells.map((cell, i) => (formulas ? cell.source : displayed(cell)).toLowerCase().includes(term) ? line.index * columns + i : -1).filter(n => n >= 0)).flat()
 
@@ -133,6 +139,10 @@ component SheetApp:
   derive tableRows = sheet.start == 0 ? sheet.rows : retained.slice(0, sheet.start).concat(sheet.rows)
   derive active = readCell(tableRows, activeRow, activeColumn)
   derive canFind = query != "" && active.address != "" && !interrupted && !pending(sheet)
+  derive addresses = query.trim().toUpperCase().split(":")
+  derive fromCell = cellOffset(textAt(addresses, 0), sheet.columns, tableRows.length)
+  derive toCell = addresses.length == 1 ? fromCell : cellOffset(textAt(addresses, 1), sheet.columns, tableRows.length)
+  derive canGo = canFind && addresses.length <= 2 && fromCell >= 0 && toCell >= 0
   derive matchCount = hits.length == 0 ? "No matches" : hits.length == 1 ? "1 match" : `${hits.length} matches`
   derive findStatus = !searched ? (showFormulas ? "Formulas" : "Values") : !visiting || hits.length == 0 ? matchCount : `${hit + 1} of ${hits.length}`
   derive protectedDraft = visiting && origin.protectDraft
@@ -219,6 +229,23 @@ component SheetApp:
   action typeQuery(value: string):
     query = value
     searched = false
+  action visit(start: number, end: number):
+    let stride = sheet.columns.length
+    let r = floor(end / stride)
+    let c = end - r * stride
+    let first = floor(start / stride)
+    if !visiting:
+      origin = CellSelection(row=activeRow, column=activeColumn, anchorRow=anchorRow, anchorColumn=anchorColumn, whole=whole, protectDraft=draft != "" && !appliedDraft)
+    choose(r, c)
+    anchorRow = first
+    anchorColumn = start - first * stride
+    visiting = true
+    firstColumn = reveal(firstColumn, c, visibleCount)
+    scrollIntoView("grid", r, block="nearest")
+  action goTo:
+    if canGo:
+      visit(fromCell, toCell)
+      searched = false
   action findCell(back: bool):
     if canFind:
       let matches = searched ? hits : matchingCells(tableRows, sheet.columns.length, showFormulas, query.toLowerCase())
@@ -226,14 +253,7 @@ component SheetApp:
       let index = back ? (!searched || hit == 0 ? count - 1 : hit - 1) : (!searched || hit + 1 >= count ? 0 : hit + 1)
       if count > 0:
         let offset = match matches.at(index) { case some(n) => n, case none => 0 }
-        let r = floor(offset / sheet.columns.length)
-        let c = offset - r * sheet.columns.length
-        if !visiting:
-          origin = CellSelection(row=activeRow, column=activeColumn, anchorRow=anchorRow, anchorColumn=anchorColumn, whole=whole, protectDraft=draft != "" && !appliedDraft)
-        choose(r, c)
-        visiting = true
-        firstColumn = reveal(firstColumn, c, visibleCount)
-        scrollIntoView("grid", r, block="nearest")
+        visit(offset, offset)
       else:
         focus("find")
       hits = matches
@@ -335,14 +355,21 @@ component SheetApp:
       prepare(nextChange)
       applied = applied + 1
       focus("selection")
+  action clickCell(r: number, c: number, event: MouseEvent):
+    if event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey:
+      extendTo(r, c)
+    else:
+      choose(r, c)
   action choose(r: number, c: number):
     visiting = false
+    anchorRow = r
+    anchorColumn = c
+    extendTo(r, c)
+  action extendTo(r: number, c: number):
     sorting = false
     whole = ""
     activeRow = r
     activeColumn = c
-    anchorRow = r
-    anchorColumn = c
     focus("selection")
   action selectLine(kind: string, r: number, c: number):
     choose(r, c)
@@ -395,13 +422,13 @@ component SheetApp:
     if tableRows.length > 0 && (key == "Home" || key == "End" || key == "ArrowRight" || key == "ArrowLeft" || key == "ArrowDown" || key == "ArrowUp"):
       sorting = false
       whole = ""
-      visiting = false
       let jumping = event.ctrlKey && !event.altKey && !event.metaKey
       let vertical = jumping && (key == "ArrowUp" || key == "ArrowDown")
       let horizontal = jumping && (key == "ArrowLeft" || key == "ArrowRight")
       let r = vertical ? jump(tableRows.map(row => filledAt(row, activeColumn)), activeRow, key == "ArrowUp" ? -1 : 1) : step(activeRow, tableRows.length, key, "ArrowUp", "ArrowDown")
       let c = horizontal ? jump(sheet.columns.map((letter, i) => readCell(tableRows, activeRow, i).source != ""), activeColumn, key == "ArrowLeft" ? -1 : 1) : step(activeColumn, sheet.columns.length, key, "ArrowLeft", "ArrowRight")
       if !event.shiftKey:
+        visiting = false
         anchorRow = r
         anchorColumn = c
       activeRow = r
@@ -452,10 +479,12 @@ component SheetApp:
         button "Undo" press=undo disabled=(applied == 0 || pending(sheet)) testId="undo" aria-keyshortcuts="Control+Z" appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
         button "Redo" press=redo disabled=(applied == revisions.length || pending(sheet)) testId="redo" aria-keyshortcuts="Control+Y" appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
       row height=32 align-items="center" gap=8 flex-shrink=0:
-        input value=query input=typeQuery submit=findNext inputmode="search" maxlength=256 placeholder="Find in sheet  ·  Ctrl+F" aria-label="Find in sheet" testId="find" height=32 flex=1 min-width=0
-        text findStatus testId="matches" width=120 font-size=14 text-align="center" color="light-dark(#254d92, #c5dcff)"
-        button "Previous" press=findCell(true) disabled=(!canFind) testId="previous-match" aria-label="Previous match" appearance="none" display="flex" align-items="center" justify-content="center" width=96 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
-        button "Next" press=findNext disabled=(!canFind) testId="next-match" aria-label="Next match" appearance="none" display="flex" align-items="center" justify-content="center" width=96 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
+        input value=query input=typeQuery submit=findNext inputmode="search" maxlength=256 placeholder="Find or go to A1:B2  ·  Ctrl+F" aria-label="Find in sheet" testId="find" height=32 flex=1 min-width=0
+        for target in [canGo ? query.trim() : ""] key=target:
+          button "Go to" press=goTo disabled=(!canGo) testId="go-to" aria-label=(canGo ? `Go to ${target}` : "Go to cell or range") appearance="none" display="flex" align-items="center" justify-content="center" width=62 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
+        text findStatus testId="matches" width=108 font-size=14 text-align="center" color="light-dark(#254d92, #c5dcff)"
+        button "Previous" press=findCell(true) disabled=(!canFind) testId="previous-match" aria-label="Previous match" appearance="none" display="flex" align-items="center" justify-content="center" width=86 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
+        button "Next" press=findNext disabled=(!canFind) testId="next-match" aria-label="Next match" appearance="none" display="flex" align-items="center" justify-content="center" width=58 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
       if interrupted:
         text "Could not calculate the table." testId="failed" color="light-dark(#a33025, #ffafa9)"
         if applied > 0:
@@ -497,14 +526,17 @@ component SheetApp:
                   row height=35 gap=1 padding-bottom=1 box-sizing="border-box":
                     button `${line.index + 1}` press=selectLine("row", line.index, activeColumn) tabindex=-1 aria-label=`Select row ${line.index + 1}` testId=`row-${line.index + 1}` width=40 height=34 padding=0 appearance="none" display="flex" justify-content="center" align-items="center" background-color=(whole == "row" && line.index == activeRow ? "light-dark(#abcafa, #315f9a)" : "light-dark(#e4ebf6, #283447)") color="light-dark(#324d75, #c9d7eb)" font-size=13
                     for cell, i in line.cells.slice(firstColumn, firstColumn + visibleCount) key=cell.address:
-                      button press=choose(line.index, firstColumn + i) tabindex=-1 appearance="none" aria-label=`${cell.address} ${displayed(cell)}` flex=1 min-width=0 height=34 padding=0 testId=cell.address:
+                      button press=clickCell(line.index, firstColumn + i) tabindex=-1 appearance="none" aria-label=`${cell.address} ${displayed(cell)}` flex=1 min-width=0 height=34 padding=0 testId=cell.address:
                         column width="100%" height=34 box-sizing="border-box" justify-content="center" padding-left=9 padding-right=9 background-color=(active.address == cell.address ? "light-dark(#abcafa, #315f9a)" : line.index >= top && line.index <= bottom && firstColumn + i >= left && firstColumn + i <= right ? "light-dark(#dceafe, #254779)" : "light-dark(#ffffff, #1c2837)"):
                           text (showFormulas ? cell.source : displayed(cell)) text-align=(cell.numeric && (!showFormulas || cell.result == "") ? "right" : "left") font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color=(cell.issue ? "light-dark(#a33025, #ffafa9)" : "light-dark(#152f4d, #e3edff)") testId=`value-${cell.address}`
             if pending(sheet):
               text "Recalculating…" height=22 font-size=14 color="light-dark(#445a78, #b7cbe5)"
             else:
               if protectedDraft:
-                text `Draft kept for ${returnAddress}. Press Escape to return or select a cell to move it.` testId="draft-origin" height=22 font-size=14 color="light-dark(#254d92, #c5dcff)"
+                row height=22 align-items="center" gap=16:
+                  if multiple:
+                    text rangeAddress font-size=14 font-weight=700 color="light-dark(#254d92, #c5dcff)" testId="range"
+                  text `Draft kept for ${returnAddress}. Press Escape to return or select a cell to move it.` testId="draft-origin" font-size=14 color="light-dark(#254d92, #c5dcff)"
               elif pasteLimit != "":
                 text pasteLimit testId="paste-limit" height=22 font-size=14 color="light-dark(#a33025, #ffafa9)"
               elif multiple:
