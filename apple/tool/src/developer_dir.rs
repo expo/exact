@@ -47,11 +47,9 @@ fn contents(dir: PathBuf) -> PathBuf {
     }
 }
 
-/// The compilers and SDK records that identify the selected tools for Mac
-/// builds, or none when the SDKs cannot be listed. Command Line Tools holds
-/// several SDKs, and `xcrun` chooses one by the versions in their records, not
-/// by the `MacOSX.sdk` link. List every record, so that a new or changed SDK
-/// changes the list or a file in it.
+/// Files required for a Mac reload snapshot. `xcrun` can select a newer SDK
+/// than the `MacOSX.sdk` link names. It selects by SDKSettings.plist and
+/// reads the build number from SystemVersion.plist.
 pub fn mac_tools(dir: PathBuf) -> Option<Vec<PathBuf>> {
     let developer = contents(dir);
     let (tools, sdks) = if developer.join("SDKs").is_dir() {
@@ -63,11 +61,22 @@ pub fn mac_tools(dir: PathBuf) -> Option<Vec<PathBuf>> {
         )
     };
     let mut files = Vec::new();
-    for sdk in developer.join(sdks).read_dir().ok()? {
-        let record = sdk.ok()?.path().join("SDKSettings.plist");
-        if record.is_file() {
-            files.push(record);
+    for entry in developer.join(sdks).read_dir().ok()? {
+        let sdk = entry.ok()?.path();
+        if sdk
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sdk"))
+            && sdk.try_exists().ok()?
+        {
+            files.extend([
+                sdk.join("SDKSettings.json"),
+                sdk.join("SDKSettings.plist"),
+                sdk.join("System/Library/CoreServices/SystemVersion.plist"),
+            ]);
         }
+    }
+    if files.is_empty() {
+        return None;
     }
     files.sort();
     let tools = developer.join(tools);

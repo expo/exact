@@ -1,4 +1,20 @@
 use super::*;
+use std::fs;
+
+fn sdk_records(sdk: &Path) -> [PathBuf; 3] {
+    [
+        sdk.join("SDKSettings.json"),
+        sdk.join("SDKSettings.plist"),
+        sdk.join("System/Library/CoreServices/SystemVersion.plist"),
+    ]
+}
+
+fn add_sdk(sdk: &Path) {
+    for record in sdk_records(sdk) {
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(record, "").unwrap();
+    }
+}
 
 #[test]
 fn a_versioned_xcode_bundle_or_its_developer_directory_has_the_sdk() {
@@ -6,23 +22,18 @@ fn a_versioned_xcode_bundle_or_its_developer_directory_has_the_sdk() {
     let bundle = tmp.path().join("Xcode-Beta.app");
     let developer = bundle.join("Contents/Developer");
     let sdks = developer.join("Platforms/MacOSX.platform/Developer/SDKs");
-    std::fs::create_dir_all(&sdks).unwrap();
+    fs::create_dir_all(&sdks).unwrap();
     assert!(!has_sdk(&bundle, "MacOSX"));
-    std::fs::create_dir(sdks.join("MacOSX.sdk")).unwrap();
-    std::fs::write(sdks.join("MacOSX.sdk/SDKSettings.plist"), "").unwrap();
+    assert_eq!(mac_tools(bundle.clone()), None);
+    let sdk = sdks.join("MacOSX.sdk");
+    add_sdk(&sdk);
+    let mut expected = sdk_records(&sdk).to_vec();
+    let bin = developer.join("Toolchains/XcodeDefault.xctoolchain/usr/bin");
+    expected.extend(["swiftc", "swift-frontend", "clang"].map(|file| bin.join(file)));
     for dir in [bundle, developer.clone()] {
         assert!(has_sdk(&dir, "MacOSX") && !has_sdk(&dir, "iPhoneOS"));
         assert_eq!(contents(dir.clone()), developer);
-        assert_eq!(
-            mac_tools(dir).unwrap(),
-            [
-                "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist",
-                "Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
-                "Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend",
-                "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
-            ]
-            .map(|file| developer.join(file))
-        );
+        assert_eq!(mac_tools(dir).unwrap(), expected);
     }
 }
 
@@ -31,31 +42,29 @@ fn a_versioned_xcode_bundle_or_its_developer_directory_has_the_sdk() {
 fn command_line_tools_are_identified_by_every_sdk_they_hold() {
     let tmp = tempfile::tempdir().unwrap();
     let tools = tmp.path().join("CommandLineTools");
-    let record = |sdk: &str| tools.join("SDKs").join(sdk).join("SDKSettings.plist");
-    let add = |sdk: &str| {
-        std::fs::create_dir_all(tools.join("SDKs").join(sdk)).unwrap();
-        std::fs::write(record(sdk), sdk).unwrap();
-    };
+    let sdk = |name: &str| tools.join("SDKs").join(name);
     let compilers = ["swiftc", "swift-frontend", "clang"];
     let compilers = compilers.map(|name| tools.join("usr/bin").join(name));
     let expected = |sdks: &[&str]| {
-        let mut files: Vec<_> = sdks.iter().map(|sdk| record(sdk)).collect();
+        let mut files: Vec<_> = sdks
+            .iter()
+            .flat_map(|name| sdk_records(&sdk(name)))
+            .collect();
         files.extend(compilers.clone());
         files
     };
     assert_eq!(mac_tools(tools.clone()), None);
-    add("MacOSX26.5.sdk");
-    let link = |to: &str, name: &str| {
-        std::os::unix::fs::symlink(to, tools.join("SDKs").join(name)).unwrap()
-    };
-    link("MacOSX26.5.sdk", "MacOSX.sdk");
-    link("removed.sdk", "MacOSX15.sdk");
+    add_sdk(&sdk("MacOSX26.5.sdk"));
+    std::os::unix::fs::symlink("MacOSX26.5.sdk", sdk("MacOSX.sdk")).unwrap();
+    std::os::unix::fs::symlink("removed.sdk", sdk("MacOSX15.sdk")).unwrap();
     let older = expected(&["MacOSX.sdk", "MacOSX26.5.sdk"]);
     assert_eq!(mac_tools(tools.clone()).unwrap(), older);
     // xcrun takes the newer SDK even while MacOSX.sdk names the older one.
-    add("MacOSX27.3.sdk");
+    add_sdk(&sdk("MacOSX27.3.sdk"));
     let both = expected(&["MacOSX.sdk", "MacOSX26.5.sdk", "MacOSX27.3.sdk"]);
     assert_eq!(mac_tools(tools.clone()).unwrap(), both);
+    fs::remove_dir_all(sdk("MacOSX27.3.sdk")).unwrap();
+    assert_eq!(mac_tools(tools).unwrap(), older);
 }
 
 #[cfg(unix)]
