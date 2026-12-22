@@ -1273,12 +1273,14 @@ Each result shows the first matching line number and an excerpt.
 
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
-Preview reads the file again, so its contents may have changed.
-Choose **Expand** or press Ctrl+Enter to jump to the first line
-that still matches. Press F3 or Shift+F3 to move between matching
-lines in this copy. Both wrap. A line with several matches counts
-once. If the phrase is gone, the reader shows the current text
-and says so. Escape returns to the list. Press Enter in the field
+Preview reads the file again. It highlights the first matching
+line in this copy and shows its current number. If the phrase
+is gone, the preview says so and shows the updated text.
+Choose **Expand** or press Ctrl+Enter to read more. Press F3
+or Shift+F3 to move between matching lines. Both wrap. A line
+with several matches counts once. Escape returns to the list.
+The preview and reader keep the same match until you hide the
+preview or select another file. Press Enter in the field
 to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
