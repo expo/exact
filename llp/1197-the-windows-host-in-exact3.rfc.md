@@ -82,6 +82,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   and transfer handlers before opening a window without a presenter.
   Include [inactive branches](../host/windows/tests/window/pointer.rs).
   The Windows shell can still supply a folder at launch.
+  With `text-drag` and `Sources::DRAG_TEXT`, accept the
+  [text link](1263.003-typed-drag-and-drop.rfc.md) in a package
+  with an admitted clipboard writer. Keep a separate copy button.
+  [Check](../host/windows/tests/window/transfer.rs) the grant, plan,
+  pressed target, gesture threshold, cancellation, stale presentation,
+  repeated reads and import by a Windows rich edit control.
 - **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
   only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
   bundled bytecode against the plan and its native source partition
@@ -163,6 +169,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   complete open text without line numbers, even if the file changes.
   Include the file key in the command ID and its name in the
   accessible label. Keep Ctrl+C for names outside the filter.
+  Offer the same text from a link to the reader. A click opens
+  the reader. A drag leaves the current preview in place.
   [Check](../host/windows/tests/files/selection.rs) a stale command,
   a changed file, empty and invalid files and the 12 KiB boundary.
   Close the preview when the filter or selection changes. Retire previous keys on a

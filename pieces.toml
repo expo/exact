@@ -3994,6 +3994,7 @@ grow = [
   [2, "Expose visible Local Chat commands and model choices through the Windows button provider (LLP 1197 D5)."],
   [18, "Identify the authored Contract, manifest and TypeScript inputs in Windows build errors (LLP 1197 D1)."],
   [3, "Expose the shortcuts on visible commands through Windows UI Automation (LLP 1197 D5)."],
+  [396, "Offer a frozen text snapshot from a held mouse press over OLE in packaged windows (LLP 1197 D1, LLP 1263.003 D1)."],
 ]
 
 [[piece]]
