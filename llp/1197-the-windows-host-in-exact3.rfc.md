@@ -6398,7 +6398,8 @@ Two queued invocations of the current button can send only one request.
 
 [Notes search](../apps/notes/document/search.contract) exposes visible
 results and commands alongside the search field. Name the Open button
-with the note and the matching line when available. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
+with the note and the matching line when available. For several matches
+in one note, include the position and count. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
 before changing the selection and again before filtering. Neither can
 open a note. Invoke the new button and check the returned choice and
 UTF-16 caret position against the original notes.
@@ -6510,7 +6511,11 @@ the contents. Require identical text including the signature.
 Check before creating a lock file and again under the editing
 lease. An already stale result must leave the replacement folder
 untouched. Never create a missing note from a search. Place the
-caret at the start of the matching line. [Check a changed result during a press and the
+caret at the chosen match in the original source, or at the start for
+a name match. Return the UTF-16 position in the lowercase text and map
+it back to the originating character. For example, both parts of a
+lowercase `İ` refer to one original character.
+[Check two matches on one line, a changed result during a press and the
 last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
 and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 
