@@ -370,7 +370,8 @@ pub(crate) fn try_answer_simple_intrinsic(
 }
 
 /// Pure read-only `min-content` border-box width probe for a simple flex/grid/block/leaf
-/// subtree (zero fragment allocations, zero arena writes).
+/// subtree (zero fragment allocations, zero arena writes). A box with children answers
+/// for its content, whatever its own width (CSS Flexbox 1 §4.5).
 pub(crate) fn simple_min_content_width(
     node: NodeKey,
     env: EnvRevision,
@@ -431,6 +432,7 @@ pub(crate) fn simple_min_content_width(
                 writing: Writing::default(),
                 epoch: info.epoch,
                 env,
+                ignore_preferred_inline_size: true,
                 ..Default::default()
             };
             Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.min_content)

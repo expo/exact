@@ -622,6 +622,7 @@ fn solve_simple_flex_items(
                 } else {
                     return None;
                 };
+                it.set_base_clamped(max[0].is_some_and(|m| max_w >= m));
                 (max_w - edges[0]).max(ZERO)
             } else if let Some(max_w) = (a == 0
                 && !automatic_min
@@ -633,6 +634,7 @@ fn solve_simple_flex_items(
             .filter(|w| {
                 i64::from(w.raw()) + it.margin_sum(0) > i64::from(c_inner[0].unwrap().raw())
             }) {
+                it.set_base_clamped(max[0].is_some_and(|m| max_w >= m));
                 (max_w - edges[0]).max(ZERO)
             } else {
                 // A column item's content height is its flex base size; growing, or held at
