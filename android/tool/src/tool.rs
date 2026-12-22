@@ -76,6 +76,13 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
+pub fn needs_minute_ticks(plan: &exact_plan::Plan) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == exact_origin_state::time::SOURCE
+            && plan.field_index(row.ty, "utcOffset").is_some()
+    })
+}
+
 pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{node_bindings, vocab::NodeType, vocab::PropId, BindingKey};
     plan.nodes.iter().any(|node| {

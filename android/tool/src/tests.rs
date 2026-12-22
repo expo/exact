@@ -589,3 +589,23 @@ fn manifest_write_precedes_resource_compilation() {
         .starts_with("compile Android resources:"));
     assert_eq!(fs::read(manifest).unwrap(), b"manifest");
 }
+
+#[test]
+fn minute_ticks_require_the_offset_in_the_clock_shape() {
+    for (resource, field, ty, expected) in [
+        ("exactDelivery()", "buildNumber", "string", false),
+        ("exactTime()", "epochAtZero", "number", false),
+        ("exactTime()", "utcOffset", "number", true),
+    ] {
+        let source = format!(
+            "type Facts = {{ {field}: {ty} }}\ncomponent App\n  resource facts = {resource} as shape Facts\n  view\n    text facts.{field}"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(needs_minute_ticks(&plan), expected, "{source}");
+    }
+    let inferred = contract::compile(
+        "component App\n  resource t = exactTime()\n  view\n    text t.utcOffset",
+    )
+    .unwrap();
+    assert!(needs_minute_ticks(&inferred));
+}

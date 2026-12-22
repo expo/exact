@@ -85,6 +85,8 @@ fn run() -> Result<()> {
             let inputs = exact_android_tool::uses_single_line_inputs(&plan);
             println!("single_line_inputs={}", u8::from(inputs));
             println!("child_order={}", u8::from(needs_child_order(&plan)));
+            let ticks = exact_android_tool::needs_minute_ticks(&plan);
+            println!("minute_ticks={}", u8::from(ticks));
         }
         #[cfg(windows)]
         [command, stage, app] if command == "package-hybrid" => {

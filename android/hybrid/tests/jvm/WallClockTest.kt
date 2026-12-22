@@ -1,5 +1,7 @@
 package exact.android
 
+import android.content.Context
+import android.content.Intent
 import java.util.Locale
 import java.util.TimeZone
 
@@ -17,6 +19,7 @@ object WallClockTest {
     fun main(args: Array<String>) {
         check(EXACT_WALL_CLOCK) { "full build must compile with EXACT_WALL_CLOCK=true" }
         testTimeZoneOffsets()
+        testMinuteTicks()
         testResolveTimeZoneExtra()
         testLocaleNormalization()
         testFullSampleSnapshot()
@@ -62,6 +65,31 @@ object WallClockTest {
         val utcOffset = ExactWallClock.offsetMinutes(utc, WINTER_EPOCH_MS)
         requireHybridEquals(0.0, utcOffset, "UTC offset")
         requireHybridEquals(0L, java.lang.Double.doubleToRawLongBits(utcOffset), "UTC offset must be +0.0")
+    }
+
+    private fun testMinuteTicks() {
+        val original = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT-05:00"))
+            val receiver = object : ClockReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) = Unit
+            }
+            fun skip(paused: Boolean = false) = receiver.skipTick(Intent.ACTION_TIME_TICK, paused)
+            check(skip())
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT-04:00"))
+            check(skip(paused = true))
+            check(!skip())
+            receiver.rememberOffset(null)
+            check(skip())
+            check(!receiver.skipTick(Intent.ACTION_TIME_CHANGED, false))
+            check(!receiver.skipTick(Intent.ACTION_TIMEZONE_CHANGED, true))
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT-05:00"))
+            check(!skip())
+            receiver.rememberOffset("GMT-05:00")
+            check(skip())
+        } finally {
+            TimeZone.setDefault(original)
+        }
     }
 
     private fun testResolveTimeZoneExtra() {

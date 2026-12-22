@@ -536,8 +536,8 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         "elapsedMs()",
         "Intent.ACTION_TIMEZONE_CHANGED",
         "Intent.ACTION_TIME_CHANGED",
-        "addAction(Intent.ACTION_TIME_TICK)",
-        "Intent.ACTION_TIME_TICK && (paused || currentOffset() == offset)",
+        "if (WATCH_OFFSET) addAction(Intent.ACTION_TIME_TICK)",
+        "skipTick(action, paused)",
         "intent.getStringExtra(\"time-zone\")",
         "TimeZone.getDefault()",
         "Locale.getDefault(Locale.Category.DISPLAY)",
@@ -568,6 +568,8 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
     assert!(build_sh.contains("--cfg exact_wall_clock"));
     assert!(build_sh.contains("ExactWallClockStub.kt"));
     assert!(build_sh.contains("clock/ExactWallClock.kt"));
+    assert!(build_sh.contains("clock/ClockReceiver.kt"));
+    assert!(build_sh.contains("clock/ClockReceiverStub.kt"));
     assert!(build_sh.contains("--has-bundle-version"));
     assert!(build_sh.contains("clock/InstalledVersion.kt"));
     assert!(build_sh.contains("clock/InstalledVersionStub.kt"));
