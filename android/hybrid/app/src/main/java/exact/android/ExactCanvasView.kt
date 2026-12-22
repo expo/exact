@@ -780,7 +780,7 @@ class ExactCanvasView(
     }
 
     /** The scheme's colour for text that names none. */
-    internal fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
+    private fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
 
     private fun isOccludedByOpaqueChild(node: SceneNode, parentHasRadius: Boolean): Boolean {
         val pbOutId = if (ExactPredictiveBack.ENABLED && drawPbFrame != null) predictiveBack?.outgoingNodeId ?: 0 else 0

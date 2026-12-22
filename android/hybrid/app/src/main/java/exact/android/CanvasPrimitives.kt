@@ -17,9 +17,6 @@ import android.text.TextUtils
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal val SceneNode.labelWidth: Float
-    get() = (fieldHints?.let { width - it.left - it.right } ?: width).coerceAtLeast(0f)
-
 internal inline fun Canvas.drawLabel(
     node: SceneNode,
     density: Float,
@@ -36,12 +33,14 @@ internal inline fun Canvas.drawLabel(
     // Glyph positions already include the insets. The fallback wraps at the
     // committed content width even while the visible bounds animate.
     if (!drawGlyphs()) {
+        var width = node.width
         val edges = node.fieldHints
         if (edges != null) {
             if (saved < 0) saved = save()
             translate(edges.left * density, edges.top * density)
+            width = node.width - edges.left - edges.right
         }
-        drawText(node.labelWidth * density)
+        drawText(width.coerceAtLeast(0f) * density)
     }
     if (saved >= 0) restoreToCount(saved)
 }
@@ -55,7 +54,7 @@ internal class CanvasPrimitives(
     val density: Float,
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
-    private val themeState: ExactThemeState,
+    val themeState: ExactThemeState,
 ) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -471,7 +470,6 @@ internal class CanvasPrimitives(
             return cached
         }
         val drawPaint = measurer.drawPaintFor(node, color)
-        if (INLINE_PARAGRAPHS) drawPaint.density = density
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER
             2 -> Layout.Alignment.ALIGN_OPPOSITE
@@ -479,8 +477,8 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val text = if (source is String) node.layoutText(source) else source
-        // Without ellipsis, setMaxLines alone still lays out wrapped lines. Give an
-        // unclamped nowrap label its natural advance and let the canvas clip its ink.
+        if (INLINE_CONTROLS) drawPaint.density = density
+        // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt

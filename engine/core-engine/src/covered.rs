@@ -672,7 +672,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             if !same_href || interactive != effect.is_none_or(|(r, _)| r.interactive != 0) {
                 return None;
             }
-            #[cfg(any(target_os = "ios", all(exact_android_canvas, exact_typography)))]
+            #[cfg(target_os = "ios")]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && kind == Kind::Text
                 && site.press

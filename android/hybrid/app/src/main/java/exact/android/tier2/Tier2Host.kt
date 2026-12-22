@@ -109,17 +109,12 @@ internal class Tier2Host {
         }
     }
 
-    private fun document(id: Int) = nodeDocs[id] ?: nodeWires[id]?.let { wire ->
-        ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
-    }
-
-    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? {
-        val doc = document(id) ?: return null
-        return { start, end -> GlyphTextRenderer.selectionRects(doc, start, end) }
-    }
-
     fun draw(canvas: Canvas, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
-        val doc = document(node.id) ?: return false
+        val wire = nodeWires[node.id] ?: return false
+        if (wire.isEmpty()) return false
+        val doc = nodeDocs[node.id] ?: ExglWire.decodeWire(wire)?.also {
+            nodeDocs[node.id] = it
+        } ?: return false
         return renderer.draw(canvas, node, doc, glyphFaces, density, isDarkMode)
     }
 
@@ -161,5 +156,12 @@ internal class Tier2Host {
         }
         buf.get(utf8Scratch, 0, len)
         return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
+    }
+
+    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? {
+        val doc = nodeDocs[id] ?: nodeWires[id]?.let { wire ->
+            ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
+        } ?: return null
+        return { start, end -> GlyphTextRenderer.selectionRects(doc, start, end) }
     }
 }

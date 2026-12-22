@@ -1,22 +1,14 @@
 package exact.android
 
 import android.graphics.Canvas
-import android.graphics.Matrix
-import android.graphics.Path
-import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.Region
-import android.graphics.RegionIterator
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.MetricAffectingSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 internal const val INLINE_PARAGRAPHS = true
 
@@ -82,19 +74,14 @@ internal class InlineStyle(private val style: TextPaint) : MetricAffectingSpan()
     }
 }
 
-internal fun SceneState.textRuns(node: SceneNode, accessible: Boolean, visit: (SceneNode) -> Unit) =
-    walkRuns(node, accessible, null) { run, _ -> visit(run) }
-
-private fun SceneState.walkRuns(
-    node: SceneNode, accessible: Boolean, owner: SceneNode?, visit: (SceneNode, SceneNode?) -> Unit,
-) {
+/** Inline leaves have no layout boxes. The paragraph owns both their paint and their spoken text. */
+internal fun SceneState.textRuns(node: SceneNode, accessible: Boolean, visit: (SceneNode) -> Unit) {
     if (node.kind != KIND_TEXT || node.isCovered || (accessible && (node.isAxHidden || node.inert))) return
-    val action = if (node.isPressable) node else owner
     if (node.children.isEmpty()) {
-        if (node.text.isNotEmpty()) visit(node, action)
+        if (node.text.isNotEmpty()) visit(node)
         return
     }
-    for (id in node.children) nodes[id]?.let { walkRuns(it, accessible, action, visit) }
+    for (id in node.children) nodes[id]?.let { textRuns(it, accessible, visit) }
 }
 
 internal fun SceneState.paragraphText(node: SceneNode): String =
@@ -103,101 +90,14 @@ internal fun SceneState.paragraphText(node: SceneNode): String =
 
 internal fun SceneNode.paragraphInk(inherited: Int): Int = if (hasTextColor) textColor else inherited
 
-internal fun CanvasPrimitives.drawParagraph(canvas: Canvas, scene: SceneState, node: SceneNode, width: Float, ink: Int) {
-    paragraphLayout(scene, node, width, ink).draw(canvas)
-}
-
-private fun CanvasPrimitives.paragraphLayout(scene: SceneState, node: SceneNode, width: Float, ink: Int): StaticLayout {
+internal fun CanvasPrimitives.drawParagraph(canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int) {
     val color = node.paragraphInk(ink)
-    return obtainLayout(node, width, color) {
+    obtainLayout(node, width, color) {
         val text = SpannableStringBuilder()
         scene.textRuns(node, accessible = false) { run ->
             val paint = measurer.drawPaintFor(run, run.paragraphInk(color))
             text.append(node.layoutText(run.text), InlineStyle(paint), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text
-    }
-}
-
-// A selection across a break fills the rest of the line. Clip each line to its
-// advance and preserve disjoint rectangles at changes in writing direction.
-private fun StaticLayout.fragments(start: Int, end: Int, visit: (RectF) -> Unit) {
-    val path = Path()
-    val region = Region()
-    val box = Rect()
-    val scale = paint.density
-    for (line in getLineForOffset(start)..getLineForOffset(end - 1)) {
-        val from = maxOf(start, getLineStart(line))
-        val visible = if (getEllipsisCount(line) > 0) {
-            getLineStart(line) + getEllipsisStart(line)
-        } else getLineVisibleEnd(line)
-        val to = minOf(end, visible)
-        if (from >= to) continue
-        getSelectionPath(from, to, path)
-        val clip = Region(
-            getLineLeft(line).roundToInt(), getLineTop(line),
-            getLineRight(line).roundToInt(), getLineBottom(line),
-        )
-        if (!region.setPath(path, clip)) continue
-        val parts = RegionIterator(region)
-        while (parts.next(box)) {
-            visit(RectF(box.left / scale, box.top / scale, box.right / scale, box.bottom / scale))
-        }
-    }
-}
-
-private fun SceneState.inlineFragments(node: SceneNode, view: ExactCanvasView?, visit: (SceneNode, RectF) -> Unit) {
-    // Accessibility may ask before the first draw. Populate the same layout the canvas will use.
-    val glyphs = if (node.cachedLayout == null) tier2.inlineSelection(node.id) else null
-    val layout = node.cachedLayout ?: if (glyphs == null && view != null) {
-        view.primitives.paragraphLayout(this, node, node.labelWidth * view.primitives.density, view.ink())
-    } else null
-    if (layout == null && glyphs == null) return
-    val edges = node.fieldHints
-    var offset = 0
-    walkRuns(node, false, null) { run, action ->
-        val start = offset
-        offset += if (glyphs == null) run.text.length else run.text.encodeToByteArray().size
-        if (action == null || action === node || action.inert || action.opacity <= 0f) return@walkRuns
-        if (glyphs != null) {
-            for (rect in glyphs(start, offset)) visit(action, rect)
-        } else if (layout != null) {
-            layout.fragments(start, offset) { rect ->
-                if (edges != null) rect.offset(edges.left, edges.top)
-                visit(action, rect)
-            }
-        }
-    }
-}
-
-internal fun SceneState.inlineHit(node: SceneNode, x: Float, y: Float, accessible: Boolean): Pair<SceneNode, RectF>? {
-    var hit: Pair<SceneNode, RectF>? = null
-    inlineFragments(node, null) { action, rect ->
-        if (rect.contains(x, y) && !action.isPointerNone &&
-            (if (accessible) !isEffectivelyAxHidden(action.id) else !action.isDisabled)
-        ) hit = action to rect
-    }
-    return hit
-}
-
-internal fun ExactCanvasView.inlineBounds(scene: SceneState, node: SceneNode, matrix: Matrix, clip: Rect): Map<Int, Rect> {
-    val bounds = linkedMapOf<Int, Rect>()
-    val density = primitives.density
-    scene.inlineFragments(node, this) { action, rect ->
-        if (scene.isEffectivelyAxHidden(action.id)) return@inlineFragments
-        matrix.mapRect(rect)
-        val pixels = Rect(
-            (rect.left * density).roundToInt(), (rect.top * density).roundToInt(),
-            (rect.right * density).roundToInt(), (rect.bottom * density).roundToInt(),
-        )
-        if (!pixels.intersect(clip)) return@inlineFragments
-        if (scene.coveredByLaterSibling(
-                node.id, pixels.left / density, pixels.top / density, pixels.right / density, pixels.bottom / density,
-                ::gestureTransform, height / density, renderRootOverride, forAccessibility = true,
-                hiddenReorderRowId = hiddenReorderRowId(),
-            )
-        ) return@inlineFragments
-        bounds.getOrPut(action.id) { Rect() }.union(pixels)
-    }
-    return bounds
+    }.draw(canvas ?: return)
 }
