@@ -22,6 +22,26 @@ pub(crate) struct Block {
 }
 
 impl Block {
+    pub(crate) fn language(&self) -> &str {
+        self.info.split_whitespace().next().unwrap_or_default()
+    }
+
+    pub(crate) fn is_app(&self) -> bool {
+        self.language() == "contract" && self.module_file().is_none()
+    }
+
+    fn module_file(&self) -> Option<(&str, &str)> {
+        let mut words = self.info.split_whitespace();
+        match words.next()? {
+            "contract" if self.body.lines().any(|line| line == "module:") => {}
+            "swift" => {}
+            _ => return None,
+        }
+        let path = words.next()?;
+        let (package, _) = path.strip_prefix("modules/")?.split_once('/')?;
+        Some((package, path))
+    }
+
     pub(crate) fn at(&self) -> String {
         format!("{}:{}", self.doc.display(), self.line)
     }
@@ -134,17 +154,17 @@ pub(crate) fn parse(text: &str, shown: &Path) -> Vec<Block> {
             design: design.clone(),
             check: marker.take(),
         };
-        if info == "ts" && after_split {
+        if block.language() == "ts" && after_split {
             let parts: Vec<(&str, &str)> = split
                 .iter()
                 .map(|(c, b)| (c.as_str(), b.as_str()))
                 .collect();
             block.contract = Some(assemble(&parts).0);
         }
-        if info == "forma" {
+        if block.language() == "forma" {
             design = Some(block.body.clone());
         }
-        if info == "contract" {
+        if block.is_app() {
             contract = Some(block.body.clone());
             after_split = block.check.is_some();
             if let Some(check) = &block.check {
@@ -272,6 +292,24 @@ pub(crate) fn write_data(dir: &Path, blocks: &[Block]) {
 }
 
 impl Block {
+    /// A module declaration and its implementation accompany the app importing it.
+    pub(crate) fn write_modules(&self, dir: &Path, blocks: &[Block], app: &str) -> Vec<String> {
+        let mut packages = Vec::new();
+        for block in blocks.iter().filter(|b| b.doc == self.doc) {
+            let Some((package, name)) = block.module_file() else {
+                continue;
+            };
+            let local = format!("local/{package}");
+            if app.contains(&format!("\"{local}\"")) {
+                write(dir, name, &block.body);
+                if !packages.contains(&local) {
+                    packages.push(local);
+                }
+            }
+        }
+        packages
+    }
+
     /// The compiler opens declared sounds and Forma icons during lowering.
     pub(crate) fn write_assets(&self, dir: &Path, app: &str) {
         for line in app.lines() {

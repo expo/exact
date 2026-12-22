@@ -35,7 +35,9 @@ fn recipe_targets() {
 
 #[test]
 fn indented_apps_use_named_targets_or_all_three_beta_targets() {
-    let doc = r#"  ```contract
+    for info in ["contract", "contract Drums", "contract sequencer.contract"] {
+        let doc = format!(
+            r#"  ```{info}
   component App
     state playing = false
     sequence groove when playing
@@ -51,21 +53,23 @@ fn indented_apps_use_named_targets_or_all_three_beta_targets() {
       view
         text "Title"
     ~~~
-"#;
-    let blocks = examples::parse(doc, Path::new("sequencer.md"));
-    assert_eq!(blocks.len(), 2);
-    assert_eq!(blocks[0].targets, ["web", "ios", "android"]);
-    assert_eq!(blocks[1].targets, ["ios"]);
-    contract::compile(&blocks[0].body).unwrap();
-    let mut failures = Vec::new();
-    assert_eq!(check_recipe(&blocks, &mut failures), 4);
-    assert_eq!(failures.len(), 3, "{failures:?}");
-    for (host, failure) in blocks[0].targets.iter().zip(failures) {
-        assert!(
-            failure.starts_with(&format!("sequencer.md:1 on {host}:"))
-                && failure.contains("sequence"),
-            "{failure}"
+"#
         );
+        let blocks = examples::parse(&doc, Path::new("sequencer.md"));
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].targets, ["web", "ios", "android"]);
+        assert_eq!(blocks[1].targets, ["ios"]);
+        contract::compile(&blocks[0].body).unwrap();
+        let mut failures = Vec::new();
+        assert_eq!(check_recipe(&blocks, &mut failures), 4, "{info}");
+        assert_eq!(failures.len(), 3, "{failures:?}");
+        for (host, failure) in blocks[0].targets.iter().zip(failures) {
+            assert!(
+                failure.starts_with(&format!("sequencer.md:1 on {host}:"))
+                    && failure.contains("sequence"),
+                "{failure}"
+            );
+        }
     }
 }
 
@@ -77,7 +81,7 @@ fn check_recipe(blocks: &[Block], failures: &mut Vec<String>) -> usize {
         .collect();
     let mut assembled = false;
     for block in blocks {
-        if !matches!(block.info.as_str(), "contract" | "contract app.contract") {
+        if !block.is_app() {
             continue;
         }
         let source = match block.check.as_deref() {
@@ -131,25 +135,17 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         .unwrap();
     }
     for b in blocks {
-        if b.info == "ts" && b.contract.as_deref() == Some(source) {
+        if b.language() == "ts" && b.contract.as_deref() == Some(source) {
             fs::write(dir.0.join("app.ts"), &b.body).unwrap();
         }
         if b.info == "json" && block.doc.ends_with("tools.md") {
             manifest["intents"] =
                 serde_json::from_str::<serde_json::Value>(&b.body).unwrap()["intents"].take();
         }
-        if let Some(("contract" | "swift", name)) = b.info.split_once(' ') {
-            if let Some(package) = name
-                .strip_prefix("modules/")
-                .and_then(|s| s.split('/').next())
-            {
-                let local = format!("local/{package}");
-                if source.contains(&format!("\"{local}\"")) {
-                    manifest["packages"] = serde_json::json!([local]);
-                    examples::write(&dir.0, name, &b.body);
-                }
-            }
-        }
+    }
+    let packages = block.write_modules(&dir.0, blocks, source);
+    if !packages.is_empty() {
+        manifest["packages"] = packages.into();
     }
     fs::write(dir.0.join("app.json"), manifest.to_string()).unwrap();
     dir

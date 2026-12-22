@@ -84,32 +84,21 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                 continue;
             }
         };
+        let music = "the sampler, transport, MIDI and sequence playback are unavailable in the beta. Keep these features on Exact 2.";
         let start = steps.len();
-        if after.contains("@exact/") {
-            for d in session.check_path_source(&path, &after).diagnostics {
-                if d.error.id == "contract-use-standard-unavailable"
-                    || d.error.id == "contract-module-stream-unsupported"
-                {
-                    let reason = d.error.message;
-                    steps.push(format!("{file}: unavailable in the beta. {reason}"));
+        session.set_contract_overlay(&path, after.as_str());
+        match session.compile_path_all(&path, false) {
+            Ok((plan, _)) if uses_music(&plan) => steps.push(format!("{file}: {music}")),
+            Ok(_) => {}
+            Err(errors) => steps.extend(errors.into_iter().filter_map(|e| match e.id.as_str() {
+                "contract-use-standard-unavailable" | "contract-module-stream-unsupported" => {
+                    Some(format!("{file}: unavailable in the beta. {}", e.message))
                 }
-            }
+                "type-sound-undeclared" => Some(format!("{file}: {music}")),
+                _ => None,
+            })),
         }
-        if let Ok(mut app) = contract_syntax::parse(&after) {
-            let mut music = !app.sounds.is_empty();
-            let reads = ["exactTransport", "exactMIDI"];
-            let sampler = ["playSound", "playSounds", "stopSounds", "setSounds"];
-            let midi = ["requestMIDIAccess", "sendMIDI"];
-            for c in app.components.iter_mut().chain(&mut app.members) {
-                let names = contract_syntax::scope::component_source_sites(c, |name| {
-                    music |= sampler.contains(&name) || midi.contains(&name);
-                });
-                music |= !c.sequences.is_empty() || reads.iter().any(|&s| names.contains_key(s));
-            }
-            if music {
-                steps.push(format!("{file}: the sampler, transport, MIDI and sequence playback are unavailable in the beta. Keep these features on Exact 2."));
-            }
-        }
+        session.clear_contract_overlays();
         let status = if after == source {
             "unchanged"
         } else {
@@ -127,4 +116,16 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
         steps.push("The directory walk reached its depth limit. Run the checklist in the remaining subdirectory.".into());
     }
     Ok(())
+}
+
+fn uses_music(plan: &exact_plan::Plan) -> bool {
+    let host = |name: &str| plan.module_named(name).is_none() && plan.fetch_named(name).is_none();
+    let sampler = ["playSound", "playSounds", "stopSounds", "setSounds"];
+    let midi = ["requestMIDIAccess", "sendMIDI"];
+    let command = |name: &str, _| (sampler.contains(&name) || midi.contains(&name)) && host(name);
+    let source = |name: &str| matches!(name, "exactTransport" | "exactMIDI") && host(name);
+    !plan.sounds.is_empty()
+        || !plan.sequences.is_empty()
+        || plan.resources.iter().any(|r| source(plan.str(r.source)))
+        || exact_core_plan::any_command(plan, command)
 }

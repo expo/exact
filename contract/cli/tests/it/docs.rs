@@ -146,7 +146,7 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
     let boot = |recipe: &str| {
         let example = examples
             .iter()
-            .find(|b| b.doc.ends_with(recipe) && b.info == "contract")
+            .find(|b| b.doc.ends_with(recipe) && b.is_app())
             .unwrap_or_else(|| panic!("missing example in {recipe}"));
         let plan = contract::compile(&example.body).unwrap();
         let mut engine = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
@@ -381,7 +381,7 @@ fn paging_columns() -> String {
         .into_iter()
         .find(|block| {
             block.doc.ends_with("recipes/responsive-columns.md")
-                && block.info == "contract"
+                && block.is_app()
                 && block.body.starts_with("component Feed\n")
         })
         .expect("paging columns example")
@@ -467,7 +467,7 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
     }
     let source = blocks()
         .into_iter()
-        .find(|b| b.doc.ends_with("recipes/long-lists.md") && b.info == "contract")
+        .find(|b| b.doc.ends_with("recipes/long-lists.md") && b.is_app())
         .expect("long list example")
         .body;
     let mut runner = Runner::boot(
@@ -524,17 +524,24 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
     let mut termination = std::collections::BTreeMap::new();
     let all_blocks = blocks();
     examples::write_data(&dir, &all_blocks);
-    for block in all_blocks {
+    for block in &all_blocks {
         // A diagnostic's line is the block's, so the document line is the
         // fence's plus it.
         let at = |line: u32| format!("{}:{}", block.doc.display(), block.line + line as usize);
-        match block.info.as_str() {
-            "contract" if block.check.is_some() => {}
-            "contract" => {
+        match block.language() {
+            "contract" if block.is_app() && block.check.is_none() => {
                 compiled += 1;
                 block.write_assets(&dir, &block.body);
+                let packages = block.write_modules(&dir, &all_blocks, &block.body);
+                if !packages.is_empty() {
+                    let manifest = serde_json::json!({
+                        "app": {"id": "org.example.recipe", "name": "Recipe"},
+                        "packages": packages,
+                    });
+                    examples::write(&dir, "app.json", manifest.to_string());
+                }
                 match contract::compile_path_source_all(&path, &block.body, false) {
-                    Ok((plan, _)) => check_recipe_plan(&block, &plan, &mut failures),
+                    Ok((plan, _)) => check_recipe_plan(block, &plan, &mut failures),
                     Err(all) => {
                         for e in all {
                             failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
@@ -560,6 +567,9 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                             failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
                         }
                     }
+                }
+                if !packages.is_empty() {
+                    std::fs::remove_file(dir.join("app.json")).unwrap();
                 }
             }
             "forma" => {
@@ -621,7 +631,7 @@ fn every_split_app_in_the_guides_compiles_assembled() {
     let all_blocks = blocks();
     examples::write_data(&dir, &all_blocks);
     for block in all_blocks {
-        if block.info != "contract" || block.check.is_none() {
+        if !block.is_app() || block.check.is_none() {
             continue;
         }
         match docs.last_mut() {
@@ -745,7 +755,7 @@ fn readout_examples_pass_native_admission_without_width_warnings() {
     .map(|recipe| {
         let block = examples
             .iter()
-            .find(|b| b.doc.ends_with(recipe) && b.info == "contract")
+            .find(|b| b.doc.ends_with(recipe) && b.is_app())
             .expect(recipe);
         std::fs::write(&path, &block.body).unwrap();
         (recipe, contract::compile_path_all_warned(&path, false))
