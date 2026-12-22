@@ -212,6 +212,8 @@ impl SwiftHooks {
         &mut self,
         app_dir: &Path,
         simulator: bool,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
         header: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
@@ -223,8 +225,15 @@ impl SwiftHooks {
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
         header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
-        sources.swift(self.gestures, "motion/AppleReorder");
-        sources.swift(self.gestures, "swift/GestureBridge");
+        if self.gestures {
+            sources.swift(true, "motion/GestureEvents");
+            if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
+                sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            } else {
+                sources.swift(true, "motion/NoReorder");
+            }
+            sources.swift(true, "swift/GestureBridge");
+        }
         self.row_raster = self.row_recycle
             && enabled(
                 app_dir,
