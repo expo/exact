@@ -49,6 +49,37 @@ fn one_a_held_run_writes_the_digest_the_browser_pins() -> Check {
     Ok(())
 }
 
+/// `--hash` counts the frames of the tick a run from a save repeats.
+#[test]
+fn one_a_held_run_from_a_save_reports_the_repeated_tick_in_its_frames() -> Check {
+    let mut world = world()?;
+    world.session.advance(20)?;
+    let save = world.session.save()?;
+    let path = std::env::temp_dir().join(format!("exact-heard-{}.save", std::process::id()));
+    std::fs::write(&path, save).map_err(|e| e.to_string())?;
+    let options = Options {
+        title: "Sounding",
+        start: start().consumer(|run, reader| consumer(&sounds(), run, reader)),
+        bindings: None,
+        size: [160.0, 120.0],
+    };
+    let command = Command {
+        held: true,
+        ticks: 2,
+        load: Some(path.clone()),
+        ..Command::default()
+    };
+    let ran = held::run(&options, &command);
+    std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    let (world, drawn) = ran?;
+    let sound = drawn.sound.unwrap_or_default();
+    ensure!(
+        world.sim().tick().0 == 22 && sound.ends_with(" 2400 frames at 48000 Hz"),
+        "two ticks from tick 20 wrote {sound:?}"
+    );
+    Ok(())
+}
+
 /// The sounding game through the window's loop at a display's instants, a held
 /// player on a recording of `format`: the frames it renders are the offline
 /// mixer's for the batches the encoder made at the same instants, in the player's

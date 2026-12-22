@@ -38,15 +38,15 @@ mod handoff;
 pub mod ring;
 mod system;
 
-pub use device::{Format, Make, Output, Recorder, Tape, Told};
+pub use device::{Format, Make, NewPlay, Output, Recorder, Tape, Told};
 pub use exact_game_audio_player::{Count, Player};
 pub use exact_game_sound::Sound;
 pub use handoff::{Callback, Counts, Event};
 pub use system::{Cpal, Lost, Platform, System, BLOCK};
 
-use exact_game_audio::{Audio, BusId};
+use exact_game_audio::{tick_length, Audio, BusId};
 use exact_game_audio_player::output::OutputVolume;
-use exact_game_core::Sim;
+use exact_game_core::{Sim, Tick};
 use exact_game_native::{Consume, Consumer, Run, Wake};
 use exact_game_session::{Reader, Unread};
 use handoff::{commands, Handed, Link};
@@ -108,6 +108,8 @@ pub enum Seed {
     Silent,
     /// The callback swaps left and right.
     Swapped,
+    /// A recording from a save counts the repeated tick as new play.
+    Unmarked,
 }
 
 pub(crate) fn none() -> String {
@@ -258,6 +260,21 @@ impl Heard {
         while recording.call(HELD_BLOCK, &mut |_| {}) && self.counts.player(Count::Idle) == idle {}
     }
 
+    /// Marks a recording's new play, after its first batch: the ticks from `end` on.
+    /// The frames before it are computed, as a paused player has yet to render them.
+    fn mark(&self, end: u64) {
+        let (Some(recording), Some(queue)) = (&self.recording, &self.queue) else {
+            return;
+        };
+        if let (Some(rate), None) = (queue.rate, queue.link.refused.get()) {
+            let last = end.checked_sub(1).filter(|_| !self.is(Seed::Unmarked));
+            let frames = last.map_or(0, |t| tick_length(Tick(t), rate, self.hz) as u64);
+            let tick = Tick(end);
+            let mut tape = recording.tape();
+            tape.new_play.get_or_insert(NewPlay { tick, frames });
+        }
+    }
+
     /// Closes the output and the stream: the next open begins a history.
     fn close(&mut self) {
         self.output.close();
@@ -321,7 +338,8 @@ impl Heard {
         if sent {
             queue.commands += n;
             self.counts.handed(n);
-            return self.play_out();
+            self.play_out();
+            return self.mark(end);
         }
         self.counts.count(Event::Full);
         if let (false, Some(rate)) = (gap, queue.rate) {

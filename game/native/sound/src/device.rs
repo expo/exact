@@ -8,6 +8,7 @@
 //! tells; and it wakes the world's loop, at rest too.
 use crate::Callback;
 use exact_game_audio_player::Player;
+use exact_game_core::Tick;
 use exact_game_native::Wake;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -49,6 +50,17 @@ pub trait Output {
     fn wake_by(&mut self, wake: Wake);
 }
 
+/// Where a recording's new play begins. A history first renders the last completed
+/// tick again: a run from a save at tick 30 repeats tick 29, and a new game nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewPlay {
+    /// The first new tick: the save's own, unless the output opened later.
+    pub tick: Tick,
+    /// The repeated tick's length. When [`Tape::keep`] was set before the first
+    /// batch, new play begins at `kept[frames * channels]`.
+    pub frames: u64,
+}
+
 /// What a recording holds: the format an open finds (none: no output), the
 /// callback, whether it is paused, the frames asked of it.
 #[derive(Default)]
@@ -64,6 +76,10 @@ pub struct Tape {
     /// Keep what each call's player rendered, of each call's frames.
     pub keep: bool,
     pub kept: Vec<f32>,
+    /// Where new play begins, once a batch has been sent and not refused. Only
+    /// [`Heard`](crate::Heard) on the held clock sets it, for its first batch. A
+    /// load or a rewind during the recording repeats another tick, unmarked.
+    pub new_play: Option<NewPlay>,
     /// A callback whose output closed: it is still asked for frames until the
     /// next open completes, as a stream runs until its thread stops it.
     closing: Option<Callback>,
