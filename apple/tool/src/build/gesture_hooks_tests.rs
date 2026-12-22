@@ -235,3 +235,47 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
         );
     }
 }
+
+#[test]
+fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    let outer = r#"box-shadow="0 4px 12px #000000""#;
+    let inset = r#"box-shadow="inset 0 4px 12px #000000""#;
+    let conditional = r#"box-shadow=(on ? "none" : "0 4px 12px #000000")"#;
+    let motion = r#"animation="away 1s linear infinite""#;
+    for (shadow, animation, reloadable, expected) in [
+        ("", motion, false, false),
+        (outer, "", false, false),
+        (inset, motion, false, false),
+        (outer, motion, false, true),
+        (conditional, motion, false, true),
+        ("", "", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes away:
+  0%, 100% translate="140px 0"
+component App:
+  state on = false
+  view:
+    column width=80 height=80 {shadow} {animation}
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("ShadowKeyframes.swift")),
+            expected,
+            "{shadow} {animation} reloadable={reloadable}"
+        );
+    }
+}
