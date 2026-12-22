@@ -1352,8 +1352,8 @@
         "field-compares-live-bytes"
       ],
       "infrastructure": false,
-      "find": "  func writeTextInput(_ id: UInt32, _ input: TextInputView, _ live: String, _ value: String) {\n    guard live != value else { return }\n    worked(\"field-write\", id)\n",
-      "replace": "  func writeTextInput(_ id: UInt32, _ input: TextInputView, _ live: String, _ value: String) {\n    guard\n      live != value || (seeded(\"field-compares-live-bytes\") && !live.utf8.elementsEqual(value.utf8))\n    else { return }\n    worked(\"field-write\", id)\n"
+      "find": "      if let previous, live == value, !live.utf8.elementsEqual(previous.utf8) { return }\n",
+      "replace": "      if let previous, live == value, !live.utf8.elementsEqual(previous.utf8), !seeded(\"field-compares-live-bytes\") { return }\n"
     },
     {
       "file": "Field.swift",
@@ -1445,8 +1445,8 @@
         "field-skips-bound-change"
       ],
       "infrastructure": false,
-      "find": "    guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }\n    fieldValues[id] = value\n",
-      "replace": "    guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }\n    if fieldValues[id] != nil && seeded(\"field-skips-bound-change\") { return }\n    fieldValues[id] = value\n"
+      "find": "    guard previous?.utf8.elementsEqual(value.utf8) != true else { return }\n    fieldValues[id] = value\n",
+      "replace": "    guard previous?.utf8.elementsEqual(value.utf8) != true else { return }\n    if previous != nil && seeded(\"field-skips-bound-change\") { return }\n    fieldValues[id] = value\n"
     },
     {
       "file": "Field.swift",

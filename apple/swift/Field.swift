@@ -275,7 +275,7 @@ extension SessionView: UITextFieldDelegate {
     return input.textInputText
   }
   func writeTextInput(_ id: UInt32, _ input: TextInputView, _ live: String, _ value: String) {
-    guard live != value else { return }
+    guard !live.utf8.elementsEqual(value.utf8) else { return }
     worked("field-write", id)
     if fieldCompletion(input, .cancel) { discardFieldDraft(id, retainingCapture: false) }
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
@@ -435,7 +435,8 @@ extension SessionView: UITextFieldDelegate {
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)
-    guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }
+    let previous = fieldValues[id]
+    guard previous?.utf8.elementsEqual(value.utf8) != true else { return }
     fieldValues[id] = value
     let replacesDraft = !fieldCompletion(input, .assignment)
     if input.markedTextRange != nil {
@@ -452,7 +453,10 @@ extension SessionView: UITextFieldDelegate {
     if dirtyFields[id] != nil {
       dirtyFields[id] = .some(nil)
     } else {
-      writeTextInput(id, input, readTextInput(id, input), value)
+      let live = readTextInput(id, input)
+      // UIKit may already hold an equivalent edit it hasn't delivered.
+      if let previous, live == value, !live.utf8.elementsEqual(previous.utf8) { return }
+      writeTextInput(id, input, live, value)
     }
   }
   @objc func edit(_ field: UITextField) {

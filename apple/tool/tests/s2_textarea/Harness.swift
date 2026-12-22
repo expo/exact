@@ -828,6 +828,7 @@ struct TextAreaProbeMain {
       area.text == "a🌴az" && area.selectedRange == NSRange(location: 1, length: 3),
       "live replacement must preserve the selection over the new text")
     check(host.posts.count == beforeLive + 1, "refused replacements must not post")
+    host.settleFields()
     s.header.revision = 0x1_0000_0004
     for id: UInt32 in [1, 2] {
       let field = host.views[id] as! any TextInputView
@@ -881,6 +882,24 @@ struct TextAreaProbeMain {
       send(valid)
       s.inertIds.remove(id)
       check(current() == caret && field.textInputText == "a🌊z", "protected selection")
+
+      if field is UITextView {
+        check(field.resignFirstResponder(), "textarea kept focus before assignment")
+      }
+      s.texts[id] = "か\u{3099}X"
+      host.fieldFace(id)
+      check(
+        field.markedTextRange == nil
+          && field.textInputText.utf16.elementsEqual([0x304B, 0x3099, 0x58]),
+        "missing decomposed kana in editor \(id)")
+      s.texts[id] = "がX"
+      host.fieldFace(id)
+      send([(2, id)] + range(1, 2))
+      check(
+        field.isFirstResponder && field.textInputText.utf16.elementsEqual([0x304C, 0x58])
+          && field.selectedTextRange.flatMap { field.text(in: $0) } == "X",
+        "normalizing kana must select X at 1..<2 in editor \(id)")
+
       field.setMarkedText("仮", selectedRange: NSRange(location: 1, length: 0))
       let composing = current()
       send(range(0, 0))

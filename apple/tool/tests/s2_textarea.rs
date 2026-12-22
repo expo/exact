@@ -346,12 +346,26 @@ fn seeded_sources(
     editor(
         "Field.swift",
         "input",
-        "guard live != value else { return }",
-        "guard $active || live != value else { return }",
+        "guard !live.utf8.elementsEqual(value.utf8) else { return }",
+        "guard $active || !live.utf8.elementsEqual(value.utf8) else { return }",
         ("rewrite", "rewrote the mixed textarea value on commit"),
         (
             "field-rewrite",
             "rewrote the mixed single-line value on commit",
+        ),
+    );
+    editor(
+        "Field.swift",
+        "input",
+        "!live.utf8.elementsEqual(value.utf8)",
+        "($active ? live != value : !live.utf8.elementsEqual(value.utf8))",
+        (
+            "kana",
+            "normalizing kana must select X at 1..<2 in editor 2",
+        ),
+        (
+            "field-kana",
+            "normalizing kana must select X at 1..<2 in editor 1",
         ),
     );
     editor(
