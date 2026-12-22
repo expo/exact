@@ -3,7 +3,7 @@
 `transition` handles changes; `keyframes` and `animation` handle entrances or loops;
 `-exact-exit-animation` for removal, `-exact-layout-transition` for layout.
 
-**Targets** Web, iOS
+**Targets** Web, iOS. The web skips exit and layout animations.
 
 ```contract
 keyframes rise
@@ -56,7 +56,6 @@ component App
   `transition="scale 150ms ease"` on the node. Paint and hits grow; layout stays fixed.
   Leaving restores it.
 - **Keyframes:** literals or app `fn` on constants.
-- The web accepts exit and layout transitions but skips the motion.
 - **Exit:** an `if` arm or `for` row leaves layout at once, inert; siblings use their layout
   transitions. The exit must end. Unsupported in a screen being popped, and on Linux.
 - **Layout:** moves/resizes the surface; children jump, unscaled.
@@ -99,7 +98,7 @@ component App
 When both sizes belong to one screen, keep the box mounted. This version
 animates the same box in both directions.
 
-**Targets** Web, iOS, Android
+**Targets** Web, iOS, Android. The web changes the size without animating it.
 
 ```contract
 style Resize

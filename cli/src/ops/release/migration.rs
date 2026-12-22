@@ -87,37 +87,37 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
         let start = steps.len();
         if after.contains("@exact/") {
             for d in session.check_path_source(&path, &after).diagnostics {
-                let id = d.error.id;
-                if id == "contract-use-standard-unavailable"
-                    || id == "contract-module-stream-unsupported"
+                if d.error.id == "contract-use-standard-unavailable"
+                    || d.error.id == "contract-module-stream-unsupported"
                 {
                     let reason = d.error.message;
                     steps.push(format!("{file}: unavailable in the beta. {reason}"));
                 }
             }
         }
-        if let Ok(app) = contract_syntax::parse(&after) {
-            let names = contract_syntax::scope::summary(&app).sources;
-            let midi = ["exactMIDI", "requestMIDIAccess", "sendMIDI"];
+        if let Ok(mut app) = contract_syntax::parse(&after) {
+            let mut music = !app.sounds.is_empty();
+            let reads = ["exactTransport", "exactMIDI"];
             let sampler = ["playSound", "playSounds", "stopSounds", "setSounds"];
-            if !app.sounds.is_empty()
-                || app.components.iter().any(|c| !c.sequences.is_empty())
-                || names.contains("exactTransport")
-                || midi.into_iter().any(|name| names.contains(name))
-                || sampler.into_iter().any(|name| names.contains(name))
-            {
+            let midi = ["requestMIDIAccess", "sendMIDI"];
+            for c in app.components.iter_mut().chain(&mut app.members) {
+                let names = contract_syntax::scope::component_source_sites(c, |name| {
+                    music |= sampler.contains(&name) || midi.contains(&name);
+                });
+                music |= !c.sequences.is_empty() || reads.iter().any(|&s| names.contains_key(s));
+            }
+            if music {
                 steps.push(format!("{file}: the sampler, transport, MIDI and sequence playback are unavailable in the beta. Keep these features on Exact 2."));
             }
         }
-        if steps.len() == start {
-            if after == source {
-                steps.push(format!("{file}: unchanged"));
-            } else {
-                steps.push(format!("{file}: ready for `exact migrate --write`."));
-            }
-        }
-        if after != source {
+        let status = if after == source {
+            "unchanged"
+        } else {
             edits.push((path, source, after));
+            "ready for `exact migrate --write`."
+        };
+        if steps.len() == start {
+            steps.push(format!("{file}: {status}"));
         }
     }
     if has_tasks {

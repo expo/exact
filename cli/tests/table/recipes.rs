@@ -22,43 +22,7 @@ fn recipe_targets() {
         .iter()
         .filter(|p| p.extension().is_some_and(|ext| ext == "md"))
     {
-        let blocks = examples::read(doc, doc);
-        let parts: Vec<_> = blocks
-            .iter()
-            .filter_map(|b| Some((b.check.as_deref()?, b.body.as_str())))
-            .collect();
-        let mut assembled = false;
-        for block in &blocks {
-            if !matches!(block.info.as_str(), "contract" | "contract app.contract") {
-                continue;
-            }
-            let source = match block.check.as_deref() {
-                Some("app") if !assembled => {
-                    assembled = true;
-                    let (app, errors) = examples::assemble(&parts);
-                    assert!(errors.is_empty(), "{}: {errors:?}", block.at());
-                    app
-                }
-                Some(_) => continue,
-                None => block.body.clone(),
-            };
-            let dir = recipe_app(&blocks, block, &source);
-            for host in &block.targets {
-                let out = exact_cli::run(
-                    &["check".into(), host.clone(), "app.contract".into()],
-                    &dir.0,
-                );
-                checked += 1;
-                if out.exit_code != 0 {
-                    let messages = out
-                        .findings
-                        .iter()
-                        .map(|d| d.message.as_str())
-                        .collect::<Vec<_>>();
-                    failures.push(format!("{} on {host}: {}", block.at(), messages.join(", ")));
-                }
-            }
-        }
+        checked += check_recipe(&examples::read(doc, doc), &mut failures);
     }
     assert!(checked > 0);
     assert!(
@@ -67,6 +31,83 @@ fn recipe_targets() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn indented_apps_use_named_targets_or_all_three_beta_targets() {
+    let doc = r#"  ```contract
+  component App
+    state playing = false
+    sequence groove when playing
+      play([], bpm=120)
+    view
+      text "Drums"
+  ```
+
+1. **Targets** iOS
+
+    ~~~contract
+    component App
+      view
+        text "Title"
+    ~~~
+"#;
+    let blocks = examples::parse(doc, Path::new("sequencer.md"));
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0].targets, ["web", "ios", "android"]);
+    assert_eq!(blocks[1].targets, ["ios"]);
+    contract::compile(&blocks[0].body).unwrap();
+    let mut failures = Vec::new();
+    assert_eq!(check_recipe(&blocks, &mut failures), 4);
+    assert_eq!(failures.len(), 3, "{failures:?}");
+    for (host, failure) in blocks[0].targets.iter().zip(failures) {
+        assert!(
+            failure.starts_with(&format!("sequencer.md:1 on {host}:"))
+                && failure.contains("sequence"),
+            "{failure}"
+        );
+    }
+}
+
+fn check_recipe(blocks: &[Block], failures: &mut Vec<String>) -> usize {
+    let mut checked = 0;
+    let parts: Vec<_> = blocks
+        .iter()
+        .filter_map(|b| Some((b.check.as_deref()?, b.body.as_str())))
+        .collect();
+    let mut assembled = false;
+    for block in blocks {
+        if !matches!(block.info.as_str(), "contract" | "contract app.contract") {
+            continue;
+        }
+        let source = match block.check.as_deref() {
+            Some("app") if !assembled => {
+                assembled = true;
+                let (app, errors) = examples::assemble(&parts);
+                assert!(errors.is_empty(), "{}: {errors:?}", block.at());
+                app
+            }
+            Some(_) => continue,
+            None => block.body.clone(),
+        };
+        let dir = recipe_app(blocks, block, &source);
+        for host in &block.targets {
+            let out = exact_cli::run(
+                &["check".into(), host.clone(), "app.contract".into()],
+                &dir.0,
+            );
+            checked += 1;
+            if out.exit_code != 0 {
+                let messages = out
+                    .findings
+                    .iter()
+                    .map(|d| d.message.as_str())
+                    .collect::<Vec<_>>();
+                failures.push(format!("{} on {host}: {}", block.at(), messages.join(", ")));
+            }
+        }
+    }
+    checked
 }
 
 fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {

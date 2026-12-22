@@ -27,90 +27,132 @@ impl Block {
     }
 }
 
-/// The fenced blocks of every document, in order. A heading outside a fence
-/// ends a section, so a `ts` block never pairs with an earlier section's
-/// Contract. A `ts` block after a split app's marked blocks pairs with the
-/// app they assemble, not with the last fragment.
+/// A fence can start up to three spaces into a block, including a list item.
+/// Remember each item's content column across blank lines and nested lists.
+fn content<'a>(line: &'a str, lists: &mut Vec<usize>) -> &'a str {
+    let mut text = line.trim_start_matches(' ');
+    if text.is_empty() {
+        return text;
+    }
+    lists.retain(|&column| column <= line.len() - text.len());
+    loop {
+        if line.len() - text.len() > lists.last().copied().unwrap_or(0) + 3 {
+            return "";
+        }
+        let after_number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = if after_number == text {
+            text.strip_prefix(['-', '*', '+'])
+        } else {
+            after_number.strip_prefix(['.', ')'])
+        };
+        let Some(item) = rest.and_then(|s| s.strip_prefix(' ')) else {
+            return text;
+        };
+        text = item.trim_start_matches(' ');
+        lists.push(line.len() - text.len());
+    }
+}
+
+fn fence(line: &str) -> Option<(&str, &str)> {
+    let ch = line.chars().next()?;
+    if !matches!(ch, '`' | '~') {
+        return None;
+    }
+    let info = line.trim_start_matches(ch);
+    let width = line.len() - info.len();
+    (width >= 3 && !(ch == '`' && info.contains('`'))).then(|| (&line[..width], info.trim()))
+}
+
 pub(crate) fn read(doc: &Path, shown: &Path) -> Vec<Block> {
+    parse(&std::fs::read_to_string(doc).unwrap(), shown)
+}
+
+/// The fenced blocks of a document, in order. A heading ends the section
+/// that pairs TypeScript and Forma with Contract. A Targets line applies
+/// until the next one. Without a label every app gets all three beta targets.
+pub(crate) fn parse(text: &str, shown: &Path) -> Vec<Block> {
     let mut out = Vec::new();
-    let text = std::fs::read_to_string(doc).unwrap();
     let mut targets = vec!["web".into(), "ios".into(), "android".into()];
-    let mut open: Option<(usize, String, String)> = None;
     let mut contract: Option<String> = None;
     let mut design: Option<String> = None;
     let mut marker: Option<String> = None;
-    let mut pending: Option<String> = None;
     let mut split: Vec<(String, String)> = Vec::new();
     let mut after_split = false;
-    for (index, line) in text.lines().enumerate() {
-        match &mut open {
-            Some((start, info, body)) => {
-                if line.trim() == "```" {
-                    let mut block = Block {
-                        doc: shown.to_owned(),
-                        targets: targets.clone(),
-                        line: *start,
-                        info: std::mem::take(info),
-                        body: std::mem::take(body),
-                        contract: contract.clone(),
-                        design: design.clone(),
-                        check: pending.take(),
-                    };
-                    if block.info == "ts" && after_split {
-                        let parts: Vec<(&str, &str)> = split
-                            .iter()
-                            .map(|(c, b)| (c.as_str(), b.as_str()))
-                            .collect();
-                        block.contract = Some(assemble(&parts).0);
-                    }
-                    if block.info == "forma" {
-                        design = Some(block.body.clone());
-                    }
-                    if block.info == "contract" {
-                        contract = Some(block.body.clone());
-                        after_split = block.check.is_some();
-                        if let Some(check) = &block.check {
-                            split.push((check.clone(), block.body.clone()));
-                        }
-                    }
-                    out.push(block);
-                    open = None;
-                } else {
-                    body.push_str(line);
-                    body.push('\n');
-                }
+    let mut lists = Vec::new();
+    let mut lines = text.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let start = content(line, &mut lists);
+        let Some((delimiter, info)) = fence(start) else {
+            marker = start
+                .trim_end()
+                .strip_prefix("<!-- check:")
+                .and_then(|rest| rest.strip_suffix("-->"))
+                .map(|m| m.trim().to_string());
+            if let Some(label) = start.strip_prefix("**Targets** ") {
+                let list = label.split(". ").next().unwrap();
+                targets = list.split(", ").map(str::to_ascii_lowercase).collect();
+                assert!(
+                    targets.iter().all(|t| matches!(
+                        t.as_str(),
+                        "web" | "ios" | "android" | "macos" | "linux"
+                    )),
+                    "{}: bad targets {list}",
+                    shown.display()
+                );
             }
-            None => {
-                if let Some(info) = line.strip_prefix("```") {
-                    pending = marker.take();
-                    open = Some((index + 1, info.trim().to_string(), String::new()));
-                } else {
-                    marker = line
-                        .trim()
-                        .strip_prefix("<!-- check:")
-                        .and_then(|rest| rest.strip_suffix("-->"))
-                        .map(|m| m.trim().to_string());
-                    if let Some(list) = line.strip_prefix("**Targets** ") {
-                        targets = list.split(", ").map(str::to_ascii_lowercase).collect();
-                        assert!(
-                            targets.iter().all(|t| matches!(
-                                t.as_str(),
-                                "web" | "ios" | "android" | "macos" | "linux"
-                            )),
-                            "{}: bad targets {list}",
-                            shown.display()
-                        );
-                    }
-                    if line.starts_with('#') {
-                        contract = None;
-                        design = None;
-                        after_split = false;
-                    }
-                }
+            if start.starts_with('#') {
+                contract = None;
+                design = None;
+                after_split = false;
+            }
+            continue;
+        };
+        let indent = line.len() - start.len();
+        let mut body = String::new();
+        loop {
+            let (_, row) = lines
+                .next()
+                .unwrap_or_else(|| panic!("{}:{}: unclosed fence", shown.display(), index + 1));
+            let trimmed = row.trim_start_matches(' ');
+            let spaces = row.len() - trimmed.len();
+            if spaces <= lists.last().copied().unwrap_or(0) + 3
+                && fence(trimmed)
+                    .is_some_and(|(end, tail)| end.starts_with(delimiter) && tail.is_empty())
+            {
+                break;
+            }
+            body.push_str(&row[spaces.min(indent)..]);
+            body.push('\n');
+        }
+        let mut block = Block {
+            doc: shown.to_owned(),
+            targets: targets.clone(),
+            line: index + 1,
+            info: info.to_owned(),
+            body,
+            contract: contract.clone(),
+            design: design.clone(),
+            check: marker.take(),
+        };
+        if info == "ts" && after_split {
+            let parts: Vec<(&str, &str)> = split
+                .iter()
+                .map(|(c, b)| (c.as_str(), b.as_str()))
+                .collect();
+            block.contract = Some(assemble(&parts).0);
+        }
+        if info == "forma" {
+            design = Some(block.body.clone());
+        }
+        if info == "contract" {
+            contract = Some(block.body.clone());
+            after_split = block.check.is_some();
+            if let Some(check) = &block.check {
+                split.push((check.clone(), block.body.clone()));
             }
         }
+        out.push(block);
     }
-    assert!(open.is_none(), "{}: unclosed fence", shown.display());
     out
 }
 

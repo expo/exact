@@ -210,6 +210,8 @@ fn migration_distinguishes_beta_support_from_syntax_edits() {
         "exact migrate --from-exact2",
         &[
             ("beat.contract", music),
+            ("app.contract", b"shape Title\n  title: string\ncomponent App\n  resource info = playSound() as shape Title\n  view\n    text info.title\n"),
+            ("app.ts", b"export function playSound() { return { title: 'Song title' }; }\n"),
             ("midi.contract", b"component App:\n  action connect:\n    requestMIDIAccess()\n  view:\n    button \"Connect\" press=connect\n"),
             ("sequence.contract", b"component App\n  state on = false\n  sequence groove when on\n    play([], bpm=120)\n  view\n    text \"Drums\"\n"),
             ("timed.contract", b"component App\n  action hit\n    playSound(\"assets/kick.wav\", at=performanceNow() + 100)\n  view\n    button \"Kick\" press=hit\n"),
@@ -223,6 +225,7 @@ fn migration_distinguishes_beta_support_from_syntax_edits() {
     let steps = out.result["checklist"].as_array().unwrap();
     for (file, reason) in [
         ("beat", "transport"),
+        ("app", "ready"),
         ("midi", "MIDI"),
         ("sequence", "sequence playback"),
         ("timed", "sampler"),
@@ -237,7 +240,7 @@ fn migration_distinguishes_beta_support_from_syntax_edits() {
             .find(|s| s.starts_with(&format!("{file}.contract:")))
             .unwrap();
         assert!(step.contains(reason), "{step}");
-        if !matches!(file, "text" | "copy") {
+        if !matches!(file, "app" | "text" | "copy") {
             assert!(
                 step.contains("unavailable in the beta") && !step.contains("ready"),
                 "{step}"
