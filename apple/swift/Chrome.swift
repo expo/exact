@@ -675,6 +675,8 @@ extension SessionView {
   ) -> ExactSceneChrome? {
     let row = chrome(node)
     if !arrangementOwnsBar(self, c) {
+      // UIKit reads both settings when it installs a stack or begins a push.
+      if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }
       c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never
     }
     syncBlankLargeTitle(self, c, node)

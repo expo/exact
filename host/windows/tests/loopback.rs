@@ -600,6 +600,26 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             {"role":"assistant", "content":"Ocha"}
         ]})
     );
+    let (x, y) = point(&app, "save-chat");
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    press(&mut app, "export-format");
+    let note_ready = |app: &Display<Session>| app.host.find("save-markdown").is_some();
+    wait(&mut app, "one note", &note_ready);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert!(saved.try_recv().is_err(), "held press changed format");
+    let save_note = |app: &mut Display<Session>| {
+        let (x, y) = point(app, "save-markdown");
+        for event in [Input::Down(x, y), Input::Up(x, y)] {
+            app.dispatch(event, show).unwrap();
+        }
+        saved.try_recv().unwrap()
+    };
+    let first = format!("## You\n\n{question}\n\n## Assistant\n\nOcha\n");
+    assert_eq!(save_note(&mut app), ("Exchange.md".into(), first.clone()));
+    press(&mut app, "export-scope");
+    wait(&mut app, "all messages in a note", &note_ready);
+    let both = format!("{first}\n## You\n\nSay more\n\n## Assistant\n\nGreen tea\n");
+    assert_eq!(save_note(&mut app), ("Conversation.md".into(), both));
     press(&mut app, "cancel-export");
     preview(&mut app, "save-chat");
     assert_eq!(app.host.text("answer-1").as_deref(), Some("Green tea"));

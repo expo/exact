@@ -824,8 +824,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "short_sheet",
-            "sheet ? snapshot?.role(id) == .list : !viewportCover",
-            "!sheet && !viewportCover",
+            "sheet || !viewportCover",
+            "!viewportCover",
             "sheet list tracked the collapsed safe top",
         ),
         (
