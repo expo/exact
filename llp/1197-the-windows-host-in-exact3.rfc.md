@@ -209,6 +209,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
+  Include the selected name in the accessible labels of **Open**,
+  **Preview**, **Hide**, **Clear** and **Copy name** for one item.
+  When a keyboard step leaves focus on **Preview**, include
+  the file's byte count. Name each ordinary row with its folder status,
+  byte count or unavailability. Keep the matching line and excerpt
+  in the accessible name of a text result.
+  [Check the labels after moving focus](../host/windows/tests/files/selection.rs).
   In the page list, extend a selection with Shift and Up, Down,
   Home or End. Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
