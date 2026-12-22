@@ -409,8 +409,8 @@ fn cargo_metadata(recipe: &[String], loader: &[PathBuf]) -> Result<Metadata> {
     for config in resolution_configs(recipe).filter(|config| *config != RELEASE_CONFIG) {
         args.extend(strings(&["--config", config]));
     }
-    let mut metadata: Metadata = serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)
-        .map_err(|error| error.to_string())?;
+    let mut metadata: Metadata =
+        serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)?;
     for package in &mut metadata.packages {
         for target in &mut package.targets {
             let path = &target.src_path;
@@ -1110,7 +1110,7 @@ pub(super) fn settings(
         frame(&mut hash, identity.as_bytes());
     }
     let sdk_settings = Path::new(&sdk_path).join("SDKSettings.json");
-    frame(&mut hash, &read(&sdk_settings).map_err(|e| e.to_string())?);
+    frame(&mut hash, &read(&sdk_settings)?);
     let mut vars: Vec<_> = std::env::vars_os().collect();
     vars.sort_unstable();
     for (name, value) in vars {

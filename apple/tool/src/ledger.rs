@@ -22,7 +22,7 @@ const RESOURCE: &str = "resource:";
 pub fn of_bundle(map: &Path, bundle: &Path, executable: &Path) -> Result<Ledger> {
     // The linker writes literal-string bytes into the map without UTF-8 escaping.
     let bytes = fs::read(map).map_err(|e| format!("read {}: {e}", map.display()))?;
-    let size = fs::metadata(executable).map_err(|e| e.to_string())?.len();
+    let size = fs::metadata(executable)?.len();
     let app_module = bundle_scene_module(bundle);
     let mut ledger = of_link_map_for_module(&bytes, size, app_module.as_deref())?;
     resources(bundle, bundle, executable, &mut ledger)?;
@@ -44,13 +44,13 @@ fn resources(
     executable: &Path,
     ledger: &mut Ledger,
 ) -> Result<()> {
-    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
         if path.is_dir() {
             resources(&path, bundle, executable, ledger)?;
         } else if path != executable {
             let name = path.strip_prefix(bundle).map_err(|e| e.to_string())?;
-            let bytes = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+            let bytes = fs::metadata(&path)?.len();
             ledger.insert(format!("{RESOURCE}{}", name.display()), bytes);
         }
     }

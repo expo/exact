@@ -260,7 +260,7 @@ pub fn test_request(request: &Request) -> Outcome {
 pub fn qualify() -> Result<Outcome> {
     let path = root().join("target/skelios/qualification-envelope.json");
     if path.exists() {
-        fs::remove_file(&path).map_err(|e| e.to_string())?;
+        fs::remove_file(&path)?;
     }
     let output = tool_command(SUITE[0])
         .args(&SUITE[1..])

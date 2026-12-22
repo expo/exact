@@ -560,8 +560,7 @@ impl Selected {
                 let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
                 if self.bodies.is_some() {
-                    let deps = fs::read_to_string(archive.with_extension("d"))
-                        .map_err(|e| e.to_string())?;
+                    let deps = fs::read_to_string(archive.with_extension("d"))?;
                     let source = out.join("core-links.rs");
                     reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
                         || fs::read_to_string(source).ok() != self.links =>
@@ -842,7 +841,7 @@ fn core_links(out: &Path, source: &str) -> Result<String> {
     let path = out.join("core-links.rs");
     // Cargo tracks this include! by timestamp. Keep an unchanged archive fresh.
     if fs::read(&path).as_deref().ok() != Some(source.as_bytes()) {
-        fs::write(&path, source).map_err(|e| e.to_string())?;
+        fs::write(&path, source)?;
     }
     Ok(archive_path(&path)?.to_owned())
 }
@@ -1033,7 +1032,7 @@ pub fn build_target_dynamic_core_archive(
     let piece = "inputs";
     let catalogue = "rust-vectors-admission-images";
     let (_, library) = admit(true, catalogue, piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out)?;
     let directory = out.join(DYNAMIC_DIRECTORY);
     let mut cfgs = vec!["exact_no_scene_colours"];
     if target.ends_with("-darwin") {
@@ -1059,7 +1058,7 @@ pub fn build_target_core_archive(
     links_source: Option<&str>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out)?;
     let (cargo, args) = archive_command(out, plan, links_source)?;
     run_archive(cargo, &args, library)
 }
