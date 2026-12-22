@@ -104,6 +104,7 @@ impl Face {
 pub(crate) enum Event {
     Edit(Edit),
     Submit(Field, u64, u64),
+    Find(Field, u64, u64, bool),
     Route(Field, Input),
 }
 
@@ -116,6 +117,9 @@ pub(crate) const LIMIT: usize = 1 + cfg!(feature = "paired-fields") as usize;
 
 pub(crate) fn mount<C: Sources>(host: &Host<C>) -> Result<[Option<Entry>; LIMIT], String> {
     let mut entries: [Option<Entry>; LIMIT] = Default::default();
+    if C::FIND_KEYS && (C::INPUTS != 1 || C::PICKER_SHORTCUT.is_some()) {
+        return Err("FIND_KEYS requires one input without a picker shortcut".into());
+    }
     if C::INPUTS > 0 {
         let snap = host.snapshot();
         let mut fields = snap.reading_order().into_iter().filter(|&id| {
@@ -141,7 +145,7 @@ impl Entry {
             .as_ref()
             .and_then(|p| p.input_mode.as_deref());
         let initial = host.field_text(node);
-        let face = Face::project(
+        let mut face = Face::project(
             snap,
             meta,
             node,
@@ -149,6 +153,12 @@ impl Entry {
             Arc::from(initial),
             mode.map(Keyboard::parse).transpose()?,
         );
+        if C::FIND_KEYS && (face.multiline || face.keyboard != Some(Keyboard::Search)) {
+            return Err("FIND_KEYS requires one single-line input with inputmode=search".into());
+        }
+        if face.multiline {
+            face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
+        }
         let max = face
             .max_length
             .filter(|n| (1..=4096).contains(n))
@@ -217,9 +227,25 @@ impl Entry {
         let edit = match event {
             Event::Edit(edit) => edit,
             Event::Route(_, input) => return self.route(host, input),
+            Event::Find(_, _, revision, shift) => {
+                if C::FIND_KEYS && self.focused(host) && revision == self.accepted {
+                    let held = crate::Held {
+                        shift,
+                        ..Default::default()
+                    };
+                    host.stroke("F3", held, false)?;
+                }
+                return Ok(());
+            }
             Event::Submit(_, _, revision) => {
                 if self.face.submit && self.focused(host) && revision == self.accepted {
-                    host.submit(field.node)?;
+                    if self.face.multiline {
+                        if let Some((_, id)) = C::CTRL_ENTER {
+                            press_button(host, id)?;
+                        }
+                    } else {
+                        host.submit(field.node)?;
+                    }
                 }
                 return Ok(());
             }
@@ -245,6 +271,20 @@ impl Entry {
         self.accepted = edit.revision;
         Ok(())
     }
+}
+
+fn press_button<C: Sources>(host: &mut Host<C>, id: &str) -> Result<(), String> {
+    let Some(frame) = host.presented() else {
+        return Ok(());
+    };
+    let mut matches = frame.controls.iter().filter_map(|control| {
+        let meta = host.companion().nodes.get(&control.node)?;
+        (meta.has_press && meta.id.as_deref() == Some(id)).then_some(control.node)
+    });
+    if let (Some(node), None) = (matches.next(), matches.next()) {
+        host.press(node)?;
+    }
+    Ok(())
 }
 
 impl Targets {
@@ -294,6 +334,13 @@ impl Targets {
         message
     }
 
+    /// Repeat a search after flushing edits through this draft revision.
+    pub fn find_again(&self, field: Field, displayed: u64, revision: u64, back: bool) -> Message {
+        let mut message = self.capture(Input::Tick);
+        message.field = Some(Event::Find(field, displayed, revision, back));
+        message
+    }
+
     /// Capture Enter after flushing edits through this draft revision.
     pub fn submit(&self, field: Field, displayed: u64, revision: u64) -> Message {
         let mut message = self.capture(Input::Tick);
@@ -306,7 +353,9 @@ impl<C: Sources> Display<C> {
     pub(crate) fn deliver_field(&mut self, event: Event, shown: u64) -> Result<(), String> {
         let (field, displayed) = match &event {
             Event::Edit(edit) => (edit.field, edit.displayed),
-            Event::Submit(field, displayed, _) => (*field, *displayed),
+            Event::Submit(field, displayed, _) | Event::Find(field, displayed, _, _) => {
+                (*field, *displayed)
+            }
             Event::Route(field, _) => (*field, shown),
         };
         if displayed > 0 && displayed <= shown {
