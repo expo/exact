@@ -561,10 +561,11 @@ extension SessionView {
       } else {
         let cg = color?.resolvedColor(with: traitCollection).cgColor
         if layer.backgroundColor != cg { layer.backgroundColor = cg }
+        let clip = radius > 0 || clipsTextInk(self, id)
+        if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
       if radius > 0 && layer.cornerCurve != .circular { layer.cornerCurve = .circular }
-      if view is UILabel, layer.masksToBounds != (radius > 0) { layer.masksToBounds = radius > 0 }
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearAccent(self, id)
@@ -940,6 +941,7 @@ private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
 private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
+private func clipsTextInk(_: some UIView, _: UInt32) -> Bool { false }
 
 typealias LayerPaint = (paint: ExactScenePaint, patterns: UInt32, size: CGSize, scheme: Int)
 typealias BorderStroke = (Int, CAShapeLayer, CAShapeLayer) -> Void

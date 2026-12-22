@@ -338,6 +338,29 @@ component App:
 }
 
 #[test]
+fn line_height_ink_is_linked_only_for_explicit_or_reloadable_text() {
+    for (style, expected) in [
+        ("letter-spacing=1", false),
+        (r#"line-height="24px""#, true),
+        (r#"line-height=(tight ? 1 : 1.5)"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state tight = true\n  view:\n    text \"gypsy\" {style}\n"
+        ))
+        .unwrap();
+        for reloadable in [false, true] {
+            let mut sources = Vec::new();
+            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("LineHeight.swift")),
+                expected || reloadable,
+                "{style}, reloadable={reloadable}"
+            );
+        }
+    }
+}
+
+#[test]
 fn markdown_labels_select_native_run_records_and_the_reader() {
     for (markup, expected) in [
         (r#"markup="markdown""#, true),

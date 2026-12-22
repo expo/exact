@@ -140,7 +140,8 @@ enum SceneKernelTextBoxTrim: UInt32 { case none, trimstart, trimend, trimboth }
 enum SceneKernelTextBoxEdge: UInt32 {
   case auto, text, cap, ex, textalphabetic, capalphabetic, exalphabetic
 }
-enum SceneTable: UInt32 { case textstyle, font, fieldinsets }
+enum SceneTable: UInt32 { case textstyle, font, fieldinsets, cliprect }
+struct ExactSceneClipRect {}
 struct ExactSceneFieldInsets {
   var node: UInt32 = 1
   var top: Float = 8, right: Float = 0, bottom: Float = 8, left: Float = 0
@@ -156,8 +157,13 @@ struct ExactSceneNode { var kind: UInt32 = 0 }
 final class Snapshot {
   var style = ExactSceneTextStyle()
   var insets: ExactSceneFieldInsets?
+  var clip: ExactSceneClipRect?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .fieldinsets ? insets as? T : style as? T
+    switch table {
+    case .cliprect: return clip as? T
+    case .fieldinsets: return insets as? T
+    default: return style as? T
+    }
   }
   func text(_ id: UInt32) -> String { "" }
   func parent(_ id: UInt32) -> Int32 { -1 }
@@ -531,19 +537,24 @@ struct MultilineLineHeightMain {
 
   // Compare the last opaque row of the label with a Core Text line placed
   // directly at the expected baseline. Both have the same raster scale.
-  static func inkBottom(_ label: UILabel, _ scale: CGFloat, baseline: CGFloat? = nil) -> CGFloat {
+  static func inkBottom(_ label: UILabel, _ scale: CGFloat, baseline: CGFloat? = nil,
+    lastLine: String? = nil) -> CGFloat {
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     format.preferredRange = .standard
-    let image = UIGraphicsImageRenderer(size: label.bounds.size, format: format).image { renderer in
+    var size = label.bounds.size
+    if lastLine != nil { size.height += ceil(-label.font.descender) }
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
       if let baseline {
         let context = renderer.cgContext
         context.translateBy(x: 0, y: baseline)
         context.scaleBy(x: 1, y: -1)
         context.textMatrix = .identity
         context.textPosition = .zero
-        let text = NSAttributedString(string: "H", attributes: [.font: label.font!])
+        let text = NSAttributedString(string: lastLine ?? "H", attributes: [.font: label.font!])
         CTLineDraw(CTLineCreateWithAttributedString(text), context)
+      } else if lastLine != nil {
+        label.layer.render(in: renderer.cgContext)
       } else {
         label.drawText(in: label.bounds)
       }
@@ -557,6 +568,43 @@ struct MultilineLineHeightMain {
       }
     }
     return 0
+  }
+
+  // Read the composited layer. Drawing text directly into a larger context
+  // misses clipping by the label's backing store.
+  static func descenders() {
+    let scale = UIScreen.main.scale
+    let host = SessionView()
+    let line = "gypsy right"
+    for label in [PlainTypographyLabel(), TypographyLabel()] as [UILabel] {
+      label.numberOfLines = 0
+      label.textColor = .black
+      for size: CGFloat in [48, 24] {
+        let font = UIFont.systemFont(ofSize: size)
+        label.font = font
+        for lines in 1...2 {
+          for height in [size, size + 16] {
+            let text = Array(repeating: line, count: lines).joined(separator: "\n")
+            label.bounds = CGRect(x: 0, y: 0, width: 300, height: CGFloat(lines) * height)
+            label.attributedText = NSAttributedString(string: text,
+              attributes: lineAttributes(font, height, .left))
+            let last = CGFloat(lines - 1) * height + typographyBaseline(font, height)
+            let expected = inkBottom(label, scale, baseline: last, lastLine: line)
+            let actual = inkBottom(label, scale, lastLine: line)
+            check(actual == expected && expected > last,
+              "descenders at \(size)/\(height) on line \(lines) end at \(actual), expected \(expected)")
+            if expected > label.bounds.height {
+              host.snapshot?.clip = ExactSceneClipRect()
+              label.clipsToBounds = clipsTextInk(host, 1)
+              check(inkBottom(label, scale, lastLine: line) == label.bounds.height, "explicit clip")
+              host.snapshot?.clip = nil
+              label.clipsToBounds = clipsTextInk(host, 1)
+              check(inkBottom(label, scale, lastLine: line) == expected, "removed clip")
+            }
+          }
+        }
+      }
+    }
   }
 
   // Compare every line of a label with Core Text drawn on the nearest
@@ -837,6 +885,7 @@ struct MultilineLineHeightMain {
     fractionalAdvances()
     explicitBaselines()
     paintedBaselines()
+    descenders()
     tallerBoxes()
     naturalHeights()
     preformattedPath()
@@ -951,7 +1000,8 @@ fn multiline_line_height_measurement_matches_rendered_label() {
     let box_src = fs::read_to_string(repo_root().join("apple/swift/TextBox.swift")).unwrap();
     let selection =
         fs::read_to_string(repo_root().join("apple/swift/TextSelectionLayout.swift")).unwrap();
-    let typo_src = format!("{typo_src}\n{box_src}\n{selection}");
+    let ink = fs::read_to_string(repo_root().join("apple/fonts/LineHeight.swift")).unwrap();
+    let typo_src = format!("{typo_src}\n{box_src}\n{selection}\n{ink}");
     fs::write(&typo_path, &typo_src).unwrap();
     fs::write(&ts_path, &ts_src).unwrap();
     fs::write(&harness_path, HARNESS).unwrap();
@@ -969,6 +1019,11 @@ fn multiline_line_height_measurement_matches_rendered_label() {
     );
 
     for (find, replace, failure_text) in [
+        (
+            "guard extra > 0 else",
+            "guard extra < 0 else",
+            "FAIL: descenders",
+        ),
         (
             "if fit > 0, content.height - fit > tolerance {",
             "if fit > 0, false {",

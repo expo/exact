@@ -105,14 +105,9 @@ pub(super) fn text_sources(
             sources.push(root().join("apple/scene/MarkdownWire.swift"));
             sources.push(root().join("apple/fonts/MarkdownText.swift"));
         }
-        sources.swift(
-            reloadable
-                || plan
-                    .bindings
-                    .iter()
-                    .any(|b| b.is_style(exact_schema::StyleId::TextBoxTrim)),
-            "swift/TextBox",
-        );
+        let uses = |style| reloadable || plan.bindings.iter().any(|b| b.is_style(style));
+        sources.swift(uses(exact_schema::StyleId::LineHeight), "fonts/LineHeight");
+        sources.swift(uses(exact_schema::StyleId::TextBoxTrim), "swift/TextBox");
     }
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
