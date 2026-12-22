@@ -58,7 +58,7 @@ struct NativeTarget {
   let target: ExactSceneTarget
 }
 struct FieldCapture {
-  var isSecure: Bool { false }
+  var isSecure = false
   static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self { Self() }
   func extending(_ field: UITextField) -> Self { self }
 }
@@ -86,7 +86,7 @@ func postFieldText(
     ?? ""
   let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
   precondition(host.pending == nil)
-  host.pending = (target.pointee, text)
+  host.pending = (target.pointee, text, .input)
   queued.pointee = true
   return true
 }
@@ -221,8 +221,8 @@ final class SessionView: UIView {
     return UInt32(commands.words.count)
   }
 
-  var pending: (ExactSceneTarget, String)?
-  var posts: [(ExactSceneTarget, String)] = []
+  var pending: (ExactSceneTarget, String, FieldPost)?
+  var posts: [(ExactSceneTarget, String, FieldPost)] = []
   var focus: [(UInt32, SceneNativeEvent)] = []
   var typographyCache: AnyObject?
   var snapshot: Snapshot? = Snapshot()
@@ -249,12 +249,12 @@ final class SessionView: UIView {
   func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }
   func sessionError() -> String { "err" }
   func runPosted(shown: Bool = false) {
-    guard shown, let (target, value) = pending, let snapshot,
+    guard shown, let (target, value, kind) = pending, let snapshot,
       target.revision == snapshot.header.revision,
       snapshot.acceptsTarget(target.node, generation: target.generation)
     else { preconditionFailure("missing or stale field post") }
     pending = nil
-    posts.append((target, value))
+    posts.append((target, value, kind))
   }
   func platformFont(_ id: UInt32) -> UIFont {
     UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
@@ -288,8 +288,6 @@ final class SessionView: UIView {
   func retainCompositionCapture(_ id: UInt32, _ capture: FieldCapture) {}
   func clearCompositionCapture(_ id: UInt32) {}
   func consumeQueuedFieldCapture(_ id: UInt32, _ capture: FieldCapture) {}
-  func rememberFieldDelivery(_ id: UInt32, _ value: String) {}
-  func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {}
   func holdUnpostedFieldCapture(_ id: UInt32, _ field: UITextField, _ composition: FieldComposition)
   {}
   func unpostedFieldCapture(_ field: UITextField, matching value: String) -> FieldCapture? { nil }
@@ -883,23 +881,7 @@ struct TextAreaProbeMain {
       s.inertIds.remove(id)
       check(current() == caret && field.textInputText == "a🌊z", "protected selection")
 
-      if field is UITextView {
-        check(field.resignFirstResponder(), "textarea kept focus before assignment")
-      }
-      s.texts[id] = "か\u{3099}X"
-      host.fieldFace(id)
-      check(
-        field.markedTextRange == nil
-          && field.textInputText.utf16.elementsEqual([0x304B, 0x3099, 0x58]),
-        "missing decomposed kana in editor \(id)")
-      s.texts[id] = "がX"
-      host.fieldFace(id)
-      send([(2, id)] + range(1, 2))
-      check(
-        field.isFirstResponder && field.textInputText.utf16.elementsEqual([0x304C, 0x58])
-          && field.selectedTextRange.flatMap { field.text(in: $0) } == "X",
-        "normalizing kana must select X at 1..<2 in editor \(id)")
-
+      checkKanaSelection(host, id, field) { send([(2, id)] + range(1, 2)) }
       field.setMarkedText("仮", selectedRange: NSRange(location: 1, length: 0))
       let composing = current()
       send(range(0, 0))
@@ -912,6 +894,7 @@ struct TextAreaProbeMain {
     check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
     _ = window
     checkInputSelection()
+    checkNormalizationEvents()
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
   }

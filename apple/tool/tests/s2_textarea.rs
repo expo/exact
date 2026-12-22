@@ -542,6 +542,8 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let mut sources = [
         "Field.swift",
         "FieldCommands.swift",
+        "FieldCompletion.swift",
+        "FieldSubmit.swift",
         "FieldRangeUIKit.swift",
         "FieldFocus.swift",
         "ReplaceText.swift",
@@ -556,6 +558,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(dir.join("Scene.swift"));
