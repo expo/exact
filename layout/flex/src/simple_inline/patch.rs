@@ -156,7 +156,8 @@ pub(super) fn flex_prev_keep_serial(
     ok.then(|| cold.prev_serial(node)).flatten()
 }
 
-#[inline]
+/// Out of line: a first layout records nothing.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_flex_child_obs(
     node: NodeKey,
@@ -172,9 +173,6 @@ pub(super) fn record_flex_child_obs(
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
 ) {
-    if !cold.recording_obs() {
-        return;
-    }
     if prev_keep_serial.is_some() && it.obs_reused_prev() {
         return;
     }
