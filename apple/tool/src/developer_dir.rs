@@ -47,17 +47,32 @@ fn contents(dir: PathBuf) -> PathBuf {
     }
 }
 
-/// The compilers and SDK record that identify an Xcode for Mac builds. Command
-/// Line Tools has another layout, so none of these files exist there.
-pub fn mac_tools(dir: PathBuf) -> [PathBuf; 4] {
+/// The compilers and SDK records that identify the selected tools for Mac
+/// builds, or none when the SDKs cannot be listed. Command Line Tools holds
+/// several SDKs, and `xcrun` chooses one by the versions in their records, not
+/// by the `MacOSX.sdk` link. List every record, so that a new or changed SDK
+/// changes the list or a file in it.
+pub fn mac_tools(dir: PathBuf) -> Option<Vec<PathBuf>> {
     let developer = contents(dir);
-    [
-        "Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
-        "Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend",
-        "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
-        "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json",
-    ]
-    .map(|name| developer.join(name))
+    let (tools, sdks) = if developer.join("SDKs").is_dir() {
+        ("usr/bin", "SDKs")
+    } else {
+        (
+            "Toolchains/XcodeDefault.xctoolchain/usr/bin",
+            "Platforms/MacOSX.platform/Developer/SDKs",
+        )
+    };
+    let mut files = Vec::new();
+    for sdk in developer.join(sdks).read_dir().ok()? {
+        let record = sdk.ok()?.path().join("SDKSettings.plist");
+        if record.is_file() {
+            files.push(record);
+        }
+    }
+    files.sort();
+    let tools = developer.join(tools);
+    files.extend(["swiftc", "swift-frontend", "clang"].map(|name| tools.join(name)));
+    Some(files)
 }
 
 /// Whether the selected Xcode has the SDK of `platform`, such as `MacOSX`.
