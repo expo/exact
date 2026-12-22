@@ -388,6 +388,12 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+Review puts keyboard focus on the messages to send. Press Page Down
+or End to read a long question. Escape returns to the draft. Adding or
+removing the previous exchange returns to the top of the review.
+Changing the messages, streaming or taskbar flash cancels a held
+press on **Send once**.
+
 Check the window title while working in another app. **Replying**
 changes to **Reply ready** when a complete answer arrives. After
 Stop, a failed request or an invalid answer, look for **Reply incomplete**.
@@ -458,8 +464,11 @@ you choose a new file for the same text. Neither action includes
 your question or draft. Both require a complete answer of at most
 20,000 UTF-16 units without a null character.
 
-Choose **Export chat** to review the complete exchanges still in this
-window, oldest first. Check for a warning about missing exchanges.
+Choose **Export chat** and press Tab to reach the messages. Page Down
+scrolls the preview. Escape cancels and returns to **Export chat**.
+
+The preview lists complete exchanges in this window, oldest first.
+Check for a warning about missing exchanges.
 To keep one question and reply, open that exchange first, then choose
 **Export chat**. When the preview contains several exchanges, choose
 **Only #1** for the oldest one if that was the exchange you opened.
@@ -788,8 +797,14 @@ For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
 For a row the total goes on the right. Select at least two cells
-in one row or column. The command needs an empty input and a blank
-destination inside the table.
+in one row or column. Leave the input empty. Sheet can write into
+an empty cell or add one row or column at the edge of the table.
+
+For example, open a three-row table and select B2 through B3.
+**Add sum · B4** creates row 4 and writes `=SUM(B2:B3)` in B4.
+Ctrl+Z removes both the formula and the new row. Sheet offers
+the command only when the enlarged table fits the same limits
+as a paste.
 
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
@@ -1351,8 +1366,9 @@ focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
 
 To reveal a row after a resource loads, use a keyed change task
-like the one in [Files](../../apps/files/app.contract). With one
-native input, the task can run one `scrollIntoView` command. Use
+like the one in [Files](../../apps/files/app.contract). [Sheet](../../apps/sheet/app.contract)
+uses the same pattern with two native inputs to reveal a new row
+after recalculation. The task can run one `scrollIntoView` command. Use
 literal arguments or read state and derives directly. Put the
 condition in the task gate. This keeps the task from writing the
 draft, changing focus or triggering itself.
@@ -1628,6 +1644,12 @@ still respond where they appear. To run Hello, replace the source path with
 `apps/hello/app.contract` and use `target/hello.plan` in both commands.
 
 ## Try native labels and button titles
+
+Painted buttons center their labels by default. For a clickable
+row, put `text-align="start"` on the button so the name and
+excerpt share a reading edge. See [Notes search](../../apps/notes/document/search.contract).
+A child can still set its own alignment, as the row numbers do
+in [Files](../../apps/files/app.contract).
 
 Build the multilingual sample on Windows. The `directwrite` feature selects
 the reference renderer for the command-line runner.
