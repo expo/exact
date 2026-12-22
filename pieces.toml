@@ -651,6 +651,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [461, "Open one checked connection per URLSession hop, bound replies and cancel retired mutations on the Apple worker (LLP 1266.000 D1)."],
   [32, "Carry the second client and API resource from the manifest to the account worker (LLP 1172.009 E5)."],
   [107, "Keep gestures, sharing, dialogs and vector controls in the iOS account host alongside native button overrides (LLP 1172.026.006 §8)."],
   [149, "Run standard storage calls under the active iOS account lease, including binary writes from TypeScript (LLP 1172.026.006 §8)."],
@@ -3253,6 +3254,7 @@ grow = [
   [111, "Reuse independent block rows on height-only scrollport changes. LLP 1245.000."],
   [262, "Match small sets of displaced fragments before ordering their parents, account for page changes and check bounded storage and live descendants (LLP 1186 E10)."],
   [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],  [180, "Ask a text's host for its natural size alone when no line reads its minimum, and defer the flex automatic minimum until a line shrinks (LLP 1186)."],
+  [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
 ]
 
 [[piece]]
@@ -3774,6 +3776,7 @@ grow = [
   [5, "Share the Windows build diagnostics for Notes search and Profile (LLP 1197 D1)."],
   [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
+  [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
 ]
 
 [[piece]]
