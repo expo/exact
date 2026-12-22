@@ -980,6 +980,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     Ok(())
 }
 
+#[path = "compact_sheet.rs"]
+mod compact_sheet;
+
 #[test]
 #[ignore = "compare the Duo Lab detents and presenter interaction to the UIKit sheet"]
 fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
@@ -990,10 +993,17 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         json!({"press": behind}),
         json!({"press": "Done"}),
         json!({"press": "Open the medium / large sheet"}),
+        json!({"sheet-orientation":"landscapeLeft"}),
+        json!({"press":"Large","wait-for-clock":"settle"}),
+        json!({"press":"Medium","wait-for-clock":"settle"}),
+        json!({"sheet-orientation":"portrait"}),
+        json!({"press":"Large","wait-for-clock":"settle"}),
+        json!({"press":"Medium","wait-for-clock":"settle"}),
         json!({"press": "Done"}),
     ];
     let states = duo_presentations("detents", route, &steps)?;
-    assert_eq!(states.len(), 6);
+    assert_eq!(states.len(), 12);
+    compact_sheet::check_medium(&states[4..11]);
     for (index, state) in states.iter().enumerate() {
         let labels = state["labels"].as_array().unwrap();
         assert!(
@@ -1001,7 +1011,8 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             "step {index}: {labels:?}"
         );
         let custom = matches!(index, 1 | 2);
-        if custom || index == 4 {
+        let medium = (4..=10).contains(&index);
+        if custom || medium {
             assert_eq!(state["modalDepth"], 1);
             check_guide(
                 index,
@@ -1063,10 +1074,15 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         if custom {
             expect("sheet-detents-selected", "300");
             expect("sheet-detents-300-tall-verdict", "holds");
-        } else if index == 4 {
-            expect("sheet-detents-medium-selected", "medium");
+        } else if medium {
+            let request = if matches!(index, 6 | 9) {
+                "large"
+            } else {
+                "medium"
+            };
+            expect("sheet-detents-medium-selected", request);
         }
-        if index != 4 {
+        if !medium {
             expect("sheet-detents-taps", if index < 2 { "0" } else { "1" });
         }
     }
@@ -1243,6 +1259,20 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         "",
         &[],
         |device, shot, record, i, _| {
+            if let Some(turn) = steps.get(i).and_then(|s| s["sheet-orientation"].as_str()) {
+                let before = device.screenshot(shot)?;
+                let test = format!("testDuo{name}{i}");
+                let source = format!(
+                    r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func {test}() {{
+    XCUIDevice.shared.orientation = .{turn}
+  }}
+}}"#
+                );
+                drag_ui::run_xctest(device, &test, &source)?;
+                return Ok(Some(before));
+            }
             let Some(fraction) = steps.get(i).and_then(|s| s["sheet-drag"].as_str()) else {
                 return device.screenshot(shot).map(Some);
             };
