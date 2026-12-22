@@ -42,10 +42,13 @@ only its stated observations.
 
 ### D1 — One viewport per session
 
-Measure the session view after root fitting. Viewport units, document
-segments and `env(safe-area-inset-*)` belong to that document. With
-`viewport-fit="cover"`, use the full bounds and report the exposed
-edges. With automatic fit, an ordinary document fits the safe rectangle.
+A screen fits only the sessions it owns. An embedder places its own
+session and can reserve space with the child controller’s
+`additionalSafeAreaInsets`. Measure the session view after fitting.
+Viewport units, document segments and `env(safe-area-inset-*)` belong to
+that document. With `viewport-fit="cover"`, use the full bounds and
+report the exposed edges. With automatic fit, an ordinary document
+fits the safe rectangle.
 A native primary container can occupy the full bounds and fit its own
 content. Keep automatic document insets at zero in both cases. A modal
 presentation, the scale of its presenter and the current title height
@@ -212,7 +215,8 @@ animation, focus or pixels.
 | Cases | Observable behaviour | Check or remaining observation |
 |---|---|---|
 | C1, C2, C3 | Portrait bands, landscape sides and status bar changes clear once. | LLP 1245.000 S3 root fit, including a visibility change at fixed width. |
-| C4, C5, C6 | Rotation, tiled windows and an embedded session use coherent view bounds. | Resize the containing view independently of the display and vary the embedder’s additional inset. |
+| C4, C5 | Rotation and tiled windows use coherent view bounds. | Rotate an open sheet and resize the containing window independently of the display. |
+| C6 | The embedder places the session and reserves space through the child controller. | In `s1_fold_host`, resize a child session inside a screen and vary the child controller’s insets at fixed size. Check the allocation, local edges and unchanged outer session. |
 | C7, C8, C9, C10 | Inline title, large title, cancelled pop and search preserve the visible row. | D12, LLP 1263.002 and LLP 1263.004. Sample the first and cancelled transition frames. |
 | C11, C11a, C11b | Tab placement, minimisation and a projected toolbar follow the selected controller. | Duo Lab Moving Edge. Repeat in a collapsed split. |
 | C12, C12a, C13, C14 | A projected header vacates its slot. A vertical bar, cover strip and inner bars clear the reported edge. | LLP 1245.000 S4. Change orientation and strip side independently. |
