@@ -1242,7 +1242,7 @@ fn open(
             plan,
             site,
             tag,
-            node.props.str(PropId::Text) == Some(""),
+            Some(node.props),
             crate::active::form(plan),
             census,
         )

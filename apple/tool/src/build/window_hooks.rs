@@ -824,6 +824,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         };
         if hooks.appearance {
             let fitted = fits("host");
+            let paint = hooks.paint_layer();
             let traits = if hooks.colour_scopes {
                 "content.traitCollection"
             } else {
@@ -838,7 +839,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let content = host.controllers[entry.visit]?.viewIfLoaded,
     let frame = host.snapshot?.node(id)?.frame
   else {{ return }}
-  applyFitSheetGround(content, frame, host.layers[id] ?? host.views[id]?.layer, traits: {traits})
+  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})
 }}"#
             );
         }
@@ -857,9 +858,12 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
   else {{ return }}
   sheet.invalidateDetents()
 }}
-@MainActor func refreshFitDetents(_ view: SessionView, _ geometry: [UInt32]) {{
-  guard !view.modals.navigation.isEmpty else {{ return }}
-  for id in geometry {{ refreshFitOwner(view, id) }}
+@MainActor func refreshFitDetents(_ view: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>) {{
+  for nav in view.modals.navigation.values {{
+    guard let tag = nav.viewControllers.first?.viewIfLoaded?.tag, let id = UInt32(exactly: tag),
+      frames.contains(id) || touched.contains(id) else {{ continue }}
+    refreshFitOwner(view, id)
+  }}
 }}"#
         );
     }
