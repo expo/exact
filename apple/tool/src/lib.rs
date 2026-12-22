@@ -13,7 +13,9 @@ macro_rules! reject_if {
         $crate::reject_if! { $invalid => format!($message $(, $arg)*).into() }
     };
     ($invalid:expr => $error:expr) => {
-        $crate::return_if! { $invalid => Err($error) }
+        if $invalid {
+            return Err($error);
+        }
     };
 }
 
