@@ -168,8 +168,20 @@ struct StyleHitTestMain {
     check(
       hit4 === negative, "all zero zPosition must prefer later subview; got tag=\(hit4?.tag ?? -1)")
 
-    // 5. A long list with raised siblings keeps the same order: the highest depth first,
-    // and the later sibling first among equal depths.
+    // Count ordering reads separately because UIKit can read depth when converting a point.
+    for count in [1, 8, 80] {
+      var reads = Array(repeating: 0, count: count)
+      _ = sceneHitOrder(count) { i in
+        reads[i] += 1
+        return i == 0 ? 1 : 0
+      }
+      let expected = count == 1 ? 0 : 1
+      check(
+        reads.allSatisfy { $0 == expected }, "unexpected depth reads for \(count) rows: \(reads)")
+    }
+    check(sceneHitOrder(80) { _ in 0 } == nil, "zero depths need no ordering array")
+
+    // 5. The later sibling wins a tie at the highest depth in a long list.
     let list = SessionView(frame: host.bounds)
     let rows = (0..<80).map { i -> SceneControl in
       let row = SceneControl(frame: CGRect(x: 20, y: 20, width: 100, height: 100))

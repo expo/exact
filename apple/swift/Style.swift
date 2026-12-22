@@ -177,6 +177,21 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
   }
   return false
 }
+
+func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
+  guard count > 1 else { return nil }
+  var depths = [CGFloat]()
+  for i in 0..<count {
+    let z = depth(i)
+    if z == 0 { continue }
+    if depths.isEmpty { depths = Array(repeating: 0, count: count) }
+    depths[i] = z
+  }
+  guard !depths.isEmpty else { return nil }
+  // Stable order puts the last sibling first when walking equal depths backwards.
+  return depths.indices.sorted { depths[$0] < depths[$1] }
+}
+
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   guard cssCanTraverse(view) else { return nil }
@@ -190,13 +205,10 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
   if !clipped {
-    var subviews = view.subviews
-    let depths = subviews.map { $0.layer.zPosition }
-    if subviews.count > 1 && depths.contains(where: { $0 != 0 }) {
-      // Stable order puts the last sibling first when walking equal depths backwards.
-      subviews = subviews.indices.sorted { depths[$0] < depths[$1] }.map { subviews[$0] }
-    }
-    for child in subviews.reversed() {
+    let subviews = view.subviews
+    let order = sceneHitOrder(subviews.count) { subviews[$0].layer.zPosition }
+    for i in subviews.indices.reversed() {
+      let child = subviews[order?[i] ?? i]
       if let hit = sceneHitChild(view, child, point, event, &scrollSurface) { return hit }
     }
   }
