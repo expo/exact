@@ -2,6 +2,7 @@
 //! helpers extracted from `build.rs`.
 use super::*;
 use exact_core_plan::{handles, BindingKey};
+use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl swift_hooks::SwiftHooks {
@@ -61,7 +62,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn select_foreground_blur(
         &self,
-        plan: &exact_plan::Plan,
+        plan: &Plan,
         universal: bool,
         out: &mut String,
         sources: &mut Vec<PathBuf>,
@@ -78,20 +79,14 @@ impl swift_hooks::SwiftHooks {
     }
 }
 
-pub(super) fn select_system_bars(
-    sources: &mut Vec<PathBuf>,
-    plan: &exact_plan::Plan,
-    reloadable: bool,
-) {
-    sources.swift(
-        reloadable || exact_apple_stamp::classify::system_bars(plan),
-        "system-bars/SystemBars",
-    );
+pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reloadable: bool) {
+    let bars = reloadable || exact_apple_stamp::classify::system_bars(plan);
+    sources.swift(bars, "system-bars/SystemBars");
 }
 
 // The system face fits in 1.2 em. A named face can supply different metrics at
 // runtime. A pixel height inherited by a child can meet a different font size.
-fn needs_ink_edges(plan: &exact_plan::Plan) -> bool {
+fn needs_ink_edges(plan: &Plan) -> bool {
     use exact_core_link::parse_style;
     use exact_core_plan::StyleValue::{Auto, Factor, Length};
     use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
@@ -123,7 +118,7 @@ pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
     text_styles: bool,
     typography: bool,
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     reloadable: bool,
 ) -> bool {
     if text_styles {
@@ -193,7 +188,7 @@ impl swift_hooks::SwiftHooks {
 }
 
 pub(super) fn select_opt_in_hosts(
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     app_dir: &Path,
     canvas: bool,
     resident: bool,
