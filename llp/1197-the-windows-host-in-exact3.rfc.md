@@ -911,10 +911,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     **Fill right** or Ctrl+R copies the left column through at least
     two columns. Keep the draft and selection. Record the rectangle
     and direction as one edit and ignore an immediate repeat. Advance
-    relative references by the row or column offset. A dollar sign
-    before either coordinate fixes it. Preserve case, spaces and
-    literal text. Translate Z to AA on the next step. Such a reference
-    remains outside the table and evaluates to `#REF!`.
+    relative references by the row or column offset, including
+    [rows 1,000 through 1,024](../host/windows/tests/sheet/history.rs).
+    A dollar sign before either coordinate fixes it. Preserve case,
+    spaces and literal text. Translate Z to AA on the next step.
+    This reference remains outside the table and gives `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
