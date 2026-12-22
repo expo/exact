@@ -111,6 +111,7 @@ component App:
     refresh item
   action selectDraft:
     setSelectionRange("draft", 0, 2)
+    focus()
   view:
     column:
       input aria-label="Draft" value=item id="draft" testId="draft"

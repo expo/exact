@@ -248,10 +248,12 @@ where
         let apple = appkit || cfg!(target_os = "ios");
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
-            "setScheme" | "focus" | "blur" => true,
+            "setScheme" | "blur" => true,
+            // The test viewport handles field focus but cannot present a window or a selection.
+            "focus" => n != 0 || !authored,
             "share" => NATIVE_SHARE,
-            "selectText" | "setRangeText" => apple,
-            "setSelectionRange" => appkit || (apple && n == 3),
+            "selectText" | "setRangeText" => apple && !authored,
+            "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             "openURL" => n == 1 && (apple || exact_core_plan::ANDROID_URL_BRIDGE),
@@ -286,8 +288,7 @@ where
                     }
                     SetScheme(scheme)
                 }
-                // A hostless test must see the window request even without AppKit.
-                ("focus", []) if appkit || authored => FocusWindow,
+                ("focus", []) if appkit => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
