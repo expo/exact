@@ -897,6 +897,12 @@ Ctrl+Z removes both the formula and the new row. Sheet offers
 the command only when the enlarged table fits the same limits
 as a paste.
 
+To total several columns, open Budget.tsv and select B2 through C3.
+Choose **Sum 2 columns**. Row 4 shows 32 for each day. Change a lunch
+cost to update that day's total. With space below the selection, Sheet
+offers the command only when every destination is empty. One undo
+removes the entire set of totals immediately after you add them.
+
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
 E4 now contains `=SUM(D$2:D4)`. The dollar sign fixes the first row.

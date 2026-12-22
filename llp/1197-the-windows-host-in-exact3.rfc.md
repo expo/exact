@@ -979,11 +979,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     to the previous edge. [Check keyboard focus, stale presses and
     reopening](../host/windows/tests/sheet/find.rs).
   - Offer to sum two or more selected cells in one column or row.
-    Name the destination immediately below or to the right. Require
-    an empty draft. Within the table, require an empty destination.
+    Name the destination immediately below or to the right. For a
+    rectangle spanning several rows and columns, total each column
+    separately in the row below. Name the full destination range.
+    Require an empty draft and room in history for all formulas.
+    Within the table, require every destination to be empty.
     At an edge, offer to add one row or column under the paste limits.
     Keep fill, copy and revision warnings visible. A change of range
-    or destination requires a fresh press. Insert the formula and
+    or destination requires a fresh press. Insert the formulas and
     any added cells as one edit. Reveal the selected row after the
     new dimensions arrive. Undo returns to the adjacent source cell
     when removing a row or column. [Check both directions and a late
