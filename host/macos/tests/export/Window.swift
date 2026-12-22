@@ -20,7 +20,7 @@ extension ExactMacAppDelegate {
       let deadline = Date().addingTimeInterval(10)
       while !ready() {
         if Date() >= deadline { fail("Timed out waiting for \(label), \(panels) panels") }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
     let files = FileManager.default
@@ -49,6 +49,7 @@ extension ExactMacAppDelegate {
       guard panel.sheetParent === window, panel.nameFieldStringValue == name else {
         fail("wrong panel owner or name")
       }
+      guard panel.delegate === host.editorData.textExport else { fail("missing export delegate") }
       guard !panel.showsTagField else { fail("the panel offers tags the export cannot preserve") }
       return panel
     }
