@@ -1134,6 +1134,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     its value or update an aggregate from it. Fill translates
     references in all three arguments. [Check skipped errors,
     active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
+  - Support numeric [XLOOKUP](https://support.microsoft.com/en-us/excel/functions/xlookup-function)
+    with an exact key and equally shaped single rows or columns.
+    Compare a cell, decimal or quoted label as in IF. Read keys
+    through the first match. Read only its result, using the same
+    blank and label rules as a direct reference. On a miss evaluate
+    the optional numeric fallback or return `#N/A`. Check the whole
+    expression before reading cells. Count reads against the ordinary
+    limit and track later rows for incremental updates.
+    [Change a rate, undo and reopen](../host/windows/tests/sheet/conditions.rs)
+    in the [print order](../apps/sheet/Printshop.tsv).
   - In a single cell with an empty draft, offer **Add row** and
     **Add column** at the end of the table. Hide these commands during
     a search visit and when the corresponding growth exceeds a grid

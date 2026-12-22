@@ -1102,6 +1102,19 @@ ignores case and surrounding spaces. A blank cell matches `""`. A
 number differs from a quoted label, even if it looks the same. Double
 a quote inside a label. An asterisk matches only an asterisk.
 
+To quote an order, open [Printshop.tsv](../../apps/sheet/Printshop.tsv).
+Column E finds each product's rate with
+`=XLOOKUP(C2,$A$2:$A$5,$B$2:$B$5)`. Change the poster rate in B3
+from 12 to 15. Both poster orders update and the quote rises from
+104 to 119. Press Ctrl+Z in the grid to restore the original rates.
+
+Give XLOOKUP a cell, number or quoted label and two ranges of the
+same shape. Use one row or one column. The first exact match wins.
+Text ignores case and surrounding spaces. A blank price gives zero.
+A text price gives `#VALUE!`. A missing product gives `#N/A` unless
+you supply a fourth argument, such as `=XLOOKUP(C2,A2:A5,B2:B5,0)`.
+Only use zero if a missing product should be free.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
