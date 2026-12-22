@@ -177,6 +177,21 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
   }
   return false
 }
+
+func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
+  guard count > 1 else { return nil }
+  var depths = [CGFloat]()
+  for i in 0..<count {
+    let z = depth(i)
+    if z == 0 { continue }
+    if depths.isEmpty { depths = Array(repeating: 0, count: count) }
+    depths[i] = z
+  }
+  guard !depths.isEmpty else { return nil }
+  // Stable order puts the last sibling first when walking equal depths backwards.
+  return depths.indices.sorted { depths[$0] < depths[$1] }
+}
+
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   guard cssCanTraverse(view) else { return nil }
@@ -190,12 +205,10 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
   if !clipped {
-    var subviews = view.subviews
-    if subviews.count > 1 && subviews.contains(where: { $0.layer.zPosition != 0 }) {
-      // Stable order puts the last sibling first when walking equal depths backwards.
-      subviews.sort { $0.layer.zPosition < $1.layer.zPosition }
-    }
-    for child in subviews.reversed() {
+    let subviews = view.subviews
+    let order = sceneHitOrder(subviews.count) { subviews[$0].layer.zPosition }
+    for i in subviews.indices.reversed() {
+      let child = subviews[order?[i] ?? i]
       if let hit = sceneHitChild(view, child, point, event, &scrollSurface) { return hit }
     }
   }
@@ -275,60 +288,97 @@ extension SessionView {
       return CGFloat(clip.width) == size.width && CGFloat(clip.height) == size.height
     }
 
+    private func roundedTitleBoundary(_ id: UInt32) -> Bool {
+      guard let paint: ExactScenePaint = snapshot?.row(id, .paint) else { return false }
+      return paintRadii(paint).contains(where: isRounded)
+    }
+
     // UIKit drives both title sizes from the list under the bar. Extend only
     // at aligned safe edges so the adjusted inset keeps the rows in place.
-    func titleBacking(_ id: UInt32, _ parent: UIView, _ rect: CGRect) -> CGRect {
-      guard rect.minY > 0, parent is SceneContent, let route = UInt32(exactly: parent.tag),
-        let row = chrome(route), row.large == 1, row.scroll == id, row.bar != 2, row.mode != 2,
-        !viewportCover, rect.minY == parent.safeAreaInsets.top,
+    func titleBacking(_ node: UInt32, _ container: UIView, _ original: CGRect) -> CGRect {
+      let box = container as? SceneBox
+      guard let parent = (box?.superview ?? container) as? SceneContent,
+        let route = UInt32(exactly: parent.tag), let row = chrome(route)
+      else { return original }
+      let id = node == route ? row.scroll : node
+      guard row.large == 1, row.scroll == id, row.bar != 2, row.mode != 2 else { return original }
+      let rect = box == nil ? original : placement(route)?.1 ?? .zero
+      guard rect.minY > 0, rect.minY == parent.safeAreaInsets.top,
         let clip: ExactSceneClipRect = snapshot?.row(id, .cliprect),
         fullListClip(id, clip)
-      else { return rect }
-      if (parent.next as? UIViewController)?.inPresentedSheet == true { return rect }
-      if (snapshot?.row(id, .scrollpolicy) as ExactSceneScrollPolicy?) != nil { return rect }
-      if let paint: ExactScenePaint = snapshot?.row(id, .paint),
-        paintRadii(paint).contains(where: isRounded)
-      {
-        return rect
+      else { return original }
+      let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
+      guard sheet || !viewportCover else { return original }
+      let wrapped = node == route || box != nil
+      if (sheet || wrapped) && snapshot?.role(id) != .list { return original }
+      // A route painting its own ground sits between the list and UIKit.
+      // Both need the same backing height for automatic adjustment to reach the list.
+      if wrapped {
+        guard container.tag == parent.tag, let snapshot,
+          let root = snapshot.node(route), let list = snapshot.node(id),
+          list.frame == CGRect(origin: .zero, size: root.frame.size),
+          snapshot.children(route).filter({ $0 != row.header }) == [id],
+          (snapshot.row(route, .cliprect) as ExactSceneClipRect?) == nil,
+          !roundedTitleBoundary(route)
+        else { return original }
       }
+      if (snapshot?.row(id, .scrollpolicy) as ExactSceneScrollPolicy?) != nil { return original }
+      if roundedTitleBoundary(id) { return original }
       let bottom = parent.bounds.height
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
       let edge = abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
-      return CGRect(x: rect.minX, y: 0, width: rect.width, height: edge)
+      return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }
 
     // The choice of a navigation list and its clip can change with no layout delta.
     func addTitleFrames(_ revision: Revision, _ frames: inout [UInt32]) {
+      func select(_ row: ExactSceneChrome?) {
+        guard let row, row.large == 1, row.scroll != 0 else { return }
+        frames.append(row.scroll)
+        if views[row.node] is SceneBox {
+          frames.append(row.node)
+        }
+      }
       func candidate(_ id: UInt32) {
-        guard let list = views[id] as? SceneScroll, let parent = list.superview as? SceneContent,
-          let route = UInt32(exactly: parent.tag), let row = chrome(route),
-          row.large == 1, row.scroll == id
+        if entryByNode[id] != nil, views[id] is SceneBox {
+          return select(chrome(id))
+        }
+        guard let list = views[id] as? SceneScroll, let parent = list.superview,
+          parent is SceneContent || parent.superview is SceneContent,
+          let route = UInt32(exactly: parent.tag), let row = chrome(route), row.scroll == id
         else { return }
-        frames.append(id)
+        select(row)
       }
       for row in revision.chrome {
         let old = chrome(row.node)
         if let old,
-          (old.large, old.bar, old.mode, old.scroll) == (row.large, row.bar, row.mode, row.scroll)
+          (old.large, old.bar, old.mode, old.scroll, old.header) == (
+            row.large, row.bar, row.mode, row.scroll, row.header
+          )
         {
           continue
         }
-        if let old, old.large == 1, old.scroll != 0 { frames.append(old.scroll) }
-        if row.large == 1 && row.scroll != 0 { frames.append(row.scroll) }
+        select(old)
+        select(row)
       }
       for row in revision.clips { candidate(row.node) }
       for row in revision.paints { candidate(row.node) }
       for row in revision.scroll_policies { candidate(row.node) }
+      for row in revision.roles { candidate(row.node) }
       for row in revision.removals {
         let id = UInt32(truncatingIfNeeded: row.key)
         switch SceneTable(rawValue: row.table) {
-        case .chrome:
-          if let old = chrome(id), old.large == 1, old.scroll != 0 { frames.append(old.scroll) }
-        case .cliprect, .paint, .scrollpolicy: candidate(id)
+        case .chrome: select(chrome(id))
+        case .cliprect, .paint, .scrollpolicy, .authored: candidate(id)
         default: break
         }
+      }
+      // A sibling or gap can change without resizing the route itself.
+      for node in revision.nodes
+      where node.flags & SceneFlag.scrolls != 0 || entryByNode[node.node] != nil {
+        candidate(node.node)
       }
     }
   #endif
@@ -355,7 +405,11 @@ extension SessionView {
     let radii = painted.map(paintRadii) ?? []
     let rounded = radii.contains(where: isRounded)
     #if NAV_CHROME && VIEWPORT && SCROLL
-      if !rounded, scroll?.superview is SceneContent, fullListClip(id, r) {
+      if !rounded, let parent = scroll?.superview,
+        parent is SceneContent
+          || (parent.superview is SceneContent && parent.tag == parent.superview?.tag),
+        fullListClip(id, r)
+      {
         if clipToBounds { return clearMask() }
         // The backing scroll view extends under the navigation bar.
         r.width = Float(view.bounds.width)
@@ -521,6 +575,7 @@ extension SessionView {
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
+    let (fill, separator) = groupedColours(self, id, p)
     #if COLOUR_SCOPES
       let solidDirect = p.background_light == p.background_dark || views[id] is SceneBox
     #else
@@ -536,7 +591,11 @@ extension SessionView {
     {
       removePaintLayer(id)
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
-      directBackground(dynamicColor(p.background_light, p.background_dark), r)
+      if let fill {
+        directBackground(fill, r)
+      } else {
+        directBackground(dynamicColor(p.background_light, p.background_dark), r)
+      }
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
       return
     }
@@ -564,7 +623,7 @@ extension SessionView {
     if let view = views[id], let parent = view.layer.superlayer {
       placeLayer(layer, below: view.layer, in: parent)
     }
-    paint(p, n.frame.size, on: layer)
+    paint(p, n.frame.size, on: layer, fill: fill, separator: separator)
     clipPaintCorners(id, layer)
   }
   private func clipPaintCorners(_ id: UInt32, _ layer: CALayer?) {
@@ -609,11 +668,14 @@ extension SessionView {
     refreshBoxShadowAppearanceHook(self)
     refreshMotionAppearanceHook(self)
   }
-  func paint(_ p: ExactScenePaint, _ size: CGSize, on layer: CALayer) {
+  func paint(
+    _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
+    separator: UIColor? = nil
+  ) {
     #if COLOUR_SCOPES
       let scoped = layer as? ScopedPaintLayer
       let traits = scoped?.traitOwner?.traitCollection ?? traitCollection
-      scoped?.paintedScheme = traits.userInterfaceStyle
+      scoped?.paintedTraits = traits
     #else
       let traits = traitCollection
     #endif
@@ -621,7 +683,9 @@ extension SessionView {
     let colour: (UInt32, UInt32) -> UIColor = { self.packedColour($0, $1, in: traits) }
     let key = ObjectIdentifier(layer)
     let patterns = borderPatternsHook(self, p)
+    let resolved = fill?.resolvedColor(with: traits).cgColor
     if let prev = paintCache[key], prev.size == size, prev.scheme == scheme,
+      resolved == nil || layer.backgroundColor == resolved,
       prev.patterns == patterns, var a = Optional(prev.paint), var b = Optional(p),
       memcmp(&a, &b, MemoryLayout<ExactScenePaint>.size) == 0
     {
@@ -651,11 +715,15 @@ extension SessionView {
         && radii.allSatisfy { $0.0 == $0.1 && ($0.0 == 0 || $0.0 == radius) }
         && stroke == nil
       let uniform = native && widths.allSatisfy { $0 == t } && t <= halfShortest
-      let ink = sides.isEmpty ? nil : colour(colours[first].0, colours[first].1).cgColor
+      let ink =
+        sides.isEmpty
+        ? nil
+        : separator?.resolvedColor(with: traits).cgColor
+          ?? colour(colours[first].0, colours[first].1).cgColor
       layer.cornerRadius = native ? min(scaled, halfShortest) : 0
       if native {
         (layer.cornerCurve, layer.mask, layer.backgroundColor) = (
-          .circular, nil, colour(p.background_light, p.background_dark).cgColor
+          .circular, nil, resolved ?? colour(p.background_light, p.background_dark).cgColor
         )
       }
       let old = layer.sublayers ?? []
@@ -699,7 +767,7 @@ extension SessionView {
         layer.bounds, layer.contentsScale, path(0, 0, w, h, radii)
       )
       (layer.mask, layer.backgroundColor) = (
-        mask, colour(p.background_light, p.background_dark).cgColor
+        mask, resolved ?? colour(p.background_light, p.background_dark).cgColor
       )
       layer.sublayers?.forEach { $0.removeFromSuperlayer() }
     }
@@ -889,6 +957,9 @@ private func clearAccent(_: some UIView, _: UInt32) {}
 private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
 private func resultParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func paintGroupedLines(_: some UIView, _: UInt32) {}
+private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (UIColor?, UIColor?) {
+  (nil, nil)
+}
 
 @inline(__always) private func stripClipWidth<T: UIView>(_: T, _ width: CGFloat) -> CGFloat {
   width

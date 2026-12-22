@@ -14,6 +14,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 #[derive(Default)]
 pub(crate) struct Features {
     images: bool,
+    image_sizes: bool,
     paragraphs: bool,
     decoration: bool,
     gradients: bool,
@@ -37,6 +38,7 @@ fn kotlin_files(src: &Path) -> Result<Vec<PathBuf>> {
 impl Features {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
         let images = link::plan_uses_images(plan);
+        let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_colour_roles(plan);
         let material = link::material_sp(plan);
@@ -57,11 +59,15 @@ impl Features {
         if images {
             flags.push("--cfg=exact_canvas_images");
         }
+        if image_sizes {
+            flags.push("--cfg=exact_android_image_sizes");
+        }
         if link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan) {
             flags.push("--cfg=exact_scene_admission");
         }
         Self {
             images,
+            image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -70,6 +76,18 @@ impl Features {
             material,
             link_flags: flags,
         }
+    }
+
+    pub(crate) fn jni_map(&self) -> String {
+        let mut map = String::from("{ global: Java_exact_android_Native_*;");
+        if self.colours {
+            map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
+        }
+        if self.image_sizes {
+            map.push_str(" Java_exact_android_images_ImageNative_report;");
+        }
+        map.push_str(" local: *; };");
+        map
     }
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
@@ -108,6 +126,10 @@ impl Features {
             sources.retain(|p| {
                 !p.ends_with("ExactSymbolStub.kt") && !p.ends_with("ImageStoreStub.kt")
             });
+            if self.image_sizes {
+                sources.retain(|p| !p.ends_with("ImageSizesStub.kt"));
+                sources.push(src.join("images/ImageSizes.kt"));
+            }
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
             for name in ["AppFiles.kt", "ImageDiskCache.kt", "ImageStore.kt"] {
                 sources.push(src.join("images").join(name));
@@ -264,18 +286,7 @@ pub(crate) fn compile_rust(
     let step = "prepare Android source inputs";
     let links = dir.join("core-links.rs");
     let map = dir.join("jni.map");
-    let palette = if features.colours {
-        "Java_exact_android_DynamicPaletteNative_*;"
-    } else {
-        ""
-    };
-    io(
-        fs::write(
-            &map,
-            format!("{{ global: Java_exact_android_Native_*; {palette} local: *; }};"),
-        ),
-        step,
-    )?;
+    io(fs::write(&map, features.jni_map()), step)?;
     let target = dir.join("target");
     let command = |op: &str, package: &str| {
         let mut cmd = cargo(root, sdk);

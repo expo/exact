@@ -372,6 +372,17 @@ private fun checkBoxClips(context: Context) {
     expect(320 + 8, 32, Color.BLUE)
     expect(320 + 48, 32, Color.RED)
 
+    scene.nodes.getValue(5).apply {
+        flags = FLAG_SCROLLS
+        contentHeight = 128f
+        scrollY = 16f
+    }
+    pixels.eraseColor(Color.TRANSPARENT)
+    view.draw(Canvas(pixels))
+    expect(128 + 18, 10, Color.TRANSPARENT)
+    expect(128 + 22, 16, Color.BLUE)
+    expect(128 + 32, 56, Color.TRANSPARENT)
+
     // The row fits the port but the item overflows it by more than the culling margin.
     scene.roots = intArrayOf(7)
     scene.nodes[7] = SceneNode(7).apply {
@@ -394,6 +405,43 @@ private fun checkBoxClips(context: Context) {
     view.draw(Canvas(pixels))
     expect(32, 32, Color.BLUE)
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
+
+    // The window can reuse its pixels after the page shrinks above the keyboard.
+    val page = SceneNode(16).apply {
+        width = 384f
+        height = 32f
+        bgColor = Color.WHITE
+        children = intArrayOf(17)
+    }
+    val composer = SceneNode(17).apply {
+        parentId = page.id
+        width = 64f
+        height = 16f
+        y = 16f
+        bgColor = Color.RED
+    }
+    scene.roots = intArrayOf(page.id)
+    scene.nodes[page.id] = page
+    scene.nodes[composer.id] = composer
+    pixels.eraseColor(Color.TRANSPARENT)
+    view.draw(Canvas(pixels))
+    expect(32, 40, Color.TRANSPARENT)
+    page.height = 64f
+    composer.y = 48f
+    view.draw(Canvas(pixels))
+    expect(32, 56, Color.RED)
+    page.height = 32f
+    composer.y = 16f
+    view.draw(Canvas(pixels))
+    expect(32, 24, Color.RED)
+    expect(32, 56, Color.WHITE)
+
+    // A new page can reuse the same node ID without ever filling the canvas.
+    page.mountedAt++
+    pixels.eraseColor(Color.TRANSPARENT)
+    view.draw(Canvas(pixels))
+    expect(32, 24, Color.RED)
+    expect(32, 56, Color.TRANSPARENT)
 }
 
 internal fun checkDefaultSheetDrag(context: Context) {

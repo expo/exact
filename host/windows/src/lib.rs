@@ -251,6 +251,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Expose visible command buttons outside scrolling content.
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;
+    /// With COMMAND_BUTTONS, include visible buttons inside scroll areas.
+    #[cfg(feature = "button-access")]
+    const SCROLL_BUTTONS: bool = false;
     /// One permanent root owns plain arrows, including consecutive steps
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
@@ -1051,9 +1054,7 @@ impl<C: Sources> Display<C> {
         let input = self.view.accept(&message);
         #[cfg(feature = "button-access")]
         if let (Some(_), Some(request)) = (input, message.button) {
-            if message.version == self.view.targets.version.load(Ordering::Acquire) {
-                request.deliver(&mut self.host)?;
-            }
+            request.deliver(&mut self.host)?;
         }
         #[cfg(feature = "fields")]
         if let (Some(_), Some(event)) = (input, message.field) {

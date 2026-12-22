@@ -168,6 +168,43 @@ struct StyleHitTestMain {
     check(
       hit4 === negative, "all zero zPosition must prefer later subview; got tag=\(hit4?.tag ?? -1)")
 
+    // Count ordering reads separately because UIKit can read depth when converting a point.
+    for count in [1, 8, 80] {
+      var reads = Array(repeating: 0, count: count)
+      _ = sceneHitOrder(count) { i in
+        reads[i] += 1
+        return i == 0 ? 1 : 0
+      }
+      let expected = count == 1 ? 0 : 1
+      check(
+        reads.allSatisfy { $0 == expected }, "unexpected depth reads for \(count) rows: \(reads)")
+    }
+    check(sceneHitOrder(80) { _ in 0 } == nil, "zero depths need no ordering array")
+
+    // 5. The later sibling wins a tie at the highest depth in a long list.
+    let list = SessionView(frame: host.bounds)
+    let rows = (0..<80).map { i -> SceneControl in
+      let row = SceneControl(frame: CGRect(x: 20, y: 20, width: 100, height: 100))
+      row.tag = 100 + i
+      list.addSubview(row)
+      return row
+    }
+    rows[30].layer.zPosition = 2
+    rows[50].layer.zPosition = 2
+    rows[70].layer.zPosition = 1
+    rows[79].layer.zPosition = -1
+    let hit5 = list.hitTest(CGPoint(x: 60, y: 60), with: nil)
+    check(hit5 === rows[50], "later of two raised rows must win; got tag=\(hit5?.tag ?? -1)")
+    rows[50].isHidden = true
+    rows[30].isHidden = true
+    let hit6 = list.hitTest(CGPoint(x: 60, y: 60), with: nil)
+    check(
+      hit6 === rows[70], "next depth must win when raised rows hide; got tag=\(hit6?.tag ?? -1)")
+    rows[70].isHidden = true
+    let hit7 = list.hitTest(CGPoint(x: 60, y: 60), with: nil)
+    check(
+      hit7 === rows[78], "last zero-depth row must beat a lowered one; got tag=\(hit7?.tag ?? -1)")
+
     // Two transparent wrappers have no UIView. The nested input must paint
     // with the positioned wrapper above the earlier sibling and take its tap.
     let scene = host.snapshot!

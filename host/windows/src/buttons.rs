@@ -16,6 +16,8 @@ pub struct Id {
 pub struct Button {
     pub id: Id,
     pub name: String,
+    /// Space-separated shortcuts from the presented button's aria-keyshortcuts.
+    pub shortcuts: String,
     pub bounds: Rect,
     pub enabled: bool,
     pub focused: bool,
@@ -85,7 +87,7 @@ impl Watch {
 
 pub(super) struct Request {
     id: Id,
-    focus: bool,
+    pub(super) focus: bool,
 }
 
 impl Request {
@@ -105,7 +107,7 @@ impl Request {
     }
 }
 
-fn eligible(scene: &exact_scene::Snapshot, node: u32) -> bool {
+fn eligible<C: Sources>(scene: &exact_scene::Snapshot, node: u32) -> bool {
     let mut at = Some(node);
     while let Some(id) = at {
         if scene
@@ -113,7 +115,7 @@ fn eligible(scene: &exact_scene::Snapshot, node: u32) -> bool {
             .is_some_and(|(r, _)| r.state & state::HIDDEN != 0)
             || scene
                 .item(id)
-                .is_none_or(|row| row.node.flags & flag::SCROLLS != 0)
+                .is_none_or(|row| !C::SCROLL_BUTTONS && row.node.flags & flag::SCROLLS != 0)
         {
             return false;
         }
@@ -128,7 +130,7 @@ impl Viewport {
             return;
         }
         #[cfg(feature = "fields")]
-        if C::INPUTS != 0 {
+        if C::INPUTS > 1 {
             return;
         }
         let Some(slot) = self
@@ -155,11 +157,11 @@ impl Viewport {
             .filter_map(|control| {
                 let node = control.node;
                 let bounds = grid.rect(control.rect.intersect(control.clip));
-                if bounds.is_empty()
-                    || scene.role(node) != Some(Role::Button)
-                    || !host.companion().nodes.get(&node)?.has_press
-                    || !eligible(scene, node)
-                {
+                if bounds.is_empty() || scene.role(node) != Some(Role::Button) {
+                    return None;
+                }
+                let meta = host.companion().nodes.get(&node)?;
+                if !meta.has_press || !eligible::<C>(scene, node) {
                     return None;
                 }
                 let item = scene.item(node)?.node;
@@ -179,6 +181,7 @@ impl Viewport {
                 Some(Button {
                     id,
                     name,
+                    shortcuts: meta.aria_keyshortcuts.clone().unwrap_or_default(),
                     bounds,
                     enabled: item.flags & flag::DISABLED == 0,
                     focused: host.focus() == Some(node),

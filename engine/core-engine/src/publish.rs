@@ -4,6 +4,17 @@ use super::publication::Projection;
 use super::*;
 use exact_core::SlotId;
 
+#[cfg(exact_native)]
+pub(super) fn scroll_binding(
+    reader: &exact_core::scene_delta::ReaderProjection,
+    bar: Option<&exact_scene::Chrome>,
+) -> (Option<bool>, Option<SlotId>) {
+    let scroll = bar
+        .filter(|b| b.scroll != 0)
+        .and_then(|b| reader.resolve(b.scroll));
+    (bar.and_then(crate::native::content_scroll_bar), scroll)
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
@@ -174,8 +185,11 @@ where
         let (change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
-        let direct_structural =
-            based && self.view.scene.based() && !self.receiver.needs_text_comparison();
+        // A direct delta compares only the edited nodes. Snap and reorder rows can change elsewhere.
+        let direct_structural = based
+            && self.view.scene.based()
+            && !self.view.sites.scene_wide()
+            && !self.receiver.needs_text_comparison();
         #[cfg(exact_host_appkit)]
         let history = self.view.sites.history_policy || self.view.entries.history.is_some();
         // A structural change can replace a guard without touching the root.
@@ -310,6 +324,9 @@ where
                             &self.view.entries.pushed,
                             &self.view.sites.plan,
                         )?;
+                        self.view
+                            .sites
+                            .publish_scene_wide(core, &numbers, &mut next.tables);
                         if self.view.sites.navigation {
                             self.view.sites.publish_tab_bars(
                                 &core.reader(),
@@ -370,11 +387,9 @@ where
             // The projection has already resolved each scroll selector within its visit.
             let bars = sides.entries.values().filter_map(|(entry, _)| {
                 let slot = numbers.resolve(&reader, entry.node)?;
-                let bar = sides
-                    .chrome
-                    .get(&u64::from(entry.node))
-                    .and_then(|(bar, _)| crate::native::content_scroll_bar(bar));
-                Some((slot, bar))
+                let bar = sides.chrome.get(&u64::from(entry.node)).map(|(bar, _)| bar);
+                let (transparent, scroll) = scroll_binding(&reader, bar);
+                Some((slot, transparent, scroll))
             });
             let next_covered: alloc::collections::BTreeSet<exact_core::SlotId> = sides
                 .covered
