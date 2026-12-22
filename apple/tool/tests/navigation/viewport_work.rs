@@ -980,6 +980,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     Ok(())
 }
 
+#[path = "duo_status_bar.rs"]
+mod duo_status_bar;
+
 #[path = "compact_sheet.rs"]
 mod compact_sheet;
 

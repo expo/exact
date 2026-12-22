@@ -230,9 +230,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
-    let isNowActive = tabController != nil
-    let hasAccessoryNow = accessoryNode != 0
-    if wasActive != isNowActive || wasHidden != hidden || hadAccessory != hasAccessoryNow {
+    if !wasActive || wasHidden != hidden || hadAccessory != (accessoryNode != 0) {
       notifyViewportIfNeeded(on: session)
     }
   }
@@ -243,6 +241,16 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #else
       let _ = session
     #endif
+  }
+
+  // More supplies Back at the root. Set its bar before attaching a detail
+  // so the inner controller never inherits clearance for both bars.
+  private func syncMoreBar(_ slot: UIViewController, stack: UINavigationController) {
+    let detail = stack.viewControllers.count > 1
+    guard let more = slot.navigationController, more === tabController?.moreNavigationController,
+      more.topViewController === slot, more.isNavigationBarHidden != detail
+    else { return }
+    more.setNavigationBarHidden(detail, animated: false)
   }
 
   func layout(on session: SessionView) {
@@ -263,16 +271,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
       } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
-        // More owns the way back from a tab root. On a detail the inner
-        // stack supplies Back and its own safe area.
-        if let more = container.navigationController, more === tbc.moreNavigationController,
-          more.topViewController === container
-        {
-          let detail = nav.viewControllers.count > 1
-          if more.isNavigationBarHidden != detail {
-            more.setNavigationBarHidden(detail, animated: false)
-          }
-        }
+        syncMoreBar(container, stack: nav)
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
         }
@@ -957,6 +956,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           enteredFromOutside =
             enteredFromOutside || !self.slotControllers.contains { $0 === controller.parent }
           Self.detachController(controller)
+          if !multiColumn { self.syncMoreBar(container, stack: controller) }
           container.addChild(controller)
           container.view.addSubview(controller.view)
           controller.didMove(toParent: container)
