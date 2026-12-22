@@ -404,19 +404,10 @@ pub(super) fn input_key(
             }
         }
     }
-    let mut args = strings(&[
-        "-C",
-        workspace
-            .to_str()
-            .ok_or("Cargo workspace path is not UTF-8")?,
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-    ]);
-    args.extend(roots.iter().map(|p| p.display().to_string()));
+    workspace
+        .to_str()
+        .ok_or("Cargo workspace path is not UTF-8")?;
+    let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",
         "Cargo.lock",
@@ -489,32 +480,7 @@ fn hash_build_inputs(
         }
     }
     catalogue::frame(hash, b"prebuilt-cargo-config-v1");
-    let directories = workspace
-        .ancestors()
-        .enumerate()
-        .map(|(depth, path)| (Some(depth), path.join(".cargo")))
-        .filter(|(_, path)| cargo_home != Some(path.as_path()));
-    for (depth, directory) in directories.chain(cargo_home.map(|path| (None, path.to_path_buf()))) {
-        for file in ["config", "config.toml"] {
-            match read(&directory.join(file)) {
-                Ok(bytes) => {
-                    match depth {
-                        Some(depth) => catalogue::frame(hash, &(depth as u64).to_le_bytes()),
-                        None => catalogue::frame(hash, b"user"),
-                    }
-                    catalogue::frame(hash, file.as_bytes());
-                    catalogue::frame(hash, &bytes);
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(error) => return Err(format!("read Cargo configuration: {error}").into()),
-            }
-        }
-    }
-    Ok(())
+    catalogue::hash_cargo_config(hash, workspace, cargo_home, read, true, |_| {})
 }
 
 fn hash_files(
@@ -663,11 +629,7 @@ pub(super) fn stamp_with<'a>(
         stage("compile")?;
         let host = output.path.join("canvas-host");
         fs::create_dir_all(&host)?;
-        let options = Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        };
+        let options = Options::development(true);
         let canvas_archive_started = Instant::now();
         let canvas = super::canvas::prepare(
             data_app,

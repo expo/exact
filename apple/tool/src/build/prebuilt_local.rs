@@ -303,11 +303,7 @@ pub(super) fn prepare_for(
     let link_started = Instant::now();
     let mut swift = String::new();
     let product = app_product_at(
-        Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        },
+        Options::development(true),
         ("host", &root().join("apple/development/app.contract")),
         recipe.live_transport,
         false,

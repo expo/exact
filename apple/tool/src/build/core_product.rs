@@ -52,6 +52,13 @@ pub(super) struct Selected {
 }
 
 impl Options {
+    pub(super) fn development(simulator: bool) -> Self {
+        Self {
+            development: true,
+            ..Self::release(simulator)
+        }
+    }
+
     pub(super) fn release(simulator: bool) -> Self {
         Self {
             simulator,
@@ -88,7 +95,7 @@ fn product_for(
 }
 
 fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
-    let source = root().join("apps/hello/app.contract");
+    let source = products::app_source("hello");
     product_for(options, "hello", &source, own, observed)
 }
 
@@ -108,14 +115,13 @@ pub fn build_core_seed(options: Options) -> Result<Product> {
 /// Build the Tier-2 inline text vertical slice (`apps/tier2-text/app.contract`, `LLP 1186.003` D4):
 /// `exact-text` + session-local `CoreTextShaper` + `CTFontDrawGlyphs` rendering.
 pub fn build_tier2(options: Options) -> Result<Product> {
-    let source = root().join("apps/tier2-text/app.contract");
+    let source = products::app_source("tier2-text");
     product_for(options, "tier2-text", &source, Own::Tier2, false)
 }
 
 /// Build any app whose plan the incremental core admits whole, on the core.
 pub fn build_app_core(options: Options, app: &str) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
-    build_app_core_from(options, app, &source)
+    build_app_core_from(options, app, &products::app_source(app))
 }
 
 /// Build any app source whose plan the incremental core admits whole, on the core.
@@ -136,7 +142,7 @@ pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
 /// The paired build of any app on the current engine using the core product's own recipe.
 #[doc(hidden)]
 pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
+    let source = products::app_source(app);
     product_for(options, app, &source, Own::Seed, false)
 }
 
@@ -144,15 +150,7 @@ pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
 /// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
 /// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
 pub fn build_dev_device() -> Result<Product> {
-    hello(
-        Options {
-            simulator: false,
-            development: true,
-            reference: false,
-        },
-        Own::DynamicCore,
-        false,
-    )
+    hello(Options::development(false), Own::DynamicCore, false)
 }
 
 /// The pair linked again for a device with the host's launch mark compiled in, the core
