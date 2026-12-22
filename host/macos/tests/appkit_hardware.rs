@@ -208,7 +208,7 @@ fn build_floor_app(out_dir: &Path) -> (PathBuf, PathBuf) {
             ws.join("apple/include").to_str().unwrap(),
             "-framework",
             "AppKit",
-            ws.join("host/macos/bench/floor.swift").to_str().unwrap(),
+            ws.join("host/macos/tests/floor.swift").to_str().unwrap(),
             clock_o.to_str().unwrap(),
             "-o",
             exec.to_str().unwrap(),
