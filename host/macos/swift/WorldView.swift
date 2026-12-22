@@ -131,7 +131,9 @@ final class MacWorldView: NSView, WorldGamepadHost {
     )
   }
 
-  private var windowVisible: Bool {
+  private var windowVisible: Bool { computedVisible(for: window) }
+
+  private func computedVisible(for window: NSWindow?) -> Bool {
     guard let window else { return false }
     return Self.isOffscreenBackgroundProbe || window.occlusionState.contains(.visible)
   }
@@ -186,7 +188,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   private func reportWindow(_ window: NSWindow) {
-    visible = windowVisible
+    visible = computedVisible(for: window)
     guard let handle else { return }
     exact_world_set_visible(handle, visible)
     _ = exact_world_set_focus(handle, window.isKeyWindow)

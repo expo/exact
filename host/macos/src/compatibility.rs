@@ -18,6 +18,7 @@ pub(super) fn requirements(
 ) -> (bool, Value) {
     let plan = &app.plan;
     let mut required = app.select_modules(config, false).capabilities();
+    let delivery = dir.join("delivery.json").is_file();
     let sources = dir.join("app.ts").is_file() || exact_core_plan::has_app_sources(plan);
     for (selected, binding) in [
         (app.packages.selected(), "packages"),
@@ -26,7 +27,7 @@ pub(super) fn requirements(
         (worlds, "worlds"),
         (config.workspace.is_some(), "workspace_bindings"),
         (!config.url_schemes.is_empty(), "url_schemes"),
-        (dir.join("delivery.json").is_file(), "delivery"),
+        (delivery, "delivery"),
         (sources, "app_sources"),
         (crate::reader::selected(plan), "reader"),
     ] {
