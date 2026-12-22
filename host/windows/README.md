@@ -1406,6 +1406,13 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
 
+To group files, select a file and press Shift+F10. Choose **Select
+same extension on page**. For example, selecting Walk.md also marks
+Winter.trip.MD. It skips folders, Walk.md.txt and files outside the
+filtered page. A leading dot alone gives no extension. The command
+needs at least two matches. Press Ctrl+C to copy their names in
+list order or Escape to clear the group.
+
 Select a nonempty `.md` file in a name listing. Press Enter to
 preview it and Ctrl+Enter to expand it. Press Ctrl+R for **Reading
 view**, then again for **Source**. The [styled build](#format-read-only-markdown)
