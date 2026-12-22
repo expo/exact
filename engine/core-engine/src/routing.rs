@@ -6,9 +6,9 @@ pub(super) struct Entries {
     pub rows: Rows<Entry>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
-    inspector: Option<Inspector>,
+    inspector: Option<VisitPlacement>,
     #[cfg(exact_native)]
-    search: Option<SearchSelection>,
+    search: Option<VisitPlacement>,
     undimmed: Vec<(u64, exact_core::SlotId)>,
     #[cfg(exact_host_appkit)]
     inspector_column: Option<exact_route::ColumnRect>,
@@ -17,23 +17,15 @@ pub(super) struct Entries {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Inspector {
+struct VisitPlacement {
     visit: u64,
-    detail: u64,
-    slot: exact_core::SlotId,
-}
-
-#[cfg(exact_native)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SearchSelection {
     source: u64,
-    visit: u64,
     slot: exact_core::SlotId,
 }
 
 impl Entries {
     #[cfg(exact_native)]
-    fn project_search(&mut self, search: SearchSelection, router: &exact_route::Router) {
+    fn project_search(&mut self, search: VisitPlacement, router: &exact_route::Router) {
         let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) else {
             return;
         };
@@ -74,7 +66,7 @@ impl Entries {
         }
     }
 
-    fn attach(&mut self, inspector: Inspector) {
+    fn attach(&mut self, inspector: VisitPlacement) {
         // The first three partitions belong to the route's split columns.
         let row = &mut self.rows.get_mut(&inspector.visit).unwrap().0;
         row.column = 3;
@@ -494,26 +486,21 @@ where
                     next.interaction(visit, slot, true);
                 }
             }
-            #[cfg(exact_native)]
-            if let Some(search) = entries
-                .search
-                .filter(|s| session.reader().get(s.slot).is_some())
-            {
-                if let Some(router) = session
+            let router = || {
+                session
                     .route()
                     .and_then(|(routes, value)| routes.router(value))
-                {
+            };
+            let live = |held: &VisitPlacement| session.reader().get(held.slot).is_some();
+            #[cfg(exact_native)]
+            if let Some(search) = entries.search.filter(live) {
+                if let Some(router) = router() {
                     next.project_search(search, &router);
                 }
             }
-            if let Some(held) = entries.inspector {
-                let pair = session
-                    .route()
-                    .and_then(|(routes, value)| routes.router(value))
-                    .and_then(|router| inspected_pair(&router, &next, plan));
-                if pair == Some((held.detail, held.visit))
-                    && session.reader().get(held.slot).is_some()
-                {
+            if let Some(held) = entries.inspector.filter(live) {
+                let pair = router().and_then(|r| inspected_pair(&r, &next, plan));
+                if pair == Some((held.source, held.visit)) {
                     next.attach(held);
                 }
             }
@@ -714,24 +701,23 @@ where
             let Some((detail, _)) = rows.get(&visit) else {
                 return Verdict::Idle;
             };
-            let report = SearchSelection {
+            let report = VisitPlacement {
                 source: source.visit,
                 visit,
                 slot,
             };
             let prior = self.view.entries.search;
-            if active {
-                if prior == Some(report)
-                    || item.flags & 4 == 0
+            if active == (prior == Some(report)) {
+                return Verdict::Idle;
+            }
+            if active
+                && (item.flags & 4 == 0
                     || source.column != 0
                     || detail.column != 1
                     || source.outlet != detail.outlet
                     || source.modal_group != 0
-                    || detail.modal_group != 0
-                {
-                    return Verdict::Idle;
-                }
-            } else if prior != Some(report) {
+                    || detail.modal_group != 0)
+            {
                 return Verdict::Idle;
             }
             self.view.entries.search = active.then_some(report);
@@ -773,9 +759,9 @@ where
         {
             return Verdict::Idle;
         }
-        let report = Inspector {
+        let report = VisitPlacement {
             visit,
-            detail,
+            source: detail,
             slot,
         };
         let entries = &mut self.view.entries;
@@ -793,7 +779,7 @@ where
         Verdict::Accepted
     }
 
-    fn live_inspector(&self) -> Option<Inspector> {
+    fn live_inspector(&self) -> Option<VisitPlacement> {
         let held = self.view.entries.inspector?;
         self.session.as_ref()?.reader().get(held.slot)?;
         Some(held)
@@ -803,7 +789,7 @@ where
     pub(super) fn inspected_detail(&self, top: u64) -> Option<u64> {
         self.live_inspector()
             .filter(|i| i.visit == top)
-            .map(|i| i.detail)
+            .map(|i| i.source)
     }
 
     /// Pop the selected stack, leaving a root unchanged.
@@ -826,7 +812,7 @@ where
             if let Some(i) =
                 inspector.filter(|i| exact_route::top(&router).is_some_and(|e| e.id == i.visit))
             {
-                return exact_route::dismiss_group(table, router, i.detail).0;
+                return exact_route::dismiss_group(table, router, i.source).0;
             }
             if let Some(name) = tab {
                 return exact_route::select(table, router, &name).0;

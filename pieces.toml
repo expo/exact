@@ -1529,6 +1529,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [41, "Keep compact input on the live sidebar search source while preserving the selected route (LLP 1263.002 D1)."],
   [11, "Retain shown-target checks on primary press replay in the integrated engine (LLP 1231 D11, LLP 1197 D1)."],
   [29, "Queue primary click coordinates and modifiers for replay and checked button dispatch (LLP 1231 D11, LLP 1197 D1)."],
   [22, "Resolve a literal scroll option on the displayed revision (LLP 1172.002.001 D4)."],
