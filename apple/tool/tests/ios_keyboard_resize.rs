@@ -1428,6 +1428,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "stale completion must be ignored",
         ),
         (
+            "keyboard_child_dock",
+            "let root = source.controller?.viewIfLoaded",
+            "let root = Optional(host)",
+            "floating keyboard spanning a child reserved its bottom edge",
+        ),
+        (
             "keyboard_partial_width",
             "      local.minX <= safe.minX + 1, local.maxX >= safe.maxX - 1,",
             "",

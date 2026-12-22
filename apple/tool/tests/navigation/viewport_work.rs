@@ -980,6 +980,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     Ok(())
 }
 
+#[path = "compact_sheet.rs"]
+mod compact_sheet;
+
 #[test]
 #[ignore = "compare the Duo Lab detents and presenter interaction to the UIKit sheet"]
 fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
@@ -990,18 +993,35 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         json!({"press": behind}),
         json!({"press": "Done"}),
         json!({"press": "Open the medium / large sheet"}),
-        json!({"press": "Done"}),
+        // UIKit can change the local guide after the opening frame without moving the sheet.
+        json!({"wait-for-clock":"settle"}),
+        json!({"sheet-orientation":"landscapeLeft"}),
+        json!({"press":"Large","wait-for-clock":"settle"}),
+        json!({"press":"Medium","wait-for-clock":"settle"}),
+        json!({"sheet-orientation":"portrait"}),
+        json!({"press":"Large","wait-for-clock":"settle"}),
+        json!({"press":"Medium","wait-for-clock":"settle"}),
+        json!({"sheet-note":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Done","wait-for-clock":"settle"}),
     ];
     let states = duo_presentations("detents", route, &steps)?;
-    assert_eq!(states.len(), 6);
+    assert_eq!(states.len(), steps.len() + 1);
+    let typing = steps.len() - 1;
+    let medium = 4..typing;
+    compact_sheet::check_medium(&states[medium.clone()]);
     for (index, state) in states.iter().enumerate() {
         let labels = state["labels"].as_array().unwrap();
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {labels:?}"
         );
+        if index == typing {
+            compact_sheet::check_keyboard(&states[index - 1], state, &states[index + 1]);
+            continue;
+        }
         let custom = matches!(index, 1 | 2);
-        if custom || index == 4 {
+        let medium = medium.contains(&index);
+        if custom || medium {
             assert_eq!(state["modalDepth"], 1);
             check_guide(
                 index,
@@ -1013,13 +1033,24 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             assert_eq!(state["edgeAttached"], true);
             assert_eq!(state["scrollExpands"], !custom);
             assert_eq!(state["widthFollows"], custom);
+            let content_height = state["sheetGuide"][3].as_f64().unwrap();
+            let reported = labels
+                .iter()
+                .find_map(|l| {
+                    l["text"]
+                        .as_str()?
+                        .strip_prefix("Content height ")?
+                        .parse::<f64>()
+                        .ok()
+                })
+                .unwrap();
+            assert!((reported - content_height).abs() <= 0.5);
             if custom {
                 // UIKit adds the window band to the detent. The floating page can
                 // have a smaller local inset and a transform in window coordinates.
                 let bottom = state["windowBottom"].as_f64().unwrap();
                 let local = state["sheetBottom"].as_f64().unwrap();
                 let page = state["sheetBounds"][3].as_f64().unwrap();
-                let content_height = state["sheetGuide"][3].as_f64().unwrap();
                 assert!(
                     (page - bottom - 300.).abs() <= 0.5,
                     "step {index}: {page}, {bottom}"
@@ -1027,17 +1058,6 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
                 assert!((content_height + local - page).abs() <= 0.5);
                 assert!(state["undimmed"].is_string());
                 assert_eq!(state["undimmed"], state["firstStop"]);
-                let reported = labels
-                    .iter()
-                    .find_map(|l| {
-                        l["text"]
-                            .as_str()?
-                            .strip_prefix("Content height ")?
-                            .parse::<f64>()
-                            .ok()
-                    })
-                    .unwrap();
-                assert!((reported - content_height).abs() <= 0.5);
                 assert_eq!(state["hits"][behind], behind);
             } else {
                 assert!(state["undimmed"].is_null());
@@ -1063,10 +1083,8 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
         if custom {
             expect("sheet-detents-selected", "300");
             expect("sheet-detents-300-tall-verdict", "holds");
-        } else if index == 4 {
-            expect("sheet-detents-medium-selected", "medium");
         }
-        if index != 4 {
+        if !medium {
             expect("sheet-detents-taps", if index < 2 { "0" } else { "1" });
         }
     }
@@ -1243,6 +1261,26 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         "",
         &[],
         |device, shot, record, i, _| {
+            let step = steps.get(i);
+            if step.is_some_and(|s| s["sheet-note"].is_string()) {
+                let before = device.screenshot(shot)?;
+                compact_sheet::type_note(device, &product.identifier)?;
+                return Ok(Some(before));
+            }
+            if let Some(turn) = step.and_then(|s| s["sheet-orientation"].as_str()) {
+                let before = device.screenshot(shot)?;
+                let test = format!("testDuo{name}{i}");
+                let source = format!(
+                    r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func {test}() {{
+    XCUIDevice.shared.orientation = .{turn}
+  }}
+}}"#
+                );
+                drag_ui::run_xctest(device, &test, &source)?;
+                return Ok(Some(before));
+            }
             let Some(fraction) = steps.get(i).and_then(|s| s["sheet-drag"].as_str()) else {
                 return device.screenshot(shot).map(Some);
             };
