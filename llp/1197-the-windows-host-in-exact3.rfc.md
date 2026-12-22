@@ -952,6 +952,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and numeric results to the right. Keep labels, errors and
     formula sources on the left. Switching views changes neither
     the source nor the exported text.
+  - In a formula, each trailing `%` divides the preceding operand by
+    100 before multiplication or division. Accept numbers, references,
+    function results and parenthesized expressions. Parse skipped
+    branches without reading their cells. Leave literal cells such
+    as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
