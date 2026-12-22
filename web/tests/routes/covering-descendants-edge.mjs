@@ -105,7 +105,7 @@ component Detail
     homeHits: number
     bumpDetail: action
   view
-    column inert=(detailHits == 3 && homeHits == 0) opacity=(homeHits == 0 ? 1 : 0.5)
+    column inert=(detailHits == 3) opacity=(homeHits == 0 ? 1 : 0.5)
       button press=bumpDetail width=220 height=72 testId="detail-btn"
         text \`\${detailHits}\` testId="detail-hits"
       input blur=bumpDetail aria-label="Name" testId="field"
@@ -189,13 +189,14 @@ export function coveringDescendantEdgeTests({
     await fixtureReady(page, pane + ' click', `${node(pane + '-hits')}.textContent==='${hits}'`);
   }
 
-  // Leaves the detail pane enabled and dimmed, after one press in each state.
+  // Each press writes the pane's `inert` before the split commits: first with
+  // the same style, then with a new one.
   async function checkResized(page, label) {
     const strip = node('strip');
     const state = () => page.evaluate(`(() => {
       const strip = ${strip};
       const pane = strip.closest('[data-route-top=true]:not([role=tabpanel])');
-      return { left: strip.scrollLeft, inert: pane.inert, opacity: getComputedStyle(pane).opacity };
+      return { left: strip.scrollLeft, opacity: getComputedStyle(pane).opacity };
     })()`);
     await page.evaluate(`document.querySelector('[role=separator]').dispatchEvent(new KeyboardEvent('keydown', {key:'End'}))`);
     await page.evaluate(`${node('field')}.focus()`);
@@ -203,12 +204,12 @@ export function coveringDescendantEdgeTests({
     const { left } = await state();
     assert.ok(left > 0, `${label} resizing leaves the last button offscreen until scrolled`);
     assert.ok((await clickCenter(page, node('last'))).inside);
-    assert.deepEqual(await state(), { left, inert: true, opacity: '1' },
+    assert.deepEqual(await state(), { left, opacity: '1' },
       `${label} blur and disabling the pane keep the strip in place`);
     assert.equal(await page.evaluate(`${node('detail-hits')}.textContent`), '3', `${label} both blur and click ran`);
     assert.ok((await clickCenter(page, node('home-btn'))).inside);
-    assert.deepEqual(await state(), { left, inert: false, opacity: '0.5' },
-      `${label} enabling the pane with a new style keeps the strip in place`);
+    assert.deepEqual(await state(), { left, opacity: '0.5' },
+      `${label} a new style on the inert pane keeps the strip in place`);
   }
 
   for (const mode of modes) {

@@ -167,7 +167,7 @@ function routeSplitKeep(pane){
   }
 }
 function routeSplitInert(pane,next){
-  /*split-inert{*/next=next||/*split-decl{*/routeSplitNodes.get(pane)?.attrs.inert===''/*}else{*/routeSplitAuthored/*}split-decl*/;/*}else{*//*}split-inert*/
+  /*split-inert{*/next=next||routeSplitAuthored;/*}else{*//*}split-inert*/
   if(pane.inert===next)return;
   if(next){
     const active=/*split-embed{*/r.getRootNode()/*}else{*/document/*}split-embed*/.activeElement;
