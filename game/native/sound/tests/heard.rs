@@ -14,8 +14,7 @@ use exact_game_web::Session as Shell;
 use exact_game_web_sounding::{sounds, Args, Sounding};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::Duration;
 
 #[cfg(debug_assertions)]
@@ -78,24 +77,21 @@ fn one_a_held_run_from_a_save_reports_the_repeated_tick_in_its_frames() -> Check
     Ok(())
 }
 
-/// Two runs in one process are each heard on the recorder their start captured,
-/// through one consumer a run.
+/// Each cloned start makes one held consumer on its own recorder.
 #[test]
 fn one_each_held_run_is_heard_on_the_recorder_its_start_captured() -> Check {
     let runs = [3, 5].map(|ticks| {
         let recorder = Recorder::new(Some(HELD));
         recorder.tape().keep = true;
-        let (made, captured) = (Arc::new(AtomicU64::new(0)), recorder.clone());
-        let count = made.clone();
-        let start = start().consumer(move |run, reader| {
-            count.fetch_add(u64::from(run == Run::Held), Relaxed);
+        let (made, calls) = mpsc::channel();
+        let captured = recorder.clone();
+        let mut options = sounding();
+        let start = options.start.consumer(move |run, reader| {
+            made.send(run).unwrap();
             Box::new(Heard::held(&sounds(), reader, captured.clone()))
         });
-        let options = Options {
-            start,
-            ..sounding()
-        };
-        (ticks, recorder, made, options)
+        options.start = start.clone();
+        (ticks, recorder, calls, options)
     });
     for (ticks, _, _, options) in &runs {
         let command = Command {
@@ -105,11 +101,14 @@ fn one_each_held_run_is_heard_on_the_recorder_its_start_captured() -> Check {
         };
         held::run(options, &command)?;
     }
-    for (ticks, recorder, made, _) in &runs {
-        let (frames, made) = (recorder.tape().kept.len() / 2, made.load(Relaxed));
+    for (ticks, recorder, calls, options) in runs {
+        drop(options);
+        assert_eq!(calls.try_recv(), Ok(Run::Held));
+        assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        let samples = recorder.tape().kept.len() as u64;
         ensure!(
-            (frames as u64, made) == (ticks * 800, 1),
-            "a run of {ticks} ticks made {made} consumers and recorded {frames} frames"
+            samples == ticks * 800 * u64::from(HELD.channels),
+            "a run of {ticks} ticks recorded {samples} samples"
         );
     }
     Ok(())

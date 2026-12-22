@@ -2,7 +2,8 @@
 //! through a [`Display`] and a [`Recorder`] of the caller's own. A `seeded_` test is
 //! a failure a check refuses.
 //!
-//! To write a video, copy [`Film`] and follow `film`:
+//! To write a video, use [`Film`] as in `film`. Encode each shot as it arrives
+//! to avoid keeping the whole video in memory.
 //!
 //! - Make a [`Recorder`] for each run and set `tape().keep`. Capture a clone in the
 //!   closure given to [`Start::consumer`].
@@ -22,18 +23,17 @@ use common::*;
 use exact_game_audio::tick_length;
 use exact_game_core::{data, InputEvent, InputKind, Player, Tick};
 use exact_game_native::{held, Command, Display, Event, Gpu, Options, Session, Shown, Start};
-use exact_game_native_sound::{Format, Heard, Recorder, Seed};
+use exact_game_native_sound::{Format, Heard, Recorder, Seed, HELD};
 use exact_game_web_sounding::{Args, Sounding};
-use exact_gpu_device::{encode, Frame};
+use exact_gpu_device::{Command as GpuCommand, Frame};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
-/// One tick: the picture after it, and the samples it added.
+/// A picture after a tick and the samples that tick added.
 struct Shot {
     tick: u64,
     rgba: Vec<u8>,
@@ -46,8 +46,8 @@ struct Film {
     screen: Box<dyn Display>,
     recorder: Recorder,
     shots: Sender<Shot>,
-    /// Whether the tick a run from a save repeats was dropped.
-    joined: bool,
+    /// The expected start until the first picture with sound.
+    start: Option<u64>,
 }
 
 impl Display for Film {
@@ -68,20 +68,28 @@ impl Display for Film {
         let sim = session
             .and_then(Session::sim)
             .ok_or("a frame of no world")?;
-        let (mut samples, new, format) = {
-            let mut tape = self.recorder.tape();
-            (std::mem::take(&mut tape.kept), tape.new_play, tape.format)
-        };
-        // A run from a paused save has no samples until the script resumes it.
-        if let (false, false, Some(new), Some(format)) =
-            (self.joined, samples.is_empty(), new, format)
-        {
-            let repeated = new.frames as usize * usize::from(format.channels);
-            samples.drain(..repeated.min(samples.len()));
-            self.joined = true;
-        }
-        let kept = read.then(|| rgba.clone());
         let tick = sim.tick().0;
+        let mut tape = self.recorder.tape();
+        let mut samples = std::mem::take(&mut tape.kept);
+        // A run from a paused save has no samples until the script resumes it.
+        if let Some(from) = self
+            .start
+            .filter(|&from| tick > from || !samples.is_empty())
+        {
+            let new = tape.new_play.ok_or("the recording has no start tick")?;
+            ensure!(
+                new.tick.0 == from,
+                "the recording starts at tick {} but the run starts at tick {from}",
+                new.tick.0
+            );
+            let format = tape.format.ok_or("the recording has no format")?;
+            let repeated = new.frames as usize * usize::from(format.channels);
+            ensure!(repeated <= samples.len(), "the repeated tick is incomplete");
+            samples.drain(..repeated);
+            self.start = None;
+        }
+        drop(tape);
+        let kept = read.then(|| rgba.clone());
         let shot = Shot {
             tick,
             rgba,
@@ -110,12 +118,16 @@ impl Display for Film {
     }
 }
 
-/// A screen whose picture is the frame's commands, for checks that need no GPU.
+/// A screen that signals a picture without keeping pixels or upload data.
 struct Commands;
 
 impl Display for Commands {
     fn show(&mut self, frame: Frame, read: bool) -> Result<Shown, String> {
-        Ok(Shown::Done(read.then(|| encode(&frame))))
+        let present = frame
+            .commands
+            .iter()
+            .any(|c| matches!(c, GpuCommand::Present { .. }));
+        Ok(Shown::Done((read && present).then(Vec::new)))
     }
     fn resize(&mut self, _: [u32; 2]) -> Result<(), String> {
         Ok(())
@@ -165,12 +177,11 @@ fn command(ticks: u64) -> Command {
 struct Temporary(PathBuf);
 
 impl Temporary {
-    fn new(bytes: &[u8]) -> Result<Temporary, String> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
+    fn new(kind: &str, bytes: &[u8]) -> Result<Temporary, String> {
         let name = format!(
-            "exact-pictures-{}-{}",
+            "exact-pictures-{}-{:?}.{kind}",
             std::process::id(),
-            NEXT.fetch_add(1, Relaxed)
+            std::thread::current().id()
         );
         let path = std::env::temp_dir().join(name);
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -209,7 +220,7 @@ fn save_at(tick: u64, paused: bool) -> Result<Temporary, String> {
         (world.sim().tick().0, world.sim().is_paused()) == (tick, paused),
         "the save is of another tick, or its pause is not {paused}"
     );
-    Temporary::new(&world.session.save()?)
+    Temporary::new("save", &world.session.save()?)
 }
 
 /// Films ticks `from` to `to`, starting from `save` if one is given. The script
@@ -229,7 +240,7 @@ fn film(
         lines += &format!("{from} args {resume}\n");
     }
     lines.extend((from + 1..to).map(|t| format!("{t} draw 1\n")));
-    let script = Temporary::new(lines.as_bytes())?;
+    let script = Temporary::new("script", lines.as_bytes())?;
     let command = Command {
         input: Some(script.0.clone()),
         load: save.map(|save| save.0.clone()),
@@ -242,7 +253,7 @@ fn film(
         screen,
         recorder,
         shots,
-        joined: false,
+        start: Some(from),
     });
     // A sender dropped before the run ends would read as a closed window.
     let (_open, events) = channel::<Event>();
@@ -264,12 +275,12 @@ fn matched(format: Format, seed: Option<Seed>) -> Check {
         ticks(&whole)
     );
     for shot in &whole {
-        let frames = shot.samples.len() / usize::from(format.channels);
         let length = tick_length(Tick(shot.tick - 1), format.rate, 60) as usize;
         ensure!(
-            frames == length,
-            "the picture of tick {} has {frames} frames of its {length}",
-            shot.tick
+            shot.samples.len() == length * usize::from(format.channels),
+            "picture {} has {} samples for {length} frames at {format:?}",
+            shot.tick,
+            shot.samples.len()
         );
     }
     let loud = |shot: &Shot| shot.samples.iter().any(|x| x.abs() > 0.01);
@@ -307,28 +318,40 @@ fn matched(format: Format, seed: Option<Seed>) -> Check {
 }
 
 /// At 22,050 frames a second a tick is 367 or 368 frames long.
-#[test]
-fn each_picture_comes_with_its_ticks_samples() -> Check {
-    matched(stereo(48_000), None)?;
-    let (rate, channels) = (22_050, 1);
-    matched(Format { rate, channels }, None)
-}
-
-/// Where ticks differ in length their lengths show the shift, and where they do not,
-/// the samples after a save do.
-#[cfg(debug_assertions)]
-#[test]
-fn seeded_batches_stamped_a_tick_late_are_refused() {
-    let mono = Format {
+const FORMATS: [Format; 2] = [
+    HELD,
+    Format {
         rate: 22_050,
         channels: 1,
-    };
-    for (format, why) in [
-        (mono, "frames of its"),
-        (stereo(48_000), "tick 21 has other samples"),
-    ] {
-        let error = matched(format, Some(Seed::Late)).expect_err("the seed was not refused");
-        assert!(error.contains(why), "refused for another reason: {error}");
+    },
+];
+
+#[test]
+fn each_picture_comes_with_its_ticks_samples() -> Check {
+    for format in FORMATS {
+        matched(format, None)?;
+    }
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_late_recording_is_refused_before_the_first_picture() {
+    for format in FORMATS {
+        let error = film(Box::new(Commands), format, [0, 2], None, Some(Seed::Late))
+            .err()
+            .expect("a late recording was accepted");
+        assert!(error.contains("starts at tick 1"), "{error}");
+    }
+}
+
+/// Keeping the repeated tick shifts the samples even at a whole number of frames per tick.
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_repeated_tick_in_the_first_picture_is_refused() {
+    for format in FORMATS {
+        let error = matched(format, Some(Seed::Unmarked)).expect_err("the seed was not refused");
+        assert!(error.contains("tick 21 has other samples"), "{error}");
     }
 }
 
@@ -344,13 +367,7 @@ fn a_filmed_picture_is_the_picture_a_run_to_its_tick_draws() -> Check {
         eprintln!("NOT RUN: a_filmed_picture_is_the_picture_a_run_to_its_tick_draws: this machine has no adapter");
         return Ok(());
     }
-    let (shots, _) = film(
-        Box::new(Gpu::offscreen(SIZE)?),
-        stereo(48_000),
-        [0, 40],
-        None,
-        None,
-    )?;
+    let (shots, _) = film(Box::new(Gpu::offscreen(SIZE)?), HELD, [0, 40], None, None)?;
     for tick in [1, 31, 40] {
         let command = Command {
             screenshot: Some("not written".into()),
