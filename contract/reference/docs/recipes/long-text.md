@@ -4,7 +4,7 @@
 
 Show a long article or Markdown document as one `text` per block, so each paragraph is laid out on its own.
 
-`exact check` accepts this app for iOS, Android, macOS and Linux. The web refuses it.
+**Targets** iOS, Android, macOS, Linux
 
 A document longer than a screen (an article, a help page, a Markdown note, a
 transcript) is one `text` per block: a paragraph, a heading, a whole list, a

@@ -2,6 +2,8 @@
 
 Declare an app's actions as tools, with the names and descriptions an agent would read.
 
+**Targets** Web
+
 No Exact 3 host offers these tools to a caller yet: the web build does not register them with
 the browser's [WebMCP](https://webmachinelearning.github.io/webmcp/) API, and iOS cannot run
 them through Siri or Shortcuts. `exact check web` checks the declarations. iOS, Android, macOS

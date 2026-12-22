@@ -4,13 +4,14 @@
 
 Open a Settings window from the Mac's app menu, and show each choice in the main window at once.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 A `link` to a route whose shortcut is `Meta+,` is the app menu's Settings….
 On the Mac it opens the window named `settings` at that
 route, as `target="settings"` would, without your writing `target`: the route
 alone, no minimize or zoom, never a tab, its title the shown pane's heading,
 its frame kept. It reopens at the pane last shown, and ⌘, brings it forward as
-it stands. ⌘W closes it; Escape does not. On the web and other hosts the link
-navigates in place, as any link does.
+it stands. ⌘W closes it; Escape does not. This example uses the macOS window menu.
 
 ```contract
 routes nav:

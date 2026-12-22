@@ -4,6 +4,8 @@ A failure the person must acknowledge is the platform's one-button alert: a `dia
 role="alertdialog"` with its text and one closing `button`. State holds the message; the
 action that learns of the failure sets it and calls `showModal(id)`.
 
+**Targets** Web, iOS, Android, macOS
+
 ```contract
 type Reply = {
   ok: bool,

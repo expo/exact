@@ -4,7 +4,7 @@
 
 Show a chat transcript that opens at its newest message, with a composer that stays above the keyboard.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+**Targets** iOS, Android, macOS
 
 ```contract
 routes nav:

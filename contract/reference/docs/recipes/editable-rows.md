@@ -4,7 +4,7 @@
 
 Add and remove the rows of a list in a form, such as a poll's options, without asking before each removal.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+**Targets** iOS, Android, macOS
 
 A poll's options, a recipe's steps: each row's remove is a `minus-circle` button
 (`destructive=true`), shown while a row may go, and its swipe (`delete=`); Add is the section's

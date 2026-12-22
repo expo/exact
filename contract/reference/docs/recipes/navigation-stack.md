@@ -4,7 +4,7 @@
 
 Build an app with a list, a detail screen, a sheet that adds an item and an alert that asks before a delete.
 
-`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
+**Targets** Web, iOS, Android, macOS
 
 Keyed screens go directly in the app's first element (navigation root) or its linked tabpanels.
 

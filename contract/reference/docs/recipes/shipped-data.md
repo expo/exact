@@ -4,6 +4,8 @@
 
 Ship a JSON, Markdown or text file with the app and read it in Contract, with its types checked at build time.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Declare a `.json`, `.md` or `.txt` file with a top-level `data <name>: <Type> from "./path"`. The
 build checks it against its Contract type, and reading it needs no JavaScript. On the web it also
 works on pages rendered at build time (`render=build pages=…`).

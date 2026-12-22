@@ -4,6 +4,8 @@
 
 Run a timer inside a child component, and stop it when the component's own condition turns false.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Each use of a child component can run its own [timer](timers.md). Inside
 an `if` or view `match` arm, the timer runs only while the arm shows and
 the task's own `when` holds. The child's state initializes at launch and

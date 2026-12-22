@@ -4,9 +4,6 @@
 
 Give a screen a clear focal point with native controls and the parts in `exact:content`, such as round buttons, answer tiles and badges.
 
-`exact check` accepts both examples for iOS, Android and macOS. The web accepts the quiz
-but refuses the timer's `RoundButton`. Linux refuses both.
-
 - **Chrome is the platform's** (bars, sheets, alerts, tabs, a form's controls: unsaid, native,
   dark-aware); **the content is yours:** rows, grouping, where actions sit. The screen's
   purpose gets a focal point: large type, a fill (the accent or a system colour), room.
@@ -29,6 +26,8 @@ but refuses the timer's `RoundButton`. Linux refuses both.
 The centred column
 grows with the root font. A long [readout](numeric-readout.md) ends in an
 ellipsis. The row uses `align-self="stretch"` to spread the buttons apart.
+
+**Targets** iOS, Android, macOS
 
 ```contract
 use RoundButton from "exact:content"
@@ -67,6 +66,8 @@ component Stopwatch:
 ```
 
 A quiz: one tile an answer, told in place.
+
+**Targets** Web, iOS, Android, macOS
 
 ```contract
 use AnswerTile from "exact:content"

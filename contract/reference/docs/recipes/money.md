@@ -4,6 +4,8 @@
 
 Keep money as a whole number of cents, and format it only where it is displayed.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Format cents with `formatNumber(dollars, "currency", "USD")`: `$1,481.47`, `-$5.00`, grouped and rounded to
 the cent as `Intl.NumberFormat("en-US", {style: "currency", currency: "USD"})` prints it.
 

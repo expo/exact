@@ -4,7 +4,7 @@
 
 Shuffle a quiz's questions and answers from a seed, so the same seed always deals the same order.
 
-`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
+**Targets** Web, iOS, Android, macOS
 
 `app.ts` refuses `Math.random()`. Pass `exactTime()`'s `seed` after `with` instead. On the web
 the seed is a new whole number below 2^32 at each launch. On iOS, Android and macOS it is

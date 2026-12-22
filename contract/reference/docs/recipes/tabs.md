@@ -4,6 +4,8 @@
 
 Give an app tabs that each keep their own stack, or draw your own tab bar over the routes.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 [The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives tabs with separate stacks. iPhone and iPad draw a native tab bar. The Mac draws a segmented
 control when the buttons have no styles of their own. The web draws the row as you write it.
 

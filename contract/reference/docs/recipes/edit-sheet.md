@@ -4,7 +4,7 @@
 
 Open a sheet from a row with that row's own values, then save or cancel the edit.
 
-`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
+**Targets** Web, iOS, Android, macOS
 
 A row that opens its item's sheet is a `link`: a tap, a deep link and the browser's Back
 arrive at `follow`, which runs none of the row's own actions. An action that fills a draft

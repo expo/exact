@@ -4,7 +4,7 @@
 
 Open a second window from a link on the Mac, with the same saved state as the first window.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+**Targets** iOS, Android, macOS
 
 A `link` whose `target` names a window opens that window at the link's route,
 as HTML's does. On the Mac it is its own session, rooted at the

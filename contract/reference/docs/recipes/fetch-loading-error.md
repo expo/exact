@@ -4,6 +4,8 @@
 
 Load a feed from a server with a loading state, an error with a retry button and a message for an empty list.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Declare the endpoint and its response in `app.contract`. Point the URL at a
 feed service that returns the requested account and its post titles, for
 example `{"owner":"default","posts":["First post"]}`. In this example the

@@ -4,6 +4,8 @@
 
 Pass values to a function in `app.ts`, and choose where an app keeps settings, files and records.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 A named function in `app.ts` receives exactly the arguments in its Contract
 call. To keep a small value across launches, mark root state with `persist`
 and pass the value to the function. Set `app.id` in

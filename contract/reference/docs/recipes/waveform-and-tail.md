@@ -4,8 +4,9 @@
 
 Draw a voice note's waveform and a chat bubble's tail, each as one `svg` in the row.
 
-`exact check` accepts this app for the web, iOS and macOS. Android and Linux refuse an
-`svg` path that comes from data.
+**Targets** Web, iOS, macOS
+
+Android and Linux refuse an `svg` path that comes from data.
 
 The waveform is one `path` that `app.ts` writes, not 40 boxes.
 

@@ -4,6 +4,8 @@
 
 Show a large number that changes in place, such as a total or a timer, on one line at a size that follows the reader's text size.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Use tabular digits for numeric columns and values that change in place, such as
 a timer or a running total. Keep the default spacing for labels and prose.
 A size in `rem` follows the reader's text size, including Dynamic Type on iOS.

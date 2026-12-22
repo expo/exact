@@ -4,6 +4,8 @@
 
 Roll dice many times a second from a seed and a counter, with no TypeScript and no request for each roll.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Contract has no built-in random function: a draw comes from a seed passed to a pure function.
 To deal or shuffle a list, use a function in `app.ts`
 ([randomness and a shuffle](random-and-shuffle.md)). Dozens of rolls a second need no source. `roll(seed, k, n)` is a whole number from 0 to `n - 1`, the `k`th

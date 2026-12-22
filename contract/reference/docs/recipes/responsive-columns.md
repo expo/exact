@@ -4,10 +4,10 @@
 
 Lay out columns side by side on a wide window and stack them on a phone, with items that wrap at a minimum width.
 
-`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
-
 The columns are flex items that wrap at a minimum width, as in CSS. The title and
 button restack the same way at the largest text size.
+
+**Targets** Web, iOS, Android, macOS
 
 ```contract
 type Task = {
@@ -64,6 +64,8 @@ Use `scroll=` on it to read offsets.
 The web and macOS deliver `intersect`. The other hosts refuse it. Put one marker after the columns, inside
 their scroller. The bottom margin below starts the next page when the marker
 comes within 800 pixels of the visible area.
+
+**Targets** Web, macOS
 
 ```contract
 component Feed:

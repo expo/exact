@@ -4,6 +4,8 @@
 
 Save a form to a server, keep the draft when the save is refused, and clear it only when the reply accepts it.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 Clear fields and close forms only on `ok: true`. On refusal, keep the draft and
 show its reason.
 

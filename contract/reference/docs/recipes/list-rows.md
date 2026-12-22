@@ -4,10 +4,10 @@
 
 Build a searchable list whose rows open a detail screen and swipe to delete, then add a long-press menu.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
-
 The list sits under a large title and the bar's search. Each row is a `link` to its
 detail screen, and a swipe deletes it.
+
+**Targets** iOS, Android, macOS
 
 ```contract
 routes nav:
@@ -87,8 +87,9 @@ test "search, open a note, swipe to delete":
 ## Add a long-press menu
 
 One menu serves every row. The row notes which one was pressed (`aim`), and each item
-acts on `aimed` and hides the menu. `exact check` accepts this menu for the web, Android
-and macOS. iOS and Linux refuse it.
+acts on `aimed` and hides the menu.
+
+**Targets** Web, Android, macOS
 
 ```contract
 type Note = {

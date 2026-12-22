@@ -4,7 +4,7 @@
 
 Filter a list of options as the person types, and choose one with the keyboard or a tap while the field keeps focus.
 
-`exact check` accepts this app for the web and Android. iOS, macOS and Linux refuse it.
+**Targets** Web, Android
 
 ```contract
 component Combobox:

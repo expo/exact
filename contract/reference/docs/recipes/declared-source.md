@@ -4,6 +4,8 @@
 
 Read JSON from one endpoint, or run a GraphQL query, by declaring the request in `app.contract` with no TypeScript.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 JSON from one endpoint needs no data module: declare the request as a `source` in
 `app.contract`. With no `app.ts`, the native build links no JavaScript engine.
 

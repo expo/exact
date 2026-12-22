@@ -4,7 +4,7 @@
 
 Draw a chat's header as its own row, with an avatar and a call button, and open each day with a date pill.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+**Targets** iOS, Android, macOS
 
 The iOS bar holds a title and buttons, not a photo: a chat's header is its own row.
 

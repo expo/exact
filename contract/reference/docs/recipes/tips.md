@@ -2,6 +2,8 @@
 
 Declare a tip that names a control's use and says when its lesson is done.
 
+**Targets** iOS, Android, macOS
+
 No Exact 3 host shows a tip yet. `exact check` checks the attributes for iOS, Android and
 macOS, and the app runs without the tips. The web and Linux refuse them. Put anything the
 person needs in the screen itself.

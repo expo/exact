@@ -4,7 +4,7 @@
 
 Build an entry or settings form in a grouped list, with Save disabled until the form is valid.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
+**Targets** iOS, Android, macOS
 
 The form has a text field, a quantity, a switch and a date picker. The section's
 footer says why Save is disabled.

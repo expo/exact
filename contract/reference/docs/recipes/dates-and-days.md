@@ -4,7 +4,7 @@
 
 Show today's date, key entries by calendar day and label them Today or Yesterday in the person's own time zone.
 
-`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
+**Targets** Web, iOS, Android, macOS
 
 The date is `time.epochAtZero + performanceNow()`, with the reserved `exactTime()`
 source. A day is a key, `"2026-03-14"`, in the person's own time zone.

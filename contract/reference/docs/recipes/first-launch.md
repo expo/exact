@@ -4,7 +4,7 @@
 
 Show a welcome screen until the person taps Continue, then open on the main screen at every later launch.
 
-`exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
+**Targets** Web, iOS, Android, macOS
 
 The main screen is the root route. While a `persist` flag is unset, that route shows
 the welcome instead, as a UIKit app swaps its window's root view controller. The web

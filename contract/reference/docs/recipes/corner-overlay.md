@@ -9,6 +9,8 @@ positioned view. Place the badge button itself at the corner. The two buttons
 are siblings, so a tap on the exposed picture and a tap on the badge can
 perform different actions.
 
+**Targets** Web
+
 ```contract
 component App:
   state selected = ""
@@ -44,6 +46,8 @@ declarations that could set the same edge.
 Place both items in row 1, column 1 of a grid. Both participate in sizing.
 A long caption can widen the stack and a tall picture can set its height.
 Linux refuses this grid.
+
+**Targets** Web, iOS, Android, macOS
 
 ```contract
 component App:

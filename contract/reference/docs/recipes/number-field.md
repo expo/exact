@@ -4,6 +4,8 @@
 
 Read a typed amount or count, check it as the person types and dismiss the number pad from its Done button.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
 To change a count without typing, add buttons beside the field as in `contract vocab stepper`.
 

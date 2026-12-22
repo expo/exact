@@ -4,6 +4,8 @@
 
 Style buttons for the web, and see how each native control and bar looks in a browser.
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 The web ignores `buttonStyle`. A `button` keeps the browser's default appearance
 even with `buttonStyle="bordered-prominent"`. An enabled `destructive=true`
 button uses system red for its text unless you supply a color or the button
