@@ -98,11 +98,20 @@ button **Change speed. Normal**. Invoking it changes the name to
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. This preview excludes windows with native input fields,
-buttons inside scrolling content and other controls such as sliders.
+keyboard focus. This preview excludes windows with native input fields
+and controls such as sliders.
 
-From a signed-in Windows session, check the name change and try the
-saved command again after closing Player. The test uses its own
+By default, buttons inside scrolling content stay private. With
+`COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
+the visible portion of each button there too. Give list items stable
+keys and label commands with information the reader should hear.
+Player exposes track titles and formats. It leaves out directory paths.
+A command that scrolls entirely out of view expires. Find it again
+after scrolling back.
+
+From a signed-in Windows session, check the speed change, scroll to
+the last track and back, and invoke Play next. Try the old command
+again after closing Player. The test uses its own
 desktop and leaves playback stopped.
 
 ```sh
