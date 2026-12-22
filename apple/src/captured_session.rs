@@ -95,3 +95,53 @@ macro_rules! core_entries {
         );
     };
 }
+
+// A post borrows the session exclusively for one call. The caller keeps the
+// target and identity readable and the queue flag writable and disjoint.
+// Stale input and decoding failures both leave the flag clear.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! shown_posts {
+    ($session:ty, |$s:ident, $target:ident, $shown:ident, $queued:ident| $(
+        $(#[$attr:meta])*
+        $vis:vis unsafe fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $body:block
+    )+) => {$(
+        $(#[$attr])*
+        $vis unsafe extern "C" fn $name(
+            raw: *mut core::ffi::c_void,
+            target: *const Target,
+            identity: *const ShownIdentity,
+            $($arg: $ty,)*
+            queued: *mut bool,
+        ) -> bool {
+            let $s = &mut *raw.cast::<$session>();
+            let $target = *target;
+            let $shown = *identity;
+            let $queued = &mut *queued;
+            *$queued = false;
+            $body
+        }
+    )+};
+}
+
+// Boundary calls have different idle, stale and refusal values. Keep each
+// fallback at its call site and evaluate it only when the guard fails.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! let_or_return {
+    ($pattern:pat = $value:expr => $fallback:expr) => {
+        let $pattern = $value else {
+            return $fallback;
+        };
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! return_if {
+    ($condition:expr => $fallback:expr) => {
+        if $condition {
+            return $fallback;
+        }
+    };
+}
