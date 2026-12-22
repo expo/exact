@@ -490,13 +490,13 @@ Build on Linux or macOS with JDK 17 or later, `zip` and the
 The shader bake requires `spirv-val` from SPIRV-Tools 2025.1. Put it on
 `PATH` or set `EXACT_SPIRV_VAL` to its absolute path.
 
-From the root of an engine checkout, build and install the package with
-Drift and Grey Box, then start Grey Box.
+From the root of an engine checkout, build and install the example package,
+then start Drift.
 
 ```sh
 cargo run -p exact-android-tool -- game target/android-game
 adb install -r target/android-game/game.apk
-adb shell am start -n com.exact.game/dev.exact.shell.ExactSurfaceActivity --es game greybox
+adb shell am start -n com.exact.game/dev.exact.shell.ExactSurfaceActivity --es game drift
 ```
 
 The package needs Android 13 or later, a 64-bit Arm device and Vulkan 1.1. The
