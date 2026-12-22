@@ -54,7 +54,13 @@ bar. Check typing and returning from the pushed inline page separately.
 When the scroll view reattached, replacing the edge readings with a
 single line moved Row 6 by 40 points before it returned. Keep all four
 columns in place while the host supplies the current measurement.
-An interactive cancellation still needs its own sample on these routes.
+On closed Duo, drag Back from the leading edge about a quarter of the
+window width and hold. The moving inline page exposed the large title
+behind it. On cancellation the intro returned to (16, 98, 350, 41).
+Completing Back restored Row 6 at the same 186⅓-point origin as before
+the push. If an upward swipe hides Next, drag down a short distance
+to reveal the bar. Activating search and entering text moved the first
+row from 152 to 94 points. The field ended at 68 points.
 
 ## Fitted sheet on 2026-12-22 (C24)
 
