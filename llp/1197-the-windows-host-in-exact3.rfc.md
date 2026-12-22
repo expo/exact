@@ -227,6 +227,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   either direction. Without a selection, Shift-click selects one
   entry, even a folder. Use the index in the filtered list. A
   plain click on a folder opens it.
+  Ctrl-click adds or removes just the clicked entry without opening
+  a folder. Anchor the next range on the active entry. When removing
+  that entry, use the first remaining one. Restore single selection
+  when one remains and clear it when none remain. Ctrl+Shift adds a
+  range by click, Up, Down, Home or End. Shift alone replaces it.
+  Resolve membership in filtered list order and expose it through
+  `aria-pressed`. Show check marks for a multiple selection.
+  Ctrl with Up or Down focuses a row and preserves selection.
+  From a focused row, Ctrl+Space toggles that row once per press.
+  Bind the filtered index on the button so Tab also changes the
+  target. Use the stable entry key for both reveal and focus.
+  Release the selected keys on a filter edit.
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
@@ -240,7 +252,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   With the packaged clipboard grant, one explicit copy sends only
   the selected display names in list order, one per line. Include
   selected rows outside the viewport. Bind the range button to the
-  page revision and endpoints. Refuse the whole list above 21,845
+  page revision and selection version, even if the endpoints repeat.
+  Refuse the whole list above 21,845
   UTF-16 units including LF separators. Even three UTF-8 bytes per
   unit fit the 64 KiB limit before Windows expands line breaks.
   [Check](../host/windows/tests/files/selection.rs) that a held
@@ -360,6 +373,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     for the same list node and generation. A later scroll on that
     list [cancels the correction](../host/linux/src/host/stage_tests.rs).
     A fixed-height row at its destination needs no further scroll.
+    To focus a distant control, give it the same id as its row's
+    string key. Follow the reveal with `focus(key)`. If the control
+    has yet to mount, retry once with the measured correction.
+    Require the same list and key, an enabled control inside that
+    list and unchanged focus and focus visibility. A later scroll
+    cancels both requests. [Check a different key, scrolling away
+    and moving focus elsewhere](../host/linux/src/host/stage_tests.rs).
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
   image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
@@ -430,6 +450,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   failure and late replies against the displayed pixels.
   Reject unsupported content before displaying the thread. Keep
   selection, full-message search and reply filtering in Contract.
+  Intersect these filters with **With images** by counting attachments.
+  Include messages with no caption. Decode only on request. Keep the
+  search field in place when showing the surrounding messages.
   Key the results pane by query so the first match stays visible
   on a new search and after clearing the field. Retain the original
   message number and body for each match. Count nonoverlapping
@@ -671,6 +694,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     load, clock and pause state through level changes. Leave the system
     mixer alone. [Check](../host/windows/tests/player/turn.rs) a mute
     during opening and late validation of a replaced video.
+  - Desktop presenters opt into `playbackRate` independently of volume
+    with `NativeTables::with_media_rate`. Pass the authored speed for
+    audio and video through the display companion, bounded to 0.25–4
+    like foreground audio. Omit absent rates and use 1 for a nonfinite
+    value. A speed change alone must reach the presenter. Preserve the
+    node, generation, source and paused state. [Check a rate change
+    without a repaint](../engine/core-engine/src/terminal_companion/tests/carried.rs).
+  - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
+    [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
+    on the session. Apply the latest ratio before the first play.
+    Report `ratechange` without arguments after the session confirms it,
+    or `error("playbackRate")` if it refuses. Keep the track playable
+    and preserve pending seeks. Discard replies for a superseded request
+    or load. Let Player carry the preference to the next track and
+    restore normal speed on Ctrl+Shift+K.
   - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
     and `durationchange` on the selected media elements. Register for
     position and duration changes on the playback session before setting
@@ -1055,6 +1093,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
+  - With `ROOT_ARROWS`, `BUTTON_KEYS` permits additional bindings
+    of the same action on buttons below that root. A pressable row
+    can bind its own index. Reject other key actions and keep the
+    grid and horizontal policies separate. Before each sampled step,
+    walk from the focused node toward the root. A key listener below
+    the root requires individual dispatch because bound arguments
+    can change without replacing the node. [Check both paths and
+    the index after Tab](../host/windows/tests/files/selection.rs).
   - A grid with one persistent focus target and synchronous cursor
     updates may take up to four adjacent plain arrows in any direction.
     With no focus, allow the first arrow to focus the unique displayed,
@@ -1141,7 +1187,9 @@ constant initial string and a maximum of 1 to 4,096 UTF-16 units.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
 and the assignment. Only its input action may write the slot.
 In a packaged display the assignment can precede literal writes to
-other transient state. Accept only number, string and boolean literals.
+other transient state. Accept number, string and boolean literals
+and the empty list. A list must have zero arguments. A filter can
+then release its selected keys on each edit in a batch.
 Reject a transformed input, another write to the field, a computed
 value or a persisted target. A search can then reset its cursor
 in the same action without replacing the editor. When the assignment
@@ -6136,6 +6184,22 @@ Require this behavior from either candidate. The prototype rebuilds a flat
 tree and replaces identities on revision changes. It cannot establish
 incremental cost, stable identity for surviving nodes or Narrator support.
 
+Player opts into a [server-side provider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
+for named buttons outside scrolling content in a window without native
+fields. Keep this trial separate from the choice in open question 1.
+Only a reader holds the [button snapshot](../host/windows/src/buttons.rs)
+alive. Publish names, enabled state, focus and clipped bounds after
+presentation. Preserve identity across name changes. Retire a command
+when it leaves the snapshot, its generation changes or the window closes.
+The [provider](../host/windows/src/win32/access.rs) queues focus and
+[Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
+on the window's input channel. Check the presentation version on delivery.
+
+[Invoke Speed](../host/windows/tests/desktop/player.rs) from another
+process. Require the new name on the original element, unchanged playback
+and refusal after close. Qualify foreground focus, Narrator, scrolling
+and mixed native controls separately.
+
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
 The private [Notes document](../apps/notes/document/app.contract) uses
@@ -6173,9 +6237,11 @@ of UTF-8 including four bytes per name. Above either limit, show
 no partial list. Keep the names and directory handle in the host.
 Explain that **Open note** reads the current file at that name.
 Offer neither preview nor creation. Only on that explicit command,
-resolve a canonical decimal index in the original list and read
-the selected child under the same limits as text search. Verify
-this snapshot before editing and start at the top of the file.
+resolve a canonical decimal index in the original list. Read that
+single child on the document worker under the 16 MiB editor limit,
+including the signature. State the limit beside the results. Retain
+the handle through both identity and content checks below. Start
+at the top of the file.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.

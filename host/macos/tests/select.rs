@@ -6,6 +6,61 @@ use exact_macos::{
 use std::path::Path;
 
 #[test]
+fn seeded_reorder_links_require_a_grip_and_a_drop_handler() {
+    let config = MacosAppConfig::defaults_for("tasks");
+    let grip = r#"reorderFor="tasks""#;
+    let drop = "reorderdrop=moveTask";
+    for (handle, listener, enabled) in [
+        (grip, drop, true),
+        (grip, "", false),
+        (r#"cursor="grab""#, drop, false),
+        ("", "", false),
+        (grip, r#"reorderGroup="board" reorderdrop=moveTask"#, false),
+        (
+            grip,
+            r#"reorderGroup=(tasks.length > 1 ? "board" : "") reorderdrop=moveTask"#,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state tasks = ["a", "b"]
+  action moveTask(item: string, before: string?):
+    tasks = [item]
+  view:
+    list id="tasks" virtualized=true {listener} height=80 estimated-item-height=40:
+      for item in tasks key=item:
+        row height=40:
+          box {handle} touch-action="none" width=20 height=20
+          text item
+"#
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            let (header, swift) = emit_links(&selected);
+            assert_eq!(selected.archive_plan.gestures, enabled);
+            assert_eq!(
+                swift.contains("typealias AppPointerInput = GestureSessionHost"),
+                enabled
+            );
+            assert_eq!(
+                header.contains("exact_gesture_reorder_step_pointer"),
+                enabled
+            );
+            assert_eq!(
+                swift.contains("exact_gesture_reorder_step_pointer"),
+                enabled
+            );
+            if enabled {
+                assert!(selected.scroll && selected.pointer && selected.native_hints);
+                assert!(selected.captured.is_some_and(|c| c.shown));
+            }
+        }
+    }
+}
+
+#[test]
 fn single_archive_links_paint_order_and_its_matching_session_constructor() {
     let config = MacosAppConfig::defaults_for("badge");
     for (style, stacking) in [
@@ -992,5 +1047,44 @@ fn dialog_owner_does_not_require_a_router_or_programmatic_commands() {
         assert_eq!(links.contains("final class AppRoutePane"), sheet);
         assert!(!links.contains("class MacRouteSheet"));
         assert!(!links.contains("func attachRoute("));
+    }
+}
+
+#[test]
+fn only_a_callable_text_export_links_the_panel_and_the_native_press() {
+    let config = MacosAppConfig::defaults_for("Exporter");
+    let action = r#"  action save:
+    saveFile("note", text="Tea", suggestedName="Tea.md")
+"#;
+    for (declaration, view, selected) in [
+        ("", r#"text "saveFile""#, false),
+        (action, r#"text "Draft""#, false),
+        (action, r#"button "Save" press=save"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n{declaration}  view:\n    {view}\n"
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let (links, args) =
+                exact_macos::build::preview_recipe_args(&plan, &config, release).unwrap();
+            let (_, swift) = emit_links(&links);
+            assert_eq!(links.archive_plan.mac_text_export, selected);
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_mac_export_check")),
+                !declaration.is_empty(),
+                "the bundled plan checker must recognize even unbound actions"
+            );
+            assert_eq!(links.host_commands, selected);
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_mac_text_export")),
+                selected
+            );
+            assert_eq!(swift.contains("NSSavePanel()"), selected);
+            if selected {
+                assert!(links.native_events && links.captured.is_some_and(|c| c.shown));
+                assert!(exact_core_link::admit_ios(&plan, false).is_err());
+            }
+        }
     }
 }

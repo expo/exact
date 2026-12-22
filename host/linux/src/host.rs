@@ -1334,7 +1334,7 @@ where
     fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) {
         #[cfg(feature = "list-seek")]
         self.aimed
-            .retain(|aim| !matches!(aim, Aim::Row(_, Some((node, _))) if *node == scroller));
+            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
         let next = wanted.clamp(0.0, most);
         if next == self.offset(scroller) {
             return;

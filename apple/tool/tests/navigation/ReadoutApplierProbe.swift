@@ -473,12 +473,13 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
+  func applyButtonHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() { finishedLayout = true }
-  func applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
   func canvasViewType() -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
@@ -621,7 +622,7 @@ struct ReadoutApplierProbeMain {
     host.onProjection = nil
     check(observations == [true], "search restoration must notify once after layout")
     check(!spinner.isUserInteractionEnabled, "updating a readout enabled touch input")
-    // Check mounting while the bar owns the view. Restoring the page can undo an earlier move.
+    // Exercise the mount guard after search restoration can no longer move the spinner back.
     host.mount(27)
     check(
       spinner.superview !== headerView && chromeOwnsReadoutView(host, 27, spinner),

@@ -1,8 +1,6 @@
 import UIKit
 
 extension SessionView {
-  private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
-
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -316,6 +314,8 @@ extension SessionView {
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
     #endif
+    // UIKit validates visibility and order when the menu opens. Only its bindings need rebuilding.
+    updateShortcutMenu(revision, whole, generations)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
     var touched = Set(revision.presented)
@@ -1322,6 +1322,8 @@ extension SessionView {
     #endif
     return target
   }
+
+  private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
 }
 private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {

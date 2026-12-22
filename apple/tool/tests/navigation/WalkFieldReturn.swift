@@ -320,10 +320,33 @@ extension FrameObserver {
     return [buttons(host), page.map(buttons) ?? []]
   }
 
+  @MainActor private func regionActivity(_ owner: UIView?) -> [String] {
+    #if compiler(>=6.4)
+      if #available(iOS 27.1, *), let owner {
+        var readings: [String] = []
+        for (kind, name) in [
+          (UIView.ReservedRegion.Kind.division, "division"), (.occlusion, "occlusion"),
+        ] {
+          for region in owner.reservedRegions(kind: kind, options: .includeInactive) {
+            readings.append(name + (region.isActive ? " active" : " inactive"))
+          }
+        }
+        return readings.sorted()
+      }
+    #endif
+    return ["Unavailable"]
+  }
+
   @MainActor func readWalkFields(
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-sheet-access"] != nil {
+      let sheet = window.rootViewController?.presentedViewController as? UINavigationController
+      reading["pageRegions"] = regionActivity(
+        h.navigation.values.first?.topViewController?.viewIfLoaded)
+      reading["sheetRegions"] = regionActivity(sheet?.topViewController?.viewIfLoaded)
+    }
     if let field = h.views.values.compactMap({ $0 as? UITextField }).first(where: {
       $0.window === window
     }) {

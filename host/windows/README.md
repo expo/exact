@@ -86,6 +86,29 @@ The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
 adjustment. This preview has no UI Automation range provider.
 
+## Expose command buttons to Windows UI Automation
+
+Enable the `button-access` feature and set `const COMMAND_BUTTONS: bool = true;`
+in your [`Sources` implementation](player/main.rs). Give each Contract
+button a visible title or an `aria-label` that describes the action.
+For example, [Player](../../apps/player/app.contract) names the speed
+button **Change speed. Normal**. Invoking it changes the name to
+**Change speed. 1.25 times** on the same element.
+
+The first request schedules a presentation, even in an idle window.
+A client can then find visible buttons, check their bounds and enabled
+state, request focus or invoke them. Only the active window reports
+keyboard focus. This preview excludes windows with native input fields,
+buttons inside scrolling content and other controls such as sliders.
+
+From a signed-in Windows session, check the name change and try the
+saved command again after closing Player. The test uses its own
+desktop and leaves playback stopped.
+
+```sh
+cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
@@ -204,6 +227,11 @@ move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
 the next unmute will be. Both settings carry over to the next track.
 
+Choose **Speed** or press Ctrl+K to cycle through 1.25×, 1.5×,
+2×, 0.75× and 1×. Press Ctrl+Shift+K for normal speed. Each window
+keeps your choice across tracks. If the decoder declines a speed,
+**Kept** shows the previous speed for that track.
+
 Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
 **Repeat one** and **Repeat off**. Repeat all returns to the first
 track after the last. Repeat one replays the current track until
@@ -252,6 +280,14 @@ a percentage slider can supply the level even while paused.
 ```text
 audio track.id paused=paused volume=(level / 100) muted=muted ended=finish error=reject
 ```
+
+Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
+Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
+decoder can support a smaller range. After opening a track, the host
+applies the latest request before playing. A confirmed speed sends
+`ratechange` with no arguments. If the decoder declines, `error` receives
+`"playbackRate"` and the track remains playable. Keep this case separate
+from a failed track.
 
 To read directly from local files, implement `Sources::media` and return
 `MediaFiles::Selected` with private IDs mapped to
@@ -565,7 +601,14 @@ messages in 1 MiB, with up to 16,384 UTF-16 units per message.
 Tool calls and separate reasoning fields are unsupported.
 
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
-of up to eight base64 strings. Choose **View image** or press Right
+of up to eight base64 strings. If the file contains attachments,
+choose **With images** to see just those messages. Leave search
+empty to include images without captions. Combine this filter
+with **Replies only** or type part of a caption. **Show in chat**
+opens the surrounding conversation. **Back to results** returns
+to the filtered message.
+
+Choose **View image** or press Right
 outside the search field. Use Left and Right to move between images.
 Escape returns to the text. Open still PNG, JPEG or WebP images up to
 4 megapixels. The reader never follows a path or URL from the file.
@@ -617,6 +660,17 @@ The list keeps stable message numbers across filters. Enable
 `list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
 to bring an offscreen row into view. Use a fixed row height for exact
 placement. The host uses estimates until it measures other rows.
+
+To move keyboard focus to a virtualized row, give its button a
+unique id that matches the string key. Reveal the row first.
+
+```text
+    scrollIntoView("entries", item.id, block="nearest")
+    focus(item.id)
+```
+
+When the button mounts, the display tries the focus request once
+more. Scrolling elsewhere or moving focus cancels the request.
 
 ## Calculate a table
 
@@ -1015,6 +1069,22 @@ To copy a list of names, click a file or select a row with an arrow.
 Hold Shift and click the last row. A folder joins the selection
 without opening. Keep holding Shift and click another row to move
 the same end, or press Up, Down, Home or End.
+
+Ctrl-click to add or remove a single row. Ctrl+Shift-click adds
+the rows from the anchor through the clicked row. Ctrl-click
+sets the anchor to the active row.
+Use Ctrl+Shift with Up, Down, Home or End to add rows from the
+keyboard. Shift alone starts a range from the anchor and drops
+any other rows. Removing the active row makes the first remaining
+row active. Check marks identify the selected rows when you
+choose several entries.
+
+To pick separate entries with the keyboard, select the first with
+Up or Down. Hold Ctrl and use Up or Down to move the outline to
+another row. Press Ctrl+Space to add that row. Press it again to
+remove the row. Copy names follows the selection, so you can move
+the outline to inspect another row before copying.
+
 Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
 choose **Copy names** or press Ctrl+C. Paste into a text editor to
@@ -1073,6 +1143,15 @@ operate on the same collection. Consume each step with `preventDefault()`.
 Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
+
+With `ROOT_ARROWS`, set `Sources::BUTTON_KEYS` to bind the same
+action on buttons inside the root. In [Files](../../apps/files/app.contract)
+the root binds `keydown=navigate(-1)` and each row button binds
+`keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
+event: KeyboardEvent)`, a negative index means the key reached
+the root. Tab moves focus without requiring a second cursor in
+application state. A button listener gets one key at a time.
+Use this option only for the ordinary root arrow policy.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
 the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
@@ -1198,8 +1277,8 @@ For a primary click, a `press` action can take a `MouseEvent` after
 its bound arguments. In [Files](../../apps/files/app.contract),
 `press=choose(item, i)` calls
 `action choose(item: Entry, index: number, event: MouseEvent)`.
-Use `event.shiftKey` to extend the selection from its first row.
-The other modifiers are `ctrlKey`, `altKey` and `metaKey`.
+Use `event.shiftKey` to extend the selection and `event.ctrlKey`
+to add or remove rows. The other modifiers are `altKey` and `metaKey`.
 `clientX` and `clientY` locate the release in layout pixels from
 the top left of the client area. Keyboard activation supplies false
 modifiers and zero coordinates. Windows does not supply a click count.
@@ -1229,8 +1308,10 @@ line breaks. A button's `aria-keyshortcuts` applies across the window.
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
-action. After assigning the input, you can set other local states to
-number, boolean or string literals. Keep those states transient.
+action. After assigning the input, you can reset other transient
+state with number, boolean or string literals or an empty list.
+For example, Files clears selected keys with `subset = []`.
+Write the reset directly. Calls and computed lists are rejected.
 
 Windows runs your input action for each edit in order. During fast
 typing it can draw the result of several edits together. Enter and
@@ -1323,8 +1404,10 @@ name. Cancelling leaves the folder unchanged.
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Text search
 reads saved copies once. It skips unreadable files, invalid UTF-8
-and files over 16 KiB. Name search checks these limits when you
-open a note. Repeat the search to refresh the list.
+and files over 16 KiB. In a larger folder, name search reads no text
+until you open one file. That file can use the full 16 MiB editor
+limit. Both limits include any UTF-8 byte order mark. Repeat the
+search to refresh the list.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home

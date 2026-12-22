@@ -444,6 +444,8 @@ macro_rules! native_readers {
             pub(crate) media_seek: bool,
             #[cfg(feature = "desktop-audio")]
             pub(crate) media_volume: bool,
+            #[cfg(feature = "desktop-audio")]
+            pub(crate) media_rate: bool,
             #[cfg(feature = "text-export")]
             pub(crate) text_export: bool,
             #[cfg(feature = "range-text")]
@@ -483,6 +485,8 @@ macro_rules! native_readers {
                     media_seek: false,
                     #[cfg(feature = "desktop-audio")]
                     media_volume: false,
+                    #[cfg(feature = "desktop-audio")]
+                    media_rate: false,
                     #[cfg(feature = "text-export")]
                     text_export: false,
                     #[cfg(feature = "range-text")]
@@ -607,6 +611,24 @@ impl NativeTables {
     pub const fn with_media_volume(mut self, enabled: bool) -> Self {
         self.media_volume = enabled && self.desktop_audio;
         self
+    }
+
+    /// The presenter applies playbackRate without replacing the current load.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_media_rate(mut self, enabled: bool) -> Self {
+        self.media_rate = enabled && self.desktop_audio;
+        self
+    }
+
+    #[cfg(feature = "desktop-audio")]
+    pub(crate) fn media_target_error(&self, event: exact_plan::EventKind) -> Option<&'static str> {
+        use exact_plan::EventKind::*;
+        match event {
+            Ended => Some("handlers.ended-target"),
+            Timeupdate | Durationchange if self.media_time => Some("handlers.media-time-target"),
+            Ratechange if self.media_rate => Some("handlers.media-rate-target"),
+            _ => None,
+        }
     }
 
     /// A picker for one text snapshot. This never admits a file source.
@@ -1371,13 +1393,13 @@ pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, tables: &Nati
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(SemanticTag | Src | Paused | Id | TestId) => true,
                     Some(Volume | Muted) => tables.media_volume,
+                    Some(PlaybackRate) => tables.media_rate,
                     _ => false,
                 }
         })
         && n.handlers.iter().all(|id| match plan.handler(id).event {
-            Ended | Error => true,
-            Timeupdate | Durationchange => tables.media_time,
-            _ => false,
+            Error => true,
+            event => tables.media_target_error(event).is_some(),
         })
 }
 
