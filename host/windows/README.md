@@ -308,9 +308,13 @@ you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
 
-To move a track, click or Tab to **Ctrl + ↑ ↓** beside its title.
-Press Ctrl+Up or Ctrl+Down once per position. The focus follows
-the track. You can even move the playing track without restarting it.
+Choose **Move** beside a track. **First** and **Last** send it to
+either end of the queue. **Up** and **Down** move it one place.
+Choose **Done** or press Escape to hide the controls. Each move
+takes effect immediately.
+
+You can also Tab to **Move** and press Ctrl+Up or Ctrl+Down.
+Focus follows the track. Moving it keeps playback at the same time.
 To put another track immediately after it, choose **Play next**.
 Previous, Next and automatic playback follow the new order.
 **Restore** returns to the opening order and keeps the current
@@ -1744,6 +1748,11 @@ emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
+
+To compare results, use **Previous note** and **Next note**, or
+Ctrl+Up and Ctrl+Down. These commands visit only the notes with a
+preview. Each opens at the first matching word in the source, or
+at the top for a name match with no matching text.
 Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 
