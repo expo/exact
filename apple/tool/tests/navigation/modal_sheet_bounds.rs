@@ -717,7 +717,10 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     )?;
     let bars_motion_seed = bar_seed(
         "bars-motion-seed",
-        &["!keys.isEmpty || nav.transitionCoordinator != nil"],
+        &[
+            "nav.transitionCoordinator != nil",
+            "!keys.isEmpty && !modals.resizingSheet",
+        ],
     )?;
     let bars_push_seed = bar_seed(
         "bars-push-seed",
