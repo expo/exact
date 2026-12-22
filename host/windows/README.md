@@ -824,6 +824,12 @@ matches in that message. Press Enter in the field or choose **Next**
 to see the next passage within this message. Press F3 to continue
 through all matching messages or Shift+F3 to go back, even while
 typing in Search. Both directions wrap within the current results.
+
+In a message with several lines, choose **Read here** to highlight
+the matching line in the message. Page Up and Page Down let you
+read around it. The highlight follows **Next** and F3. Choose
+**From top** to return to the beginning. A long line can wrap
+onto several pages. The reader goes to the start of that line.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -1012,6 +1018,17 @@ SUMIF and AVERAGEIF read amounts only for matching cells. They include
 zero and skip labels and blanks. An average with no numbers gives
 `#DIV/0!`. Use two rectangles of the same shape. Omit the last range
 to sum or average the matching numbers in the first range.
+
+To track bike trips, put the travel mode in B and distance in C,
+starting at row 2. Fill these formulas down for a running count,
+total distance and mean distance.
+
+- D2 counts trips with `=COUNTIF(B$2:B2,"Bike")`.
+- E2 adds distances with `=SUMIF(B$2:B2,"Bike",C$2:C2)`.
+- F2 averages them with `=AVERAGEIF(B$2:B2,"Bike",C$2:C2)`.
+
+Keep the first row fixed with `$`. Each new day extends the previous
+calculation. Editing an earlier distance updates the totals below.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to

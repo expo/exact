@@ -542,6 +542,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   original number. Keep the result position, query and reply filter
   while the reader moves through the thread. Return to the same
   passage. A new query ends that visit and selects the first result.
+  Offer **Read here** for a match in a multiline message. Count
+  line breaks before the match in lowercase text. Display the
+  original lines, treating CRLF, LF and CR as single breaks. Reveal
+  and highlight the matching line in a virtualized list. Follow
+  passage changes without taking focus from Search. Cancel a pending
+  reveal on a new search. **From top** restores the original scroll
+  box. Leave clipboard and export text unchanged.
   In message details with an empty search, offer **Format** for
   nonempty assistant replies up to 4,096 UTF-16 units. Use the
   read-only Markdown label in D3. Keep links inactive. **Source**
@@ -1061,6 +1068,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     references outside quotes. [Check a last-row refund, fill to
     another group, undo, reopening and a quoted address in a 1,024-row
     table](../host/windows/tests/sheet/conditions.rs).
+  - Retain two conditional summaries per calculation. COUNTIF counts
+    every matching key. SUMIF and AVERAGEIF share the total and count
+    of numeric amounts. Reuse only a complete prefix with the same
+    comparison, criterion, width and starting cells for keys and
+    amounts. Read any new rows in order. Apply the same depth and
+    read limits as ordinary totals. [Check a full year of trips,
+    an edit and undo](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative

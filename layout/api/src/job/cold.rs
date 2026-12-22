@@ -208,11 +208,17 @@ impl<'a> ColdContext<'a> {
         if !self.any_patched {
             return false;
         }
-        self.patched_live.is_some_and(|p| p.contains_key(&node))
-            || self.caches.is_some_and(|c| {
-                c.observation(&node)
-                    .is_some_and(|o| o.has_patched_descendant)
-            })
+        self.patched_live.is_some_and(|p| p.contains_key(&node)) || self.holds_patched(node)
+    }
+
+    /// True iff a boundary held below `node` since its answers were cached: they still
+    /// hold what the boundary replaced (`LayoutJob::retire_patched`).
+    fn holds_patched(&self, node: NodeKey) -> bool {
+        self.any_patched
+            && self
+                .caches
+                .and_then(|c| c.observation(&node))
+                .is_some_and(|o| o.has_patched_descendant)
     }
 
     /// True iff this cold-inline pass must record `TX` observations for incremental revalidation.
@@ -309,6 +315,9 @@ impl<'a> ColdContext<'a> {
         hints: SubtreeHints,
         epoch: Epoch,
     ) -> Option<FragmentId> {
+        if self.holds_patched(node) {
+            return None;
+        }
         let cache = self.caches?.get(&node)?;
         let norm = space.normalize_for(deps, hints);
         let space_id = arena.lookup_normalized_space(&norm)?;
