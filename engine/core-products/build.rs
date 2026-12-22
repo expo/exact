@@ -66,6 +66,7 @@ fn main() {
         ("live-font", "fixtures/live-font.contract"),
         ("grouped-button", "fixtures/grouped-button.contract"),
         ("list", "fixtures/list-product.contract"),
+        ("list-borders", "fixtures/list-borders.contract"),
         (
             "display-fill",
             "../core-plan/tests/fixtures/display-length-fill.contract",

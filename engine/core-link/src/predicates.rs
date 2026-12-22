@@ -267,18 +267,13 @@ pub(super) fn border_pattern(p: &Plan, b: &BindingsRow) -> bool {
     use exact_core_plan::Declaration;
     use exact_scene::KernelBorderStyle as Style;
 
-    let plain = |b: &BindingsRow, v: &Value| {
-        if matches!(v, Value::Option(None)) {
-            return true;
-        }
-        match crate::style::parse(p, b, v) {
-            Some(Declaration::Clear) => true,
-            Some(Declaration::Set(StyleValue::Keyword(k))) => matches!(
-                Style::of(k.into()),
-                Some(Style::None | Style::Hidden | Style::Solid | Style::Inset)
-            ),
-            _ => false,
-        }
+    let plain = |b: &BindingsRow, v: &Value| match crate::style::parse(p, b, v) {
+        Some(Declaration::Clear) => true,
+        Some(Declaration::Set(StyleValue::Keyword(k))) => matches!(
+            Style::of(k.into()),
+            Some(Style::None | Style::Hidden | Style::Solid | Style::Inset)
+        ),
+        _ => false,
     };
     b.style_id()
         .and_then(exact_core_plan::style_operand)
@@ -363,7 +358,7 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             },
             _ => NeedsRole,
         };
-        // Only distinct conditional arms can prove a side supplies its own colour.
+        // Require the product reader to recognise a side’s explicit colour.
         [Literal, NeedsText, InsetOnly]
             .into_iter()
             .find(|&limit| {

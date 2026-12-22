@@ -647,22 +647,27 @@ mod domain {
             }
             let mut values = Vec::new();
             branch::<SELECT>(p, b, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
-            let repeated_policy = b.kind == exact_plan::BindingKind::Style
-                && (b.id == StyleId::SafeArea as u16 && steps.len() > 1
-                    || b.id == StyleId::Transition as u16);
-            let single = allow_identical_arms
-                || crate::paint::rotates(b)
-                || b.is_style(StyleId::PressHaptic);
-            // Identical blur alternatives still need the text reader when the
-            // guard calls a function. Keep the ordinary choice rule otherwise.
-            let filter_call = || {
-                SELECT & crate::GUARD_CALLS != 0
-                    && b.is_style(StyleId::Filter)
-                    && branch::<0>(p, b, &steps, ret, &mut Vec::new(), &mut BTreeSet::new(), 0)
-                        .is_none()
-            };
-            if values.len() < 2 && !single && !repeated_policy && !filter_call() {
-                return None;
+            if values.len() < 2 && !allow_identical_arms && !crate::paint::rotates(b) {
+                use StyleId::*;
+                // A shorthand can repeat a clear or currentcolor while another
+                // edge value changes. Like blur, these need a prepared reader.
+                let needs_call = || {
+                    SELECT & crate::GUARD_CALLS != 0
+                        && branch::<0>(p, b, &steps, ret, &mut Vec::new(), &mut BTreeSet::new(), 0)
+                            .is_none()
+                };
+                match b.style_id() {
+                    Some(SafeArea) if steps.len() > 1 => {}
+                    Some(Transition | PressHaptic) => {}
+                    Some(Filter)
+                    | Some(
+                        BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft,
+                    )
+                    | Some(
+                        BorderColorTop | BorderColorRight | BorderColorBottom | BorderColorLeft,
+                    ) if needs_call() => {}
+                    _ => return None,
+                }
             }
             return values.into_iter().try_for_each(add);
         };
@@ -1071,8 +1076,8 @@ pub fn binding_closed_values(
     binding_closed_values_with::<0>(p, b, true, add)
 }
 
-/// Like [`binding_closed_values`], with the selected guard calls. Border admission
-/// requires distinct conditional results when proving a side has its own colour.
+/// Like [`binding_closed_values`], with the selected guard calls. To prove a side
+/// supplies its own colour, use the product reader’s rule for repeated values.
 pub fn binding_closed_values_with<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,

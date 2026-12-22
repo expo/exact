@@ -460,6 +460,10 @@ admission! {
         (BorderColorRight, Includes),
         (BorderColorBottom, Includes),
         (BorderColorLeft, Includes),
+        (BorderColorTop, Length),
+        (BorderColorRight, Length),
+        (BorderColorBottom, Length),
+        (BorderColorLeft, Length),
     }
     lists {
         ("node.List", Node(LayoutKind::Scroll)),
