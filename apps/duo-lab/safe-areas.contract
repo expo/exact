@@ -290,7 +290,6 @@ component FormSheet:
           RootChecks(name="sheet-form-sheet", box=box, chain=chain)
 
 type ReservedRegion = { id: number, kind: string, active: bool, frame: Frame?, margins: Insets }
-type RegionReading = { regions: ReservedRegion[]? }
 
 fn regionFrame(r: ReservedRegion) -> string = match r.frame { case some(f) => `${round(f.width * 10) / 10} × ${round(f.height * 10) / 10} at ${round(f.x * 10) / 10}, ${round(f.y * 10) / 10}`, case none => "Unavailable" }
 
@@ -318,14 +317,13 @@ component DetentScreen:
   action countTap:
     taps = taps + 1
   resource chain = exactNativeChain("sheet-detents-root") as shape Hierarchy
-  resource box = exactGeometry("sheet-detents-root") as shape Reading
-  resource reserved = exactGeometry("sheet-detents-page") as shape RegionReading
+  resource box = exactGeometry("sheet-detents-root") as shape DetentBox
   view:
     column navigationKey=routeKey navigationScroll="sheet-detents-root" class=Surface:
       header:
         text "Sheet detents" role="heading" aria-level=1
       scroll id="sheet-detents-root" testId="sheet-detents-scroll" flex=1 min-height=0:
-        column id="sheet-detents-page" padding=16 gap=12:
+        column padding=16 gap=12:
           button "Press behind the sheet" press=countTap buttonStyle="bordered" testId="sheet-detents-behind"
           row gap=6:
             text "Presses behind"
@@ -333,8 +331,8 @@ component DetentScreen:
           button "Open the 300 / large sheet" press=custom buttonStyle="filled" testId="sheet-detents-open"
           button "Open the medium / large sheet" press=medium buttonStyle="filled" testId="sheet-detents-open-medium"
           text "Swipe up inside each sheet. At 300 points the content scrolls first. At Medium the sheet can grow first."
-          RootChecks(name="sheet-detents", box=box, chain=chain)
-          ReservedRegions(name="page", items=reserved.regions)
+          DetentChecks(name="sheet-detents", box=box, chain=chain)
+          ReservedRegions(name="page", items=box.regions)
 
 type DockedKeyboard = { occupancy: Frame? }
 type DetentBox = { regions: ReservedRegion[]?, frame: Frame?, ownerSize: Size?, keyboard: DockedKeyboard? }
@@ -348,6 +346,20 @@ fn sheetEdges(safe: Insets?, docked: number) -> Insets? = match safe {
   case some(i) => some(Insets(top=i.top, right=i.right, bottom=max(i.bottom, docked), left=i.left)),
   case none => none
 }
+
+component DetentChecks:
+  props:
+    name: string
+    box: DetentBox
+    chain: Hierarchy
+  derive safe = insets(entries(chain).at(0))
+  derive docked = dockedHeight(box)
+  derive actual = distances(Reading(frame=box.frame, ownerSize=box.ownerSize))
+  view:
+    column gap=8 testId=`${name}-content-root`:
+      text `Controller  ${reading(safe)}` testId=`${name}-band`
+      text `Docked keyboard  ${round(docked * 10) / 10}` testId=`${name}-keyboard`
+      EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=actual, reference=sheetEdges(safe, docked))
 
 component DetentSheet:
   props:
@@ -374,12 +386,9 @@ component DetentSheet:
   resource mediumBox = exactGeometry("sheet-detents-medium") as shape DetentBox
   derive box = custom ? customBox : mediumBox
   derive chain = custom ? customChain : mediumChain
-  derive safe = insets(entries(chain).at(0))
-  derive docked = dockedHeight(box)
   derive window = insets(entries(chain).filter(b => related(b, "window")).at(0))
   derive page = match box.ownerSize { case some(size) => size.height, case none => 0 }
   derive stop = page - values(window).bottom
-  derive actual = distances(Reading(frame=box.frame, ownerSize=box.ownerSize))
   derive height = match box.frame { case some(f) => f.height, case none => 0 }
   view:
     column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationGrabber=(hideGrabber ? "hidden" : "auto") navigationScroll=name class=Surface:
@@ -395,10 +404,7 @@ component DetentSheet:
             column flex=1
             button (hideGrabber ? "Auto grabber" : "Hide grabber") press=toggleGrabber buttonStyle="bordered"
           input value=note input=write placeholder="Type to raise the keyboard" aria-label="Note" testId=`${name}-field`
-          column gap=8 testId=`${name}-content-root`:
-            text `Controller  ${reading(safe)}` testId=`${name}-band`
-            text `Docked keyboard  ${round(docked * 10) / 10}` testId=`${name}-keyboard`
-            EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=actual, reference=sheetEdges(safe, docked))
+          DetentChecks(name=name, box=box, chain=chain)
           ReservedRegions(name=name, items=box.regions)
           column gap=8 padding-top=8:
             text "Sheet position" font-weight=600
