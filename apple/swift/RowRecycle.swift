@@ -73,6 +73,7 @@ extension SessionView {
     (view.isHidden, view.alpha) = (false, 1)
     (view.layer.zPosition, view.layer.mask) = (0, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+    if view is BoundsClipping { releaseBoundsClip(view.layer) }
     view.removeFromSuperview()
     pool.views[k, default: []].append(view)
     return true

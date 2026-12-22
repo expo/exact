@@ -85,7 +85,18 @@ final class SceneControl: SceneControlBase {
     bounds.inset(by: slop).contains(point)
   }
 }
-class SceneBox: UIView {
+/// A view whose clip `clip(_:_:)` may make Core Animation's bounds clip: nothing else sets its
+/// `masksToBounds`.
+protocol BoundsClipping: UIView {}
+private let boxCorners: [CACornerMask] = [
+  .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
+]
+func releaseBoundsClip(_ layer: CALayer) {
+  if layer.masksToBounds { layer.masksToBounds = false }
+  let all = CACornerMask(boxCorners)
+  if layer.maskedCorners != all { layer.maskedCorners = all }
+}
+class SceneBox: UIView, BoundsClipping {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     refreshGradientForTraits(self as UIView)
@@ -337,6 +348,7 @@ extension SessionView {
     func clearClip() {
       if view.layer.mask != nil { view.layer.mask = nil }
       if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+      if view is BoundsClipping { releaseBoundsClip(view.layer) }
       scroll?.hasClipMask = false
     }
     guard var r else {
@@ -363,9 +375,22 @@ extension SessionView {
         if let layer = layers[id], applyNativeCornerClip(scroll, layer) { return }
       }
     #endif
+    let bounds = paintBounds(id, view)
+    if view is BoundsClipping,
+      let corners = boundsClip(r, rounded ? painted : nil, bounds.size)
+    {
+      // Core Animation clips to a layer's bounds and one corner radius without the offscreen pass
+      // a shape mask costs on every frame the view moves, as each row does while a list scrolls.
+      if view.layer.mask != nil { view.layer.mask = nil }
+      if view.layer.cornerRadius != corners.radius { view.layer.cornerRadius = corners.radius }
+      if view.layer.cornerCurve != .circular { view.layer.cornerCurve = .circular }
+      if view.layer.maskedCorners != corners.mask { view.layer.maskedCorners = corners.mask }
+      if !view.layer.masksToBounds { view.layer.masksToBounds = true }
+      return
+    }
+    if view is BoundsClipping { releaseBoundsClip(view.layer) }
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
-    let bounds = paintBounds(id, view)
     mask.frame = bounds
     let rect = CGRect(
       x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height))
@@ -379,6 +404,24 @@ extension SessionView {
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     if view.layer.mask !== mask { view.layer.mask = mask }
     scroll?.hasClipMask = true
+  }
+  /// The bounds clip for a clip rectangle that is the view's whole box with square corners or one
+  /// circular radius; nil for any other clip, which keeps its shape mask.
+  private func boundsClip(_ r: ExactSceneClipRect, _ p: ExactScenePaint?, _ size: CGSize)
+    -> (radius: CGFloat, mask: CACornerMask)?
+  {
+    // Clip rectangles come in sixteenths of a point.
+    guard r.x == 0, r.y == 0, abs(CGFloat(r.width) - size.width) < 0.07,
+      abs(CGFloat(r.height) - size.height) < 0.07
+    else { return nil }
+    guard let p else { return (0, []) }
+    let radii = paintRadii(p)
+    let inner = insetRadii(radii, p, radiusScale(radii, size.width, size.height))
+    let radius = inner.map(\.0).max() ?? 0
+    guard inner.allSatisfy({ $0.0 == $0.1 && ($0.0 == 0 || $0.0 == radius) }),
+      radius <= min(size.width, size.height) / 2
+    else { return nil }
+    return (radius, CACornerMask(inner.indices.filter { inner[$0].0 > 0 }.map { boxCorners[$0] }))
   }
   private func hasCornerRadii(_ p: ExactScenePaint) -> Bool {
     p.top_left_x > 0 || p.top_left_y > 0 || p.top_right_x > 0 || p.top_right_y > 0

@@ -30,7 +30,7 @@ fn target(catalyst: bool) -> String {
     }
 }
 
-fn compile_swift(files: &[&Path], out: &Path, catalyst: bool) {
+pub(super) fn compile_swift(files: &[&Path], out: &Path, catalyst: bool) {
     compile_scene(files, out, catalyst, false);
 }
 
@@ -106,7 +106,7 @@ fn compile_scene_with_defines(
     );
 }
 
-const BOX_HOST: &str = r#"
+pub(super) const BOX_HOST: &str = r#"
 import Foundation
 import UIKit
 
