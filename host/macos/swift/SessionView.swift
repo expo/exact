@@ -36,7 +36,7 @@ final class SessionView: SessionViewBase {
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
-  let pointerInput = MacPointerInput()
+  let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false
   var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?

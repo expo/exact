@@ -903,7 +903,16 @@ extension ExactWindow {
 }
 "#);
 
-    swift_sources!(swift; selected.pointer => [include_str!("../swift/Pointer.swift")]
+    let reorder = selected.archive_plan.gestures;
+    swift_sources!(header; reorder => [exact_apple_tool::build::GESTURE_BRIDGE_C_HEADER]);
+    swift_sources!(swift; reorder => [
+        include_str!("../../../apple/motion/AppleReorder.swift"),
+        include_str!("../swift/Reorder.swift"),
+        "typealias AppPointerInput = GestureSessionHost\n"
+    ] else "typealias AppPointerInput = MacPointerInput\n");
+    swift_sources!(swift; selected.pointer => [
+        &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!reorder, "final"))
+    ]
         else r#"struct MacPointerTarget {
   var hits: Bool { false }
   var listens: Bool { false }

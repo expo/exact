@@ -429,7 +429,19 @@ pub(crate) fn select_with_modules(
     let has_style = |id| plan.bindings.iter().any(|b| b.is_style(id));
     s.wheel = handles(&[Wheel]);
     s.history_swipe = handles(&[Historyswipe]);
-    s.pointer = s.wheel
+    s.scroll = selection::native(plan, "Scroll");
+    s.virtual_lists = s.scroll && exact_core_plan::lists::uses_window(plan);
+    let reorder = s.virtual_lists
+        && has_prop(PropId::ReorderFor)
+        && plan.nodes.iter().any(|node| {
+            exact_core_plan::handles(plan, &node, Reorderdrop)
+                && !exact_core_plan::node_bindings(plan, &node).any(|b| {
+                    b.is_prop(PropId::ReorderGroup)
+                        && b.direct_text(plan).is_some_and(|group| !group.is_empty())
+                })
+        });
+    s.pointer = reorder
+        || s.wheel
         || s.history_swipe
         || handles(&[Pan, Pointerdown, Pointermove, Pointerup])
         || has_style(StyleId::Cursor);
@@ -506,7 +518,6 @@ pub(crate) fn select_with_modules(
         || s.video
         || s.viewport;
 
-    s.scroll = selection::native(plan, "Scroll");
     s.textarea = selection::textarea(plan);
     s.tier2 = selection::needs_tier2_text(plan);
     s.test_identifiers = selection::test_identifiers(plan);
@@ -542,6 +553,7 @@ pub(crate) fn select_with_modules(
         piece: piece.to_owned(),
         images,
         tier2: s.tier2,
+        gestures: reorder,
         literal_colours: true,
         debug_info: release,
         appkit_host: true,
@@ -586,7 +598,6 @@ pub(crate) fn select_with_modules(
     s.no_std = s.archive_plan.uses_no_std();
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
-    s.virtual_lists = s.scroll && exact_core_plan::lists::uses_window(plan);
     s.worker_engine = config.worker_engine
         && release
         && s.scroll

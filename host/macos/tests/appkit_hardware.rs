@@ -1467,3 +1467,4 @@ mod buttons;
 mod cold_boot;
 mod geometry;
 mod images;
+mod reorder;
