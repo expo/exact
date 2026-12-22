@@ -2,6 +2,8 @@
 
 #[path = "../src/win32/attention.rs"]
 mod attention;
+#[path = "../build_input.rs"]
+mod build_input;
 #[path = "../chat/service.rs"]
 mod service;
 use exact_windows::{Display, Held, Input, LocalForm, LocalGet, Program};
@@ -13,6 +15,23 @@ use std::time::Duration;
 
 const UI: &str = include_str!("../../../apps/local-chat/app.contract");
 const ORIGIN: &str = "http://127.0.0.1:11434";
+
+#[test]
+fn seeded_build_diagnostic_names_the_authored_file_and_contract_span() {
+    let path = "../../apps/local-chat/app.contract";
+    let source = "component App\n  view\n    text missingValue\n";
+    let error = contract::compile(source).err().expect("unknown binding");
+    let message = build_input::diagnostic(path, &error);
+    assert!(
+        message.starts_with("apps/local-chat/app.contract:3:10 [type-unknown-name] "),
+        "{message}"
+    );
+    assert!(message.contains("missingValue"));
+    build_input::require(
+        path,
+        contract::compile(&source.replace("missingValue", "42")),
+    );
+}
 
 #[test]
 fn seeded_restore_retires_a_queued_taskbar_request() {
@@ -349,20 +368,33 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             app.host.find("waiting").is_none() && app.host.find("pending").is_none()
         });
     };
-    app.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
-    press(&mut app, "connect");
+    let show = |frame, _| Ok(frame);
+    let watch = app.targets().watch_buttons();
+    let command = |name: &str| {
+        watch
+            .current()
+            .iter()
+            .find(|button| button.name == name)
+            .map(|button| button.id)
+            .expect(name)
+    };
+    let invoke = |name: &str| watch.invoke(command(name)).expect(name);
+    app.dispatch(Input::Expose, show).unwrap();
+    app.deliver(invoke("Connect"), show).unwrap();
     reply(
         &mut app,
         receive(&listener),
         r#"{"models":[{"name":"cedar","size":32000000},{"name":"tea","size":12000000}]}"#,
     );
-    press(&mut app, "model-1");
+    let model = command("Use tea");
+    app.deliver(watch.invoke(model).unwrap(), show).unwrap();
+    assert!(watch.invoke(model).is_none());
+    assert!(watch.invoke(command("Review")).is_none(), "empty draft");
     let (face, shown) = app.input_face().unwrap();
     let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
     let first = draft.replace(0..0, "old").unwrap().unwrap();
     app.deliver(app.targets().edit(first), |f, _| Ok(f))
         .unwrap();
-    let show = |frame, _| Ok(frame);
     assert!(
         app.dispatch(Input::Close, show).unwrap(),
         "lost unsent text"
@@ -373,14 +405,24 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         .unwrap());
     assert!(app.host.find("discard").is_none());
     assert_eq!(app.host.field_text(face.field.node), "old");
-    press(&mut app, "review");
-    press(&mut app, "attention");
+    app.deliver(invoke("Review"), show).unwrap();
+    let confirm = "Send once to tea, 1 message";
+    let prior = command(confirm);
+    let queued = watch.invoke(prior).unwrap();
+    app.deliver(invoke("Turn on taskbar flash"), show).unwrap();
+    command("Turn off taskbar flash");
+    assert!(watch.invoke(prior).is_none());
+    app.deliver(queued, show).unwrap();
+    let send = command(confirm);
+    let pending = watch.invoke(send).unwrap();
     assert!(app.host.find("flash-note").is_some());
     let question = "How do you say “tea”?\nお茶";
     let edit = draft.replace(0..3, question).unwrap().unwrap();
     app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
     assert!(app.host.find("send").is_none());
+    assert!(watch.invoke(send).is_none());
     press(&mut app, "review");
+    app.deliver(pending, show).unwrap();
     assert!(app.host.find("flash-note").is_none());
     assert_eq!(app.host.text("outgoing").as_deref(), Some(question));
     assert_eq!(
@@ -389,7 +431,11 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     );
     let button = app.host.find("send").unwrap();
     let (send_x, send_y) = point(&app, "send");
-    press(&mut app, "send");
+    let once = command(confirm);
+    let duplicate = watch.invoke(once).unwrap();
+    app.deliver(invoke(confirm), show).unwrap();
+    app.deliver(duplicate, show).unwrap();
+    assert!(watch.invoke(once).is_none());
     app.host.press(button).unwrap();
     assert!(app.host.find("send").is_none());
     assert_eq!(app.host.title(), Some("Replying — Local Chat"));
@@ -440,6 +486,8 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             "sent after changing {option}"
         );
     }
+    command("Send once to tea, 3 messages");
+    drop(watch);
     assert_eq!(app.host.text("previous").as_deref(), Some(question));
     assert_eq!(app.host.text("context").as_deref(), Some("Ocha"));
     press(&mut app, "include");
