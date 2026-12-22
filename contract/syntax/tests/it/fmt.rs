@@ -908,6 +908,11 @@ fn canonical_format_keeps_a_json_answer_on_its_line() {
     );
     assert_eq!(format_canonical(&canonical).unwrap(), canonical);
 
+    let spaced = source
+        .replace("answer fetch ", "answer  fetch")
+        .replace("request POST ", "request   POST ");
+    assert_eq!(format_canonical(&spaced).unwrap(), canonical);
+
     let route =
         "routes nav\n  answer \"/a\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
     let formatted_route = format_canonical(route).unwrap();
