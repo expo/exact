@@ -24,7 +24,9 @@ const DOC_LINKS: &[(&str, &str)] = &[
 
 fn rewrite_doc_links(mut text: String) -> String {
     for &(from, to) in DOC_LINKS {
-        text = text.replace(&format!("]({from})"), &format!("]({to})"));
+        if text.contains(from) {
+            text = text.replace(&format!("]({from})"), &format!("]({to})"));
+        }
     }
     text
 }
@@ -215,7 +217,8 @@ mod tests {
 
     #[test]
     fn function_rules_rewrite_relative_doc_links() {
-        for f in functions() {
+        let functions = functions();
+        for f in &functions {
             for row in &f.rows {
                 assert!(
                     !row.rule.contains("](../") && !row.example.contains("](../"),
@@ -226,7 +229,7 @@ mod tests {
             }
         }
         for name in ["performanceNow", "formatDate", "formatDay"] {
-            let f = function(name).unwrap();
+            let f = functions.iter().find(|f| f.name == name).unwrap();
             assert!(
                 f.rows.iter().any(|r| r.rule.contains(
                     "https://exact.expo.dev/docs/learn/contract-for-humans/time-and-localization#the-date"
@@ -235,7 +238,7 @@ mod tests {
                 f.rows
             );
         }
-        let replace = function("replace").unwrap();
+        let replace = functions.iter().find(|f| f.name == "replace").unwrap();
         assert!(
             replace.rows.iter().any(|r| r.rule.contains(
                 "https://exact.expo.dev/docs/learn/contract-for-humans/routes-and-overlays#move-between-screens"
@@ -245,7 +248,7 @@ mod tests {
         );
         for &(_, to) in DOC_LINKS {
             assert!(
-                functions()
+                functions
                     .iter()
                     .flat_map(|f| &f.rows)
                     .any(|r| r.rule.contains(to) || r.example.contains(to)),
