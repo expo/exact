@@ -530,7 +530,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   guarantee. Keep operations that need a warning across restarts
   on their own path under LLP 1231.000 D16.
   Show the selected model and the draft before asking for confirmation.
-  Focus the messages on review. Reset their scroll position when
+  Keep text clear of the focus border in both the send and export
+  previews. Focus the messages on review. Reset their scroll position when
   the reader adds or removes the prior pair. Escape returns to the
   draft without sending. Key **Send once** by the review revision.
   Changing the pair, streaming or taskbar flash cancels a held press.
