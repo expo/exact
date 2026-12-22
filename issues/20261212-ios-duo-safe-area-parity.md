@@ -31,11 +31,32 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 14 of the 40 screen URLs. They are
+On 2026-12-22, Duo Lab declares 15 of the 40 screen URLs. They are
 `status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
+`vertical-bar`,
 `moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## Vertical bar on 2026-12-22 (C12a)
+
+At `/safe-areas/vertical-bar` the Duo page initially reported disabled
+while UIKit still held an 84-point trailing inset. Updating the page
+alone left that space intact. Forwarding through the window and tab
+slot lets UIKit change the bar layout.
+
+| iOS 27.2 simulator | Automatic content width | Disabled width | Restored width |
+| --- | ---: | ---: | ---: |
+| Duo closed | 382 | 466 | 382 |
+| Duo open | 867 | 951 | 867 |
+| SE | 375 | 375 | 375 |
+
+On Duo, disabling clears the trailing inset and changes the bottom
+from 34 to 83 points. The named scroller and its first row follow
+the guide in both layouts. Back from disabled restores the trailing
+bar on Combinations. A standalone navigation item on the SE reads
+automatic after all three compression requests. On Duo it preserves
+all three. Check the native readback separately from the request.
 
 ## Bottom toolbar on 2026-12-22 (C11b)
 
