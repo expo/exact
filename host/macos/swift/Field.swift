@@ -462,8 +462,8 @@ class SceneTextAreaView: NSTextView {
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
     guard !text.isEmpty else {
-      placeholderCache = nil
-      if let placeholderField, placeholderField.superview != nil {
+      if let placeholderField, placeholderCache != nil {
+        placeholderCache = nil
         placeholderField.removeFromSuperview()
         placeholderField.stringValue = ""
       }
@@ -477,8 +477,6 @@ class SceneTextAreaView: NSTextView {
       placeholderField.maximumNumberOfLines = 0
       self.placeholderField = placeholderField
     }
-    let attached = placeholderField.superview != nil
-    if !attached { addSubview(placeholderField) }
     let resolved =
       colour
       ?? ((superview != nil ? macViewIsDark(self) : (host?.isDarkAppearance ?? macViewIsDark(self)))
@@ -487,7 +485,7 @@ class SceneTextAreaView: NSTextView {
     let key = MacPlaceholderCache(
       alignment: alignment, lineBreakMode: .byWordWrapping, color: resolved, font: targetFont,
       text: MacLabelText(value: text))
-    if !attached || placeholderCache != key {
+    if placeholderCache != key {
       if !macSameUTF8(placeholderField.stringValue, text) {
         placeholderField.stringValue = text
       }
@@ -500,8 +498,9 @@ class SceneTextAreaView: NSTextView {
   }
 
   func syncPlaceholderVisibility() {
-    guard let placeholderField, placeholderField.superview != nil else { return }
+    guard let placeholderField, placeholderCache != nil else { return }
     let show = utf16TextLength == 0
+    if show && placeholderField.superview == nil { addSubview(placeholderField) }
     if placeholderField.isHidden != !show { placeholderField.isHidden = !show }
     guard show else { return }
     let padX = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5)
