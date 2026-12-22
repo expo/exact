@@ -1,0 +1,41 @@
+//! Runs a Metal tool for the build script. A file of its own, so that a test can include it.
+use std::{ffi::OsString, path::Path, process::Command};
+
+/// Runs `args`, a tool's name and its arguments, through `xcrun`, or from
+/// `EXACT_METAL_TOOLCHAIN`'s directory with `SDKROOT` from `EXACT_METAL_SDK_<SDK>`.
+/// `env` reads one environment variable.
+pub fn run(sdk: &str, args: &[&str], env: impl Fn(&str) -> Option<OsString>) -> Result<(), String> {
+    let mut command = match env("EXACT_METAL_TOOLCHAIN") {
+        Some(tools) => {
+            let key = format!("EXACT_METAL_SDK_{}", sdk.to_uppercase());
+            println!("cargo:rerun-if-env-changed={key}");
+            let root = env(&key).ok_or_else(|| {
+                format!(
+                    "EXACT_METAL_TOOLCHAIN is set and {key} is not; \
+                     fix: set it to `xcrun --sdk {sdk} --show-sdk-path`"
+                )
+            })?;
+            let (tool, rest) = args.split_first().expect("Metal tool name");
+            let mut command = Command::new(Path::new(&tools).join(tool));
+            command.args(rest).env("SDKROOT", root);
+            command
+        }
+        None => {
+            let mut command = Command::new("xcrun");
+            command.args(["--sdk", sdk]).args(args);
+            command
+        }
+    };
+    let output = command
+        .output()
+        .map_err(|e| format!("failed to run Metal tool {sdk} {args:?}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Metal tool --sdk {sdk} {} failed ({}): {}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(())
+}
