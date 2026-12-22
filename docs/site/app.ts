@@ -3,7 +3,7 @@ import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';
 import { archivedNotice, LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias } from './constants/versions.ts';
-import { pageDetails, type PageInfo, sectionsOf } from './markdown-sections.ts';
+import { movedTarget, pageDetails, type PageInfo, sectionsOf } from './markdown-sections.ts';
 
 export const appId = 'dev.exact.docs';
 const SEARCH_HOST = 'https://SNB9MIQMWS-dsn.algolia.net';
@@ -223,8 +223,12 @@ async function pageInfoAt(route: string, cache?: RequestCache): Promise<PageInfo
 
 function sectionsIn(area: string, section: string) {
   const inArea = (id: string) => nav.groups.filter(group => group.tab === id);
-  if (!area) return nav.tabs.map(tab => ({ area: tab.id, sections: inArea(tab.id).map(group => group.title) }));
-  if (!nav.tabs.some(tab => tab.id === area)) throw new Error(`No area is "${area}". The areas: ${nav.tabs.map(tab => tab.id).join(', ')}.`);
+  const areas = nav.tabs.map(tab => tab.id);
+  if (!area) {
+    if (section) throw new Error(`section needs an area. The areas: ${areas.join(', ')}.`);
+    return areas.map(id => ({ area: id, sections: inArea(id).map(group => group.title) }));
+  }
+  if (!areas.includes(area)) throw new Error(`No area is "${area}". The areas: ${areas.join(', ')}.`);
   const groups = inArea(area).filter(group => !section || group.title === section);
   if (!groups.length) throw new Error(`No section of ${area} is "${section}". Its sections: ${inArea(area).map(group => group.title).join(', ')}.`);
   return groups.flatMap(group =>
@@ -255,24 +259,36 @@ async function searchResults(query: string, limit: number) {
   });
 }
 
+async function readSection(path: string, route: string, section: string, origin: string, allowMoved = true): Promise<string> {
+  const banner = archivedNotice(path, origin);
+  for (const cache of ['default', 'reload'] as const) {
+    const { headings, moved, digest } = await pageInfoAt(route, cache);
+    const markdown = await markdownAt(route, cache);
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
+    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (hex !== digest) continue;
+    const found = sectionsOf(markdown, headings, section);
+    if (found) return banner + found;
+    const target = allowMoved ? movedTarget(moved, section) : undefined;
+    if (target) {
+      const dest = await pageAt(target.path);
+      return target.fragment
+        ? readSection(dest.path, dest.route, target.fragment, origin, false)
+        : archivedNotice(dest.path, origin) + (await markdownAt(dest.route, cache));
+    }
+    throw new Error(`No heading on ${path} is "${section}". get_page_info returns the headings of a page.`);
+  }
+  throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
+}
+
 const tools: Record<string, (path: string, text: string, count: number) => Promise<string>> = {
   search_docs: async (_path, query, limit) => JSON.stringify(await searchResults(query, limit)),
   get_page_markdown: async (given, section) => {
     const { path, route } = await pageAt(given);
     const { origin } = await movedPages();
-    const banner = archivedNotice(path, origin || new URL(import.meta.url).origin);
-    if (!section) return banner + (await markdownAt(route));
-    for (const cache of ['default', 'reload'] as const) {
-      const { headings, digest } = await pageInfoAt(route, cache);
-      const markdown = await markdownAt(route, cache);
-      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
-      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      if (hex !== digest) continue;
-      const found = sectionsOf(markdown, headings, section);
-      if (!found) throw new Error(`No heading on ${path} is "${section}". get_page_info returns the headings of a page.`);
-      return banner + found;
-    }
-    throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
+    const resolvedOrigin = origin || new URL(import.meta.url).origin;
+    if (!section) return archivedNotice(path, resolvedOrigin) + (await markdownAt(route));
+    return readSection(path, route, section, resolvedOrigin);
   },
   get_page_info: async given => {
     const { route } = await pageAt(given);

@@ -472,7 +472,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   try {
     for (const file of [
-      '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
+      '../constants/site.ts', '../markdown-fences.ts', '../markdown-sections.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',
@@ -759,7 +759,7 @@ test('Exact 3 to Exact 4 cutover with --from-git --next archives @main/ and site
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"></svg>\n';
   try {
     for (const file of [
-      '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
+      '../constants/site.ts', '../markdown-fences.ts', '../markdown-sections.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',

@@ -893,9 +893,13 @@ test("a page offers its tools to a browser's agent, and each tool answers a call
   expect((await call('get_page_markdown', { path: '', section: '' })).value).toStartWith('# Run your first Exact app');
   const byText = await call('get_page_markdown', { path: `${site.origin || origin}/docs/start-site.md`, section: 'routes with parameters' });
   expect(byText.value).toStartWith('# Build a website\n## Routes with parameters');
-  const bySlug = await call('get_page_markdown', { path: '/docs/start-site', section: 'routes-with-parameters' });
+  const bySlug = await call('get_page_markdown', { path: '/docs/start-site', section: ' #routes-with-parameters ' });
   expect(bySlug.outcome).toBe('ok');
   expect(bySlug.value).toBe(byText.value);
+  const movedChapter = await call('get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' });
+  expect(movedChapter).toMatchObject({ outcome: 'ok', value: expect.stringMatching(/^# A page\n/) });
+  const movedSubheading = await call('get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' });
+  expect(movedSubheading).toMatchObject({ outcome: 'ok', value: expect.stringMatching(/^# Lengths and paint\n## Box shadows\n/) });
   expect(JSON.parse((await call('get_page_info', { path: '/docs/start-site/' })).value)).toMatchObject({
     path: '/docs/start-site', title: 'Build a website', modificationDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]) });
@@ -955,6 +959,7 @@ test('WebMCP search and section tools explain invalid inputs', () => withPage({}
   expect(await call('search_docs', { query: 'tabs', limit: 21 })).toMatchObject({ outcome: 'failed', message: 'limit must be a whole number from 1 to 20.' });
   expect(await call('list_sections', { area: 'unknown', section: '' })).toMatchObject({ outcome: 'failed', message: expect.stringContaining('No area is "unknown".') });
   expect(await call('list_sections', { area: 'home', section: 'unknown' })).toMatchObject({ outcome: 'failed', message: expect.stringContaining('No section of home is "unknown".') });
+  expect(await call('list_sections', { area: '', section: 'Games' })).toMatchObject({ outcome: 'failed', message: expect.stringContaining('section needs an area.') });
 }));
 
 test('WebMCP reads headings after an inline code span that starts with three backticks', () => withPage({}, async page => {

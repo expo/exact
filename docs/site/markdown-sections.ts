@@ -1,4 +1,5 @@
 export type MarkdownHeading = { level: number; text: string; id: string; start: number; headingEnd: number; end: number };
+export type MovedHeading = { path: string; fragment: string };
 
 export type PageInfo = {
   path: string;
@@ -6,6 +7,7 @@ export type PageInfo = {
   description: string;
   modificationDate: string;
   headings: MarkdownHeading[];
+  moved?: Record<string, MovedHeading>;
   digest: string;
 };
 
@@ -16,12 +18,38 @@ export function pageDetails({ path, title, description, modificationDate, headin
   });
 }
 
+const rawSlug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
+
+export function headingSlug(text: string): string {
+  const stripped = rawSlug(text);
+  return /[\p{L}\p{N}]/u.test(stripped) ? stripped : 'section';
+}
+
 const plain = (heading: string) => heading.replaceAll('`', '').replace(/\s+/g, ' ').trim().toLowerCase();
 
+export function sectionSlug(section: string): string {
+  const raw = section.trim().replace(/^#/, '');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function movedTarget(moved: Record<string, MovedHeading> | undefined, section: string): MovedHeading | undefined {
+  if (!moved) return undefined;
+  const slug = sectionSlug(section);
+  if (!slug) return undefined;
+  if (Object.hasOwn(moved, slug)) return moved[slug];
+  const key = rawSlug(slug.replaceAll('`', ''));
+  return /[\p{L}\p{N}]/u.test(key) && Object.hasOwn(moved, key) ? moved[key] : undefined;
+}
+
 export function sectionsOf(markdown: string, headings: MarkdownHeading[], section: string): string {
-  const slug = section.replace(/^#/, '');
+  const slug = sectionSlug(section);
+  if (!slug) return '';
   const byId = headings.find(heading => heading.id && heading.id === slug);
-  const name = plain(section);
+  const name = plain(slug);
   return headings.flatMap((heading, index) => {
     if (byId ? heading !== byId : plain(heading.text) !== name) return [];
     const parents: string[] = [];

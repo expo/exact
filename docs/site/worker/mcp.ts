@@ -1,7 +1,7 @@
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
-import { pageDetails, type PageInfo, sectionsOf } from '../markdown-sections.ts';
+import { movedTarget, pageDetails, type PageInfo, sectionsOf } from '../markdown-sections.ts';
 import type { Assets } from './redirects.ts';
 import { bodyWithin, edgeCache, hitTitle, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
 
@@ -171,10 +171,22 @@ async function pageRoute(context: Context, page: string) {
 
 async function sectionMarkdown(context: Context, page: string, section: string) {
   const route = await pageRoute(context, page);
-  const [{ headings }, markdown] = await Promise.all([pageInfo(context, route), textAt(context, `/assets/markdown/${route}.md`)]);
+  const [{ headings, moved }, markdown] = await Promise.all([pageInfo(context, route), textAt(context, `/assets/markdown/${route}.md`)]);
   const found = sectionsOf(markdown, headings, section);
-  if (!found) throw new Error('No heading on that page matches section. get_page_info returns the headings of a page.');
-  return archivedNotice(page, site.origin || context.origin) + found;
+  if (found) return archivedNotice(page, site.origin || context.origin) + found;
+  const target = movedTarget(moved, section);
+  if (target) {
+    const targetRoute = await pageRoute(context, target.path);
+    const notice = archivedNotice(target.path, site.origin || context.origin);
+    if (!target.fragment) return notice + (await textAt(context, `/assets/markdown/${targetRoute}.md`));
+    const [{ headings: targetHeadings }, targetMarkdown] = await Promise.all([
+      pageInfo(context, targetRoute),
+      textAt(context, `/assets/markdown/${targetRoute}.md`),
+    ]);
+    const movedFound = sectionsOf(targetMarkdown, targetHeadings, target.fragment);
+    if (movedFound) return notice + movedFound;
+  }
+  throw new Error('No heading on that page matches section. get_page_info returns the headings of a page.');
 }
 
 const PATH = {
