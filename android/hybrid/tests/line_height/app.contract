@@ -14,3 +14,7 @@ component App:
       textarea aria-label="Draft 20.75" field-sizing="content" value=draft input=edit line-height="20.75px" padding=0 border-width=0
       text draft line-height="15.25px"
       textarea aria-label="Tight draft" field-sizing="content" value=draft input=edit line-height="15.25px" padding=0 border-width=0
+      text "going going" line-height="1px" font-family="sans-serif"
+      text "going going" line-height="15px" font-family="sans-serif"
+      text "going going going going going going going going going going going" line-height="20.25px" font-family="Zero"
+      text "One two three four" width=110 font-size=32 line-height="48px"

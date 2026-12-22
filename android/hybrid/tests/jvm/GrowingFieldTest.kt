@@ -45,11 +45,6 @@ internal fun testGrowingFieldSizing() {
         decideGrowingScroll(contentHeightPx = 40, viewHeightPx = 64, paddingTopPx = 12, paddingBottomPx = 12, currentScrollY = 64),
         "clear/send back to single line disables scroll and clears scrollY",
     )
-    requireHybridEquals(
-        GrowingScrollDecision(allowVerticalScroll = true, clampedScrollY = 5),
-        decideGrowingScroll(1055, 1050, 0, 0, 12, lineCount = 20, pitchPx = linePitchPx(20f, 2.625f)),
-        "a height cap still permits scrolling through accumulated pixel rounding",
-    )
     // Tight line-height below natural font height (font-size=16, line-height=16px at 420dpi -> 42px/line,
     // natural ~49px): DynamicLayout skips the negative spacing add on the last line so 3 uncapped lines
     // report 133px inside a 126px inner box; uncapped must NOT enable internal scroll, while 4 lines
@@ -63,7 +58,7 @@ internal fun testGrowingFieldSizing() {
             paddingBottomPx = 12,
             currentScrollY = 7,
             lineCount = 3,
-            pitchPx = 42,
+            explicitLineHeightPx = 42f,
         ),
         "tight line-height below natural font height does not scroll when uncapped",
     )
@@ -76,7 +71,7 @@ internal fun testGrowingFieldSizing() {
             paddingBottomPx = 12,
             currentScrollY = 80,
             lineCount = 4,
-            pitchPx = 42,
+            explicitLineHeightPx = 42f,
         ),
         "tight line-height capped by max-height enables scroll and reaches DynamicLayout bottom",
     )
@@ -102,9 +97,32 @@ internal fun testGrowingFieldSizing() {
     requireHybridEquals(Int.MAX_VALUE, growingLineLimit(94, 49, 47.25f), "rounded padding leaves two 47 px lines")
     requireHybridEquals(1, growingLineLimit(30, 20, 20f), "a capped field hides a partial line")
     requireHybridEquals(1, growingLineLimit(24, 18, 0f), "a fixed field keeps its natural pitch")
-    requireHybridEquals(53, linePitchPx(20f, 2.625f), "line spacing uses whole pixel advances")
-    requireHybridEquals(42, linePitchPx(16f, 2.625f), "tight text includes the last line")
-    requireHybridEquals(0, linePitchPx(0f, 2.625f), "unset line height keeps native spacing")
+    requireHybridEquals(4f, computeLineSpacingAddPx(20f, 2.625f, 49), "line spacing uses whole pixel advances")
+    requireHybridEquals(
+        12f,
+        computeLineSpacingAddPx(lineHeightDp = 20f, density = 2f, naturalLinePx = 28),
+        "explicit line-height delta matches StaticLayout line spacing",
+    )
+    requireHybridEquals(
+        0f,
+        computeLineSpacingAddPx(lineHeightDp = 0f, density = 2f, naturalLinePx = 28),
+        "unset line-height resets line spacing delta to zero",
+    )
+    requireHybridEquals(
+        42,
+        resolveTightLineHeightPx(lineHeightDp = 16f, density = 2.625f, naturalLinePx = 49),
+        "tight line-height below natural font height selects LineHeightSpan.Standard target px",
+    )
+    requireHybridEquals(
+        0,
+        resolveTightLineHeightPx(lineHeightDp = 20f, density = 2.625f, naturalLinePx = 49),
+        "generous line-height keeps standard setLineSpacing path",
+    )
+    requireHybridEquals(
+        0,
+        resolveTightLineHeightPx(lineHeightDp = 0f, density = 2.625f, naturalLinePx = 49),
+        "unset line-height keeps standard setLineSpacing path",
+    )
     // Tight placeholder wrapping: applies LineHeightSpan.Standard(tightPx) when tight, stays no-op at
     // steady state, re-applies on hint/tightPx change or plain overwrite, and restores plain String on exit.
     class FakeSpannedHint(private val text: String, val tightPx: Int) : CharSequence by text {

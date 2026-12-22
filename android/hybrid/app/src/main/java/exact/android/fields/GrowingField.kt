@@ -7,6 +7,7 @@ import android.text.Spanned
 import android.text.style.LineHeightSpan
 import android.view.Gravity
 import android.view.View
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = true
@@ -25,8 +26,16 @@ internal data class GrowingScrollDecision(
 )
 
 /**
- * A tight layout can retain the natural descent on the last line. Ignore that excess
- * when deciding whether to scroll, but keep the full scroll range in a capped editor.
+ * Decide whether a content-sized `EditText` overflows its available inner height by more than
+ * [tolerancePx] (1 physical pixel by default), and compute the clamped `scrollY` (resetting to 0
+ * whenever content fits within bounds so shrink/clear leaves no residual offset).
+ *
+ * When an explicit [explicitLineHeightPx] is active and smaller than the font's natural height,
+ * Android `DynamicLayout` omits the negative line-spacing add on the last line, making
+ * [contentHeightPx] taller than `lineCount * explicitLineHeightPx` even when the field is not
+ * capped. Clamping the overflow check with `ceil(lineCount * explicitLineHeightPx)` keeps
+ * uncapped tight-line-height fields non-scrolling while still allowing full scroll reach once
+ * genuinely capped by `max-height`.
  */
 internal fun decideGrowingScroll(
     contentHeightPx: Int,
@@ -35,12 +44,12 @@ internal fun decideGrowingScroll(
     paddingBottomPx: Int,
     currentScrollY: Int,
     lineCount: Int = 0,
-    pitchPx: Int = 0,
+    explicitLineHeightPx: Float = 0f,
     tolerancePx: Int = 1,
 ): GrowingScrollDecision {
     val availableHeightPx = (viewHeightPx - paddingTopPx - paddingBottomPx).coerceAtLeast(0)
-    val effectiveContentHeightPx = if (pitchPx > 0 && lineCount > 0) {
-        minOf(contentHeightPx.toLong(), lineCount.toLong() * pitchPx).toInt()
+    val effectiveContentHeightPx = if (explicitLineHeightPx > 0f && lineCount > 0) {
+        minOf(contentHeightPx, ceil(lineCount * explicitLineHeightPx).toInt())
     } else {
         contentHeightPx
     }
@@ -68,6 +77,36 @@ internal fun applyGrowingTextMetricFlags(
     setIncludeFontPadding(false)
     setFallbackLineSpacing(false)
     setElegantTextHeight(false)
+}
+
+/**
+ * Compute Android `TextView.setLineSpacing(add, 1f)` line-spacing delta matching
+ * `TextMeasurer.measureLines` (`Native.kt`, `P11`).
+ */
+internal fun computeLineSpacingAddPx(
+    lineHeightDp: Float,
+    density: Float,
+    naturalLinePx: Int,
+): Float {
+    if (lineHeightDp <= 0f || density <= 0f || naturalLinePx <= 0) return 0f
+    return ((lineHeightDp * density).roundToInt() - naturalLinePx).toFloat()
+}
+
+/**
+ * Return the target pixel line height for `LineHeightSpan.Standard` when an explicit [lineHeightDp]
+ * is tighter than the font's natural height (`ascent..descent`), or `0` when normal `setLineSpacing`
+ * applies. Using `LineHeightSpan.Standard` for tight line heights distributes the reduction across
+ * ascent and descent on every line (including the last line) so last-line descenders are not clipped
+ * by `TextView`'s content box.
+ */
+internal fun resolveTightLineHeightPx(
+    lineHeightDp: Float,
+    density: Float,
+    naturalLinePx: Int,
+): Int {
+    val addPx = computeLineSpacingAddPx(lineHeightDp, density, naturalLinePx)
+    if (addPx >= 0f) return 0
+    return (lineHeightDp * density).roundToInt().coerceAtLeast(1)
 }
 
 /**
@@ -206,6 +245,11 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
 
     internal fun refreshScrollState() {
         val textLayout = layout ?: return
+        val explicitLineHeightPx = if (tightLineHeightPx > 0) {
+            appliedLineHeight * appliedDensity
+        } else {
+            0f
+        }
         val decision = decideGrowingScroll(
             contentHeightPx = textLayout.height,
             viewHeightPx = height,
@@ -213,7 +257,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
             paddingBottomPx = extendedPaddingBottom,
             currentScrollY = scrollY,
             lineCount = textLayout.lineCount,
-            pitchPx = linePitchPx(appliedLineHeight, appliedDensity),
+            explicitLineHeightPx = explicitLineHeightPx,
         )
         allowVerticalScroll = decision.allowVerticalScroll
         if (isVerticalScrollBarEnabled != decision.allowVerticalScroll) {
@@ -301,18 +345,21 @@ internal fun syncGrowingField(
         growing.appliedLineHeight = node.lineHeight
         growing.appliedFontSize = fSize
         growing.appliedTypeface = face
-        val pitch = linePitchPx(node.lineHeight, density)
-        val addPx = growing.paint.lineSpacingAddPx(pitch)
-        if (addPx < 0) {
+        val natural = if (node.lineHeight > 0f) {
+            growing.paint.layoutAdvancePx((node.lineHeight * density).roundToInt())
+        } else 0
+        val tightPx = resolveTightLineHeightPx(node.lineHeight, density, natural)
+        if (tightPx > 0) {
             growing.setLineSpacing(0f, 1f)
-            if (growing.tightLineHeightPx != pitch || growing.tightLineHeightSpan == null) {
+            if (growing.tightLineHeightPx != tightPx || growing.tightLineHeightSpan == null) {
                 growing.clearTightLineHeightSpan()
-                growing.tightLineHeightPx = pitch
-                growing.tightLineHeightSpan = LineHeightSpan.Standard(pitch)
+                growing.tightLineHeightPx = tightPx
+                growing.tightLineHeightSpan = LineHeightSpan.Standard(tightPx)
             }
         } else {
             growing.clearTightLineHeightSpan()
-            growing.setLineSpacing(addPx.toFloat(), 1f)
+            val addPx = computeLineSpacingAddPx(node.lineHeight, density, natural)
+            growing.setLineSpacing(addPx, 1f)
         }
     }
     growing.ensureTightLineHeightSpan()

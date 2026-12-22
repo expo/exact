@@ -1,14 +1,18 @@
 # Wrapped line height on Android
 
-The test reads label and textarea frames from the scene after JNI measurement.
-It checks the baseline intervals and the last line against Android’s layouts
-with Poppins Regular and the system sans face. Each density has line heights
-that round in both directions. The tight case checks the final descent.
-The frame must cover the full layout. When drawing the label, only the
-first row below it may have antialiasing under half coverage.
+This device test runs manually. Neither the gate nor the hourly JVM checks
+run it. The JVM stub records the spacing requested from Android. This test
+reads the JNI scene frames and checks the actual baselines and layout heights
+of wrapped labels and content-sized textareas at nine densities.
 
-Run from the repository root on an arm64 emulator. Set `POPPINS` to the
-regular TTF with a line gap of 100 units per 1,000. Set `ANDROID_HOME`,
+For nonnegative spacing, the frame must grow only as far as the layout
+requires. At 420 and 460 dpi the last word of the twenty-line Poppins label
+must fit, allowing antialiasing below half coverage. Tight labels must match
+Android’s layout with the original negative spacing, pixel for pixel.
+
+Run from the repository root on an arm64 emulator. Set `POPPINS` to Poppins
+Regular with a line gap of 100 units per 1,000 and `POPPINS_ZERO` to a copy
+with both `hhea.lineGap` and `OS/2.sTypoLineGap` set to zero. Set `ANDROID_HOME`,
 `KOTLIN_HOME` and `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` to the SDK,
 Kotlin distribution and NDK’s `aarch64-linux-android29-clang`. Put JDK 17
 or newer, Kotlin 2, Android build tools and platform tools on `PATH`.
@@ -21,7 +25,8 @@ host=android/hybrid/app/src/main/java/exact/android
 sdk=$ANDROID_HOME/platforms/android-36/android.jar
 mkdir -p "$out/assets/app_assets" "$out/lib/arm64-v8a"
 cp "$POPPINS" "$out/assets/app_assets/Poppins-Regular.ttf"
-echo '{"stacks":{"8":["Poppins"]}}' > "$out/assets/font-stacks.json"
+cp "$POPPINS_ZERO" "$out/assets/app_assets/Zero-Regular.ttf"
+echo '{"stacks":{"8":["Poppins"],"9":["Zero"]}}' > "$out/assets/font-stacks.json"
 cargo run --profile host-dev -p contract --bin contract -- build "$probe/app.contract" -o "$out/assets/height.plan"
 RUSTFLAGS="--cfg exact_native --cfg exact_scene_admission --cfg exact_android_canvas --cfg exact_field_sizing --cfg exact_typography" \
     cargo build -p exact-android --target aarch64-linux-android --profile host-dev
