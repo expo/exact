@@ -1,4 +1,8 @@
 #if SCROLL
+  class ViewportScroll: UIScrollView {
+    var animatedReveal = CGRect.null
+  }
+
   private final class GuideSheet: UIView {
     var reports: [CGRect] = []
   }
@@ -127,7 +131,7 @@
         override var isTracking: Bool { selecting || super.isTracking }
         override var isFirstResponder: Bool { true }
       }
-      final class NoteList: UIScrollView {
+      final class NoteList: ViewportScroll {
         var simulatedDrag = false
         var simulatedDeceleration = false
         override var isDecelerating: Bool { simulatedDeceleration }
@@ -295,6 +299,35 @@
       check(
         list.contentInset.bottom == 336 && note.selectedRange == selection,
         "revealing the resized editor changed its inset or selection")
+      if #available(iOS 17.4, *) {
+        let frame = list.frame
+        let size = list.contentSize
+        let editor = note.frame
+        for matches in [false, true] {
+          list.frame.size = CGSize(width: 653, height: 556)
+          list.contentSize = CGSize(width: 653, height: 943)
+          list.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 230, right: 0)
+          list.contentOffset.y = 483
+          note.frame = CGRect(x: 36, y: 858, width: 180, height: 40)
+          list.animatedReveal = note.frame.offsetBy(dx: matches ? 0 : 32, dy: 0)
+          list.scrollRectToVisible(list.animatedReveal, animated: true)
+          check(list.isScrollAnimating, "the field reveal must start before reflow")
+          let reflow = followVisibleCaret(in: body, framing: [8])
+          list.frame.size = CGSize(width: 280, height: 564)
+          list.contentSize = CGSize(width: 280, height: 690)
+          note.frame = CGRect(x: 40, y: 604, width: 180, height: 40)
+          list.bounds.origin.y = 356
+          reflow?()
+          check(
+            list.contentOffset.y == (matches ? 310 : 356), "reflow lost the animated field target")
+          list.stopScrollingAndZooming()
+        }
+        list.frame = frame
+        list.contentSize = size
+        list.contentInset = UIEdgeInsets(top: 78, left: 0, bottom: 336, right: 0)
+        note.frame = editor
+        note.layoutIfNeeded()
+      }
       // The reader may have left the first few lines in view.
       for partial in [false, true] {
         list.contentOffset.y = partial ? note.frame.midY - list.bounds.height + 336 : 0

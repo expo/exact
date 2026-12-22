@@ -1066,6 +1066,10 @@ Both controls brought the field back on the fold. The bottom of the field reache
 
 Isolate the inset change from the presentation change. In an 844-point list with 1,500 points of content, a field ends at 1,455. Start at the end of the document and add 336 points of keyboard clearance. The field needs an offset of 947. Following the footer moves to 992. Separately, scroll away from a multiline editor and change the inset from 662 to 612 points and back. Neither change should request a scroll.
 
+Repeat without scrolling away. Both controls reached the same edges. On one return to the column, UIKit began revealing a field ending at 898 points while the list was 653 points wide. The width then fell to 280, the field moved up and the list stopped at the document end. The field ended 45⅓ points above the opening’s lower edge.
+
+Exercise that sequence with a 690-point document and a 564-point list. The 230-point inset leaves 334 points visible. A field ending at 644 needs an offset of 310. Clamping to the document end leaves 356. Require 310 for a reveal aimed at the field and 356 for a request 32 points to its right. In the separate inset test, repeat after a 1,900-point document shrinks to 1,500. The old end offset of 1,056 must give way to the live offset before revealing the field.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

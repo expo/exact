@@ -27,6 +27,10 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       max(0, contentSize.width + inset.left + inset.right - bounds.width)
     }
 
+    #if FIELD
+      private(set) var animatedReveal = CGRect.null
+    #endif
+
     // During a fold UITextField can still request its old width. UIKit
     // will animate past the document edge even after the new frame fits.
     override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
@@ -38,6 +42,9 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         target.origin.x = 0
         target.size.width = width
       }
+      #if FIELD
+        animatedReveal = animated ? rect : .null
+      #endif
       super.scrollRectToVisible(target, animated: animated)
     }
 
@@ -835,8 +842,9 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           ? prepareEditorReveal(
             self, scroll, old.keyboard ? CGFloat(old.keyboardDepth) : nil, CGFloat(bottom))
           : nil
-        if position.bottom, reveal != nil {
-          position.bottom = next.keyboardDepth <= old.keyboardDepth
+        if position.bottom, reveal != nil, next.keyboardDepth > old.keyboardDepth {
+          position.offset.y = scroll.contentOffset.y
+          position.bottom = false
         }
         defer { reveal?() }
         scrollInsets.applied[id] = next == .init() ? nil : next

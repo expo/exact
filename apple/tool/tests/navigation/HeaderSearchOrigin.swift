@@ -306,5 +306,16 @@ extension FoldHostProbeMain {
     host.terms.keyboard.bottom = 336
     host.applyReportedInsets()
     check(list.contentOffset.y == 947, "the list carried its footer above the keyboard")
+    host.terms.keyboard.bottom = 0
+    host.applyReportedInsets()
+    // The old column can have more travel than the mounted sheet.
+    list.contentSize.height = 1900
+    list.contentOffset.y = 1056
+    let prior = ViewportScrollInsets.Position(list)
+    list.contentSize.height = 1500
+    list.contentOffset.y = 656
+    host.terms.keyboard.bottom = 336
+    host.applyReportedInsets([11: prior])
+    check(list.contentOffset.y == 947, "the old column pushed the field above the keyboard")
   }
 }

@@ -547,19 +547,49 @@ final class KeyboardHost: NSObject {
   @MainActor func followVisibleCaret(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
     guard !framing.isEmpty, let input = KeyboardHost.inlineEditor(in: owner, search: false)
     else { return nil }
-    var ports: [(UInt32, UIScrollView, CGFloat)] = []
+    var ports: [(UInt32, UIScrollView, CGSize, Bool)] = []
     forEditorScroll(input, in: owner) { scroll, id in
-      guard framing.contains(id), !(scroll is UITextView),
-        KeyboardHost.showsCaret(input, in: scroll, owner: owner)
-      else { return }
-      ports.append((id, scroll, scroll.bounds.height))
+      guard framing.contains(id), !(scroll is UITextView) else { return }
+      var revealingField = false
+      if #available(iOS 17.4, *), let port = scroll as? ViewportScroll, port.isScrollAnimating,
+        owner.scrollInsets.applied[id]?.keyboard == true
+      {
+        let field = input.convert(input.bounds, to: port)
+        revealingField =
+          port.animatedReveal == field
+          && field.maxY > port.bounds.maxY - port.adjustedContentInset.bottom
+      }
+      guard revealingField || KeyboardHost.showsCaret(input, in: scroll, owner: owner) else {
+        return
+      }
+      ports.append((id, scroll, scroll.bounds.size, revealingField))
     }
     guard !ports.isEmpty else { return nil }
     return {
       guard KeyboardHost.inlineEditor(in: owner, search: false) === input else { return }
-      for (id, scroll, height) in ports where scroll.bounds.height < height {
+      for (id, scroll, size, revealingField) in ports {
         guard owner.views[id] === scroll, input.isDescendant(of: scroll)
         else { continue }
+        // A narrower pane can clamp an in-flight reveal to the document end.
+        // Retarget only the field UIKit was already bringing into view.
+        if revealingField, size.width != scroll.bounds.width,
+          owner.scrollInsets.applied[id]?.keyboard == true
+        {
+          let inset = scroll.adjustedContentInset
+          let opening = scroll.bounds.inset(by: inset)
+          let field = input.convert(input.bounds, to: scroll)
+          let clear = opening.inset(by: reorderCredit(owner, id))
+          let gap = clear.maxY - field.maxY
+          let pixel = 1 / max(1, scroll.traitCollection.displayScale)
+          if gap > pixel / 2, abs(opening.maxY - scroll.contentSize.height) <= pixel / 2,
+            field.height <= clear.height
+          {
+            scroll.setContentOffset(
+              CGPoint(x: scroll.contentOffset.x, y: max(-inset.top, scroll.contentOffset.y - gap)),
+              animated: false)
+          }
+        }
+        guard scroll.bounds.height < size.height else { continue }
         KeyboardHost.reveal(input, in: scroll, owner: owner)
       }
     }

@@ -963,6 +963,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../swift/FoldHost.swift");
 
+    let caret = include_str!("navigation/KeyboardCaret.swift");
+    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}");
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
         let app_path = dir.join("App.swift");
         let kb_path = dir.join("KeyboardHost.swift");
@@ -974,15 +976,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         fs::write(&kb_path, kb).unwrap();
         fs::write(&fold_path, fold_src).unwrap();
         fs::write(&links_path, KEYBOARD_LINKS_SWIFT).unwrap();
-        fs::write(
-            &harness_path,
-            [
-                KEYBOARD_RESIZE_HARNESS_SWIFT,
-                include_str!("navigation/KeyboardCaret.swift"),
-            ]
-            .concat(),
-        )
-        .unwrap();
+        fs::write(&harness_path, &harness).unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -1098,6 +1092,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "view.publishPendingViewport(forKeyboard: true)",
             "_ = view",
             "viewport missed the keyboard animation",
+        ),
+        (
+            "keyboard_animated_field",
+            "port.animatedReveal == field",
+            "false",
+            "reflow lost the animated field target",
         ),
         (
             "keyboard_inset_reader",
