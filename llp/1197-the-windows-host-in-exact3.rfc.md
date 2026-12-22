@@ -76,6 +76,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   turn so a full queue cannot strand a reply. A late answer holds
   neither the window nor its input channel open. [Check the idle
   and closed cases](../host/windows/tests/window.rs).
+- **Drag and drop.** Inspect the decoded plan with the same
+  [transfer check](../engine/core-plan/src/native_tables.rs) as
+  LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
+  and transfer handlers before opening a window without a presenter.
+  Include [inactive branches](../host/windows/tests/window/pointer.rs).
+  The Windows shell can still supply a folder at launch.
+  With `text-drag` and `Sources::DRAG_TEXT`, accept the
+  [text link](1263.003-typed-drag-and-drop.rfc.md) in a package
+  with an admitted clipboard writer. Keep a separate copy button.
+  [Check](../host/windows/tests/window/transfer.rs) the grant, plan,
+  pressed target, gesture threshold, cancellation, stale presentation,
+  repeated reads and import by a Windows rich edit control.
 - **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
   only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
   bundled bytecode against the plan and its native source partition
@@ -152,6 +164,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   suspend row navigation. Escape restores the list and reveals the
   selection by key. Keep the text until the preview closes. [Check a
   file that changes during reading](../host/windows/tests/files/folder.rs).
+  Offer **Copy text** and Ctrl+Shift+C for a nonempty text preview
+  in either view. Use the packaged clipboard grant to send the
+  complete open text without line numbers, even if the file changes.
+  Include the file key in the command ID and its name in the
+  accessible label. Keep Ctrl+C for names outside the filter.
+  Offer the same text from a link to the reader. A click opens
+  the reader. A drag leaves the current preview in place.
+  [Check](../host/windows/tests/files/selection.rs) a stale command,
+  a changed file, empty and invalid files and the 12 KiB boundary.
   Close the preview when the filter or selection changes. Retire previous keys on a
   successful page read. **Search folder** submits a term of up
   to 128 UTF-16 units. Match immediate names by lowercase substring
@@ -224,11 +245,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   characters. Mark omitted ends. Count hits and skipped entries per
   page and keep Next available on an empty page with more names.
   Only submitting a text search, changing its page or refreshing it
-  starts a scan. Preview reopens the selected result. On expansion,
-  find the matching lines in that copy. Treat CRLF, LF and CR as
-  line endings. Reveal the first matching line in a numbered virtual
-  list. F3 and Shift+F3 wrap through those lines without another
-  read. If none remain, say so and keep the text readable.
+  starts a scan. Preview reopens the selected result. Find matching
+  lines in that copy. Treat CRLF, LF and CR as line endings. Reveal
+  the first match in a numbered virtual list without taking focus.
+  Fit three single lines in the compact preview. Show one line before
+  the match when available, as in the expanded reader.
+  Keep the same match through expansion and collapse. In the expanded
+  reader, F3 and Shift+F3 wrap through matching lines without another
+  read. A new preview starts at the first match. In either view,
+  if none remain, say so and keep the text readable.
   [Check](../host/windows/tests/files/selection.rs) a moved match,
   a file that changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
@@ -936,13 +961,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas the same way in both formats. Mark CSV imports and offer
     only TSV export. [Compare copied sources with the reopened
     table](../host/windows/tests/sheet/app.rs).
-  - Show at most six adjacent columns in the header and each mounted
-    row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Offer three wider columns
-    for longer values and formulas. On a width change, show the
-    active column and preserve the range, draft and edit history.
-    Change only the view. Browse by five columns in compact mode or
-    two in the wider view to keep at least one column in common.
+  - Fit the header and each mounted row to the logical width from
+    `exactViewport()`. Reserve 32 units for margins and 40 for row
+    numbers. Allow 94 units per column in Compact or 188 in Wider.
+    Start with six or three columns respectively at 640 units.
+    [Check twelve columns](../host/windows/tests/sheet/find.rs)
+    at 1,200 units and four scales without recalculating the table.
+    Use the full address for identity. Arrow keys reveal the active
+    cell with the smallest shift. On a width change, show the active
+    column and preserve the range, draft and edit history. Keep one
+    column in common when browsing by a full step.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
@@ -1367,6 +1395,8 @@ two requests, false and a dynamic value.
 Allow a keyed change task in that display to reveal a row after a
 resource settles. Accept one `scrollIntoView` command with string or
 number literals, omitted arguments and direct reads of slots or derives.
+Accept a minus sign on a numeric literal, including a negative offset.
+Reject negation of a slot or derive.
 Reject other instructions and calls to the input action. This keeps
 focus, state and the task's trigger unchanged. [Check](../host/windows/tests/files/folder.rs)
 the visible row after a sibling disappears, the next arrow, a filter
