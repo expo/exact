@@ -111,7 +111,7 @@ fn launch(
         let font = text::Font {
             row: 20.,
             round: true,
-            description: "Sans 12".into(),
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
         run(
             store,
