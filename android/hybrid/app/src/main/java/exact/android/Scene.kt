@@ -362,7 +362,7 @@ class SceneState : PlacementOwner() {
         cachedRootUnderlayZSeq = nativeViewTopologySeq
         return computed
     }
-
+    internal var clipRadii: FloatArray? = null
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
@@ -801,7 +801,7 @@ class SceneState : PlacementOwner() {
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
-                        (EXACT_NATIVE_VIEWS_ENABLED && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
+                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
                         oldX != node.x ||
                         oldY != node.y ||
                         oldW != node.width ||

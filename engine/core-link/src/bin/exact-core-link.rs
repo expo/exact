@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-scene-overflow --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-field-sizing --has-page --has-bundle-version"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-field-sizing --has-page --has-bundle-version"
         );
         process::exit(2);
     }
@@ -29,6 +29,7 @@ fn main() {
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
+                "--has-rounded-clips" => rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
@@ -149,4 +150,50 @@ fn only_named_text_selects_material_samples() {
     ] {
         assert_eq!(samples(node), "11,12,14,16,20,22,24,28,32,36,44", "{node}");
     }
+}
+
+fn rounded_clips(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::paint::{field, PaintField};
+    use exact_core_plan::{binding_literal_value, node_bindings};
+    use exact_plan::Value;
+
+    plan.nodes.iter().any(|node| {
+        let clips = (exact_core_plan::CLIPS.axes)(plan, &node) != [false; 2]
+            || node_bindings(plan, &node).any(|b| {
+                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            });
+        if !clips {
+            return false;
+        }
+        let button = exact_core_plan::button(plan, &node);
+        // A button face and the checked radio state can supply corners at presentation time.
+        button && exact_core_link::plan_uses_button_face(plan)
+            || node_bindings(plan, &node).any(|b| {
+                if button && b.is_prop(PropId::AccessibilityRole) {
+                    return b.direct_text(plan).is_none_or(|role| role == "radio");
+                }
+                matches!(
+                    b.style_id().and_then(|id| field(id.name())),
+                    Some(PaintField::Corner(_))
+                ) && !matches!(binding_literal_value(plan, &b), Some(Value::Number(0.0)))
+            })
+    })
+}
+
+#[test]
+fn rounded_clips_require_both_a_clip_and_corners_on_its_owner() {
+    let selects = |node| {
+        let source =
+            format!("component App:\n  state r = 12\n  view:\n    {node}:\n      text \"Row\"\n");
+        rounded_clips(&contract::compile(&source).unwrap())
+    };
+    assert!(!selects("box"));
+    assert!(!selects("box border-radius=12"));
+    assert!(!selects(r#"box border-radius=12 overflow="visible""#));
+    assert!(!selects("scroll height=80"));
+    assert!(!selects("scroll height=80 border-radius=0"));
+    assert!(!selects(r#"box overflow="hidden""#));
+    assert!(selects(r#"box border-radius=12 overflow="hidden""#));
+    assert!(selects("scroll height=80 border-top-left-radius=r"));
 }

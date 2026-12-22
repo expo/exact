@@ -20,12 +20,12 @@ probe=android/hybrid/tests/assistive
 set --
 for file in "$host"/*.kt; do
     case "$file" in
-        */Tier2Shaper.kt|*/ListRevealsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */Tier2Shaper.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
     esac
     set -- "$@" "$file"
 done
 kotlinc -jvm-target 17 -classpath "$sdk" -d "$out/test.jar" "$@" \
-    "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" \
+    "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/dialogs/SheetDetentState.kt" "$probe/CanvasProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"

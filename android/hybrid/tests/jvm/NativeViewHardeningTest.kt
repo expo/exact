@@ -67,7 +67,7 @@ internal object NativeViewHardeningTest {
         testCoveredIncomingRouteNativeViewDetectedBySpecAncestorCheckNotVisibleCheck()
         testPropagateClearsInGroupRespectsFullAndPartialOpaqueSiblings()
         testStatefulCancelThrowDoesNotCrashNextDownGesture()
-        testHitVirtualAtNativeViewsMatchesHitVirtualNodeParity()
+        testVirtualHitsWithAndWithoutNativeViews()
         testRetiredVideoMediaOmitsBackdropClear()
         testDeeplyNestedCoverHidesNativeViewFromTalkBackBeyondFourLevels()
         testScheduledModuleCallbacksSanitizeErrorsAndStopOnReentrantPause()
@@ -1205,7 +1205,7 @@ internal object NativeViewHardeningTest {
         requireEquals(2, cancelCount, "no stale-target CANCEL retried on third DOWN")
     }
 
-    private fun testHitVirtualAtNativeViewsMatchesHitVirtualNodeParity() {
+    private fun testVirtualHitsWithAndWithoutNativeViews() {
         val s = SceneState()
         addNode(s, 1, w = 300f, h = 400f, children = intArrayOf(2, 5, 7))
         // Clipped scrollable container with scrolled buttons.
@@ -1244,50 +1244,26 @@ internal object NativeViewHardeningTest {
         }
         s.roots = intArrayOf(1, 9)
 
-        val probes = listOf(
-            20f to 20f,
-            30f to 45f,
-            165f to 40f,
-            220f to 40f,
-            15f to 145f,
-            35f to 165f,
-            75f to 165f,
-            290f to 390f,
-            -5f to 10f,
-        )
-        for ((x, y) in probes) {
-            val base = CanvasAccessibility.hitVirtualAt(s, x, y, 300f, 400f, nativeViewsEnabled = false)
-            val nv = hitVirtualAtNativeViews(
-                scene = s,
-                xDp = x,
-                yDp = y,
-                viewW = 300f,
-                viewH = 400f,
-                transformFor = { null },
-                hiddenReorderRowId = 0,
-                renderRootOverride = 0,
-                nativeViewsEnabled = false,
-                includeSentinels = false,
-            )
-            requireEquals(base, nv, "P11 hitVirtualAt parity at ($x, $y)")
-        }
-        for ((x, y) in listOf(30f to 30f, 120f to 90f, 250f to 10f)) {
-            val baseDlg = CanvasAccessibility.hitVirtualAt(
-                s, x, y, 160f, 120f, renderRootOverride = 9, nativeViewsEnabled = false,
-            )
-            val nvDlg = hitVirtualAtNativeViews(
-                scene = s,
-                xDp = x,
-                yDp = y,
-                viewW = 160f,
-                viewH = 120f,
-                transformFor = { null },
-                hiddenReorderRowId = 0,
-                renderRootOverride = 9,
-                nativeViewsEnabled = false,
-                includeSentinels = false,
-            )
-            requireEquals(baseDlg, nvDlg, "P11 dialog hitVirtualAt parity at ($x, $y)")
+        for (native in listOf(false, true)) {
+            fun expect(x: Float, y: Float, expected: Int, dialog: Boolean = false) {
+                val hit = CanvasAccessibility.hitVirtualAt(
+                    s, x, y, if (dialog) 160f else 300f, if (dialog) 120f else 400f,
+                    renderRootOverride = if (dialog) 9 else 0, nativeViewsEnabled = native,
+                )
+                requireEquals(expected, hit, "virtual hit at ($x, $y) with native views $native")
+            }
+            expect(20f, 20f, 2)
+            expect(30f, 45f, 4)
+            expect(165f, 40f, -1)
+            expect(220f, 40f, 5)
+            expect(15f, 145f, -1)
+            expect(35f, 165f, 8)
+            expect(75f, 165f, -1)
+            expect(290f, 390f, -1)
+            expect(-5f, 10f, -1)
+            expect(30f, 30f, 10, dialog = true)
+            expect(120f, 90f, -1, dialog = true)
+            expect(250f, 10f, -1, dialog = true)
         }
     }
 
