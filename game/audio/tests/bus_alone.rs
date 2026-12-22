@@ -1,15 +1,12 @@
-//! One bus of a stream is heard alone by a second mixer that plays the same commands
-//! with the sounds of each other bus on a muted bus of its own ([`Mixer`], "One bus
-//! alone"): the samples are those the bus adds to the full mix, and each sound starts
-//! and ends where it does there. Each `seeded_` test gets one step wrong and requires
-//! the check to refuse it.
+//! Check [`Mixer`]'s "One bus alone" example against the full mix's levels,
+//! timeline and dropped sounds. A silent copy of the hum lets us compare samples.
 
 #[macro_use]
 mod common;
 
 use common::*;
 use exact_game_audio::*;
-use exact_game_core::{CueKey, Tick, Track};
+use exact_game_core::{math::sin, CueKey, Tick, Track};
 use std::ops::Range;
 
 const TICKS: u64 = 48;
@@ -20,7 +17,7 @@ const CROSSED: Range<u64> = 30..37;
 enum Wrong {
     /// The other buses are left at unity.
     Unmuted,
-    /// The other buses are muted as the game's history begins, not before it.
+    /// The mute starts on the first game tick.
     MutedLate,
     /// Sounds on the master bus stay there.
     MasterStays,
@@ -33,7 +30,7 @@ enum Wrong {
 fn bank(hum: f32) -> Audio {
     let wave = |frames: u32, step: f32, peak: f32| {
         let frame = |i| {
-            let x = (i as f32 * step).sin() * peak * 32_767.0;
+            let x = sin(i as f32 * step) * peak * 32_767.0;
             [x as i16, (x * -0.6) as i16]
         };
         Source::Samples(Samples::stereo(
@@ -69,11 +66,10 @@ fn fight() -> Batch {
         place: None,
     };
     let play = |tick, n, name, bus, gain| {
-        let (kind, source) = (PLAY.id, None);
         let key = CueKey {
             tick: Tick(tick),
-            kind,
-            source,
+            kind: PLAY.id,
+            source: None,
             n,
         };
         let play = Play {
@@ -99,8 +95,11 @@ fn fight() -> Batch {
         },
     };
     let start = |key, voice| AudioKind::Start { key, voice };
+    let mut charging = voice("charge", EFFECTS, 0.8);
+    charging.gain.target = 0.1;
+    charging.gain.ticks = 1;
     let mut commands = vec![
-        at(0, start(charge, voice("charge", EFFECTS, 0.8))),
+        at(0, start(charge, charging)),
         at(0, start(hum, voice("hum", MUSIC, 0.8))),
         at(5, gain(EFFECTS, 0.5)),
         at(9, gain(MUSIC, 1.5)),
@@ -121,13 +120,23 @@ fn fight() -> Batch {
     Stream::begin(1, Tick(0), RATE, HZ).batch(commands)
 }
 
+fn prepare(bank: &Audio, commands: impl IntoIterator<Item = AudioCommand>) -> Mixer {
+    let mut mixer = Mixer::new(RATE, bank);
+    let mut before = Stream::begin(0, Tick(0), RATE, HZ);
+    mixer.push(&before.batch(commands)).unwrap();
+    rendered(&mut mixer, 0..1).unwrap();
+    mixer
+}
+
 /// A mixer that plays `batch` and is heard on `bus` alone.
 fn alone(bus: BusId, batch: &Batch, wrong: Option<Wrong>) -> Mixer {
     let bank = bank(0.7);
-    let others = bank.buses().filter(|(other, _)| *other != bus);
-    let others: Vec<_> = (others.map(|(other, name)| (other, format!("muted {name}")))).collect();
-    let with_muted = (others.iter()).fold(bank.clone(), |bank, (_, name)| bank.bus(name));
-    let mut mixer = Mixer::new(RATE, &with_muted);
+    let others: Vec<_> = bank
+        .buses()
+        .filter(|(other, _)| *other != bus)
+        .map(|(other, name)| (other, format!("muted {name}")))
+        .collect();
+    let with_muted = others.iter().fold(bank, |bank, (_, name)| bank.bus(name));
     let gain = match wrong {
         Some(Wrong::Unmuted) => Gain::UNITY,
         _ => Gain::ZERO,
@@ -136,14 +145,13 @@ fn alone(bus: BusId, batch: &Batch, wrong: Option<Wrong>) -> Mixer {
         let bus = BusId::named(name);
         AudioCommand::at(Tick(0), AudioKind::BusGain { bus, gain })
     });
-    let mut before = Stream::begin(0, Tick(0), RATE, HZ);
     let mut only = batch.clone();
-    if wrong == Some(Wrong::MutedLate) {
+    let mut mixer = if wrong == Some(Wrong::MutedLate) {
         only.commands.splice(1..1, mutes);
+        prepare(&with_muted, [])
     } else {
-        mixer.push(&before.batch(mutes)).unwrap();
-        rendered(&mut mixer, 0..1).unwrap();
-    }
+        prepare(&with_muted, mutes)
+    };
     for command in &mut only.commands {
         let on = match &mut command.kind {
             AudioKind::Play { play, .. } => &mut play.bus,
@@ -171,47 +179,46 @@ fn unclamped(mixer: &mut Mixer, ticks: Range<u64>) -> Rendered {
     out
 }
 
-fn full(hum: f32, batch: &Batch) -> Rendered {
-    let mut mixer = Mixer::new(RATE, &bank(hum));
+fn full(hum: f32, batch: &Batch) -> Mixer {
+    let mut mixer = prepare(&bank(hum), []);
     mixer.push(batch).unwrap();
-    unclamped(&mut mixer, 0..TICKS)
+    mixer
 }
 
 fn heard_alone(wrong: Option<Wrong>) -> Check {
     let batch = fight();
-    let mix = full(0.7, &batch);
+    let mix = unclamped(&mut full(0.7, &batch), 0..TICKS);
     ensure!(!mix.dropped.is_empty(), "no start was dropped");
-    // The mixer meters each bus of the full mix, so its levels say what was heard.
-    for bus in [EFFECTS, MUSIC] {
-        let one = unclamped(&mut alone(bus, &batch, wrong), 0..TICKS);
-        let differs = (one.master().iter().zip(mix.bus(bus))).position(|(a, b)| a != b);
+    let effects = unclamped(&mut alone(EFFECTS, &batch, wrong), 0..TICKS);
+    let music = unclamped(&mut alone(MUSIC, &batch, wrong), 0..TICKS);
+    for (bus, one) in [(EFFECTS, &effects), (MUSIC, &music)] {
+        let levels = mix.bus(bus);
+        ensure!(one.master().len() == levels.len(), "the tick counts differ");
+        for (tick, (a, b)) in one.master().iter().zip(levels).enumerate() {
+            ensure!(a == b, "levels differ on {bus:?} at tick {tick}");
+        }
+        let time = |s: &Span| (s.key, s.sound, s.onset, s.from, s.end);
         ensure!(
-            differs.is_none(),
-            "the levels differ from the bus's at tick {differs:?}"
+            one.first == mix.first && one.sounds.iter().map(time).eq(mix.sounds.iter().map(time)),
+            "the timelines differ"
         );
-        let times = |r: &Rendered| -> Vec<_> {
-            let time = |s: &Span| (s.key, s.onset - r.first, s.end.map(|end| end - r.first));
-            r.sounds.iter().map(time).collect()
-        };
-        ensure!(times(&one) == times(&mix), "the timelines differ");
         ensure!(one.dropped == mix.dropped, "the drops differ");
     }
     // With a silent hum, all else in the full mix is on the effects bus.
-    let one = unclamped(&mut alone(EFFECTS, &batch, wrong), 0..TICKS);
-    let control = full(0.0, &batch);
+    let control = unclamped(&mut full(0.0, &batch), 0..TICKS);
     ensure!(
-        one.samples.len() == control.samples.len(),
+        effects.samples.len() == control.samples.len(),
         "the frame counts differ"
     );
-    let pairs = one.samples.iter().zip(&control.samples).enumerate();
+    let pairs = effects.samples.iter().zip(&control.samples).enumerate();
     let mut differs = pairs.filter(|(_, (a, b))| a.to_bits() != b.to_bits());
     let differs = differs.find(|(i, _)| !CROSSED.contains(&(*i as u64 / 2 / TICK)));
-    ensure!(differs.is_none(), "a sample differs: {differs:?}");
+    ensure!(differs.is_none(), "a sample differs at {differs:?}");
     // Two parts joined where the charge wraps are the whole.
     let mut parts = alone(EFFECTS, &batch, wrong);
     let mut joined = unclamped(&mut parts, 0..18).samples;
     joined.extend(unclamped(&mut parts, 18..TICKS).samples);
-    ensure!(joined == one.samples, "the joined parts differ");
+    ensure!(joined == effects.samples, "the joined parts differ");
     Ok(())
 }
 
@@ -221,21 +228,38 @@ fn a_bus_is_heard_alone_as_it_is_in_the_mix() {
 }
 
 #[test]
+fn shortening_the_first_tick_keeps_the_gain_tracks_in_step() {
+    let batch = fight();
+    let shortened = |mut mixer: Mixer| {
+        mixer.shift(-200).unwrap();
+        unclamped(&mut mixer, 0..1)
+    };
+    let mix = shortened(full(0.7, &batch));
+    let effects = shortened(alone(EFFECTS, &batch, None));
+    assert_eq!(effects.master(), mix.bus(EFFECTS));
+
+    // Without the silent tick the full mixer clips the tick's start at frame zero.
+    let mut unprepared = Mixer::new(RATE, &bank(0.7));
+    unprepared.push(&batch).unwrap();
+    assert_ne!(effects.master(), shortened(unprepared).bus(EFFECTS));
+}
+
+#[test]
 fn seeded_other_buses_left_unmuted_are_refused() {
-    refused(heard_alone(Some(Wrong::Unmuted)), "at tick Some(0)");
+    refused(heard_alone(Some(Wrong::Unmuted)), "at tick 0");
 }
 
 #[test]
 fn seeded_other_buses_muted_in_the_games_history_are_refused() {
-    refused(heard_alone(Some(Wrong::MutedLate)), "at tick Some(0)");
+    refused(heard_alone(Some(Wrong::MutedLate)), "at tick 0");
 }
 
 #[test]
 fn seeded_sounds_left_on_the_master_bus_are_refused() {
-    refused(heard_alone(Some(Wrong::MasterStays)), "at tick Some(22)");
+    refused(heard_alone(Some(Wrong::MasterStays)), "at tick 22");
 }
 
 #[test]
 fn seeded_one_muted_bus_for_all_the_others_is_refused() {
-    refused(heard_alone(Some(Wrong::Shared)), "at tick Some(30)");
+    refused(heard_alone(Some(Wrong::Shared)), "at tick 30");
 }

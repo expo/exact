@@ -249,14 +249,16 @@ impl Clock {
 /// adds to the mix, play the same batches on a second mixer, with the sounds of each
 /// other bus moved to a muted bus of its own. All sounds still play there, so each
 /// starts, changes and ends as it does in the mix, or finds no free slot. The master
-/// bus needs a muted bus too, for the sounds played on it directly. One muted bus for
-/// all the others would not do: a voice that moves between two of them ramps its gain
-/// anew in the mix.
+/// bus needs a muted bus too, for the sounds played on it directly. Keep the muted
+/// buses distinct because changing buses restarts a voice's gain ramp.
+///
+/// Here `bank` has an effects bus and leaves names beginning with `muted` free.
+/// The game's `batches` begin at tick zero in history 1 and keep master gain at unity.
 ///
 /// ```
-/// use exact_game_audio::{AudioCommand, AudioKind, Batch, BusId, Gain, Mixer, Rendered, Stream};
+/// use exact_game_audio::{Audio, AudioCommand, AudioKind, Batch, BusId, Gain, Mixer, Rendered, Stream};
 /// use exact_game_core::Tick;
-/// # use exact_game_audio::{Audio, Noise, Envelope, Pitch, Play, SoundId, Source, PLAY};
+/// # use exact_game_audio::{Noise, Envelope, Pitch, Play, SoundId, Source, PLAY};
 /// # use exact_game_core::CueKey;
 /// # let hiss = Source::Noise(Noise { seconds: 0.1, envelope: Envelope::default() });
 /// # let bank = Audio::new().bus("effects").bus("music").sound("hiss", hiss);
@@ -276,19 +278,21 @@ impl Clock {
 ///     .map(|(bus, name)| (bus, format!("muted {name}")))
 ///     .collect();
 /// let with_muted = others.iter().fold(bank.clone(), |bank, (_, name)| bank.bus(name));
-/// let mut full = Mixer::new(48_000, &bank);
-/// let mut alone = Mixer::new(48_000, &with_muted);
 ///
-/// // A bus's gain ramps over one tick, so mute them in an earlier history, whose
-/// // number is below the game's.
-/// let mutes = others.iter().map(|(_, name)| AudioKind::BusGain {
-///     bus: BusId::named(name),
-///     gain: Gain::ZERO,
+/// // A bus takes one tick to mute. Use a history number below the game's.
+/// fn prepare(bank: &Audio, commands: impl IntoIterator<Item = AudioCommand>) -> Mixer {
+///     let mut mixer = Mixer::new(48_000, bank);
+///     let mut before = Stream::begin(0, Tick(0), 48_000, 60);
+///     mixer.push(&before.batch(commands)).unwrap();
+///     mixer.render(Tick(0)..Tick(1), 60, &mut Rendered::default()).unwrap();
+///     mixer
+/// }
+/// let mutes = others.iter().map(|(_, name)| {
+///     let bus = BusId::named(name);
+///     AudioCommand::at(Tick(0), AudioKind::BusGain { bus, gain: Gain::ZERO })
 /// });
-/// let mut before = Stream::begin(0, Tick(0), 48_000, 60);
-/// let muting = before.batch(mutes.map(|kind| AudioCommand::at(Tick(0), kind)));
-/// alone.push(&muting).unwrap();
-/// alone.render(Tick(0)..Tick(1), 60, &mut Rendered::default()).unwrap();
+/// let mut full = prepare(&bank, []);
+/// let mut alone = prepare(&with_muted, mutes);
 ///
 /// let only_effects = |batch: &Batch| {
 ///     let mut batch = batch.clone();
@@ -312,18 +316,22 @@ impl Clock {
 /// let (mut mix, mut effects) = (Rendered::default(), Rendered::default());
 /// full.render_unclamped(Tick(0)..Tick(6), 60, &mut mix).unwrap();
 /// alone.render_unclamped(Tick(0)..Tick(6), 60, &mut effects).unwrap();
+/// assert_eq!(effects.first, mix.first);
 /// assert_eq!(effects.samples.len(), mix.samples.len());
 /// assert_eq!(effects.master(), mix.bus(EFFECTS));
 /// ```
 ///
-/// Make the same renders and shifts between the same pushes on both mixers: a late
-/// command applies where the next render begins. The two renders' samples then line up
-/// frame by frame. [`Rendered::first`] and the frames of each [`Span`] are later on the
-/// second mixer by the length of the tick that muted the buses.
+/// Render the silent tick on both mixers. A negative [`Mixer::shift`] can move
+/// the start of the first game tick into those silent frames. A mixer that starts
+/// at frame zero would cut off that part of the tick and read a gain or pitch
+/// track at a different point.
+/// [`Rendered::first`] and each [`Span`] count the 800 silent frames on both mixers.
+/// Keep renders and shifts between the same pushes on both mixers because a late
+/// command applies where the next render begins.
 ///
-/// The master's gain applies to both. With it at unity, the samples are the bus's
-/// before that gain. Use [`Mixer::render_unclamped`] for them: [`Mixer::render`] would
-/// clamp the bus as if it were the whole mix.
+/// Both mixers apply master gain. Keep it at unity to match the bus's levels,
+/// which the mixer measures before master gain. Use [`Mixer::render_unclamped`]
+/// to keep peaks that [`Mixer::render`] would clip.
 pub struct Mixer {
     rate: u32,
     /// The boundary fade, in samples.
