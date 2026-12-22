@@ -86,10 +86,16 @@ test('moved root HTML, Markdown, and Accept: text/markdown requests 301 redirect
   expect(seenHosts.every(host => host === 'docs.example.com')).toBe(true);
 });
 
-test('every moved page redirects from its path, its trailing slash and its Markdown copy, and every page from its trailing slash', async () => {
+test('a moved page keeps the query before the section in both HTML and Markdown redirects', async () => {
+  const path = '/docs/recipes/foldables?from=a%2Fb&utm=1';
+  expect((await get(path, asksHtml)).location).toBe('/docs/learn/styles?from=a%2Fb&utm=1#foldables');
+  expect((await get(path, asksMarkdown)).location).toBe('/docs/learn/styles.md?from=a%2Fb&utm=1#foldables');
+});
+
+test('every moved page redirects from all three old URLs and an archived page redirects from its trailing slash', async () => {
   for (const [from, to] of Object.entries(redirects)) {
     const [page, section] = to.split('#');
-    const markdown = `${page}.md${section ? `#${section}` : ''}`;
+    const markdown = `${page === '/' ? '/index' : page}.md${section ? `#${section}` : ''}`;
     for (const [path, location, headers] of [
       [from, to, asksHtml], [`${from}/`, to, asksHtml], [`${from}.md`, markdown, asksHtml],
       [from, markdown, asksMarkdown], [`${from}/`, markdown, asksMarkdown], [`${from}.md`, markdown, asksMarkdown],
@@ -135,7 +141,7 @@ test('a chat fetcher can omit Accept or send a wildcard range', async () => {
   expect(await get('/docs/start', { ...fetcher, Accept: '*/*' })).toMatchObject({ type: MARKDOWN['Content-Type'], body: '# Start' });
 });
 
-test('a chat fetcher leaves a trailing slash for Pages to redirect', async () => {
+test('a chat fetcher gets a redirect from a trailing slash to the page URL', async () => {
   expect(await get('/docs/', { ...asksHtml, ...fetcher })).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/start/', { ...asksHtml, ...fetcher })).toMatchObject({ status: 301, location: '/docs/start' });
 });
