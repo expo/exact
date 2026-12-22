@@ -13,9 +13,9 @@ and mouse users.
 
 ## Early input
 
-A person can type, tick a checkbox or press a button before a page's script runs. By default, Exact records early input on admitted pages and delivers it in order once the script runs. Each change reaches its reader once, and a press or `submit` sees the values the controls showed at the time. Other pages still build and work, but Exact skips early presses and leaves controls alone until the script runs.
+A person can type, tick a checkbox or press a button before a page's script runs. By default, Exact records early input on admitted pages and delivers it in order once the script runs. On an admitted page with a `press` or `submit`, each change reaches its reader once, and the action sees the values the controls showed at the time. Other pages still build and work, but Exact skips early presses and leaves controls alone until the script runs.
 
-Some release pages load their script from `regions/` on first interaction or with `<script defer>`. Four or more pages can share one large deferred script. In either case, Exact queues button presses and `submit` events while the script loads, regardless of admission. When the script runs, Exact restores each edited field's latest value before replaying the queued actions in order.
+Some release pages load their script from `regions/` on first interaction or with `<script defer>`. Four or more pages can share one large deferred script. In either case, regardless of admission, Exact queues button presses and `submit` events from the moment the page's markup has arrived until the script runs. A press while the markup is still arriving is skipped. When the script runs, Exact restores each edited field's latest value before replaying the queued actions in order.
 
 For example, if a field contains `a` when you press Save and `ab` when the script runs, Save can read `ab`. If Save clears the field, the next queued action can read an empty string. Exact skips a queued press if the button has been removed, disabled or made inert.
 
