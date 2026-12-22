@@ -109,6 +109,8 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/docs/recipes/forma', '/docs/learn/forma'],
     ['/recipes/forma', '/docs/learn/forma'],
     ['/recipes/eas-android', '/docs/store'],
+    ['/docs/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
+    ['/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
     ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables/', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables.md', '/docs/learn/styles.md#foldables'],
@@ -160,6 +162,10 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
     expect(html).toContain(`<link rel="canonical" href="${siteConfig.origin}${targetPath}">`);
     expect(html).toContain('<meta name="robots" content="noindex">');
   }
+  const foldablesFallback = await Bun.file(resolve(site, 'dist', 'docs/recipes/foldables', 'index.html')).text();
+  expect(foldablesFallback).toContain(`<link rel="canonical" href="${siteConfig.origin}/docs/learn/styles">`);
+  expect(foldablesFallback).toContain('<meta name="robots" content="noindex">');
+  expect(foldablesFallback).toContain('content="0; url=/docs/learn/styles?from=%2Fdocs%2Frecipes%2Ffoldables#foldables"');
   const redirectsText = await Bun.file(resolve(site, 'dist.pages/_redirects')).text();
   const redirectCount = redirectsText.split('\n').filter(line => line.trim() && !line.startsWith('#')).length;
   expect(redirectCount).toBeGreaterThan(0);
@@ -175,6 +181,25 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
   expect(await get('/llms-full.txt')).toMatchObject({ status: 301, location: '/llms.txt' });
   expect(await get('/llms.txt')).toEqual({ status: 200, type: 'text/plain', location: null });
+});
+
+test('contract vocab DOC_LINKS point to live docs sections matching contract-functions.md', async () => {
+  const functionsRs = await Bun.file(resolve(site, '../../contract/cli/src/functions.rs')).text();
+  const block = /const DOC_LINKS:\s*&\[\(&str,\s*&str\)\]\s*=\s*&\[([\s\S]*?)\];/.exec(functionsRs)?.[1];
+  expect(block).toBeTruthy();
+  const entries = [...block!.matchAll(/\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,?\s*\)/g)].map(([, from, to]) => [from, to] as const);
+  expect(entries.length).toBeGreaterThan(0);
+  const functionsMd = await Bun.file(resolve(site, 'dist.pages/docs/reference/contract-functions.md')).text();
+  for (const [from, to] of entries) {
+    expect(to.startsWith(`${siteConfig.origin}/`)).toBe(true);
+    const url = new URL(to);
+    expect(latestPages.some(page => page.path === url.pathname), `${from} -> ${to}`).toBe(true);
+    expect(functionsMd, `${from} -> ${to}`).toContain(`${url.pathname}.md${url.hash}`);
+    if (url.hash) {
+      const html = await Bun.file(resolve(site, 'dist.pages', `${url.pathname.slice(1)}.html`)).text();
+      expect(html, `${from} -> ${to}`).toContain(`id="${url.hash.slice(1)}"`);
+    }
+  }
 });
 
 test('The Exact 2 archive lists every recipe in name order', () => {
