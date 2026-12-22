@@ -119,6 +119,7 @@ impl Inputs {
             || has_material
             || kind == Some(NodeType::Canvas)
             || kind == Some(NodeType::Image) && (tint || symbol);
+        // Closing a popover leaves it outside sibling order until its binding becomes none.
         let outside = exact_schema::outside_paint_order!(
             kind,
             row.properties.string(StringProperty::SemanticTag),
