@@ -1226,7 +1226,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(area.contains("contentOffset = .zero"));
     assert!(keys.contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    assert!(apply.contains("guard let scroll = view as? UIScrollView, !(scroll is UITextView)"));
+    assert!(apply.contains("view is UIScrollView && !(view is UITextView)"));
     assert!(viewport.contains(
         "guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { return }"
     ));

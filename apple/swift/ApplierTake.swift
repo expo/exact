@@ -1,5 +1,6 @@
 import UIKit
 
+private func consumeSheetLayout(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -278,7 +279,9 @@ extension SessionView {
         }
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
+      let takeSheetLayout = consumeSheetLayout(self)
       self.acknowledgement = nil
+      setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
@@ -297,14 +300,20 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
-      let tookPushLayout = takePushLayout && accepted
-      if tookPushLayout { self.take() }
+      let tookOwnerLayout = (takePushLayout || takeSheetLayout) && accepted
+      if tookOwnerLayout { self.take() }
+      #if IMAGES
+        let flushedButtonFaces =
+          accepted && !tookOwnerLayout && self.acknowledgement == nil && self.flushButtonFaceSizes()
+      #else
+        let flushedButtonFaces = false
+      #endif
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookPushLayout { self.take() }
+        if !tookOwnerLayout && !flushedButtonFaces { self.take() }
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT
@@ -315,6 +324,7 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
+    setViewportAck(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
     if flushOwnerLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }

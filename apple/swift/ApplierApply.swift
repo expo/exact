@@ -75,7 +75,6 @@ extension SessionView {
     )
     var (oldChildren, gates) = ([UInt32: [UInt32]](), Set<UInt32>())
     #if COLOUR_SCOPES
-      var created: [UInt32] = []
       let appliesScopes = needsColourScopes(revision)
       #if DEVELOPMENT
         if appliesScopes {
@@ -83,8 +82,6 @@ extension SessionView {
           worked("scope-attempt", 0)
         }
       #endif
-    #else
-      let appliesScopes = false
     #endif
     #if AUTHORED_INERT && RESIDENT && !CANVAS
       var inertRoots: [UInt32]? = authoredInert == true && !whole ? [] : nil
@@ -164,7 +161,6 @@ extension SessionView {
       guard let parent = placement(id)?.0 else { return nil }
       return parent === self ? -1 : Int64(parent.tag)
     }
-    var containers = Set<Int64>()
     #if NAVIGATION
       let removedEntries = Set(
         revision.removals.filter { $0.table == SceneTable.entry.rawValue }.map(\.key))
@@ -200,6 +196,7 @@ extension SessionView {
       }.map(\.node)
       let entryNodes = Set(relevantEntries.map(\.node) + entryChanges.map(\.node))
       let coveredEntries = entryNodes.filter { snapshot.inert($0) }
+      var containers = Set<Int64>()
       if !switchesTab {
         containers.formUnion(
           (entryRoots + entryChanges.map(\.node)).filter { $0 != 0 }.compactMap(containerID))
@@ -214,6 +211,7 @@ extension SessionView {
           + removedNodes(.paint)
       #endif
     #else
+      var containers = Set<Int64>()
       let (entryNodes, navChanged) = (Set<UInt32>(), false)
     #endif
     let writes = ScrollPositionWrites(revision, snapshot, replacing: replaced)
@@ -221,14 +219,12 @@ extension SessionView {
     let recycle = prepareRowRecycle(snapshot, revision, removed)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
-      func scrollID(_ view: UIView?, _ id: UInt32? = nil) -> UInt32? {
-        guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
-        return id ?? UInt32(scroll.tag)
-      }
       func scrollAncestor(_ id: UInt32) -> UInt32? {
         var at = snapshot.parent(id)
         while at >= 0 {
-          if let owner = scrollID(views[UInt32(at)], UInt32(at)) { return owner }
+          if let view = views[UInt32(at)], view is UIScrollView && !(view is UITextView) {
+            return UInt32(at)
+          }
           at = snapshot.parent(at)
         }
         return nil
@@ -303,9 +299,11 @@ extension SessionView {
       return []
     }
     mountedRoots = newRoots
-    entryByNode.removeAll(keepingCapacity: true)
-    for entry in snapshot.entries where entry.node != 0 { entryByNode[entry.node] = entry }
     #if NAVIGATION
+      if whole || !revision.entries.isEmpty || !removedEntries.isEmpty {
+        entryByNode.removeAll(keepingCapacity: true)
+        for entry in snapshot.entries where entry.node != 0 { entryByNode[entry.node] = entry }
+      }
       retainDepartingLayers(
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
@@ -405,7 +403,12 @@ extension SessionView {
       self, snapshot, &touched, &gates, &geometry, &replaced, &reordered, &movedChildren, removed)
     var readoutRoutes = Set<UInt32>()
     captureFoldPaint(self, enabled: prevAnim && !whole)
-    let trackViews = appliesScopes || trackReadouts || tracksFieldSwaps(self)
+    #if COLOUR_SCOPES
+      var created: [UInt32] = []
+      let trackViews = appliesScopes || trackReadouts || tracksFieldSwaps(self)
+    #else
+      let trackViews = trackReadouts || tracksFieldSwaps(self)
+    #endif
     for id in touched {
       let gated = gates.contains(id)
       #if SCROLL || NOTES
@@ -544,7 +547,9 @@ extension SessionView {
             if framing, let port { recordScrollFrame(id, port, &positions) }
           #endif
           if let port, !(port is UITextView) { scrolls.insert(id) }
-          if let scroll = scrollID(previousParent) { scrolls.insert(scroll) }
+          if let scroll = previousParent as? UIScrollView, !(scroll is UITextView) {
+            scrolls.insert(UInt32(scroll.tag))
+          }
         #endif
         #if NAVIGATION && NATIVE_HINTS
           if !whole && (orderSet.contains(id) || tailSet.contains(id)),
@@ -592,7 +597,9 @@ extension SessionView {
           projectHidden(id, nil)
         #endif
         #if SCROLL || NOTES
-          if let scroll = scrollID(mountedTarget) ?? scrollAncestor(id) {
+          if let scroll = mountedTarget as? UIScrollView, !(scroll is UITextView) {
+            scrolls.insert(UInt32(scroll.tag))
+          } else if let scroll = scrollAncestor(id) {
             scrolls.insert(scroll)
           }
         #endif
@@ -934,7 +941,8 @@ extension SessionView {
       editor.accessibilityLabel = snapshot.name(id)
       editor.accessibilityIdentifier = testIdentifier(id)
       controlFace(id)
-      return hatchFace(self, id)
+      hatchFace(self, id)
+      return
     }
     worked("updated", id)
     switch presentationTier(n, snapshot) {
@@ -1195,11 +1203,12 @@ extension SessionView {
       let instantFrame = foldInstantFrame(self, id, object, target)
       // Insertion can call the native child's didMoveToWindow synchronously.
       var placed = false
-      func placeNative() { placed = frameNewNativeView(self, object, frame) }
-      if framing && instantFrame {
-        UIView.performWithoutAnimation(placeNative)
-      } else if framing {
-        placeNative()
+      if framing {
+        if instantFrame {
+          UIView.performWithoutAnimation { placed = frameNewNativeView(self, object, frame) }
+        } else {
+          placed = frameNewNativeView(self, object, frame)
+        }
       }
       if ordering && !tail && !fixedTextRoot(self) {
         let (prev, prevL) = (lastView[key], lastLayer[key])
