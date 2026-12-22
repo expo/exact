@@ -947,6 +947,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
     through copy, paste, recalculation, export and reopening.
+  - At the starting 640 × 480 size, show six complete rows with
+    both fields visible. Keep each cell target 34 units tall. In
+    [Expenses](../apps/sheet/Expenses.tsv), End selects F6 without
+    scrolling the headings away. [Check the bottom of A6](../host/windows/tests/sheet/find.rs)
+    at 96, 120, 144 and 192 DPI.
   - **Headers** shows the trimmed value in row 1 beside each visible
     column letter. Keep the letter alone for an empty heading and
     keep the calculated value in formula view. **Letters** restores
