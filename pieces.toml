@@ -3771,6 +3771,9 @@ grow = [
   [71, "Offer Save As without losing a pending autosave or opening a second picker during recovery (LLP 1197 D6)."],
   [214, "Share native Find with Replace, confirm bounded whole-note edits and flush the change for autosave (LLP 1197 D2)."],
   [2, "Expose visible Notes results and commands alongside the search field (LLP 1197 D1 and D5)."],
+  [5, "Share the Windows build diagnostics for Notes search and Profile (LLP 1197 D1)."],
+  [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
+  [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3984,6 +3987,9 @@ grow = [
   [7, "Opt Chat history into visible message commands without exposing commands in a shared Sheet build (LLP 1197 D5)."],
   [2, "Accept a picker result on button invocation while keeping focus changes inert (LLP 1197 D1 and D5)."],
   [3, "Pass the existing modification time to Contract for sorting and labeling files on the current page (LLP 1197 D1)."],
+  [9, "Forward unmodified keypad digits and check number row keys against the active layout for display shortcuts (LLP 1197 D1)."],
+  [2, "Expose visible Local Chat commands and model choices through the Windows button provider (LLP 1197 D5)."],
+  [18, "Identify the authored Contract, manifest and TypeScript inputs in Windows build errors (LLP 1197 D1)."],
 ]
 
 [[piece]]
