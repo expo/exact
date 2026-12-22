@@ -1001,6 +1001,11 @@ to report when the main page loads or fails. Decide whether to allow new
 windows in the [UI delegate](https://developer.apple.com/documentation/webkit/wkuidelegate).
 In `destroy()`, stop loading and set both delegates to `nil`.
 
+If the widget can switch documents, [give each load a request ID](../contract/reference/docs/recipes/native-views.md#matching-delayed-events-to-a-page-load).
+Swift can reject callbacks for an earlier navigation. An event that already
+left Swift can still reach the same widget's handler after the switch.
+Return the ID in the event and check it in Contract before changing state.
+
 #### Fit a short HTML note to the pane on iOS and macOS
 
 For a `WKWebView` between native rows, set the width in Contract and leave
