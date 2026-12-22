@@ -499,6 +499,13 @@ pub(crate) fn project_plan<'p>(
     page.control_needs = crate::control::needs(plan, map, context.app);
     page.animation_style = crate::keyframes::stylesheet(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
+    if plan.facts.material_blur.get() {
+        page.part_style.push_str(concat!(
+            "[data-exact-material=blur]{backdrop-filter:blur(20px) saturate(150%)}",
+            "@media(prefers-reduced-transparency:reduce),(forced-colors:active){",
+            "[data-exact-material=blur]{background-color:Canvas!important;backdrop-filter:none!important}}"
+        ));
+    }
     if crate::commands::popovers(plan, false) {
         page.part_style
             .push_str("[popover]:not(:popover-open):not(dialog[open]){display:none!important}");

@@ -104,3 +104,15 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     }
     Ok(())
 }
+
+pub(super) fn material(plan: Option<&Plan>, value: Option<&str>) -> Result<bool, String> {
+    match value {
+        Some("glass" | "regular") => {}
+        Some("none" | "sidebar") => return Ok(false),
+        _ => return Err("backgroundMaterial needs glass, regular, sidebar or none".into()),
+    }
+    if let Some(plan) = plan {
+        plan.facts.material_blur.set(true);
+    }
+    Ok(true)
+}

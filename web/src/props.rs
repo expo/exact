@@ -564,7 +564,7 @@ pub(crate) fn live(plan: &Plan) -> bool {
             (b.kind == exact_plan::BindingKind::Prop
                 && matches!(
                     PropId::from_wire(b.id),
-                    Some(PropId::Editable | PropId::RetainFocus)
+                    Some(PropId::Editable | PropId::RetainFocus | PropId::BackgroundMaterial)
                 )
                 && crate::active::reads_state(plan, b.expr))
                 || (dataset(&b) && crate::active::depends(plan, b.expr))
@@ -645,6 +645,10 @@ pub(crate) fn attribute(
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
         return Ok(String::new());
     }
+    if id == PropId::BackgroundMaterial {
+        let blur = paint_parts::material(plan, value.as_str())?;
+        return Ok(pick(blur, r#" data-exact-material="blur""#).into());
+    }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
             value
@@ -673,11 +677,7 @@ pub(crate) fn attribute(
         }
         return Ok(out);
     }
-    if inert(id)
-        || id == PropId::ScrollDocument && value.as_bool() == Some(false)
-        || id == PropId::BackgroundMaterial
-            && matches!(value.as_str(), Some("glass" | "sidebar" | "none"))
-    {
+    if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());
     }
     let (name, printer) = row(id, tag, namespace)?;
@@ -955,11 +955,18 @@ pub(crate) fn expression_scoped(
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
     if id == PropId::BackgroundMaterial {
-        crate::expr::finite(plan, code, scope, &mut |value| match value.as_str() {
-            Some("glass" | "sidebar" | "none") => Ok(String::new()),
-            _ => Err("use an authored background-color for the web surface".into()),
+        let mut has_blur = false;
+        let (paint, _) = crate::expr::finite(plan, code, scope, &mut |value| {
+            let blur = paint_parts::material(Some(plan), value.as_str())?;
+            has_blur |= blur;
+            Ok(choose(blur, "'blur'", "'none'").into())
         })?;
-        return Ok("...{}".into());
+        // Live attributes must clear the previous material when its branch stops matching.
+        return Ok(if has_blur {
+            script_attribute("data-exact-material", &paint)
+        } else {
+            "...{}".into()
+        });
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);
