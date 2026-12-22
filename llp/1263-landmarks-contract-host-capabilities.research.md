@@ -874,6 +874,16 @@ On the open Duo simulator with iOS 27.2, start in the gallery, tap Mount Fuji an
 
 Record the display at 3×. Before the incoming page moves the gallery, sample one pixel per point over a 128 by 83 rectangle starting at (374, 408). Average the distance of each RGB channel from 255. Repeat 206 points to the right on the next card. On a tap the reference reading was 98 against 151 at rest. Without feedback it stayed at 151. With UIKit highlighting the link it reached 98 while the next card stayed at 144. Back restored the card at its original position and it accepted hits. These samples check feedback and placement at the start of the push and after the return. They do not establish identical animation timing.
 
+### R115. When does a grouped list omit the space above its first card?
+
+On iOS 27.2, put two sections with one row each and no headings in a UIKit table and a collection list. Use grouped and inset-grouped appearances. Read the first row’s origin in content coordinates and the distance between the rows. Repeat with the list starting 71 points down, then present the same controller in a sheet. The second gap stayed at 35 points.
+
+On the SE simulator, the first gap was 35 with an inline title and zero with a large title. Both lists had three points of adjusted top inset in the same frame. Setting the item’s large title mode to never restored 35. On the open Duo the visible vertical bar gave zero even with that item setting. Hiding the bar restored 35 while the vertical edge trait stayed the same. A sheet with a hidden bar also gave 35. Neither the inset nor the edge trait alone decides the gap.
+
+Open Mount Fuji and tap Info on the SE. Turn to landscape, choose Activities, return to portrait and choose Map. The sheet’s list starts at 71 points in landscape and 91 in portrait. Its Map heading carries its own space. The Activities card starts at 106 and 126, exactly 35 points from the list origin. The reference list and card each start half a point lower. The Map card returns to 131½ points. Changing the owner’s first margin at fixed size must leave an authored margin and the second gap alone. A repeated report must skip layout (LLP 1245.000 S3).
+
+Check a native split separately. On the open Duo an inline primary column 320 points wide gave an inset-grouped collection list 35 points and a sidebar collection list zero. Keep the first sidebar row at (20, 82) through selection (R29). On the SE the ordinary list opens at 74 and the first row begins at (16, 109). Giving both lists 35 points would move the sidebar row to 117.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
