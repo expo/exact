@@ -13,14 +13,17 @@ final class Observe: XCTestCase {
     let editor = item("keyboard-editor")
     let target = item("keyboard-return")
     let keyboard = app.keyboards.firstMatch
-    XCTAssertTrue(item("keyboard-open-editor").waitForExistence(timeout: 10))
-    for _ in 0..<4 {
-      if push.exists && push.isHittable { break }
-      app.swipeUp(velocity: .slow)
+    func openEditor() {
+      XCTAssertTrue(item("keyboard-open-editor").waitForExistence(timeout: 10))
+      for _ in 0..<4 {
+        if push.exists && push.isHittable { break }
+        app.swipeUp(velocity: .slow)
+      }
+      push.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
     }
-    push.tap()
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
+    openEditor()
     app.typeText("abc")
     XCTAssertEqual(editor.value as? String, "abc")
 
@@ -36,6 +39,10 @@ final class Observe: XCTestCase {
     app.typeText("d")
     XCTAssertEqual(editor.value as? String, "abcd")
 
+    // Start a new visit so the completed swipe is independent of gesture recovery.
+    app.terminate()
+    app.launch()
+    openEditor()
     swipe(to: 0.91, velocity: .fast, hold: 0.25)
     XCTAssertTrue(target.waitForExistence(timeout: 5))
     XCTAssertTrue(keyboard.exists)
