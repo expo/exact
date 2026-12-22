@@ -380,9 +380,9 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool) {
-        if let (true, Some(links)) = (updates, &mut self.links) {
-            exact_core_link::enable_plan_updates(links);
+    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+        if let Some(links) = &mut self.links {
+            select_code(links, updates, ibc);
         }
     }
 
@@ -621,6 +621,15 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
             &build_fix("device"),
         )
     })
+}
+
+/// A host that accepts replacement bytecode needs the full native prelude.
+pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
+    if updates {
+        exact_core_link::enable_plan_updates(links);
+    } else if let Some(ibc) = ibc {
+        links.push_str(exact_js_ibex::links::for_module(ibc));
+    }
 }
 
 /// Bind the wall clock refresh entry to the object that owns this session's engine.

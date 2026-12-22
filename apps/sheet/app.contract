@@ -181,6 +181,7 @@ component SheetApp:
   derive canFillDown = canFill && bottom > top && !growsDown && filled != "down"
   derive canFillRight = canFill && right > left && !growsRight && filled != "right"
   derive canApply = !showReturn && active.address != "" && !interrupted && !pending(sheet) && applied < 128 && fits && !alreadyMatches && pasteLimit == ""
+  derive quickApply = canApply && replacement.trim() != ""
   derive applyLabel = !fits ? "Apply" : width * height > 1 ? `Apply ${width * height} cells` : replacement == "" ? `Clear ${active.address}` : `Apply to ${active.address}`
   derive bytesThroughBottom = bytesAt(tableRows, bottom, right, showFormulas) - bytesAt(tableRows, bottom, left - 1, showFormulas)
   derive bytesAboveTop = bytesAt(tableRows, top - 1, right, showFormulas) - bytesAt(tableRows, top - 1, left - 1, showFormulas)
@@ -443,11 +444,11 @@ component SheetApp:
           button (multiple ? "Copy range" : "Copy cell") press=copyCell disabled=(tooLarge || pending(sheet)) aria-keyshortcuts="Control+C" testId="copy" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=108 height=32 font-size=14 font-weight=600
         button (showFormulas ? "Show values" : "Show formulas") press=toggle aria-keyshortcuts="F5" testId="toggle" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=136 height=32 font-size=14 font-weight=600
       row height=56 align-items="center" gap=8 flex-shrink=0:
-        textarea id="draft" value=draft input=typeValue placeholder="Type a value or paste cells" aria-label="New value or formula" maxlength=4096 height=56 flex=1 min-width=0 testId="draft"
+        textarea id="draft" value=draft input=typeValue placeholder="Type or paste cells  ·  Ctrl+Enter to apply" aria-label="New value or formula" maxlength=4096 height=56 flex=1 min-width=0 testId="draft"
         if showReturn:
           button `Back to ${returnAddress}` press=returnToSelection testId="return-cell" aria-keyshortcuts="Escape" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#244996, #b3d1ff)" color="light-dark(#ffffff, #142540)"
         else:
-          button applyLabel press=apply disabled=(!canApply) testId="apply" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=34 border-radius=5 font-size=14 font-weight=600 background-color=(canApply ? "light-dark(#244996, #b3d1ff)" : "light-dark(#e4ebf6, #283447)") color=(canApply ? "light-dark(#ffffff, #142540)" : "light-dark(#526384, #a3b1ca)")
+          button applyLabel id=(quickApply ? "commit" : "manual") aria-label=(quickApply ? `${applyLabel}, Ctrl+Enter in the draft` : applyLabel) press=apply disabled=(!canApply) testId="apply" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=34 border-radius=5 font-size=14 font-weight=600 background-color=(canApply ? "light-dark(#244996, #b3d1ff)" : "light-dark(#e4ebf6, #283447)") color=(canApply ? "light-dark(#ffffff, #142540)" : "light-dark(#526384, #a3b1ca)")
         button "Undo" press=undo disabled=(applied == 0 || pending(sheet)) testId="undo" aria-keyshortcuts="Control+Z" appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
         button "Redo" press=redo disabled=(applied == revisions.length || pending(sheet)) testId="redo" aria-keyshortcuts="Control+Y" appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=34 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)"
       row height=32 align-items="center" gap=8 flex-shrink=0:

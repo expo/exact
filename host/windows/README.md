@@ -149,10 +149,13 @@ and blocks new writers until you close it. Renaming a file or putting a
 different file at the same path leaves playback on the original file.
 Avoid junctions, symbolic links and files stored only in the cloud.
 
-To open a saved order, choose one UTF-8 `.m3u8` file **together with**
-all the tracks it lists. In the picker, hold Ctrl to add individual
-files. The playlist only orders the selected tracks. In PowerShell,
-pass the tracks and playlist in any order.
+To open a saved order, choose one UTF-8 `.m3u8` file. Review the track
+names, then press Ctrl+O or click **Choose tracks**. In the next picker,
+select all the listed files. Hold Ctrl to add individual files.
+Player reads only the files you select and starts paused.
+
+To skip review, select the playlist and its tracks together. In
+PowerShell, pass the tracks and playlist in any order.
 
 ```powershell
 .\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
@@ -224,7 +227,7 @@ order.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
-file. To reopen, select the new playlist and its tracks together.
+file. To reopen, choose the new playlist and select its tracks.
 If the tracks have duplicate names or a filename the playlist cannot
 represent, you can still play them. Use unique, plain filenames to
 enable saving. Close the window to discard unsaved changes.
@@ -636,8 +639,8 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 
 Choose one local TSV or CSV file, or pass its path at launch.
 For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
-Select B2 and enter `=20+20` in **New value or formula**. Press Tab
-and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+Select B2 and enter `=20+20` in **New value or formula**. Press
+Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
@@ -678,7 +681,9 @@ Inside the input, Delete edits the draft.
 
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
-Tab and Enter to apply the change. The selected cell changes only
+Ctrl+Enter in the draft to apply it and return to the grid. Enter
+alone starts another row. Use the buttons to clear a cell, apply
+only whitespace or expand the table. The selected cell changes only
 when you apply the draft. To load another cell, first apply or clear
 any different text you typed. In the grid, Escape reduces a range
 to one cell.
@@ -956,7 +961,12 @@ Each result shows the first matching line number and an excerpt.
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
 Preview reads the file again, so its contents may have changed.
-Press Enter in the field to switch back to searching names.
+Choose **Expand** or press Ctrl+Enter to jump to the first line
+that still matches. Press F3 or Shift+F3 to move between matching
+lines in this copy. Both wrap. A line with several matches counts
+once. If the phrase is gone, the reader shows the current text
+and says so. Escape returns to the list. Press Enter in the field
+to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
@@ -1044,13 +1054,15 @@ step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
-the id of its focus target. [Sheet](../../apps/sheet/app.contract)
-uses `selection`. Its root updates the cursor synchronously, so
-End followed by Left selects the cell beside the last one even
-when both keys arrive on the same frame. Each handler must keep
-the same grid and focus target. The display checks the queue once.
-It can take two identical arrows or Home or End followed by an
-arrow. A field or a competing shortcut keeps ordinary dispatch.
+the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Update the cursor synchronously in the root
+handler, focus the target and call `preventDefault()` on every
+move. With no focus yet, the first arrow can establish it if the
+display shows just one eligible target. Up to four adjacent plain
+arrows can share a frame, even when they change direction. In Sheet,
+three Rights and a Down from A1 select D2. With the grid focused,
+Home or End can also pair with one arrow. A field, a competing
+shortcut, a focus change or a request ends the sequence.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -1150,6 +1162,20 @@ separate areas outside any scrolling or conditional content. Each
 keeps its own text selection and undo history. In
 [Sheet](../../apps/sheet/app.contract), Enter in the single-line
 Find field runs a search without editing the multiline draft.
+
+To give one textarea a Ctrl+Enter command, set the following constant
+in `Sources`. The first id names the textarea. The second names a
+button with a press action.
+
+```rust
+const CTRL_ENTER: Option<(&'static str, &'static str)> = Some(("draft", "commit"));
+```
+
+Use Contract `id` on both controls. Assign the button id only while
+the action is appropriate. For example, Sheet removes the binding
+when the draft becomes empty. The key acts only in the named editor
+and requires a single enabled target. It leaves Enter available for
+line breaks. A button's `aria-keyshortcuts` applies across the window.
 
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
