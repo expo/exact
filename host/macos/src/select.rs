@@ -210,6 +210,7 @@ selection_flags! {
         return_presses: true,
         retain_focus: true,
         dialogs: true => "macosHasDialogs",
+        prompt_fields: true => "macosHasPromptFields",
         dialog_commands: true,
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents",
@@ -454,6 +455,7 @@ pub(crate) fn select_with_modules(
             .any(|(_, node)| node.node_type == kind as u8)
     };
     s.field = selection::native(plan, "Field");
+    s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     // The engine's submit site is part of the native input layer.
     s.field_submit = s.field && selection::field_submit(plan);
     s.text_selection = exact_core_plan::uses_text_selection(plan);

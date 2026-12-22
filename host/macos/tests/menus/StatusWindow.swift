@@ -129,16 +129,16 @@ extension ExactMacAppDelegate {
     press("review")
     let first = dialogs.openAlerts[alert]!
     dialogs.dismissDialog(alert, notifyClose: false)
+    precondition(dialogs.openAlerts[alert] == nil)
     press("review")
     let reopened = dialogs.openAlerts[alert]!
-    precondition(first !== reopened && first.target.generation == reopened.target.generation)
+    precondition(first !== reopened && first.generation == reopened.generation)
     dialogs.finishAlert(first, .cancel)
     precondition(dialogs.openAlerts[alert] === reopened && scene.text(counts) == "0/0")
     dialogs.finishAlert(first, .alertFirstButtonReturn)
     guard dialogs.openAlerts[alert] === reopened, scene.text(counts) == "0/0" else {
       fatalError("an old alert response reached the reopened alert")
     }
-    precondition(!dialogs.ownsAlert(first) && dialogs.ownsAlert(reopened))
     dialogs.finishAlert(reopened, .alertFirstButtonReturn)
     dialogs.finishAlert(reopened, .alertFirstButtonReturn)
     guard dialogs.openDialogIds.isEmpty, scene.text(counts) == "1/1" else {
@@ -169,7 +169,7 @@ extension ExactMacAppDelegate {
       let view = host.views[id]!
       let parent = view.superview
       let generation = scene.node(id)!.generation
-      let kind = snapshotDialogSpec(scene, id)!.kind
+      let kind = scene.commandedDialog(id)!.kind
       precondition(kind == (name == "editor" ? 1 : 3))
       let opening = MacDialogOpening(node: id, generation: generation, kind: kind)
       let stale = MacDialogOpening(node: id, generation: generation &+ 1, kind: kind)
@@ -189,7 +189,7 @@ extension ExactMacAppDelegate {
       else { fatalError("an unrelated edit closed or moved the dialog") }
       press("warn")
       guard find(name) == id, scene.node(id)?.generation == generation,
-        snapshotDialogSpec(scene, id)?.kind == 0
+        scene.commandedDialog(id)?.kind == 0
       else { fatalError("expected a new presentation kind on the same node") }
       guard dialogs.openDialogIds.isEmpty, dialogs.inputWindow == nil,
         view.superview === parent, view.isHidden, host.subviews.count == originalCount,

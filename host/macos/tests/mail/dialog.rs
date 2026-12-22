@@ -25,3 +25,16 @@ fn route_heights() {
         );
     }
 }
+
+#[test]
+#[ignore = "edits a bound name in a native AppKit alert"]
+fn rename_alert() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Rename",
+            include_str!("rename.contract"),
+            include_str!("Rename.swift"),
+        );
+    }
+}

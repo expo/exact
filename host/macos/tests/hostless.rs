@@ -642,7 +642,7 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
     assert!(dialogs_swift.contains("performImmediate"));
     assert!(dialogs_swift.contains("openPopovers"));
     assert!(dialogs_swift.contains("openAlerts"));
-    assert!(dialogs_swift.contains("spec.closedBy == 0"));
+    assert!(dialogs_swift.contains("?.closedby == 0"));
     assert!(dialogs_swift.contains("isExternallyHostedDialog"));
     assert!(applier_swift.contains("isExternallyHostedAppDialog(self, id)"));
     assert!(controls_swift.contains("window?.sheetParent ?? window?.parent"));
