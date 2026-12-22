@@ -3770,6 +3770,7 @@ grow = [
   [49, "Offer Format for Markdown documents and bind the choice to the focused selection (LLP 1197 D6)."],
   [71, "Offer Save As without losing a pending autosave or opening a second picker during recovery (LLP 1197 D6)."],
   [214, "Share native Find with Replace, confirm bounded whole-note edits and flush the change for autosave (LLP 1197 D2)."],
+  [2, "Expose visible Notes results and commands alongside the search field (LLP 1197 D1 and D5)."],
 ]
 
 [[piece]]
@@ -3981,6 +3982,7 @@ grow = [
   [141, "Measure and paint the shared Markdown runs with DirectWrite and validate their displayed UTF-16 ranges before presenting (LLP 1197 D3)."],
   [21, "Order file commands after pending text and refuse commands during composition or a menu (LLP 1197 D5)."],
   [7, "Opt Chat history into visible message commands without exposing commands in a shared Sheet build (LLP 1197 D5)."],
+  [2, "Accept a picker result on button invocation while keeping focus changes inert (LLP 1197 D1 and D5)."],
 ]
 
 [[piece]]

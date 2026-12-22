@@ -1620,8 +1620,13 @@ the chosen key and call `close()`. Treat a missing result as cancellation.
 Validate the returned key against the original choices before using it.
 The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
 
-Pointer release, Enter and Space can return any offered key. To add
-one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
+Pointer release, Enter and Space can return any offered key. With
+`button-access` and `Sources::COMMAND_BUTTONS`, UI Automation can
+also invoke a visible button to accept a choice. Moving focus alone
+cannot return a choice. In Notes the Open button names the note and
+the matching line. A new search retires the old button.
+
+To add one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
 letter and the only key the shortcut may return. In Notes the binding
 is `Some(&('n', "new"))`. The [New note button](../../apps/notes/document/search.contract)
 declares `aria-keyshortcuts="Control+N"` and returns `"new"`.

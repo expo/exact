@@ -87,6 +87,54 @@ fn search(paths: Vec<PathBuf>) -> (Display<Selection>, Vec<SelectedNote>) {
 }
 
 #[test]
+fn seeded_only_current_picker_invocations_return_the_matched_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = folder.path().join("Map.md");
+    let second = folder.path().join("Sea.md");
+    fs::write(&first, "Port").unwrap();
+    fs::write(&second, "# 🌊\r\nFerry").unwrap();
+    let (mut view, notes) = search(vec![first, second.clone()]);
+    let show = |frame, _| Ok(frame);
+    let watch = view.targets().watch_buttons();
+    view.dispatch(Input::Expose, show).unwrap();
+    let button = |name: &str| {
+        watch
+            .current()
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| b.id)
+            .expect(name)
+    };
+    let original = button("Open Map.md for editing");
+    let queued = watch.invoke(original).unwrap();
+    let row = button("Select Sea.md, # 🌊");
+    assert!(view.deliver(watch.invoke(row).unwrap(), show).unwrap());
+    let preview = button("Open Sea.md for editing");
+    let other = watch.invoke(preview).unwrap();
+    search_field(&view)(&mut view, "Ferry");
+    assert!(view.deliver(queued, show).unwrap());
+    assert!(view.deliver(other, show).unwrap());
+    assert!(watch.invoke(preview).is_none());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+
+    let open = button("Open Sea.md at line 2");
+    let focus = watch.focus(open).unwrap();
+    assert!(!focus.picker_acceptance()("1:2"));
+    assert!(view.deliver(focus, show).unwrap());
+    assert!(!view.targets().capture(Input::Tick).picker_acceptance()(
+        "1:2"
+    ));
+    let press = watch.invoke(open).unwrap();
+    let accepts = press.picker_acceptance();
+    assert!(!view.deliver(press, show).unwrap());
+    let key = view.host.root_string("accepted").unwrap();
+    assert!(accepts(key) && !accepts(""));
+    let (note, caret) = resolve(notes, key).unwrap();
+    assert_eq!(note.path(), second);
+    assert_eq!(caret, "# 🌊\r\n".encode_utf16().count());
+}
+
+#[test]
 fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
