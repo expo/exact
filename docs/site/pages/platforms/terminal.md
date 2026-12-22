@@ -98,7 +98,9 @@ export function addItem(item: string): { ok: boolean } {
 | --- | --- |
 | `--mode inline` | Draws below the prompt instead of filling the screen |
 | `--reload manual` | Holds each edit until you press Ctrl+Alt+R |
-| `--overlay errors-only`, `--overlay off` | Hides the reload messages |
+| `--overlay errors-only` | Hides normal reload messages while still showing error and rollback banners |
+| `--overlay off` | Hides all automatic overlays, including error banners (`Ctrl+Alt+D` still opens them) |
+| `--emit-dts <file>` | Writes the types that `terminal.contract` expects from `app.ts` |
 | `--watch <path>` | Also reloads when this file or directory changes |
 | `--no-watch` | Runs the app without watching its files |
 | `-- <arguments>` | Passes the rest of the line to the app |
@@ -112,7 +114,7 @@ If a new version fails as it starts, the last working one returns and shows the 
 | Flag | What it does |
 | --- | --- |
 | `--mode inline` | Makes the built app draw below the prompt |
-| `--embed <path>` | Adds a file or directory to the executable. Repeat it for more |
+| `--embed <path>` | Adds a file or directory to the executable. Use `--embed <path>=<mount>` to pick its mount path, and repeat for more |
 | `--emit-dts <file>` | Writes the types that `terminal.contract` expects from `app.ts` |
 | `--stub <path>` | Uses this copy of `exact-tui-stub` as the runner |
 

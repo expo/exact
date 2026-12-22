@@ -60,8 +60,8 @@ Start with `Effect::burst(count)` for particles that appear together, or
 | `stretch(amount)` | Lengthens a particle along its motion | 0 |
 | `sphere(r)`, `cone(r, height)`, `box_shape(half)` | Where particles start | A point |
 | `picture(cell, frames)` | Plays atlas cells over life | A soft dot |
-| `frames(&[Frame])` | Plays named regions or pictures over life | |
 | `additive()` | Adds light instead of covering | Off |
+| `frames(&'static [Frame])` | Plays named regions or pictures over life (returns `FramedEffect`, so call it last) | |
 
 In 2D, a sphere is a disc, a cone is a wedge and a box is flat. Curves are
 `Linear`, `EaseIn`, `EaseOut`, `EaseInOut` and `Step`.
@@ -76,7 +76,7 @@ An owner emits through a look in `present`. Read the cause from the saved
 world, so a replay or a restored save draws the same particles:
 
 ```rust
-use exact_game_core::{Owner, Tick};
+use exact_game_core::Tick;
 use exact_game_fx::{Emit, Id};
 
 fn bell_sparks(sparks: Id, rang_at: Tick) -> Emit {
@@ -108,19 +108,19 @@ an effect.
 
 | Code | Cause |
 | --- | --- |
-| `FX00` | The tick rate is zero |
-| `FX01` | The stream's rate is not positive, or is above 512 births per tick |
+| `FX00` | The tick rate is zero, or `effects! { hz: ... }` does not match `ParticleOptions.hz` |
+| `FX01` | A burst count is zero, or a stream's rate is not positive or is above 512 births per tick |
 | `FX02` | Life is shorter than one tick |
 | `FX03` | Jitter is negative |
 | `FX04` | Life plus jitter is longer than 3,600 ticks |
 | `FX05` | One effect needs more than 16,384 slots |
-| `FX06` | Births are too far apart. Use a repeated burst |
+| `FX06` | Births are too far apart, or the period reaches 2^24 steps. Use a repeated burst |
 | `FX07` | A value is not finite, or motion reaches too far |
-| `FX08` | A picture cell is outside the atlas, or the frame list is empty |
-| `FX09` | A size, a shape or drag is negative, the speeds are out of order, or spread is outside 0 to π |
-| `FX10` | A trail has fewer than 2 or more than 256 points, or its spacing is not positive |
+| `FX08` | A picture cell is outside the atlas, `picture` has 0 frames, or the frame list is empty |
+| `FX09` | A size, shape, drag or stretch is negative, the speeds are out of order, or spread is outside 0 to π |
+| `FX10` | A trail has fewer than 2 or more than 256 points, or its spacing is not finite and positive |
 | `FX11` | A handle is missing from the table, or names the other kind of effect |
-| `FX12` | A look's density, extent or scale is out of range, or the producer cannot draw the effect |
+| `FX12` | A look's density, extent, scale or layer (`i16`) is out of range, burst/stream kinds disagree, or the producer cannot draw the effect |
 
 ## Payload format
 
@@ -134,10 +134,10 @@ low byte, and booleans are 0 or 1.
 | --- | --- |
 | 0, 4, 8, 12 | Interval steps, births per interval, slots, period steps |
 | 16, 20, 24, 28 | Tick rate, longest life rounded up, burst count (0 for a stream), shape |
-| 32 to 44 | Shape x, y and z |
+| 32, 36, 40 | Shape x, y and z |
 | 44, 48 | Life and jitter in ticks |
 | 52, 56, 60 | Low speed, high speed, spread |
-| 64 to 76 | Gravity x, y and z |
+| 64, 68, 72 | Gravity x, y and z |
 | 76, 80, 84, 88 | Drag, size from, size to, size curve |
 | 92, 96, 100 | Colour from, colour to, colour curve |
 | 104, 108 | Spin, stretch |
@@ -145,7 +145,7 @@ low byte, and booleans are 0 or 1.
 | 120, 124, 128 | Additive, world space, births drawn per second |
 | 132, 136 | Atlas columns and rows, which `Sprites` fills in |
 | 140 | Offset to explicit frames in 48-byte records, or 0 |
-| 144 to 192 | Reserved, 0 |
+| 144..192 | Reserved, 0 |
 
 A step is 1/256 of a tick. Shapes are point 0, sphere 1, cone 2 and box 3.
 Curves are `Linear` 0, `EaseIn` 1, `EaseOut` 2, `EaseInOut` 3 and `Step` 4.
@@ -161,7 +161,7 @@ Curves are `Linear` 0, `EaseIn` 1, `EaseOut` 2, `EaseInOut` 3 and `Step` 4.
 | 40, 44, 48 | Extent, size scale, tint |
 | 52, 56, 60 | Layer, key, order by the owner's y |
 | 64, 68 | Ring start, ring length (0 for no ring) |
-| 72 to 96 | Reserved, 0 |
+| 72..96 | Reserved, 0 |
 
 A stream whose density changes also has a ring of 64-byte entries, one for each
 tick it remembers. Entries are packed without gaps, so three of them fill four

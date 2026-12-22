@@ -63,14 +63,17 @@ goes to the console. These options belong to the page:
 | `touch(contact)` | Maps [touch contacts](#add-touch-controls) to controls |
 | `onPointerLockLost(reason)` | Runs when a page with captured look loses the pointer |
 
-Any other option reaches the `start` function in `page.mjs`, which turns it
-into the game's arguments.
+Aside from internal host options (such as `held` and `allowFallback`), other
+options reach the `start` function in `page.mjs`, which turns them into the
+game's arguments.
 
-The returned handle controls the running game. `suspend(true)` stops its clock
-and sound, and `suspend(false)` resumes them. `renderScale({ renderScale: 0.5 })`
-changes the resolution without a restart. `save()` and `load(bytes)` read and
-replace the world, and `close()` ends the session. The game also stops while
-the page is hidden.
+The returned handle controls the running game asynchronously. `await
+game.suspend(true)` stops its clock and sound, and `await game.suspend(false)`
+resumes them. `await game.renderScale({ renderScale: 0.5 })` changes the
+resolution without a restart. `await game.save()` and `await game.load(bytes)`
+read and replace the world (on a page with `away` in `page.mjs`, `save()`
+returns `{ bytes, wall }` and `load()` requires that pair), and `await
+game.close()` ends the session. The game also stops while the page is hidden.
 
 ## Share the keyboard with the page
 
@@ -183,7 +186,7 @@ holds the clock and draws once. A shader error stops the shipment and prints
 the line, the column and an excerpt of the WGSL. On success, the build report
 has two values:
 
-- `webgpu.adapter` names the adapter that drew the frame.
+- `webgpu.adapter` records the requested mode (`hardware` or `software`).
 - `webgpu.digest` is a SHA-256 hash of the GPU commands and data of that draw.
   Two games can share a digest and still look different if they uploaded
   different textures at startup.
@@ -195,11 +198,11 @@ that a device supports the game or runs it fast enough.
 A launcher that adds `--disable-gpu` can lose the device, so leave Chromium's
 GPU process on in software mode.
 
-## Prepare pipelines before they are drawn
+## Prepare lazy pipelines before they are drawn
 
-The first draw of a new effect can wait for the browser to compile its
-pipeline. A game can ask the worker to compile one producer's pipelines early.
-Put this beside `exact_game_web::export!`:
+The first draw of a new effect can wait for the browser to compile a lazy
+pipeline. A game can ask the worker to compile one producer's lazy pipelines
+early. Put this beside `exact_game_web::export!`:
 
 ```rust
 exact_game_web::export_pipeline_warmup!("weather", "cloud_vs");
@@ -207,9 +210,9 @@ exact_game_web::export_pipeline_warmup!("weather", "cloud_vs");
 
 The first argument is the producer's name, as it gives it to
 `Registrar::name`. The second is the vertex entry to compile first. The
-producer's other default pipelines follow in the order it registered them.
-Alternate pass variants still compile when drawn, and a name that matches no
-producer does nothing.
+producer's remaining lazy default pipelines (those registered with `.lazy()`)
+follow in registration order. Alternate pass variants still compile when drawn,
+and a name that matches no producer does nothing.
 
 The worker starts after the first playing frame and compiles at most two
 pipelines at a time. A real draw goes first. If an early compile fails, the
@@ -227,21 +230,24 @@ A game that plays sound calls `exact_game_web_sound::export!(sounds())` beside
 Browsers start audio only after the player presses a key or the pointer, so
 sounds before that are dropped.
 
-`game.volume` sets the output level, from 0 (mute) to 1000 (the default):
+`game.volume` sets the `'master'` output level to an integer from 0 (mute) to
+1000 (the default):
 
 ```js
 await game.volume('master', 350);
 ```
 
 You can call it before the first press, while the clock is held or while the
-game is suspended. A change ramps over five milliseconds and includes sounds
-that are already playing. Muting keeps the game's voices running, while
-suspending stops them. On a page with a `store` in `page.mjs`, the level
-survives a reload.
+game is suspended. A live change during playback ramps over five milliseconds
+and includes sounds that are already playing; a suspended or unstarted output
+applies the new level from its first sample. Muting keeps the game's voices
+running, while suspending stops them. Other bus names remain settings for the
+game. On a page with a `store` in `page.mjs`, the level survives a reload.
 
 The volume belongs to the player, not the world. It never changes a tick, a
 save or a recorded hash. In a native window, call `World::volume` with
-`exact_game_audio::BusId::MASTER.0` instead.
+`exact_game_audio::BusId::MASTER.0`, or use `AudioRenderNode::set_master_volume`
+on a mobile output.
 
 ## Describe the HUD to the page
 

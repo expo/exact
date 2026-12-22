@@ -22,8 +22,8 @@ no implementation for them.
 
 ## Run the example
 
-Copy `apps/frame` out of the checkout and work from the copy. To read the app's
-first screen without a device, open it in a session:
+To read the app's first screen without a device, copy `apps/frame` out of the
+checkout and open it in a session from the copy:
 
 ```sh
 exact open /
@@ -35,8 +35,20 @@ The camera view needs a real build.
 
 ### iOS
 
-Start an iPhone simulator. From the root of the checkout, on a Mac with Xcode,
-build the app with its Swift module and install it:
+Start an iPhone simulator. With Xcode and an Exact toolchain that includes the
+iOS module SDK, run these commands from the copy:
+
+```sh
+exact build ios --sdk simulator
+xcrun simctl install booted .exact/build/ios/simulator/Frame.app
+xcrun simctl launch booted dev.exact.framecamera
+```
+
+For a phone, run `exact build ios --profile app-drop --unsigned` to write
+`.exact/build/ios/device/Frame.ipa`.
+
+To build the host from source instead, run these commands from the root of the
+checkout:
 
 ```sh
 cargo run -p exact-apple-tool --bin exact-apple-tool -- build simulator core development --app "$PWD/apps/frame/app.contract"
@@ -45,13 +57,14 @@ xcrun simctl install booted "$bundle"
 xcrun simctl launch booted "$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")"
 ```
 
-The simulator has no camera, so Frame opens a sample scene. On a phone,
+The simulator has no camera, so Frame opens a sample scene directly. On a phone,
 **Enable camera** asks for access and shows the rear camera.
 
 ### Android
 
-Start an arm64 emulator that has a rear camera. From the root of the checkout,
-with the Android SDK and JDK 17, run:
+To build the host from source, start an arm64 emulator that has a rear camera
+and run these commands from the root of the checkout with the Android SDK and
+JDK 17 configured:
 
 ```sh
 android/hybrid/build.sh apps/frame --core --profile host-dev --out target/android/frame.apk
@@ -61,20 +74,23 @@ adb -e shell am start -n dev.exact.framecamera/exact.android.ExactActivity
 
 ### Linux
 
-On Linux x86-64 with the development files for GTK 4.14 and GStreamer, run these
-commands from the app's directory:
+On Linux x86-64 with the development files for GTK 4.14 and GStreamer and the
+Exact native module SDK (with the combined clipboard and camera lockfile), run
+these commands from the app's directory:
 
 ```sh
 exact check linux
 exact build linux --release --version 0.1.0
 ```
 
-See [developing for Linux](platforms/linux.md) for the tools and where the build
+Run the resulting executable beside its `app.exact` file. See
+[developing for Linux](platforms/linux.md) for the tools and where the build
 goes.
 
 ## Pick a color
 
-1. Choose **Try sample** to use the sample scene without the camera.
+1. On a phone, Android or Linux, choose **Try sample** to use the sample scene
+   without the camera. The iOS Simulator opens the sample scene directly.
 2. Turn on **Grid** and **3 sec**, then press the shutter.
 3. Tap the center of the orange sun.
 4. Copy the color and paste it into a text field. It is `#FF4F27`.

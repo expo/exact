@@ -56,10 +56,15 @@ test "changing the station goes through the stations screen":
   expect text "station-name" == "Palo Alto"
 ```
 
-Run them from `apps/caltrain`, and the Rust tests from the root of the checkout:
+Run them from `apps/caltrain`:
 
 ```sh
 exact test
+```
+
+And run the Rust tests from the root of the checkout:
+
+```sh
 cargo test -p caltrain -p caltrain-data
 ```
 
@@ -75,6 +80,8 @@ See [testing](testing.md) for more steps and expectations.
 | `widget.contract` | The Next Trains widget, for the Home Screen and the Lock Screen |
 | `activities.contract` | The departure and service alert Live Activities |
 | `watch.contract` | The Apple Watch screen |
+| `deck/` | The HTML page that `/web-deck` opens in an `iframe` |
+| `projector/` | The Linux GTK adapter that draws the map and train cards |
 | `app.json` | The manifest that names all of them |
 
 In Contract, a `resource` calls a function of the data crate by name and states
@@ -92,6 +99,41 @@ ask the same crate, so all of them agree on the next train.
 The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
 describes the `widgets`, `live_activities` and `watch` entries.
 
+## Build for Linux
+
+The GTK app draws the map, positions the train cards, paints the background and
+opens the bundled web deck. Because the service alert uses a public HTTPS
+publisher and a signed update channel, building for Linux takes a few setup
+steps in a copy of the app:
+
+1. Copy `apps/caltrain` to a build workspace. Point `exact-data-seam` in
+   `data/Cargo.toml` and `exact-logic-abi` in `logic/Cargo.toml` at
+   `data/seam` and `logic/abi` in the Linux SDK.
+2. Put the release publisher's Linux bootstrap for `com.exact.caltrain` in
+   `delivery.json` beside `app.json`.
+3. Keep `host.linux.drawing` in `app.json` and add `updates` and
+   `activityUpdates` beside it, replacing the example URL with your service
+   bulletin address:
+
+```json
+{
+  "updates": { "mode": "live", "slots": {} },
+  "activityUpdates": { "service-alert": "https://example.org/service" }
+}
+```
+
+From the copy, with the Linux SDK's `exact` command on `PATH`, run:
+
+```sh
+exact check linux
+exact build linux --release --version 0.12.0 --plan
+exact build linux --release --version 0.12.0
+```
+
+Keep WebKitGTK 6 sandboxing enabled, and use a GTK renderer with perspective
+support for the cards. Changing the publisher URL requires a new native
+installation. See [developing for Linux](platforms/linux.md) for the Linux tools.
+
 ## Check a platform
 
 `exact check android` accepts the app. The other platforms each refuse a part of
@@ -100,6 +142,6 @@ it, which shows what to change when you copy the code:
 | Command | What it refuses |
 | --- | --- |
 | `exact check ios` | The `iframe`, and the `region` role on three elements |
-| `exact check macos` | The `iframe`, until it has a `sandbox` attribute |
-| `exact check linux` | The service alert, until `app.json` names the public HTTPS address that sends its updates |
+| `exact check macos` | The `iframe`, because macOS refuses `allow-same-origin` (it accepts `sandbox=""`, or `sandbox="allow-scripts"` with a `message` handler). After changing that, it also refuses `caltrain-logic` until you configure `host.macos.store` with `store.rs` or supply `app.ts` |
+| `exact check linux` | The service alert, until `app.json` names its public HTTPS address in `host.linux.activityUpdates` inside a signed drawing release (`delivery.json` and `host.linux.updates`) |
 | `exact check web` | The station data, because a static site needs [Rust resources](../../@main/web/REFERENCE.md#refusals) with arguments that are known when it is built |

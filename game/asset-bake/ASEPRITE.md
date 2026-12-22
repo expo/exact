@@ -56,7 +56,10 @@ The bake stops at an export it cannot use, and names the frame, tag or slice.
 | `zero duration` | Give the frame at least one millisecond |
 | `empty or duplicate filename` | Name each frame differently, for example with `--filename-format` |
 | `exported sheet size differs from the PNG` | Export the PNG and the JSON together |
-| `invalid name or frame range` | Give each tag its own name, without a `/` |
-| `boundary at tick … must follow …` | Lengthen the cel. It rounds to no ticks at the game's rate |
-| `invalid or duplicate frame`, `duplicate slice` | Keep one slice of each name, with one key for each frame |
+| `invalid name or frame range` | Give each tag a non-empty unique name without a `/`, and a valid frame range |
+| `boundary at tick … must follow …` | Lengthen a cel that rounds to no ticks at the game's rate, or keep the whole clip within 65,535 ticks |
+| `invalid or duplicate frame`, `duplicate slice` | Keep one slice of each name, with at most one key per frame and each frame index within the exported frames |
 | `duplicate Aseprite export` | Write one `aseprite` line for each picture |
+| `layers have different frame counts`, `layers must share names…` | Export every outfit layer with the same frames, names, durations, canvas sizes and pivots |
+| `layers have different playback ranges or directions` | Keep tag names, ranges and directions identical across every outfit layer |
+| `layers disagree on hitbox`, `layers disagree on lift` | Supply a gameplay slice on one layer, or match its values across every layer that sets it |

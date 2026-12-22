@@ -66,13 +66,15 @@ module:
 ```
 
 `present` marks a call that shows its own screen over the app and answers when
-the person is done. In `app.contract`, a mutation waits for that answer:
+the person is done. In `app.contract`, a mutation waits for that answer (styling
+and the **Reset** action omitted for brevity):
 
 ```contract
 use { badge-preview, edit, Crop } from "local/cropper"
 
 component App:
   state token = ""
+  state size = "Original"
   state cancelled = false
   mutation result as shape Crop then finish
 
@@ -84,14 +86,16 @@ component App:
         cancelled = value.token == ""
         if value.token != "":
           token = value.token
+          size = value.size
       none:
         cancelled = true
 
   view:
     column:
-      badge-preview(token=token, width="100%", height=320, aria-label="Badge preview")
+      badge-preview(token=token, width="100%", min-height=0, flex=1, aria-label="Badge preview")
+      text(cancelled ? "Cancelled. Your badge is unchanged." : size)
       button(press=crop):
-        text(cancelled ? "Cancelled. Try again" : "Crop badge")
+        text(token == "" ? "Crop badge" : "Edit again")
 ```
 
 The native code keeps the image and gives Contract only a `token` that names the

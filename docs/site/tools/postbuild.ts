@@ -383,10 +383,11 @@ const start = latestPages.find(p => p.path === '/docs/start');
 const startSite = latestPages.find(p => p.path === '/docs/start-site');
 const game = latestPages.find(p => p.path === '/docs/learn/games');
 const WEB_GUIDE_PAGES = new Set(['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']);
+const GAME_REFERENCE_PAGES = new Set(['/docs/reference/replay', '/docs/reference/game-effects', '/docs/reference/game-crates']);
 function prerequisites(p: Page): string {
   const parent = parentOf(p);
   if (parent) return `[${parent.title}](${mdUrl(parent)})`;
-  if (game && (p.path === '/docs/learn/games-3d' || p.path === '/docs/learn/aseprite')) return `[${game.title}](${mdUrl(game)})`;
+  if (game && ((p.section === 'Games' && p.path !== game.path) || GAME_REFERENCE_PAGES.has(p.path))) return `[${game.title}](${mdUrl(game)})`;
   if (startSite && WEB_GUIDE_PAGES.has(p.path)) return `[${startSite.title}](${mdUrl(startSite)})`;
   if (!start || ['Home', 'Get started', 'For AI agents'].includes(p.section)) return 'None';
   return `[${start.title}](${mdUrl(start)})`;

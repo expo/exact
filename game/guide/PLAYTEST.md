@@ -93,7 +93,8 @@ events that a script can wait for.
 | `pick_pixel` | `x`, `y`, `view` | Names the entity drawn at a pixel |
 | `batch` | `steps`, `stop_on_error` | Runs several requests and returns one reply |
 
-On the command line, write the names with hyphens, such as `run-until`.
+On the command line, write the multi-word names with hyphens, such as
+`run-until` (except `click_owner`, which keeps its underscore).
 
 `looks`, `audio` and `screenshot` need a provider that the program attaches
 with `with_look_provider`, `with_audio_probe` or `with_frame_capture`.
@@ -134,7 +135,9 @@ name many times to try several branches from one tick.
 | `release_all`, `reset_input` | |
 
 Add `player` for a player other than 0. Pointer positions are pixels in a view
-of 1,280 by 720 unless you pass `view_width` and `view_height`.
+of 1,280 by 720 unless you pass `view_width` and `view_height`. `entity` is a
+two-element array `[index, generation]`, and `click_owner` or `longpress` with
+`entity` needs a look provider attached with `with_look_provider`.
 
 ### Run until something happens
 
@@ -146,11 +149,12 @@ of 1,280 by 720 unless you pass `view_width` and `view_height`.
 | `{"event":"landed"}` | The adapter names the event |
 | `{"paused_is":true}` | The world is paused, or not |
 | `{"fact_changed":"lives"}` | The fact differs from its value at the start |
-| `{"fact_threshold":{"key":"distance_mm","cmp":"lt","int":500}}` | The comparison holds. `cmp` is `lt`, `le`, `eq`, `ne`, `ge` or `gt` |
+| `{"fact_threshold":{"key":"distance_mm","cmp":"lt","int":500}}` | The comparison holds. Use `"int"` or `"milli"`. `cmp` is `lt`, `le`, `eq`, `ne`, `ge` or `gt` |
 | `{"any":[...]}` | Any of the listed conditions holds |
 
-The reply's `stopped_by` says which one. If none holds within `max_ticks`, it
-says the budget was reached.
+The reply's `stopped_by` says which one (or `"paused"` if the world pauses
+before a tick can run). If none holds within `max_ticks`, it says the budget
+was reached.
 
 ### Read a refusal
 
@@ -235,9 +239,19 @@ bun game/dev/playtest.mjs --url http://127.0.0.1:8000 --token "$token" step 60
 The server that `./game dev` starts does not answer these requests.
 
 A live page runs by itself, so hold its clock first with `pause` and let it go
-with `resume`. These two work only with `--url`: a program started with
-`--bin` is always held. A live page supports `clock`, `step`, `observe`,
-`input`, `checkpoint`, `restore` and `batch`. Its input is limited to `press`,
-`release`, `tap` and `message`, and needs a
-[bridge page](WEB.md#describe-the-hud-to-the-page). It refuses the rest with
-`unsupported_in_live_mode`.
+with `resume`. Those two are command-line verbs that work only with `--url` (a
+program started with `--bin` is always held); inside `--script` JSONL with
+`--url`, send `{"op":"clock","mode":"held"}` or `{"op":"clock","mode":"live"}`
+instead.
+
+A live page supports `clock`, `step`, `observe`, `input`, `checkpoint`,
+`restore` and `batch`, and refuses other `op`s with `unsupported_in_live_mode`.
+Live `observe` ignores `mask` and returns `{ state, checkpoints }`. Live `input`
+is limited to `press`, `release`, `tap` and `message` on a
+[bridge page](WEB.md#describe-the-hud-to-the-page) (other kinds return
+`refused: "page"` with `unsupported_in_live_mode` in `message`), with two
+differences from `--bin`:
+
+- `message` takes a JSON `payload` matching the bridge schema, not `payload_hex`.
+- `tap` presses, calls `advance(hold_ticks)` immediately (so the clock must
+  already be held), and releases.

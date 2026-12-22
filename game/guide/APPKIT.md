@@ -38,15 +38,17 @@ Swift:
 | Function | What it does |
 | --- | --- |
 | `scene_start(seed)` | Makes a session and returns its handle |
-| `scene_focus(scene, focused)` | Reports that the view gained or lost focus |
+| `scene_focus(scene, focused)` | Reports focus change, and stops the clock when `focused` is `false` |
 | `scene_key(scene, key_code, down)` | Sends a key by its AppKit key code |
 | `scene_advance(scene, now_ns)` | Runs the ticks that are due at a time in nanoseconds |
 | `scene_present(scene, out)` | Copies the published picture into a struct |
 | `scene_close(scene)` | Drops the session |
 
 In your own library, make each world with `Session::new` and `Session::make`,
-and advance it with `Session::live`, which takes the time in nanoseconds from a
-clock that never goes back.
+register its input bindings with `Session::devices`, run `Session::advance(0)`
+to publish the opening frame, and advance it with `Session::live`, which takes
+the time in nanoseconds from a clock that never goes back. Call `Session::stop`
+when the view loses focus or becomes inactive.
 
 ## Keep sessions on the main actor
 
@@ -66,11 +68,11 @@ and passes each timestamp to the active session only. The session turns the
 time into ticks, 60 a second in this example, so level time follows the game
 and not the display's refresh rate.
 
-Before the view switches sessions or loses focus, it sends
-`DeviceEvent::Focus(false)`. That releases held keys and stops the outgoing
-session's clock. The first timestamp after it resumes starts a new baseline, so
-the pause adds no ticks. The part of a tick that had already passed still
-counts.
+Before the view switches sessions or loses focus, it calls `scene_focus(scene,
+false)`. In Rust, that calls `Session::stop()` to suspend the outgoing session's
+clock and then sends `DeviceEvent::Focus(false)` to release held keys. The first
+timestamp after it resumes starts a new baseline, so the pause adds no ticks.
+The part of a tick that had already passed still counts.
 
 When the window closes, the view
 [invalidates the display link](https://developer.apple.com/documentation/quartzcore/cadisplaylink/invalidate%28%29),

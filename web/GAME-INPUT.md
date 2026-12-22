@@ -34,46 +34,56 @@ successful sends stay silent.
 ## Example: retry when the game catches up
 
 This counter sends one input for each press and shows what happened to it. It
-needs `"input_outcomes": true` on the surface. The button stays disabled while
-the game's queue is full. When the game has room, the app sends the input again
-with a new ID.
+needs `"input_outcomes": true` on the surface. The button stays disabled until
+the send settles and while the game's queue is full. When the game has room,
+the app sends the input again with a new ID.
 
 ```contract
 type Delta = { amount: number }
 
 component App:
   state attempt = 0
-  state waiting = false
+  state busy = false
+  state retry = false
   state status = "Ready"
+  state errorText = ""
 
   action add:
     let next = attempt + 1
     attempt = next
+    busy = true
     status = "Sending"
     sendGameMessage("world", "add", Delta(amount=5), next.toString())
   action heard(message: string):
-    if message.includes("inputAccepted"):
+    if message.includes("\"type\":\"inputAccepted\""):
+      busy = false
       status = "Sent"
-    elif message.includes("inputRefused"):
+    elif message.includes("\"type\":\"inputRefused\""):
+      busy = false
       status = "Not sent"
-    elif message.includes("inputBlocked"):
-      waiting = true
+    elif message.includes("\"type\":\"inputBlocked\""):
+      retry = true
       status = "Waiting for the game"
-    elif message.includes("inputReady") && waiting:
+    elif message.includes("\"type\":\"inputReady\"") && retry:
       let next = attempt + 1
-      waiting = false
+      retry = false
       attempt = next
       status = "Sending"
       sendGameMessage("world", "add", Delta(amount=5), next.toString())
+  action problem(value: string):
+    errorText = value
 
   view:
     column:
-      button "Add 5" press=add disabled=waiting
-      canvas surface=world() message=heard width=320 height=180 aria-label="Counter"
+      button "Add 5" press=add disabled=busy
+      canvas surface=world() message=heard error=problem width=320 height=180 aria-label="Counter"
       text status
+      text errorText
 ```
 
 `message` is the JSON text of one notification. The game's own events arrive in
-the same action, with a `topic` and a `payload` in place of a `type`. This
-example keeps one input at a time. To keep several, hold the rows in a list and
-remove a row when `inputAccepted` names its ID.
+the same action, with a `topic` and a `payload` in place of a `type`, so match
+the `"type"` field rather than a bare word. `error=` receives canvas errors,
+such as the reason behind an `inputRefused`. This example keeps one input at a
+time. To keep several, hold the rows in a list and remove a row when
+`inputAccepted` names its ID.

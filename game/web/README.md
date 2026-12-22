@@ -208,27 +208,11 @@ generated `protocol.mjs`; unknown fields and invalid types are refused.
 `next_tick` reads the core's admission index: the number of completed ticks,
 before the next tick increments it. The host keeps no duplicate tick counter.
 
-Set `frameRate: true` in `page.mjs` to measure how often the canvas worker
-submits a picture. A delivery leaves out the listener and its messages by
-default. Development pages always offer the listener.
-
-With an `<output id="rate">` beside the canvas, display the rate like this.
-
-```js
-const counter = document.querySelector('#rate')
-await game.onFrame(({ frames, fps }) => {
-  counter.textContent = `${fps.toFixed(1)} fps over ${frames} intervals`
-})
-```
-
-The first `Presentation` reply starts the clock. Each subsequent picture
-adds one interval. After at least 500 ms the worker sends `{ frames, fps }`
-and uses the last picture to start the next sample. `frames` counts intervals
-and `fps` divides that count by elapsed seconds. A commit without a picture
-doesn't count. This measures submissions independently of display scanout
-and the page's animation callbacks. The listener never starts a draw.
-Changing the clock, suspending, losing the device or replacing the listener
-starts a fresh sample. Call `await game.onFrame(null)` to stop measuring.
+For `frameRate: true` and `game.onFrame`, see
+[Measure the frame rate](../guide/WEB.md#measure-the-frame-rate). The first
+`Presentation` reply starts the clock, each subsequent picture adds one
+interval, and commits without a picture do not count. Changing the clock,
+suspending, losing the device or replacing the listener starts a fresh sample.
 
 Development pages also include each interval in milliseconds in `intervals`.
 `gpuFrames` counts the pictures whose pass timings arrived before the sample

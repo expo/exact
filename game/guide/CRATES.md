@@ -105,8 +105,9 @@ fn looks(lighting: &SceneLighting) -> (StormSky, TerrainPatch, FoliageField) {
 
 `RoadProfile` shapes the hills, the road and its ruts. `road.elevation(x, z)`
 returns the height of the ground, so use it to place characters and props. A
-field holds up to 160,000 blades. To add a storm funnel, list `vortex_list()`
-and put `VolumetricVortex` in `post!`.
+field holds up to 160,000 blades. To add a storm funnel, list `vortex_list()`,
+put `VolumetricVortex` in `post!`, and emit `v.post(VolumetricVortex { ... })`
+in `Game::view`.
 
 The [storm fixture](https://github.com/expo/exact/tree/main/game/fixtures/storm)
 uses all three crates in one scene.
@@ -194,9 +195,9 @@ commands check the scene of Lantern Field, from the root of an engine checkout:
 
 ```sh
 cargo run --manifest-path game/Cargo.toml -p exact-game-lantern-field --example schema -- \
-  --description target/field.description
+  --description game/target/field.description
 cargo run --manifest-path game/Cargo.toml -p exact-game-scene-text --bin scene-check -- \
-  target/field.description game/fixtures/lantern-field/content --bake target/field.bundle
+  game/target/field.description game/fixtures/lantern-field/content --bake game/target/field.bundle
 ```
 
 A mistake prints its line and column, what was expected and a fix, and the
@@ -266,14 +267,18 @@ pub fn first_tick(stereo: &[f32]) -> Result<Vec<f32>, BlockError> {
         },
     )?;
     let header = parse_exm1_header(&track)?;
-    let queue = |_: usize| StreamQueue::new(header, 8);
+    let queue = |_: usize| {
+        let mut q = StreamQueue::new(header, 8);
+        let _ = q.feed_from_blob(&track);
+        q
+    };
 
     let mut music = MusicScheduler::new(48_000, 60);
     music.schedule(
         MusicCommand::Play {
             track: 0,
             transition: Transition::Now,
-            fade_ticks: 30,
+            fade_ticks: 0,
             gain: 0.8,
         },
         queue,
@@ -286,41 +291,44 @@ pub fn first_tick(stereo: &[f32]) -> Result<Vec<f32>, BlockError> {
 ```
 
 Encode tracks when you build the game, and give every track the output's sample
-rate, because the crate does not resample. Call `feed_with` before each
-`render_tick`. `Transition` is `Now`, `NextBar` or `LoopEnd`, and up to four
+rate, because the crate does not resample. Return an already-fed queue from the
+queue factory, because `NextBar` and `LoopEnd` create the incoming layer inside
+`render_tick`, after `feed_with` has run; call `feed_with` before each
+`render_tick` to top up active queues. `Transition` is `Now`, `NextBar` or
+`LoopEnd`; set `fade_ticks` above 0 to ramp in from silence, and up to four
 tracks can overlap during a fade.
 
-A native host that already renders sound with `exact-game-audio-player` can turn
-on that crate's `music` feature. `MusicBridge::render_mixed` then mixes music
-and effects into one buffer.
+A native host that already renders sound with `exact-game-audio-player`
+(`engine/game/player`) can turn on that crate's `music` feature.
+`MusicBridge::render_mixed` then mixes music and effects into one buffer.
 
 ## Draw text with system fonts
 
 `exact-game-os-text` shapes a line of text with the fonts of the device,
-including emoji, for an overlay drawn with `exact-gpu-painter`:
+including emoji, for an overlay drawn with `exact-gpu-painter`
+(`engine/gpu/painter`):
 
 ```rust
 use exact_game_os_text::OsGlyphEngine;
-use exact_gpu_painter::{decode_exgl, encode_exgl_v3, Color, PaintList};
+use exact_gpu_painter::{Color, PaintList};
 
 pub fn title(glyphs: &mut OsGlyphEngine, list: &mut PaintList, text: &str) {
     let doc = glyphs.shape_banner_doc(&[(text, 24.0, true, 0xffff_ffff, 0)], 4.0);
-    if let Ok(decoded) = decode_exgl(&encode_exgl_v3(&doc)) {
-        let white = Color {
-            r: 255,
-            g: 255,
-            b: 255,
-            a: 255,
-        };
-        list.glyph_doc([24.0, 24.0], decoded, white);
-    }
+    let white = Color {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 255,
+    };
+    list.glyph_doc([24.0, 24.0], doc, white);
 }
 ```
 
 On Apple platforms it uses Core Text. On Android and the web, the host supplies
-the fonts through `set_host_bridge`. Without a bridge, and on Linux, it draws a
-simple built-in ASCII font. `backend_name()` says which one is active. Keep one
-engine for the session, because it caches the glyphs it has drawn.
+the fonts through `set_host_bridge`. Without a bridge, including on Linux and
+Windows, it draws a built-in uppercase 5x7 ASCII font with four basic emoji
+badges. `backend_name()` says which one is active. Keep one engine for the
+session, because it caches the glyphs it has drawn.
 
 ## Look ahead and rewind
 
@@ -354,7 +362,10 @@ pub fn aim_lines(
 ```
 
 The budget limits the branches, the ticks, the memory and the samples. A report
-that reached a limit sets `truncated`.
+sets `truncated` when it drops a branch, or when a branch stops early at the
+sample or copied-page limit. Running the full `horizon_ticks` does not set it.
+If a fork needs more than `fork_bytes`, the call returns an error instead of a
+report.
 
 | API | Use |
 | --- | --- |
@@ -417,8 +428,10 @@ count from the top left. `rasterize_geometry_id` runs on the CPU, which suits a
 click or a test. `build_geometry_id_frame` makes the same picture on the GPU.
 
 `audit_geometry_visibility` answers why the player cannot see something: it is
-off screen, has no size or is covered by other objects, which it names. It does
-not attribute translucent objects.
+absent from the scene, off screen (no rasterized pixels) or covered by other
+objects, which it names. It refuses translucent IDs in the frontmost buffer
+rather than attributing them. To check a `LookReport` instead (including
+zero-extent and translucent entries), use `audit_visibility`.
 
 A playtest session uses the same scene for
 [`pick_pixel`](PLAYTEST.md#requests).
@@ -426,8 +439,8 @@ A playtest session uses the same scene for
 ## Keep saves in your own storage
 
 Most games need no code from `exact-game-durable`. In a window,
-`Start::store_default("my-game")` keeps the save in the application data
-directory. On a page, set `store` in `page.mjs`.
+`start.store_default("my-game")?` on `Start` keeps the save in the application
+data directory. On a page, set `store` in `page.mjs`.
 
 For a host of your own, implement `Store`. It has four methods over named blobs:
 
@@ -463,15 +476,17 @@ impl Store for MemoryStore {
 ```
 
 `put` must replace the whole blob or leave the old one. A name has 1 to 64
-letters, digits, dots, hyphens or underscores, and does not start with a dot.
-`FaultStore` stops at a chosen step, so a test can check that a save survives a
-crash.
+ASCII letters, digits, dots, hyphens or underscores, and does not start with a
+dot. `FaultStore` stops at a chosen step, so a test can check that a save
+survives a crash.
 
 ## Run on Android
 
-`exact-game-android` hosts a game in its own Android activity with Vulkan. From
-the root of an engine checkout with the Android SDK installed, build the package
-with the two games it includes, Drift and Grey Box:
+`exact-game-android` hosts a game in its own Android activity with Vulkan. On a
+Linux or macOS build host (Windows is refused) with `ANDROID_HOME` (NDK and
+`build-tools;37.0.0`), JDK 17 or later, `zip` and the `aarch64-linux-android`
+Rust target installed, run these commands from the root of an engine checkout
+to build the package with the two games it includes, Drift and Grey Box:
 
 ```sh
 cargo run -p exact-android-tool -- game target/android-game
