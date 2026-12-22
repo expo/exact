@@ -30,3 +30,50 @@ a rendered frame and free capacity can all come later. Custom mounts must
 return a promise that resolves only on acceptance and rejects on refusal.
 Returning synchronously signals immediate acceptance. Without the option,
 successful sends stay silent.
+
+## Example: retry when the game catches up
+
+This counter sends one input for each press and shows what happened to it. It
+needs `"input_outcomes": true` on the surface. The button stays disabled while
+the game's queue is full. When the game has room, the app sends the input again
+with a new ID.
+
+```contract
+type Delta = { amount: number }
+
+component App:
+  state attempt = 0
+  state waiting = false
+  state status = "Ready"
+
+  action add:
+    let next = attempt + 1
+    attempt = next
+    status = "Sending"
+    sendGameMessage("world", "add", Delta(amount=5), next.toString())
+  action heard(message: string):
+    if message.includes("inputAccepted"):
+      status = "Sent"
+    elif message.includes("inputRefused"):
+      status = "Not sent"
+    elif message.includes("inputBlocked"):
+      waiting = true
+      status = "Waiting for the game"
+    elif message.includes("inputReady") && waiting:
+      let next = attempt + 1
+      waiting = false
+      attempt = next
+      status = "Sending"
+      sendGameMessage("world", "add", Delta(amount=5), next.toString())
+
+  view:
+    column:
+      button "Add 5" press=add disabled=waiting
+      canvas surface=world() message=heard width=320 height=180 aria-label="Counter"
+      text status
+```
+
+`message` is the JSON text of one notification. The game's own events arrive in
+the same action, with a `topic` and a `payload` in place of a `type`. This
+example keeps one input at a time. To keep several, hold the rows in a list and
+remove a row when `inputAccepted` names its ID.
