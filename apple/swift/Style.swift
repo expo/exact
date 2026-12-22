@@ -177,6 +177,21 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
   }
   return false
 }
+
+func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
+  guard count > 1 else { return nil }
+  var depths = [CGFloat]()
+  for i in 0..<count {
+    let z = depth(i)
+    if z == 0 { continue }
+    if depths.isEmpty { depths = Array(repeating: 0, count: count) }
+    depths[i] = z
+  }
+  guard !depths.isEmpty else { return nil }
+  // Stable order puts the last sibling first when walking equal depths backwards.
+  return depths.indices.sorted { depths[$0] < depths[$1] }
+}
+
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   guard cssCanTraverse(view) else { return nil }
@@ -190,12 +205,10 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
   if !clipped {
-    var subviews = view.subviews
-    if subviews.count > 1 && subviews.contains(where: { $0.layer.zPosition != 0 }) {
-      // Stable order puts the last sibling first when walking equal depths backwards.
-      subviews.sort { $0.layer.zPosition < $1.layer.zPosition }
-    }
-    for child in subviews.reversed() {
+    let subviews = view.subviews
+    let order = sceneHitOrder(subviews.count) { subviews[$0].layer.zPosition }
+    for i in subviews.indices.reversed() {
+      let child = subviews[order?[i] ?? i]
       if let hit = sceneHitChild(view, child, point, event, &scrollSurface) { return hit }
     }
   }
@@ -521,6 +534,7 @@ extension SessionView {
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
+    let (fill, separator) = groupedColours(self, id, p)
     #if COLOUR_SCOPES
       let solidDirect = p.background_light == p.background_dark || views[id] is SceneBox
     #else
@@ -536,7 +550,11 @@ extension SessionView {
     {
       removePaintLayer(id)
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
-      directBackground(dynamicColor(p.background_light, p.background_dark), r)
+      if let fill {
+        directBackground(fill, r)
+      } else {
+        directBackground(dynamicColor(p.background_light, p.background_dark), r)
+      }
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
       return
     }
@@ -564,7 +582,7 @@ extension SessionView {
     if let view = views[id], let parent = view.layer.superlayer {
       placeLayer(layer, below: view.layer, in: parent)
     }
-    paint(p, n.frame.size, on: layer)
+    paint(p, n.frame.size, on: layer, fill: fill, separator: separator)
     clipPaintCorners(id, layer)
   }
   private func clipPaintCorners(_ id: UInt32, _ layer: CALayer?) {
@@ -609,11 +627,14 @@ extension SessionView {
     refreshBoxShadowAppearanceHook(self)
     refreshMotionAppearanceHook(self)
   }
-  func paint(_ p: ExactScenePaint, _ size: CGSize, on layer: CALayer) {
+  func paint(
+    _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
+    separator: UIColor? = nil
+  ) {
     #if COLOUR_SCOPES
       let scoped = layer as? ScopedPaintLayer
       let traits = scoped?.traitOwner?.traitCollection ?? traitCollection
-      scoped?.paintedScheme = traits.userInterfaceStyle
+      scoped?.paintedTraits = traits
     #else
       let traits = traitCollection
     #endif
@@ -621,7 +642,9 @@ extension SessionView {
     let colour: (UInt32, UInt32) -> UIColor = { self.packedColour($0, $1, in: traits) }
     let key = ObjectIdentifier(layer)
     let patterns = borderPatternsHook(self, p)
+    let resolved = fill?.resolvedColor(with: traits).cgColor
     if let prev = paintCache[key], prev.size == size, prev.scheme == scheme,
+      resolved == nil || layer.backgroundColor == resolved,
       prev.patterns == patterns, var a = Optional(prev.paint), var b = Optional(p),
       memcmp(&a, &b, MemoryLayout<ExactScenePaint>.size) == 0
     {
@@ -651,11 +674,15 @@ extension SessionView {
         && radii.allSatisfy { $0.0 == $0.1 && ($0.0 == 0 || $0.0 == radius) }
         && stroke == nil
       let uniform = native && widths.allSatisfy { $0 == t } && t <= halfShortest
-      let ink = sides.isEmpty ? nil : colour(colours[first].0, colours[first].1).cgColor
+      let ink =
+        sides.isEmpty
+        ? nil
+        : separator?.resolvedColor(with: traits).cgColor
+          ?? colour(colours[first].0, colours[first].1).cgColor
       layer.cornerRadius = native ? min(scaled, halfShortest) : 0
       if native {
         (layer.cornerCurve, layer.mask, layer.backgroundColor) = (
-          .circular, nil, colour(p.background_light, p.background_dark).cgColor
+          .circular, nil, resolved ?? colour(p.background_light, p.background_dark).cgColor
         )
       }
       let old = layer.sublayers ?? []
@@ -699,7 +726,7 @@ extension SessionView {
         layer.bounds, layer.contentsScale, path(0, 0, w, h, radii)
       )
       (layer.mask, layer.backgroundColor) = (
-        mask, colour(p.background_light, p.background_dark).cgColor
+        mask, resolved ?? colour(p.background_light, p.background_dark).cgColor
       )
       layer.sublayers?.forEach { $0.removeFromSuperlayer() }
     }
@@ -889,6 +916,9 @@ private func clearAccent(_: some UIView, _: UInt32) {}
 private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
 private func resultParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func paintGroupedLines(_: some UIView, _: UInt32) {}
+private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (UIColor?, UIColor?) {
+  (nil, nil)
+}
 
 @inline(__always) private func stripClipWidth<T: UIView>(_: T, _ width: CGFloat) -> CGFloat {
   width

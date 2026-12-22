@@ -27,6 +27,14 @@ impl Wake for Signal {
     }
 }
 
+pub(super) fn font() -> text::Font {
+    text::Font {
+        row: LINE_HEIGHT as f32,
+        round: true,
+        theme: None,
+    }
+}
+
 pub(super) fn run(
     display: display::Display,
     name: &str,
@@ -40,11 +48,6 @@ pub(super) fn run(
     let waker = Arc::new(Signal(wake)).into();
     let (input, events) = mpsc::channel();
     let (frames, pages) = unbounded();
-    let font = text::Font {
-        row: LINE_HEIGHT as f32,
-        round: true,
-        description: "Sans 10".into(),
-    };
     let channels = worker::Channels {
         scale: 1,
         drain_on_close: options.drain_on_close,
@@ -101,7 +104,7 @@ pub(super) fn run(
         if defer && ready.recv().is_err() {
             return Ok(());
         }
-        launch(font, channels)
+        launch(font(), channels)
     });
     let app_id = options.direct_id.as_deref().unwrap_or(name);
     let result = display::run(display, &mut host, app_id, options.text_input);

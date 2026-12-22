@@ -208,12 +208,14 @@ component SheetApp:
   derive canFill = active.address != "" && !interrupted && !pending(sheet) && applied < 128
   derive rangeAddress = `${readCell(tableRows, top, left).address}:${readCell(tableRows, bottom, right).address}`
   derive totalRow = bottom == top ? top : bottom + 1
-  derive totalColumn = left == right ? left : right + 1
-  derive destination = readCell(tableRows, totalRow, totalColumn)
+  derive totalColumn = top == bottom ? right + 1 : left
+  derive totalWidth = top == bottom ? 1 : right - left + 1
+  derive totalFree = tableRows.slice(totalRow, totalRow + 1).every(line => line.cells.slice(totalColumn, totalColumn + totalWidth).every(cell => cell.source == ""))
+  derive totalSource = totalWidth == 1 ? `=SUM(${rangeAddress})` : sheet.columns.slice(left, right + 1).map(letter => `=SUM(${letter}${top + 1}:${letter}${bottom + 1})`).join("\t")
   derive totalFits = fitsTable(max(tableRows.length, totalRow + 1), max(sheet.columns.length, totalColumn + 1))
   derive totalAddress = `${"ABCDEFGHIJKLMNOPQRSTUVWXYZ".slice(totalColumn, totalColumn + 1)}${totalRow + 1}`
   derive growth = totalRow == tableRows.length ? "expandDown" : totalColumn == sheet.columns.length ? "expandRight" : ""
-  derive lineSelected = (bottom > top && left == right) || (left < right && top == bottom)
+  derive totalRange = totalWidth == 1 ? totalAddress : `${totalAddress}:${"ABCDEFGHIJKLMNOPQRSTUVWXYZ".slice(right, right + 1)}${totalRow + 1}`
   derive newRows = max(tableRows.length, top + height)
   derive newColumns = max(sheet.columns.length, left + width)
   derive canExpand = !showReturn && canFill && !multiple && rectangular && pasteLimit == "" && !fits && fitsTable(newRows, newColumns)
@@ -228,7 +230,7 @@ component SheetApp:
   derive copyEnd = left == right && top < bottom && readCell(tableRows, bottom, right).source == "" ? "\n" : ""
   derive tooLarge = selectedBytes - 1 + copyEnd.length > 65536
   derive canClear = canFill && selectedBytes > (bottom - top + 1) * (right - left + 1)
-  derive canSum = canFill && lineSelected && draft == "" && totalFits && destination.source == "" && !confirming && !growsDown && !growsRight && !tooLarge
+  derive canSum = canFill && (top < bottom || left < right) && draft == "" && totalFits && totalFree && totalSource.length <= historyRoom && !confirming && !growsDown && !growsRight && !tooLarge
   derive canAppend = canFill && !multiple && !visiting && draft == "" && !confirming
   derive canAddRow = canAppend && fitsTable(tableRows.length + 1, sheet.columns.length)
   derive canAddColumn = canAppend && fitsTable(tableRows.length, sheet.columns.length + 1)
@@ -355,21 +357,21 @@ component SheetApp:
     record(change)
     firstColumn = reveal(firstColumn, activeColumn, visibleCount)
     focus("selection")
-  action place(r: number, c: number, source: string, kind: string):
-    record(Edit(row=r, column=c, text=source, fill=kind, height=1, width=1))
+  action place(r: number, c: number, source: string, kind: string, columns: number):
+    record(Edit(row=r, column=c, text=source, fill=kind, height=1, width=columns))
     firstColumn = reveal(firstColumn, c, visibleCount)
     if kind == "":
       scrollIntoView("grid", r, block="nearest")
     choose(r, c)
   action addTotal:
     if canSum:
-      place(totalRow, totalColumn, `=SUM(${rangeAddress})`, growth)
+      place(totalRow, totalColumn, totalSource, growth, totalWidth)
   action addRow:
     if canAddRow:
-      place(tableRows.length, activeColumn, "", "expandDown")
+      place(tableRows.length, activeColumn, "", "expandDown", 1)
   action addColumn:
     if canAddColumn:
-      place(activeRow, sheet.columns.length, "", "expandRight")
+      place(activeRow, sheet.columns.length, "", "expandRight", 1)
   action apply:
     if canApply:
       commit(Edit(row=top, column=left, text=replacement, fill="", height=height, width=width))
@@ -589,7 +591,7 @@ component SheetApp:
                   text rangeAddress font-size=14 font-weight=700 color="light-dark(#254d92, #c5dcff)" testId="range"
                   if canSum:
                     for source in [rangeAddress] key=`${source}:${growth}`:
-                      button (growth == "" ? `Sum in ${totalAddress}` : `Add sum · ${totalAddress}`) press=addTotal testId="sum" aria-label=(growth == "" ? `Sum ${source} in ${totalAddress}` : `Add a ${growth == "expandDown" ? "row" : "column"} and sum ${source} in ${totalAddress}`) appearance="none" display="flex" justify-content="center" align-items="center" height=22 width=122 border-radius=4 font-size=14 font-weight=600 color="light-dark(#254d92, #c5dcff)" background-color="light-dark(#dfe9ff, #30456a)"
+                      button (totalWidth > 1 ? `Sum ${totalWidth} columns` : growth == "" ? `Sum in ${totalAddress}` : `Add sum · ${totalAddress}`) press=addTotal testId="sum" aria-label=(growth == "" ? `Sum ${source} in ${totalRange}` : `Add a ${growth == "expandDown" ? "row" : "column"} and sum ${source} in ${totalRange}`) appearance="none" display="flex" justify-content="center" align-items="center" height=22 width=122 border-radius=4 font-size=14 font-weight=600 color="light-dark(#254d92, #c5dcff)" background-color="light-dark(#dfe9ff, #30456a)"
                   if canSort && !sorting:
                     button "Sort rows…" press=reviewSort testId="sort" appearance="none" display="flex" align-items="center" justify-content="center" height=22 width=96 font-size=14 font-weight=600 border-radius=5 color="light-dark(#254d92, #b5ccff)" background-color="light-dark(#dfebff, #304163)"
                   if growsDown || growsRight:

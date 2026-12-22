@@ -48,6 +48,53 @@ fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
 }
 
 #[test]
+fn seeded_filter_retires_queued_and_returning_file_buttons() {
+    let names: Vec<_> = (0..40).map(|i| format!("Note {i:02}.txt")).collect();
+    let (root, mut app, copies, _wait) = listing(&names);
+    let show = |frame, _| Ok(frame);
+    let buttons = app.targets().watch_buttons();
+    app.dispatch(Input::Expose, show).unwrap();
+    let row = |n: usize| {
+        buttons
+            .current()
+            .iter()
+            .find(|b| b.name == format!("{}, 0 bytes", names[n]))
+            .map(|b| b.id)
+    };
+    let first = row(0).expect("visible first file");
+    assert!(row(39).is_none());
+    assert!(!buttons
+        .current()
+        .iter()
+        .any(|b| b.name.contains(root.path().to_str().unwrap())));
+    let queued = buttons.invoke(first).unwrap();
+    let (face, shown) = app.input_face().unwrap();
+    let mut filter = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    for value in ["39", ""] {
+        let edit = filter.replace(0..filter.units(), value).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), show).unwrap();
+        assert!(buttons.invoke(first).is_none());
+        assert!(buttons.focus(first).is_none());
+        assert_eq!(row(39).is_some(), !value.is_empty());
+    }
+    app.deliver(queued, show).unwrap();
+    assert!(app.host.find("preview").is_none());
+    let fresh = row(0).unwrap();
+    assert_ne!(fresh, first);
+    app.deliver(buttons.invoke(fresh).unwrap(), show).unwrap();
+    assert_eq!(
+        app.host
+            .snapshot()
+            .name(app.host.find("preview").unwrap())
+            .as_deref(),
+        Some("Preview Note 00.txt, 0 bytes")
+    );
+    assert_eq!(app.host.focus(), app.host.find("preview"));
+    assert_eq!(app.input_face().unwrap().0.field, face.field);
+    assert!(copies.try_recv().is_err());
+}
+
+#[test]
 fn seeded_return_to_the_same_photo_group_restores_pixels() {
     let (root, mut app, _, wait) = listing(&["frame.png".into()]);
     let red = sample_pixels(1, 1, &[255, 0, 0, 255]);

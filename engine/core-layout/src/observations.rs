@@ -126,6 +126,7 @@ impl CoreLayoutDriver {
             let mut port = None;
             let mut local = None;
             let mut first = false;
+            let mut opening = None;
             if !state.containers.is_empty() {
                 let mut inline = [(slot, None); 16];
                 let mut len = 0usize;
@@ -133,7 +134,7 @@ impl CoreLayoutDriver {
                 while let Some(id) = at {
                     slices.charge().await;
                     if let Some(&known) = cache.get(&id) {
-                        (query, port, local, first) = known;
+                        (query, port, local, first, opening) = known;
                         break;
                     }
                     let declared = state.containers.get(&id).copied();
@@ -159,8 +160,10 @@ impl CoreLayoutDriver {
                         // Only a fitted height can inherit through a nearer pane.
                         let owner = state.owners.get(&id);
                         query.minimum_margins = owner.and_then(|o| {
-                            o.minimum_margins.map(|[l, r]| [l, r, o.first_section_top])
+                            o.minimum_margins
+                                .map(|[l, r]| [l, r, OwnerBlock::GROUPED_GAP])
                         });
+                        opening = None;
                         local = owner.filter(|o| o.minimum_margins.is_some());
                         first = local
                             .is_some_and(|o| o.first_section_top == 0 && o.title_scroll.is_none());
@@ -173,16 +176,33 @@ impl CoreLayoutDriver {
                             first = self.first_content_child(node);
                         }
                         if node.kind == LayoutKind::Scroll {
-                            if let Some(margins) = &mut query.minimum_margins {
-                                margins[2] = owner.section_top(id, first);
+                            // Repeated sections share a style. Only the first one in layout
+                            // can take the opening gap, even after a keyed insertion.
+                            opening = None;
+                            let top = owner.section_top(id, first);
+                            if top != OwnerBlock::GROUPED_GAP {
+                                let tree = self.job.tree();
+                                let key = node.key.ok_or(CoreFault::StaleSlot)?;
+                                for &child in tree.children(key) {
+                                    if tree.style(child).display != Display::None {
+                                        opening = self.key_to_slot.find(&child).map(|&s| (s, top));
+                                        break;
+                                    }
+                                    slices.charge().await;
+                                }
                             }
                             first = false;
                             port = owner.grouped_card_floor.map(|_| id);
                         }
                     }
                     if cache_ancestors {
-                        cache.insert(id, (query, port, local, first));
+                        cache.insert(id, (query, port, local, first, opening));
                     }
+                }
+            }
+            if let (Some((section, top)), Some(margins)) = (opening, &mut query.minimum_margins) {
+                if section == slot {
+                    margins[2] = top;
                 }
             }
             if let (Some(list), Some([left, right, top])) = (port, query.minimum_margins) {
@@ -297,12 +317,8 @@ impl CoreLayoutDriver {
 
     pub(super) fn observe_reader(&mut self, slot: SlotId, regional: bool, view_edges: u16) {
         let state = self.observations.get_or_insert_with(Default::default);
-        if view_edges != 0
-            && !state
-                .views
-                .get(&slot)
-                .is_some_and(|v| v.edges & view_edges == view_edges)
-        {
+        let observed = state.views.get(&slot).map_or(0, |v| v.edges);
+        if view_edges & !observed != 0 {
             Rc::make_mut(state).views.entry(slot).or_default().edges |= view_edges;
         }
         if state
@@ -464,18 +480,12 @@ impl CoreLayoutDriver {
             size: self.viewport_space,
             band: self.safe_area,
             cover: true,
-            keyboard: None,
-            bar: [0; 2],
-            reserved: 0,
-            minimum_margins: None,
-            first_section_top: 0,
-            title_scroll: None,
-            grouped_card_floor: None,
             regions: observations
                 .readers
                 .get(&slot)
                 .filter(|r| r.regions.is_some())
                 .and_then(|_| self.env.as_ref()?.regions.units()),
+            ..OwnerBlock::default()
         });
         Some((owner, x, y))
     }
@@ -653,12 +663,9 @@ impl CoreLayoutDriver {
         if !meta.participates || state.owners.contains_key(&id) {
             return Ok(result);
         }
-        let Some((owner, x, y)) = alloc else {
+        let Some((owner, x, y)) = alloc.filter(|(o, _, _)| o.reserved != 0) else {
             return Ok(result);
         };
-        if owner.reserved == 0 {
-            return Ok(result);
-        }
         let Some(key) = meta.key else {
             return Ok(result);
         };
@@ -671,26 +678,12 @@ impl CoreLayoutDriver {
         });
         let margins = resolve_lengths(tree.style(key).margin, [basis; 4], tree.calc_table())
             .map_err(|_| CoreFault::OutOfBounds)?;
-        let gaps = [
-            y,
-            i64::from(owner.size.width) - x - i64::from(meta.size.width.raw()),
-            i64::from(owner.size.height) - y - i64::from(meta.size.height.raw()),
+        let gaps = owner.gaps(
             x,
-        ];
-        let depths = |bits: u16, i: usize| {
-            let container = if bits & (1 << i) != 0 {
-                owner.band[i]
-            } else {
-                0
-            };
-            let keys = if i == 2 && bits & 16 != 0 {
-                owner.keyboard.unwrap_or_default()
-            } else {
-                0
-            };
-            container.max(keys)
-        };
-        let reserved = u16::from(owner.reserved);
+            y,
+            i64::from(meta.size.width.raw()),
+            i64::from(meta.size.height.raw()),
+        );
         let across = [i64::from(owner.size.width), i64::from(owner.size.height)];
         result.by = core::array::from_fn(|i| {
             let span = across[i % 2];
@@ -703,11 +696,13 @@ impl CoreLayoutDriver {
                 .as_ref()
                 .map_or(0, |e| e.by[i].raw());
             let gap = gaps[i] + i64::from(by) - i64::from(margins[i].unwrap_or_default().raw());
-            if gap <= 0 || gap > i64::from(depths(reserved, i)) || (old.policy & 32 != 0 && i != 2)
+            if gap <= 0
+                || gap > i64::from(owner.reserved_depth(i, 0))
+                || (old.policy & 32 != 0 && i != 2)
             {
                 return 0;
             }
-            (gap as i32 - depths(reserved & !old.policy, i)).max(0)
+            (gap as i32 - owner.reserved_depth(i, old.policy)).max(0)
         });
         if result.by != [0; 4] && old.policy & 32 == 0 {
             result.basis = basis;

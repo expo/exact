@@ -372,3 +372,127 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         assert_eq!(links.contains("SceneScrollBase = DeleteScroll"), expected);
     }
 }
+
+#[test]
+fn mount_order_links_for_overlays_and_recycled_containers() {
+    let linked = |source: &str, reloadable: bool| {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = SwiftHooks {
+            row_recycle: crate::selection::reports(&plan),
+            ..Default::default()
+        };
+        let navigation = plan.router.is_some();
+        hooks.configure_window_hosts(&plan, navigation, false, false, false, reloadable);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        links.contains("func movingMountRoots(")
+    };
+    let hello = include_str!("../../../../apps/hello/app.contract");
+    assert!(!linked(hello, false));
+    assert!(linked(hello, true));
+
+    let flat = r#"component App:
+  state open = false
+  view:
+    column:
+      list height=96:
+        for i in range(60) key=i:
+          text "Row"
+"#;
+    assert!(!linked(flat, false));
+    let paged = flat.replace(
+        "list height",
+        "list virtualized=true estimated-item-height=44 height",
+    );
+    assert!(!linked(&paged, false));
+    let tabs = format!("routes nav:\n  tab home \"/\"\n  tab search \"/search\"\n{flat}");
+    assert!(linked(&tabs, false));
+    let nested = flat.replace("text", "row:\n            text");
+    assert!(linked(&nested, false));
+    for overlay in [
+        "if open:\n        column position=\"absolute\"",
+        "dialog id=\"sheet\"",
+        "column popover=\"auto\"",
+    ] {
+        let source = format!("{flat}      {overlay}:\n          text \"More\"\n");
+        assert!(linked(&source, false), "{overlay}");
+    }
+}
+
+#[test]
+fn only_generated_grouped_surfaces_request_uikit_colours() {
+    for (style, ground, section, expected) in [
+        ("grouped", "", "", vec![32, 32, 192]),
+        ("inset-grouped", "", "", vec![32, 32, 64]),
+        ("plain", "", "", vec![]),
+        (
+            "grouped",
+            r##" background-color="light-dark(#f2f2f7, #000000)""##,
+            "",
+            vec![32, 192],
+        ),
+        (
+            "inset-grouped",
+            "",
+            r#" background-color="transparent""#,
+            vec![32, 32],
+        ),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` navigationScroll="places" position="absolute" inset=0:
+          list id="places" listStyle="{style}"{ground}:
+            section{section}:
+              row:
+                text "Trail"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        use exact_core_plan::{presentation, AdmissionHost};
+        let policies = presentation::resolve_for(
+            &plan,
+            Some(presentation::css_declaration),
+            AdmissionHost::UIKit,
+        );
+        let actual: Vec<_> = policies
+            .iter()
+            .map(|(_, p)| p.grouped_edges & 224)
+            .filter(|&v| v != 0)
+            .collect();
+        assert_eq!(actual, expected, "{source}");
+    }
+}
+
+#[test]
+fn grouped_sheet_paint_uses_local_traits_without_an_authored_scheme() {
+    for (route, list, expected) in [
+        (" modal", "grouped", true),
+        (" modal", "inset-grouped", true),
+        ("", "grouped", false),
+        (" modal", "none", false),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    detail "/info"{route}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` position="absolute" inset=0:
+          list listStyle="{list}":
+            section:
+              row:
+                text "Trail"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::colour_scopes(&plan), expected, "{source}");
+    }
+}
