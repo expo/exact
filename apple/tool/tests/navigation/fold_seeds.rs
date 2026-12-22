@@ -627,7 +627,7 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_clear_unchanged_pos",
-            "    removeVerified(live, from: layer)\n    return ([:], from)",
+            "    removeVerified(owned, from: layer)\n    return ([:], from)",
             "    return ([:], from)",
             "FoldHost.applyLayout did not clear unchanged position spring",
             true,

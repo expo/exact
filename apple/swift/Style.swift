@@ -711,13 +711,11 @@ extension SessionView {
 @MainActor func opaqueGroundColor(of layer: CALayer, in traits: UITraitCollection) -> UIColor? {
   if let view = layer.delegate as? UIView, let bg = view.backgroundColor {
     let style = view.overrideUserInterfaceStyle
+    let effective: UITraitCollection
     if style == .unspecified {
       let light = bg.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor
       let dark = bg.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor
       if light.alpha == 1 && dark.alpha == 1 { return bg }
-    }
-    let effective: UITraitCollection
-    if style == .unspecified {
       effective = traits
     } else if #available(iOS 17, *) {
       effective = traits.modifyingTraits { $0.userInterfaceStyle = style }

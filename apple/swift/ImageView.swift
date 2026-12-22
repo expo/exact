@@ -110,11 +110,8 @@ final class SceneImageView: UIImageView {
     }
   #endif
   deinit {
-    let loader = self.loader
-    let interest = self.interest
-    let assetInterest = self.assetInterest
     guard let loader, interest != nil || assetInterest != nil else { return }
-    let cancel = {
+    let cancel = { [interest, assetInterest] in
       if let (url, ticket) = interest { loader.cancel(url, ticket) }
       if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
     }
@@ -294,11 +291,9 @@ final class SceneImageView: UIImageView {
   }
   private func requestIfSized(_ changed: Bool, in points: CGSize) {
     guard let loader = loader, !source.isEmpty else { return }
-    if lazyLoading && loadPriority == .behind && kind == 0 && displayedImage == nil {
-      deferredLazySize = points
-      return
-    }
-    deferredLazySize = nil
+    let deferLoad = lazyLoading && loadPriority == .behind && kind == 0 && displayedImage == nil
+    deferredLazySize = deferLoad ? points : nil
+    if deferLoad { return }
     let scale = window?.screen.scale ?? UIScreen.main.scale
     let size = CGSize(
       width: max(1, ceil((points.width > 0 ? points.width : 512) * scale)),

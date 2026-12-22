@@ -433,8 +433,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           return
         }
         if let active = nav.transitionCoordinator, isInteractiveTransition(active) {
-          return scheduleInteractiveChromeApply(
-            key: key, modal: modal, nav: nav, coordinator: active)
+          scheduleInteractiveChromeApply(key: key, modal: modal, nav: nav, coordinator: active)
+          return
         }
         guard let hidden = self[keyPath: pending].removeValue(forKey: key),
           let scene = snapshot, !installing
@@ -472,13 +472,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   private func presentModals(_ desired: [ModalGroup], animateTransitions: Bool = false) {
     // A sheet drag owns the registered visit until UIKit completes or
     // cancels it. Retrying here would lose the dismissal delegate's group.
-    guard
-      !desired.contains(where: { item in
-        guard let nav = modals.navigation[item.group] else { return false }
-        return nav.isBeingDismissed && modals.dismissalOwners[item.group] != nil
-          || (item.presentation == .inspector && nav.transitionCoordinator?.isInteractive == true)
-      })
-    else { return }
+    if desired.contains(where: { item in
+      guard let nav = modals.navigation[item.group] else { return false }
+      return nav.isBeingDismissed && modals.dismissalOwners[item.group] != nil
+        || (item.presentation == .inspector && nav.transitionCoordinator?.isInteractive == true)
+    }) {
+      return
+    }
     // UIKit fixes the presentation style at presentation time. Rebuild the
     // affected chain on a size class change, retaining its visit controllers.
     var desiredGroups = Set<UInt32>()
@@ -527,9 +527,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         }
       }
       nav.isModalInPresentation = item.entries.contains { $0.backGuarded }
-      switch item.presentation {
-      case .fullscreen:
-        if registered == nil {
+      if registered == nil {
+        if item.presentation == .fullscreen {
           // UIKit removes the presenting view for fullScreen. The route paints
           // its own scrim, so the controller behind that paint must stay clear.
           let overlay = item.entries.first.map { needsFullscreenBackdrop(self, $0.node) } ?? false
@@ -538,9 +537,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             content.backgroundColor = .clear
             content.isOpaque = false
           }
-        }
-      default:
-        if registered == nil, let root = item.entries.first {
+        } else if let root = item.entries.first {
           nav.modalPresentationStyle = routeSheetStyle(self, root.route)
           if let sheet = nav.sheetPresentationController {
             configureSheetDetents(
@@ -643,13 +640,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   #endif
   private func reconcileAfterModalRetirement() {
     guard snapshot != nil, !installing else { return }
-    if modals.needsEntryReconcile {
-      modals.needsEntryReconcile = false
-      reconcileEntriesWithoutAnimation()
-    } else {
-      presentWaitingModals()
-    }
-    retryPendingDialogs()
+    defer { retryPendingDialogs() }
+    guard modals.needsEntryReconcile else { return presentWaitingModals() }
+    modals.needsEntryReconcile = false
+    reconcileEntriesWithoutAnimation()
   }
   /// Presents the snapshot's modal groups UIKit has not presented in their place: after a
   /// presenter's transition ends or its view enters a window.
@@ -719,7 +713,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modals.dismissalOwners[group] = (entry.visit, entry.node, generation)
     let coordinator = controller.presentedViewController.transitionCoordinator
     coordinator?.animate(alongsideTransition: nil) { [weak self, weak controller] context in
-      if context.isCancelled, let controller { self?.cancelledSheetDrag(controller) }
+      guard context.isCancelled, let controller else { return }
+      self?.cancelledSheetDrag(controller)
     }
   }
 

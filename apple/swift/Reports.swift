@@ -225,10 +225,9 @@ extension SessionView: UIScrollViewDelegate {
       guard let self, let scroll else { return }
       self.reports.settleWork.removeValue(forKey: id)
       if abs(mainAxis(scroll).offset - target) > 0.5 {
-        self.scheduleProgrammaticSettle(id, scroll)
-      } else {
-        self.flushSkipped(scroll)
+        return self.scheduleProgrammaticSettle(id, scroll)
       }
+      self.flushSkipped(scroll)
     }
     reports.settleWork[id] = item
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: item)

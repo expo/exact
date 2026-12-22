@@ -183,12 +183,10 @@ extension SessionView {
           #endif
           if retry {
             nextOpenFrame = opening
-            take()
-          } else {
-            opening.finish(.refused(message))
-            refuse(message)
+            return take()
           }
-          return
+          opening.finish(.refused(message))
+          return refuse(message)
         }
       #endif
       settleSheetReturn(self, false)
