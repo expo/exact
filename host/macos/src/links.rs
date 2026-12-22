@@ -338,9 +338,9 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
              let setAppScrollInteractive = exact_session_scroll_interactive\n"]);
 
     let prefix = selected.session_prefix();
-    let submit = shown && selected.field;
-    swift_sources!(header; submit => [&format!("bool {prefix}submit(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n")]);
-    swift_sources!(swift; submit => [&format!(r#"func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {{
+    let field = shown && selected.field;
+    swift_sources!(header; field => [&format!("bool {prefix}submit(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n")]);
+    swift_sources!(swift; field => [&format!(r#"func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {{
   postShownInput(session, target, snapshot) {{ {prefix}submit(session, &$0, $1, &$2) }}
 }}
 "#)] else "@inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }\n");
@@ -348,16 +348,9 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
         else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
 
     // The inputs piece keeps the site for a plan update that adds a handler.
-    let submit =
-        selected.field_submit || (selected.field && selected.archive_plan.piece == "inputs");
-    let installers = [
-        selected.field,
-        submit,
-        selected.field_keys,
-        selected.hover,
-        false,
-    ]
-    .map(|enabled| enabled && shown && !selected.worker_engine);
+    let submit = selected.field_submit || (field && selected.archive_plan.piece == "inputs");
+    let installers = [field, submit, selected.field_keys, selected.hover, false]
+        .map(|enabled| enabled && shown && !selected.worker_engine);
     exact_apple_tool::build::emit_installers(header, swift, prefix, false, installers);
 
     swift.push_str(
