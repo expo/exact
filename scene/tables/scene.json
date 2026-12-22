@@ -1,5 +1,5 @@
 {
-  "version": 222,
+  "version": 224,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -3154,7 +3154,7 @@
           "u32",
           [
             0,
-            36
+            37
           ],
           "0 none, otherwise 1 + index in kernel MATERIALS"
         ],
@@ -3195,6 +3195,12 @@
         [
           "tint_dark",
           "u32"
+        ],
+        [
+          "blur_radius",
+          "f32",
+          "finite_nonneg",
+          "progressive-blur maximum radius in points at the top; unset or 0 uses 16"
         ]
       ],
       "raises": {
@@ -5653,8 +5659,8 @@
   },
   "audio_version_bit": 65536,
   "hatches_version_bit": 131072,
-  "native_version": 295,
-  "admission_version": 296,
+  "native_version": 297,
+  "admission_version": 298,
   "field_traits": {
     "content": [
       [
@@ -6312,8 +6318,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 297,
-  "admission_vector_version": 298,
+  "native_vector_version": 299,
+  "admission_vector_version": 300,
   "vector_kinds": [
     {
       "name": "Svg",

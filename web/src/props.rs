@@ -136,6 +136,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
         P::GlassGroup => Inert("a glass group draws nothing and changes no layout off Apple hosts"),
+        P::ProgressiveBlurRadius => Inert("the browser draws no progressive backdrop blur"),
         P::SafeAreaExtend => Inert("the browser paints the image within its authored box"),
         P::Loading => Attribute("loading", Printer::String, Target::Image),
         P::Fetchpriority => Attribute("fetchpriority", Printer::String, Target::Image),
@@ -693,7 +694,7 @@ fn attribute_with_plan(
         Disposition::Elsewhere(_) | Disposition::Inert(_)
     ) || id == PropId::ScrollDocument && value.as_bool() == Some(false)
         || id == PropId::BackgroundMaterial
-            && matches!(value.as_str(), Some("glass" | "sidebar" | "none"))
+            && matches!(value.as_str(), Some("glass" | "sidebar" | "none" | "progressive-blur"))
     {
         return Ok(String::new());
     }
@@ -972,7 +973,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::BackgroundMaterial {
         crate::expr::finite(plan, code, scope, &mut |value| match value.as_str() {
-            Some("glass" | "sidebar" | "none") => Ok(String::new()),
+            Some("glass" | "sidebar" | "none" | "progressive") => Ok(String::new()),
             _ => Err("use an authored background-color for the web surface".into()),
         })?;
         return Ok("...{}".into());
