@@ -60,4 +60,5 @@ test "the die rolls until it is stopped, and the same seed rolls the same":
   rotation of its 31 bits; both keep 1 … 2^31 − 2 in range. Two stirs scatter the seed and
   three the count, so consecutive counts give unrelated draws.
 - A second stream takes a second seed: `roll(time.seed + 1, k, n)`.
-- A game's dice, not a secret: that is `crypto.getRandomValues` in a source.
+- These rolls suit a game's dice, not a secret. For a secret, use a random value from
+  [a function in `app.ts`](random-and-shuffle.md).

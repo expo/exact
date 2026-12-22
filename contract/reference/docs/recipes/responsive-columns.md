@@ -38,16 +38,17 @@ component Board:
 ```contract-test
 test "three columns sit side by side on a wide window":
   size 1000x700
-  expect tree has "column-done"
+  expect layout "column-done" left == 672
 
 test "they stack on a phone":
   size 390x844
-  expect tree has "column-done"
+  expect layout "column-done" left == 16
 ```
 
 - `flex="1 1 280px"`: as many 280-point columns as fit share the width; a phone
   shows one per line. Else read `exactViewport`'s `width`.
 - A list beside its detail when wide: the [list and detail starter](../patterns/list-detail/app.contract) (`contract vocab list-detail`).
+  iOS and Linux refuse it as written.
 - Sideways on a phone: a `scroll overflow-x="scroll"` of fixed-width columns, never
   squeezed ones.
 - `flex="1 1 12rem"`: a `rem` basis grows with the text size, so at the largest the
@@ -55,7 +56,7 @@ test "they stack on a phone":
 
 ## Paging columns
 
-For paging on iOS, group cards into rows and put `reachend=` on a
+For paging on iOS, Android and Linux, group cards into rows and put `reachend=` on a
 `list virtualized=true` with one direct keyed `for`. See the
 [long list recipe](long-lists.md). A plain scroller has no collection edges.
 Use `scroll=` on it to read offsets.

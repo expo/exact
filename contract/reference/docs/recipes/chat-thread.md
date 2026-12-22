@@ -107,5 +107,5 @@ test "a send lands":
 ```
 
 - `interactive-widget` keeps the composer over the keyboard; Send keeps it up.
-- A send scrolls to the end; `scrollFollowEnd` follows only from there. Paging: [chat pattern](../patterns/chat/app.contract) (`contract vocab chat`).
+- A send scrolls to the end; `scrollFollowEnd` follows only from there.
 - `pre-wrap` keeps line breaks; `break-word` breaks a URL. Yours: no name; groups name others'.

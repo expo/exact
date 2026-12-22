@@ -73,7 +73,7 @@ test "stop banks the time, and reset clears it":
 ```
 
 - Store dates (`time.epochAtZero + performanceNow()`), never `performanceNow()`: after a relaunch
-  a stored one is a moment in 1970 and the elapsed time goes negative. Time spent before a pause
+  a stored one counts from the wrong moment and the timer shows decades. Time spent before a pause
   is a duration (`banked`), safe to keep.
 - Read `performanceNow()` in the action itself, not the `now` the timer last wrote, which can be
   250 ms old.

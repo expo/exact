@@ -2,10 +2,10 @@
 
 # Recipe: tabs
 
-Give an app native tabs that each keep their own stack, or draw your own tab bar over the routes.
+Give an app tabs that each keep their own stack, or draw your own tab bar over the routes.
 
-[The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives native tabs with separate stacks: iOS's bar, a sidebar on iPad and
-wide Mac/web windows.
+[The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives tabs with separate stacks. iPhone and iPad draw a native tab bar. The Mac draws a segmented
+control when the buttons have no styles of their own. The web draws the row as you write it.
 
 On iPhone with iOS 26 or later, set `tab-bar-minimize="on-scroll-down"` on
 the root `row role="tablist"` to shrink the native bar as the user scrolls

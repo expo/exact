@@ -71,14 +71,15 @@ test "search, open a note, swipe to delete":
   expect tree missing "note-2"
 ```
 
-- `delete=` on a row is its swipe to delete (iOS: UIKit's); `disabled` keeps the row from
+- `delete=` on a row is its swipe to delete; `disabled` keeps the row from
   deleting. A test taps `"<row testId>-delete"`; other actions: `contract vocab swipe`.
 - The swipe deletes without asking (as Mail); a detail screen's Delete asks first
   (`contract vocab confirm`).
-- The empty search field scrolls away on iOS, as UIKit's does; `position="sticky" top=0`
-  on the `input` pins it. Querying a server: `contract vocab search`.
+- On iOS the search field stays visible while the list scrolls. Querying a server:
+  `contract vocab search`.
 - A filter: a `row role="radiogroup"` of `button role="radio"`
-  ([a remembered setting](persisted-setting.md)): a segmented control, unless you paint them.
+  ([a remembered setting](persisted-setting.md)): a segmented control on iOS and macOS,
+  unless you paint them.
 - The list runs under the bar and under a row of only controls pinned beside it (a
   composer), blurred as iOS does. A caption or a filled row there stops the rows in a hard
   line (`lower-list-beside-fixed`): put it in a section's `header` or `footer`.

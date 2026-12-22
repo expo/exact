@@ -77,7 +77,3 @@ test "the header names the chat; each day opens with its pill":
 - A photo: `image "assets/ada.jpg"`, fixed `width` and `height`, `border-radius` half of it.
 - The pill is the row root's first child, not its sibling ([long lists](long-lists.md)).
   Tick `now` as the [dates recipe](dates-and-days.md) does to pass midnight.
-- A time on a bubble's last line: in a `box position="relative"`, end the text with a
-  hidden run, `` text `  ${m.time}` opacity=0 aria-hidden="true" ``, and draw the time
-  `position="absolute" right=8 bottom=4`; in a `direction="rtl"` box `left=8`, the run
-  led by U+200F. A full last line pushes it down.

@@ -98,8 +98,10 @@ test "Save waits for a name, saying why; Enter saves":
   expect state saved == true
 ```
 
-- Leave a field in a grouped row unsaid: each platform draws its own, as it does a switch, a
+- Leave a field in a grouped row unsaid: iOS and macOS draw their own, as they do a switch, a
   date picker and a menu (`select` of `option "Metric" value="metric"`).
+- Android draws the text fields but not the switch, date picker or `select` yet, although
+  `exact check android` passes.
 - On iOS and macOS, Quantity is an editable field without a stepper. To enforce
   the range, parse the text with `parseNumber` and check for a whole number from
   1 to 99. For plus and minus buttons, see `contract vocab stepper`.

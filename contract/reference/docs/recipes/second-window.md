@@ -54,8 +54,8 @@ What to know:
 - **Names.** Empty, `_self`, `_parent` and `_top`, in any case, navigate in
   place. `_blank` requests a new unnamed window on each press. A literal name
   that starts with `_` and is no keyword, or is `window-<n>` (the agent's label
-  for a window with no name), is refused; a bound one that starts with `_` acts
-  as `_blank`.
+  for a window with no name), is refused; a bound one that starts with `_`
+  navigates in place.
 - **iPad.** The link above runs `follow` and opens New Message in the
   current window. To request a second scene, replace the link with a button
   whose action calls `openWindow("/compose")`. A standalone iOS app built

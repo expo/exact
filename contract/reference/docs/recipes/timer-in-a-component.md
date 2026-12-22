@@ -14,7 +14,8 @@ initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
 
-Here, the button starts the charge, and a second press pauses it.
+Here, the button starts the charge, and a second press pauses it. Android does not draw
+the `progress` bar yet.
 
 ```contract
 component App:

@@ -128,7 +128,7 @@ column navigationKey=`${e.id}` navigationScroll="note-list" position="absolute" 
 ```
 
 The sheet: `navigationPresentation="modal"`; its Cancel's `id` is the root's `navigationBack`,
-which a swipe down presses. On the web: a dialog, its actions below.
+which a swipe down presses. On the web it is a dialog with the same header row.
 
 <!-- check: route add -->
 ```contract
@@ -184,9 +184,10 @@ test "add, open, delete after asking":
 - A run (a workout, a quiz) has one exit that ends it or asks; no Back leaves it running.
 - An unmatched location offers home (`notfound`, which the web needs to build a page for
   an unknown URL); a missing detail says so.
-- `link href="#tags"` scrolls to `id="tags"` once data lands.
+- To jump to an element, call `scrollIntoView("tags")` in an action.
 
 ## A screen open twice
 
-A screen as a component, `Finder(entry=e)` (`props entry: Entry`), has `state` per
-entry, gone when it pops; resources, mutations and tasks are the root's.
+A screen as a component, `component Finder(entry: Entry):` used as `Finder(entry=e)`, has
+`state` per entry, gone when it pops. In this loop, resources, mutations and tasks belong
+to the root.

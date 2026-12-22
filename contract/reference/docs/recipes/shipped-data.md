@@ -34,10 +34,10 @@ file can be up to 16 MiB. The build refuses unknown and duplicate JSON keys.
 ```
 
 - Share static data across `.contract` files via `use cities from "./cities.contract"`.
-- To transform or index the JSON in TypeScript, use `import cities from './cities.json'` in
-  `app.ts`. It needs no grant.
-- A file read by path at run time (large, binary, or opened by a native module) is
-  app.json's `host.ios.resources` (and `.macos`), read with `fs.read bundle:/Resources/…`
-  ([files and grants](files-and-grants.md)). Its `from` is a directory of its own
-  (`data-files/`), never one Exact owns: `assets/` `deck/` `gpu/` `fonts/` `strings/`
-  `web/` `apple/` `linux/` `src/` `data/` `modules/` `node_modules/` `target/` `dist/`.
+- To transform or index the data in TypeScript, pass it to a function in `app.ts`:
+  `resource names = cityNames(cities) as shape string[] else empty()`. It needs no grant. The
+  web refuses a function that imports the JSON file itself.
+- For a file that a native module opens at run time, list it in `host.ios.resources` or
+  `host.macos.resources` in `app.json` and read it in Swift with `Bundle.main`
+  ([files and grants](files-and-grants.md)). `from` is any file or folder in the app except
+  secrets and signing keys.

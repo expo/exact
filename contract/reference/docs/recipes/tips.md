@@ -1,14 +1,10 @@
-<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
-
 # Recipe: a tip that teaches a control
 
-Show a one-time tip that teaches a control, with TipKit on iOS, iPadOS and macOS.
+Declare a tip that names a control's use and says when its lesson is done.
 
-`exact check` accepts this app for iOS, Android and macOS. The web and Linux refuse it.
-
-A tip names a control's use the first time the person sees it, and goes away for good once
-they have used it. Write what the tip says and
-when its lesson is done; the platform decides when it shows, draws it, and remembers.
+No Exact 3 host shows a tip yet. `exact check` checks the attributes for iOS, Android and
+macOS, and the app runs without the tips. The web and Linux refuse them. Put anything the
+person needs in the screen itself.
 
 ```contract
 routes nav:
@@ -34,20 +30,10 @@ component App:
               text "Save"
 ```
 
-- **`tip` is the title, and the element's `id` names it.** TipKit remembers the tip by the id
-  across launches and languages, so give each tipped element one that stays the same;
-  the build refuses a `tip` without one. `tipMessage` is the line under the title and
-  `tipImage` a symbol beside it (`symbol:<role>` or `symbol:sf/<name>`). Write the words with
-  `t()` to translate them, as any other text.
+- **`tip` is the title, and the element's `id` names it.** Give each tipped element an `id`
+  that stays the same across versions; the build refuses a `tip` without one. `tipMessage` is
+  the line under the title and `tipImage` a symbol beside it (`symbol:<role>` or
+  `symbol:sf/<name>`). Write the words with `t()` to translate them, as any other text.
 - **`tipDone` is the lesson done.** Here pressing Filter is what its tip teaches, so the
-  pressed state is its `tipDone`. Once true, the tip is retired for good, even when the
-  value turns false again or the app relaunches. Without it, the tip stays until the person
-  closes it.
-- **When it shows is the platform's.** A tip shows while its control is on screen and
-  nothing covers it, one at a time in the order they are written, and not again after the
-  person closes it. Bind `tip` to `""` until it should be offered at all (after the third
-  launch, once a list has rows): an empty title is no tip.
-- **A header's button keeps its tip.** Where the navigation bar (iOS) or the window's
-  toolbar (macOS) draws the button, the tip points at that item.
-- Tips carry nothing the person needs (HIG, Offering help). Android has no tip system and shows
-  none, so put anything essential in the screen itself.
+  pressed state is its `tipDone`.
+- Bind `tip` to `""` until it should be offered at all: an empty title is no tip.

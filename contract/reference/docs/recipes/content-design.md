@@ -11,20 +11,20 @@ but refuses the timer's `RoundButton`. Linux refuses both.
   dark-aware); **the content is yours:** rows, grouping, where actions sit. The screen's
   purpose gets a focal point: large type, a fill (the accent or a system colour), room.
 - **Emphasis is a part, not paint on a control.** A `background-color`, `border` or
-  `font-size` on a `button` makes it your own box; the parts keep a button's semantics, a
-  44-point target and legible ink. `contract vocab <Part>` gives each one's props and a call to paste:
-  `RoundButton`, `AnswerTile`, `SummaryCard`, `RingProgress`, `StatBar`, `RowText`, `Badge`,
-  `DoneMark`, `EmptyState`. `RoundButton` keeps an 80 px circle (about 7 characters)
-  and its title the default body size at every text size, as the Clock's. For more words or a
-  width that grows with text, use `button buttonStyle="filled"`.
+  `border-radius` on a `button` makes it your own box. `RoundButton` and `AnswerTile` keep a
+  button's semantics, a target over 44 points and legible ink. `contract vocab <Part>` gives a
+  part's props and a call to paste, and [the controls reference](../../../../docs/site/pages/controls.md)
+  lists the hosts that accept each part. `RoundButton` keeps an 80 px circle (about 7
+  characters) and its title the default body size at every text size, as the Clock's. For more
+  words or a width that grows with text, use `button buttonStyle="filled"`.
 - **A status is a `Badge`** ("Full" beside the title). **An action that can't be taken is
   disabled with its reason** under it (`disabled=full`; in a grouped list, the section's
   `footer`), never left enabled to refuse after the tap.
 - **A wide window gets the composition the content wants.** One number and its actions (a
   tracker, a timer): a focused column, centred, with a `max-width`. A list and its detail, or a
-  dashboard of cards (the hero leads, `contract vocab dashboard`): two columns (`flex="1 1 320px"` in a
+  dashboard of cards: two columns (`flex="1 1 320px"` in a
   wrapping row).
-- **A value is shown once:** a `SummaryCard`'s number with a second, larger copy beside it is a slip.
+- **A value is shown once:** a card with a number and a second, larger copy beside it is a slip.
 
 The centred column
 grows with the root font. A long [readout](numeric-readout.md) ends in an

@@ -6,8 +6,9 @@ Pass values to a function in `app.ts`, and choose where an app keeps settings, f
 
 A named function in `app.ts` receives exactly the arguments in its Contract
 call. To keep a small value across launches, mark root state with `persist`
-and pass the value to the function. On iOS and Android, set `app.id` in
-`app.json` and keep each encoded value within 256 KiB.
+and pass the value to the function. Set `app.id` in
+`app.json`. Keep each encoded value within 256 KiB on iOS, Android and macOS,
+or 65,536 UTF-16 code units on the web. Linux does not save it.
 
 ```contract
 component Journal:
@@ -29,7 +30,7 @@ export function summarize(draft: string): string {
 
 This example needs no grant. Use a literal `export const grants` in
 `app.ts` for capabilities the host supplies, such as `clock` for
-`Date.now()` on native hosts. Put each grant on its own line.
+`Date.now()`. Put each grant on its own line.
 
 ## Choose where to keep data
 

@@ -6,9 +6,9 @@ Open a sheet from a row with that row's own values, then save or cancel the edit
 
 `exact check` accepts this app for the web, iOS, Android and macOS. Linux refuses it.
 
-A row that opens its item's sheet is a `link`: a tap, a deep link and Back arrive at
-`follow`, which runs nothing of the row's, so an action that fills a draft (`openEdit`)
-never runs and the sheet shows the last draft. Make the form a child whose states start
+A row that opens its item's sheet is a `link`: a tap, a deep link and the browser's Back
+arrive at `follow`, which runs none of the row's own actions. An action that fills a draft
+(`openEdit`) never runs, so the sheet shows the last draft. Make the form a child whose states start
 from the item when its route shows it; the item's `key` makes it again for another item.
 The child's root is the route (`navigationKey` is the entry's id, passed in), so its
 `header` is the route's first child: iOS draws it as the sheet's bar.

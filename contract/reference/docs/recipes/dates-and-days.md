@@ -75,7 +75,7 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - A derive of the clock doesn't update by itself: keep the time in state a
   `task … every` writes; `performanceNow()` is 0 at each launch.
 - `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, offset,
-  mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Tomorrow` or `Mar 14, 2026`;
+  mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Yesterday`, `Tomorrow` or `Mar 14, 2026`;
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.

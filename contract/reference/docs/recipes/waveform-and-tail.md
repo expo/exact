@@ -59,10 +59,10 @@ test "a note shows its waveform, its duration and its tail":
 ```
 
 - One `path` per waveform is one node to lay out and paint, where 40 boxes are 40; the
-  row's height stays its own, so a virtualized list measures it before it draws.
+  row's height stays its own.
 - Shape the path once, in app.ts, when the note loads; the view does no arithmetic.
 - The tail is a second `svg` beside the bubble, whose corner on that side is nearly square
   (`4px`), so the two meet without overlapping. Theirs: the `svg` before the bubble, the small corner bottom-left,
-  and `transform="translate(8, 0) scale(-1, 1)"` on the `path`, which keeps it in the viewBox.
+  and the mirrored path `M8 0 C8 6 6 11 0 13 H8 Z`.
 - iOS, Android and macOS refuse a role such as `-exact-fill` as an `svg` paint. Use a colour, or
   `light-dark(light, dark)` to follow dark mode. The bubble uses the same pair as its tail.
