@@ -119,6 +119,7 @@ struct ExactSceneEntry {
   var route: UInt32 = 0
   var presentation: UInt32 = 0
   var column: UInt32 = 0
+  var modal_group: UInt32 = 0
 }
 struct ExactSceneAuthored {
   var node: UInt32
@@ -484,6 +485,7 @@ final class SessionView: UIView {
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
   func applyLabel(_ label: UILabel, _ id: UInt32) { label.text = snapshot?.text(id) }
+  func applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
   func controlFace(_ id: UInt32) {}
   func vectorFace(_ id: UInt32) {}
   func hrefFace(_ id: UInt32) {}
@@ -506,6 +508,24 @@ struct ReadoutApplierProbeMain {
   static func main() {
     var failures: [String] = []
     func check(_ ok: Bool, _ msg: String) { if !ok { failures.append(msg) } }
+
+    do {
+      let host = SessionView(frame: .zero)
+      let scene = Snapshot()
+      host.snapshot = scene
+      scene.nodes = [
+        1: ExactSceneNode(node: 1, y: 62), 2: ExactSceneNode(node: 2, x: 8, y: 34),
+        3: ExactSceneNode(node: 3, y: 5), 4: ExactSceneNode(node: 4, x: 2),
+      ]
+      scene.parents = [4: 3, 3: 2, 2: 1]
+      host.controllers[1] = UIViewController()
+      host.entryByNode[4] = ExactSceneEntry(visit: 1, node: 4, outlet: 1)
+      check(
+        host.placement(4)?.1.origin == CGPoint(x: 10, y: 39),
+        "a nested page lost its panel offsets or counted its outlet twice")
+      host.entryByNode[4]?.modal_group = 1
+      check(host.placement(4)?.1.origin == CGPoint(x: 2, y: 0), "a sheet inherited panel offsets")
+    }
 
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let host = SessionView(frame: window.bounds)
