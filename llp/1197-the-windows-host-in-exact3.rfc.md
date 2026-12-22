@@ -6173,9 +6173,11 @@ of UTF-8 including four bytes per name. Above either limit, show
 no partial list. Keep the names and directory handle in the host.
 Explain that **Open note** reads the current file at that name.
 Offer neither preview nor creation. Only on that explicit command,
-resolve a canonical decimal index in the original list and read
-the selected child under the same limits as text search. Verify
-this snapshot before editing and start at the top of the file.
+resolve a canonical decimal index in the original list. Read that
+single child on the document worker under the 16 MiB editor limit,
+including the signature. State the limit beside the results. Retain
+the handle through both identity and content checks below. Start
+at the top of the file.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.
