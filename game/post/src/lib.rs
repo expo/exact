@@ -373,6 +373,20 @@ fn shader_stage<const DEPTH: bool>(number: usize, function: &str, copied: bool) 
     ])
 }
 
+/// Whether an effect's WGSL holds `name`. It is decided at build, so that a game
+/// links the shared functions only for an effect that names them. The first letter of
+/// `name` comes in it once, so no other match starts within one that fails.
+#[cfg(not(exact_baked_shaders))]
+const fn names(wgsl: &[u8], name: &[u8]) -> bool {
+    let (mut at, mut same) = (0, 0);
+    while at < wgsl.len() && same < name.len() {
+        let next = wgsl[at] == name[same];
+        at += (next || same == 0) as usize;
+        same = if next { same + 1 } else { 0 };
+    }
+    same == name.len()
+}
+
 /// `before`, the effect's number, then `after`: a name in the post shader.
 fn numbered(before: &str, number: usize, after: &str) -> String {
     data::text(&[before, &data::decimal(number as u64), after])
@@ -411,6 +425,9 @@ pub struct Post {
     views: KeyMap<u32, ViewState>,
     geometry: Option<GeometryId>,
     seed: Option<PostSeed>,
+    /// `world.wgsl`, once a registered effect names one of its functions.
+    #[cfg(not(exact_baked_shaders))]
+    world: &'static str,
 }
 
 impl Post {
@@ -426,6 +443,8 @@ impl Post {
             views: KeyMap::new(),
             geometry: None,
             seed: None,
+            #[cfg(not(exact_baked_shaders))]
+            world: "",
         }
     }
 
@@ -500,6 +519,10 @@ impl Post {
         }
         if E::TIME {
             self.time = Some(&TIME);
+        }
+        #[cfg(not(exact_baked_shaders))]
+        if const { names(E::WGSL.as_bytes(), b"post_world_") } {
+            self.world = include_str!("world.wgsl");
         }
         self.entries.push(Entry::new::<E>());
     }
@@ -701,6 +724,8 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
 }
 "#,
         );
+        #[cfg(not(exact_baked_shaders))]
+        source.push_str(self.world);
         #[cfg(not(exact_baked_shaders))]
         if MULTI {
             source.push_str("@group(2) @binding(2) var post_extra_0: texture_2d<f32>;\n");

@@ -21,35 +21,15 @@ fn cs_apply(colour: vec4f, factor: f32, id: u32) -> vec4f {
     return vec4f(c, colour.a);
 }
 
-fn cs_cross4(a: vec4f, b: vec4f, c: vec4f) -> vec4f {
-    return vec4f(
-        dot(a.yzw, cross(b.yzw, c.yzw)),
-        -dot(a.xzw, cross(b.xzw, c.xzw)),
-        dot(a.xyw, cross(b.xyw, c.xyw)),
-        -dot(a.xyz, cross(b.xyz, c.xyz)),
-    );
-}
-
-fn cs_project(p: vec4f, row: vec4f) -> vec3f {
-    let q = select(p, -p, dot(row, p) < 0.0);
-    return q.xyz / max(abs(q.w), 1e-6) * select(1.0, -1.0, q.w < 0.0);
-}
-
-fn cs_world(m: mat4x4f, uv: vec2f, z: f32) -> vec3f {
-    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let p = cs_cross4(m[0] - ndc.x * m[3], m[1] - ndc.y * m[3], m[2] - z * m[3]);
-    return cs_project(p, m[3]);
-}
-
 fn cs_ign(px: vec2f) -> f32 {
     return fract(52.9829189 * fract(dot(floor(px), vec2f(0.06711056, 0.00583715))));
 }
 
 fn cs_cam(m: mat4x4f) -> CsCam {
-    let p_near = cs_project(cs_cross4(m[0], m[1], m[2] - m[3]), m[3]);
-    let p_mid = cs_project(cs_cross4(m[0], m[1], m[2] - 0.5 * m[3]), m[3]);
+    let p_near = post_world_divide(post_world_meet(m[0], m[1], m[2] - m[3]), m[3]);
+    let p_mid = post_world_divide(post_world_meet(m[0], m[1], m[2] - 0.5 * m[3]), m[3]);
     let fwd = normalize(p_mid - p_near);
-    let eye_h = cs_cross4(m[0], m[1], m[3]);
+    let eye_h = post_world_meet(m[0], m[1], m[3]);
     let is_persp = abs(eye_h.w) > 1e-6;
     let eye = eye_h.xyz / select(1.0, eye_h.w, is_persp);
     let ref_pt = select(p_mid, eye, is_persp);
@@ -90,7 +70,7 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let size = vec2f(full_size);
     let inv_size = vec2f(1.0) / max(size, vec2f(1.0));
     let uv0 = (vec2f(px) + 0.5) * inv_size;
-    let pos = cs_world(m, uv0, d0);
+    let pos = post_world_at(m, uv0, d0);
     let z_lin = cs_linear_z(pos, d0, cam);
 
     let raw_sun = cs_param(id, 0u).xyz;
@@ -121,10 +101,10 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let du = textureLoad(post_depth, px_u, 0);
     let dd = textureLoad(post_depth, px_d, 0);
 
-    let pl = cs_world(m, (vec2f(px_l) + 0.5) * inv_size, dl);
-    let pr = cs_world(m, (vec2f(px_r) + 0.5) * inv_size, dr);
-    let pu = cs_world(m, (vec2f(px_u) + 0.5) * inv_size, du);
-    let pd = cs_world(m, (vec2f(px_d) + 0.5) * inv_size, dd);
+    let pl = post_world_at(m, (vec2f(px_l) + 0.5) * inv_size, dl);
+    let pr = post_world_at(m, (vec2f(px_r) + 0.5) * inv_size, dr);
+    let pu = post_world_at(m, (vec2f(px_u) + 0.5) * inv_size, du);
+    let pd = post_world_at(m, (vec2f(px_d) + 0.5) * inv_size, dd);
 
     let use_left = dl > 1e-5 && (dr <= 1e-5 || abs(d0 - dl) < abs(dr - d0));
     let use_up = du > 1e-5 && (dd <= 1e-5 || abs(d0 - du) < abs(dd - d0));
@@ -133,7 +113,7 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let n_raw = cross(dpx, dpy);
     let n_len = length(n_raw);
     var n_geom = select(vec3f(0.0, 1.0, 0.0), n_raw / max(n_len, 1e-8), n_len > 1e-8);
-    let view_vec = normalize(cs_world(m, uv0, 1.0) - cs_world(m, uv0, 0.5));
+    let view_vec = normalize(post_world_at(m, uv0, 1.0) - post_world_at(m, uv0, 0.5));
     if (dot(n_geom, view_vec) < 0.0) {
         n_geom = -n_geom;
     }
@@ -165,7 +145,7 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
         if (sd <= 1e-5) {
             continue;
         }
-        let ps = cs_world(m, (vec2f(spx) + 0.5) * inv_size, sd);
+        let ps = post_world_at(m, (vec2f(spx) + 0.5) * inv_size, sd);
         let delta = dot(ray_world - ps, cam.fwd);
         if (delta > 0.002 && delta < thickness) {
             let border = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
@@ -215,7 +195,7 @@ fn cs_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let cam = cs_cam(m);
     let inv_size = vec2f(1.0) / max(vec2f(full_size), vec2f(1.0));
     let uv0 = (vec2f(px) + 0.5) * inv_size;
-    let z_0 = cs_linear_z(cs_world(m, uv0, d0), d0, cam);
+    let z_0 = cs_linear_z(post_world_at(m, uv0, d0), d0, cam);
     let sigma = cs_sigma(z_0, cam);
 
     let half_size = vec2i(textureDimensions(post_extra_0));

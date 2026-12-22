@@ -37,40 +37,20 @@ fn ao_apply(colour: vec4f, factor: f32, id: u32) -> vec4f {
     return vec4f(c, colour.a);
 }
 
-// Keep the entry point and its callees within four levels. Deeper calls
-// in these passes can crash a mobile Vulkan compiler (LLP 1232.003 D2).
-fn ao_cross4(a: vec4f, b: vec4f, c: vec4f) -> vec4f {
-    return vec4f(
-        dot(a.yzw, cross(b.yzw, c.yzw)),
-        -dot(a.xzw, cross(b.xzw, c.xzw)),
-        dot(a.xyw, cross(b.xyw, c.xyw)),
-        -dot(a.xyz, cross(b.xyz, c.xyz)),
-    );
-}
-
-fn ao_project(p: vec4f, row: vec4f) -> vec3f {
-    let q = select(p, -p, dot(row, p) < 0.0);
-    return q.xyz / max(abs(q.w), 1e-6) * select(1.0, -1.0, q.w < 0.0);
-}
-
-fn ao_world(m: mat4x4f, uv: vec2f, z: f32) -> vec3f {
-    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let p = ao_cross4(m[0] - ndc.x * m[3], m[1] - ndc.y * m[3], m[2] - z * m[3]);
-    return ao_project(p, m[3]);
-}
-
 fn ao_ign(px: vec2f) -> f32 {
     return fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
 }
 
+// Keep the entry point and its callees within four levels. Deeper calls
+// in these passes can crash a mobile Vulkan compiler (LLP 1232.003 D2).
 fn ao_cam(m: mat4x4f) -> AoCam {
-    let eye_h = ao_cross4(m[0], m[1], m[3]);
+    let eye_h = post_world_meet(m[0], m[1], m[3]);
     let is_persp = abs(eye_h.w) > 1e-6;
     let eye = eye_h.xyz / select(1.0, eye_h.w, is_persp);
     // Both NDC coordinates vanish at screen centre.
-    let near = ao_cross4(m[0], m[1], m[2] - m[3]);
-    let mid = ao_cross4(m[0], m[1], m[2] - 0.5 * m[3]);
-    let fwd = normalize(ao_project(mid, m[3]) - ao_project(near, m[3]));
+    let near = post_world_meet(m[0], m[1], m[2] - m[3]);
+    let mid = post_world_meet(m[0], m[1], m[2] - 0.5 * m[3]);
+    let fwd = normalize(post_world_divide(mid, m[3]) - post_world_divide(near, m[3]));
     let span = 1.0 / max(length(m[2].xyz), 1e-6);
     let ortho_h = 2.0 / max(length(m[1].xyz), 1e-6);
     return AoCam(eye, fwd, span, ortho_h, select(0u, 1u, is_persp));
@@ -107,7 +87,7 @@ fn ao_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let size = vec2f(full_size);
     let inv_size = vec2f(1.0) / max(size, vec2f(1.0));
     let uv0 = (vec2f(px) + 0.5) * inv_size;
-    let pos = ao_world(m, uv0, d0);
+    let pos = post_world_at(m, uv0, d0);
     let z_lin = ao_linear_z(pos, d0, cam);
 
     let intensity = clamp(ao_param(id, 0u).x, 0.0, 2.0);
@@ -119,7 +99,7 @@ fn ao_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     }
 
     let limit = full_size - vec2i(1);
-    let view_vec = normalize(ao_world(m, uv0, 1.0) - ao_world(m, uv0, 0.5));
+    let view_vec = normalize(post_world_at(m, uv0, 1.0) - post_world_at(m, uv0, 0.5));
 
     let px_l = clamp(px - vec2i(1, 0), vec2i(0), limit);
     let px_r = clamp(px + vec2i(1, 0), vec2i(0), limit);
@@ -130,10 +110,10 @@ fn ao_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let du = textureLoad(post_depth, px_u, 0);
     let dd = textureLoad(post_depth, px_d, 0);
 
-    let pl = ao_world(m, (vec2f(px_l) + 0.5) * inv_size, dl);
-    let pr = ao_world(m, (vec2f(px_r) + 0.5) * inv_size, dr);
-    let pu = ao_world(m, (vec2f(px_u) + 0.5) * inv_size, du);
-    let pd = ao_world(m, (vec2f(px_d) + 0.5) * inv_size, dd);
+    let pl = post_world_at(m, (vec2f(px_l) + 0.5) * inv_size, dl);
+    let pr = post_world_at(m, (vec2f(px_r) + 0.5) * inv_size, dr);
+    let pu = post_world_at(m, (vec2f(px_u) + 0.5) * inv_size, du);
+    let pd = post_world_at(m, (vec2f(px_d) + 0.5) * inv_size, dd);
 
     let use_r = dr > 1e-5 && (dl <= 1e-5 || abs(dr - d0) < abs(dl - d0));
     let use_d = dd > 1e-5 && (du <= 1e-5 || abs(dd - d0) < abs(du - d0));
@@ -148,8 +128,8 @@ fn ao_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
         n = -n;
     }
 
-    let step_x = ao_world(m, uv0 + vec2f(inv_size.x, 0.0), d0) - pos;
-    let step_y = ao_world(m, uv0 + vec2f(0.0, inv_size.y), d0) - pos;
+    let step_x = post_world_at(m, uv0 + vec2f(inv_size.x, 0.0), d0) - pos;
+    let step_y = post_world_at(m, uv0 + vec2f(0.0, inv_size.y), d0) - pos;
     let lx = max(length(step_x), 1e-5);
     let ly = max(length(step_y), 1e-5);
     let meters_per_px = 0.5 * (lx + ly);
@@ -197,7 +177,7 @@ fn ao_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
                 if (sd <= 1e-5) {
                     continue;
                 }
-                let ps = ao_world(m, (vec2f(spx) + 0.5) * inv_size, sd);
+                let ps = post_world_at(m, (vec2f(spx) + 0.5) * inv_size, sd);
                 let delta = ps - pos;
                 let dist = length(delta);
                 if (dist > 1e-4) {
@@ -291,7 +271,7 @@ fn ao_eval(px: vec2i, full_size: vec2i, d0: f32, id: u32, jitter_px: vec2f) -> v
     let cam = ao_cam(m);
     let inv_size = vec2f(1.0) / max(vec2f(full_size), vec2f(1.0));
     let uv0 = (vec2f(px) + 0.5) * inv_size;
-    let z_0 = ao_linear_z(ao_world(m, uv0, d0), d0, cam);
+    let z_0 = ao_linear_z(post_world_at(m, uv0, d0), d0, cam);
     let sigma = ao_sigma(z_0, cam);
 
     let half_size = vec2i(textureDimensions(post_extra_0));

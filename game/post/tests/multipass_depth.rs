@@ -375,8 +375,8 @@ fn full_post() -> Post {
 }
 
 pub(super) const GENERAL_CAMERA: (&str, &str) = (
-    "let fwd = normalize(ao_project(mid, m[3]) - ao_project(near, m[3]));",
-    "let fwd = normalize(ao_world(m, vec2f(0.5), 0.5) - ao_world(m, vec2f(0.5), 1.0));",
+    "let fwd = normalize(post_world_divide(mid, m[3]) - post_world_divide(near, m[3]));",
+    "let fwd = normalize(post_world_at(m, vec2f(0.5), 0.5) - post_world_at(m, vec2f(0.5), 1.0));",
 );
 
 /// Reusable live GPU harness sharing one `WgpuDevice` and one `Renderer` across renders.
@@ -508,12 +508,12 @@ fn multipass_depth_bilateral_silhouettes_fallbacks_and_variance() {
         &[
             GENERAL_CAMERA,
             (
-                "cs_project(cs_cross4(m[0], m[1], m[2] - m[3]), m[3])",
-                "cs_world(m, vec2f(0.5), 1.0)",
+                "post_world_divide(post_world_meet(m[0], m[1], m[2] - m[3]), m[3])",
+                "post_world_at(m, vec2f(0.5), 1.0)",
             ),
             (
-                "cs_project(cs_cross4(m[0], m[1], m[2] - 0.5 * m[3]), m[3])",
-                "cs_world(m, vec2f(0.5), 0.5)",
+                "post_world_divide(post_world_meet(m[0], m[1], m[2] - 0.5 * m[3]), m[3])",
+                "post_world_at(m, vec2f(0.5), 0.5)",
             ),
         ],
     );
