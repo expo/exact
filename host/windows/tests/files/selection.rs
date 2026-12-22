@@ -427,6 +427,80 @@ fn seeded_sizes_round_once_after_summing_only_a_complete_file_range() {
 }
 
 #[test]
+fn seeded_newest_uses_the_displayed_times_until_refresh() {
+    let names = ["A.txt", "B.txt", "C.txt", "D.txt"].map(String::from);
+    let (root, mut app, copied, wait) = listing(&names);
+    let set_time = |index: usize, seconds| {
+        File::options()
+            .write(true)
+            .open(root.path().join(&names[index]))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    let midnight = 1_704_067_200;
+    fs::write(root.path().join("B.txt"), "The longest file").unwrap();
+    for (index, seconds) in [0, midnight, midnight + 3600, midnight + 3600]
+        .into_iter()
+        .enumerate()
+    {
+        set_time(index, seconds);
+    }
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    press(&mut app, "open-1");
+    press(&mut app, "preview");
+    settle(&mut app, &wait);
+    set_time(1, midnight + 86400);
+    press(&mut app, "newest");
+    assert_eq!(
+        app.host.text("content").as_deref(),
+        Some("The longest file")
+    );
+    assert_eq!(app.host.unanswered(), 0);
+    assert!(app.host.text("detail").unwrap().starts_with("B.txt"));
+    assert_eq!(
+        app.host.text("modified-1").as_deref(),
+        Some("2024-01-01 12:00 AM UTC")
+    );
+    assert_eq!(app.host.text("modified-0").as_deref(), Some("Date unknown"));
+    let plain = Held::default();
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Home", plain);
+    key(
+        &mut app,
+        "ArrowDown",
+        Held {
+            shift: true,
+            ..plain
+        },
+    );
+    key(
+        &mut app,
+        "c",
+        Held {
+            control: true,
+            ..plain
+        },
+    );
+    assert_eq!(copied.try_recv().unwrap(), "C.txt\nD.txt");
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    key(&mut app, "Home", plain);
+    assert!(app.host.text("detail").unwrap().starts_with("B.txt"));
+    assert_eq!(
+        app.host.text("modified-1").as_deref(),
+        Some("2024-01-02 12:00 AM UTC")
+    );
+    press(&mut app, "largest");
+    assert!(app.host.find("modified-1").is_none());
+    press(&mut app, "newest");
+    press(&mut app, "newest");
+    key(&mut app, "Home", plain);
+    assert!(app.host.text("detail").unwrap().starts_with("A.txt"));
+}
+
+#[test]
 fn seeded_largest_keeps_name_pages_and_copies_in_display_order() {
     let names: Vec<_> = (0..130).map(|n| format!("File {n:03}")).collect();
     let (root, mut app, receive, wait) = listing(&names);
