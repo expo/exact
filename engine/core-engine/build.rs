@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_apple_markdown)");
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
