@@ -1261,6 +1261,14 @@ in the same action without replacing the editor. When the assignment
 fails admission, name the bound state. Explain that in a display the
 direct assignment must come first.
 
+On a permanent display input, accept a literal boolean for
+`autofocus`. When no other control has focus at startup, request
+the first such input in reading order whose value is true.
+Use the existing field placement to transfer focus only within
+the active window. Do not repeat the request on a redraw or reply.
+[Check](../host/windows/tests/window/fields.rs) Tab after a request,
+two requests, false and a dynamic value.
+
 Allow a keyed change task in that display to reveal a row after a
 resource settles. Accept one `scrollIntoView` command with string or
 number literals, omitted arguments and direct reads of slots or derives.
@@ -6292,6 +6300,12 @@ With `note-search`, start a separate process for **Find in notes**
 (`--find-notes`) or **Open notes folder** (`--notes-folder`).
 Keep the native picker, results and editor in one apartment.
 Read nothing if the user cancels the picker. Follow the selected-document walk in D1.
+Request focus in the search field on each new visit. Enter moves
+to the results before Home and End navigate the list. In pickers
+with a field shortcut, offer the first unmodified Escape after
+the editor and text service decline it outside composition.
+Allow cancellation without accepting any choice. [Check](../host/windows/form/tests/desktop/collection.rs)
+a stale shortcut after Tab and a delayed read after typing.
 
 Accept up to 32 chosen files in one local folder, or let the user
 choose a single folder. List direct names from the pinned directory.
@@ -6305,16 +6319,29 @@ visit. In a larger folder or one without selectable notes,
 **Choose files** closes the results and starts a fresh individual
 picker. Require an explicit choice. Cancellation ends the visit.
 
-Above 32, search names only. List up to 8,192 names and 1 MiB
+Above 32, start with a name search. List up to 8,192 names and 1 MiB
 of UTF-8 including four bytes per name. Above either limit, show
 no partial list. Keep the names and directory handle in the host.
 Explain that **Open note** reads the current file at that name.
-Offer neither preview nor creation. Only on that explicit command,
+Offer neither preview nor creation in that list. For **Open note**,
 resolve a canonical decimal index in the original list. Read that
 single child on the document worker under the 16 MiB editor limit,
 including the signature. State the limit beside the results. Retain
 the handle through both identity and content checks below. Start
 at the top of the file.
+
+When 1 to 32 names match, offer to search inside those notes.
+Filtering alone opens no files. The [Contract](../apps/notes/document/search.contract)
+binds the press to all matching keys, including rows outside the
+viewport. Before opening any child, [validate](../host/windows/form/src/collection.rs)
+the entire group against the complete listing. Require strictly
+increasing original indices. Consume that listing once and keep
+the same directory handle. Open a fresh text search with an empty
+query. Apply the small-folder read limits below. Omit creation,
+another group choice and the file picker in this search. On close,
+allow an outstanding read to finish and stop before the next open.
+[Check](../host/windows/form/tests/desktop/collection.rs) a changed
+filter during a press, the exact opens and a replaced directory.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.
