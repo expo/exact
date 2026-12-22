@@ -516,6 +516,27 @@ MainActor.assumeIsolated {
         && abs(clip.bounds.minY - bounce.y) <= pixel / 2,
       "alignment ended an elastic scroll at \(clip.bounds.origin)")
   }
+  // Zoom makes a toolbar inset fractional. AppKit cancels the animation if aligning the start
+  // again changes even its last digit. A page sized in pixels gives the same numbers on any display.
+  let page = FlippedDocumentView(frame: NSMakeRect(0, 0, 800 * pixel, 600 * pixel))
+  window.contentView!.addSubview(page)
+  page.addSubview(native)
+  for zoom in [0.67, 0.8, 1.1, 1.33] {
+    page.setBoundsSize(NSSize(width: 400 / zoom, height: 300 / zoom))
+    for gap in [0, 0.25, 0.5, 0.8] {
+      native.frame = NSMakeRect(gap / zoom / 2, gap / zoom / 2, 200, 120)
+      native.contentInsets = NSEdgeInsets(top: 52 / zoom, left: 0, bottom: 0, right: 0)
+      native.documentView = FlippedDocumentView(frame: NSMakeRect(0, 0, 200, 300))
+      native.layoutSubtreeIfNeeded()
+      let range = clip.scrollRange
+      clip.scroll(to: CGPoint(x: range.minX, y: range.maxY))
+      clip.alignRevealStart(in: native, range: range)
+      let start = clip.bounds.origin
+      let shown = native.backingAlignedRect(clip.bounds, options: .alignAllEdgesNearest).origin
+      precondition(
+        start == shown, "at \(zoom) and \(gap) pixels the start \(start) aligns to \(shown)")
+    }
+  }
 }
 
 MainActor.assumeIsolated {
