@@ -482,11 +482,16 @@ survives a crash.
 
 ## Run on Android
 
-`exact-game-android` hosts a game in its own Android activity with Vulkan. On a
-Linux or macOS build host (Windows is refused) with `ANDROID_HOME` (NDK and
-`build-tools;37.0.0`), JDK 17 or later, `zip` and the `aarch64-linux-android`
-Rust target installed, run these commands from the root of an engine checkout
-to build the package with the two games it includes, Drift and Grey Box:
+`exact-game-android` hosts a game in its own Android activity with Vulkan.
+Build on Linux or macOS with JDK 17 or later, `zip` and the
+`aarch64-linux-android` Rust target. Set `ANDROID_HOME` to an SDK with
+`platforms;android-36`, `build-tools;37.0.0` and `ndk;27.1.12297006`.
+
+The shader bake requires `spirv-val` from SPIRV-Tools 2025.1. Put it on
+`PATH` or set `EXACT_SPIRV_VAL` to its absolute path.
+
+From the root of an engine checkout, build and install the package with
+Drift and Grey Box, then start Grey Box.
 
 ```sh
 cargo run -p exact-android-tool -- game target/android-game
