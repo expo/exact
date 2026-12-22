@@ -11,7 +11,18 @@ tests need the signed-in desktop and run one at a time. Record
 
 ## Build an app from source
 
-Start with a working app. Each guide includes its build command.
+Run `exact build windows --plan --json` to check packaging offline.
+A successful check can report `state: blocked`. The toolchain has no
+Windows packager. For a plain preview with the Contract compiler and
+the Windows runner, run these commands in your app directory.
+
+```powershell
+contract build app.contract --target windows -o app.plan
+exact-windows app.plan
+```
+
+Apps with native integrations or TypeScript need their own host.
+Each guide below includes the build command.
 
 | App | Edit the interface | Edit the logic |
 | --- | --- | --- |
@@ -1405,6 +1416,13 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+To group files, select a file and press Shift+F10. Choose **Select
+same extension on page**. For example, selecting Walk.md also marks
+Winter.trip.MD. It skips folders, Walk.md.txt and files outside the
+filtered page. A leading dot alone gives no extension. The command
+needs at least two matches. Press Ctrl+C to copy their names in
+list order or Escape to clear the group.
 
 Select a nonempty `.md` file in a name listing. Press Enter to
 preview it and Ctrl+Enter to expand it. Press Ctrl+R for **Reading

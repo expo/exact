@@ -313,6 +313,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Bind the filtered index on the button so Tab also changes the
   target. Use the stable entry key for both reveal and focus.
   Release the selected keys on a filter edit.
+  **Select same extension on page** in the shortcut menu replaces
+  the selection with files on the filtered page that share the
+  selected file’s final extension. Compare the lowercase suffixes
+  after the last dot. Require text before and after that dot and
+  at least two files. Keep the chosen file as the range anchor.
+  [Check a folder, a dotfile and a match outside the viewport](../host/windows/tests/files/selection.rs).
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
