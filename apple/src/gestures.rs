@@ -556,61 +556,22 @@ pub type ExactReorderOffsetEmit = extern "C" fn(ctx: *mut c_void, row_node: u64,
 pub type ExactReorderTargetEmit =
     extern "C" fn(ctx: *mut c_void, list_node: u64, id_ptr: *const u8, id_len: usize);
 
-struct StackBuf {
-    bytes: [u8; 256],
-    len: usize,
-}
-impl core::fmt::Write for StackBuf {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let end = self.len + s.len();
-        if end > self.bytes.len() {
-            return Err(core::fmt::Error);
-        }
-        self.bytes[self.len..end].copy_from_slice(s.as_bytes());
-        self.len = end;
-        Ok(())
-    }
-}
-
 fn with_commit_payload(kind: &GestureCommitKind, emit: impl FnOnce(&[u8])) -> bool {
-    use core::fmt::Write;
-    let mut buf = StackBuf {
-        bytes: [0; 256],
-        len: 0,
+    use exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
+    use std::io::Write;
+
+    let limit = match kind {
+        GestureCommitKind::ReorderDrop(_) => REORDER_DROP_MAX_PAYLOAD_BYTES,
+        _ => 256,
     };
-    let ok = match kind {
-        GestureCommitKind::SwipeRight
-        | GestureCommitKind::SwipeLeft
-        | GestureCommitKind::DoubleTap
-        | GestureCommitKind::LongPress => true,
-        GestureCommitKind::DetentRelease { target, velocity } => {
-            write!(buf, "{target},{velocity}").is_ok()
-        }
-        GestureCommitKind::HeightRelease { height, velocity } => {
-            write!(buf, "{height},{velocity}").is_ok()
-        }
-        GestureCommitKind::PanRelease { vx, vy } => write!(buf, "{vx},{vy}").is_ok(),
-        GestureCommitKind::TransformRelease {
-            x,
-            y,
-            scale,
-            vx,
-            vy,
-            vscale,
-        } => write!(buf, "{x},{y},{scale},{vx},{vy},{vscale}").is_ok(),
-        GestureCommitKind::ReorderDrop(_) => {
-            let s = kind.format_payload();
-            if s.len() > exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES {
-                return false;
-            }
-            emit(s.as_bytes());
-            return true;
-        }
-    };
-    if ok {
-        emit(&buf.bytes[..buf.len]);
+    let mut bytes = [0; REORDER_DROP_MAX_PAYLOAD_BYTES];
+    let mut out = &mut bytes[..limit];
+    if write!(out, "{}", kind.payload()).is_err() {
+        return false;
     }
-    ok
+    let used = limit - out.len();
+    emit(&bytes[..used]);
+    true
 }
 
 /// Drains all queued gesture commits via UTF-8 callback (`LLP 1215.003` D3, `LLP 1215.004` D6).

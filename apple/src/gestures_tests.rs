@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
 #[test]
 fn recycled_photo_starts_at_identity_and_only_live_releases_are_delivered() {
     let mut session = AppleGestureSession::new();
@@ -458,5 +461,30 @@ fn numeric_releases_match_the_wire_format_and_never_emit_a_partial_tuple() {
         let sent = with_commit_payload(&kind, |bytes| received = Some(bytes.to_vec()));
         assert_eq!(sent, expected.len() <= 256);
         assert_eq!(received.as_deref(), sent.then_some(expected.as_bytes()));
+    }
+}
+
+#[test]
+fn reorder_releases_lend_one_complete_payload_without_allocating() {
+    use exact_motion::gesture::{ReorderDropCommit, REORDER_DROP_MAX_PAYLOAD_BYTES};
+    let escaped = r#"["é\"\\\b\f\n\r\t\u0001",null,"L","L"]"#;
+    for extra in [0, 1] {
+        let pad = "a".repeat(REORDER_DROP_MAX_PAYLOAD_BYTES - escaped.len() + extra);
+        let kind = GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+            item_key: format!("{pad}é\"\\\u{08}\u{0c}\n\r\t\u{01}"),
+            before_key: None,
+            from_list_id: "L".into(),
+            to_list_id: "L".into(),
+        }));
+        let expected = escaped.replace('é', &format!("{pad}é"));
+        let mut received = false;
+        let (sent, count, bytes, _) = allocations::measure(|| {
+            with_commit_payload(&kind, |payload| {
+                assert_eq!(payload, expected.as_bytes());
+                received = true;
+            })
+        });
+        assert_eq!((sent, received), (extra == 0, extra == 0));
+        assert_eq!(count, 0, "allocated {bytes} bytes");
     }
 }
