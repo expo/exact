@@ -564,6 +564,28 @@ To offer `copyText`, add the `copy-text` feature and grant
 grant `fs.write doc:/`. LocalForm checks both operations against the
 same packaged app.json as the request. Each needs its own press.
 
+When a button acts on a selection, give it an `id` that identifies
+the action and its target. Keep a stable `testId` for focus.
+
+```contract
+button "Copy name" id=`copy-${picked}` press=copyName testId="copy"
+```
+
+In [Files](../../apps/files/app.contract), changing the selection
+during a click cancels the copy, even if the user comes back to the
+same file before releasing the mouse. The button stays mounted so a
+second arrow key can move the selection again. Use the entry key,
+without putting the name or contents in the ID.
+
+Use a keyed region when the whole control should be replaced.
+[Local Chat](../../apps/local-chat/app.contract) gives each review a
+version so a press on an earlier review cannot send the new message.
+
+```contract
+for version in [reviewVersion] key=version:
+  button "Send once" press=submit testId="send"
+```
+
 For a document computed in TypeScript, see the [combined provider](chat/service.rs).
 Verify the script against the plan. The host routes the declared HTTP
 operations to the local form. The worker handles the other application
