@@ -79,8 +79,20 @@ fn a_plan_opens_windows_by_link_only_when_a_followed_link_requests_one() {
             r#"window="reuse""#,
             r#"window="new""#,
         ] {
-            let plan = contract::compile(&format!(
-                r#"routes nav:
+            let link = format!(r#"link "Item" href="/item/1" testId="item" {target}"#);
+            // A component used twice has one declaration, with no parent in the plan.
+            for (view, shared) in [
+                (link.clone(), String::new()),
+                (
+                    "Shared()\n      Shared(id=\"item\")".into(),
+                    format!(
+                        "component Shared(id: string = \"other\"):\n  view:\n    {}\n",
+                        link.replace(r#"testId="item""#, "testId=id")
+                    ),
+                ),
+            ] {
+                let plan = contract::compile(&format!(
+                    r#"routes nav:
   home "/"
   item "/item/:id"
 component App:
@@ -88,30 +100,31 @@ component App:
     nav = push(nav, url)
   view:
     main navigationKey=`${{top(nav).id}}` {navigate}:
-      link "Item" href="/item/1" testId="item" {target}
-"#
-            ))
-            .unwrap();
-            let (mut h, _) = host(&plan);
-            let node = h.node("item");
-            let generation = h.scene.item(node).unwrap().node.generation;
-            let event = Event::Native {
-                target: Target::new(h.scene.header.revision, node, generation),
-                kind: NativeEvent::Navigate,
-                request: 0,
-                value: "/item/1".into(),
-            };
-            let case = format!("{navigate} {target}");
-            assert_eq!(h.engine.post(event), Verdict::Queued, "{case}");
-            assert_eq!(h.engine.run(), Verdict::Accepted, "{case}");
-            let opens = !h.engine.take_window_intents().is_empty();
-            let predicted = if cfg!(exact_host_appkit) {
-                plan_uses_window_links(&plan)
-            } else {
-                plan_uses_scene_links(&plan)
-            };
-            assert_eq!(predicted, opens, "{case}");
-            opened += usize::from(opens);
+      {view}
+{shared}"#
+                ))
+                .unwrap();
+                let (mut h, _) = host(&plan);
+                let node = h.node("item");
+                let generation = h.scene.item(node).unwrap().node.generation;
+                let event = Event::Native {
+                    target: Target::new(h.scene.header.revision, node, generation),
+                    kind: NativeEvent::Navigate,
+                    request: 0,
+                    value: "/item/1".into(),
+                };
+                let case = format!("{navigate} {target} {view}");
+                assert_eq!(h.engine.post(event), Verdict::Queued, "{case}");
+                assert_eq!(h.engine.run(), Verdict::Accepted, "{case}");
+                let opens = !h.engine.take_window_intents().is_empty();
+                let predicted = if cfg!(exact_host_appkit) {
+                    plan_uses_window_links(&plan)
+                } else {
+                    plan_uses_scene_links(&plan)
+                };
+                assert_eq!(predicted, opens, "{case}");
+                opened += usize::from(opens);
+            }
         }
     }
     assert!(opened > 0);
