@@ -317,23 +317,18 @@ pub unsafe extern "C" fn exact_mac_table_matches(
     count: usize,
 ) -> bool {
     use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
-    use exact_schema::PropId;
-    let Ok(input) = decode::<INSPECTION_TABLES>(core::slice::from_raw_parts(bytes, len), false)
-    else {
-        return false;
-    };
+    let bytes = core::slice::from_raw_parts(bytes, len);
+    crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
     let plan = input.plan();
     let mut ids = core::slice::from_raw_parts(identifiers, count).split(|&b| b == 0);
     let name = ids.next().unwrap();
     let mut tables = plan.nodes.iter().enumerate().filter(|(_, node)| {
         node_bindings(plan, node)
-            .find(|b| b.is_prop(PropId::TestId))
+            .find(|b| b.is_prop(exact_schema::PropId::TestId))
             .and_then(|b| b.direct_text(plan))
             .is_some_and(|s| s.as_bytes() == name)
     });
-    let Some((i, _)) = tables.next() else {
-        return false;
-    };
+    crate::let_or_return!(Some((i, _)) = tables.next() => false);
     tables.next().is_none()
         && workspace_columns(plan, exact_plan::NodesId(i as u32))
             .is_ok_and(|columns| columns.iter().map(|s| s.as_bytes()).eq(ids))
