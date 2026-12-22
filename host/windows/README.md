@@ -1076,6 +1076,13 @@ Changing order clears the selection and keeps your filter and search.
 For text searches, it reads the files on the new first page.
 Back restores the parent folder's page and order.
 
+Choose **Largest on page** to put the biggest files at the top of
+the current page. Folders follow the files. Choose it again to return
+to name order. A single selection and its preview stay open. Changing
+the sort clears a group selection. Each page still contains the same
+names. To compare files across pages, narrow the folder search to
+128 results or fewer. Text results and **All names** stay in name order.
+
 Press Ctrl+F or click **Filter names** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
 search term shows the first match, even after End. Paging and Refresh

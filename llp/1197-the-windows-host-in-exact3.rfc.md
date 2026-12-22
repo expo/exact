@@ -165,8 +165,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   filtering and both bounds](../host/windows/tests/files/folder.rs).
   Show the current name order in the folder bar. Reverse the sorted
   names before paging, including the candidate names for text search.
-  Changing order returns to the first page with the current filter
-  and search. New folders inherit the current order.
+  Changing name order returns to the first page with the current filter
+  and search. New folders inherit the current name order.
+  In a name listing, **Largest on page** sorts the current page in
+  Contract by descending byte count. Keep name order for ties. Put
+  folders after files and unavailable entries last. Use only metadata
+  already on the page. Keep the setting through filtering, paging and
+  refresh. Reset it on a change of name order, a new folder or a text
+  search. Keep All names in name order. When toggling size order,
+  clear groups and reveal a single selection by key. Keep its preview.
+  [Check page boundaries, copying, history and photo order](../host/windows/tests/files/selection.rs).
   Paging and refresh keep the submitted term and page filter.
   Opening a folder, Home, Up and **End search** start a read without
   either filter. Keep the text in the editor and label the list as
@@ -174,7 +182,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   still pending. Enter can submit the retained text for the new folder.
   **Back** requests the previous page and submitted name search using
   the current listing's parent key. Keep at most 32 parent visits in
-  Contract. Store the child name, page number, name order, search and
+  Contract. Store the child name, page number, both sort settings, search and
   filter for each step. Keep up to 32 return steps for **Forward**.
   On Back select the exact child folder by its fresh key if visible
   on the restored page. Reveal the row once without moving focus.
