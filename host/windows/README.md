@@ -648,6 +648,11 @@ Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To select a rectangle, click one corner and Shift-click the other.
+Keep holding Shift to move the second corner with a click or arrow
+key. Press Escape to keep only the active cell. After Find or
+**Go to**, Escape returns to your previous selection instead.
+
 To select by address, press Ctrl+F, type `D2` or `B2:D4` and choose
 **Go to**. With the keyboard, press Tab and then Enter. The last
 cell in the address becomes active, even when you enter a range in
@@ -665,9 +670,10 @@ after a miss. F3 and Shift+F3 also work in either editor. While an
 input method is composing text, finish the composition first.
 
 Escape in the grid restores the selection you had before searching.
-If you had a draft, **Back to** also takes you there. Click a cell or
-move with the arrows to choose a new destination. Only applying the
-draft changes the table.
+If you had a draft, **Back to** also takes you there. Extending the
+range with Shift keeps the draft at its original cell. Click a cell
+or move with the arrows without Shift to choose a new destination.
+Only applying the draft changes the table.
 
 To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
 Select B2 and hold Shift while pressing Down four times. Choose
