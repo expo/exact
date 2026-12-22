@@ -114,6 +114,33 @@ fn seeded_writer_is_linked_only_by_a_control_that_writes() {
     assert!(needs.iter().any(|p| p == "readonly"), "{needs:?}");
 }
 
+/// A constant value is a text field's first text and no record of the writer's, whatever
+/// links the writer (LLP 1172.011.000 §1). Each seed adds the one fact that gives the
+/// field a record.
+#[test]
+fn seeded_constant_text_nothing_reads_is_not_managed() {
+    let states = "  state draft = \"kept\"\n  state last = \"\"\n";
+    let actions = "  action note(text: string)\n    last = text\n";
+    for tag in ["input", "textarea"] {
+        let managed = |field: &str| {
+            let (html, _) = published(
+                states,
+                actions,
+                &format!(
+                    "      {tag} {field} aria-label=\"Field\"\n      input value=draft aria-label=\"Bound\"\n      text last\n"
+                ),
+            );
+            assert!(html.contains("function controlRepair("), "{html}");
+            // The row writer marks a managed field in its row, the direct writer on its node.
+            html.contains(&format!("{{tag:'{tag}',control:2,key:'n1'"))
+                || html.contains("n1._control=2")
+        };
+        assert!(!managed("value=\"set\" keydown=note"));
+        assert!(managed("value=\"set\" input=note"));
+        assert!(managed("value=draft keydown=note"));
+    }
+}
+
 #[test]
 fn single_line_writer_follows_managed_controls() {
     let actions = "  state draft = \"\"\n  action edit(v: string)\n    draft = v\n";
