@@ -391,6 +391,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             if !thunk && crate::resource::guarded(plan, None) {
+                plan.facts.expr_finite.set(true);
                 let name = crate::resource::quote(plan.str(d.name));
                 body = format!("finite({body},{name})");
             }
