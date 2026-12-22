@@ -754,7 +754,9 @@ In R97 the page was 951 points wide. Its safe area excluded 320 points on the le
 | 0 | 867 | 340 | 527 | 20 |
 | 326 | 525 | 326 | 525 | 20 |
 
-The narrower list already clears the controller margin (R87). Let the results column extend under the sides as well as the top with `-exact-safe-area-ignore="container top left right"`. Give the border-box list and the stationary empty column left and right padding from their local `--exact-safe-area-inset-left` and `--exact-safe-area-inset-right`. Keep the empty column’s top padding. This leaves the card and section label on automatic margins (LLP 1263.004 D6).
+The narrower list already clears the controller margin (R87). Let the results column extend under the sides as well as the top with `-exact-safe-area-ignore="container top left right"`. The grouped list takes its side padding from the local safe area automatically (LLP 1245.000 S3). Give the stationary empty column its own local left, right and top padding. This leaves the card and section label on automatic margins (LLP 1263.004 D6).
+
+On the iOS 27.2 Duo simulator, leave both list sides unspecified. With the field focused, type `e`, fold, type `u`, reopen and type `r`. The first result moves from x = 340 to 20 and back to 340. Its width changes from 527 to 362 and back to 527. Its top stays 40⅓ points below the visible list edge. The query ends at `eur` without refocusing.
 
 In the R97 sequence, the port and reference both placed the first result at x = 340 with width 527 before and after Clear. Result 1004 travelled 230 points. With no matches the message started at (320, 82) and spanned 547 points. On an SE simulator running iOS 26.5 both first results started at (16, 60½) and spanned 343 points. The empty message containers differed in height by 1½ points there and 1⅔ on the open Duo.
 
