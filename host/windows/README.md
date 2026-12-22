@@ -1528,6 +1528,10 @@ or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 
+To fill the monitor, press F11 with the list or preview focused.
+Press F11 again or Escape to restore the window. If you expanded
+a preview, it stays expanded until you press Escape again.
+
 In an image preview, choose **Expand** or press Ctrl+Enter. Left and
 Right move through pictures on the filtered page. Home and End jump
 to the first and last picture on that page. You can move past an
