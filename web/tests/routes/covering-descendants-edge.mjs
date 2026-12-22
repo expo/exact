@@ -104,7 +104,7 @@ component Detail
     detailHits: number
     bumpDetail: action
   view
-    column
+    column inert=(detailHits == 3)
       button press=bumpDetail width=220 height=72 testId="detail-btn"
         text \`\${detailHits}\` testId="detail-hits"
       input blur=bumpDetail aria-label="Name" testId="field"
@@ -251,7 +251,7 @@ export function coveringDescendantEdgeTests({
           const end = await page.evaluate(`${strip}.scrollLeft`);
           assert.ok(end > 0, 'resizing leaves the last button offscreen until scrolled');
           assert.ok((await clickCenter(page, node('last'))).inside);
-          assert.equal(await page.evaluate(`${strip}.scrollLeft`), end, 'blur keeps the strip in place');
+          assert.equal(await page.evaluate(`${strip}.scrollLeft`), end, 'blur and disabling the pane keep the strip in place');
           assert.equal(await page.evaluate(`${node('detail-hits')}.textContent`), '3', 'both blur and click ran');
 
           await size(page, 640);

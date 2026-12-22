@@ -956,15 +956,13 @@ pub(crate) fn script(
         row_hooks.after_patch =
             crate::media::after_patch(!row_hooks.after_patch.is_empty(), split, media);
     }
+    let routes = if census.split_regions {
+        &mut head
+    } else {
+        &mut js
+    };
     if routed {
-        let win_runtime = crate::route_window::runtime(plan, census, data_module);
-        if !win_runtime.is_empty() {
-            if census.split_regions {
-                head.push_str(&win_runtime);
-            } else {
-                js.push_str(&win_runtime);
-            }
-        }
+        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
     }
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
@@ -980,20 +978,28 @@ pub(crate) fn script(
         );
         if census.split_regions {
             page.region_edits.push(Edit::template(
-                head.len(),
+                routes.len(),
                 &runtime,
                 "routeSplitMedia.addEventListener(",
                 "regionListen(routeSplitMedia,",
             )?);
-            head.push_str(&runtime);
-        } else {
-            js.push_str(&runtime);
         }
+        routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
     row_hooks
         .attrs
         .insert_str(0, crate::bindings::data_attr_step(plan));
+    // Rewriting the same style clears the measured split widths. A layout
+    // read while a pane becomes inert can then clamp its scroll position.
+    if split && !plan.route_splits.is_empty() {
+        row_hooks.attrs.insert_str(
+            0,
+            "if(name==='style'&&row.attrs['data-route-top']!==undefined){\
+            const prior=routeSplitNodes.get(node)?.attrs;\
+            if(prior&&prior.style===value&&prior['data-site']===row.attrs['data-site'])continue;}",
+        );
+    }
     row_hooks.attrs.insert_str(0, guard);
     if census.sdui_document {
         row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
