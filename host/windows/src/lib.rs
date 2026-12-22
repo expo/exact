@@ -233,8 +233,8 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
     const ROOT_ARROWS: bool = false;
-    /// A permanent root moves one grid cursor synchronously. Use the
-    /// focus target's id to pair Home or End with an arrow in this grid.
+    /// A permanent root moves one grid cursor synchronously. Name its
+    /// focus target to group plain arrows or pair Home or End with one arrow.
     #[cfg(feature = "paired-arrows")]
     const ROOT_GRID: Option<&'static str> = None;
     /// Open a confirmed folder in a new window. Runs on a worker thread.

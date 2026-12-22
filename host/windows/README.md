@@ -1049,13 +1049,15 @@ step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
-the id of its focus target. [Sheet](../../apps/sheet/app.contract)
-uses `selection`. Its root updates the cursor synchronously, so
-End followed by Left selects the cell beside the last one even
-when both keys arrive on the same frame. Each handler must keep
-the same grid and focus target. The display checks the queue once.
-It can take two identical arrows or Home or End followed by an
-arrow. A field or a competing shortcut keeps ordinary dispatch.
+the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Update the cursor synchronously in the root
+handler, focus the target and call `preventDefault()` on every
+move. With no focus yet, the first arrow can establish it if the
+display shows just one eligible target. Up to four adjacent plain
+arrows can share a frame, even when they change direction. In Sheet,
+three Rights and a Down from A1 select D2. With the grid focused,
+Home or End can also pair with one arrow. A field, a competing
+shortcut, a focus change or a request ends the sequence.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
