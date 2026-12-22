@@ -31,10 +31,9 @@ column 10 of the Contract file.
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
 
-Windows checks the whole plan before opening a window. A drag
-source or drop target in a hidden branch still requires drag and
-drop support. The current host rejects those declarations. For
-text, offer a [copy button](#keep-a-reply) with `clipboard.write`.
+Windows checks the whole plan before opening a window, including
+hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
+from a packaged link. Other transfers and drop handlers are unavailable.
 
 ## Name a display window
 
@@ -1198,6 +1197,29 @@ of those names. On import, `order()` returns indices into the original
 selection. See [Player](player/main.rs) and its
 [save action](../../apps/player/app.contract).
 
+## Drag text to an editor
+
+Enable `text-drag` on `exact-windows`, set `Sources::DRAG_TEXT` to
+`true` and grant `clipboard.write` in the packaged app. Include a
+[copy command](#keep-a-reply) so the same text is available by
+keyboard. Use a link to the reader as the mouse grip.
+
+```contract
+      link href="#reader" draggable=true dataTransfer=DataTransfer(text=content) press=readPreview:
+        text "Drag text"
+```
+
+In [Files](../../apps/files/app.contract), a click opens the reader.
+Moving the held mouse beyond the system threshold offers the open
+text to other apps. A target can read it during hover, even if the
+user then presses Escape. Only offer content the user chose to share.
+
+Windows offers a copy as Unicode text. Use a nonempty string of up
+to 64 KiB in UTF-8 without a null character. The host converts line
+breaks to CRLF without opening the clipboard. It sends no paths,
+HTML or private items. The link must stay visible with the same ID
+and presentation until the drag starts.
+
 ## Browse a folder
 
 Build [Files](../../apps/files/app.contract) on Windows.
@@ -1304,7 +1326,9 @@ In a text preview, choose **Copy text** or press Ctrl+Shift+C to
 copy the whole open text. This includes lines outside the window
 and leaves out search highlighting and line numbers. To pick up
 edits on disk, close and reopen the preview first. Ctrl+C copies
-the file name when the filter is out of focus.
+the file name when the filter is out of focus. To send the open
+text directly to an editor, [drag from **Drag text**](#drag-text-to-an-editor).
+The receiving app can read the text before you release the button.
 
 In a folder with more than 128 items, press End to select the last
 row on the first page. Press Down for the first row on the next page.
