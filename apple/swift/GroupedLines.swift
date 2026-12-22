@@ -1,5 +1,11 @@
 import UIKit
 
+@MainActor func groupedSheetGround(_ host: SessionView, _ id: UInt32) -> UIColor? {
+  guard let site: ExactSceneSite = host.snapshot?.row(id, .site), site.grouped_edges & 32 != 0
+  else { return nil }
+  return .systemGroupedBackground
+}
+
 // An inspector or sidebar can hand its ground back to the controller.
 @MainActor func groupedColours(_ host: SessionView, _ id: UInt32, _ paint: ExactScenePaint) -> (
   UIColor?, UIColor?

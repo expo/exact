@@ -1303,6 +1303,11 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     for (name, before, after) in [
         ("positive", "", ""),
         (
+            "sheet",
+            "return .systemGroupedBackground",
+            "return .systemBackground",
+        ),
+        (
             "ground",
             "fill = .systemGroupedBackground",
             "fill = .systemBackground",
