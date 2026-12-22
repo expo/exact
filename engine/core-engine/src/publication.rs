@@ -1032,7 +1032,16 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+        // UIKit can publish a text button without linking the native side tables.
+        let text_action = cfg!(exact_native)
+            || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
+        let activation = if text_action && kind == Kind::Text && site.press {
+            exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
+        } else {
+            0
+        };
         let flags = kind.flags()
+            | activation
             | listeners
             | indicators
             | helpers::header_flags::<SELECT>(&self.plan, site, row)
@@ -1073,21 +1082,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 insert(sides, link, href);
                 flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
                 Some(exact_scene::Role::Link as u32)
-            }
-            // An inline button retains its text kind for shaping. The shown
-            // target still needs to accept presses on the run itself.
-            #[cfg(target_os = "ios")]
-            _ if SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && kind == Kind::Text
-                && site.press
-                && row.properties.role() == Some(exact_scene::Role::Button as u32)
-                && row
-                    .layout
-                    .and_then(|l| self.site(core, l.parent?))
-                    .is_some_and(|(k, _)| k == Kind::Text) =>
-            {
-                flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
-                None
             }
             _ => crate::carried::separator_role(kind, &row.properties),
         };
