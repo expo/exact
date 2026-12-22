@@ -139,6 +139,12 @@ fn admission() -> String {
             "CSS property of the same name".into()
         } else if printed.len() > 1 && printed.iter().all(|row| row.starts_with('`')) {
             "Expands to CSS longhands".into()
+        } else if printed.contains(&format!("`{name}`")) {
+            printed.retain(|row| !row.starts_with('`'));
+            format!(
+                "CSS property of the same name, in part. {}",
+                printed.join(". ")
+            )
         } else {
             printed.join(", ")
         };
@@ -155,9 +161,10 @@ fn admission() -> String {
                 .push(format!("`{}`", id.name()));
         }
     }
-    let mut table = String::from("\n| Contract element | Web projection |\n|---|---|\n");
+    let mut table =
+        String::from("\n## Elements\n\n| Contract element | Web projection |\n|---|---|\n");
     rows(&mut table, elements);
-    table.push_str("\n| Contract style | Web projection |\n|---|---|\n");
+    table.push_str("\n## Styles\n\n| Contract style | Web projection |\n|---|---|\n");
     rows(&mut table, attributes);
     table
 }

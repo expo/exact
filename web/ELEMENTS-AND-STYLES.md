@@ -35,6 +35,8 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 
 <!-- Generated admission table -->
 
+## Elements
+
 | Contract element | Web projection |
 |---|---|
 | `card`, `container` | Contract spelling — a box is `view` (or `column`, `row`), styled by a `style` declared in this file. |
@@ -74,6 +76,8 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 | `image` | `<img>` |
 | `input type="checkbox"`, `input type="date"`, `input type="datetime-local"`, `input type="file"`, `input type="range"`, `input type="time"` | `<input>` |
 
+## Styles
+
 | Contract style | Web projection |
 |---|---|
 | `-exact-exit-animation`, `-exact-layout-transition` | Accepted on ordinary elements without playback. Removal and layout changes are immediate |
@@ -95,6 +99,7 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 | `stroke-opacity`, `stroke-width`, `stroke`, `text-align`, `text-anchor`, `text-box-edge`, `text-box-trim`, `text-decoration-line`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform` | CSS property of the same name |
 | `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset` | CSS property of the same name |
 | `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `x`, `y`, `z-index` | CSS property of the same name |
+| `translate` | CSS property of the same name, in part. Refused by the CSS projector (only planar translations have a static printer) |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |
@@ -108,7 +113,6 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |
 | `vertical-align` | Refused by the CSS projector (inline image and atom paint rows need the paragraph atom projection) |
 | `-exact-drag-timeline`, `-exact-translate-velocity` | Refused by the CSS projector (motion the engine runs; a static page carries none) |
-| `translate` | Refused by the CSS projector (only planar translations have a static printer), `translate` |
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `-exact-fit` | Refused by the CSS projector (text shrinking needs measured font scaling; CSS has no equivalent property) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
