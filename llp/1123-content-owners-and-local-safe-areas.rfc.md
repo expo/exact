@@ -182,7 +182,13 @@ Use the window allocation for the document and the actual column
 for container sizing. Moving a Duo strip between edges can change
 layout even at constant width. The hinge separates segments and stays
 fixed during keyboard movement. A sensor occlusion, an aspect-fit guide
-and overscan each need their own observation. On AppKit distinguish
+and overscan each need their own observation. Read UIKit’s divisions
+and occlusions on the view that owns the allocation. A region’s frame
+includes its margins and can extend past that view. Its kind alone
+does not identify a particular sensor. Keep the system’s activity bit
+even when the region is inactive (LLP 1263.000 D5).
+
+On AppKit distinguish
 the content view’s safe rectangle, the window content layout rectangle
 and the screen’s safe area (LLP 1263.000 D2).
 
@@ -210,10 +216,10 @@ animation, focus or pixels.
 | C7, C8, C9, C10 | Inline title, large title, cancelled pop and search preserve the visible row. | D12, LLP 1263.002 and LLP 1263.004. Sample the first and cancelled transition frames. |
 | C11, C11a, C11b | Tab placement, minimisation and a projected toolbar follow the selected controller. | Duo Lab Moving Edge. Repeat in a collapsed split. |
 | C12, C12a, C13, C14 | A projected header vacates its slot. A vertical bar, cover strip and inner bars clear the reported edge. | LLP 1245.000 S4. Change orientation and strip side independently. |
-| C14a, C15 | Active camera occlusion and fold segments have separate coordinates. | D16 checks the hinge. Observe camera activity separately. |
-| C16, C17, C23 | A folded presentation and a scaled presenter retain document size through dismissal. | `duo_page_sheet_keeps_the_document_allocation`. Also cancel a drag on one segment. |
-| C18, C24a, C26 | Changing stops changes local bounds, background interaction and residual keyboard clearance. | `duo_sheet_detents_follow_the_live_presentation` above and below the undimmed stop. |
-| C19, C20 | Floating and compact-height sheets follow their own guides. | `duo_form_sheet_follows_the_window_edge`. Compare an edge-attached compact sheet separately. |
+| C14a, C15 | Active camera occlusion and fold segments have separate coordinates. | D16 checks controller-local activity through a fold. Camera activation still needs a separate observation. |
+| C16, C17, C23 | The document keeps its size during a cancelled drag on one segment and through dismissal. | `duo_page_sheet_keeps_the_document_allocation` checks that the page travels and returns while its scroll view follows the local guide. |
+| C18, C24a, C26 | Changing stops changes local bounds, background interaction and residual keyboard clearance. | `duo_sheet_detents_follow_the_live_presentation` checks the undimmed stop and types into the Medium sheet. Compare each scroll view with its own guide and the keyboard. |
+| C19, C20 | Floating and compact-height sheets follow their own guides. | `duo_form_sheet_follows_the_window_edge` and `duo_sheet_detents_follow_the_live_presentation` check floating placement and edge attachment through rotation. |
 | C21, C22 | Full-screen and nested presentations resolve the immediate owner. | `duo_fullscreen_clears_the_window_and_restores_the_presenter` and `duo_nested_sheets_follow_the_immediate_presenter`. |
 | C24, C24b, C24c | Content-sized sheets, adapting popovers and fitted panes settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` covers the sheet. Measure the popover arrow and fitted pane independently. |
 | C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and `geometry_keyboard_tracking_is_measured_independently_of_frame_and_depth`. Check caret visibility with each keyboard. |
