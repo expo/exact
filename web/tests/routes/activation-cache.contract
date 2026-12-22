@@ -1,0 +1,51 @@
+type Doc = { slug: string, title: string, body: string }
+fn allDocs() -> Doc[] = [1, 2, 3, 4, 5, 6].map(i => Doc(
+  slug=`doc-${i}`,
+  title=`Guide ${i}`,
+  body=`Detailed technical reference guide ${i} covering multi-page static publication caching, CSS sheet replay, and transactional route splitting.`
+))
+routes nav
+  home "/" render=build
+  doc "/docs/:slug" render=build pages=allDocs().map(d => d.slug)
+  notfound render=build
+component App
+  state q = ""
+  state tab = "a"
+  derive docs = allDocs()
+  derive cur = top(nav)
+  derive active = cur.name == "doc" ? first(docs.filter(d => d.slug == cur.params.slug)) : none
+  action follow(u: string)
+    nav = go(nav, u)
+  action editQ(v: string)
+    q = v
+  action pick(t: string)
+    tab = t
+  view
+    column navigationKey=`${cur.id}` navigate=follow padding=16 background-color="#ffffff"
+      header padding=12 background-color="#f8fafc" backgroundMaterial=(tab == "a" ? "sidebar" : "regular")
+        link href=path("home")
+          text "Home"
+        input type="text" value=q input=editQ aria-label="Search" padding=8
+      if cur.name == "home"
+        column gap=8 padding=12
+          h1 "Portal Home"
+          for d in docs key=d.slug
+            link href=path("doc", d.slug) padding=8
+              text d.title
+      elif cur.name == "doc":
+        match active
+          case some(d)
+            column gap=8 padding=12
+              head title=d.title description=d.body
+              h1 d.title
+              text d.body
+              row role="tablist" gap=8
+                button role="tab" press=pick("a") padding=8
+                  text "A"
+                button role="tab" press=pick("b") padding=8
+                  text "B"
+              text (tab == "a" ? d.title : d.body)
+          case none
+            text "Missing"
+      else
+        text "404"

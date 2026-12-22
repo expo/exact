@@ -324,93 +324,21 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{census::Census, drawing, plan::ConstantDerives, prepare_for, ColdEntries};
+    use crate::{plan::ConstantDerives, prepare_recorded};
 
     #[test]
     fn seeded_activation_cache_tx_split_constant_derives_matches_uncached() {
-        let mut items = String::new();
-        for i in 1..=6 {
-            items.push_str(&format!(
-                "    Doc(slug=\"doc-{i}\", title=\"Guide {i}\", body=\"Detailed technical reference guide {i} covering multi-page static publication caching, CSS sheet replay, and transactional route splitting.\"),\n"
-            ));
-        }
-        let src = format!(
-            concat!(
-                "type Doc = {{ slug: string, title: string, body: string }}\n",
-                "fn allDocs() -> Doc[] = [\n",
-                "{items}",
-                "]\n",
-                "routes nav\n",
-                "  home \"/\" render=build\n",
-                "  doc \"/docs/:slug\" render=build pages=allDocs().map(d => d.slug)\n",
-                "  notfound render=build\n",
-                "component App\n",
-                "  state q = \"\"\n",
-                "  state tab = \"a\"\n",
-                "  derive docs = allDocs()\n",
-                "  derive cur = top(nav)\n",
-                "  derive active = cur.name == \"doc\" ? first(docs.filter(d => d.slug == cur.params.slug)) : none\n",
-                "  action follow(u: string)\n",
-                "    nav = go(nav, u)\n",
-                "  action editQ(v: string)\n",
-                "    q = v\n",
-                "  action pick(t: string)\n",
-                "    tab = t\n",
-                "  view\n",
-                "    column navigationKey=`${{cur.id}}` navigate=follow padding=16 background-color=\"#ffffff\"\n",
-                "      header padding=12 background-color=\"#f8fafc\" backgroundMaterial=(tab == \"a\" ? \"sidebar\" : \"regular\")\n",
-                "        link href=path(\"home\")\n",
-                "          text \"Home\"\n",
-                "        input type=\"text\" value=q input=editQ aria-label=\"Search\" padding=8\n",
-                "      if cur.name == \"home\"\n",
-                "        column gap=8 padding=12\n",
-                "          h1 \"Portal Home\"\n",
-                "          for d in docs key=d.slug\n",
-                "            link href=path(\"doc\", d.slug) padding=8\n",
-                "              text d.title\n",
-                "      elif cur.name == \"doc\":\n",
-                "        match active\n",
-                "          case some(d)\n",
-                "            column gap=8 padding=12\n",
-                "              head title=d.title description=d.body\n",
-                "              h1 d.title\n",
-                "              text d.body\n",
-                "              row role=\"tablist\" gap=8\n",
-                "                button role=\"tab\" press=pick(\"a\") padding=8\n",
-                "                  text \"A\"\n",
-                "                button role=\"tab\" press=pick(\"b\") padding=8\n",
-                "                  text \"B\"\n",
-                "              text (tab == \"a\" ? d.title : d.body)\n",
-                "          case none\n",
-                "            text \"Missing\"\n",
-                "      else\n",
-                "        text \"404\"\n",
-            ),
-            items = items,
-        );
-        let (dir, fixture) = crate::regressions_tests::fixture(&src);
-
-        let prepare = |out: &str, census: &mut Census| {
-            prepare_for(
-                &crate::tests::options(&fixture.app, &dir.path().join(out)),
-                census,
-                None,
-                ColdEntries::Automatic,
-                drawing::Transport::Worker,
-                None,
-                None,
-                &mut std::path::Path::canonicalize,
-            )
-            .unwrap()
-        };
+        let src = include_str!("../tests/routes/activation-cache.contract");
+        let (_dir, mut request) = crate::regressions_tests::fixture(src);
+        request.development = false;
         let mut c_on = Census::default();
-        let on = prepare("on", &mut c_on);
+        let on = prepare_recorded(&request, &mut c_on).unwrap();
 
         let mut c_off = Census::default();
         std::rc::Rc::get_mut(&mut c_off.publication_work)
             .unwrap()
             .disable_activation_cache = true;
-        let off = prepare("off", &mut c_off);
+        let off = prepare_recorded(&request, &mut c_off).unwrap();
 
         assert_eq!(c_on.publication_work.row_label_scans.get(), 1);
         assert_eq!(c_off.publication_work.row_label_scans.get(), 1);
@@ -427,7 +355,7 @@ mod tests {
         );
 
         // Seeded mutation (W1): differing tx_constant_derives must produce distinct cache keys.
-        let compiled = contract::compile(&src).unwrap();
+        let compiled = contract::compile(src).unwrap();
         let mut p1 = Plan::new(&compiled);
         let mut p2 = Plan::new(&compiled);
         p1.facts.tx_constant_derives = ConstantDerives::new(BTreeMap::from([(0u32, "[1]".into())]));
