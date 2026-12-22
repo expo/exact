@@ -31,6 +31,10 @@ column 10 of the Contract file.
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
 
+Windows checks the whole plan before opening a window, including
+hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
+from a packaged link. Other transfers and drop handlers are unavailable.
+
 ## Name a display window
 
 Put one `head` directly inside the root column or row. Bind its
@@ -749,6 +753,16 @@ with **Replies only** or type part of a caption. **Show in chat**
 opens the surrounding conversation. **Back to results** returns
 to the filtered message.
 
+For an assistant reply up to 4,096 UTF-16 units, clear Search and
+choose **Format** above the message to read Markdown. Choose **Source**
+to see the original punctuation. Links stay inactive. The styled build
+uses the [Markdown reader](#format-read-only-markdown). Larger replies
+and the thread view always show the original text.
+
+**Copy source** and **Save note** keep the whole reply, including
+Markdown. Switching messages or searching returns to source, so a
+search can find a link destination even when Format hides it.
+
 Choose **View image** or press Right
 outside the search field. Use Left and Right to move between images.
 Escape returns to the text. Open still PNG, JPEG or WebP images up to
@@ -926,6 +940,21 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+Open [Expenses.tsv](../../apps/sheet/Expenses.tsv). In E2,
+`=COUNTIF($A$2:$A$6,D2)` counts two travel entries. In F2,
+`=SUMIF($A$2:$A$6,D2,$B$2:$B$6)` includes a refund and gives 20.
+Change A6 to Food. Travel rises to 24 and Food falls to 7.5.
+The two totals in F5 and F6 still agree. Undo restores the refund
+to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
+
+Use a cell, a decimal or a quoted label such as `"Food"` as the
+criterion. Double a quote inside a label. Sheet trims spaces,
+ignores case and compares decimals as numbers. Comparisons such as
+`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
+matching cells and ignores labels and blanks in the amounts.
+Use two rectangles of the same shape. Leave out the last range to
+sum the matching numbers in the first range.
+
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
 0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
@@ -1069,17 +1098,27 @@ partial total. It rounds to four decimal places and keeps tiny
 nonzero values visible. A formula can use more precision. Edit
 instructions and size warnings take priority over the summary.
 
-Sheet shows up to six columns at a time. Use the arrows beside the
-column letters to browse without moving the selection. Choose **Show**
-and the cell address to return. For example, from A1 press Shift+Right
-six times to select A1 through G1. The grid shows B through G. Copy
-includes A1 even though it is out of view.
+Sheet starts with room for six columns. Widen the window to see
+more. At 1,200 logical pixels, a table with twelve columns fits
+across the grid. Choose **Wider** to use that space for six longer
+values. **Compact** restores the twelve columns.
 
-Choose **Wider** to read three columns at a time. Choose **Compact**
-to return to six. Both views bring the active column back into view
-and keep the selected range, draft and edit history. The arrows
-advance by two columns in the wider view and five in the compact
-view, stopping at the edge of the table.
+Use the arrows beside the column letters to browse without moving
+the selection. Choose **Show** and the cell address to return.
+For example, at the starting size, press Shift+Right six times
+from A1 to select A1 through G1. The grid shows B through G.
+Copy includes A1 even though it is out of view.
+
+For a table with column names in row 1, choose **Headers**.
+Each letter stays visible beside its heading as you scroll. A blank
+heading leaves the letter alone. A formula shows its result even in
+formula view. Choose **Letters** to hide the headings. Row 1 still
+belongs to the table. Leave it out of a sort selection.
+
+Switching between **Wider** and **Compact** brings the active cell
+back into view and keeps the range, draft and edit history. When
+browsing, one column stays in view between pages. More can stay
+visible at the edge of the table.
 
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
@@ -1162,6 +1201,29 @@ of those names. On import, `order()` returns indices into the original
 selection. See [Player](player/main.rs) and its
 [save action](../../apps/player/app.contract).
 
+## Drag text to an editor
+
+Enable `text-drag` on `exact-windows`, set `Sources::DRAG_TEXT` to
+`true` and grant `clipboard.write` in the packaged app. Include a
+[copy command](#keep-a-reply) so the same text is available by
+keyboard. Use a link to the reader as the mouse grip.
+
+```contract
+      link href="#reader" draggable=true dataTransfer=DataTransfer(text=content) press=readPreview:
+        text "Drag text"
+```
+
+In [Files](../../apps/files/app.contract), a click opens the reader.
+Moving the held mouse beyond the system threshold offers the open
+text to other apps. A target can read it during hover, even if the
+user then presses Escape. Only offer content the user chose to share.
+
+Windows offers a copy as Unicode text. Use a nonempty string of up
+to 64 KiB in UTF-8 without a null character. The host converts line
+breaks to CRLF without opening the clipboard. It sends no paths,
+HTML or private items. The link must stay visible with the same ID
+and presentation until the drag starts.
+
 ## Browse a folder
 
 Build [Files](../../apps/files/app.contract) on Windows.
@@ -1242,12 +1304,15 @@ Each result shows the first matching line number and an excerpt.
 
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
-Preview reads the file again, so its contents may have changed.
-Choose **Expand** or press Ctrl+Enter to jump to the first line
-that still matches. Press F3 or Shift+F3 to move between matching
-lines in this copy. Both wrap. A line with several matches counts
-once. If the phrase is gone, the reader shows the current text
-and says so. Escape returns to the list. Press Enter in the field
+Preview reads the file again. It highlights the first matching
+line in this copy and shows its current number. When possible,
+it shows a line of context above and below the match. If the phrase
+is gone, the preview says so and shows the updated text.
+Choose **Expand** or press Ctrl+Enter to read more. Press F3
+or Shift+F3 to move between matching lines. Both wrap. A line
+with several matches counts once. Escape returns to the list.
+The preview and reader keep the same match until you hide the
+preview or select another file. Press Enter in the field
 to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
@@ -1260,6 +1325,14 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+In a text preview, choose **Copy text** or press Ctrl+Shift+C to
+copy the whole open text. This includes lines outside the window
+and leaves out search highlighting and line numbers. To pick up
+edits on disk, close and reopen the preview first. Ctrl+C copies
+the file name when the filter is out of focus. To send the open
+text directly to an editor, [drag from **Drag text**](#drag-text-to-an-editor).
+The receiving app can read the text before you release the button.
 
 In a folder with more than 128 items, press End to select the last
 row on the first page. Press Down for the first row on the next page.
@@ -1557,8 +1630,9 @@ To reveal a row after a resource loads, use a keyed change task
 like the one in [Files](../../apps/files/app.contract). [Sheet](../../apps/sheet/app.contract)
 uses the same pattern with two native inputs to reveal a new row
 after recalculation. The task can run one `scrollIntoView` command. Use
-literal arguments or read state and derives directly. Put the
-condition in the task gate. This keeps the task from writing the
+literal arguments or read state and derives directly. For example,
+`block="start", offset=-26` leaves room for the preceding 26-pixel
+row when available. Put the condition in the task gate. This keeps the task from writing the
 draft, changing focus or triggering itself.
 
 Add `submit=searchFolder` to a single-line input to handle Enter.
@@ -1628,7 +1702,10 @@ typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
-searchable by name. To change the group, reopen the folder.
+searchable by name. To search a different group, choose **All names**
+in the results and type another filter. This restores the original list
+with an empty search field, even if every file was skipped. Reopen the
+folder to include new names.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or

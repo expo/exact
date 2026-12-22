@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { nonPageRules } from '../constants/redirects.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
@@ -168,8 +169,7 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
   expect(foldablesFallback).toContain('content="0; url=/docs/learn/styles?from=%2Fdocs%2Frecipes%2Ffoldables#foldables"');
   const redirectsText = await Bun.file(resolve(site, 'dist.pages/_redirects')).text();
   const redirectCount = redirectsText.split('\n').filter(line => line.trim() && !line.startsWith('#')).length;
-  expect(redirectCount).toBeGreaterThan(0);
-  expect(redirectCount).toBeLessThanOrEqual(2000);
+  expect(redirectCount).toBe(3 * archivedVersions.length + nonPageRules.length);
   const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
   const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   expect(locs).toContain(`${siteConfig.origin}/`);
@@ -181,6 +181,21 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
   expect(await get('/llms-full.txt')).toMatchObject({ status: 301, location: '/llms.txt' });
   expect(await get('/llms.txt')).toEqual({ status: 200, type: 'text/plain', location: null });
+});
+
+test('a redirect the worker answers is the one Pages gives for a rule in _redirects', async () => {
+  const localHeaders = ['date', 'x-server-env'];
+  const answered = async (path: string, init: RequestInit) => {
+    const response = await fetch(origin + path, { ...init, redirect: 'manual' });
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => !localHeaders.includes(name)));
+    return { status: response.status, headers, body: await response.text() };
+  };
+  for (const init of [{}, { method: 'HEAD' }, { method: 'POST' }, { headers: { Accept: 'application/json' } }]) {
+    const byPages = await answered('/developers?utm=1', init);
+    expect(byPages).toMatchObject({ status: 301, headers: { location: '/docs/start?utm=1', 'x-llms-txt': '/llms.txt' } });
+    expect(await answered('/start?utm=1', init)).toEqual(byPages);
+    expect(await answered('/docs/start/?utm=1', init)).toEqual(byPages);
+  }
 });
 
 test('contract vocab DOC_LINKS point to live docs sections matching contract-functions.md', async () => {
@@ -464,23 +479,33 @@ test("sitemap.md gives each page its section's type and names what to read first
   const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
   const start = latestPages.find(page => page.path === '/docs/start')!;
   const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
+  const game = latestPages.find(page => page.path === '/docs/learn/games')!;
   expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
   expect(entry('/docs/updates')).toContain(' | Type: How-to | ');
   expect(entry('/docs/platforms')).toContain(' | Type: Guide | ');
   for (const platform of ['ios', 'android', 'macos', 'linux', 'windows', 'terminal']) {
     expect(entry(`/docs/platforms/${platform}`)).toContain(`](${siteConfig.origin}/docs/platforms.md)`);
   }
-  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms']) {
+  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms', '/docs/learn/games']) {
     expect(entry(path)).toContain(` | Prerequisites: [${start.title}](${siteConfig.origin}/docs/start.md)`);
   }
   for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']) {
     expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
   }
+  for (const path of [
+    '/docs/learn/games-3d',
+    '/docs/learn/aseprite',
+    '/docs/learn/two-finger-input',
+    '/docs/learn/games-web',
+    '/docs/learn/games-playtest',
+    '/docs/learn/games-appkit',
+    '/docs/reference/replay',
+    '/docs/reference/game-effects',
+    '/docs/reference/game-crates',
+  ]) {
+    expect(entry(path)).toContain(` | Prerequisites: [${game.title}](${siteConfig.origin}/docs/learn/games.md)`);
+  }
   for (const [path, before] of [
-    ['/docs/learn/games-3d', '/docs/learn/games'],
-    ['/docs/learn/aseprite', '/docs/learn/games'],
-    ['/docs/learn/two-finger-input', '/docs/learn/games'],
-    ['/docs/reference/replay', '/docs/learn/games'],
     ['/docs/learn/ios-haptics', '/docs/platforms/ios'],
     ['/docs/examples/terminal-harness', '/docs/platforms/terminal'],
   ]) {
