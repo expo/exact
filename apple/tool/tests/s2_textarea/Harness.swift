@@ -828,6 +828,34 @@ struct TextAreaProbeMain {
       area.text == "a🌴az" && area.selectedRange == NSRange(location: 1, length: 3),
       "live replacement must preserve the selection over the new text")
     check(host.posts.count == beforeLive + 1, "refused replacements must not post")
+    for id: UInt32 in [1, 2] {
+      let field = host.views[id] as! any TextInputView
+      s.texts[id] = "XY"
+      host.fieldFace(id)
+      host.settleFields()
+      check(host.focusEditor(id), "focus for CRLF replacement")
+      field.selectedTextRange = field.textInputRange(NSRange(location: 1, length: 0))
+      let before = host.posts.count
+      var words: [(UInt32, UInt32)] = [(61, id), (62, 1), (63, 1)]
+      words += "a\r\nb".unicodeScalars.map { (64, $0.value) }
+      words.append((65, 1))
+      check(apply(words), "apply CRLF replacement")
+      let inserted = id == 1 ? "ab" : "a\nb"
+      let value = "X\(inserted)Y"
+      check(
+        host.posts.count == before + 1 && host.posts.last?.0.node == id
+          && host.posts.last?.1 == value,
+        "editor \(id) must publish the normalized value once")
+      s.header.revision += 1
+      s.texts[id] = host.posts.last?.1
+      host.fieldFace(id)
+      host.settleFields()
+      check(
+        field.textInputText == value
+          && field.textInputSelection == NSRange(location: 1, length: inserted.utf16.count)
+          && field.selectedTextRange.flatMap { field.text(in: $0) } == inserted,
+        "editor \(id) must select only the normalized replacement after echo")
+    }
     s.header.revision = 0x1_0000_0004
     for id: UInt32 in [1, 2] {
       let field = host.views[id] as! any TextInputView
