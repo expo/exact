@@ -245,8 +245,13 @@ fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value
     check(value)
 }
 
-fn all_closed(p: &Plan, b: &BindingsRow, check: &dyn Fn(&BindingsRow, &Value) -> bool) -> bool {
-    exact_core_plan::binding_closed_values(p, b, |v| {
+fn all_closed<const SELECT: u32>(
+    p: &Plan,
+    b: &BindingsRow,
+    allow_identical_arms: bool,
+    check: &dyn Fn(&BindingsRow, &Value) -> bool,
+) -> bool {
+    exact_core_plan::binding_closed_values_with::<SELECT>(p, b, allow_identical_arms, |v| {
         each_expanded(p, b, &v, |ev| check(b, ev)).then_some(())
     })
     .is_some()
@@ -279,7 +284,7 @@ pub(super) fn border_pattern(p: &Plan, b: &BindingsRow) -> bool {
         .and_then(exact_core_plan::style_operand)
         .and_then(|prop| prop.border_style_side())
         .is_some()
-        && !all_closed(p, b, &plain)
+        && !all_closed::<{ crate::STYLE_CHOICES }>(p, b, true, &plain)
 }
 
 /// Whether `p` can emit `Table::ColourRoles` or `ColourScope.accent` at runtime (`P9`, `P13`).
@@ -347,35 +352,25 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
         NeedsRole,
     }
     let border_color = |b: &BindingsRow| {
-        // Only distinct conditional arms can prove a side supplies its own colour.
         use BorderColor::*;
-        let all = |limit| {
-            exact_core_plan::binding_closed_values_with::<{ crate::STYLE_CHOICES }>(
-                p,
-                b,
-                limit != Literal,
-                |v| {
-                    each_expanded(p, b, &v, |ev| {
-                        let requirement = match parse_checked(b, ev) {
-                            Some(Clear) => NeedsText,
-                            Some(Paint(op)) => match op.value {
-                                PaintValue::Pair(_) => Literal,
-                                PaintValue::Current => NeedsText,
-                                PaintValue::None => InsetOnly,
-                                _ => NeedsRole,
-                            },
-                            _ => NeedsRole,
-                        };
-                        requirement <= limit
-                    })
-                    .then_some(())
-                },
-            )
-            .is_some()
+        let requirement = |v: &Value| match parse_checked(b, v) {
+            Some(Clear) => NeedsText,
+            Some(Paint(op)) => match op.value {
+                PaintValue::Pair(_) => Literal,
+                PaintValue::Current => NeedsText,
+                PaintValue::None => InsetOnly,
+                _ => NeedsRole,
+            },
+            _ => NeedsRole,
         };
+        // Only distinct conditional arms can prove a side supplies its own colour.
         [Literal, NeedsText, InsetOnly]
             .into_iter()
-            .find(|&c| all(c))
+            .find(|&limit| {
+                all_closed::<{ crate::STYLE_CHOICES }>(p, b, limit != Literal, &|_, v| {
+                    requirement(v) <= limit
+                })
+            })
             .unwrap_or(NeedsRole)
     };
     let silent = |b: &BindingsRow, v: &Value| {
@@ -406,9 +401,9 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
         };
         let safe = match sid {
             K::BackgroundColor | K::TextColor | K::TintColor | K::Fill | K::Stroke => {
-                all_closed(p, &b, &role_free)
+                all_closed::<0>(p, &b, true, &role_free)
             }
-            K::BoxShadow => all_closed(p, &b, &shadow),
+            K::BoxShadow => all_closed::<0>(p, &b, true, &shadow),
             _ => true,
         };
         if !safe {
@@ -437,7 +432,7 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                 text_always_literal = binding_literal_value(p, &b)
                     .is_some_and(|v| each_expanded(p, &b, &v, |ev| literal_ink(&b, ev)));
             } else if let Some(side) = prop.and_then(|p| p.border_style_side()) {
-                style_can_draw[side] = !all_closed(p, &b, &silent);
+                style_can_draw[side] = !all_closed::<0>(p, &b, true, &silent);
                 // `eligibility::tree_gaps` (`!role_paint`) recognizes `inset` only from static
                 // literal border-style bindings (`BoxStyle::inspect`).
                 style_always_inset[side] = binding_literal_value(p, &b).is_some_and(|v| {
