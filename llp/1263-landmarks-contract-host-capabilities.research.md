@@ -964,7 +964,13 @@ In dark appearance the window gave black behind a card at RGB (28, 28, 30). The 
 
 Check the frame before comparing automatic insets. In the Duo sheet a scroll view ending 17 points above the bottom received 17 points of automatic adjustment. A scroll view filling the page received all 34. A short document and a long one gave the same readings. Leave that calculation to UIKit.
 
-Check the title separately. With a large title the native lists began at window y = 142 on the SE and 134 on the Duo. The release probe matched the SE but opened with an inline title and a first row at 82 on the Duo.
+### R123. What sets the opening height of a sheet title?
+
+In the same large sheet, give the root a large title and nominate its grouped list. On the open Duo, replacing an empty stack placed the first row at window y = 82. Giving UIKit its root at initialization or pushing it without animation put the row at 134. Forcing layout before the sheet joined a window reproduced the 52-point loss even with the root initializer.
+
+On the SE the presenting window contributed 20 points before the sheet had bounds. UIKit already adjusted the list by 122 points. Applying both contributions could collapse the title as the list moved to its final safe frame. Ignore the provisional window overlap while the sheet is detached. The opening adjustment then comes entirely from UIKit. Once the frame meets the safe top, the adjustment falls to zero.
+
+In the release probe the first row began at 142 on the SE and 134 on the open Duo in both appearances with Increase Contrast off and on. These match the grouped table and collection list. Opening the sheet with a button also placed both the bar’s lower edge and the first row at those coordinates. The navigation probe rejects a replaced root, forced layout while detached, skipped layout on attachment and loss of the distinction between window and sheet measurements.
 
 ## Confidence and exit criteria
 

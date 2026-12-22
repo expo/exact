@@ -385,6 +385,8 @@ enum Request {
 struct DirectoryCalls(mpsc::SyncSender<(Request, Answer)>, PicturePreview);
 
 impl Sources for DirectoryCalls {
+    const COMMAND_BUTTONS: bool = true;
+    const SCROLL_BUTTONS: bool = true;
     const ROOT_ARROWS: bool = true;
     const BUTTON_KEYS: bool = true;
     #[cfg(windows)]

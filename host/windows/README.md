@@ -98,8 +98,16 @@ button **Change speed. Normal**. Invoking it changes the name to
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. This preview excludes windows with native input fields
-and controls such as sliders.
+keyboard focus. The preview supports up to one permanent native input.
+Sliders and selection state still need separate providers.
+
+[Files](files/main.rs) keeps **Filter names** as a native edit control.
+Read or set its value, then find the new buttons by their accessible
+names. An old file button expires even if clearing the filter brings
+the file back. Search results can include excerpts in their labels.
+Keep full paths and private text out of labels. Menu tracking and
+text composition block button commands. Clipboard writes still
+require focus in the active parent window.
 
 By default, buttons inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
@@ -116,6 +124,13 @@ desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
+Check the native filter, stale commands and shortcut menu in Files
+from a signed-in session on a private desktop.
+
+```sh
+cargo test -p exact-windows --features files --test window -- --ignored --exact desktop::files::seeded_filter_expires_folder_commands
 ```
 
 ## Answer a Contract resource in a packaged app
@@ -881,6 +896,12 @@ For example, open a three-row table and select B2 through B3.
 Ctrl+Z removes both the formula and the new row. Sheet offers
 the command only when the enlarged table fits the same limits
 as a paste.
+
+To total several columns, open Budget.tsv and select B2 through C3.
+Choose **Sum 2 columns**. Row 4 shows 32 for each day. Change a lunch
+cost to update that day's total. With space below the selection, Sheet
+offers the command only when every destination is empty. One undo
+removes the entire set of totals immediately after you add them.
 
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.

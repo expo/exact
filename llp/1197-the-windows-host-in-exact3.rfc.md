@@ -979,11 +979,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     to the previous edge. [Check keyboard focus, stale presses and
     reopening](../host/windows/tests/sheet/find.rs).
   - Offer to sum two or more selected cells in one column or row.
-    Name the destination immediately below or to the right. Require
-    an empty draft. Within the table, require an empty destination.
+    Name the destination immediately below or to the right. For a
+    rectangle spanning several rows and columns, total each column
+    separately in the row below. Name the full destination range.
+    Require an empty draft and room in history for all formulas.
+    Within the table, require every destination to be empty.
     At an edge, offer to add one row or column under the paste limits.
     Keep fill, copy and revision warnings visible. A change of range
-    or destination requires a fresh press. Insert the formula and
+    or destination requires a fresh press. Insert the formulas and
     any added cells as one edit. Reveal the selected row after the
     new dimensions arrive. Undo returns to the adjacent source cell
     when removing a row or column. [Check both directions and a late
@@ -6327,7 +6330,22 @@ and refusal after close. Scroll to the last track and back. Reject
 old commands even if the same row is visible again. Invoke **Play next**
 without starting playback. [Check clipping and duplicate titles](../host/windows/tests/player/commands.rs)
 through reordering and undo. Qualify foreground focus, Narrator,
-offscreen item navigation and mixed native controls separately.
+offscreen item navigation and multiple native fields separately.
+
+[Files](../host/windows/files/main.rs) combines one permanent native edit
+control with the same opt-in button provider. Keep **Filter names** on its
+own window and expose named buttons in the parent. Include displayed
+file names, sizes and search excerpts. Leave out paths and preview bodies.
+Before sending a command, reject menu tracking, disabled windows and a
+busy or composing editor. Deliver any buffered edit ahead of the command
+so a filter change can retire its target. Keep clipboard authorization
+bound to the parent's foreground focus interval.
+
+[Change the filter](../host/windows/tests/desktop/files.rs) and immediately
+invoke the old folder. It must stay closed. Clear the filter and require
+a fresh command for the same row. Select a file, open its native menu
+and refuse commands behind it. [Repeat with a queued press](../host/windows/tests/files/selection.rs)
+and require that the replacement row can still select the file.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
