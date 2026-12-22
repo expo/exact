@@ -211,7 +211,7 @@ fn compile_kotlin(
         "compile Android host Kotlin",
     )?;
     let classes = dir.join("classes/exact/android");
-    for name in compile_only_classes(src) {
+    for name in compile_only_classes(src, features) {
         let file = classes.join(format!("{name}.class"));
         if io(file.try_exists(), "check Kotlin stub")? {
             io(fs::remove_file(file), "remove Kotlin stub")?;
@@ -230,16 +230,20 @@ fn compile_kotlin(
     Ok(["app-classes.jar".into(), runtime])
 }
 
-fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
+fn compile_only_classes(src: &Path, features: &Features) -> impl Iterator<Item = &'static str> {
+    let plain_hits = !features.rounded_clips
+        && src.join("RoundedClipsStub.kt").is_file()
+        && src.join("ExactNativeViewHostStub.kt").is_file();
     let placement = src.join("PlacementStub.kt").is_file();
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
         SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        ExactPickerHostStubKt FieldCommandsStubKt RoundedClipsStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         ExactLocalCallsStubKt ExactWallClockStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
+        .chain(plain_hits.then_some("LocalAccessibilityHitKt"))
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))

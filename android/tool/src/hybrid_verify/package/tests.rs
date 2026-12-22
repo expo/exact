@@ -642,13 +642,20 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let field = src.join("FieldCommandsStub.kt");
     let list = src.join("ListRevealsStub.kt");
     let placement = src.join("PlacementStub.kt");
-    for file in [&field, &list, &placement] {
+    let rounded = src.join("RoundedClipsStub.kt");
+    let native = src.join("ExactNativeViewHostStub.kt");
+    for file in [&field, &list, &placement, &rounded, &native] {
         fs::write(file, []).unwrap();
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
-    let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
+    let omitted = || compile_only_classes(src, &Features::default()).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
+    for file in [rounded, native] {
+        fs::remove_file(&file).unwrap();
+        assert!(!omitted().contains("LocalAccessibilityHitKt"));
+        fs::write(file, []).unwrap();
+    }
 
     fs::remove_file(placement).unwrap();
     let plain = omitted();
@@ -869,6 +876,8 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 fn seeded_source_selects_kotlin_sources_by_plan() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let rounded = r#"column border-radius=12 overflow="hidden":
+      text "Row""#;
     let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
     for body in [
         r#"text "Card""#,
@@ -879,6 +888,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         TITLE,
         ROLE,
         PARAGRAPH,
+        rounded,
         &mixed,
     ] {
         let images = body == CARD || body == mixed;
@@ -886,13 +896,18 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         let colours = matches!(body, THEME | ROLE);
         let named = matches!(body, THEME | TITLE);
         let plan = hello_plan(dir.path(), body);
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        assert_eq!(
+            compile_only_classes(&root, &features).any(|name| name == "LocalAccessibilityHitKt"),
+            body != rounded
+        );
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         let input = body.starts_with("input ");
         assert_eq!(has("InputEditText.kt"), input);
         assert_eq!(has("InputEditTextStub.kt"), !input);
+        assert_eq!(has("RoundedClips.kt"), body == rounded);
+        assert_eq!(has("RoundedClipsStub.kt"), body != rounded);
         assert_eq!(has("Paragraph.kt"), paragraphs);
         assert_eq!(has("ParagraphStub.kt"), !paragraphs);
         for name in [

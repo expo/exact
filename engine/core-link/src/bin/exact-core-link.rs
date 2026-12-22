@@ -29,7 +29,7 @@ fn main() {
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
-                "--has-rounded-clips" => rounded_clips(&plan),
+                "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
@@ -152,41 +152,12 @@ fn only_named_text_selects_material_samples() {
     }
 }
 
-fn rounded_clips(plan: &exact_plan::Plan) -> bool {
-    use exact_core_plan::paint::{field, PaintField};
-    use exact_core_plan::{binding_literal_value, node_bindings};
-    use exact_plan::Value;
-
-    plan.nodes.iter().any(|node| {
-        let clips = (exact_core_plan::CLIPS.axes)(plan, &node) != [false; 2]
-            || node_bindings(plan, &node).any(|b| {
-                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
-                    && b.direct_text(plan).is_none()
-            });
-        if !clips {
-            return false;
-        }
-        let button = exact_core_plan::button(plan, &node);
-        // A button face and the checked radio state can supply corners at presentation time.
-        button && exact_core_link::plan_uses_button_face(plan)
-            || node_bindings(plan, &node).any(|b| {
-                if button && b.is_prop(PropId::AccessibilityRole) {
-                    return b.direct_text(plan).is_none_or(|role| role == "radio");
-                }
-                matches!(
-                    b.style_id().and_then(|id| field(id.name())),
-                    Some(PaintField::Corner(_))
-                ) && !matches!(binding_literal_value(plan, &b), Some(Value::Number(0.0)))
-            })
-    })
-}
-
 #[test]
 fn rounded_clips_require_both_a_clip_and_corners_on_its_owner() {
     let selects = |node| {
         let source =
             format!("component App:\n  state r = 12\n  view:\n    {node}:\n      text \"Row\"\n");
-        rounded_clips(&contract::compile(&source).unwrap())
+        exact_core_link::plan_uses_android_rounded_clips(&contract::compile(&source).unwrap())
     };
     assert!(!selects("box"));
     assert!(!selects("box border-radius=12"));

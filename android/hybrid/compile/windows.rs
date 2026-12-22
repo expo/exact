@@ -18,6 +18,7 @@ pub(crate) struct Features {
     image_sizes: bool,
     paragraphs: bool,
     decoration: bool,
+    pub rounded_clips: bool,
     gradients: bool,
     tier2: bool,
     colours: bool,
@@ -72,6 +73,7 @@ impl Features {
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            rounded_clips: link::plan_uses_android_rounded_clips(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             decoration,
             colours,
@@ -103,6 +105,10 @@ impl Features {
             sources.extend(kotlin_files(&src.join("tier2"))?);
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
+        }
+        if self.rounded_clips {
+            sources.retain(|p| !p.ends_with("RoundedClipsStub.kt"));
+            sources.push(src.join("scroll/RoundedClips.kt"));
         }
         if self.gradients {
             sources.retain(|p| !p.ends_with("ExactGradientsStub.kt"));

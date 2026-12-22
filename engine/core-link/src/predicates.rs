@@ -151,6 +151,35 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
     })
 }
 
+/// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
+pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
+    use exact_core_plan::paint::{field, PaintField};
+
+    let mut button_face = None;
+    plan.nodes.iter().any(|node| {
+        let clips = (exact_core_plan::CLIPS.axes)(plan, &node) != [false; 2]
+            || node_bindings(plan, &node).any(|b| {
+                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            });
+        if !clips {
+            return false;
+        }
+        let button = exact_core_plan::button(plan, &node);
+        // A button face and the checked radio state can supply corners at presentation time.
+        button && *button_face.get_or_insert_with(|| plan_uses_button_face(plan))
+            || node_bindings(plan, &node).any(|b| {
+                if button && b.is_prop(PropId::AccessibilityRole) {
+                    return b.direct_text(plan).is_none_or(|role| role == "radio");
+                }
+                matches!(
+                    b.style_id().and_then(|id| field(id.name())),
+                    Some(PaintField::Corner(_))
+                ) && !matches!(binding_literal_value(plan, &b), Some(Value::Number(0.0)))
+            })
+    })
+}
+
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {
