@@ -122,8 +122,9 @@ pub fn plan_uses_window_links(plan: &Plan) -> bool {
     window_links(plan, true)
 }
 
-/// UIKit gives the navigation root the tap before consulting the link's target.
-/// A shared component's declaration has no parent chain back to that root.
+/// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
+/// the navigation root. Core gives that handler every followed link before the link's target,
+/// also in a shared component, whose declaration has no parent chain back to the root.
 pub fn plan_uses_scene_links(plan: &Plan) -> bool {
     !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
         && window_links(plan, false)
