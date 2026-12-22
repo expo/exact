@@ -539,3 +539,78 @@ component App:
         assert!(work.child_visits <= 4, "{} visits", work.child_visits);
     }
 }
+
+#[test]
+fn grouped_list_closes_after_the_last_section() {
+    let choice = "class=(flush ? Flush : Normal)";
+    for (column, style, attrs, footer, end) in [
+        (Column::Ios, "grouped", "", "", 37.33),
+        (Column::Ios, "inset-grouped", "", "", 37.33),
+        (
+            Column::Ios,
+            "grouped",
+            "",
+            "footer:\n              text \"Last\"",
+            20.,
+        ),
+        (Column::Ios, "plain", "", "", 0.),
+        (Column::Ios, "grouped", "padding-bottom=4", "", 21.33),
+        (Column::Ios, "grouped", "padding=6", "", 23.33),
+        (Column::Ios, "grouped", "class=Flush", "", 17.33),
+        (Column::Ios, "grouped", choice, "", 37.33),
+        (Column::Web, "grouped", "", "", 17.33),
+        (Column::Mac, "grouped", "", "", 10.),
+    ] {
+        let source = format!(
+            r#"
+style Flush:
+  padding-bottom=0
+style Normal:
+  background-color="white"
+component App:
+  state flush = false
+  action toggle:
+    flush = !flush
+  view:
+    column:
+      list listStyle="{style}" height=200 testId="list" {attrs}:
+        for k in range(6) key=k:
+          section testId=`card-${{k}}`:
+            row height=52
+            {footer}
+      button "Toggle" testId="toggle" press=toggle
+"#
+        );
+        let plan = compile(&source);
+        let mut inputs = host(sample_at(375., 667.).viewport());
+        inputs.column = column;
+        // The shared loader parses literals. Exercise the column-aware parser
+        // for bound values and check the Apple products in tier2_selected.
+        let mut engine = if column == Column::Ios && attrs != choice {
+            uikit(&plan, inputs)
+        } else {
+            CoreEngine::new(&plan, 1, inputs).unwrap()
+        };
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let stops = [end, 17.33, end];
+        for (step, expected) in stops.into_iter().enumerate() {
+            if step != 0 {
+                press_toggle(&mut engine);
+            }
+            sync_snapshot(&mut engine, &mut scene);
+            let list = node_id(&mut engine, "list");
+            let (extent, _) = scene.row::<exact_scene::ScrollExtent>(list).unwrap();
+            let start = node_frame(&mut engine, &scene, "list").1;
+            let (_, last, _, size) = node_frame(&mut engine, &scene, "card-5");
+            let gap = extent.height - (last + size - start);
+            assert!(
+                (gap - expected).abs() < 0.01,
+                "{style} {attrs} {footer} {gap} expected {expected}"
+            );
+            if attrs != choice {
+                break;
+            }
+        }
+    }
+}

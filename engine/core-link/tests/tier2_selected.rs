@@ -1324,3 +1324,41 @@ fn custom_font_stacks_write_escaped_names_and_faces_into_one_buffer() {
     );
     assert_eq!(count, 1);
 }
+
+#[test]
+fn grouped_list_bottom_in_a_class_choice_links_on_both_apple_hosts() {
+    use exact_core_plan::AdmissionHost;
+
+    let plan = contract::compile(
+        r#"
+style Flush:
+  padding-bottom=0
+style Normal:
+  background-color="white"
+component App:
+  state flush = false
+  view:
+    list listStyle="grouped" class=(flush ? Flush : Normal):
+      section:
+        row height=52
+"#,
+    )
+    .unwrap();
+    for (host, units) in [(AdmissionHost::UIKit, 20 * 64), (AdmissionHost::AppKit, 0)] {
+        let (code, _) = exact_core_link::emit_apple_with_sites(
+            &plan,
+            false,
+            true,
+            host,
+            Some(true),
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let padding = format!(
+            r#"v.as_str() == Some("-exact-grouped-list-bottom") => Some(Set(Length({units})))"#
+        );
+        assert!(code.contains(&padding), "missing {padding}");
+    }
+    exact_core_link::emit(&plan).unwrap();
+}

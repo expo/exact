@@ -43,13 +43,31 @@ pub fn parse_literal_colours(plan: &Plan, b: &BindingsRow, value: &Value) -> Opt
     parse_with_roles(plan, b, value, false)
 }
 
+// A class choice can omit the list padding on one arm. The product
+// evaluates that arm through the parser instead of the literal metric link.
+pub(super) fn product_literal(
+    plan: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    literal_colours: bool,
+) -> Option<Declaration> {
+    let allow_roles = !literal_colours && supports_colour_roles(None);
+    if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
+        return metric_with_roles(plan, b, value, column, allow_roles);
+    }
+    parse_with_roles(plan, b, value, allow_roles)
+}
+
 // A bound disabled state can select a grouped colour metric as well as a role.
 pub(super) fn ios_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_literal_colours(plan, b, value).or_else(|| match StyleId::from_bit(b.id.into())? {
-        StyleId::TextColor | StyleId::TintColor if !b.written => {
-            metric_literal_colours(plan, b, value, Column::Ios)
+    product_literal(plan, b, value, Column::Ios, true).or_else(|| {
+        match StyleId::from_bit(b.id.into())? {
+            StyleId::TextColor | StyleId::TintColor if !b.written => {
+                metric_literal_colours(plan, b, value, Column::Ios)
+            }
+            _ => None,
         }
-        _ => None,
     })
 }
 

@@ -1000,6 +1000,19 @@ Installing the stack before setting the large title put the SE row at 282 until 
 
 Check motion inside a sheet separately from the stops in R124. Record an upward drag of 115 points at 65 points per second. In the first 50 points of collapse compare the displacement of the large title with that of the row text. The difference in the release build stayed within a quarter point over 43 sampled frames on the SE and 42 on the open Duo. This measures alignment while both texts are visible, not rendering time.
 
+### R126. Does a cancelled Back swipe preserve the reading position?
+
+Push the list from R125 from a page with a hidden bar. Scroll it up 180 points and begin a swipe two points from the window’s leading edge. Use the displayed list’s coordinates. On the open Duo the application reported a width of 669 while the window was 951 points wide. Drag across 22 percent of the bar, hold for 0.45 seconds and release. In the recording the previous page appeared over 70 points on the SE and 195 on the open Duo before sliding back. Both UIKit and the release list left row five at 164 and 120 respectively. Complete a second swipe and reopen. Row five starts at 334 and 290.
+
+Repeat with a grouped list as the first page. Scroll it up 180 points before opening the second. On the SE, row six on the first page stayed at 216 after Back by swipe or tap. On the open Duo use 11 percent for cancellation. Both native and release lists moved row five from 120 to 178 as the bar returned. On a completed swipe the first page’s sixth row moved from 172 to 230. Preserve UIKit’s change in clearance. Subtracting 58 points again would put the row under the bar.
+
+### R127. Where does a grouped list end?
+
+In a window and a sheet on iOS 27.2, compare one row with 32. Measure from the final section footer to the end of the document, before the scroll view’s adjusted bottom inset. Grouped and inset-grouped tables left 20 points with or without footer text. A grouped collection list without a footer left the same 20 points after the last item. Both plain appearances left zero. The table’s own empty footer occupied another 17½ points on the SE and 17⅓ on the open Duo. The controller supplied zero and 34 points of bottom clearance respectively.
+
+Push the 32-row grouped list from R126 and scroll to the end. Omitting the closing space placed row 32 at 597½ points on the SE and 565⅔ on the open Duo. With the list default from LLP 1245.000 S3 the release build and the table both placed it at 577½ and 545⅔. Cancel Back at the end and check the same row again. Reverse by 86 points and check row 30 at 549½ and 517⅔. Count the space once even with repeated sections and leave authored padding in control.
+
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
