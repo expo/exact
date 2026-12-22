@@ -941,13 +941,13 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       _ saved: ViewportScrollInsets.Position?,
       _ authored: UIScrollView.ContentInsetAdjustmentBehavior? = nil, _ changed: Bool = false
     ) -> ViewportScrollInsets.Position? {
-      let never = scrollInsets.cover && !hasScrollInsetBar(route)
+      let cover = scrollInsets.cover
+      let never = cover && !hasScrollInsetBar(route)
       let policy = authored ?? (never ? .never : .automatic)
       let mount = scrollInsets.mounted[id]
-      let created = mount == true
-      let write = created || scroll.contentInsetAdjustmentBehavior != policy
+      let write = mount == true || scroll.contentInsetAdjustmentBehavior != policy
       // A route can change its leading clearance even with the same policy.
-      let rebase = mount == false || (write && !created && (changed || policy == .automatic))
+      let rebase = mount == false || (mount == nil && write && (changed || policy == .automatic))
       let previous = rebase ? (saved ?? .init(scroll)) : nil
       guard write else { return previous }
       scroll.contentInsetAdjustmentBehavior = policy
