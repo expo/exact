@@ -330,9 +330,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   other commands closed. [Sheet](../apps/sheet/app.contract) keeps
   one grid tab stop on the current address so pressing Enter after
   a move cannot select a previously clicked cell. Reveal the row
-  by key after a move. Hold Shift to keep the other corner of the
-  selection fixed. Ctrl+A selects the table and Escape collapses
-  the selection to its active cell.
+  by key after a move. Hold Shift while clicking a cell or using
+  the arrows to keep the other corner fixed. Ctrl+A selects the
+  table and Escape collapses the selection to its active cell.
+  During a Find or Go to visit, extending the selection keeps
+  the return address and any protected draft. Escape returns
+  to that address. [Check both directions and an offscreen
+  visit](../host/windows/tests/sheet/find.rs).
   Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
 - **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)

@@ -613,8 +613,8 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_paint_spring",
-            "layer.add(animation, forKey: key)",
-            "_ = animation",
+            "layer.add(spring(keyPath, from: from, duration: duration), forKey: key)",
+            "_ = spring(keyPath, from: from, duration: duration)",
             "FoldHost.applyLayout missed paint layer springs",
             true,
         ),
@@ -627,7 +627,7 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_clear_unchanged_pos",
-            "    removeVerified(live, from: layer)\n    return ([:], from)",
+            "    removeVerified(owned, from: layer)\n    return ([:], from)",
             "    return ([:], from)",
             "FoldHost.applyLayout did not clear unchanged position spring",
             true,

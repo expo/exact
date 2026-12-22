@@ -488,9 +488,20 @@ epoch at session zero, offset and zone together on the session owner. Keep
 the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
-#### Linear backgrounds
+#### Selectable paragraphs
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
+
+Check paragraph selection geometry on both delivery paths (LLP 1258.001
+D3.1). In `selection_commands_on_appkit`, expose just the middle of three
+lines. End the first line with a paragraph break and the second with a
+line separator (U+2028). TextKit can then lay out the hidden last line
+with the visible one. Select All must report all 12 UTF-16 units and
+one visible rectangle.
+Selecting the emoji on the hidden first line must report its two UTF-16
+units and no rectangles.
+
+#### Linear backgrounds
 
 Paint a linear background (LLP 1263.001 D2) on the box's native fill during `updateLayer`. Use the box's effective appearance and corner geometry. Resize in the existing display pass. Clear the layer on reuse or removal. Sample a rendered box at three heights on both delivery paths.
 
