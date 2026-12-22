@@ -812,6 +812,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Apply each ten-second skip to the displayed target and clamp
     before the next skip. [Check](../host/windows/tests/player/app.rs)
     reversal at either end and a paused burst beyond the queue limit.
+  - Outside native editors, forward unmodified number pad digits and
+    number row keys whose [unshifted character](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-mapvirtualkeyw)
+    is that digit. Leave system keys and dead keys alone. In Player,
+    [jump to a tenth](../host/windows/tests/player/commands.rs) of
+    the displayed duration with 0 through 9. Round down to a whole
+    second. Ignore repeat and wait for a seekable load. Keep the
+    latest pending target and preserve the playback state.
   - In Player, **Mark** or Ctrl+B remembers one whole second per
     track ID in the window. Use the displayed timeline target during
     a seek. Bound it below the duration. **Go to** or Ctrl+J uses

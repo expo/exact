@@ -3984,6 +3984,7 @@ grow = [
   [7, "Opt Chat history into visible message commands without exposing commands in a shared Sheet build (LLP 1197 D5)."],
   [2, "Accept a picker result on button invocation while keeping focus changes inert (LLP 1197 D1 and D5)."],
   [3, "Pass the existing modification time to Contract for sorting and labeling files on the current page (LLP 1197 D1)."],
+  [9, "Forward unmodified keypad digits and check number row keys against the active layout for display shortcuts (LLP 1197 D1)."],
 ]
 
 [[piece]]

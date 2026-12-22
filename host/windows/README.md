@@ -227,7 +227,12 @@ Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
 When neither slider has focus, Left and Right skip ten seconds.
-Each skip starts from the time on the screen, even if the decoder
+Press 0 to return to the start, 5 for halfway or 9 for 90 percent.
+Each digit jumps to that tenth of the track, rounded down to a whole
+second. Use the number pad with Num Lock on or a key that produces
+the digit without Shift. A jump keeps the track paused or playing.
+
+Each ten-second skip starts from the time on the screen, even if the decoder
 is still catching up. The timeline and buttons work while paused too.
 Player aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
