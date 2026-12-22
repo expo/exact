@@ -78,7 +78,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `utcOffset` | `number` | Minutes east of UTC |
 | `locale` | `string` | Language, such as `"en-US"` |
 | `formatLocale` | `string` | Locale for dates and numbers |
-| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. On the web, `""` without a table |
+| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's `locale` on native hosts and `""` on the web |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
 | `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
 
@@ -87,7 +87,7 @@ Every host accepts all seven fields of `exactTime()`.
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `width`, `height` | `number` | All | |
-| `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | All | |
+| `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
 | `prefersReducedMotion`, `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
@@ -225,7 +225,7 @@ release reaches the app.
 |---|---|---|---|
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
-| `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS. `"idle"` on Android, macOS and Linux | Web, and iOS without `delivery.json` |
+| `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Running release on iOS and Linux. 0 for the embedded app and on Android and macOS | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |

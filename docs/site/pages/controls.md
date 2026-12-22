@@ -221,4 +221,4 @@ Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last col
 
 - **`fraction` and `progress`** run from 0 to 1.
 - **`status`** is `"idle"`, `"selected"`, `"correct"`, `"wrong"`, `"dimmed"` or `"chosen"`.
-- **`ink`** sets the label color of a `Badge`. iOS refuses it.
+- **`ink`** sets the label colour of a `Badge`. iOS accepts `none` and refuses a `some(...)` value.

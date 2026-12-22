@@ -135,12 +135,13 @@ fn admission() -> String {
             .collect();
         printed.sort_unstable();
         printed.dedup();
-        let result = if printed.len() == 1 && printed[0] == format!("`{name}`") {
+        let own = format!("`{name}`");
+        let result = if printed.len() == 1 && printed[0] == own {
             "CSS property of the same name".into()
         } else if printed.len() > 1 && printed.iter().all(|row| row.starts_with('`')) {
             "Expands to CSS longhands".into()
-        } else if printed.contains(&format!("`{name}`")) {
-            printed.retain(|row| !row.starts_with('`'));
+        } else if printed.contains(&own) {
+            printed.retain(|row| row != &own);
             format!(
                 "CSS property of the same name, in part. {}",
                 printed.join(". ")

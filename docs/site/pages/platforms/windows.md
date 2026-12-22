@@ -51,7 +51,7 @@ cargo build --release -p exact-windows --features files --bin exact-files
 | Chat | `chat` | `exact-chat` | A text field, TypeScript functions and pictures inside the conversation |
 | Local Chat | `local-chat` | `exact-local-chat` | HTTP requests to a model server on the same computer |
 
-These examples draw text with DirectWrite. Sheet, Chat and Local Chat run TypeScript, so they need LLVM's `clang-cl` on your path when you build. HTTP reaches only `127.0.0.1`. The repository's [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.md) describe each feature, a separate forms runner with native text fields and how to write a host for your own app.
+These examples draw text with DirectWrite. Sheet, Chat and Local Chat run TypeScript, so building them also needs the pinned Windows TypeScript tools (`EXACT_TS_TOOLS_DIR`) and LLVM's `clang-cl` (`CC_x86_64_pc_windows_msvc=clang-cl`); follow the [Windows TypeScript build setup](https://github.com/expo/exact/blob/main/host/windows/README.md#calculate-a-table). HTTP reaches only `127.0.0.1`. The repository's [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.md) describe each feature, a separate forms runner with native text fields and how to write a host for your own app.
 
 ## Before you ship
 
