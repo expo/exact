@@ -81,6 +81,7 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 | Contract style | Web projection |
 |---|---|
 | `-exact-exit-animation`, `-exact-layout-transition` | Accepted on ordinary elements without playback. Removal and layout changes are immediate |
+| `translate` | CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset |
 | `--exact-safe-area-inset-bottom`, `--exact-safe-area-inset-left`, `--exact-safe-area-inset-right`, `--exact-safe-area-inset-top`, `-webkit-font-smoothing`, `-webkit-text-stroke-color`, `-webkit-text-stroke-width`, `accent-color`, `align-content`, `align-items`, `align-self`, `animation-range` | CSS property of the same name |
 | `animation-timeline`, `animation`, `appearance`, `aspect-ratio`, `backdrop-filter`, `backface-visibility`, `background-attachment`, `background-clip`, `background-color`, `background-image`, `border-bottom-color`, `border-bottom-left-radius` | CSS property of the same name |
 | `border-bottom-right-radius`, `border-bottom-style`, `border-bottom-width`, `border-left-color`, `border-left-style`, `border-left-width`, `border-right-color`, `border-right-style`, `border-right-width`, `border-spacing`, `border-top-color`, `border-top-left-radius` | CSS property of the same name |
@@ -99,7 +100,6 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 | `stroke-opacity`, `stroke-width`, `stroke`, `text-align`, `text-anchor`, `text-box-edge`, `text-box-trim`, `text-decoration-line`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform` | CSS property of the same name |
 | `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset` | CSS property of the same name |
 | `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `x`, `y`, `z-index` | CSS property of the same name |
-| `translate` | CSS property of the same name, in part. Refused by the CSS projector (only planar translations have a static printer) |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |

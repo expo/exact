@@ -276,7 +276,7 @@ Add `--json` for each test's inputs, failures, injected replies and checkpoint. 
 
 ### Run a file in a browser
 
-Run `exact test web screen.test.contract` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
+Run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
 
 Each test gets a fresh publication and browser context. It leaves any interactive session alone. An unqualified test and a test that lists `web` both run in the browser.
 

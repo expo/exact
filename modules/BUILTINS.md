@@ -313,7 +313,8 @@ component App:
         text "Notes"
 ```
 
-- On the web, the route opens in a browser tab or window.
+- On the web, call `openWindow` directly from a press so the browser can
+  open a tab or window.
 - On Android, it opens as a separate task. macOS and Linux open a window.
 - On iOS, an iPad app built with the standalone `core` host opens a second
   scene. Any other iOS app opens the route in the current window. See
@@ -326,9 +327,11 @@ component App:
 - **Text.** `saveFile("export", text=draft, suggestedName="Note.md")` shows
   a save sheet in a standalone macOS app with the `"fs.write doc:/"` grant.
   See [Export a text file](../docs/site/pages/platforms/macos.md#export-a-text-file).
-- **An existing file.** `saveFile("files", path, name)` runs on the web and
-  calls the `saveFile` function that your app module provides. See
-  [Trusted browser sources](../web/DATA.md#trusted-browser-sources).
+- **An existing file.** On the web, enable [trusted browser
+  sources](../web/DATA.md#trusted-browser-sources). For a file input or
+  drop target, provide `pickFiles` and `saveFile` in the app module.
+  Pass the path from `pickFiles` to `saveFile("files", path, name)`.
+  Exact calls the module's `saveFile(path, name)`.
 
 On iOS and macOS, [export a prepared file with an app-owned
 module](../docs/site/pages/platforms/ios.md#export-a-prepared-file).

@@ -206,7 +206,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. `EmptyS
 
 ### Props of the other parts
 
-Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column lists the hosts where a call with every option set to `none` passes `exact check`.
+Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column lists the hosts where a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
 
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |

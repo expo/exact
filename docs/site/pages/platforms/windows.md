@@ -30,13 +30,13 @@ This section covers the plain runner, `exact-windows app.plan`. For text fields,
 
 `exact-windows` checks the whole plan, including controls behind conditions and routes not yet opened, before it opens a window. It refuses a plan that uses something the preview lacks and shows the reason.
 
-- **Runs:** views, text, scroll views, lists, buttons, checkboxes, routes and navigation history. An action can call `focus`, `scrollIntoView` and `preventDefault`. Text uses a bitmap font.
+- **Runs:** views, text, scroll views, lists, buttons, checkboxes, routes and navigation history. An action can call `focus(id)`, `scrollIntoView(id)` and `preventDefault()`. Scrolling to a list row by key requires a host built with the `list-seek` feature. Text uses a bitmap font.
 - **Not yet:** text fields, sliders, images, TypeScript functions, HTTP requests, native modules, links with a `target`, resources such as `exactTime()` and `exactViewport()`, and every other host command, such as `copyText` and `openURL`.
 - **Data:** the app keeps its state in memory. Closing the window discards it.
 
 ## Build an app with its own Windows host
 
-An app can add the missing features by building its own executable on the `exact-windows` crate. The app embeds its plan, turns on the Cargo features it needs and answers its functions in Rust. The clone has five examples. Build one from the root of the clone on Windows.
+These five apps build their own executables with the `exact-windows` crate. Each embeds its plan, enables the Cargo features it needs and supplies its own functions. To try Files, run these commands from the root of the clone on Windows.
 
 ```powershell
 cargo build --release -p exact-windows --features files --bin exact-files
@@ -51,7 +51,9 @@ cargo build --release -p exact-windows --features files --bin exact-files
 | Chat | `chat` | `exact-chat` | A text field, TypeScript functions and pictures inside the conversation |
 | Local Chat | `local-chat` | `exact-local-chat` | HTTP requests to a model server on the same computer |
 
-These examples draw text with DirectWrite. Sheet, Chat and Local Chat run TypeScript, so building them also needs the pinned Windows TypeScript tools (`EXACT_TS_TOOLS_DIR`) and LLVM's `clang-cl` (`CC_x86_64_pc_windows_msvc=clang-cl`); follow the [Windows TypeScript build setup](https://github.com/expo/exact/blob/main/host/windows/README.md#calculate-a-table). HTTP reaches only `127.0.0.1`. The repository's [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.md) describe each feature, a separate forms runner with native text fields and how to write a host for your own app.
+These examples draw text with DirectWrite. To build Sheet, Chat or Local Chat, follow the [Windows TypeScript build setup](https://github.com/expo/exact/blob/main/host/windows/README.md#calculate-a-table) for the pinned tools (`EXACT_TS_TOOLS_DIR`) and LLVM's `clang-cl` (`CC_x86_64_pc_windows_msvc=clang-cl`). HTTP reaches only `127.0.0.1`.
+
+The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.md) describe each feature, a separate forms runner with native text fields and how to write a host for your own app.
 
 ## Before you ship
 
