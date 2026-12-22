@@ -98,8 +98,16 @@ button **Change speed. Normal**. Invoking it changes the name to
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. This preview excludes windows with native input fields
-and controls such as sliders.
+keyboard focus. The preview supports up to one permanent native input.
+Sliders and selection state still need separate providers.
+
+[Files](files/main.rs) keeps **Filter names** as a native edit control.
+Read or set its value, then find the new buttons by their accessible
+names. An old file button expires even if clearing the filter brings
+the file back. Search results can include excerpts in their labels.
+Keep full paths and private text out of labels. Menu tracking and
+text composition block button commands. Clipboard writes still
+require focus in the active parent window.
 
 By default, buttons inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
@@ -116,6 +124,13 @@ desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
+Check the native filter, stale commands and shortcut menu in Files
+from a signed-in session on a private desktop.
+
+```sh
+cargo test -p exact-windows --features files --test window -- --ignored --exact desktop::files::seeded_filter_expires_folder_commands
 ```
 
 ## Answer a Contract resource in a packaged app

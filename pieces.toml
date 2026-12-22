@@ -3979,6 +3979,7 @@ grow = [
   [2, "Test the Win32 virtual key mapping at the boundary and forward Control with every letter while preserving AltGr (LLP 1197 D1)."],
   [115, "Route system track changes to a minimized queue and reject queued skips after restore, stop, failure or close (LLP 1197 D1)."],
   [141, "Measure and paint the shared Markdown runs with DirectWrite and validate their displayed UTF-16 ranges before presenting (LLP 1197 D3)."],
+  [21, "Order file commands after pending text and refuse commands during composition or a menu (LLP 1197 D5)."],
 ]
 
 [[piece]]
