@@ -505,26 +505,7 @@ fn scan_executable_markers(binary: &[u8]) -> [bool; 5] {
         b"org.exact.skeleton",
         b"exact-launch-mark",
     ];
-    let mut found = [false; 5];
-    let mut remaining = 5u8;
-    for (i, &b) in binary.iter().enumerate() {
-        let check: &[usize] = match b {
-            b'-' => &[0],
-            b'o' => &[1, 3],
-            b'a' => &[2],
-            b'e' => &[4],
-            _ => continue,
-        };
-        let tail = &binary[i..];
-        for &slot in check {
-            if !found[slot] && tail.starts_with(NEEDLES[slot]) {
-                found[slot] = true;
-                remaining -= 1;
-                return_if!(remaining == 0 => found);
-            }
-        }
-    }
-    found
+    NEEDLES.map(|marker| memchr::memmem::find(binary, marker).is_some())
 }
 
 pub(super) fn verify_executable_markers(
