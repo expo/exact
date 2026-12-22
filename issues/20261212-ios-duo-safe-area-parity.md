@@ -247,6 +247,27 @@ and removing the margin restored 82 and 34. These samples check the
 settled content. The controlled test exercises the intermediate width
 and checks both native indicator properties.
 
+## Keyboard handoff during Back on 2026-12-22 (C25, C29, C29a)
+
+A UIKit navigation stack with two native fields exercised the keyboard
+host on iOS 27.2 simulators. The returning field had a 42-point accessory.
+Hold the pop at 42 percent and move focus. The docked guide began at the
+window’s right edge. Both hosts cleared it when UIKit supplied a fresh
+end frame. Replaying the previous editor’s notification while keeping
+the live guide in place exposed the difference below. Values are content
+bottoms in points from the top of a full-window session.
+
+| Simulator | Previous host with replay | Live guide and corrected host | Cancel | Completed pop | Dismiss |
+|---|---|---|---|---|---|
+| Duo cover | 374 | 332 | 374 | 332 | 678 |
+| Duo inner | 405 | 363 | 405 | 363 | 669 |
+| iPhone 18 Pro | 546 | 504 | 546 | 504 | 874 |
+
+The focused keyboard test also moves the guide to the left, resigns
+the editor and checks an unrelated first responder. The transition
+comparison exercises the host with native fields. The app’s own focus
+request and physical devices still need separate checks.
+
 ## S3 acceptance case
 
 The `caltrain_cover_and_sheet_clear_once` test takes the deck padding
