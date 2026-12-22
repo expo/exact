@@ -348,6 +348,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Ok(None);
         };
         let canvas = cfg!(exact_android_canvas) && !force;
+        let nearest = !force && block == "nearest";
+        // AppKit can move between reports. Use the prepared row position,
+        // excluding the pending anchor movement that this reveal cancels.
+        let appkit_start = if cfg!(exact_host_appkit) && nearest && !self.hostless_lists() {
+            self.list(slot)
+                .map(|list| list.offset - list.placement.unapplied())
+        } else {
+            None
+        };
         let target = |session: &Self| {
             let list = session.list(slot)?;
             let index = list.index.borrow();
@@ -360,15 +369,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let height = f64::from(port.height);
             let top = top + f64::from(port.padding[0]);
             let end = top + index.height(pos)? - height;
-            let nearest = |at: f64| at.clamp(top.min(end), top.max(end));
+            let align = |at: f64| at.clamp(top.min(end), top.max(end));
             let target = match block {
                 "center" => (top + end) / 2.,
                 "end" => end,
-                "nearest" if canvas || session.hostless_lists() => nearest(list.observed_offset),
-                // AppKit can move within the prepared rows without reporting each step.
-                "nearest" if cfg!(exact_host_appkit) && !force => {
-                    nearest(list.offset + index.leading())
-                }
+                "nearest" if let Some(at) = appkit_start => align(at + index.leading()),
+                "nearest" if canvas || session.hostless_lists() => align(list.observed_offset),
                 "nearest" if top >= list.offset + index.leading() => end,
                 _ => top + offset,
             };
@@ -381,15 +387,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .slot
         };
         let prepared = !force && self.unmeasured_window_offset(slot).is_none();
+        // A paint-only change can invalidate the measurements while the
+        // laid-out rows still cover every clip in the quiet interval.
+        let quiet = appkit_start.is_some()
+            && self.window_remeasures(slot)
+            && self.window_quiet_interval(slot).is_some();
         let (Some(target_offset), Some((list, _))) = (target(self), self.window_mut(slot)) else {
             return Ok(None);
         };
-        list.placement.reveal(!force && block == "nearest");
+        list.placement.reveal(nearest);
         // The presenter aligns the laid-out wrapper. If rows above it still
         // carry estimates, its report would count their height changes again.
-        if prepared && !list.remeasure {
+        if prepared && (!list.remeasure || quiet) {
             if let (Some(row), Some(first)) = (mounted(list), list.mounted_row_indices().next()) {
-                if list.index.borrow().range_measured(first..pos + 1) {
+                if quiet || list.index.borrow().range_measured(first..pos + 1) {
                     return Ok(Some(row));
                 }
             }
