@@ -598,12 +598,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the snapshot boundary, writer exclusion, rename, seek and release.
   - A selected `.m3u8` document can supply the opening order for
     explicitly chosen tracks. Accept one UTF-8 list up to 64 KiB
-    alongside the 32 tracks. Match every entry to an exact selected
-    filename once. Refuse partial matches, extras, repeats, names
+    with up to 32 tracks or on its own. For a list alone, show the
+    validated names in [a review window](../apps/player/review.contract)
+    without media access. Open a separate media picker only on explicit
+    acceptance. Dismissal at either step ends the launch. Match every
+    entry in the displayed snapshot to an exact selected filename once
+    before reading media. Refuse partial matches, extras, repeats, names
     with equal uppercase forms, directives and path syntax. Open only
     the original selected paths. Never use playlist text as a file
-    path or URL. [Check](../host/windows/tests/player/app.rs)
-    unselected siblings, Unicode, extra entries and the track limit.
+    path, picker default or URL. [Check](../host/windows/tests/player/app.rs)
+    replacement during review, unselected siblings, Unicode, extra
+    entries and the track limit.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
     clock and pause state when the current position changes. Restore

@@ -3851,6 +3851,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [63, "Review a saved playlist before choosing its media through a separate native picker (LLP 1197 D1)."],
   [51, "Bind one explicit picker shortcut to its result and route it from the native field after text services (LLP 1197 D1)."],
   [27, "Opt local file previews and thumbnail groups into reduced JPEG decoding while keeping the ordinary limit on embedded pictures (LLP 1197 D1)."],
   [5, "Give Player a window-local seed to shuffle the complete selection in Contract (LLP 1197 D1)."],

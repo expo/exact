@@ -149,10 +149,13 @@ and blocks new writers until you close it. Renaming a file or putting a
 different file at the same path leaves playback on the original file.
 Avoid junctions, symbolic links and files stored only in the cloud.
 
-To open a saved order, choose one UTF-8 `.m3u8` file **together with**
-all the tracks it lists. In the picker, hold Ctrl to add individual
-files. The playlist only orders the selected tracks. In PowerShell,
-pass the tracks and playlist in any order.
+To open a saved order, choose one UTF-8 `.m3u8` file. Review the track
+names, then press Ctrl+O or click **Choose tracks**. In the next picker,
+select all the listed files. Hold Ctrl to add individual files.
+Player reads only the files you select and starts paused.
+
+To skip review, select the playlist and its tracks together. In
+PowerShell, pass the tracks and playlist in any order.
 
 ```powershell
 .\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
@@ -224,7 +227,7 @@ order.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
-file. To reopen, select the new playlist and its tracks together.
+file. To reopen, choose the new playlist and select its tracks.
 If the tracks have duplicate names or a filename the playlist cannot
 represent, you can still play them. Use unique, plain filenames to
 enable saving. Close the window to discard unsaved changes.
