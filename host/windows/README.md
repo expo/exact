@@ -162,6 +162,18 @@ state, request focus or invoke them. Only the active window reports
 keyboard focus. The preview supports up to one permanent native input.
 Selection state is outside this preview.
 
+A successful UI Automation request queues a command. Check the result
+on the control before sending another command. In Player, a clock
+update waits for queued commands. During the update a new request
+can return `UIA_E_INVALIDOPERATION`. A track change can also retire a
+queued command. Read the current track and action again before deciding
+whether to invoke Play or Pause. Repeating a toggle can undo the first
+request.
+
+This coordination covers the Windows provider. If you capture a
+message yourself with `Watch`, delivery still requires the same
+presentation. A clock update can expire a message you hold.
+
 [Files](files/main.rs) keeps **Filter names** as a native edit control.
 Read or set its value, then find the new buttons by their accessible
 names. An old file button expires even if clearing the filter brings
@@ -976,11 +988,20 @@ to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
 
 Use a cell, a decimal or a quoted label such as `"Food"` as the
 criterion. Double a quote inside a label. Sheet trims spaces,
-ignores case and compares decimals as numbers. Comparisons such as
-`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
-matching cells and ignores labels and blanks in the amounts.
-Use two rectangles of the same shape. Leave out the last range to
-sum the matching numbers in the first range.
+ignores case and compares decimals as numbers. Use `=`, `<>`, `<`,
+`<=`, `>` or `>=` before a decimal to compare numeric cells only.
+Wildcards give `#VALUE!`.
+
+Open [Tables.tsv](../../apps/sheet/Tables.tsv). D3 holds `>=3`.
+In F3, `=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)` averages bills
+for parties of three or more and rounds to the nearest cent.
+Change B6 from 2 to 5. E3 rises from two
+tables to three and the average falls from 84 to 64. Undo restores both.
+
+SUMIF and AVERAGEIF read amounts only for matching cells. They include
+zero and skip labels and blanks. An average with no numbers gives
+`#DIV/0!`. Use two rectangles of the same shape. Omit the last range
+to sum or average the matching numbers in the first range.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
