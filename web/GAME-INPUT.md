@@ -52,19 +52,20 @@ component App:
     let next = attempt + 1
     attempt = next
     busy = true
+    errorText = ""
     status = "Sending"
     sendGameMessage("world", "add", Delta(amount=5), next.toString())
   action heard(message: string):
-    if message.includes("\"type\":\"inputAccepted\""):
+    if message.startsWith("{\"type\":\"inputAccepted\""):
       busy = false
       status = "Sent"
-    elif message.includes("\"type\":\"inputRefused\""):
+    elif message.startsWith("{\"type\":\"inputRefused\""):
       busy = false
       status = "Not sent"
-    elif message.includes("\"type\":\"inputBlocked\""):
+    elif message.startsWith("{\"type\":\"inputBlocked\""):
       retry = true
       status = "Waiting for the game"
-    elif message.includes("\"type\":\"inputReady\"") && retry:
+    elif message == "{\"type\":\"inputReady\"}" && retry:
       let next = attempt + 1
       retry = false
       attempt = next
@@ -81,9 +82,9 @@ component App:
       text errorText
 ```
 
-`message` is the JSON text of one notification. The game's own events arrive in
-the same action, with a `topic` and a `payload` in place of a `type`, so match
-the `"type"` field rather than a bare word. `error=` receives canvas errors,
-such as the reason behind an `inputRefused`. This example keeps one input at a
-time. To keep several, hold the rows in a list and remove a row when
-`inputAccepted` names its ID.
+`message` is the JSON text of one notification. The host writes `type` first.
+The game's own events start with `topic`, and their `payload` can contain a
+`type` of its own. Check the start of the message to tell them apart.
+`error=` receives canvas errors such as the reason behind an `inputRefused`.
+This example keeps one input at a time. To keep several, hold the rows in a
+list and remove a row when `inputAccepted` names its ID.

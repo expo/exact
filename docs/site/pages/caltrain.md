@@ -32,7 +32,7 @@ Change the station as a person would, then read the screen again:
 
 ```sh
 exact press change-station
-exact type station-search Palo
+exact type station-search --text Palo
 exact press station-paloalto
 exact show station-name
 exact close
@@ -137,7 +137,10 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 ## Check a platform
 
 `exact check android` accepts the app. The other platforms each refuse a part of
-it, which shows what to change when you copy the code:
+it. To check the Rust resources on the web, you also need `exact-web-bake`.
+If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at
+the root of the checkout, then `export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"`
+before returning to `apps/caltrain`.
 
 | Command | What it refuses |
 | --- | --- |

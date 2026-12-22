@@ -31,9 +31,9 @@ Each reply gives the tick and the result. The last one is:
 {"ok":true,"tick":"10","data":{"start_tick":"4","end_tick":"10","ticks_run":6,"world_hash":"0x4a0fa90d8912602f","stopped_by":"completed_steps"}}
 ```
 
-`world_hash` identifies the whole saved state. Two sessions with the same hash
-hold the same world. Input waits for the next tick, so step after the last
-input to include it.
+`world_hash` covers the saved state at this tick. Two runs can reach the same
+state by different paths. Input waits for the next tick, so step after the
+last input to include it.
 
 `--script` takes a file or `-` for standard input, and the whole script plays
 one session. For one request, put it on the command line, as in
@@ -219,17 +219,19 @@ picture under `target/inspect/`.
 
 ## Drive a page in the browser
 
-`--url` sends the same requests to a game that is open in a browser. It works
-for a game that keeps its look settings in files, such as Plant Life, because
-the server that tunes those files also passes requests to the page. Start that
-server from the root of the engine checkout, with the game's name or directory:
+`--url` sends requests to a game open in a browser. For games that keep look
+settings in files, the server that tunes those files also passes requests to
+the page. From the root of the engine checkout, start the server for Plant
+Life's Contract HUD.
 
 ```sh
-bun game/dev/serve.mjs --game plant-life
+bun game/dev/serve.mjs --game plant-life-contract-web
 ```
 
-It prints the page's address, then the address of its tuning panel. The token is
-the part of the panel's address after `#`. Open the page in one tab, then:
+It prints the page's address, then the address of its tuning panel. Open the
+game page in one tab. In a second terminal at the root of the checkout, set
+`token` to the part of the panel's address after `#`. Pause the game and
+advance 60 ticks.
 
 ```sh
 bun game/dev/playtest.mjs --url http://127.0.0.1:8000 --token "$token" pause
@@ -237,6 +239,10 @@ bun game/dev/playtest.mjs --url http://127.0.0.1:8000 --token "$token" step 60
 ```
 
 The server that `./game dev` starts does not answer these requests.
+
+Live checkpoints use the page's `save` and `load`. Plant Life accounts for
+time away from the garden, so restoring a tick can change the world hash.
+Use `--bin` to compare runs under the virtual clock.
 
 A live page runs by itself, so hold its clock first with `pause` and let it go
 with `resume`. Those two are command-line verbs that work only with `--url` (a
