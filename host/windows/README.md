@@ -86,6 +86,29 @@ The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
 adjustment. This preview has no UI Automation range provider.
 
+## Expose command buttons to Windows UI Automation
+
+Enable the `button-access` feature and set `const COMMAND_BUTTONS: bool = true;`
+in your [`Sources` implementation](player/main.rs). Give each Contract
+button a visible title or an `aria-label` that describes the action.
+For example, [Player](../../apps/player/app.contract) names the speed
+button **Change speed. Normal**. Invoking it changes the name to
+**Change speed. 1.25 times** on the same element.
+
+The first request schedules a presentation, even in an idle window.
+A client can then find visible buttons, check their bounds and enabled
+state, request focus or invoke them. Only the active window reports
+keyboard focus. This preview excludes windows with native input fields,
+buttons inside scrolling content and other controls such as sliders.
+
+From a signed-in Windows session, check the name change and try the
+saved command again after closing Player. The test uses its own
+desktop and leaves playback stopped.
+
+```sh
+cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
