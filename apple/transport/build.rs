@@ -1,4 +1,9 @@
 use super::*;
+
+pub(super) fn should_link(requested: bool, reloadable: bool, plan: &exact_plan::Plan) -> bool {
+    requested && (reloadable || !plan.fetches.is_empty())
+}
+
 pub fn select(
     cache: &Path,
     out: &Path,

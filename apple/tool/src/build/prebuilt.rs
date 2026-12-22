@@ -121,7 +121,7 @@ impl ResidentKind {
 
 pub(super) struct Recipe {
     kind: ResidentKind,
-    live_transport: bool,
+    pub(super) live_transport: bool,
 }
 
 impl Recipe {
@@ -152,19 +152,22 @@ impl Recipe {
         &["exact-apple-development", "exact-apple-tool"]
     }
 
-    fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
-        let version = match self.kind {
+    pub(super) fn cache_version(&self) -> &'static str {
+        match self.kind {
             ResidentKind::Core if self.live_transport => "resident-simulator-pack-v1",
             ResidentKind::Core => "resident-all-v1",
             ResidentKind::Calls => "resident-app-calls-v1",
             ResidentKind::Canvas => "resident-canvas-draw-v1",
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
-        };
+        }
+    }
+
+    fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
         input_key(
             &root(),
             self.packages(),
             SDK,
-            &format!("{TRIPLE};{version}"),
+            &format!("{TRIPLE};{}", self.cache_version()),
             read,
         )
     }

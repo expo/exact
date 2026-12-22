@@ -150,29 +150,6 @@ pub fn pack_dev_sim(out: &Path, commit: &str) -> Result<PathBuf> {
     )
 }
 
-#[test]
-fn only_the_stamped_simulator_links_live_transport() {
-    use prebuilt::Recipe;
-    use ResidentKind::*;
-    for (recipe, live) in [
-        (Recipe::simulator_pack(), true),
-        (Recipe::new(Core), false),
-        (Recipe::new(Calls), false),
-        (Recipe::new(Canvas), false),
-        (Recipe::new(CanvasCalls), false),
-    ] {
-        let flags: Vec<_> = recipe.swift_defines().collect();
-        assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
-    }
-    let mut links = String::new();
-    swift_hooks::SwiftHooks {
-        resident: true,
-        ..Default::default()
-    }
-    .emit(&mut links);
-    assert!(links.contains("if argument(\"--host-socket\") != nil { return false }"));
-}
-
 /// Packs an unsigned `dev-device` (`ios-dev-host`, `PLATFORM_IOS = 2`) directory on
 /// `engine/core` (`StyleColumn::Web`, unconditional `URLSession`, compiled without
 /// `-D RESIDENT`) with `apple/manifest.json`, `apple/dev-device/Hello.app`, and `ledger.json`.

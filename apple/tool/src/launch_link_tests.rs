@@ -28,6 +28,40 @@ fn plist_with_network(
 }
 
 #[test]
+fn only_the_stamped_simulator_links_live_transport() {
+    use prebuilt::Recipe;
+    use ResidentKind::*;
+    let template = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let notes = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
+    assert!(transport::should_link(true, false, &notes));
+    assert!(!transport::should_link(false, false, &notes));
+    let pack = Recipe::simulator_pack();
+    assert_ne!(pack.cache_version(), Recipe::new(Core).cache_version());
+    assert!(!transport::should_link(true, false, &template));
+    for (recipe, live) in [
+        (pack, true),
+        (Recipe::new(Core), false),
+        (Recipe::new(Calls), false),
+        (Recipe::new(Canvas), false),
+        (Recipe::new(CanvasCalls), false),
+    ] {
+        assert_eq!(
+            transport::should_link(recipe.live_transport, true, &template),
+            live
+        );
+        let flags: Vec<_> = recipe.swift_defines().collect();
+        assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
+    }
+    let mut links = String::new();
+    swift_hooks::SwiftHooks {
+        resident: true,
+        ..Default::default()
+    }
+    .emit(&mut links);
+    assert!(links.contains("if argument(\"--host-socket\") != nil { return false }"));
+}
+
+#[test]
 fn manifest_launch_link_defaults_and_refuses_wrong_values() {
     for (manifest, expected) in [
         (json!({}), true),

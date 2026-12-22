@@ -1273,7 +1273,7 @@ fn build_at(
             &mut sources,
         );
         let transport = account_origin::transport(transport, origin.as_ref());
-        let launch_transport = transport && (reloadable || !plan.fetches.is_empty());
+        let launch_transport = transport::should_link(transport, reloadable, &plan);
         launch_marks = development && launch_transport;
         registry += &swift_hooks::launch_hooks(
             launch_marks,
