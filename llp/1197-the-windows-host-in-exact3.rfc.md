@@ -6476,6 +6476,33 @@ The [provider](../host/windows/src/win32/access.rs) queues focus and
 [Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
 on the window's input channel. Check the presentation version on delivery.
 
+With `slider` and `RANGE_CONTROLS`, include named horizontal sliders
+in the same snapshot. Keep `Watch::current` and invocation exclusive
+to buttons. Read committed values and keyboard increments through
+`Watch::sliders`. Queue one `set_value` at a time per window. Release
+the reservation on delivery or cancellation. Refuse a drag in progress,
+a disabled target or an invalid number. Only invocation may accept a
+picker result. Slider focus shows keyboard focus. An adjustment leaves
+focus alone.
+
+[Player](../apps/player/app.contract) keeps its volume control across
+tracks. Key the timeline by playback session. A saved reference must
+expire on replacement, replay or failure. [Check the same duration
+twice](../host/windows/tests/player/commands.rs), including a return to
+the original track. At the upper limit, seek to the final playable
+second. Keep the end position for completion.
+
+Expose a horizontal [Slider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportslidercontroltype)
+with [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue).
+Keep Invoke on buttons. Reject a disabled, retired or busy target and
+an invalid number at the provider. Successful SetValue queues a single
+adjustment. It grants no clipboard access. A client can request focus
+separately, including through [automatic focus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation2-put_autosetfocus).
+Publish changes to limits, increments and values after presentation.
+Release the snapshot lock before raising events. [Read the result](../host/windows/tests/desktop/player.rs)
+through the same provider and require the event to carry the snapped
+value. Reject a later write through a closed window.
+
 [Invoke Speed](../host/windows/tests/desktop/player.rs) from another
 process. Require the new name on the original element, unchanged playback
 and refusal after close. Scroll to the last track and back. Reject
