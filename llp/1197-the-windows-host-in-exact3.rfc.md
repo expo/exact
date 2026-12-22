@@ -671,6 +671,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   closing a window with a draft. Keep the draft on a model switch.
   Keep the two decisions distinct even on a repeated close request.
   An edit withdraws either choice. Neither action sends a message.
+  At the close prompt, offer **Save draft…** for nonempty unsent
+  text without a null character. Exclude the untouched sent question.
+  Write only the draft to a new Markdown file the user chooses.
+  Keep the choice open after saving or canceling. [Check](../host/windows/tests/loopback.rs)
+  that a queued save cannot write a later edit.
   Keep the waiting message in view above a long question. Open
   each answer at its start below a single line of the question.
   Let the reader return to the full question. Give the reading

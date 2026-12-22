@@ -609,8 +609,12 @@ a review leaves history and shows just the draft.
 Before clearing a conversation, **Models** offers **Keep chat** or
 **Clear and switch**. Switching keeps the draft. Closing the window
 clears both the chat and the draft. Press Escape at either prompt
-to go back. Typing in the editor also cancels the choice. To keep
-the complete exchanges on disk, export them first.
+to go back. Typing in the editor also cancels the choice.
+
+To keep an unsent draft, close the window and choose **Save draft…**.
+Pick a new Markdown file. This works before you connect. Saving or
+canceling leaves the window open. **Discard and close** clears the
+window. Export complete exchanges separately.
 
 Choose **Format** to read a complete reply of up to 4,096 UTF-16
 units without the Markdown marks. The [styled build](#format-read-only-markdown)
