@@ -86,6 +86,29 @@ The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
 adjustment. This preview has no UI Automation range provider.
 
+## Expose command buttons to Windows UI Automation
+
+Enable the `button-access` feature and set `const COMMAND_BUTTONS: bool = true;`
+in your [`Sources` implementation](player/main.rs). Give each Contract
+button a visible title or an `aria-label` that describes the action.
+For example, [Player](../../apps/player/app.contract) names the speed
+button **Change speed. Normal**. Invoking it changes the name to
+**Change speed. 1.25 times** on the same element.
+
+The first request schedules a presentation, even in an idle window.
+A client can then find visible buttons, check their bounds and enabled
+state, request focus or invoke them. Only the active window reports
+keyboard focus. This preview excludes windows with native input fields,
+buttons inside scrolling content and other controls such as sliders.
+
+From a signed-in Windows session, check the name change and try the
+saved command again after closing Player. The test uses its own
+desktop and leaves playback stopped.
+
+```sh
+cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
@@ -204,6 +227,11 @@ move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
 the next unmute will be. Both settings carry over to the next track.
 
+Choose **Speed** or press Ctrl+K to cycle through 1.25×, 1.5×,
+2×, 0.75× and 1×. Press Ctrl+Shift+K for normal speed. Each window
+keeps your choice across tracks. If the decoder declines a speed,
+**Kept** shows the previous speed for that track.
+
 Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
 **Repeat one** and **Repeat off**. Repeat all returns to the first
 track after the last. Repeat one replays the current track until
@@ -252,6 +280,14 @@ a percentage slider can supply the level even while paused.
 ```text
 audio track.id paused=paused volume=(level / 100) muted=muted ended=finish error=reject
 ```
+
+Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
+Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
+decoder can support a smaller range. After opening a track, the host
+applies the latest request before playing. A confirmed speed sends
+`ratechange` with no arguments. If the decoder declines, `error` receives
+`"playbackRate"` and the track remains playable. Keep this case separate
+from a failed track.
 
 To read directly from local files, implement `Sources::media` and return
 `MediaFiles::Selected` with private IDs mapped to
