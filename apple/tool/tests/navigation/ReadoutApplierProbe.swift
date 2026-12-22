@@ -359,6 +359,7 @@ typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
   nil
 }
 @MainActor func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? { nil }
+@MainActor func acceptsOwner(_: SessionView, _ route: UInt32) -> Bool { route != 0 }
 @MainActor func allowZeroScrollSeed() -> Bool { false }
 @MainActor func nativeSearchField(_ view: UIView?) -> Bool { false }
 @MainActor func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}
@@ -444,7 +445,8 @@ final class SessionView: UIView {
   func entryGroups() -> [UInt32: [ExactSceneEntry]] { active ? [1: snapshot?.entries ?? []] : [:] }
   func modalEntryGroups() -> [(group: UInt32, entries: [ExactSceneEntry])] { [] }
   func splitColumnNav(_ outlet: UInt32, _ column: UInt32) -> UINavigationController? { nil }
-  func entryContent(_ entry: ExactSceneEntry) -> CGRect { .zero }
+  var contentRect = CGRect.zero
+  func entryContent(_ entry: ExactSceneEntry) -> CGRect { contentRect }
   func finishPendingPops() {}
   func retireNavigationView(_ view: UIView) -> Bool { false }
   func presentedEntries(_ entries: [ExactSceneEntry]) -> [ExactSceneEntry] { entries }
@@ -520,12 +522,19 @@ struct ReadoutApplierProbeMain {
       ]
       scene.parents = [4: 3, 3: 2, 2: 1]
       host.controllers[1] = UIViewController()
+      host.contentRect.origin = CGPoint(x: 1, y: 7)
       host.entryByNode[4] = ExactSceneEntry(visit: 1, node: 4, outlet: 1)
       check(
-        host.placement(4)?.1.origin == CGPoint(x: 10, y: 39),
+        host.placement(4)?.1.origin == CGPoint(x: 11, y: 46),
         "a nested page lost its panel offsets or counted its outlet twice")
       host.entryByNode[4]?.modal_group = 1
-      check(host.placement(4)?.1.origin == CGPoint(x: 2, y: 0), "a sheet inherited panel offsets")
+      check(host.placement(4)?.1.origin == CGPoint(x: 3, y: 7), "a sheet inherited panel offsets")
+      host.entryByNode[4] = ExactSceneEntry(visit: 1, node: 4, outlet: 1, column: 1)
+      check(
+        host.placement(4)?.1.origin == CGPoint(x: 3, y: 7),
+        "a detail column inherited panel offsets")
+      host.entryByNode[4] = ExactSceneEntry(visit: 1, node: 4, outlet: 1, route: 1)
+      check(host.placement(4)?.1.origin == CGPoint(x: 2, y: 0), "a reported root moved twice")
     }
 
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
