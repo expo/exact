@@ -42,6 +42,7 @@ path = "tests/unmount_reclamation.rs"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(exact_android_canvas)',
+    'cfg(exact_android_image_sizes)',
     'cfg(exact_button_metrics)',
     'cfg(exact_canvas_images)',
     'cfg(exact_core_product)',

@@ -748,8 +748,10 @@ dismissal before closing or replacing the presenter, even if the same
 revision removed both from the scene. On return, restore the
 previous responder only if its window is exposed and still owns it.
 
-When a live inspector changes windows, keep its active editor with the
-page under LLP 1263.001 D1. An ordinary sheet keeps its return target.
+When a live inspector changes windows, keep its text view with the
+page. For a single-line field, end the edit in the source window before
+moving the page so the destination receives the committed draft and
+selection (LLP 1263.001 D1). An ordinary sheet keeps its return target.
 
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
@@ -1161,6 +1163,13 @@ In both `mail::scroll_actions` tests, start at 368 in a strip with 480
 points of travel. Move forward 200, move a second list back 16 and move
 the strip back 48 in one action. The strip ends at 432 and the list moves
 from 1248 to 1232. Check the strip’s scroll event as well as its position.
+
+The worker can publish a revision before the run loop sends that event.
+For a pending jump on the same mounted view, report the position against
+the new revision if the clip still has the same axis and offset and that
+offset differs from the last report. A completion belongs only to its
+original revision. `ListPlacementRows.swift` checks a surviving movement,
+a superseded jump and a retry when the worker queue was full.
 
 Apply `scrollIntoView` after the scene that contains the target. Walk the
 scene from the target out through each enclosing scroll view, including
@@ -2106,6 +2115,11 @@ in `app.json` to keep Core on main. Setting it to `true` preserves the
 capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
+
+For `exact:http`, the window uses the same optional URLSession sender as
+iOS (LLP 1266.000 D1). When Core runs off main, the engine worker passes
+retired tickets to the app worker so it can cancel pending requests
+before exchanging replies.
 
 Each macOS worker schedules one allocator pass after three seconds of
 quiet following startup, a revision, a batch of replies, a route open

@@ -425,6 +425,56 @@ fn seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
 }
 
 #[test]
+fn seeded_find_errors_skips_literal_labels_and_returns_to_the_draft() {
+    let mut rows = vec![vec![""; 12]; 512];
+    rows[0][1] = "#DIV/0!";
+    rows[1][0] = "=IF(0,1/0,7)";
+    rows[510][11] = "=1/0";
+    rows[511][1] = "=L511";
+    let text = rows
+        .iter()
+        .map(|row| row.join("\t"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut app = open(&text);
+    assert_eq!(app.host.text("matches").as_deref(), Some("2 errors"));
+    let (draft, frame) = app.input_face().unwrap();
+    let mut doc = Document::new(draft.field, frame, "").unwrap();
+    let edit = doc.replace(0..0, "Keep me").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    key(&mut app, "F3", false);
+    at(&app, "L511", "Error 1 of 2");
+    assert!(app.host.find("apply").is_none());
+    key(&mut app, "F5", false);
+    key(&mut app, "F3", true);
+    at(&app, "B512", "Error 2 of 2");
+    click(&mut app, "next-match");
+    at(&app, "L511", "Error 1 of 2");
+    key(&mut app, "Escape", false);
+    at(&app, "A1", "2 errors");
+    assert_eq!(app.host.field_text(draft.field.node), "Keep me");
+    search(&mut app, "#DIV/0!");
+    at(&app, "B1", "1 of 1");
+}
+
+#[test]
+fn seeded_find_errors_refreshes_after_recalculation_and_undo() {
+    let (mut app, wake) = open_with_wake("=Z1\n2\n3\n=1/0\n=A4");
+    click(&mut app, "previous-match");
+    at(&app, "A5", "Error 3 of 3");
+    key(&mut app, "ArrowUp", false);
+    click(&mut app, "clear-cells");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("matches").as_deref(), Some("1 error"));
+    key(&mut app, "F3", false);
+    at(&app, "A1", "Error 1 of 1");
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    key(&mut app, "F3", true);
+    at(&app, "A5", "Error 3 of 3");
+}
+
+#[test]
 fn seeded_find_reveals_both_axes_wraps_and_returns_to_the_draft() {
     let mut rows = vec![vec![""; 12]; 512];
     rows[510][11] = "Joanna";
@@ -651,4 +701,38 @@ fn seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
         export(&mut app).lines().last().unwrap(),
         formulas.join("\t")
     );
+}
+
+#[test]
+fn seeded_headings_follow_the_first_row_past_the_viewport() {
+    let text = "Date\tSite\tLights\tHeat\t\t=A2+2\t売上\n".to_owned()
+        + &"3\tSouth\t12\t18\t23\t53\t67\n".repeat(119);
+    let (mut app, wake) = open_with_wake(text.trim_end());
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = Document::new(face.field, frame, "").unwrap();
+    let edit = draft.replace(0..0, "Day").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &wake);
+    key(&mut app, "End", true);
+    assert!(app.host.find("F1").is_none());
+    assert!(app.host.find("headings").is_some(), "no titles offscreen");
+    click(&mut app, "headings");
+    assert_eq!(app.host.text("label-E").as_deref(), Some("E"));
+    assert_eq!(app.host.text("label-F").as_deref(), Some("F · 5"));
+    assert_eq!(app.host.text("label-G").as_deref(), Some("G · 売上"));
+    click(&mut app, "width");
+    click(&mut app, "toggle");
+    assert_eq!(app.host.text("label-F").as_deref(), Some("F · 5"));
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:G120"));
+    assert!(app.host.find("G120").is_some());
+    assert_eq!(app.host.field_text(face.field.node), "Day");
+    assert_eq!(app.host.unanswered(), 0);
+    key(&mut app, "Home", false);
+    assert_eq!(app.host.text("label-A").as_deref(), Some("A · Day"));
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("label-A").as_deref(), Some("A · Date"));
+    click(&mut app, "headings");
+    assert_eq!(app.host.text("label-A").as_deref(), Some("A"));
 }
