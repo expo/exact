@@ -1149,10 +1149,20 @@ mod package;
 
 #[test]
 fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
-    check_viewport(&[
+    let source = check_viewport(&[
         include_str!("../swift/ViewInsets.swift"),
         include_str!("Viewport.swift"),
     ]);
+    let leaked = source.replace(", window.contentView === view", "");
+    assert_ne!(leaked, source);
+    let result = Command::new("xcrun")
+        .args(["swift", "-e", &leaked])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("embedded fit changed the window chrome")
+    );
 }
 
 #[test]
@@ -1164,17 +1174,19 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     ]);
 }
 
-fn check_viewport(parts: &[&str]) {
+fn check_viewport(parts: &[&str]) -> String {
     let shared = concat!(
         include_str!("../swift/PageZoom.swift"),
         include_str!("../swift/Viewport.swift"),
         include_str!("ViewportSession.swift")
     );
+    let source = format!("{shared}\n{}", parts.join("\n"));
     assert!(Command::new("xcrun")
-        .args(["swift", "-e", &format!("{shared}\n{}", parts.join("\n"))])
+        .args(["swift", "-e", &source])
         .status()
         .unwrap()
         .success());
+    source
 }
 
 #[test]
