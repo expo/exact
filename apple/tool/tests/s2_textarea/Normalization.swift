@@ -1,5 +1,6 @@
 import UIKit
 
+let nextFieldTitle: String? = nil
 enum FieldPost { case input, change, submit }
 
 @MainActor
