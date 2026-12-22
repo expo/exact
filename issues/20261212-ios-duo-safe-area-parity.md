@@ -31,12 +31,31 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 15 of the 40 screen URLs. They are
+On 2026-12-22, Duo Lab declares 17 of the 40 screen URLs. They are
 `status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
-`vertical-bar`,
+`vertical-bar`, `strip`, `carousel`,
 `moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## Side clearance on 2026-12-22 (C13, C14, C33)
+
+On the closed Duo the carousel’s layout checks passed while its native
+frame stopped at 382 points. The page was 466 points wide. A standalone
+rail now uses the local page’s safe area when it spans the safe width.
+The list already reached both edges. Its rows use the narrower document
+width and need no extra inset.
+
+| iOS 27.2 simulator | Native list and rail widths | Accessible width | Rail left and right insets | Last card’s right edge |
+| --- | ---: | ---: | ---: | ---: |
+| Closed Duo | 466 | 382 | 0, 84 | 382 |
+| Open Duo | 951 | 867 | 0, 84 | 867 |
+| SE | 375 | 375 | 0, 0 | 375 |
+
+The carousel row needs its intrinsic width. With a viewport-wide row,
+XCTest could see the last label after a swipe but could not hit it.
+Check the rail’s native frame, the accessible area and both end cards
+independently of the six layout verdicts on each page.
 
 ## Vertical bar on 2026-12-22 (C12a)
 

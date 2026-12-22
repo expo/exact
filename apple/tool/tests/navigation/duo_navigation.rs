@@ -207,3 +207,123 @@ pub(super) fn vertical_bar_follows_the_controller() -> Result<()> {
     assert_eq!(states[7]["verticalEdge"], states[0]["verticalEdge"]);
     Ok(())
 }
+
+fn clears_sides([x, _, w, _]: Frame, [left, right]: [f64; 2], guide: Frame) -> bool {
+    close(x + left, guide[0]) && close(x + w - right, guide[0] + guide[2])
+}
+
+#[test]
+fn side_strip_counts_each_edge_once() {
+    let page = [0., 0., 466., 678.];
+    let guide = [84., 82., 382., 562.];
+    assert!(clears_sides(page, [84., 0.], guide));
+    assert!(!clears_sides(page, [0., 84.], guide));
+    assert!(!clears_sides(page, [0., 0.], guide));
+    assert!(!clears_sides(guide, [84., 0.], guide));
+}
+
+pub(super) fn strips_follow_the_controller() -> Result<()> {
+    let steps = [
+        json!({"scroll":"end","wait-for-clock":"settle","check-strip":"yes"}),
+        json!({"open":"/safe-areas/carousel","wait-for-clock":"settle"}),
+        json!({"rail":"end","wait-for-clock":"settle"}),
+        json!({"rail":"start","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("Strips", "/safe-areas/strip", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate() {
+        let strip = i < 2;
+        let name = if strip { "strip" } else { "carousel" };
+        let stack = &state["stack"];
+        let page = frame(&stack["frame"]);
+        let guide = frame(&stack["contentFrame"]);
+        let port = &state[if strip {
+            "strip-scroll"
+        } else {
+            "carousel-rail"
+        }];
+        let bounds = frame(&port["frame"]);
+        assert_eq!(port["automatic"], true);
+        assert!(
+            close(bounds[0], page[0]) && close(bounds[2], page[2]),
+            "step {i}: {port} vs {page:?}"
+        );
+        if strip {
+            let scroll: ContentScroll = serde_json::from_value(state["contentScroll"].clone())?;
+            check_guide(i, &state["stack"]["contentFrame"], &port["accessible"]);
+            if i == 0 {
+                assert!(scroll.follows_guide(page, guide, 0.));
+                assert!(first_row(
+                    guide,
+                    frame(&label(state, "strip-intro")["frame"])
+                ));
+                assert!(clears_sides(
+                    frame(&state["strip-row"]),
+                    [-16., -16.],
+                    guide
+                ));
+            } else {
+                assert!(scroll.offset > 0.);
+            }
+        } else {
+            assert!(
+                clears_sides(
+                    bounds,
+                    serde_json::from_value(port["sides"].clone())?,
+                    guide
+                ),
+                "step {i}: {port} vs {guide:?}"
+            );
+            assert!(bounds[1] >= guide[1] && close(bounds[1] + bounds[3], guide[1] + guide[3]));
+            let end = i == 3;
+            assert_eq!(port["x"].as_f64().unwrap() > 0., end);
+            assert_eq!(
+                state[if end {
+                    "carousel-name-11"
+                } else {
+                    "carousel-name-0"
+                }],
+                true
+            );
+            // UIKit can leave the default frame unset until accessibility is active.
+            // An extended rail always supplies an explicit visible frame.
+            let accessible = frame(&port["accessible"]);
+            if !close(page[2], guide[2]) || accessible != [0.; 4] {
+                check_guide(
+                    i,
+                    &json!([guide[0], bounds[1], guide[2], bounds[3]]),
+                    &port["accessible"],
+                );
+            }
+            let [x, _, w, h] = frame(
+                &state[if end {
+                    "carousel-card-11"
+                } else {
+                    "carousel-card-0"
+                }],
+            );
+            assert!(w > 0. && h > 0.);
+            assert!(
+                if end {
+                    close(x + w, guide[0] + guide[2])
+                } else {
+                    close(x, guide[0])
+                },
+                "step {i}: {x} {w} vs {guide:?}"
+            );
+        }
+        let extra = if strip { "row-observes" } else { "rail" };
+        for edge in [
+            "root-top",
+            "root-left",
+            "root-right",
+            "root-bottom",
+            &format!("{extra}-left"),
+            &format!("{extra}-right"),
+        ] {
+            let id = format!("{name}-{edge}-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "step {i}: {id}");
+        }
+    }
+    Ok(())
+}

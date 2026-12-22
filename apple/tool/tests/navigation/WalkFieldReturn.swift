@@ -345,16 +345,57 @@ extension FrameObserver {
     action.performWithSender(item, target: nil)
   }
 
-  @MainActor func walkOffset(_ value: String, _ scroll: UIScrollView) -> CGFloat? {
-    guard value == "end" else { return Double(value).map { CGFloat($0) } }
-    let inset = scroll.adjustedContentInset
-    return max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+  @MainActor func moveWalkScroll(
+    _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
+  ) {
+    if let value = step["scroll"], let scroll {
+      let inset = scroll.adjustedContentInset
+      let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+      if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
+        scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+      }
+    }
+    if let edge = step["rail"],
+      let rail = h.views.first(where: { h.testIdentifier($0.key) == "carousel-rail" })?.value
+        as? UIScrollView
+    {
+      let inset = rail.adjustedContentInset
+      let end = rail.contentSize.width + inset.right - rail.bounds.width
+      rail.contentOffset.x = edge == "end" ? end : -inset.left
+    }
   }
 
   @MainActor func readWalkFields(
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-strip"] != nil {
+      for (key, view) in h.views {
+        guard let id = h.testIdentifier(key), view.window === window else { continue }
+        switch id {
+        case "strip-scroll", "carousel-rail":
+          guard let port = view as? UIScrollView else { continue }
+          let inset = port.adjustedContentInset
+          reading[id] =
+            [
+              "frame": rect(port.convert(port.bounds, to: window)),
+              "sides": [inset.left, inset.right], "x": port.contentOffset.x,
+              "accessible": rect(port.accessibilityFrame),
+              "automatic": port.contentInsetAdjustmentBehavior == .automatic,
+            ] as [String: Any]
+        case "carousel-name-0", "carousel-name-11":
+          let frame = view.convert(view.bounds, to: window)
+          let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
+          if let rail = h.views.first(where: { h.testIdentifier($0.key) == "carousel-rail" })?.value
+          {
+            reading[id] = hit?.isDescendant(of: rail) == true
+          }
+        case "strip-row", "carousel-card-0", "carousel-card-11":
+          reading[id] = rect(view.convert(view.bounds, to: window))
+        default: break
+        }
+      }
+    }
     if steps.first?["check-vertical"] != nil, #available(iOS 27.1, *),
       let page = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
