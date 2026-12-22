@@ -232,25 +232,43 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(contract_syntax::S
             format!("requires a host from {}", test.hosts.join(", ")),
         ));
     }
-    for step in &test.steps {
+    test.steps.iter().find_map(|step| {
         let input = match step {
-            Step::Tap { form, .. } | Step::TapRefusal { form, .. } => match form {
-                TapForm::PressAt(..) => "a press at a point",
-                TapForm::DragEnter(_) => "drag entry",
-                TapForm::Drop { .. } => "a drop",
-                _ => continue,
-            },
+            Step::Tap {
+                form, modifiers, ..
+            }
+            | Step::TapRefusal {
+                form, modifiers, ..
+            } => tap_requirement(form, modifiers)?,
             Step::Key { .. } if !is_enter(step) => "keyboard input beyond a single Enter",
             Step::Drag { .. } => "a drag",
-            _ => continue,
+            _ => return None,
         };
         let span = step.span();
-        return Some((
+        Some((
             span,
             format!("line {} requires a host for {input}", span.line),
-        ));
+        ))
+    })
+}
+
+fn tap_requirement(form: &TapForm, modifiers: &str) -> Option<&'static str> {
+    if !modifiers.is_empty() {
+        return Some("a modified press");
     }
-    None
+    Some(match form {
+        TapForm::Press | TapForm::Contextmenu => return None,
+        TapForm::PressAt(..) => "a press at a point",
+        TapForm::Hover => "pointer hover",
+        TapForm::Dblclick => "a double click",
+        TapForm::DragEnter(_) => "drag entry",
+        TapForm::Drop { .. } => "a drop",
+        TapForm::Into(_) => "a keyed row reveal",
+        TapForm::Pinch { .. } => "a pinch",
+        TapForm::Wheel { .. } => "wheel input",
+        TapForm::History(_) => "browser history navigation",
+        TapForm::MediaSession { .. } => "a media session action",
+    })
 }
 
 pub fn run<T>(
@@ -1157,7 +1175,7 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
             target,
             modifiers,
             ..
-        } if modifiers.is_empty() && matches!(form, TapForm::Contextmenu | TapForm::Press) => {
+        } if tap_requirement(form, modifiers).is_none() => {
             if *form == TapForm::Contextmenu {
                 let node = require(target, "context target")?;
                 Event::ContextMenu { node }
