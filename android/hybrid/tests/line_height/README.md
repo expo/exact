@@ -4,7 +4,8 @@ This device test runs manually. Neither the gate nor the hourly JVM checks
 run it. The JVM stub records the spacing requested from Android. This test
 reads the JNI scene frames and checks the actual baselines and layout heights
 of wrapped labels and content-sized textareas at nine densities. It samples
-the spaces in three adjacent runs to check that only the middle run has a background.
+the spaces in three adjacent runs to check that only the middle run, nested in a
+painted one, has a background.
 
 For nonnegative spacing, the frame must grow only as far as the layout
 requires. At 420 and 460 dpi the last word of the twenty-line Poppins label

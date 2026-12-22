@@ -20,13 +20,19 @@ internal fun checkRunBackground(draw: CanvasPrimitives) {
         kind = KIND_TEXT
         children = intArrayOf(2, 3, 4)
     }
-    for (id in label.children) {
+    for (id in intArrayOf(2, 5, 4)) {
         scene.nodes[id] = SceneNode(id).apply {
             kind = KIND_TEXT
             text = "M M"
+            parentId = if (id == 5) 3 else 1
         }
     }
-    scene.nodes.getValue(3).bgColor = Color.CYAN
+    scene.nodes[3] = SceneNode(3).apply {
+        kind = KIND_TEXT
+        parentId = 1
+        children = intArrayOf(5)
+        bgColor = Color.CYAN
+    }
     val bitmap = Bitmap.createBitmap(512, 128, Bitmap.Config.ARGB_8888)
     draw.drawParagraph(Canvas(bitmap), scene, label, bitmap.width.toFloat(), Color.BLACK)
     val layout = checkNotNull(label.cachedLayout)
