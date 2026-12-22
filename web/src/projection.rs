@@ -1010,7 +1010,7 @@ fn open(
         if census.drops(&key) {
             continue;
         }
-        let attribute = || {
+        let mut attribute = || {
             props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {

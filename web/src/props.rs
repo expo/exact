@@ -1311,7 +1311,7 @@ pub(crate) fn attribute_at(
     id: PropId,
     value: &PropValue,
     (tag, ns): (&str, &str),
-    ids: &MountedIds,
+    ids: &mut MountedIds,
 ) -> Result<String, String> {
     if tag == "input"
         && id == PropId::Type
@@ -1378,14 +1378,26 @@ pub(crate) fn attribute_at(
         let name = value.as_str().ok_or("id needs text")?;
         return Ok(html_attribute("id", &format!("{name}@{:?}", node.id)));
     }
+    // Keep the first copy's fragment target. Both the dialog and its direct
+    // child know the dialog's view ID, so later copies need no row search.
+    let mut alert_id = |part, dialog| {
+        let name = idref::alert_id(plan, part)?;
+        if has_prop(plan, part, PropId::Id) {
+            return target_id(part, &name);
+        }
+        if idref::repeated_site(plan, part)
+            && *ids.first_alert.entry(part).or_insert(dialog) != dialog
+        {
+            return Ok(format!("{name}@{dialog}"));
+        }
+        Ok(name)
+    };
     if id == PropId::AlertPart {
         if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
             return Ok(String::new());
         }
-        return Ok(format!(
-            " id=\"{}\"",
-            target_id(site, &format!("_exact_alert_{site}"))?
-        ));
+        let dialog = node.parent.ok_or("alert part has no dialog")?;
+        return Ok(html_attribute("id", &alert_id(site, dialog)?));
     }
     if id == PropId::AccessibilityLabel
         && literal(plan, site, PropId::AlertPart).as_deref() == Some("message")
@@ -1398,8 +1410,7 @@ pub(crate) fn attribute_at(
     }
     if id == PropId::AccessibilityRole && value.as_str() == Some("alertdialog") {
         for (attr, target) in alert_targets(plan, site)? {
-            let name = idref::alert_id(plan, target)?;
-            out.push_str(&html_attribute(attr, &target_id(target, &name)?));
+            out.push_str(&html_attribute(attr, &alert_id(target, node.id)?));
         }
     }
     if id == PropId::ImageSource {

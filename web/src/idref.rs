@@ -13,6 +13,7 @@ type MountedView = (
 #[derive(Default)]
 pub(crate) struct MountedIds {
     pub(in crate::projection) names: Vec<String>,
+    pub(super) first_alert: BTreeMap<usize, exact_core_engine::SsrViewId>,
     pub(super) by_site: std::cell::OnceCell<std::collections::BTreeMap<usize, Vec<MountedView>>>,
 }
 
