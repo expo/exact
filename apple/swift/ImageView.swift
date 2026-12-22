@@ -377,8 +377,3 @@ func mountImageEdges<T: UIView>(_: T, _: UInt32) -> (UIView, UIImageView)? { nil
 @MainActor func resolvedSceneImage(_ view: UIImageView) -> UIImage? {
   (view as? SceneImageView)?.displayedImage ?? view.image
 }
-#if IMAGE_CONTROL_HIT
-  extension SceneImageView {
-    @objc var sceneHitArea: CGRect { bounds }
-  }
-#endif

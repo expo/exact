@@ -137,6 +137,11 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     let triple = sim_target();
     let style_src = fs::read_to_string(repo_root().join("apple/swift/Style.swift")).unwrap();
 
+    // Only the comparison harness needs to switch pruning off.
+    let anchor = "if !mayHit(child, p, event)";
+    assert_eq!(style_src.matches(anchor).count(), 1);
+    let style_src = style_src.replace(anchor, "if prunesHits(view) && !mayHit(child, p, event)");
+
     let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
         let style_path = dir.join("Style.swift");
         let harness_path = dir.join("Harness.swift");
@@ -200,43 +205,48 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     };
     let no_overflow = seed(
         "style_no_overflow",
-        "return !view.clipsToBounds && descendantReach(view, reaches).contains(point)",
+        "if view.clipsToBounds { return false }",
         "return false",
     );
     let shallow = seed(
         "style_shallow_reach",
-        "if view.clipsToBounds || own.isInfinite { return own }",
-        "return own",
+        "if remaining == 0 { return true }",
+        "if remaining == 0 { return false }",
     );
     let unscrolled = seed(
         "style_unscrolled_reach",
-        "(host ?? above.lazy.compactMap { $0 as? SessionView }.first)?.hitReaches.drop()",
-        "",
+        "!mayHit(child, p, event)",
+        "!mayHit(child, CGPoint(x: p.x - view.bounds.minX, y: p.y - view.bounds.minY), event)",
     );
     let clipped_layout = seed(
         "style_clipped_layout_reach",
-        "if origin != oldValue.origin {\n        let above",
-        "if !clipsToBounds && origin != oldValue.origin {\n        let above",
+        "!mayHit(child, p, event)",
+        "!mayHit(child, view.clipsToBounds ? CGPoint(x: p.x, y: p.y - view.bounds.minY) : p, event)",
     );
     let overriding = seed(
         "style_overriding_hit_test",
-        "hitTest == sceneBoxHitTest || hitTest == sceneScrollHitTest",
-        "(hitTest != plainHitTest && (view is SceneBox || view is SceneScroll))",
+        "if hit != sceneBoxHitTest && hit != sceneScrollHitTest { return true }",
+        "if !(view is SceneBox || view is SceneScroll) { return true }",
     );
     let unvouched = seed(
         "style_unvouched_hit_area",
-        "guard class_getMethodImplementation(owner, pointInsideSelector) == pointInside else {",
-        "guard true else {",
+        "== plainPointInside,\n      !isNativeViewContainer(view)\n    else { return true }",
+        "== plainPointInside,\n      !isNativeViewContainer(view)\n    else { return view.bounds.contains(point) }",
     );
     let singular = seed(
         "style_singular_transform",
-        "let flat = invertible(view.layer.sublayerTransform) && invertible(child.layer.transform)",
-        "let flat = true",
+        "if mayHit(child, child.convert(point, from: view),",
+        "if child.transform.a != 0 && mayHit(child, child.convert(point, from: view),",
     );
     let unmasked = seed(
         "style_unmasked_reach",
-        "reach = view.layer.convert(path.boundingBoxOfPath, from: mask)",
-        "reach = path.boundingBoxOfPath",
+        "return path.contains(view.layer.convert(point, to: mask))",
+        "return path.contains(point)",
+    );
+    let flat_mask = seed(
+        "style_flat_mask",
+        "return path.contains(view.layer.convert(point, to: mask))",
+        "return view.layer.convert(path.boundingBoxOfPath, from: mask).contains(point)",
     );
 
     let Some(sim) = acquire_simulator() else {
@@ -265,9 +275,10 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         );
     }
     expect_failure(&no_overflow, "scrolled content lost its tap");
-    expect_failure(&shallow, "scrolled content lost its tap");
+    expect_failure(&shallow, "deep overflow lost its tap");
     expect_failure(&unscrolled, "scrolled content lost its tap");
-    expect_failure(&unmasked, "pruned hit differs");
+    expect_failure(&unmasked, "offset mask lost its tap");
+    expect_failure(&flat_mask, "flattened mask lost its tap");
     expect_failure(&clipped_layout, "clipped list layout lost its tap");
     expect_failure(&overriding, "an overriding hit test lost its tap");
     expect_failure(&unvouched, "a control's own point(inside:) lost its tap");
@@ -751,7 +762,6 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
   func controlFace(_ id: UInt32) {}
   func refreshAppearance() {}
-  func dropHitReaches() {}
   func refreshImages() {}
   func layoutEntries(containersOnly: Bool = false) {}
   func rootAccessibility(_ content: () -> [Any]) -> [Any] { content() }

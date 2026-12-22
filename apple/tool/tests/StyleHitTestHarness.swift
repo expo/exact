@@ -79,7 +79,20 @@ final class Snapshot {
 @MainActor func outerShadowLayers(_ host: SessionView, _ id: UInt32) -> [CALayer] {
   host.shadows[id] ?? []
 }
+@MainActor func prunesHits(_ view: UIView) -> Bool {
+  var parent: UIView? = view
+  while let here = parent {
+    if let session = here as? SessionView {
+      session.childTests += 1
+      return session.prunesHits
+    }
+    parent = here.superview
+  }
+  return true
+}
 final class SessionView: UIView {
+  var prunesHits = true
+  var childTests = 0
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var shadows: [UInt32: [CALayer]] = [:]
@@ -310,6 +323,15 @@ struct StyleHitTestMain {
         bounds.insetBy(dx: -20, dy: -20).contains(point)
       }
     }
+    class Wide: UIView {
+      @objc var sceneHitArea: CGRect { bounds.insetBy(dx: -20, dy: -20) }
+      override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -20, dy: -20).contains(point)
+      }
+    }
+    final class Narrow: Wide {
+      override var sceneHitArea: CGRect { bounds }
+    }
     func grow(_ host: SessionView, _ parent: UIView, _ depth: Int) {
       for _ in 0..<(depth > 4 ? 0 : roll(4)) {
         let w = span(0, 120)
@@ -376,7 +398,7 @@ struct StyleHitTestMain {
       }
       return all
     }
-    // Each point is hit twice, so the second hit uses the reaches the first one cached.
+    // UIKit can repeat the same point within one event.
     func hits(_ host: SessionView, pruned: Bool) -> [UIView?] {
       for case let session as SessionView in [host] + everything(host) {
         session.prunesHits = pruned
@@ -429,8 +451,8 @@ struct StyleHitTestMain {
       row.addSubview(control)
       check(host.hitTest(CGPoint(x: 60, y: 60), with: nil) !== control, "empty row took a hit")
       // A list lays rows out again as it scrolls.
-      scroll.contentOffset = CGPoint(x: 0, y: 10)
-      control.frame.origin = CGPoint(x: 60, y: 60)
+      scroll.contentOffset = CGPoint(x: 0, y: 30)
+      control.frame.origin = CGPoint(x: 60, y: 90)
       check(
         host.hitTest(CGPoint(x: 60, y: 60), with: nil) === control,
         "clipped list layout lost its tap")
@@ -464,6 +486,86 @@ struct StyleHitTestMain {
       check(
         host.hitTest(CGPoint(x: 85, y: 110), with: nil) === full, "a flattened child lost its tap")
     }
+    do {
+      let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+      let inner = SessionView(frame: host.bounds)
+      let front = SceneControl(frame: CGRect(x: 120, y: 0, width: 20, height: 20))
+      let box = SceneBox(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+      let control = SceneControl(frame: box.bounds)
+      host.addSubview(inner)
+      host.addSubview(front)
+      inner.addSubview(box)
+      box.addSubview(control)
+      let p = CGPoint(x: 85, y: 10)
+      let q = CGPoint(x: 125, y: 10)
+      func hit(_ target: UIView, _ message: String) {
+        check(host.hitTest(p, with: nil) === target, message)
+      }
+      hit(inner, "empty corner intercepted")
+      control.frame.origin.x = 80
+      hit(control, "moved control lost its tap")
+      control.layer.position.x -= 80
+      hit(inner, "control held a stale tap")
+      check(host.hitTest(q, with: nil) === front, "front sibling lost its tap")
+      control.layer.position.x += 80
+      hit(control, "nested session lost its tap after a layer move")
+      control.removeFromSuperview()
+      hit(inner, "removed control intercepted")
+      box.addSubview(control)
+      hit(control, "inserted control lost its tap")
+      box.clipsToBounds = true
+      hit(inner, "clipped control intercepted")
+      box.clipsToBounds = false
+      hit(control, "unclipped control lost its tap")
+      control.frame.origin.x = 0
+      hit(inner, "control intercepted before slop")
+      control.slop.right = -80
+      hit(control, "widened control lost its tap")
+
+      let mask = CAShapeLayer()
+      mask.frame = CGRect(x: 80, y: 0, width: 20, height: 20)
+      mask.path = UIBezierPath(rect: mask.bounds).cgPath
+      box.layer.mask = mask
+      hit(control, "offset mask lost its tap")
+      mask.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+      mask.path = UIBezierPath(rect: mask.bounds).cgPath
+      mask.setAffineTransform(CGAffineTransform(scaleX: 0, y: 1))
+      hit(control, "flattened mask lost its tap")
+      let narrow = Narrow(frame: CGRect(x: 50, y: 0, width: 20, height: 20))
+      narrow.tag = 7
+      narrow.clipsToBounds = true
+      host.addSubview(narrow)
+      hit(narrow, "an inherited point test lost its tap")
+    }
+    do {
+      let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+      var parent: UIView = host
+      for _ in 0..<12 {
+        let child = SceneBox(frame: CGRect(x: 1, y: 0, width: 20, height: 20))
+        parent.addSubview(child)
+        parent = child
+      }
+      let control = SceneControl(frame: CGRect(x: 80, y: 0, width: 20, height: 20))
+      parent.addSubview(control)
+      check(
+        host.hitTest(CGPoint(x: 95, y: 10), with: nil) === control, "deep overflow lost its tap")
+    }
+    do {
+      let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+      let button = SceneControl(frame: CGRect(x: 0, y: 0, width: 100, height: 44))
+      host.addSubview(button)
+      for i in 1...20 {
+        let row = SceneBox(frame: CGRect(x: 0, y: 44 * i, width: 320, height: 44))
+        row.addSubview(SceneBox(frame: CGRect(x: 0, y: 44, width: 320, height: 1)))
+        host.addSubview(row)
+      }
+      for pruning in [true, false] {
+        host.prunesHits = pruning
+        host.childTests = 0
+        check(host.hitTest(CGPoint(x: 10, y: 10), with: nil) === button, "row intercepted the tap")
+        check(host.childTests == (pruning ? 21 : 41), "unexpected separator hit tests")
+      }
+    }
     for round in 0..<40 {
       let host = SessionView(frame: CGRect(x: 0, y: 0, width: 260, height: 260))
       grow(host, host, 0)
@@ -476,7 +578,7 @@ struct StyleHitTestMain {
       }
       let scrolled = hits(host, pruned: true)
       same(hits(host, pruned: false), scrolled, round, "after scrolling")
-      // Moving views starts a new burst of hit tests, at another point.
+      // Move views without applying a scene revision.
       for view in all where roll(3) == 0 { view.center.x += span(-60, 60) }
       let moved = hits(host, pruned: true)
       same(hits(host, pruned: false), moved, round, "after moving")
