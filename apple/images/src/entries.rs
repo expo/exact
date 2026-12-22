@@ -184,20 +184,20 @@ macro_rules! entry {
         }
 
         exact_apple_session::shown_posts! {
-            SelectedSession, |session, target, shown, queued|
+            |raw, target, shown, queued|
             /// # Safety
             /// On the owning thread, pass a live, exclusive image session from this constructor family.
             /// Keep the target and shown identity readable and aligned, and `queued` writable and
             /// aligned and disjoint from the inputs, with all three outside the session.
             #[export_name = concat!($prefix, "press")]
             pub unsafe fn exact_images_press() {
-                session.post_shown::<false>(
-                    shown,
-                    target,
-                    Event::Press { node: target.node },
+                (*raw.cast::<SelectedSession>()).post_shown::<false>(
+                    *shown,
+                    *target,
+                    Event::Press { node: (*target).node },
                     #[cfg(exact_native)]
                     false,
-                    queued,
+                    &mut *queued,
                 )
             }
 
@@ -208,19 +208,21 @@ macro_rules! entry {
             /// the inputs disjoint from the output.
             #[export_name = concat!($prefix, "text")]
             pub unsafe fn exact_images_text(bytes: *const u8, len: usize) {
+                let s = &mut *raw.cast::<SelectedSession>();
+                *queued = false;
                 match read(bytes, len) {
-                    Ok(text) => session.post_shown::<false>(
-                        shown,
-                        target,
+                    Ok(text) => s.post_shown::<false>(
+                        *shown,
+                        *target,
                         Event::Text {
-                            node: target.node,
+                            node: (*target).node,
                             text: text.into(),
                         },
                         #[cfg(exact_native)]
                         true,
-                        queued,
+                        &mut *queued,
                     ),
-                    Err(error) => session.base.record(Err(error)),
+                    Err(error) => s.base.record(Err(error)),
                 }
             }
 
@@ -237,9 +239,11 @@ macro_rules! entry {
                 value: *const u8,
                 len: usize,
             ) {
-                let input = session.base.engine().and_then(|loaded| {
+                let s = &mut *raw.cast::<SelectedSession>();
+                *queued = false;
+                let input = s.base.engine().and_then(|loaded| {
                     exact_apple_session::captured_session::native_input(
-                        target,
+                        *target,
                         kind,
                         request,
                         value,
@@ -248,8 +252,8 @@ macro_rules! entry {
                     )
                 });
                 match input {
-                    Ok(input) => session.post_native(shown, target, input, queued),
-                    Err(error) => session.base.record(Err(error)),
+                    Ok(input) => s.post_native(*shown, *target, input, &mut *queued),
+                    Err(error) => s.base.record(Err(error)),
                 }
             }
         }
@@ -369,9 +373,12 @@ pub unsafe extern "C" fn exact_images_clock_shown_field_edit_queued(
 
 #[cfg(exact_native)]
 exact_apple_session::shown_posts! {
-    FieldSession, |session, target, shown, queued|
+    |raw, target, shown, queued|
     #[no_mangle]
     pub(super) unsafe fn exact_images_clock_shown_submit() {
+        let session = &mut *raw.cast::<FieldSession>();
+        let (shown, target) = (*shown, *target);
+        *queued = false;
         return_if!(session.shown != Some(shown) || !session.accepts_shown_target(target) => true);
         // With a receiver, raw Submit requires shown identity. Without it the engine
         // refuses before reserving anything, even though the scene has no Submit bit.
@@ -412,10 +419,14 @@ exact_apple_session::shown_posts! {
         len: usize,
         secure_at_capture: bool,
     ) {
+        let session = &mut *raw.cast::<FieldSession>();
+        *queued = false;
         let text = match read(bytes, len) {
             Ok(text) => text,
             Err(error) => return session.base.record(Err(error)),
         };
+        let shown = *shown;
+        let target = *target;
         return_if!(session.shown != Some(shown) || !session.accepts_shown_target(target) => true);
         let secure = secure_at_capture || session.shown_field_secure(target);
         let event = Event::Text {
@@ -499,6 +510,27 @@ mod field_completion_tests {
         let item = session.images.producer.snapshot().item(node).unwrap();
         let target = Target::new(h.revision, node, item.node.generation);
         (session, ack, target, shown)
+    }
+
+    #[test]
+    fn captured_text_clears_an_overlapping_flag_before_reading_the_target() {
+        let (mut session, _, mut target, shown) = field(SOURCE);
+        assert_eq!(target.generation, 1);
+        let raw = (&raw mut session).cast();
+        let p = &raw mut target;
+        unsafe {
+            let flag = (&raw mut (*p).generation).cast::<bool>();
+            assert!(exact_images_clock_shown_text_with_capture(
+                raw,
+                p,
+                &shown,
+                b"x".as_ptr(),
+                1,
+                false,
+                flag,
+            ));
+        }
+        assert_eq!((target.generation, session.pending.len()), (0, 0));
     }
 
     #[test]
