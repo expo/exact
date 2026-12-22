@@ -588,10 +588,10 @@ pub(super) fn solve_abs_only_flex(
 }
 
 /// Whether a positioned box's automatic width is its max-content width whenever that
-/// fits: a flex container with no maximum width, a zero or automatic minimum (a bound
+/// fits: a block or flex container with no maximum width, a zero or automatic minimum (a bound
 /// changes the fit), no stretch keyword and no aspect ratio.
 fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
-    cs.display == Display::Flex
+    matches!(cs.display, Display::Block | Display::Flex)
         && (cs.min_size[0] == LengthValue::Auto || cs.min_size[0].is_zero_px())
         && cs.max_size[0] == LengthValue::Auto
         && !cs.uses_stretch(0)
