@@ -128,6 +128,8 @@ selection_flags! {
         clipboard_writer: false,
         bar_menus: false,
         shortcut_rows: false,
+        button_hints: false,
+        invokers: true,
         arrangement: false,
         hatches: false,
         key_routes: false,
@@ -431,15 +433,7 @@ pub(crate) fn select_with_modules(
     s.history_swipe = handles(&[Historyswipe]);
     s.scroll = selection::native(plan, "Scroll");
     s.virtual_lists = s.scroll && exact_core_plan::lists::uses_window(plan);
-    let reorder = s.virtual_lists
-        && has_prop(PropId::ReorderFor)
-        && plan.nodes.iter().any(|node| {
-            exact_core_plan::handles(plan, &node, Reorderdrop)
-                && !exact_core_plan::node_bindings(plan, &node).any(|b| {
-                    b.is_prop(PropId::ReorderGroup)
-                        && b.direct_text(plan).is_some_and(|group| !group.is_empty())
-                })
-        });
+    let reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = reorder
         || s.wheel
         || s.history_swipe
@@ -539,7 +533,6 @@ pub(crate) fn select_with_modules(
         s.typography,
         images,
     );
-    let development = !release;
     let ibex_carrier = (!config.store || !config.store_sources.is_empty())
         && exact_core_plan::has_app_sources(plan);
     let bound_path = s.vectors
@@ -548,7 +541,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
-        development,
+        development: !release,
         catalogue,
         piece: piece.to_owned(),
         images,

@@ -253,6 +253,8 @@ struct Port {
     #[cfg(feature = "player")]
     media_keys: bool,
     #[cfg(feature = "fields")]
+    find_keys: bool,
+    #[cfg(feature = "fields")]
     children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
     hwnd: HWND,
     targets: Targets,
@@ -309,6 +311,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let size = client_size(hwnd)?;
     let handle = hwnd as usize;
     let targets = Targets {
+        #[cfg(feature = "picker-result")]
+        picker: app.choice.as_ref().and(C::PICKER_SHORTCUT),
         #[cfg(feature = "player")]
         playback: app
             .calls
@@ -353,6 +357,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         folders: C::OPEN_FOLDER.map(incoming::Folders::new),
         #[cfg(feature = "player")]
         media_keys: C::MEDIA_KEYS && app.calls.media().is_some(),
+        #[cfg(feature = "fields")]
+        find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: Default::default(),
         hwnd,
@@ -576,7 +582,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
-            if matches!(input, Input::Up(..) | Input::Stroke(_, _, false)) && foreground() {
+            if matches!(
+                input,
+                Input::Up(..) | Input::MouseUp(..) | Input::Stroke(_, _, false)
+            ) && foreground()
+            {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
@@ -652,7 +662,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
         }
         WM_LBUTTONUP => {
-            post(Input::Up(x, y));
+            const MK_SHIFT: usize = 0x0004;
+            const MK_CONTROL: usize = 0x0008;
+            let held = Held {
+                shift: wparam & MK_SHIFT != 0,
+                control: wparam & MK_CONTROL != 0,
+                ..modifiers()
+            };
+            post(Input::MouseUp(x, y, held));
             if GetCapture() == hwnd {
                 ReleaseCapture();
             }
@@ -885,10 +902,7 @@ fn engine<C: crate::Sources>(
             #[cfg(feature = "before-unload")]
             let requested = matches!(input.input, Input::Close);
             #[cfg(feature = "picker-result")]
-            let activation = matches!(
-                input.input,
-                Input::Up(..) | Input::Stroke("Enter" | " ", _, false)
-            );
+            let accepts = input.picker_acceptance();
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -909,12 +923,9 @@ fn engine<C: crate::Sources>(
                     }
                 }
                 #[cfg(feature = "picker-result")]
-                if activation {
-                    if let Some((slot, tx)) = app.choice {
-                        if let Some(key) = display.host.root_string(slot).filter(|s| !s.is_empty())
-                        {
-                            let _ = tx.send(key.to_owned());
-                        }
+                if let Some((slot, tx)) = app.choice {
+                    if let Some(key) = display.host.root_string(slot).filter(|key| accepts(key)) {
+                        let _ = tx.send(key.to_owned());
                     }
                 }
                 break;

@@ -836,32 +836,24 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     .expect("build release apps/plant-life Metal 3D world");
     let pl_probe_path = out_root.join("plant-life.json");
     let _ = fs::remove_file(&pl_probe_path);
-    let mut pl_child = Command::new(&plant_life.executable)
-        .args([
+    let pl_st = run_probe_command(
+        &plant_life.executable,
+        Command::new(&plant_life.executable).args([
             "--exact-background",
             "--exact-probe",
             pl_probe_path.to_str().unwrap(),
             "--exact-probe-wait-ms",
             "350",
+            "--exact-script",
+            "focus:world-canvas;blur:btn-look;blur:world-canvas;\
+             focus:btn-look;blur:world-canvas;blur:btn-look",
             "--exact-exit-after-probe",
-        ])
-        .spawn()
-        .unwrap();
-    let pl_deadline = Instant::now() + Duration::from_secs(20);
-    let pl_st = loop {
-        if let Some(st) = pl_child.try_wait().unwrap() {
-            break st;
-        }
-        if Instant::now() > pl_deadline {
-            let _ = pl_child.kill();
-            let _ = pl_child.wait();
-            panic!("timed out waiting for apps/plant-life");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    };
+        ]),
+    );
     assert!(pl_st.success(), "apps/plant-life exited with {pl_st}");
     let pl_probe: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&pl_probe_path).unwrap()).unwrap();
+    package::check_focus(&pl_probe, "", 4, &["blur:btn-look", "blur:world-canvas"]);
     assert_eq!(pl_probe["tracking_areas"].as_u64(), Some(1));
     assert!(pl_probe["view_count"].as_u64().unwrap_or(0) >= 1);
 
@@ -1329,7 +1321,22 @@ fn build_window_fixture(
         };
         compile.arg(path);
     }
-    compile.args([work.join("Links.swift"), work.join("Scene.swift")]);
+    let mut links = work.join("Links.swift");
+    if name == "ListHeaders" {
+        let source = fs::read_to_string(&links).unwrap();
+        let counted = source
+            .replace(
+                "final class MacSectionHeaders {",
+                "final class MacSectionHeaders {\n  var bindings = 0",
+            )
+            .replace(
+                "mounted.removeAll(keepingCapacity: true)",
+                "bindings += 1\n    mounted.removeAll(keepingCapacity: true)",
+            );
+        links = root.join("Links.swift");
+        fs::write(&links, counted).unwrap();
+    }
+    compile.args([links, work.join("Scene.swift")]);
     let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
     let chrome = selected.nav_chrome
         || selected.material

@@ -198,6 +198,7 @@ impl SwiftHooks {
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
         self.shortcuts = reloadable || selection::shortcuts(plan);
+        self.button_hints = reloadable || selection::button_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
         self.in_app_abi = in_app_abi;
@@ -292,30 +293,30 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum LayoutPan {
-    #[default]
-    None,
-    Standard,
-    Axis,
+#[derive(Clone, Copy)]
+pub(super) struct LayoutPan {
+    axis: bool,
+    selection: bool,
 }
 
-impl LayoutPan {
-    pub(super) fn for_plan(plan: &exact_plan::Plan) -> Self {
-        use exact_core_plan::presentation;
-        if !presentation::hears_pan(plan) {
-            return Self::None;
-        }
+pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<LayoutPan> {
+    use exact_core_plan::presentation::{hears_pan, resolve};
+    use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
+    // A region, component or slot can add children beyond the static node tree.
+    let mut candidates = mount_parents(plan).chain(plan.nodes.iter().filter_map(|n| {
+        node_bindings(plan, &n).find(|b| selection_binding(plan, b))?;
+        n.parent
+    }));
+    let under_pan = |id| {
+        std::iter::successors(Some(id), |&i| plan.node(i).parent)
+            .any(|i| handles(plan, &plan.node(i), exact_plan::EventKind::Pan))
+    };
+    hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        if presentation::resolve(plan)
-            .iter()
-            .any(|(_, row)| row.touch & 6 == 6)
-        {
-            Self::Axis
-        } else {
-            Self::Standard
-        }
-    }
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        selection: reloadable
+            || exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
+    })
 }
 
 /// Optional Swift host hooks emitted into generated `Links.swift`.
@@ -340,6 +341,7 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
+    pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub growing_textarea: bool,
@@ -445,7 +447,7 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     pub gestures: bool,
     pub gesture_commits: bool,
-    pub layout_pan: LayoutPan,
+    pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub account_view: bool,
     pub in_app_abi: bool,
@@ -673,13 +675,11 @@ impl SwiftHooks {
             self.heading, "headingFont(_ id: UInt32) -> UIFont?", "nil";
         }
         if self.gestures {
-            let paint = if self.appearance { "layers[id]" } else { "nil" };
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
-            let _ = writeln!(
-                out,
-                "  @inline(__always) func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
-            );
+            methods! { out, "@inline(__always) ";
+                self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => "layers[id]", "nil";
+            }
             swift_sources! { out;
                 self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]
                     else "  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n";
@@ -698,15 +698,13 @@ impl SwiftHooks {
 "#]
                     else "  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? { nil }\n";
             }
-            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { GestureSessionHost.forHost(self).resetRecycledRow(view) }\n");
-            out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
-            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self) }\n");
-        } else {
-            out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func syncReorderScene() {}\n");
-            out.push_str("  @inline(__always) func resetRecycledGesture(_ view: UIView) {}\n");
-            out.push_str("  @inline(__always) func detachGestureBridge(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func detachAllGestureBridges() {}\n");
+        }
+        methods! { out, "@MainActor ";
+            self.gestures, "gestureFace(_ id: UInt32)";
+            self.gestures, "syncReorderScene()";
+            self.gestures, "resetRecycledGesture(_ view: UIView)" => "GestureSessionHost.forHost(self).resetRecycledRow(view)";
+            self.gestures, "detachGestureBridge(_ id: UInt32)" => "if let view = views[id] { ExactGestureBridge.detach(view) }";
+            self.gestures, "detachAllGestureBridges()" => "views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self)";
         }
         if super::motion::presents_transforms(self) {
             out.push_str(TRANSFORM_FRAME_VIEW_HOOK);
@@ -745,6 +743,11 @@ impl SwiftHooks {
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
+            self.button_hints, "applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+    guard node.kind == SceneKind.button.rawValue || node.kind == SceneKind.pressable.rawValue else { return }
+    let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(node.node), $0) }
+    view.accessibilityHint = hint.isEmpty ? nil : hint
+  ";
             self.accessibility, "announceModal()";
         }
         window_hooks::emit_session_hooks(out, self);
@@ -1094,6 +1097,7 @@ impl SwiftHooks {
         } else {
             out.push_str("  @inline(__always) func shouldAttachTransport() -> Bool {\n");
             swift_sources! { out;
+                self.resident => ["    if argument(\"--host-socket\") != nil { return false }\n"];
                 self.list_acceptance => ["    if CommandLine.arguments.contains(\"--list-suite\") { return false }\n"];
                 self.captured_input_acceptance => ["    if CommandLine.arguments.contains(\"--captured-inputs-suite\") { return false }\n"];
                 self.notes_acceptance => ["    return !CommandLine.arguments.contains(\"--notes-suite\")\n"]

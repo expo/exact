@@ -5,7 +5,7 @@ use std::{fs, time::Duration};
 #[cfg(not(windows))]
 pub(super) fn folder_files(
     path: &Path,
-) -> io::Result<(Vec<String>, impl Fn(&str) -> io::Result<fs::File> + '_)> {
+) -> io::Result<(Vec<String>, impl Fn(&str) -> io::Result<fs::File>)> {
     let mut names = fs::read_dir(path)?
         .map(|entry| {
             entry?
@@ -14,6 +14,7 @@ pub(super) fn folder_files(
                 .map_err(|_| io::Error::other("invalid name"))
         })
         .collect::<io::Result<Vec<_>>>()?;
+    let path = path.to_owned();
     names.sort();
     Ok((names, move |name: &str| {
         let file = path.join(name);
@@ -24,7 +25,7 @@ pub(super) fn folder_files(
     }))
 }
 
-fn scope(paths: Vec<PathBuf>, folder: bool) -> (Display<Selection>, Vec<SelectedNote>) {
+fn scope(paths: Vec<PathBuf>, folder: bool) -> (Display<Selection>, Picked) {
     let (tx, picked) = mpsc::channel();
     let (wake, rx) = mpsc::channel();
     let plan = contract::compile(include_str!(
@@ -55,7 +56,8 @@ fn scope(paths: Vec<PathBuf>, folder: bool) -> (Display<Selection>, Vec<Selected
 }
 
 fn search(paths: Vec<PathBuf>) -> (Display<Selection>, Vec<SelectedNote>) {
-    let (view, notes) = scope(paths, false);
+    let (view, picked) = scope(paths, false);
+    let notes = picked.notes;
     assert!(
         view.host.find("row-0").is_some(),
         "show a result for each of {} notes, count {:?}, skipped {:?}, failure {:?}",
@@ -71,7 +73,10 @@ fn search(paths: Vec<PathBuf>) -> (Display<Selection>, Vec<SelectedNote>) {
 fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
-    let open = || scope(vec![root.to_owned()], true);
+    let open = || {
+        let (view, picked) = scope(vec![root.to_owned()], true);
+        (view, picked.notes)
+    };
     fs::create_dir(root.join("Archive")).unwrap();
     fs::write(root.join("Archive/Other.md"), "Nested").unwrap();
     fs::write(root.join("Other.txt"), "Unrelated").unwrap();
@@ -86,6 +91,12 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     assert!(!empty.dispatch(up, show).unwrap());
     assert_eq!(empty.host.root_string("accepted"), Some("files"));
 
+    let (mut first, _) = open();
+    let [down, up] = pointer(&first, "new-note");
+    assert!(first.dispatch(down, show).unwrap());
+    assert!(!first.dispatch(up, show).unwrap());
+    assert_eq!(first.host.root_string("accepted"), Some("new"));
+
     for i in (1..=30).rev() {
         fs::write(
             root.join(format!("Río {i:02}.Md")),
@@ -93,11 +104,61 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
         )
         .unwrap();
     }
+    let (mut another, _) = open();
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    let targets = another.targets();
+    let new = targets.capture(Input::Stroke("n", ctrl, false));
+    let accepts = new.picker_acceptance();
+    assert!(!another.deliver(new, show).unwrap());
+    assert_eq!(another.host.root_string("accepted"), Some("new"));
+    assert!(accepts("new"));
+    assert!(!accepts("files") && !accepts("0:1"));
+    for input in [
+        Input::Stroke("n", ctrl, true),
+        Input::Stroke("n", Held { alt: true, ..ctrl }, false),
+        Input::Stroke(
+            "n",
+            Held {
+                shift: true,
+                ..ctrl
+            },
+            false,
+        ),
+        Input::Stroke("n", Held { meta: true, ..ctrl }, false),
+        Input::Stroke("n", Held::default(), false),
+        Input::Stroke("m", ctrl, false),
+        Input::Stroke("Escape", Held::default(), false),
+        Input::Close,
+    ] {
+        assert!(!targets.capture(input).picker_acceptance()("new"));
+    }
+    let (mut focused, _) = open();
+    let field = focused.input_face().unwrap().0.field;
+    let targets = focused.targets();
+    let shortcut = || targets.field_shortcut(field, "n", ctrl, false).unwrap();
+    assert!(focused.deliver(shortcut(), show).unwrap());
+    assert_eq!(focused.host.root_string("accepted"), Some(""));
+    assert!(targets.field_shortcut(field, "n", ctrl, true).is_none());
+    assert!(targets.field_shortcut(field, "c", ctrl, false).is_none());
+    focused
+        .deliver(targets.field_focus(field, true), show)
+        .unwrap();
+    let new = shortcut();
+    let accepts = new.picker_acceptance();
+    assert!(!focused.deliver(new, show).unwrap());
+    assert_eq!(focused.host.root_string("accepted"), Some("new"));
+    assert!(accepts("new") && !accepts("0:1"));
+    fs::write(root.join("Draft-early.md.pending"), "Partial").unwrap();
+    fs::write(root.join("Draft-early.md.previous"), "Displaced").unwrap();
     fs::write(root.join("Large.md"), vec![b'x'; 16385]).unwrap();
     fs::write(root.join("Invalid.MD"), [0xff]).unwrap();
     let (mut view, notes) = open();
     assert_eq!(notes.len(), 30);
     assert!(view.host.find("choose-files").is_none());
+    assert!(view.host.find("new-note").is_none());
     assert_eq!(view.host.text("skipped").as_deref(), Some("2 skipped"));
     assert_eq!(view.host.text("name-0").as_deref(), Some("Río 01.Md"));
     key(&mut view, "End");
@@ -110,8 +171,16 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     fs::write(root.join("Another.md"), "Oversubscribed").unwrap();
     let (mut full, notes) = open();
     assert!(notes.is_empty());
-    assert!(full.host.text("too-many").unwrap().contains("Ctrl+Shift+F"));
+    assert_eq!(full.host.text("name-0").as_deref(), Some("Another.md"));
+    assert!(full.host.find("preview").is_none());
+    let mut query = search_field(&full);
+    query(&mut full, "Oversubscribed");
     assert!(full.host.find("open").is_none());
+    assert!(full.host.find("row-0").is_none());
+    query(&mut full, "RÍO 30");
+    assert_eq!(full.host.text("name-0").as_deref(), Some("Río 30.Md"));
+    assert!(full.host.find("preview").is_none());
+    assert!(full.host.find("new-note").is_none());
     let choose = full.host.find("choose-files").unwrap();
     for _ in 0..3 {
         key(&mut full, "Tab");
@@ -127,7 +196,98 @@ fn seeded_notebook_counts_candidates_before_reading_only_direct_markdown_notes()
     let (batch, notes) = search(vec![root.join("Río 30.Md")]);
     assert_eq!(batch.host.text("scope").as_deref(), Some("Find in notes"));
     assert!(batch.host.find("choose-files").is_none());
+    assert!(batch.host.find("new-note").is_none());
     assert_eq!(notes.len(), 1);
+}
+
+#[test]
+fn seeded_names_only_open_the_current_child_after_a_fresh_choice() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    for i in 0..33 {
+        fs::write(root.join(format!("Note {i:02}.md")), "Hidden").unwrap();
+    }
+    let (mut view, picked) = scope(vec![root.to_owned()], true);
+    assert!(!picked.can_create && picked.notes.is_empty());
+    let names = picked.names.unwrap();
+    assert!(view
+        .host
+        .text("names-only")
+        .unwrap()
+        .contains("current file"));
+    assert!(view.host.find("snippet-0").is_none());
+    let (mut mouse, _) = scope(vec![root.to_owned()], true);
+    click(&mut mouse, "row-5");
+    let [down, up] = pointer(&mouse, "open");
+    let show = |f, _| Ok(f);
+    assert!(mouse.dispatch(down, show).unwrap());
+    assert!(!mouse.dispatch(up, show).unwrap());
+    assert_eq!(mouse.host.root_string("accepted"), Some("name:5"));
+    for choice in [
+        "0:1",
+        "new",
+        "name:33",
+        "name:-1",
+        "name:00",
+        "name:+1",
+        "name:../Other.md",
+    ] {
+        assert!(names.choose(choice).is_err(), "{choice}");
+    }
+    let [down, up] = pointer(&view, "open");
+    view.dispatch(down, show).unwrap();
+    key(&mut view, "End");
+    assert!(view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+    assert_eq!(view.host.text("name-32").as_deref(), Some("Note 32.md"));
+    let last = root.join("Note 32.md");
+    fs::write(&last, "\u{feff}New text").unwrap();
+    assert!(!view
+        .dispatch(Input::Stroke("Enter", Held::default(), false), show)
+        .unwrap());
+    let choice = view.host.root_string("accepted").unwrap();
+    assert_eq!(choice, "name:32");
+    let selected = names.choose(choice).unwrap();
+    assert_eq!(selected.path(), last);
+    assert_eq!(selected.text(), "New text");
+    fs::remove_file(root.join("Note 00.md")).unwrap();
+    assert!(names.choose("name:0").is_err());
+    assert!(!root.join("Note 00.md.exact-lock").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn seeded_name_open_stays_with_the_folder_that_was_listed() {
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("Local");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("Note.md"), "Selected").unwrap();
+    let names = notebook(&dir).unwrap();
+    fs::rename(&dir, parent.path().join("Archive")).unwrap();
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("Note.md"), "Replacement").unwrap();
+
+    let note = names.choose("name:0").unwrap();
+    assert_eq!(note.text(), "Selected");
+    let source = include_str!("../../../../../apps/notes/document/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut app = exact_windows_form::FormPlan::decode(&plan.encode())
+        .unwrap()
+        .open((420, 446))
+        .unwrap();
+    assert!(app.bind_selected(&note).is_err());
+    assert!(!dir.join("Note.md.exact-lock").exists());
+}
+
+#[test]
+fn seeded_name_limit_counts_each_row_and_never_accepts_a_prefix() {
+    let mut names = vec!["x".repeat(124); 8192];
+    assert!(fits(&names));
+    names[0].push('a');
+    assert!(!fits(&names));
+    names[0].clear();
+    names.push("Final.md".into());
+    assert!(!fits(&names));
 }
 
 fn search_field(view: &Display<Selection>) -> impl FnMut(&mut Display<Selection>, &str) {

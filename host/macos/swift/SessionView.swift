@@ -536,11 +536,7 @@ final class SessionView: SessionViewBase {
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
-    case 3:
-      let prevId = activeFocusedMacNodeId()
-      let owner = macInputWindow(self)
-      _ = owner?.makeFirstResponder(owner === window ? self : nil)
-      if let prevId { deliverMacNodeFocus(prevId, focused: false) }
+    case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
   }
@@ -616,6 +612,24 @@ final class SessionView: SessionViewBase {
     if postAppNativeEvent(session, target, wire, "", snapshot) {
       take()
     }
+  }
+
+  private func ownsMacFocus(_ nodeId: UInt32) -> Bool {
+    guard let first = macInputWindow(self)?.firstResponder as? NSView else { return false }
+    if let selected = macTabFocusNode(first) { return selected == nodeId }
+    guard let target = views[nodeId] ?? appSearchField(self, nodeId) else { return false }
+    // A native control owns its editor. Scene containers can have independently focused children.
+    if target is SceneBoxView || isMacScrollView(target) || isMacWorldView(target) {
+      return first === target
+    }
+    return first.isDescendant(of: target)
+  }
+
+  @discardableResult func blurMacNode(_ nodeId: UInt32?) -> Bool {
+    let owner = macInputWindow(self)
+    guard owner?.makeFirstResponder(owner === window ? self : nil) == true else { return false }
+    if let nodeId { deliverMacNodeFocus(nodeId, focused: false) }
+    return true
   }
 
   func presentRefusal(_ message: String) {
@@ -725,7 +739,7 @@ final class SessionView: SessionViewBase {
       "window_width": bounds.width, "window_height": bounds.height,
       "window_count": appLiveWindowCount(NSApp.delegate as? ExactMacAppDelegate),
       "is_dark": isDarkAppearance,
-      "focused_test_id": activeFocusedMacNodeId().flatMap { testIds[$0] } ?? "",
+      "focused_test_id": testIds.first { ownsMacFocus($0.key) }?.value ?? "",
       "last_context_menu": lastContextMenuItems.map(\.title),
       "texts": (snapshot?.all ?? []).compactMap { id -> String? in
         guard let node = snapshot?.node(id) else { return nil }
@@ -840,7 +854,8 @@ final class SessionView: SessionViewBase {
     guard let session, let snapshot, let node = snapshot.node(nodeId),
       node.kind == SceneKind.field.rawValue || node.kind == SceneKind.date.rawValue
         || node.kind == SceneKind.time.rawValue,
-      macFieldAllowsEditing(node.flags), acceptsMacEditor(node, snapshot)
+      macFieldAllowsEditing(node.flags), acceptsMacEditor(node, snapshot),
+      node.kind == SceneKind.field.rawValue || macPickerAccepts(node, snapshot, value)
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
@@ -896,9 +911,7 @@ final class SessionView: SessionViewBase {
           case "submit": return timed { deliverAppFieldSubmit(self, id) }
           case "type": return timed { postScriptText(id, value ?? "") }
           case "focus": return focusMacNodeById(id, notifyEngine: true)
-          case "blur":
-            _ = window?.makeFirstResponder(self)
-            deliverMacNodeFocus(id, focused: false)
+          case "blur": return ownsMacFocus(id) && blurMacNode(id)
           case "request-close": return requestCloseAppDialog(self, id)
           case "select", "range":
             guard let view = views[id], let value else { return false }
@@ -915,7 +928,6 @@ final class SessionView: SessionViewBase {
             return triggerContextMenu(for: id, at: view.convert(mid, to: self))
           default: return false
           }
-          return true
         }
         switch op {
         case "wait":

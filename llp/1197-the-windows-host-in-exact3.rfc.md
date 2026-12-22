@@ -97,9 +97,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   string to its caller. Opt in with `picker-result`. Name an initially
   empty root string. Set it only in an accept action that closes the
   window. Deliver it on a pointer release or a nonrepeated Enter or
-  Space activation after a successful close. A system close, Escape,
-  cancellation or an error cannot carry a choice. The caller checks
-  the key against its own offers before acting on it.
+  Space activation after a successful close. A packaged picker may
+  additionally bind one Ctrl+letter to one [explicit result](../host/windows/src/picker.rs).
+  Require that exact result, a lowercase ASCII letter, Ctrl alone
+  and no repeat. In a native input let the text service
+  and editor go first. Do not route a shortcut during composition or
+  after the field loses focus. A system close, Escape, cancellation
+  or an error cannot carry a choice. The caller checks the key against
+  its own offers before acting on it.
   In Chat and Sheet wait for the input request to succeed before
   calling the script. On failure offer a manual retry against the
   open snapshot. Preserve the draft and applied edits. Withhold
@@ -186,7 +191,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   characters. Mark omitted ends. Count hits and skipped entries per
   page and keep Next available on an empty page with more names.
   Only submitting a text search, changing its page or refreshing it
-  starts a scan. Preview reopens the selected result.
+  starts a scan. Preview reopens the selected result. On expansion,
+  find the matching lines in that copy. Treat CRLF, LF and CR as
+  line endings. Reveal the first matching line in a numbered virtual
+  list. F3 and Shift+F3 wrap through those lines without another
+  read. If none remain, say so and keep the text readable.
+  [Check](../host/windows/tests/files/selection.rs) a moved match,
+  a file that changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -204,8 +215,19 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Focus **Open** for a folder and **Preview** for a file. Enter and
   the first shortcut menu command open the folder or toggle the file
   preview. Escape closes a preview and keeps the file selected.
+  Include the selected name in the accessible labels of **Open**,
+  **Preview**, **Hide**, **Clear** and **Copy name** for one item.
+  When a keyboard step leaves focus on **Preview**, include
+  the file's byte count. Name each ordinary row with its folder status,
+  byte count or unavailability. Keep the matching line and excerpt
+  in the accessible name of a text result.
+  [Check the labels after moving focus](../host/windows/tests/files/selection.rs).
   In the page list, extend a selection with Shift and Up, Down,
-  Home or End. Ctrl+A selects the current filtered page. Preserve
+  Home or End. Shift-click extends from the same starting row in
+  either direction. Without a selection, Shift-click selects one
+  entry, even a folder. Use the index in the filtered list. A
+  plain click on a folder opens it.
+  Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
   selected count and page scope before copying. For files, display
@@ -273,6 +295,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   behind earlier input. Drop it on a different frame or lost focus.
   Only a foreground choice can authorize a clipboard write.
   [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
+- **Primary click.** On [button release](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
+  take Shift and Control from the message and Alt and Meta from the
+  window thread's keyboard state. Keep these with the signed client
+  point. Use the displayed scale for both the hit and the coordinates
+  sent to the handler. Require the original control to remain under
+  the pointer. Cancel on capture loss or a stale release. A handler
+  can request a trailing `MouseEvent` after its bound arguments
+  (LLP 1190 C10 and LLP 1231 D11). [Check two scales, cancellation
+  and the next Enter](../host/windows/tests/window/pointer.rs).
 - **Display shortcuts.** Forward F5, Alt+Left, Alt+Right and Alt+Up to the existing
   [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
   modifiers and repeat bit recorded on receipt. A visible button
@@ -299,9 +330,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   other commands closed. [Sheet](../apps/sheet/app.contract) keeps
   one grid tab stop on the current address so pressing Enter after
   a move cannot select a previously clicked cell. Reveal the row
-  by key after a move. Hold Shift to keep the other corner of the
-  selection fixed. Ctrl+A selects the table and Escape collapses
-  the selection to its active cell.
+  by key after a move. Hold Shift while clicking a cell or using
+  the arrows to keep the other corner fixed. Ctrl+A selects the
+  table and Escape collapses the selection to its active cell.
+  During a Find or Go to visit, extending the selection keeps
+  the return address and any protected draft. Escape returns
+  to that address. [Check both directions and an offscreen
+  visit](../host/windows/tests/sheet/find.rs).
   Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
 - **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)
@@ -401,13 +436,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   occurrences only in the selected message. Show a short passage
   around one occurrence at a time. Use the lowercase passage when
   lowercasing changes the length in UTF-16 units. Advance with **Next**
-  or Enter in the field and wrap to the first passage. Let the reader open
-  a match in the full thread by its original number. Keep the
-  result position, query and reply filter while the reader moves
-  through the thread. Return to the same passage. A new query ends
-  that visit and selects the first result. Allow clipboard writing
-  and text export. Save only the selected body to a new Markdown
-  file. Use the original message number in the suggested name.
+  or Enter in the field and wrap to the first passage. F3 and Shift+F3
+  step through passages across the filtered messages and wrap in both
+  directions. On a backward crossing, count occurrences in the destination
+  to select its last one. Reveal that message by its original number
+  without leaving the search field. Keep these keys out of image,
+  thread and context views. Open a match in the full thread by its
+  original number. Keep the result position, query and reply filter
+  while the reader moves through the thread. Return to the same
+  passage. A new query ends that visit and selects the first result.
+  Allow clipboard writing and text export. Save only the selected
+  body to a new Markdown file. Use the original message number in
+  the suggested name.
   Key the detail pane by message number so a new message opens at
   the top. Focus its scroll box on selection and after closing a
   picture. Page Up and Page Down move that pane independently of
@@ -495,7 +535,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   when a reply arrives. Offer reply actions only while reading it.
   Offer **New message** on the latest complete exchange only while
   the draft still holds the untouched sent question. Hide it during
-  review. Clear the native draft with one reversible replacement
+  review. Place the command with the reading controls so a reply
+  cannot change the width of the draft or wrap its text differently.
+  Clear the native draft with one reversible replacement
   (D2). Preserve the exchange and send nothing.
   While reading a full question, allow **Use in draft** if the text
   differs and the draft is empty or still holds the untouched question
@@ -584,12 +626,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the snapshot boundary, writer exclusion, rename, seek and release.
   - A selected `.m3u8` document can supply the opening order for
     explicitly chosen tracks. Accept one UTF-8 list up to 64 KiB
-    alongside the 32 tracks. Match every entry to an exact selected
-    filename once. Refuse partial matches, extras, repeats, names
+    with up to 32 tracks or on its own. For a list alone, show the
+    validated names in [a review window](../apps/player/review.contract)
+    without media access. Open a separate media picker only on explicit
+    acceptance. Dismissal at either step ends the launch. Match every
+    entry in the displayed snapshot to an exact selected filename once
+    before reading media. Refuse partial matches, extras, repeats, names
     with equal uppercase forms, directives and path syntax. Open only
     the original selected paths. Never use playlist text as a file
-    path or URL. [Check](../host/windows/tests/player/app.rs)
-    unselected siblings, Unicode, extra entries and the track limit.
+    path, picker default or URL. [Check](../host/windows/tests/player/app.rs)
+    replacement during review, unselected siblings, Unicode, extra
+    entries and the track limit.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
     clock and pause state when the current position changes. Restore
@@ -656,9 +703,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Discard old positions and pending frames when seeking. Resume
     sampling from the actual landing position. Publish the position
     after the final seek even if it lands on the same whole second.
-    Until then suppress earlier position samples. Player holds only
-    the most recent additional timeline target for that load. Fail the load on
+    Until then suppress earlier position samples. Fail the load on
     overflow, refusal or five seconds without acknowledgment.
+    Player keeps only the latest additional target for that load.
+    Apply each ten-second skip to the displayed target and clamp
+    before the next skip. [Check](../host/windows/tests/player/app.rs)
+    reversal at either end and a paused burst beyond the queue limit.
   - In Player, **Mark** or Ctrl+B remembers one whole second per
     track ID in the window. Use the displayed timeline target during
     a seek. Bound it below the duration. **Go to** or Ctrl+J uses
@@ -738,8 +788,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   native names to the declaration generator and the exported names
   to the bytecode builder. The document worker dispatches only the
   declared snapshot and picture bindings to native code. Limit the
-  grid to 512 rows, 26 columns and
-  6,144 cells including padding to the widest row.
+  grid to 1,024 rows, 26 columns and 6,144 cells including padding to
+  the widest row. A complete row order at this height takes 4,009
+  UTF-16 units including commas, within the 4,096-unit edit limit.
+  [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
+  Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
+  [expansion with undo](../host/windows/tests/sheet/history.rs).
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
   - Carry a literal's text once. Only a formula adds a result string,
@@ -874,10 +928,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     **Fill right** or Ctrl+R copies the left column through at least
     two columns. Keep the draft and selection. Record the rectangle
     and direction as one edit and ignore an immediate repeat. Advance
-    relative references by the row or column offset. A dollar sign
-    before either coordinate fixes it. Preserve case, spaces and
-    literal text. Translate Z to AA on the next step. Such a reference
-    remains outside the table and evaluates to `#REF!`.
+    relative references by the row or column offset, including
+    [rows 1,000 through 1,024](../host/windows/tests/sheet/history.rs).
+    A dollar sign before either coordinate fixes it. Preserve case,
+    spaces and literal text. Translate Z to AA on the next step.
+    This reference remains outside the table and gives `#REF!`.
     Refuse the entire fill before committing if a translated cell
     would exceed 256 UTF-16 units. During replay, carry at most one
     source and offset per cell. Resolve each final expression once
@@ -901,6 +956,21 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
     recovery on 6,144 cells. Repeat a search after an edit changes
     the result of a formula.
+  - **Go to** beside Find selects one cell or a range. Accept a
+    column letter and a row number starting at one, with a colon
+    between endpoints. Ignore case and surrounding space. Check
+    both ends against the current table. Retire a pending press
+    if the address changes. Reveal the last endpoint and anchor
+    at the first. Reuse the Find visit for Escape and draft
+    protection. Enter in the field still searches for text.
+    [Check keyboard selection, a changed address and a literal
+    match](../host/windows/tests/sheet/find.rs).
+  - In the draft, Ctrl+Enter applies a valid replacement containing
+    at least one non-whitespace character. Return focus to the grid.
+    Keep blank cells within a rectangle. Require an explicit button
+    for clearing, whitespace alone or expansion. [Check](../host/windows/tests/sheet/find.rs)
+    a stale revision, focus moving to Find, a formula, a rectangle
+    and one-step undo.
   - In a settled sheet, **Edit** or F2 loads the active cell's source
     into the draft and puts the caret at the end. Require a single
     cell and room for another revision. Preserve a different nonempty
@@ -985,14 +1055,27 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
-  - A grid may name one persistent focus target for these pairs.
-    Its root updates the cursor synchronously in the same collection.
-    Under the same checks, also allow Home or End followed by one
-    plain arrow. The second key uses the new cursor. Require the
-    named target before and after the first step. Keep the second
-    key pending with its original revision if the owner changes or a
-    request starts. [Check](../host/windows/tests/sheet/history.rs)
-    End then Left to K512, focus transfer, shortcuts and a stale Delete.
+  - A grid with one persistent focus target and synchronous cursor
+    updates may take up to four adjacent plain arrows in any direction.
+    With no focus, allow the first arrow to focus the unique displayed,
+    enabled target. With grid focus, also allow Home or End followed
+    by one plain arrow. Apply the checks above after each keydown.
+    Before another move, retire an intermediate revision without
+    acknowledging presentation so the next check sees focus changes
+    and new shortcuts. Leave the first rejected message on its original
+    revision. [Check](../host/windows/tests/sheet/history.rs) launch
+    to D2, scrolling and reversal against separate frames, End then
+    Left to K512, remount, focus transfer, requests and stale edits.
+  - A permanent root that handles synchronous horizontal steps can
+    opt into `Sources::ROOT_HORIZONTAL` alone. Share the grid limit
+    and checks for up to four Left or Right presses in either order.
+    Preserve the session, root and focus generations. With no focus,
+    require focus to stay absent. Leave both sliders and fields to
+    their own handlers. Require the same navigation scope throughout.
+    Keep the first rejected message on its original frame.
+    [Check Player](../host/windows/tests/player/app.rs) at both ends
+    of a track, with a reversal, after a remount and across focus,
+    shortcut and request changes.
 - **Apartments and thread ownership:**
   - The Win32 UI thread initializes **COM STA (`OleInitialize`)**—required by OLE `RegisterDragDrop`, TSF, and `ICoreWebView2CompositionController`—and owns HWNDs, message dispatch, input, TSF, UIA, and modal loops.
   - The engine runs off the UI thread (`LLP 1172.023` E14), publishing atomic scene revisions (`LLP 1172.023` E13).
@@ -1092,6 +1175,26 @@ surrogate, null character, carriage return or overflow before changing
 the value. Admit LF only in a textarea. Normalize pasted line endings
 in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
 across edits from the same frame. Tab traverses the display.
+
+An embedding can bind Ctrl+Enter in one multiline editor to a
+presented button by Contract id. Require Ctrl alone with Enter,
+one initial keydown and one matching press target. Give text services
+first refusal. Disallow active composition and a key that ends it.
+Flush edits, then capture the [unlocked draft](../host/windows/editor/src/tsf.rs)
+and use the single-line submit queue. [Check the field](../host/windows/src/field.rs),
+generation, focus and accepted revision before activation. Keep the
+binding local to the editor and ordinary Enter available for newlines.
+
+Map [F3 on the display](../host/windows/tests/window.rs) regardless
+of how many editors the app has. Leave system F3 to the window.
+A display with one permanent single-line search input and no picker
+shortcut may opt into `Sources::FIND_KEYS`. Offer the root F3 with
+optional Shift after the text service and editor decline the first
+keydown. Exclude composition before and after dispatch to the service.
+Flush pending edits and bind the key to the focused field and its
+unlocked draft revision. [Reject](../host/windows/tests/chat/app.rs)
+a replaced field, lost focus or a changed query, even if the text
+has returned to its earlier value.
 
 With two editors, offer Ctrl+F, F3, Shift+F3 and Escape to desktop
 key handling after the text service and editor decline them. Require
@@ -6059,15 +6162,31 @@ Accept up to 32 chosen files in one local folder, or let the user
 choose a single folder. For a folder, list direct names in order
 from the pinned directory. Fail the whole selection if the listing
 is incomplete. Count names ending in the Markdown extension `.md`
-regardless of ASCII case. Above 32, read no bodies. Otherwise open
-the names from the same directory handle. Never descend into a
-subfolder or keep a grant for another visit. If a folder yields no
-selectable notes, **Choose files** can close the results and start
-a fresh individual picker. Require an explicit choice. Cancellation
-must not start another picker.
+regardless of ASCII case. Open children through that directory
+handle. Never descend into a subfolder or keep a grant for another
+visit. In a larger folder or one without selectable notes,
+**Choose files** closes the results and starts a fresh individual
+picker. Require an explicit choice. Cancellation ends the visit.
 
-Read each regular UTF-8 Markdown file once on a worker, up to
-16 KiB with its signature.
+Above 32, search names only. List up to 8,192 names and 1 MiB
+of UTF-8 including four bytes per name. Above either limit, show
+no partial list. Keep the names and directory handle in the host.
+Explain that **Open note** reads the current file at that name.
+Offer neither preview nor creation. Only on that explicit command,
+resolve a canonical decimal index in the original list and read
+the selected child under the same limits as text search. Verify
+this snapshot before editing and start at the top of the file.
+
+Offer **New note** (Ctrl+N) in folder results when the listing
+contains fewer than 32 Markdown names, counting skipped files.
+This leaves room for the first or next note in the same search
+limit. Close results on that command. Suggest the folder as the
+initial directory in the native New dialog. The user chooses the
+destination separately. Apply the existing new-file checks there.
+Never replace an existing note or create a file on cancellation.
+
+For text search, read each regular UTF-8 Markdown file once on a
+worker, up to 16 KiB with its signature.
 Count unreadable, invalid and oversized files as skipped. Hold the
 open files for identity checks. Leave the parent folder and paths
 out of the [embedded plan](../apps/notes/document/search.contract).
@@ -6081,12 +6200,12 @@ the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
 
 On **Open note**, resolve the key in this selection.
-Reopen the chosen path and require the same file identity and
-contents, including the signature. Check before creating a lock
-file and again under the editing lease. An already stale result
-must leave the replacement folder untouched. Never create a
-missing note from a search. Place the caret at the start of
-the matching line. [Check a changed result during a press and the
+Reopen the chosen path and compare file identity before reading
+the contents. Require identical text including the signature.
+Check before creating a lock file and again under the editing
+lease. An already stale result must leave the replacement folder
+untouched. Never create a missing note from a search. Place the
+caret at the start of the matching line. [Check a changed result during a press and the
 last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
 and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
 
@@ -6137,7 +6256,11 @@ The [form worker](../host/windows/form/src/desktop/save.rs) starts a
 400 ms timer at the first unsaved edit. Further edits share the deadline.
 At the next opportunity, flush a sibling file, check the original content
 and replace the file. Keep a displaced version if it changed during
-replacement. A new file must still be absent. Only a successful write
+replacement. Name the draft `Draft-<id>.md.pending` and the displaced
+copy `Draft-<id>.md.previous`. [Keep both out of folder search](../host/windows/form/tests/edits/mod.rs)
+and its Markdown file count, even during a save. Leave names like
+`Draft-notes.md` available to the writer. A new file must still be
+absent. Only a successful write
 acknowledges the field revision. Finish queued input before closing.
 In a file-backed window, Ctrl+S queues a save behind pending input.
 Give the text service first refusal and ignore held-key repeats.

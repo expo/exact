@@ -77,11 +77,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         guard dx * dx + dy * dy > 16 else { return }
         dragged = true
         guard event.type == .leftMouseDragged, touch & 4 != 0 else { return }
-        switch touch & 3 {
-        case 2: panning = dy > dx
-        case 3: panning = dx > dy
-        default: panning = true
-        }
+        let axis = touch & 3
+        panning = axis < 2 || (axis == 2 ? dy > dx : dx > dy)
       }
       guard panning else { return }
       let q = last.locationInWindow

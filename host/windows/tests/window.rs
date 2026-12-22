@@ -18,39 +18,8 @@ fn boot() -> Display {
     .unwrap()
 }
 
-#[test]
-fn pointer_and_keyboard_reach_the_visible_controls() {
-    let mut display = boot();
-    let mut frames = Vec::new();
-    let mut show = |frame: Frame, _| {
-        frames.push(frame.clone());
-        Ok(frame)
-    };
-    display.dispatch(Expose, &mut show).unwrap();
-    let button = display.host.presented().unwrap().controls[0].rect;
-    let (x, y) = (button.x + 8, button.y + 8);
-    let targets = display.targets();
-    let pressed = targets.capture(Down(x, y));
-    let released = targets.capture(Up(x, y));
-    display.deliver(pressed, &mut show).unwrap();
-    display.deliver(released, &mut show).unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 1"));
-    let added = display.host.presented().unwrap().frame.clone();
-    display
-        .dispatch(Stroke("Enter", Held::default(), true), &mut show)
-        .unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 1"));
-    display
-        .dispatch(Stroke("Tab", Held::default(), false), &mut show)
-        .unwrap();
-    display
-        .dispatch(Stroke("Enter", Held::default(), false), &mut show)
-        .unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 0"));
-    display.dispatch(Resize((640, 300), 96), &mut show).unwrap();
-    assert_eq!(frames.last().unwrap().width, 640);
-    assert_ne!(frames[0], added);
-}
+#[path = "window/pointer.rs"]
+mod pointer;
 
 const TITLE: &str = "head title=`来場者 ${count}`";
 
@@ -1456,22 +1425,26 @@ mod keys;
 
 #[cfg(windows)]
 #[test]
-fn seeded_delete_reaches_the_display_as_a_keyboard_event() {
+fn seeded_display_keys_reach_the_app_outside_an_editor() {
     use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
-    assert_eq!(
-        keys::name(WM_KEYDOWN, VK_DELETE, Held::default()),
-        Some("Delete")
-    );
-    assert_eq!(keys::name(WM_SYSKEYDOWN, VK_DELETE, Held::default()), None);
+    let plain = Held::default();
+    for (key, name) in [(VK_DELETE, "Delete"), (VK_F3, "F3")] {
+        for shift in [false, true] {
+            let held = Held { shift, ..plain };
+            assert_eq!(keys::name(WM_KEYDOWN, key, held), Some(name));
+            assert_eq!(keys::name(WM_SYSKEYDOWN, key, held), None);
+        }
+    }
 }
 
 #[cfg(windows)]
 #[test]
 fn seeded_control_shortcuts_forward_every_letter_on_the_display() {
     use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let plain = Held::default();
     let ctrl = Held {
         control: true,
-        ..Held::default()
+        ..plain
     };
     for key in VK_A..=VK_Z {
         let letter = char::from(key as u8).to_ascii_lowercase().to_string();
@@ -1479,15 +1452,12 @@ fn seeded_control_shortcuts_forward_every_letter_on_the_display() {
             let held = Held { shift, ..ctrl };
             assert_eq!(keys::name(WM_KEYDOWN, key, held), Some(letter.as_str()));
         }
-        assert_eq!(keys::name(WM_KEYDOWN, key, Held::default()), None);
+        assert_eq!(keys::name(WM_KEYDOWN, key, plain), None);
         let alt_gr = Held { alt: true, ..ctrl };
         assert_eq!(keys::name(WM_KEYDOWN, key, alt_gr), None);
         assert_eq!(keys::name(WM_SYSKEYDOWN, key, alt_gr), None);
     }
-    let alt = Held {
-        alt: true,
-        ..Held::default()
-    };
+    let alt = Held { alt: true, ..plain };
     assert_eq!(keys::name(WM_SYSKEYDOWN, VK_LEFT, alt), Some("ArrowLeft"));
     assert_eq!(keys::name(WM_SYSKEYDOWN, VK_RIGHT, alt), Some("ArrowRight"));
     for (key, name) in [

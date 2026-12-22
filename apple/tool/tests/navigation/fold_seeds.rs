@@ -13,7 +13,7 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 87] {
+) -> [(PathBuf, &'static str, bool); 90] {
     [
         (
             "fixed_sheet_presenter",
@@ -96,6 +96,24 @@ pub fn viewport_seeds(
             "rotatingFrom == nil && acknowledgement == nil",
             "rotatingFrom == nil",
             "pending scene replayed an old placement",
+        ),
+        (
+            "indicator_content",
+            "let trimExcess = policy?.mode != nil",
+            "let trimExcess = policy != nil",
+            "indicator changed content",
+        ),
+        (
+            "indicator_credit",
+            "trimExcess ? CGFloat(overlap)",
+            "policy != nil ? CGFloat(overlap)",
+            "indicator changed padding credit",
+        ),
+        (
+            "margin_adjustment",
+            "let trimExcess = policy?.mode != nil",
+            "let trimExcess = policy?.mode != nil || (policy?.content ?? .zero) != .zero",
+            "margin replaced native space",
         ),
         (
             "indicator_keyboard",
@@ -595,8 +613,8 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_paint_spring",
-            "layer.add(animation, forKey: key)",
-            "_ = animation",
+            "layer.add(spring(keyPath, from: from, duration: duration), forKey: key)",
+            "_ = spring(keyPath, from: from, duration: duration)",
             "FoldHost.applyLayout missed paint layer springs",
             true,
         ),
@@ -609,7 +627,7 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_clear_unchanged_pos",
-            "    removeVerified(live, from: layer)\n    return ([:], from)",
+            "    removeVerified(owned, from: layer)\n    return ([:], from)",
             "    return ([:], from)",
             "FoldHost.applyLayout did not clear unchanged position spring",
             true,
@@ -1362,8 +1380,8 @@ void exact_session_free(void *raw) { (void)raw; }
         ),
         (
             "fold_button_hatch_invalidate",
-            "    button.applySceneConfiguration(config)\n    invalidateHatchFace(self, id)",
-            "    button.applySceneConfiguration(config)",
+            "    invalidateHatchFace(self, id)",
+            "",
             "title change must re-layer hatch once",
         ),
     ] {
