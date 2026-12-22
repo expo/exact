@@ -193,9 +193,11 @@ includes its margins and can extend past that view. Its kind alone
 does not identify a particular sensor. Keep the system’s activity bit
 even when the region is inactive (LLP 1263.000 D5).
 
-On AppKit distinguish
-the content view’s safe rectangle, the window content layout rectangle
-and the screen’s safe area (LLP 1263.000 D2).
+On AppKit distinguish the content view’s safe rectangle, the window
+content layout rectangle and the screen’s safe area (LLP 1263.000 D2).
+Only the session installed as the window’s content view controls the
+title bar. An embedded session takes its allocation from its parent
+and its safe edges from AppKit (LLP 1252 D3).
 
 ### D17 — Web and other hosts
 

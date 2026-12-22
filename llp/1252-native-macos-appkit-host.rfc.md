@@ -595,6 +595,11 @@ generation can release a live page.
 Detach before ending the sheet if the page survives. Clearing a
 measurement alone leaves the page in place.
 
+Use the displayed document’s fit for route sheets and inspector columns.
+The viewport supplies the same value to page placement and fitted
+height. An embedded document can change fit independently of the
+window style. A native dialog keeps its own window’s fit.
+
 A change of the document’s viewport fit can leave every sheet’s native
 geometry unchanged. Schedule the usual coalesced measurement for the
 current page of each attached sheet when the fit changes. In
@@ -696,6 +701,12 @@ presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height
 to 350 points and grow the form again. The sheet must stay at 350.
+
+Embed the session in an ordinary window, then in a full-size window.
+Keep the window style and session frame fixed while switching the
+288-point form to cover and back. With 9 points above and 17 below,
+require heights of 314, 288 and 314 in the same sheet. Check the last
+button against the corresponding safe or full edge.
 
 Open the nested sheet again. Resize the form from 350 to 310 and 360
 points. The child must follow at 175, 155 and 180 points. Set the child
@@ -1371,7 +1382,13 @@ Expose one accessibility element per progress view. A bar reports the same fract
 
 #### Content under window chrome
 
-For a session with `viewport-fit`, map cover to the window’s `.fullSizeContentView` style. Read the effective fit on startup and after a whole revision or a change to the viewport table, including removal. Suppress synchronous layout reports while AppKit changes the style.
+When the session is the window’s content view, map cover to the window’s `.fullSizeContentView` style. Read the effective fit on startup and after a whole revision or a change to the viewport table, including removal. Suppress synchronous layout reports while AppKit changes the style.
+
+For an embedded session, leave the window style and title bar to the
+embedder. In ordinary and full-size windows, open a child with the
+opposite fit, remove and restore its fit, and attach and remove a
+toolbar. Check the child’s own safe edges at fixed size and after a
+resize. Reject a child changing the window style, even during opening.
 
 Make the title bar transparent during cover so AppKit can hit the page
 beside the window controls. Restore the opaque title bar when cover ends.

@@ -88,7 +88,7 @@ final class SessionView: SessionViewBase {
   private var localEventMonitor: Any?
   private var rootTrackingArea: NSTrackingArea?
   var pageZoom = MacPageZoom()
-  private var viewport = AppViewport()
+  private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
   private let planData: Data
