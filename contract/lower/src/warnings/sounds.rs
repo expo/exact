@@ -12,18 +12,12 @@
 //! doubt. An `audio` or `video` source is a media file, not a sound, so it is left
 //! alone, as is the binding or `fn` the source names.
 
+use crate::bundled::pattern::{fits, push, Piece};
 use crate::theme::scan::stmts;
 use crate::LowerError;
 use contract_syntax::{BinOp, Expr, Node, Stmt, TemplatePart};
 use contract_types::Checked;
 use std::collections::BTreeSet;
-
-/// A piece of a built path: fixed text, or a hole any text fills.
-#[derive(Debug, PartialEq)]
-enum Piece {
-    Text(String),
-    Hole,
-}
 
 /// Every WAV path the file writes or builds that no declared sound can be.
 pub(super) fn undeclared(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
@@ -306,50 +300,10 @@ fn built(e: &Expr, out: &mut Vec<Piece>, joined: &mut BTreeSet<*const Expr>) {
     }
 }
 
-/// `piece` after `out`'s last, merged with it when both are text or both
-/// holes.
-fn push(out: &mut Vec<Piece>, piece: Piece) {
-    match (out.last_mut(), piece) {
-        (Some(Piece::Text(prior)), Piece::Text(text)) => prior.push_str(&text),
-        (Some(Piece::Hole), Piece::Hole) => {}
-        (_, piece) => out.push(piece),
-    }
-}
-
 fn wav(text: &str) -> bool {
     text.len() >= 4
         && text.is_char_boundary(text.len() - 4)
         && text[text.len() - 4..].eq_ignore_ascii_case(".wav")
-}
-
-/// Whether some filling of the holes makes `path`: each fixed piece in
-/// order, the first at its start when no hole leads, the last at its end.
-/// The pieces alternate, as [`push`] keeps them.
-fn fits(pieces: &[Piece], path: &str) -> bool {
-    let mut rest = path;
-    let mut open = false;
-    let last = pieces.len() - 1;
-    for (i, piece) in pieces.iter().enumerate() {
-        let Piece::Text(text) = piece else {
-            open = true;
-            continue;
-        };
-        let text = text.as_str();
-        if i == last {
-            return if open {
-                rest.ends_with(text)
-            } else {
-                rest == text
-            };
-        }
-        match (open, rest.find(text)) {
-            (false, _) if rest.starts_with(text) => rest = &rest[text.len()..],
-            (true, Some(at)) => rest = &rest[at + text.len()..],
-            _ => return false,
-        }
-        open = false;
-    }
-    true
 }
 
 #[cfg(test)]

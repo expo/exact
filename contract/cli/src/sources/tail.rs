@@ -126,9 +126,7 @@ impl GraphBase {
         let mut sources = self.base.clone();
         let (images, missing_images): (Vec<_>, Vec<_>) = self
             .images
-            .paths
-            .iter()
-            .map(|p| self.app_root.join(p))
+            .inputs(&self.app_root)
             .partition(|p| p.is_file());
         sources.extend(images.into_iter().map(|path| Source {
             path,

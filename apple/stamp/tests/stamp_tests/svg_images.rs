@@ -99,30 +99,53 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
 }
 
 #[test]
-fn seeded_image_from_a_list_can_select_any_staged_svg() {
+fn seeded_images_from_literal_lists_prepare_only_the_bound_entries() {
     let app = TempDir::new().unwrap();
     let (_, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
-  state names = ["assets/marks/from-list.svg"]
+  state names = ["assets/marks/from-list.svg", "assets/marks/later.SVG"]
   view:
-    image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" })
+    column:
+      image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" })
+      for file in ["assets/marks/row.svg"] key=file:
+        image file
 "#,
     )
     .unwrap();
     let bundle = TempDir::new().unwrap();
     let dir = bundle.path().join("assets/marks");
     fs::create_dir_all(&dir).unwrap();
-    let files = ["from-list.svg", "fallback.svg", "later.SVG"];
-    for name in files {
+    let files = ["from-list.svg", "fallback.svg", "later.SVG", "row.svg"];
+    for name in files.into_iter().chain(["unrelated.svg"]) {
         fs::write(dir.join(name), include_str!("../marks/path.svg")).unwrap();
     }
     exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &map).unwrap();
     let images = bundle.path().join("ExactImages/assets/marks");
+    assert_eq!(fs::read_dir(&images).unwrap().count(), files.len());
     for name in files {
         let png = Pixmap::load_png(images.join(format!("{name}.3x.png"))).unwrap();
         assert_eq!(png.pixel(20, 40).unwrap().red(), 204, "{name}");
     }
+}
+
+#[test]
+fn a_computed_png_does_not_bake_an_unrelated_malformed_svg() {
+    let app = TempDir::new().unwrap();
+    let (_, map) = contract::compile_path_source_mapped(
+        &app.path().join("app.contract"),
+        r#"component App:
+  state name = "a"
+  view:
+    image ("assets/icons/" + name + ".png")
+"#,
+    )
+    .unwrap();
+    let unused = app.path().join("assets/unused");
+    fs::create_dir_all(&unused).unwrap();
+    fs::write(unused.join("z.svg"), "<svg bad").unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(app.path(), &map).unwrap();
+    assert!(!app.path().join("ExactImages").exists());
 }
 
 #[test]

@@ -351,12 +351,12 @@ fn a_windows_crate_makes_svg_parser_refusals_errors() {
 }
 
 #[test]
-fn svg_match_inputs_follow_the_results_even_beside_a_computed_arm() {
+fn svg_match_inputs_follow_the_list_and_literal_arms_to_their_source_lines() {
     let dir = AppDir::new(
         r#"enum Mark = Small | Large
 component App:
   state mark = Mark.Small
-  state names = ["assets/subject.svg"]
+  state names = ["assets/chosen.svg"]
   view:
     column:
       image (match names.at(0) { case some(name) => name, case none => "./assets/fallback.svg" })
@@ -366,6 +366,7 @@ component App:
     let entry = dir.0.join("app.contract");
     let (_, map) = contract::compile_path_mapped(&entry).unwrap();
     let paths = [
+        "assets/chosen.svg",
         "assets/fallback.svg",
         "assets/small.svg",
         "assets/large.SVG",
@@ -379,11 +380,120 @@ component App:
         assert!(graph.consulted.contains(&dir.0.join(path)), "{graph:?}");
     }
     std::fs::write(dir.0.join("assets/small.svg"), "<svg><script/></svg>").unwrap();
+    std::fs::write(dir.0.join("assets/chosen.svg"), "<svg><script/></svg>").unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&entry, false);
     result.unwrap();
-    assert!(warnings
+    for line in [4, 8] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.id == "lower-image-svg" && w.span.line == line),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn unresolved_image_sources_never_enumerate_the_staged_folder() {
+    let dir = AppDir::new(
+        r#"component App:
+  state source = "photo"
+  view:
+    column:
+      image source
+      image `${source}`
+      image `assets/${source}`
+      image `assets/icons/${source}.png`
+      image ("assets/" + source + ".png")
+"#,
+    );
+    let (_, map) = contract::compile_path_mapped(&dir.0.join("app.contract")).unwrap();
+    let paths = map
+        .svg_images()
+        .in_folder("assets", |_| Err::<Vec<String>, _>("unexpected asset scan"));
+    assert!(paths.unwrap().is_empty());
+}
+
+#[test]
+fn svg_templates_require_all_fixed_parts_in_order_without_overlap() {
+    let dir = AppDir::new(
+        r#"component App:
+  state folder = "icons"
+  state name = "a"
+  view:
+    column:
+      image `assets/${folder}/selected/${name}.svg`
+      image `assets/icons/cat${name}tail.svg`
+"#,
+    );
+    let (_, map) = contract::compile_path_mapped(&dir.0.join("app.contract")).unwrap();
+    let paths = map
+        .svg_images()
+        .in_folder("assets", |_| {
+            Ok::<_, ()>(
+                [
+                    "icons/selected/a.svg",
+                    "icons/other/b.svg",
+                    "icons/catail.svg",
+                    "icons/cattail.svg",
+                    "icons/catatail.svg",
+                ]
+                .map(String::from),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        paths,
+        [
+            "assets/icons/selected/a.svg",
+            "assets/icons/cattail.svg",
+            "assets/icons/catatail.svg",
+        ]
+        .map(PathBuf::from)
+        .into()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn svg_literals_arms_and_list_items_do_not_read_outside_the_app() {
+    use std::os::unix::fs::symlink;
+    let outside = AppDir::new("");
+    let file = outside.0.join("mark.svg");
+    std::fs::write(&file, "<svg><script/></svg>").unwrap();
+    let dir = AppDir::new(
+        r#"enum Mark = Small | Large
+component App:
+  state mark = Mark.Small
+  state names = ["assets/linked/mark.svg"]
+  view:
+    column:
+      image "assets/literal.svg"
+      image (match mark { case Small => "assets/link.svg", case Large => "assets/b.svg" })
+      for name in names key=name:
+        image name
+"#,
+    );
+    for name in ["link.svg", "literal.svg"] {
+        symlink(&file, dir.0.join("assets").join(name)).unwrap();
+    }
+    symlink(&outside.0, dir.0.join("assets/linked")).unwrap();
+    let entry = dir.0.join("app.contract");
+    let (result, warnings) = contract::compile_path_all_warned(&entry, false);
+    result.unwrap();
+    assert!(
+        !warnings.iter().any(|w| w.id == "lower-image-svg"),
+        "{warnings:?}"
+    );
+    let graph = contract::source_graph(&entry);
+    assert!(!graph
+        .sources
         .iter()
-        .any(|w| w.id == "lower-image-svg" && w.span.line == 8));
+        .any(|s| s.path.starts_with(dir.0.join("assets"))));
+    let mut session = contract::CompileSession::new();
+    session.compile_path(&entry).unwrap();
+    session.compile_path(&entry).unwrap();
+    assert_eq!(session.cache_stats().plan_hits, 1);
 }
 
 #[test]

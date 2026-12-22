@@ -2,8 +2,11 @@
 //! tree ships separately for native code and `fs.read bundle:/`.
 //! Check literal paths at their source and leave computed paths to the host.
 
+pub(crate) mod pattern;
+
+use self::pattern::{fits, push, Piece};
 use crate::LowerError;
-use contract_syntax::{Expr, File, Node, Span, TemplatePart};
+use contract_syntax::{Component, Expr, File, Node, Span, TemplatePart};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -13,7 +16,7 @@ const BUNDLED: &[&str] = &["assets", "deck"];
 /// Literal bundled paths, and SVG image files checked by the native parser
 /// (LLP 1011.001 D5), once per place written.
 pub(crate) fn check(
-    view: &[Node],
+    component: &Component,
     root: &Path,
     native: bool,
     mut reads: Option<&mut crate::LowerReads>,
@@ -21,7 +24,7 @@ pub(crate) fn check(
     let (mut out, mut warnings) = (Vec::new(), Vec::new());
     let mut images = HashMap::new();
     let mut seen = HashSet::new();
-    sources(view, |what, expr| {
+    sources(component, |what, expr| {
         let Some(source) = literal(expr) else { return };
         let span = expr.span();
         // Inlined components can repeat a literal at the same source location.
@@ -70,13 +73,18 @@ pub fn image_svg_paths(file: &File) -> Vec<String> {
 pub struct SvgImages {
     /// Literal paths relative to the app root, in source order.
     pub paths: Vec<String>,
-    // A list entry or other unconstrained value has two empty bounds.
-    patterns: BTreeSet<(String, String)>,
+    patterns: BTreeSet<Vec<Piece>>,
 }
 
 impl SvgImages {
-    /// Ask the host for staged paths relative to the folder only when a
-    /// computed source can select files beyond the literal choices.
+    /// Watch missing files as well as present ones, skipping links the stamper refuses.
+    pub fn inputs<'a>(&'a self, root: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+        self.paths
+            .iter()
+            .filter_map(|path| bundled_path(root, path))
+    }
+
+    /// Enumerate staged paths only for templates rooted in this folder.
     pub fn in_folder<E, I: IntoIterator<Item = String>>(
         &self,
         folder: &str,
@@ -92,15 +100,11 @@ impl SvgImages {
         if self
             .patterns
             .iter()
-            .any(|(prefix, _)| root.starts_with(prefix) || prefix.starts_with(&root))
+            .any(|parts| matches!(parts.first(), Some(Piece::Text(t)) if t.starts_with(&root)))
         {
             for file in staged(folder)? {
                 let path = format!("{root}{file}");
-                if svg_path(&path).is_some()
-                    && self
-                        .patterns
-                        .iter()
-                        .any(|(prefix, suffix)| path.starts_with(prefix) && path.ends_with(suffix))
+                if svg_path(&path).is_some() && self.patterns.iter().any(|parts| fits(parts, &path))
                 {
                     paths.insert(path.into());
                 }
@@ -114,22 +118,42 @@ impl SvgImages {
 pub fn image_sources(file: &File) -> SvgImages {
     let mut images = SvgImages::default();
     let mut seen = HashSet::new();
-    let view = contract_syntax::inline(file).unwrap_or_default();
-    sources(&view, |what, expr| {
+    let expanded = contract_syntax::expand(file).unwrap_or_default();
+    sources(&expanded.root, |what, expr| {
         if what != "image source" {
             return;
         }
-        let Some(source) = literal(expr) else {
-            images.patterns.insert(bounds(expr));
-            return;
-        };
-        if let Some(path) = svg_path(&source) {
-            if seen.insert(path.to_owned()) {
-                images.paths.push(path.to_owned());
+        if let Some(source) = literal(expr) {
+            if let Some(path) = svg_path(&source) {
+                if seen.insert(path.to_owned()) {
+                    images.paths.push(path.to_owned());
+                }
+            }
+        } else if let Expr::Template(parts, _) = expr {
+            if let Some(pattern) = svg_template(parts) {
+                images.patterns.insert(pattern);
             }
         }
     });
     images
+}
+
+/// Only a template with a bundled folder and an SVG extension can request a scan.
+fn svg_template(parts: &[TemplatePart]) -> Option<Vec<Piece>> {
+    let mut pattern = Vec::new();
+    for part in parts {
+        let text = match part {
+            TemplatePart::Text(t) => Some(t.clone()),
+            TemplatePart::Expr(e) => literal(e),
+        };
+        push(&mut pattern, text.map_or(Piece::Hole, Piece::Text));
+    }
+    let [Piece::Text(prefix), .., Piece::Text(suffix)] = pattern.as_mut_slice() else {
+        return None;
+    };
+    *prefix = prefix.trim_start_matches("./").to_owned();
+    let (folder, _) = prefix.split_once('/')?;
+    (BUNDLED.contains(&folder) && suffix.to_ascii_lowercase().ends_with(".svg")).then_some(pattern)
 }
 
 fn literal(expr: &Expr) -> Option<String> {
@@ -140,35 +164,143 @@ fn literal(expr: &Expr) -> Option<String> {
     }
 }
 
-fn sources(view: &[Node], mut visit: impl FnMut(&'static str, &Expr)) {
-    let mut source = |what, value: &Expr| results(value, &mut |expr| visit(what, expr));
-    for node in Node::walk(view) {
-        let Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        } = node
-        else {
-            continue;
-        };
-        let what = match tag.as_str() {
-            "image" => "image source",
-            "video" => "video source",
-            "audio" => "audio source",
-            _ => continue,
-        };
-        if let Some(value) = positional.first() {
-            source(what, value);
+fn sources(component: &Component, mut visit: impl FnMut(&'static str, &Expr)) {
+    let mut scope = Scope {
+        component,
+        items: Vec::new(),
+    };
+    scope.nodes(&component.view, &mut visit);
+}
+
+fn media<'a>(node: &'a Node, mut source: impl FnMut(&'static str, &'a Expr)) {
+    let Node::Element {
+        tag,
+        positional,
+        attrs,
+        ..
+    } = node
+    else {
+        return;
+    };
+    let what = match tag.as_str() {
+        "image" => "image source",
+        "video" => "video source",
+        "audio" => "audio source",
+        _ => return,
+    };
+    if let Some(value) = positional.first() {
+        source(what, value);
+    }
+    if matches!(tag.as_str(), "video" | "audio") {
+        for a in attrs {
+            match a.name.as_str() {
+                "src" => source(what, &a.value),
+                "poster" => source("video poster", &a.value),
+                _ => {}
+            }
         }
-        if matches!(tag.as_str(), "video" | "audio") {
-            for a in attrs {
-                match a.name.as_str() {
-                    "src" => source(what, &a.value),
-                    "poster" => source("video poster", &a.value),
-                    _ => {}
+    }
+}
+
+/// Only a use of the bound item as a media source selects the list's entries.
+/// Other bindings hide an outer name, even if their values are unknown.
+struct Scope<'a> {
+    component: &'a Component,
+    items: Vec<(&'a str, &'a [Expr])>,
+}
+
+impl<'a> Scope<'a> {
+    fn list(&self, value: &'a Expr) -> &'a [Expr] {
+        let value = match value {
+            Expr::Ident(name, _) if !self.items.iter().any(|(local, _)| local == name) => self
+                .component
+                .states
+                .iter()
+                .chain(&self.component.derives)
+                .find(|b| b.name == *name)
+                .map(|b| &b.expr),
+            _ => Some(value),
+        };
+        match value {
+            Some(Expr::List(entries, _)) => entries,
+            _ => &[],
+        }
+    }
+
+    fn at(&self, subject: &'a Expr) -> &'a [Expr] {
+        match subject {
+            Expr::Call(name, args, _) if name == "at" && args.len() == 2 => self.list(&args[0]),
+            _ => &[],
+        }
+    }
+
+    fn nodes(&mut self, nodes: &'a [Node], visit: &mut impl FnMut(&'static str, &Expr)) {
+        for node in nodes {
+            media(node, |what, value| {
+                self.results(value, &mut |expr| visit(what, expr))
+            });
+            for (children, binds) in node.scoped_child_lists() {
+                if children.is_empty() {
+                    continue;
+                }
+                let depth = self.items.len();
+                for name in binds.iter() {
+                    let entries = match node {
+                        Node::Each { var, list, .. } if var == name => self.list(list),
+                        Node::Match { subject, .. } => self.at(subject),
+                        _ => &[],
+                    };
+                    self.items.push((name, entries));
+                }
+                self.nodes(children, visit);
+                self.items.truncate(depth);
+            }
+        }
+    }
+
+    /// A condition or match subject can mention a file without displaying it.
+    fn results(&mut self, e: &'a Expr, visit: &mut impl FnMut(&Expr)) {
+        match e {
+            Expr::Ternary(_, a, b, _) => {
+                self.results(a, visit);
+                self.results(b, visit);
+            }
+            Expr::Match {
+                subject,
+                var,
+                some,
+                none,
+                ..
+            } => {
+                self.items.push((var, self.at(subject)));
+                self.results(some, visit);
+                self.items.pop();
+                self.results(none, visit);
+            }
+            Expr::EnumMatch { arms, .. } => {
+                for arm in arms {
+                    let depth = self.items.len();
+                    for name in arm.pattern.bindings() {
+                        self.items.push((name, &[]));
+                    }
+                    self.results(&arm.body, visit);
+                    self.items.truncate(depth);
                 }
             }
+            Expr::Let { name, body, .. } => {
+                self.items.push((name, &[]));
+                self.results(body, visit);
+                self.items.pop();
+            }
+            Expr::Ident(name, _) => {
+                if let Some((_, entries)) = self.items.iter().rev().find(|(local, _)| local == name)
+                {
+                    for entry in *entries {
+                        visit(entry);
+                    }
+                }
+            }
+            _ => visit(e),
         }
     }
 }
@@ -183,20 +315,39 @@ fn svg_path(source: &str) -> Option<&str> {
     .then_some(path)
 }
 
-/// A literal SVG under a bundled folder; remote, mutable and computed
-/// sources and files unavailable at build are the host's to check at run time.
+fn bundled_path(root: &Path, relative: &str) -> Option<PathBuf> {
+    let mut path = root.to_owned();
+    for name in relative.split('/') {
+        path.push(name);
+        if path.is_symlink() {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+pub(crate) fn read_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
+    let path = bundled_path(root, relative)?.canonicalize().ok()?;
+    if !path.starts_with(root.canonicalize().ok()?) || !path.is_file() {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+/// Check a local SVG now. The host handles sources unavailable at build time.
 fn image_svg(
     root: &Path,
     path: &str,
     reads: Option<&mut crate::LowerReads>,
 ) -> Result<Vec<String>, String> {
-    let path = root.join(path);
-    let read = std::fs::read(&path);
+    let read = read_svg(root, path);
     if let Some(reads) = reads {
-        let digest = read.as_deref().ok().map(crate::cx::digest);
-        reads.assets.push(crate::cx::AssetRead::Svg(path, digest));
+        let digest = read.as_deref().map(crate::cx::digest);
+        reads
+            .assets
+            .push(crate::cx::AssetRead::BundledSvg(path.to_owned(), digest));
     }
-    let Ok(bytes) = read else {
+    let Some(bytes) = read else {
         return Ok(Vec::new());
     };
     // Native loaders identify raster formats by bytes, regardless of the suffix.
@@ -224,44 +375,6 @@ fn raster(bytes: &[u8]) -> bool {
                 bytes.get(8..12),
                 Some(b"avif" | b"avis" | b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1")
             ))
-}
-
-/// A condition or match subject can mention a file without displaying it.
-fn results(e: &Expr, visit: &mut impl FnMut(&Expr)) {
-    match e {
-        Expr::Ternary(_, a, b, _)
-        | Expr::Match {
-            some: a, none: b, ..
-        } => {
-            results(a, visit);
-            results(b, visit);
-        }
-        Expr::EnumMatch { arms, .. } => {
-            for arm in arms {
-                results(&arm.body, visit);
-            }
-        }
-        Expr::Let { body, .. } => results(body, visit),
-        _ => visit(e),
-    }
-}
-
-/// A template fixes the text before its first hole and after its last.
-fn bounds(expr: &Expr) -> (String, String) {
-    let Expr::Template(parts, _) = expr else {
-        return Default::default();
-    };
-    let prefix = match parts.first() {
-        Some(TemplatePart::Text(t)) => t.trim_start_matches("./"),
-        _ => "",
-    };
-    // The first hole can complete a leading `./`.
-    let prefix = if prefix == "." { "" } else { prefix };
-    let suffix = match parts.last() {
-        Some(TemplatePart::Text(t)) => t.as_str(),
-        _ => "",
-    };
-    (prefix.to_owned(), suffix.to_owned())
 }
 
 /// The refusal for one literal source, when it is a relative file path
