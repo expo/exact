@@ -5236,7 +5236,9 @@ inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
 For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
-use the shared runs from LLP 1186.005 D1. Resolve normal space to
+select just the Markdown scene table and run record from LLP 1186.005
+D1. Keep the ordinary desktop admission rules so the document can
+still set its window title. Resolve normal space to
 pre-wrap. In preserving modes, measure and draw size, weight, slant
 and code face over [UTF-16 ranges](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_text_range)
 in the displayed text. Draw strikethrough without changing the metrics.

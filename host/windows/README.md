@@ -1760,12 +1760,11 @@ Use a single Contract label so fences and lists span the whole note.
 text current.body markup="markdown" white-space="pre-wrap" width="100%" font-size=17
 ```
 
-For a Windows build that reads Markdown, select the native scene,
-typography and Markdown runs together. In a fresh PowerShell session
-at the repository root, build and check the Notes reader.
+Select the Markdown runs for the Windows display. In a fresh
+PowerShell session at the repository root, build and check Notes.
 
 ```powershell
-$env:RUSTFLAGS = "--cfg exact_native --cfg exact_typography --cfg exact_markdown_labels"
+$env:RUSTFLAGS = "--cfg exact_markdown_labels"
 cargo build -p exact-windows-form --features note-search,format-bar --bin exact-windows-form
 cargo test -p exact-windows --features directwrite --test labels
 Remove-Item Env:RUSTFLAGS

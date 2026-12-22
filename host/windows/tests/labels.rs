@@ -122,6 +122,7 @@ mod native {
             r##"component App:
   view:
     column width=200 background-color="#ffffff":
+      head title="Arrivals"
       text "Next train" testId="plain" markup="markdown" font-size=20
       text "# Next train" testId="heading" markup="markdown" font-size=20
       text "File iiiiiiii" testId="body" markup="markdown" font-size=20 width=98
@@ -131,6 +132,7 @@ mod native {
         .with_directwrite();
         let mut view = Display::open(&app, (200, 200), 96, || {}).unwrap();
         show(&mut view, Expose);
+        assert_eq!(view.host.title(), Some("Arrivals"));
         let height = |id| {
             let node = view.host.find(id).unwrap();
             view.host.snapshot().window_frame(node).unwrap().3
