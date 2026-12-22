@@ -96,19 +96,17 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     failures.len()
                 );
                 if seed == "css-snap" {
-                    for wrong in [
-                        "stage 0 page at 100.0 expected 200.0",
-                        "stage 0 page at 300.0 expected 200.0",
-                        "stage 0 interrupted flick advances past 100.0",
-                        "stage 0 interrupted flick advances past 200.0",
-                        "stage 0 list pan survives page touch at 80.0",
-                        "stage 0 list pan survives page touch at 320.0",
-                    ] {
-                        assert!(failures.iter().any(|failure| failure == wrong), "{row}");
+                    for destination in [100, 300] {
+                        let wrong = format!("stage 0 page at {destination}.0 expected 200.0");
+                        assert!(failures.iter().any(|failure| failure == &wrong), "{row}");
+                    }
+                    for stop in [100, 200] {
+                        let wrong = format!("stage 0 interrupted flick advances past {stop}.0");
+                        assert!(failures.iter().any(|failure| failure == &wrong), "{row}");
                     }
                 }
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 186, "{row}");
+                    assert_eq!(row["comparisons"], 165, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(

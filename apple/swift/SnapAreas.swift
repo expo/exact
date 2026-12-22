@@ -40,13 +40,15 @@ struct SnapAreas {
       abs(CGFloat(areas.count) * width - content) < 0.5
     else { return false }
     var covered = Set<Int>()
-    return areas.values.allSatisfy { area in
+    for area in areas.values {
       let x = CGFloat(area.x)
       let page = (x / width).rounded()
-      return area.stop_always != 0 && area.x_align != 0
-        && abs(CGFloat(area.width) - width) < 0.5 && abs(x - page * width) < 0.5
-        && page >= 0 && page < CGFloat(areas.count) && covered.insert(Int(page)).inserted
+      guard area.stop_always != 0, area.x_align != 0,
+        abs(CGFloat(area.width) - width) < 0.5, abs(x - page * width) < 0.5,
+        page >= 0, page < CGFloat(areas.count), covered.insert(Int(page)).inserted
+      else { return false }
     }
+    return true
   }
 
   // Visible edges and proposed position use the same coordinates as the host range.
@@ -60,7 +62,7 @@ struct SnapAreas {
       let bit: UInt32 = vertical ? 2 : 1
       let leading = CGFloat(vertical ? port.padding_top : port.padding_left)
       let trailing = CGFloat(vertical ? port.padding_bottom : port.padding_right)
-      let length = (vertical ? visible.size.height : visible.size.width) - leading - trailing
+      let length = (vertical ? visible.height : visible.width) - leading - trailing
       guard port.axes & bit != 0, length > 0 else { return projected }
       let edge = (vertical ? visible.minY : visible.minX) + leading
       let low = vertical ? range.minY : range.minX

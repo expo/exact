@@ -2180,8 +2180,8 @@
         "css-snap"
       ],
       "infrastructure": false,
-      "find": "      let port = bounds.inset(by: adjustedContentInset).size\n",
-      "replace": "      #if DEVELOPMENT\n        if argument(\"--applier-seed\") == \"css-snap\" { return false }\n      #endif\n      let port = bounds.inset(by: adjustedContentInset).size\n"
+      "find": "    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n",
+      "replace": "    return argument(\"--applier-seed\") != \"css-snap\" && gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n"
     },
     {
       "file": "Snap.swift",

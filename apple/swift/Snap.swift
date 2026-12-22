@@ -4,18 +4,15 @@ class SnapScroll: SnapScrollBase {
   var snapDragOrigin: CGPoint?
   var snapSettle: (release: CGPoint, target: CGPoint)?
 
-  #if !os(tvOS)
-    // A coasting pager can claim the touch before the list knows its direction.
-    @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
-    func sharesPagePan(_ gesture: UIGestureRecognizer, _ other: UIGestureRecognizer) -> Bool {
-      guard gesture === panGestureRecognizer, let pager = other.view as? SnapScroll,
-        other === pager.panGestureRecognizer, pager.isPagingEnabled, pager.isDecelerating,
-        maximumZoomScale == 1, isDescendant(of: pager)
-      else { return false }
-      let port = bounds.inset(by: adjustedContentInset).size
-      return contentSize.width <= port.width + 0.5 && contentSize.height > port.height
-    }
-  #endif
+  // A coasting scroller claims a touch before the finger shows a direction. A vertical scroller
+  // inside a horizontal one tracks that touch too. UIKit keeps it still during a sideways drag.
+  @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
+  func sharesCoastingPan(_ pan: UIGestureRecognizer, _ other: UIGestureRecognizer) -> Bool {
+    guard pan === panGestureRecognizer, let outer = other.view as? SnapScroll,
+      other === outer.panGestureRecognizer, outer.isDecelerating, isDescendant(of: outer)
+    else { return false }
+    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1
+  }
 }
 
 #if !REPORTS
@@ -74,12 +71,17 @@ extension SessionView {
     #if !os(tvOS)
       guard !scroll.isPagingEnabled else { return }
     #endif
-    let box = CGRect(origin: .zero, size: scroll.bounds.size).inset(by: scroll.adjustedContentInset)
+    let size = scroll.bounds.size
+    let inset = scroll.adjustedContentInset
+    let credit = reorderCredit(self, id)
     let range = CGRect(
-      x: -box.origin.x, y: -box.origin.y,
-      width: max(0, scroll.contentSize.width - box.size.width),
-      height: max(0, scroll.contentSize.height - box.size.height))
-    let visible = box.inset(by: reorderCredit(self, id))
+      x: -inset.left, y: -inset.top,
+      width: max(0, scroll.contentSize.width - size.width + inset.left + inset.right),
+      height: max(0, scroll.contentSize.height - size.height + inset.top + inset.bottom))
+    let visible = CGRect(
+      x: inset.left + credit.left, y: inset.top + credit.top,
+      width: max(0, size.width - inset.left - inset.right - credit.left - credit.right),
+      height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
     target.pointee = s.snapAreas.target(
       id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)
     if view?.snapDragOrigin != nil {
