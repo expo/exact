@@ -557,48 +557,38 @@ extension SessionView {
     };
 }
 
-pub(super) fn emit_installers(
+pub fn emit_installers(
     header: &mut String,
     swift: &mut String,
-    canvas: bool,
+    prefix: &str,
     resident: bool,
-    selected: [bool; 5],
+    [field, submit, keys, hover, gesture]: [bool; 5],
 ) {
-    if !selected.contains(&true) {
-        *swift += "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
-        return;
+    let mut calls = Vec::new();
+    for hook in super::selected([
+        (field, "field_policy"),
+        (submit, "field_submit"),
+        (keys, "key_receiver"),
+        (hover, "hover_receiver"),
+        (gesture, "gesture_receiver"),
+    ]) {
+        let symbol = format!("{prefix}install_{hook}");
+        *header += &format!("bool {symbol}(void *);\n");
+        let install = format!("{symbol}(session)");
+        calls.push(if resident && hook == "field_submit" {
+            format!("((((try? loadBundledPlan()).map {{ $0.withUnsafeBytes {{ exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }} }} ?? 0) & 32) == 0 || {install})")
+        } else {
+            install
+        });
     }
-    let prefix = if canvas {
-        "exact_canvas_"
+    if calls.is_empty() {
+        *swift += "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
     } else {
-        "exact_clock_shown_"
-    };
-    let calls = selected
-        .into_iter()
-        .zip([
-            "install_field_policy",
-            "install_field_submit",
-            "install_key_receiver",
-            "install_hover_receiver",
-            "install_gesture_receiver",
-        ])
-        .filter(|(selected, _)| *selected)
-        .map(|(_, name)| {
-            *header += &format!("bool {prefix}{name}(void *);\n");
-            let install = format!("{prefix}{name}(session)");
-            if resident && name == "install_field_submit" {
-                format!(
-                    "((((try? loadBundledPlan()).map {{ $0.withUnsafeBytes {{ exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }} }} ?? 0) & 32) == 0 || {install})",
-                )
-            } else {
-                install
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" && ");
-    *swift += &format!(
-        "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {calls} }}\n"
-    );
+        let calls = calls.join(" && ");
+        *swift += &format!(
+            "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {calls} }}\n"
+        );
+    }
 }
 
 // Compile the same flags and select the same piece as the link. The companion cases

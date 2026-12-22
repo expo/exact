@@ -347,31 +347,21 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
         else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
 
-    let mut calls = Vec::new();
-    if shown && !selected.worker_engine {
+    let installers = if shown && !selected.worker_engine {
         // The inputs piece keeps the site for a plan update that adds a handler.
         let submit =
             selected.field_submit || (selected.field && selected.archive_plan.piece == "inputs");
-        for (enabled, name) in [
-            (selected.field, "field_policy"),
-            (submit, "field_submit"),
-            (selected.field_keys, "key_receiver"),
-            (selected.hover, "hover_receiver"),
-        ] {
-            if enabled {
-                header.push_str(&format!("bool {prefix}install_{name}(void *);\n"));
-                calls.push(format!("{prefix}install_{name}(session)"));
-            }
-        }
-    }
-    let install = if calls.is_empty() {
-        "true".into()
+        [
+            selected.field,
+            submit,
+            selected.field_keys,
+            selected.hover,
+            false,
+        ]
     } else {
-        calls.join(" && ")
+        [false; 5]
     };
-    swift.push_str(&format!(
-        "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {install} }}\n"
-    ));
+    exact_apple_tool::build::emit_installers(header, swift, prefix, false, installers);
 
     swift.push_str(
         "func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1) }\n",

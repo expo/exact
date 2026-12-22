@@ -91,7 +91,7 @@ pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 pub(crate) mod button_metrics;
 mod captured_inputs;
-pub use captured_inputs::{CapturedInputs, LinkSelection};
+pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
 mod catalogue;
 mod core_product;
@@ -1136,10 +1136,10 @@ fn build_at(
                 },
             );
         }
-        captured_inputs::emit_installers(
+        emit_installers(
             &mut header,
             &mut registry,
-            canvas,
+            swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
             resident_submit,
             [
                 flags.field_policy,
