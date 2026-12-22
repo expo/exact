@@ -204,11 +204,7 @@ impl Entry {
                     if E::STEPS.is_none() && !E::GLOBALS && !E::TIME {
                         test_validate::effect_snippet(E::NAME, E::WGSL);
                     }
-                    if E::STEPS.is_some() || E::GLOBALS || E::TIME {
-                        ShaderSnippet::module::<E>(E::NAME, E::WGSL, E::FIELDS)
-                    } else {
-                        ShaderSnippet::new::<E>(E::NAME, E::WGSL, E::FIELDS)
-                    }
+                    ShaderSnippet::new::<E>(E::NAME, E::WGSL, E::FIELDS)
                 }
             },
             look: |r| match E::STEPS {
