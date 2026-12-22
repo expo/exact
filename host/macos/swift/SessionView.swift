@@ -614,6 +614,15 @@ final class SessionView: SessionViewBase {
     }
   }
 
+  // A module's editor or a game can hold focus that `activeFocusedMacNodeId` does not report.
+  func ownsMacFocus(_ nodeId: UInt32) -> Bool {
+    if activeFocusedMacNodeId() == nodeId { return true }
+    let mounted = Set(views.values.map(ObjectIdentifier.init))
+    var view = macInputWindow(self)?.firstResponder as? NSView
+    while let v = view, !mounted.contains(ObjectIdentifier(v)) { view = v.superview }
+    return view != nil && view === views[nodeId]
+  }
+
   @discardableResult func blurMacNode(_ nodeId: UInt32?) -> Bool {
     let owner = macInputWindow(self)
     guard owner?.makeFirstResponder(owner === window ? self : nil) == true else { return false }
@@ -900,9 +909,7 @@ final class SessionView: SessionViewBase {
           case "submit": return timed { deliverAppFieldSubmit(self, id) }
           case "type": return timed { postScriptText(id, value ?? "") }
           case "focus": return focusMacNodeById(id, notifyEngine: true)
-          case "blur":
-            _ = window?.makeFirstResponder(self)
-            deliverMacNodeFocus(id, focused: false)
+          case "blur": return ownsMacFocus(id) && blurMacNode(id)
           case "request-close": return requestCloseAppDialog(self, id)
           case "select", "range":
             guard let view = views[id], let value else { return false }
@@ -919,7 +926,6 @@ final class SessionView: SessionViewBase {
             return triggerContextMenu(for: id, at: view.convert(mid, to: self))
           default: return false
           }
-          return true
         }
         switch op {
         case "wait":
