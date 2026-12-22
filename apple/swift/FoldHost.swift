@@ -374,6 +374,17 @@ final class FoldHost {
   }
 
   @available(iOS 27.1, *)
+  private static func spring(_ keyPath: String, from: Any, duration: TimeInterval)
+    -> CASpringAnimation
+  {
+    let animation = CASpringAnimation(perceptualDuration: duration, bounce: 0)
+    animation.keyPath = keyPath
+    animation.fromValue = from
+    animation.duration = animation.settlingDuration
+    return animation
+  }
+
+  @available(iOS 27.1, *)
   private static func scheduleComponent<T: Equatable>(
     _ layer: CALayer, keyPath: String, current: T, from: T, savedTarget: T?, savedFrom: T?,
     owned: [String: CAAnimation], duration: TimeInterval, equal: (T, T) -> Bool = (==)
@@ -389,11 +400,7 @@ final class FoldHost {
       if let existing = layer.animation(forKey: key), owned[key] !== existing {
         return ([:], from)
       }
-      let animation = CASpringAnimation(perceptualDuration: duration, bounce: 0)
-      animation.keyPath = keyPath
-      animation.fromValue = from
-      animation.duration = animation.settlingDuration
-      layer.add(animation, forKey: key)
+      layer.add(spring(keyPath, from: from, duration: duration), forKey: key)
       return (layer.animation(forKey: key).map { [key: $0] } ?? [:], from)
     }
     removeVerified(owned, from: layer)
