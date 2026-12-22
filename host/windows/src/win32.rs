@@ -309,6 +309,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let size = client_size(hwnd)?;
     let handle = hwnd as usize;
     let targets = Targets {
+        #[cfg(feature = "picker-result")]
+        picker: app.choice.as_ref().and(C::PICKER_SHORTCUT),
         #[cfg(feature = "player")]
         playback: app
             .calls
@@ -444,6 +446,15 @@ unsafe extern "system" fn procedure(
         PostQuitMessage(1);
         0
     })
+}
+
+unsafe fn modifiers() -> Held {
+    Held {
+        shift: GetKeyState(VK_SHIFT as i32) < 0,
+        control: GetKeyState(VK_CONTROL as i32) < 0,
+        alt: GetKeyState(VK_MENU as i32) < 0,
+        meta: GetKeyState(VK_LWIN as i32) < 0 || GetKeyState(VK_RWIN as i32) < 0,
+    }
 }
 
 unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -698,12 +709,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return 1;
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let held = Held {
-                shift: GetKeyState(VK_SHIFT as i32) < 0,
-                control: GetKeyState(VK_CONTROL as i32) < 0,
-                alt: GetKeyState(VK_MENU as i32) < 0,
-                meta: GetKeyState(VK_LWIN as i32) < 0 || GetKeyState(VK_RWIN as i32) < 0,
-            };
+            let held = modifiers();
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
@@ -881,10 +887,7 @@ fn engine<C: crate::Sources>(
             #[cfg(feature = "before-unload")]
             let requested = matches!(input.input, Input::Close);
             #[cfg(feature = "picker-result")]
-            let activation = matches!(
-                input.input,
-                Input::Up(..) | Input::Stroke("Enter" | " ", _, false)
-            );
+            let accepts = input.picker_acceptance();
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -905,12 +908,9 @@ fn engine<C: crate::Sources>(
                     }
                 }
                 #[cfg(feature = "picker-result")]
-                if activation {
-                    if let Some((slot, tx)) = app.choice {
-                        if let Some(key) = display.host.root_string(slot).filter(|s| !s.is_empty())
-                        {
-                            let _ = tx.send(key.to_owned());
-                        }
+                if let Some((slot, tx)) = app.choice {
+                    if let Some(key) = display.host.root_string(slot).filter(|key| accepts(key)) {
+                        let _ = tx.send(key.to_owned());
                     }
                 }
                 break;

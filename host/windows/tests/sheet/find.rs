@@ -11,6 +11,105 @@ fn key(app: &mut Display<Table>, key: &'static str, shift: bool) {
         .unwrap();
 }
 
+#[test]
+fn seeded_apply_chord_uses_the_focused_draft_once() {
+    let (mut app, wake) = open_with_wake("4\t=A1*2");
+    let targets = app.targets();
+    let (face, shown) = app.input_face().unwrap();
+    assert!(
+        face.multiline && face.submit,
+        "draft must accept Ctrl+Enter"
+    );
+    let field = face.field;
+    let mut doc = Document::new(field, shown, "").unwrap();
+    let show = |f, _| Ok(f);
+    let apply = |app: &mut Display<Table>, revision| {
+        app.deliver(targets.submit(field, shown, revision), show)
+            .unwrap();
+    };
+    app.deliver(targets.field_focus(field, true), show).unwrap();
+    assert_eq!(app.host.focus(), Some(field.node));
+    apply(&mut app, 0);
+    assert_eq!(
+        app.host.text("value-B1").as_deref(),
+        Some("8"),
+        "do not clear A1"
+    );
+    for (at, text) in [(0, "=2"), (2, "+5")] {
+        let edit = doc.replace(at..at, text).unwrap().unwrap();
+        app.deliver(targets.edit(edit), show).unwrap();
+    }
+    apply(&mut app, 1);
+    assert_eq!(app.host.field_text(field.node), "=2+5");
+    assert_eq!(app.host.find("commit"), app.host.find("apply"));
+    assert_eq!(
+        app.host.text("value-B1").as_deref(),
+        Some("8"),
+        "stale draft"
+    );
+    let find = app.input_face_at(1).unwrap().0.field;
+    app.deliver(targets.field_focus(find, true), show).unwrap();
+    assert_eq!(app.host.focus(), Some(find.node));
+    apply(&mut app, 2);
+    assert_eq!(
+        app.host.text("value-B1").as_deref(),
+        Some("8"),
+        "focus moved to Find"
+    );
+    app.deliver(targets.field_focus(field, true), show).unwrap();
+    assert_eq!(app.host.focus(), Some(field.node));
+    apply(&mut app, 2);
+    apply(&mut app, 2);
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("14"));
+    assert_eq!(app.host.focus(), app.host.find("selection"));
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("8"));
+    let ctrl = Held {
+        control: true,
+        ..Default::default()
+    };
+    app.dispatch(Input::Stroke("Enter", ctrl, false), show)
+        .unwrap();
+    settle(&mut app, &wake);
+    assert_eq!(
+        app.host.text("value-B1").as_deref(),
+        Some("8"),
+        "grid must not reapply"
+    );
+}
+
+#[test]
+fn seeded_apply_chord_leaves_clear_and_expansion_explicit() {
+    for value in ["\n", "\t", "1\t2\n3", "7\t8\t9", "7\t\n3\t4\n"] {
+        let (mut app, wake) = open_with_wake("1\t2\n3\t4");
+        let (face, shown) = app.input_face().unwrap();
+        let targets = app.targets();
+        let mut doc = Document::new(face.field, shown, "").unwrap();
+        let edit = doc.replace(0..0, value).unwrap().unwrap();
+        let show = |f, _| Ok(f);
+        app.deliver(targets.field_focus(face.field, true), show)
+            .unwrap();
+        app.deliver(targets.edit(edit), show).unwrap();
+        app.deliver(targets.submit(face.field, shown, 1), show)
+            .unwrap();
+        settle(&mut app, &wake);
+        assert_eq!(app.host.field_text(face.field.node), value);
+        if value == "7\t\n3\t4\n" {
+            assert_eq!(app.host.text("value-A1").as_deref(), Some("7"));
+            assert!(app.host.find("B1").is_some());
+            assert!(app.host.text("value-B1").is_none());
+            click(&mut app, "undo");
+            settle(&mut app, &wake);
+        } else {
+            assert_eq!(app.host.focus(), Some(face.field.node), "{value:?}");
+        }
+        assert_eq!(app.host.text("value-A1").as_deref(), Some("1"), "{value:?}");
+        assert_eq!(app.host.text("value-B1").as_deref(), Some("2"));
+    }
+}
+
 fn search(app: &mut Display<Table>, text: &str) {
     key(app, "f", false);
     let (find, frame) = app.input_face_at(1).expect("independent Find input");
@@ -32,6 +131,24 @@ fn at(app: &Display<Table>, cell: &str, count: &str) {
     let rect = shown.controls.iter().find(|c| c.node == node).unwrap();
     assert_eq!(rect.rect.intersect(rect.clip), rect.rect);
     assert_eq!(app.host.focus(), app.host.find("selection"));
+}
+
+#[test]
+fn seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
+    let mut text = "1\t2\t3\t4\t5\t6\n".repeat(1023);
+    text.push_str("1\t2\t3\t4\t5\t=SUM(A1:A1024)");
+    let mut app = open(&text);
+    assert!(
+        app.host.find("grid").is_some(),
+        "{:?}",
+        app.host.text("error")
+    );
+    search(&mut app, "1024");
+    at(&app, "F1024", "1 of 1");
+    assert_eq!(app.host.text("value-F1024").as_deref(), Some("1024"));
+    assert!(app.host.find("row-1024").is_some());
+    assert!(app.host.find("row-1").is_none());
+    assert_eq!(export(&mut app), text);
 }
 
 #[test]
@@ -112,4 +229,95 @@ fn seeded_search_refreshes_after_recalculation_and_formula_view_changes() {
     key(&mut app, "ArrowLeft", false);
     assert_eq!(app.host.text("address").as_deref(), Some("A1"));
     assert_eq!(app.host.text("matches").as_deref(), Some("1 match"));
+}
+
+#[test]
+fn seeded_find_from_the_draft_and_escape_from_a_miss() {
+    let mut app = open("Tea\tCake");
+    let targets = app.targets();
+    let (draft, shown) = app.input_face().unwrap();
+    let find = app.input_face_at(1).unwrap().0;
+    let show = |f, _| Ok(f);
+    let mut doc = Document::new(draft.field, shown, "").unwrap();
+    app.deliver(targets.field_focus(draft.field, true), show)
+        .unwrap();
+    let edit = doc.replace(0..0, "Keep me").unwrap().unwrap();
+    app.deliver(targets.edit(edit), show).unwrap();
+    let ctrl = Held {
+        control: true,
+        ..Default::default()
+    };
+    let plain = Held::default();
+    for (key, held) in [
+        ("f", plain),
+        ("c", ctrl),
+        ("Escape", ctrl),
+        ("F3", ctrl),
+        ("f", Held { alt: true, ..ctrl }),
+        ("f", Held { meta: true, ..ctrl }),
+        (
+            "f",
+            Held {
+                shift: true,
+                ..ctrl
+            },
+        ),
+    ] {
+        assert!(targets
+            .field_shortcut(draft.field, key, held, false)
+            .is_none());
+    }
+    assert!(targets
+        .field_shortcut(draft.field, "f", ctrl, true)
+        .is_none());
+    let delayed = targets
+        .field_shortcut(draft.field, "Escape", plain, false)
+        .unwrap();
+    app.deliver(
+        targets
+            .field_shortcut(draft.field, "f", ctrl, false)
+            .unwrap(),
+        show,
+    )
+    .unwrap();
+    app.deliver(delayed, show).unwrap();
+    assert_eq!(app.host.focus(), Some(find.field.node));
+    let mut query = Document::new(find.field, shown, "").unwrap();
+    let edit = query.replace(0..0, "cup").unwrap().unwrap();
+    app.deliver(targets.edit(edit), show).unwrap();
+    app.deliver(targets.submit(find.field, shown, 1), show)
+        .unwrap();
+    assert_eq!(app.host.focus(), Some(find.field.node));
+    app.deliver(
+        targets
+            .field_shortcut(find.field, "Escape", plain, false)
+            .unwrap(),
+        show,
+    )
+    .unwrap();
+    assert_eq!(app.host.focus(), app.host.find("selection"));
+    assert_eq!(app.host.field_text(draft.field.node), "Keep me");
+    assert_eq!(app.host.field_text(find.field.node), "cup");
+    assert_eq!(app.host.text("address").as_deref(), Some("A1"));
+
+    app.deliver(targets.field_focus(find.field, true), show)
+        .unwrap();
+    let edit = query.replace(0..3, "a").unwrap().unwrap();
+    app.deliver(targets.edit(edit), show).unwrap();
+    let shift = Held {
+        shift: true,
+        ..plain
+    };
+    let previous = targets
+        .field_shortcut(find.field, "F3", shift, false)
+        .unwrap();
+    app.deliver(previous, show).unwrap();
+    at(&app, "B1", "2 of 2");
+    app.deliver(targets.field_focus(draft.field, true), show)
+        .unwrap();
+    let next = targets
+        .field_shortcut(draft.field, "F3", plain, false)
+        .unwrap();
+    app.deliver(next, show).unwrap();
+    at(&app, "A1", "1 of 2");
 }

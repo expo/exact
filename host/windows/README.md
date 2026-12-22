@@ -149,10 +149,13 @@ and blocks new writers until you close it. Renaming a file or putting a
 different file at the same path leaves playback on the original file.
 Avoid junctions, symbolic links and files stored only in the cloud.
 
-To open a saved order, choose one UTF-8 `.m3u8` file **together with**
-all the tracks it lists. In the picker, hold Ctrl to add individual
-files. The playlist only orders the selected tracks. In PowerShell,
-pass the tracks and playlist in any order.
+To open a saved order, choose one UTF-8 `.m3u8` file. Review the track
+names, then press Ctrl+O or click **Choose tracks**. In the next picker,
+select all the listed files. Hold Ctrl to add individual files.
+Player reads only the files you select and starts paused.
+
+To skip review, select the playlist and its tracks together. In
+PowerShell, pass the tracks and playlist in any order.
 
 ```powershell
 .\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
@@ -189,6 +192,12 @@ Escape or choose **Show queue** to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
+Choose **Mark** or press Ctrl+B to remember the position on the
+timeline. **Go to** shows the saved time. Press Ctrl+J or choose
+that time to jump back while playing or paused. **Replace mark**
+moves it to the current position. Each track keeps one mark in
+this window, even after Shuffle. Marks stay out of saved playlists.
+
 Use the shorter slider to set the volume for this window. The arrows
 move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
@@ -218,7 +227,7 @@ order.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
-file. To reopen, select the new playlist and its tracks together.
+file. To reopen, choose the new playlist and select its tracks.
 If the tracks have duplicate names or a filename the playlist cannot
 represent, you can still play them. Use unique, plain filenames to
 enable saving. Close the window to discard unsaved changes.
@@ -370,10 +379,15 @@ When the first part fits, new lines stay in view as the answer grows.
 Scroll up to read earlier lines. Return to the bottom or focus the
 reply and press End to follow again. A long first part opens at the top.
 
-After a complete reply, choose **New message** to clear the sent
-text and focus the editor. Ctrl+Z restores it. The exchange stays
-visible. This action disappears if you edit the draft, browse an
-earlier reply or start another review.
+After a complete reply, choose **New message** in the reading pane.
+This clears the sent text and focuses the editor. Ctrl+Z restores
+the text. The exchange stays visible. The command disappears if
+you edit the draft, browse an earlier reply or start another review.
+
+To revise a past question, select it in **History** and choose
+**Read question**, then **Use in draft**. The draft must be empty
+or still hold the untouched message from the latest complete exchange.
+Ctrl+Z restores the draft. Reusing a question sends nothing.
 
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
@@ -625,8 +639,8 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 
 Choose one local TSV or CSV file, or pass its path at launch.
 For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
-Select B2 and enter `=20+20` in **New value or formula**. Press Tab
-and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+Select B2 and enter `=20+20` in **New value or formula**. Press
+Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
@@ -635,6 +649,10 @@ Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
 D2 should be selected. Find searches the text shown in cells, including
 columns off screen. It ignores case. Press F3 or Shift+F3 in the grid
 to move between matches. Both directions wrap.
+
+Ctrl+F also works in **New value or formula**. Escape leaves Find
+after a miss. F3 and Shift+F3 also work in either editor. While an
+input method is composing text, finish the composition first.
 
 Escape in the grid restores the selection you had before searching.
 If you had a draft, **Back to** also takes you there. Click a cell or
@@ -663,7 +681,9 @@ Inside the input, Delete edits the draft.
 
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
-Tab and Enter to apply the change. The selected cell changes only
+Ctrl+Enter in the draft to apply it and return to the grid. Enter
+alone starts another row. Use the buttons to clear a cell, apply
+only whitespace or expand the table. The selected cell changes only
 when you apply the draft. To load another cell, first apply or clear
 any different text you typed. In the grid, Escape reduces a range
 to one cell.
@@ -749,7 +769,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 512 rows, 26 columns and
+one step. The table must still fit in 1,024 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -824,10 +844,11 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 512 rows, 26 columns and 6,144 cells.
+The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
 Count every row at the width of the widest row. A table can span
-12 columns at 512 rows or all 26 columns at 236 rows. Press End to
-reach the last cell even when its column starts outside the view.
+six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
+at 236 rows. Press End to reach the last cell even when its column
+starts outside the view.
 Omit null characters. The original file stays unchanged.
 Each change recalculates every formula. For example, if you edit
 K512 and the first formula is in L512, the worker returns just row
@@ -940,7 +961,12 @@ Each result shows the first matching line number and an excerpt.
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
 Preview reads the file again, so its contents may have changed.
-Press Enter in the field to switch back to searching names.
+Choose **Expand** or press Ctrl+Enter to jump to the first line
+that still matches. Press F3 or Shift+F3 to move between matching
+lines in this copy. Both wrap. A line with several matches counts
+once. If the phrase is gone, the reader shows the current text
+and says so. Escape returns to the list. Press Enter in the field
+to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
@@ -961,6 +987,11 @@ contents of the folder can change between pages.
 The arrows also cross pages after **Search folder**. While filtering
 one page or reading text search results, use Ctrl+Page Down and
 Ctrl+Page Up to change pages.
+
+Select a file to read its byte count. Rows show sizes in binary
+units. A KiB is 1,024 bytes. For a range of files, the count includes
+a combined size, rounded once. A folder or unavailable item in the
+range hides the total. Refresh the page to check for size changes.
 
 To copy a list of names, select a row with an arrow. Hold Shift and
 press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
@@ -1023,13 +1054,15 @@ step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
-the id of its focus target. [Sheet](../../apps/sheet/app.contract)
-uses `selection`. Its root updates the cursor synchronously, so
-End followed by Left selects the cell beside the last one even
-when both keys arrive on the same frame. Each handler must keep
-the same grid and focus target. The display checks the queue once.
-It can take two identical arrows or Home or End followed by an
-arrow. A field or a competing shortcut keeps ordinary dispatch.
+the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Update the cursor synchronously in the root
+handler, focus the target and call `preventDefault()` on every
+move. With no focus yet, the first arrow can establish it if the
+display shows just one eligible target. Up to four adjacent plain
+arrows can share a frame, even when they change direction. In Sheet,
+three Rights and a Down from A1 select D2. With the grid focused,
+Home or End can also pair with one arrow. A field, a competing
+shortcut, a focus change or a request ends the sequence.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -1130,6 +1163,20 @@ keeps its own text selection and undo history. In
 [Sheet](../../apps/sheet/app.contract), Enter in the single-line
 Find field runs a search without editing the multiline draft.
 
+To give one textarea a Ctrl+Enter command, set the following constant
+in `Sources`. The first id names the textarea. The second names a
+button with a press action.
+
+```rust
+const CTRL_ENTER: Option<(&'static str, &'static str)> = Some(("draft", "commit"));
+```
+
+Use Contract `id` on both controls. Assign the button id only while
+the action is appropriate. For example, Sheet removes the binding
+when the draft becomes empty. The key acts only in the named editor
+and requires a single enabled target. It leaves Enter available for
+line breaks. A button's `aria-keyshortcuts` applies across the window.
+
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
@@ -1205,11 +1252,25 @@ two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 
 ### Search several notes
 
-Press Ctrl+Shift+F in the editor or choose **Search → Find in notes**.
-You can also run `.\Notes.exe --find-notes`. Select up to 32 existing
-Markdown files in one local folder. Search reads their saved contents
-once. It skips unreadable files and files over 16 KiB. Close the search
-window and repeat to pick up changes on disk.
+Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
+Pick a local folder of Markdown notes. Notes reads only the top level.
+It lists names in order and accepts up to 32 entries with a `.md`
+extension, including `.MD`. If there are more entries or no readable
+notes, use **Choose files** to pick individual notes. You can also
+start with individual files by pressing Ctrl+Shift+F in the editor
+or choosing **Search → Find in notes**.
+
+To start a note from the folder results, press Ctrl+N or choose
+**New note**. This also works in an empty folder. The command is
+available below 32 Markdown files, including skipped files. Search
+closes. Check the folder in the save dialog and choose an unused
+name. Cancelling leaves the folder unchanged.
+
+To start with a picker, run `.\Notes.exe --notes-folder` for a folder
+or `.\Notes.exe --find-notes` for individual files. Either way, search
+reads saved copies once. It skips unreadable files, invalid UTF-8
+and files over 16 KiB. Close the search window and repeat to pick up
+changes on disk.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home
@@ -1235,6 +1296,13 @@ For a picker in another packaged app, enable `picker-result` and call
 the chosen key and call `close()`. Treat a missing result as cancellation.
 Validate the returned key against the original choices before using it.
 The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
+
+Pointer release, Enter and Space can return any offered key. To add
+one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
+letter and the only key the shortcut may return. In Notes the binding
+is `Some(&('n', "new"))`. The [New note button](../../apps/notes/document/search.contract)
+declares `aria-keyshortcuts="Control+N"` and returns `"new"`.
+A focused input and its text service get the key first.
 
 ### Edit and save
 
