@@ -224,11 +224,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   characters. Mark omitted ends. Count hits and skipped entries per
   page and keep Next available on an empty page with more names.
   Only submitting a text search, changing its page or refreshing it
-  starts a scan. Preview reopens the selected result. On expansion,
-  find the matching lines in that copy. Treat CRLF, LF and CR as
-  line endings. Reveal the first matching line in a numbered virtual
-  list. F3 and Shift+F3 wrap through those lines without another
-  read. If none remain, say so and keep the text readable.
+  starts a scan. Preview reopens the selected result. Find matching
+  lines in that copy. Treat CRLF, LF and CR as line endings. Reveal
+  the first match in a numbered virtual list without taking focus.
+  Keep the same match through expansion and collapse. In the expanded
+  reader, F3 and Shift+F3 wrap through matching lines without another
+  read. A new preview starts at the first match. In either view,
+  if none remain, say so and keep the text readable.
   [Check](../host/windows/tests/files/selection.rs) a moved match,
   a file that changes while open and a match at the 12 KiB limit.
   Key the results by the lowercase search term. Start a new set
@@ -507,11 +509,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   original number. Keep the result position, query and reply filter
   while the reader moves through the thread. Return to the same
   passage. A new query ends that visit and selects the first result.
+  In message details with an empty search, offer **Format** for
+  nonempty assistant replies up to 4,096 UTF-16 units. Use the
+  read-only Markdown label in D3. Keep links inactive. **Source**
+  restores the full text. Focus the top of the reading pane after
+  switching. Show the source again on navigation, search and filtering.
+  Always show source in the thread and in search results.
   Allow clipboard writing and text export. Save only the selected
   body to a new Markdown file. Use the original message number in
   the suggested name. Cancel a held Copy text or Save note when
-  selection changes. [Check](../host/windows/tests/chat/app.rs)
-  that a fresh click acts on the newly selected message.
+  selection or formatting changes. Label the copy action **Copy
+  source** when formatted. [Check](../host/windows/tests/chat/app.rs)
+  that a fresh click uses the original text of the selected message.
   Key the detail pane by message number so a new message opens at
   the top. Focus its scroll box on selection and after closing a
   picture. Page Up and Page Down move that pane independently of
@@ -940,6 +949,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
     through copy, paste, recalculation, export and reopening.
+  - At the starting 640 × 480 size, show six complete rows with
+    both fields visible. Keep each cell target 34 units tall. In
+    [Expenses](../apps/sheet/Expenses.tsv), End selects F6 without
+    scrolling the headings away. [Check the bottom of A6](../host/windows/tests/sheet/find.rs)
+    at 96, 120, 144 and 192 DPI.
+  - **Headers** shows the trimmed value in row 1 beside each visible
+    column letter. Keep the letter alone for an empty heading and
+    keep the calculated value in formula view. **Letters** restores
+    the original labels. [Check the headings](../host/windows/tests/sheet/find.rs)
+    after scrolling past row 1, changing width, editing and undoing.
+    Both views keep row 1 in the grid and in range operations.
   - In the grid, Ctrl+Arrow follows the current row or column.
     When both the active and adjacent cells have a source, stop
     at the last contiguous source. Otherwise find the next source
@@ -977,6 +997,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     function results and parenthesized expressions. Parse skipped
     branches without reading their cells. Leave literal cells such
     as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
+  - Group [expenses](../apps/sheet/Expenses.tsv) with
+    `COUNTIF(keys, criterion)` and `SUMIF(keys, criterion, amounts)`.
+    With no amounts, sum the matching keys. Require equal rectangles.
+    Accept a cell, decimal or quoted label with doubled quotes. Trim
+    text, compare decimals numerically and compare other labels in
+    uppercase. Reject a leading comparison operator or any `*`, `?`
+    or `~` in a criterion. Visit keys in row order. Read only matching
+    amounts, counting all reads against the existing budget. Preserve
+    forward dependencies and skip inactive IF branches. Fill shifts
+    references outside quotes. [Check a last-row refund, fill to
+    another group, undo, reopening and a quoted address in a 1,024-row
+    table](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
     of the finite input. Truncate places toward zero. Round ties away
     from zero, including to the left of the decimal point for negative
@@ -6472,13 +6504,19 @@ Filtering alone opens no files. The [Contract](../apps/notes/document/search.con
 binds the press to all matching keys, including rows outside the
 viewport. Before opening any child, [validate](../host/windows/form/src/collection.rs)
 the entire group against the complete listing. Require strictly
-increasing original indices. Consume that listing once and keep
-the same directory handle. Open a fresh text search with an empty
-query. Apply the small-folder read limits below. Omit creation,
+increasing original indices. Retain the original names and directory
+handle while searching the group. Open a fresh text search with an
+empty query. Apply the small-folder read limits below. Omit creation,
 another group choice and the file picker in this search. On close,
 allow an outstanding read to finish and stop before the next open.
+
+Offer **All names** in group results, even if every file was skipped.
+Drop the group snapshots and restore the original listing in order
+with an empty query. Do not enumerate the folder again or open a
+child on return. Bind the next group to the same directory handle.
 [Check](../host/windows/form/tests/desktop/collection.rs) a changed
-filter during a press, the exact opens and a replaced directory.
+filter during a press, the exact opens and a second group search
+after the directory has been replaced.
 
 Offer **New note** (Ctrl+N) in folder results when the listing
 contains fewer than 32 Markdown names, counting skipped files.

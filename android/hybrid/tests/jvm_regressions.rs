@@ -170,7 +170,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         let p = entry.unwrap().path();
         if p.extension().and_then(|s| s.to_str()) == Some("kt") {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if name != "Tier2Shaper.kt" {
+            if !matches!(name, "Tier2Shaper.kt" | "InputEditText.kt") {
                 stub_kt.push(p);
             }
         } else if p.is_dir() {
@@ -216,6 +216,12 @@ object PlainStubParityTest {
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         check(!SCROLL_SNAP)
         check(!LIST_REVEALS && !FIELD_COMMANDS)
+        val measurer = TextMeasurer(1f)
+        val price = SceneNode(1).apply { kind = KIND_TEXT }
+        val plain = measurer.drawPaintFor(price, -1)
+        price.textFlags = 12
+        check(measurer.drawPaintFor(price, -1) === plain)
+        check(!plain.isStrikeThruText && !plain.isUnderlineText)
         val s = SceneState()
         val empty = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         check(s.applyDelta(empty.putLong(1L).putInt(1).put(1.toByte()).array()) == null)
@@ -362,6 +368,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
+    fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
