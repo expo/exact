@@ -105,8 +105,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   A packaged [picker](../host/windows/src/win32.rs) can return a
   string to its caller. Opt in with `picker-result`. Name an initially
   empty root string. Set it only in an accept action that closes the
-  window. Deliver it on a pointer release or a nonrepeated Enter or
-  Space activation after a successful close. A packaged picker may
+  window. After a successful close, deliver the result for a pointer
+  release, nonrepeated Enter or Space, or a UI Automation invocation
+  of a current button under D5. Focus alone cannot accept a choice.
+  A packaged picker may
   additionally bind one Ctrl+letter to one [explicit result](../host/windows/src/picker.rs).
   Require that exact result, a lowercase ASCII letter, Ctrl alone
   and no repeat. In a native input let the text service
@@ -6360,6 +6362,13 @@ body in the detail pane. [Invoke a message](../host/windows/tests/chat/app.rs)
 and filter it out. Reject both a saved reference and a queued command.
 Keep the two-field spreadsheet outside this trial even when both
 applications share a build.
+
+[Notes search](../apps/notes/document/search.contract) exposes visible
+results and commands alongside the search field. Name the Open button
+with the note and the matching line when available. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
+before changing the selection and again before filtering. Neither can
+open a note. Invoke the new button and check the returned choice and
+UTF-16 caret position against the original notes.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
