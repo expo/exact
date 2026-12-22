@@ -2,6 +2,7 @@
 //! helpers extracted from `build.rs`.
 use super::*;
 use exact_core_plan::{handles, BindingKey};
+use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
@@ -91,40 +92,29 @@ pub(super) fn select_system_bars(
 // The system face fits in 1.2 em. A named face can supply different metrics at
 // runtime. A pixel height inherited by a child can meet a different font size.
 fn needs_ink_edges(plan: &exact_plan::Plan) -> bool {
-    use exact_core_plan::{
-        binding_closed_values, literal_value, node_bindings, Declaration::Set, StyleValue,
-    };
-    use exact_schema::{NodeType, StyleId};
-    let custom = plan
-        .bindings
-        .iter()
-        .any(|b| b.is_style(StyleId::FontFamily));
+    use exact_core_link::parse_style;
+    use exact_core_plan::StyleValue::{Auto, Factor, Length};
+    use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
+    let custom = plan.bindings.iter().any(|b| b.is_style(FontFamily));
+    let fits = |ratio: f32| (!custom && ratio >= 1.2).then_some(());
     plan.nodes.iter().any(|node| {
-        let fixed_size = || {
-            if node.node_type != NodeType::Text as u8 {
-                return None;
-            }
-            let mut sizes = node_bindings(plan, &node).filter(|b| b.is_style(StyleId::FontSize));
-            let size = sizes.next()?;
-            let Set(StyleValue::Length(value)) =
-                exact_core_link::parse_style(plan, &size, &literal_value(plan, &size)?)?
-            else {
-                return None;
-            };
-            sizes.next().is_none().then_some(value)
-        };
-        node_bindings(plan, &node).any(|b| {
-            b.is_style(StyleId::LineHeight)
-                && binding_closed_values(plan, &b, |v| {
-                    let factor = match exact_core_link::parse_style(plan, &b, &v)? {
-                        Set(StyleValue::Auto) => return Some(()),
-                        Set(StyleValue::Factor(bits)) => f32::from_bits(bits),
-                        Set(StyleValue::Length(height)) => height as f32 / fixed_size()? as f32,
-                        _ => return None,
-                    };
-                    (!custom && factor >= 1.2).then_some(())
-                })
-                .is_none()
+        let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
+        styles(LineHeight).any(|b| {
+            binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
+                Set(Auto) => Some(()),
+                Set(Factor(bits)) => fits(f32::from_bits(bits)),
+                Set(Length(height)) if node.node_type == exact_schema::NodeType::Text as u8 => {
+                    let mut sizes = styles(FontSize);
+                    let size = sizes.next()?;
+                    let value = literal_value(plan, &size)?;
+                    match (parse_style(plan, &size, &value)?, sizes.next()) {
+                        (Set(Length(px)), None) => fits(height as f32 / px as f32),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .is_none()
         })
     })
 }
@@ -141,20 +131,13 @@ pub(super) fn text_sources(
         sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
     }
     if typography {
+        let markdown = reloadable || selection::markdown_labels(plan);
+        let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
         sources.push(root().join("apple/swift/Typography.swift"));
-        if reloadable || selection::markdown_labels(plan) {
-            sources.push(root().join("apple/scene/MarkdownWire.swift"));
-            sources.push(root().join("apple/fonts/MarkdownText.swift"));
-        }
+        sources.swift(markdown, "scene/MarkdownWire");
+        sources.swift(markdown, "fonts/MarkdownText");
         sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
-        sources.swift(
-            reloadable
-                || plan
-                    .bindings
-                    .iter()
-                    .any(|b| b.is_style(exact_schema::StyleId::TextBoxTrim)),
-            "swift/TextBox",
-        );
+        sources.swift(trim, "swift/TextBox");
     }
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
