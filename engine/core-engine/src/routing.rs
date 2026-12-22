@@ -7,6 +7,8 @@ pub(super) struct Entries {
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
     inspector: Option<Inspector>,
+    #[cfg(exact_native)]
+    search: Option<SearchSelection>,
     undimmed: Vec<(u64, exact_core::SlotId)>,
     #[cfg(exact_host_appkit)]
     inspector_column: Option<exact_route::ColumnRect>,
@@ -21,7 +23,44 @@ struct Inspector {
     slot: exact_core::SlotId,
 }
 
+#[cfg(exact_native)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SearchSelection {
+    source: u64,
+    visit: u64,
+    slot: exact_core::SlotId,
+}
+
 impl Entries {
+    #[cfg(exact_native)]
+    fn project_search(&mut self, search: SearchSelection, router: &exact_route::Router) {
+        let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) else {
+            return;
+        };
+        let Some(start) = tab.stack.iter().position(|e| e.id == search.source) else {
+            return;
+        };
+        let pages = &tab.stack[start..];
+        let Some(end) = pages.iter().position(|e| e.id == search.visit) else {
+            return;
+        };
+        self.search = Some(search);
+        // A page opened from the results stays in front. A sheet still covers both.
+        if self.rows[&search.visit].0.column != 0
+            || self.rows[&search.visit].0.modal_group != 0
+            || pages[end + 1..]
+                .iter()
+                .any(|e| self.rows[&e.id].0.modal_group == 0)
+        {
+            return;
+        }
+        let last = self.rows[&search.visit].0.order;
+        for page in &pages[1..=end] {
+            self.rows.get_mut(&page.id).unwrap().0.order -= 1;
+        }
+        self.rows.get_mut(&search.source).unwrap().0.order = last;
+    }
+
     fn interaction(&mut self, visit: u64, slot: exact_core::SlotId, live: bool) {
         let group = self.rows[&visit].0.modal_group;
         for (row, _) in self.rows.values_mut() {
@@ -455,6 +494,18 @@ where
                     next.interaction(visit, slot, true);
                 }
             }
+            #[cfg(exact_native)]
+            if let Some(search) = entries
+                .search
+                .filter(|s| session.reader().get(s.slot).is_some())
+            {
+                if let Some(router) = session
+                    .route()
+                    .and_then(|(routes, value)| routes.router(value))
+                {
+                    next.project_search(search, &router);
+                }
+            }
             if let Some(held) = entries.inspector {
                 let pair = session
                     .route()
@@ -569,6 +620,14 @@ where
                 self.view.covered.clear();
                 self.view.status.changed(true);
             }
+            #[cfg(exact_native)]
+            if entries
+                .search
+                .is_some_and(|s| session.reader().get(s.slot).is_none())
+            {
+                self.reproject(self.window.split_geometry());
+                self.view.status.changed(true);
+            }
         }
         let (Some(held), Some(session)) = (self.view.entries.inspector, &self.session) else {
             return;
@@ -623,6 +682,66 @@ where
         self.view.covered.clear();
         self.view.status.changed(true);
         Verdict::Accepted
+    }
+
+    /// Project the native search source above the selection it covers on collapse.
+    /// The router keeps its original order and URL.
+    pub fn set_search_selection(
+        &mut self,
+        visit: u64,
+        field: exact_engine_api::ContentOwnerId,
+        active: bool,
+    ) -> Verdict {
+        #[cfg(not(exact_native))]
+        {
+            let _ = (visit, field, active);
+            Verdict::Idle
+        }
+        #[cfg(exact_native)]
+        {
+            self.drain();
+            let Some((_, slot)) = self.shown_node(field.node, field.generation) else {
+                return Verdict::Idle;
+            };
+            let scene = self.view.scene.snapshot();
+            let Some((item, _)) = scene.row::<exact_scene::ChromeItem>(field.node) else {
+                return Verdict::Idle;
+            };
+            let rows = scene.rows::<Entry>();
+            let Some((source, _)) = rows.values().find(|(e, _)| e.node == item.route) else {
+                return Verdict::Idle;
+            };
+            let Some((detail, _)) = rows.get(&visit) else {
+                return Verdict::Idle;
+            };
+            let report = SearchSelection {
+                source: source.visit,
+                visit,
+                slot,
+            };
+            let prior = self.view.entries.search;
+            if active {
+                if prior == Some(report)
+                    || item.flags & 4 == 0
+                    || source.column != 0
+                    || detail.column != 1
+                    || source.outlet != detail.outlet
+                    || source.modal_group != 0
+                    || detail.modal_group != 0
+                {
+                    return Verdict::Idle;
+                }
+            } else if prior != Some(report) {
+                return Verdict::Idle;
+            }
+            self.view.entries.search = active.then_some(report);
+            if detail.column != 0 {
+                return Verdict::Idle;
+            }
+            self.reproject(self.window.split_geometry());
+            self.view.status.changed(true);
+            Verdict::Accepted
+        }
     }
 
     /// Only the controller hosting the presented visit can settle its placement.
