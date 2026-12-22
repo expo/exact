@@ -181,7 +181,8 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
 pub(crate) use gesture_hooks::is_gesture_commit;
-pub(super) use gesture_hooks::{plan_uses_gesture_commits, GESTURE_BRIDGE_C_HEADER};
+pub(super) use gesture_hooks::plan_uses_gesture_commits;
+pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
 
 impl SwiftHooks {
     pub(super) fn configure_window_hosts(
