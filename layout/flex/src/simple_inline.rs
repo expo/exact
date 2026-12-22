@@ -624,7 +624,6 @@ fn solve_simple_flex_items(
                 let px_min = matches!(cs.min_size[a], LengthValue::Px(_));
                 // In a column, a percentage size that did not resolve is automatic.
                 if (a == 0 && (cs.flex_grow > 0. || cs.size[a] != LengthValue::Auto))
-                    || (a == 1 && !single_line)
                     || !(cs.min_size[a] == LengthValue::Auto
                         || cs.min_size[a].is_zero_px()
                         || px_min)
