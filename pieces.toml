@@ -1528,6 +1528,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [29, "Queue primary click coordinates and modifiers for replay and checked button dispatch (LLP 1231 D11, LLP 1197 D1)."],
   [22, "Resolve a literal scroll option on the displayed revision (LLP 1172.002.001 D4)."],
   [402, "Resolve a declared POST against its plan and admit ordered records on its live mutation (LLP 1016.000 D5)."],
   [22, "Route the mounted account’s gesture and panel callbacks through the origin engine alongside native button overrides (LLP 1172.026.006 §8)."],
