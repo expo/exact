@@ -79,6 +79,7 @@ file-picker = [
 ]
 player = [
     "file-picker",
+    "picker-result",
     "reorder-steps",
     "slider",
     "dep:windows-core",

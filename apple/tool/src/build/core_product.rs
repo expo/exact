@@ -380,9 +380,9 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool) {
-        if let (true, Some(links)) = (updates, &mut self.links) {
-            exact_core_link::enable_plan_updates(links);
+    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+        if let Some(links) = &mut self.links {
+            select_code(links, updates, ibc);
         }
     }
 
@@ -623,6 +623,15 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
     })
 }
 
+/// A host that accepts replacement bytecode needs the full native prelude.
+pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
+    if updates {
+        exact_core_link::enable_plan_updates(links);
+    } else if let Some(ibc) = ibc {
+        links.push_str(exact_js_ibex::links::for_module(ibc));
+    }
+}
+
 /// Bind the wall clock refresh entry to the object that owns this session's engine.
 pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, origin: bool) {
     let owner = match (origin, worker) {
@@ -740,6 +749,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.shortcut_rows, "exact_shortcuts"),
+            (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
@@ -888,6 +898,7 @@ pub struct CoreArchivePlan {
     pub audio: bool,
     pub bar_menus: bool,
     pub shortcut_rows: bool,
+    pub invokers: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -933,6 +944,7 @@ impl CoreArchivePlan {
             development,
             gaps,
         )?;
+        self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }

@@ -1352,3 +1352,69 @@ component App:
         }
     }
 }
+
+#[test]
+fn grouped_search_keeps_rows_under_header_motion() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner" display="flex" flex-direction="column":
+          column flex=1 min-height=0 display="flex" flex-direction="column":
+            list listStyle="inset-grouped" flex=1 min-height=0 testId="list" box-sizing="border-box":
+              for k in range(64) key=k:
+                section:
+                  header position="sticky" top=0:
+                    text "Landmarks"
+                  for i in range(2) key=i:
+                    link href="/" display="flex" align-items="center":
+                      image "assets/thumb.jpg" width=48 height=48
+                      column flex=1:
+                        text "Mount Fuji"
+                        text "Asia"
+              section testId="end":
+                row testId="last":
+                  text "More results"
+"#,
+    );
+    let mut engine = uikit(&plan, host(sample_at(466., 678.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let mut end = None;
+    for top in [106., 98., 47., 106.] {
+        let report = OwnerSample {
+            width: 466.,
+            height: 678.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            engine.update_controller(owner, report, None, [16., 16.]),
+            Verdict::Accepted
+        );
+        let work = engine.work().unwrap().1;
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "owner").1, top);
+        assert_eq!(node_frame(&mut engine, &scene, "list").3, 678. - top);
+        let section = node_frame(&mut engine, &scene, "end");
+        assert!(section.1 > 64. * 2. * 52.);
+        assert_eq!(section.2, 466.);
+        assert_eq!(node_frame(&mut engine, &scene, "last").2, 434.);
+        assert_eq!(*end.get_or_insert(section), section);
+        assert_eq!(work.host_measurements, 0);
+        assert!(
+            work.child_visits <= 4,
+            "{} visits at {top}",
+            work.child_visits
+        );
+    }
+}

@@ -2,6 +2,10 @@ use super::*;
 use exact_windows::{AudioEvent, Display, Held, Input};
 
 impl Playlist {
+    fn choose(paths: &[PathBuf], confirm: impl FnOnce() -> bool) -> Result<Option<Self>, String> {
+        Self::select(paths, |_| panic!("unexpected review"), confirm)
+    }
+
     fn open(paths: &[PathBuf]) -> Result<Self, String> {
         Self::choose(paths, || false)?.ok_or_else(|| "Selection too large".into())
     }
@@ -460,7 +464,6 @@ fn seeded_playlist_can_only_order_the_files_that_were_chosen() {
     assert_eq!(queue.rows.len(), 2);
     assert_eq!(queue.rows[0].1, "夜 空");
     assert_eq!(queue.rows[1].1, "Intro");
-    assert!(Playlist::open(std::slice::from_ref(&list)).is_err());
     for name in ["#EXTINF.wav", "A%20B.wav", " Intro.wav"] {
         let selected = file(name);
         std::fs::write(&selected, [0; 8]).unwrap();
@@ -493,6 +496,96 @@ fn seeded_playlist_can_only_order_the_files_that_were_chosen() {
     assert!(Playlist::open(&chosen).is_err());
     std::fs::write(&list, vec![b' '; 65537]).unwrap();
     assert!(Playlist::open(&chosen).err().unwrap().contains("64 KiB"));
+}
+
+#[test]
+fn seeded_review_has_no_media_and_requires_explicit_acceptance() {
+    let body: String = (1..=32).map(|n| format!("Track {n}.mp3\n")).collect();
+    assert!(PlaylistNames::parse(&(body.clone() + "Extra.wav")).is_none());
+    for key in ["Escape", "o"] {
+        let review = Review(PlaylistNames::parse(&body).unwrap());
+        assert!(review.media().is_none());
+        assert!(review.playlist_names().is_none());
+        let mut app =
+            Display::with_calls(review_plan().unwrap(), review, (640, 480), 96, || {}).unwrap();
+        let show = |frame, _| Ok(frame);
+        app.dispatch(Input::Expose, show).unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+        assert_eq!(app.host.text("count").as_deref(), Some("32 tracks"));
+        assert_eq!(app.host.text("name-0").as_deref(), Some("Track 1.mp3"));
+        app.dispatch(Input::Stroke("End", Held::default(), false), show)
+            .unwrap();
+        assert_eq!(app.host.text("name-31").as_deref(), Some("Track 32.mp3"));
+        assert_eq!(app.host.root_string("accepted"), Some(""));
+        let held = Held {
+            control: key == "o",
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke(key, held, false), show).unwrap();
+        assert_eq!(
+            app.host.root_string("accepted"),
+            Some(if key == "o" { "choose" } else { "" })
+        );
+    }
+}
+
+#[test]
+fn seeded_review_binds_the_order_to_the_shown_list_and_bytes_to_selected_files() {
+    let root = tempfile::tempdir().unwrap();
+    let music = root.path().join("Music");
+    std::fs::create_dir(&music).unwrap();
+    let list = root.path().join("Ferry.M3U8");
+    let original = "\u{feff}夜 空.MP4\r\nIntro.wav\r\n";
+    std::fs::write(&list, original).unwrap();
+    let paths = std::slice::from_ref(&list);
+    let choose = |names: PlaylistNames| {
+        assert_eq!(names.names(), &["夜 空.MP4", "Intro.wav"]);
+        std::fs::write(&list, "Intro.wav\n夜 空.MP4\n").unwrap();
+        Ok(vec![music.join("Intro.wav"), music.join("夜 空.MP4")])
+    };
+    for (name, first) in [("夜 空.MP4", 7), ("Intro.wav", 8)] {
+        std::fs::write(root.path().join(name), [0]).unwrap();
+        std::fs::write(music.join(name), [first]).unwrap();
+    }
+    let queue = Playlist::select(paths, choose, || panic!("unexpected disk prompt"))
+        .unwrap()
+        .unwrap();
+    let files = match queue.media().unwrap() {
+        MediaFiles::Snapshots(files) => files,
+        #[cfg(windows)]
+        _ => panic!("expected small snapshots"),
+    };
+    for (row, expected) in queue.rows.iter().zip([7, 8]) {
+        assert_eq!(files[&row.0].bytes.as_ref(), &[expected]);
+    }
+    assert_eq!(queue.names.unwrap().names(), &["夜 空.MP4", "Intro.wav"]);
+    assert!(Playlist::select(paths, |_| Ok(vec![]), || panic!())
+        .unwrap()
+        .is_none());
+    for picks in [
+        vec!["Intro.wav"],
+        vec!["Intro.wav", "夜 空.MP4", "Other.wav"],
+        vec!["Intro.wav", "intro.wav"],
+        vec!["Intro.wav", "夜 空.mp4"],
+    ] {
+        let picked = picks.iter().map(|name| music.join(name)).collect();
+        let err = Playlist::select(paths, |_| Ok(picked), || panic!())
+            .err()
+            .unwrap();
+        assert!(err.contains("filename"), "{err}");
+    }
+    for body in [
+        "",
+        "../Intro.wav",
+        "#EXTM3U\nIntro.wav",
+        "Intro.wav\nINTRO.WAV",
+        "https://example.org/Intro.wav",
+        "other.txt",
+        "Intro.wav\n\n夜 空.MP4",
+    ] {
+        std::fs::write(&list, body).unwrap();
+        assert!(Playlist::select(paths, |_| panic!("invalid review"), || panic!()).is_err());
+    }
 }
 
 #[test]

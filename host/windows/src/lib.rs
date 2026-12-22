@@ -233,8 +233,8 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
     const ROOT_ARROWS: bool = false;
-    /// A permanent root moves one grid cursor synchronously. Use the
-    /// focus target's id to pair Home or End with an arrow in this grid.
+    /// A permanent root moves one grid cursor synchronously. Name its
+    /// focus target to group plain arrows or pair Home or End with one arrow.
     #[cfg(feature = "paired-arrows")]
     const ROOT_GRID: Option<&'static str> = None;
     /// Open a confirmed folder in a new window. Runs on a worker thread.
@@ -266,6 +266,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Number of permanent native editors. Two requires paired-fields.
     #[cfg(feature = "fields")]
     const INPUTS: usize = Self::SINGLE_INPUT as usize;
+    /// Bind Ctrl+Enter in one textarea to a button by their Contract ids.
+    #[cfg(feature = "fields")]
+    const CTRL_ENTER: Option<(&'static str, &'static str)> = None;
     /// Route Windows play, pause, toggle, previous and next commands to this audio window.
     #[cfg(feature = "player")]
     const MEDIA_KEYS: bool = false;

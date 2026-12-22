@@ -600,6 +600,7 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn android_pack_must_match_the_link_recipe_and_native_library() {
     let script = include_str!("../build.sh");
@@ -669,6 +670,7 @@ fn apk_contract_build_selects_android_package_admission() {
     assert!(args.windows(2).any(|pair| pair == ["--target", "android"]));
 }
 
+#[cfg(unix)]
 #[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
@@ -759,6 +761,7 @@ world_game=plant-life
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
@@ -883,6 +886,7 @@ printf '%s' "$out_apk"
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn development_compilers_keep_release_and_unsupported_jvms_unchanged() {
     let script = include_str!("../build.sh");
@@ -923,6 +927,7 @@ for profile in release web; do test "$(args)" = "$plain"; done
         .success());
 }
 
+#[cfg(unix)]
 #[test]
 fn missing_android_tools_are_refused_with_their_install_command() {
     let script = include_str!("../build.sh");
@@ -990,6 +995,7 @@ require_kotlin
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn seeded_hybrid_host_classes_reject_stale_or_damaged_products() {
     let script = include_str!("../build.sh");
