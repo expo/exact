@@ -830,7 +830,7 @@ test('search suggests guides and agent resources until the first letter', () => 
   const guide = paths.indexOf('/docs/learn/contract-for-humans');
   expect(paths.slice(guide, guide + 3)).toEqual(['/docs/learn/contract-for-humans', '/docs/packages', '/docs/learn/testing']);
   expect(await hits.getByText('For AI agents', { exact: true }).isVisible()).toBe(true);
-  expect(paths.at(-1)).toBe('/docs/agents');
+  expect(paths.slice(-2)).toEqual(['/docs/agents', '/docs/agents/contract-card']);
   expect(await page.getByTestId('search-dialog').innerText()).toContain('Search by');
   await page.clock.pauseAt(60000);
   const input = page.getByTestId('search-input');
