@@ -238,8 +238,9 @@ where
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return;
         }
+        let authored = self.authored_test();
         // The authored viewport settles element and keyed list reveals itself.
-        let reveal_targets = Self::HOST_REVEALS && !self.authored_test();
+        let reveal_targets = Self::HOST_REVEALS && !authored;
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -285,7 +286,8 @@ where
                     }
                     SetScheme(scheme)
                 }
-                ("focus", []) if cfg!(exact_host_appkit) => FocusWindow,
+                // A hostless test must see the window request even without AppKit.
+                ("focus", []) if appkit || authored => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,

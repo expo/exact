@@ -56,6 +56,7 @@ where
         }
         for command in &self.window.resolved_host_commands {
             match command {
+                HostCommand::FocusWindow => return Some("focus()"),
                 HostCommand::SelectText(_) => return Some("selectText"),
                 HostCommand::TextRange(..) => return Some("setSelectionRange"),
                 HostCommand::ReplaceText(..) => return Some("setRangeText"),

@@ -22,12 +22,15 @@ component App:
       focus("draft")
   action open:
     openWindow(path("note"))
+  action raise:
+    focus()
   view:
     column:
       input aria-label="Draft" id="draft" testId="draft"
       button "Arm" press=arm testId="arm"
       button "Edit" press=edit testId="edit"
       button "Open" press=open testId="open"
+      button "Raise" press=raise testId="raise"
 "#,
     )
     .unwrap();
@@ -47,6 +50,8 @@ test "open":
   expect tree has "draft"
 test "unavailable is not a refused input":
   tap "open" expect refusal
+test "raise window":
+  tap "raise"
 test "wrong":
   tap "edit"
   expect tree missing "draft"
@@ -55,7 +60,7 @@ test "wrong":
     .unwrap();
     let out = exact_test(&dir.0, "app.test.contract");
     assert_eq!(
-        out.text, "5 tests, 1 failed, 3 unknown",
+        out.text, "6 tests, 1 failed, 4 unknown",
         "{:?}",
         out.findings
     );
@@ -64,6 +69,7 @@ test "wrong":
         (&rows[0], &out.findings[0], 3, "selectText"),
         (&rows[2], &out.findings[1], 11, "openWindow"),
         (&rows[3], &out.findings[2], 14, "openWindow"),
+        (&rows[4], &out.findings[3], 16, "focus()"),
     ] {
         let why = row["unknown"].as_str().unwrap();
         assert!(why.contains(command) && why.contains("presenter"), "{why}");
@@ -80,7 +86,7 @@ test "wrong":
         rows[2]["inputs"],
         serde_json::json!(["open /", "open /", "press open"])
     );
-    assert_eq!(out.findings[3].id, "verify.false");
+    assert_eq!(out.findings[4].id, "verify.false");
 }
 
 #[test]
