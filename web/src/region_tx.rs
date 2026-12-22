@@ -277,52 +277,34 @@ pub(crate) fn constant_derives(
     plan: &Plan,
     runner: &DevStyleSnapshot,
 ) -> crate::plan::ConstantDerives {
+    use Opcode::{LoadBound, LoadItem, LoadParam};
     let mut pure = Vec::new();
-    let mut serialized = vec![None; plan.derives.len()];
     let mut lengths = vec![0usize; plan.derives.len()];
-    for (i, d) in plan.derives.iter().enumerate() {
+    'derive: for (i, d) in plan.derives.iter().enumerate() {
         if d.owner.is_some() || d.unsettled || crate::derive::validation_candidate(plan, d.body) {
             continue;
         }
-        let (mut ok, mut deps) = (true, Vec::new());
+        let mut deps = BTreeSet::new();
         for ins in active::walk(plan, vec![d.body]) {
             if crate::tx_opt::needs_live_input(&ins)
-                || matches!(
-                    ins.op,
-                    Opcode::LoadParam | Opcode::LoadItem | Opcode::LoadBound
-                )
+                || matches!(ins.op, LoadParam | LoadItem | LoadBound)
             {
-                ok = false;
-                break;
+                continue 'derive;
             }
             if ins.op == Opcode::LoadDerive && ins.args[0] as usize != i {
-                deps.push(ins.args[0] as u32);
+                deps.insert(ins.args[0] as usize);
             }
         }
-        if ok {
-            deps.sort_unstable();
-            deps.dedup();
-            if let Some(val) = runner.derive(plan.str(d.name)).as_ref().and_then(js_value) {
-                lengths[i] = val.len();
-                serialized[i] = Some(val);
-            }
-            pure.push((i as u32, deps));
+        if let Some(lit) = runner.derive(plan.str(d.name)).as_ref().and_then(js_value) {
+            lengths[i] = lit.len();
+            pure.push((i as u32, deps, lit));
         }
     }
     let mut folded = BTreeMap::new();
-    for (id, deps) in pure {
-        if serialized[id as usize].is_none() {
-            continue;
-        }
-        let lit_len = lengths[id as usize];
-        let dep_bytes: usize = deps
-            .iter()
-            .filter_map(|&dep| lengths.get(dep as usize))
-            .sum();
-        if (deps.is_empty() && lit_len >= 512) || (dep_bytes > 0 && lit_len + 32 < dep_bytes) {
-            if let Some(lit) = serialized[id as usize].take() {
-                folded.insert(id, lit);
-            }
+    for (id, deps, lit) in pure {
+        let dep_bytes: usize = deps.iter().filter_map(|&dep| lengths.get(dep)).sum();
+        if (deps.is_empty() && lit.len() >= 512) || lit.len() + 32 < dep_bytes {
+            folded.insert(id, lit);
         }
     }
     crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded, js_value);
@@ -341,18 +323,10 @@ fn push_js_value(v: &Value, out: &mut String) -> bool {
         Value::Number(n) if !n.is_finite() => return false,
         Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
         Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
-        exact_plan::str_value!() => {
-            let s = v.text();
-            if s.bytes()
-                .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\\' | b'<' | b'>'))
-            {
-                out.push('"');
-                out.push_str(s);
-                out.push('"');
-            } else {
-                out.push_str(&resource::quote(s));
-            }
+        exact_plan::str_value!() if v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) => {
+            out.push_str(&resource::quote(v.text()));
         }
+        exact_plan::str_value!() => exact_plan::value::quote_json(v.text(), out),
         Value::Option(None) => out.push_str("null"),
         Value::Option(Some(inner)) => return push_js_value(inner, out),
         Value::List(items) | Value::Record(items) => {
