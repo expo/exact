@@ -281,7 +281,7 @@ Run `exact test web screen.test.contract` to test the web development build in C
 Each test gets a fresh publication and browser context. It leaves any interactive session alone. An unqualified test and a test that lists `web` both run in the browser.
 
 ```contract-test
-test "Add one in the browser" on web
+test "Add one in the browser" on web:
   tap "increment"
   expect text "count" == "2"
 ```
