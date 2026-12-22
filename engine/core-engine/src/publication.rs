@@ -36,7 +36,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub back_guards: bool,
     pub drawn_bars: bool,
     uikit: bool,
-    range_text: bool,
+    #[cfg(exact_dynamic_slider_text)]
+    slider_text: bool,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -138,8 +139,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             authored.push(Self::kind(plan, s, None, hidden_text).map_err(fault)?);
         }
+        #[cfg(not(exact_core_no_std))]
         let has = |key: &str| _uses.contains_key(key);
-        let uikit = links.uikit_scene();
         #[cfg(not(exact_core_no_std))]
         let focus_bubbles = has("handlers.event.focusin") || has("handlers.event.focusout");
         #[cfg(exact_native)]
@@ -177,8 +178,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
             drawn_bars: false,
-            uikit,
-            range_text: uikit && links.columns.is_some() && has("prop.accessibilityValueText"),
+            uikit: links.uikit_scene(),
+            #[cfg(exact_dynamic_slider_text)]
+            slider_text: links.uikit_scene() && exact_core_plan::needs_slider_text(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]
@@ -1194,8 +1196,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 computed_style.as_deref(),
             )?;
         }
-        let fields = crate::carried::display_fields(row, kind, carried_ref, self.range_text)
-            .map_err(fault)?;
+        let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {
@@ -1296,6 +1297,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         let fields = {
             let mut fields = fields;
+            #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
+            self.describe_slider(&mut fields, kind, carried_ref)?;
             fields.role = fields.role.or(implicit_role);
             fields
         };

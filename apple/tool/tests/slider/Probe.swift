@@ -1,5 +1,7 @@
 import UIKit
 
+func linksSliderText() -> Bool { true }
+
 final class Snapshot {
   var item = ExactSceneNode()
   var form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
@@ -137,6 +139,32 @@ struct Probe {
     precondition(host.events.count == count)
 
     snap.item.flags = 0
+    // The same tick can mean a different percentage when only the maximum changes.
+    func changeMaximum(
+      from live: Float, to published: Float, step: Float, thumb: Float, text: String
+    ) {
+      snap.form = ExactSceneFormControl(
+        node: 7, flags: 4, value: 0, min: 0, max: live, step: step)
+      host.syncSliderFace(7)
+      fire(.touchDown)
+      slider.value = thumb
+      fire(.valueChanged)
+      snap.form.max = published
+      snap.form.value = thumb
+      snap.valueText = text
+      host.syncSliderFace(7)
+      let tracking = slider.accessibilityValue
+      fire(.touchUpInside)
+      let released = slider.accessibilityValue
+      precondition(
+        tracking == String(slider.value) && released == tracking,
+        "Read \(tracking!) then \(released!)")
+      host.syncSliderFace(7)
+      precondition(slider.accessibilityValue == text)
+    }
+    changeMaximum(from: 1, to: 2, step: 0.1, thumb: 0.9, text: "45 percent")
+    changeMaximum(from: 10, to: 5, step: 1, thumb: 5, text: "100 percent")
+
     // Use integer hundredths for scene replies, independent of the slider's Float arithmetic.
     for low in [0, -100] {
       for step in [10, 1, 25, 30] {

@@ -30,9 +30,10 @@ final class SceneSlider: UISlider {
     get {
       // A drag or an accessibility adjustment can be ahead of the displayed revision.
       let (id, generation) = identity
-      guard let scene = host?.snapshot, scene.node(id)?.generation == generation,
+      guard linksSliderText(), let scene = host?.snapshot, scene.node(id)?.generation == generation,
         let form: ExactSceneFormControl = scene.row(id, .formcontrol),
-        form.min == minimumValue, form.step == step, tick(form.value) == tick(lastValue)
+        form.min == minimumValue, form.max == maximumValue, form.step == step,
+        step > 0 ? tick(form.value) == tick(lastValue) : form.value == lastValue
       else { return String(lastValue) }
       let text = scene.text(id)
       return text.isEmpty ? String(lastValue) : text
@@ -59,12 +60,12 @@ final class SceneSlider: UISlider {
 
   @objc private func begin() { dragStart = lastValue }
 
-  private func tick(_ x: Float) -> Float { step > 0 ? ((x - minimumValue) / step).rounded() : x }
+  private func tick(_ x: Float) -> Float { ((x - minimumValue) / step).rounded() }
 
   @objc private func moved() {
     if isTracking && dragStart == nil { begin() }
     if step > 0 {
-      let snapped = minimumValue + tick(value) * step
+      let snapped = tick(value) * step + minimumValue
       value = snapped > maximumValue.nextUp ? snapped - step : snapped
     }
     guard value != lastValue else { return }

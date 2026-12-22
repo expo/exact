@@ -1236,8 +1236,6 @@ mod material_tests;
 pub(super) fn display_fields(
     row: &exact_core::scene_delta::TextNode,
     kind: exact_scene::Kind,
-    carried: Option<&dyn Set>,
-    range_text: bool,
 ) -> Result<exact_core::scene_delta::DisplayFields, exact_core::CoreFault> {
     use exact_core::scene_delta::StringProperty;
     use exact_scene::Kind;
@@ -1249,15 +1247,13 @@ pub(super) fn display_fields(
                 any(not(exact_core_product), exact_date_input)
             )) && matches!(kind, Kind::Date | Kind::Time)),
     )?;
-    let text = match (kind, carried) {
-        #[cfg(all(exact_native, any(not(exact_core_product), exact_file_input)))]
-        (Kind::File, Some(set)) => column_text(set, PropId::Accept),
-        (Kind::Range, Some(set)) if range_text => column_text(set, PropId::AccessibilityValueText)
-            .filter(|text| !text.with_str(str::is_empty)),
-        _ => None,
-    };
-    if let Some(text) = text {
-        fields.text = Some(text.try_string()?);
+    #[cfg(all(exact_native, any(not(exact_core_product), exact_file_input)))]
+    if kind == Kind::File {
+        if let Some(set) = row.properties.carried() {
+            if let Some(accept) = column_text(set.as_ref(), PropId::Accept) {
+                fields.text = Some(accept.try_string()?);
+            }
+        }
     }
     if kind == Kind::Text
         && fields.label.is_none()

@@ -24,6 +24,28 @@ pub(super) fn mount_view_reader(
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
+    pub(super) fn describe_slider(
+        &self,
+        fields: &mut exact_core::scene_delta::DisplayFields,
+        kind: Kind,
+        carried: Option<&dyn exact_core::scene_delta::columns::Set>,
+    ) -> Result<(), String> {
+        #[cfg(exact_dynamic_slider_text)]
+        if !self.slider_text {
+            return Ok(());
+        }
+        if kind == Kind::Range {
+            fields.text = carried
+                .and_then(|set| carried::column_text(set, PropId::AccessibilityValueText))
+                .filter(|text| !text.with_str(str::is_empty))
+                .map(|text| text.try_string())
+                .transpose()
+                .map_err(fault)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn repeated_site(&self, declaration: u32) -> Option<(Kind, Site)> {
         if const { SELECT & exact_core_plan::WINDOWS != 0 }
             && declaration == exact_core_plan::lists::VIEW
