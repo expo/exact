@@ -43,16 +43,16 @@ private final class TestPan: LayoutPan {
       precondition(!pan.refused)
       precondition(
         pan.gestureRecognizerShouldBegin(pan), "total travel outweighs a last sideways movement")
-      strip.contentSize =
-        axis == 3 ? CGSize(width: 240, height: 100) : CGSize(width: 100, height: 240)
-      precondition(
-        !pan.gestureRecognizerShouldBegin(pan),
-        "the scroll view under the initial touch owns the drag")
-      pan.policy = 1 | 4
-      precondition(pan.gestureRecognizerShouldBegin(pan), "none blocks scrolling")
-      pan.policy = axis | 4
-      strip.isScrollEnabled = false
-      precondition(pan.gestureRecognizerShouldBegin(pan))
+      if axis == 3 {
+        strip.contentSize.width = 240
+        precondition(
+          !pan.gestureRecognizerShouldBegin(pan), "the strip keeps the drag outside its bounds")
+        pan.policy = 1 | 4
+        precondition(pan.gestureRecognizerShouldBegin(pan), "none blocks scrolling")
+        pan.policy = axis | 4
+        strip.isScrollEnabled = false
+        precondition(pan.gestureRecognizerShouldBegin(pan))
+      }
       pan.reset()
 
       pan.touchesBegan([finger], with: event)
@@ -65,7 +65,39 @@ private final class TestPan: LayoutPan {
     }
   }
 
+  @MainActor static func checkVerticalCard() {
+    let card = UIView()
+    let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    list.contentSize = CGSize(width: 100, height: 240)
+    card.addSubview(list)
+    var samples: [LayoutPan.Sample] = []
+    let pan = TestPan { samples.append($0) }
+    card.addGestureRecognizer(pan)
+    pan.policy = 2 | 4 | 8
+    func drag(from offset: CGFloat, by dy: CGFloat, bounces: Bool = true) {
+      pan.reset()
+      samples.removeAll()
+      list.bounces = bounces
+      list.contentOffset.y = offset
+      let step = CGPoint(x: 0, y: dy)
+      let velocity = CGPoint(x: 0, y: dy * 20)
+      pan.touchDown(.zero, on: list)
+      pan.touch.point = step
+      precondition(pan.gestureRecognizerShouldBegin(pan), "pan-x keeps vertical drags over a list")
+      pan.track(.began, translation: step, velocity: velocity)
+      pan.track(.ended, translation: CGPoint(x: 0, y: 2 * dy), velocity: velocity)
+      guard samples.count == 3, case .move(step) = samples[0], case .move(step) = samples[1],
+        case .release(velocity) = samples[2]
+      else { preconditionFailure("expected two vertical moves and one release") }
+    }
+    drag(from: 0, by: -12)
+    drag(from: 20, by: 12)
+    drag(from: 0, by: 12)
+    drag(from: 140, by: -12, bounces: false)
+  }
+
   @MainActor static func main() {
+    checkVerticalCard()
     checkScrollPolicy()
     var moves: [CGPoint] = []
     var releases: [CGPoint] = []

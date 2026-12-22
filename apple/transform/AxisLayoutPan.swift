@@ -1,8 +1,8 @@
 import UIKit
 
 extension LayoutPan {
-  func scrollDirection() -> CGPoint? {
-    travel(to: location(in: nil))
+  func scrollDirection(_ fallback: CGPoint) -> CGPoint {
+    travel(to: location(in: nil)) ?? fallback
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
