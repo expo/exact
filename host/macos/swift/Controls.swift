@@ -213,7 +213,7 @@ class SceneBoxView: SceneLayerNode {
         let shape = attachFill(
           (fillLayer as? CAShapeLayer) ?? MacBoxBorder.suppress(CAShapeLayer()), in: layer,
           scale: scale)
-        shape.path = border.outerPath(bounds.size)
+        shape.path = border.path(in: CGRect(origin: .zero, size: bounds.size))
         shape.fillColor = bgColor
         shape.strokeColor = nil
       } else {
@@ -250,7 +250,7 @@ class SceneBoxView: SceneLayerNode {
     guard let p = paint,
       p.top_left_x > 0 || p.top_right_x > 0 || p.bottom_right_x > 0 || p.bottom_left_x > 0
     else { return CGPath(rect: rect, transform: nil) }
-    return MacBoxBorder(p: p, dark: false).innerPath(rect)
+    return MacBoxBorder(p: p, dark: false).path(in: rect, inner: true)
   }
 
   func applyClip(_ clip: ExactSceneClipRect?) {
@@ -485,7 +485,12 @@ class SceneControlView: MacChoiceBox {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
-    NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+    if let paint, let context = NSGraphicsContext.current?.cgContext {
+      context.addPath(MacBoxBorder(p: paint, dark: false).path(in: bounds))
+      context.fillPath()
+    } else {
+      NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+    }
   }
 
   func applyNativeButton(
