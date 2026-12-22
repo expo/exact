@@ -31,6 +31,11 @@ column 10 of the Contract file.
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
 
+To split Windows text in Contract, write `"\u000d\n"` for CRLF.
+The string `"\\r"` matches a backslash followed by r.
+[Chat](../../apps/chat/app.contract) handles CRLF, LF and CR while
+keeping the original message for copying.
+
 Windows checks the whole plan before opening a window, including
 hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
 from a packaged link. The [Notes editor](#drop-text-into-a-note)
@@ -1939,6 +1944,12 @@ list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
+
+To nest tasks, select the lines and choose **Format → Increase indent**
+or press Alt+O, then C. Each line moves in two spaces. **Decrease indent**
+(Alt+O, then D) removes up to two spaces or one tab. In a block quote,
+the indentation follows the quote marker. Ctrl+Z restores all the lines
+in one step.
 
 For a heading, put the caret anywhere on the line. Press Alt+O,
 then 1, 2 or 3 to choose a level. Repeat the same command to remove

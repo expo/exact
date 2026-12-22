@@ -1,4 +1,4 @@
-use More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -21,6 +21,8 @@ routes nav:
     sheet-detents "/safe-areas/sheet-detents":
       custom-cover "/safe-areas/sheet-detents/sheet" modal detents="300 large" undimmed="300" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true
       medium-cover "/safe-areas/sheet-detents/medium" modal detents="medium large" edgeAttached=true
+    sheet-fitted "/safe-areas/sheet-fitted":
+      fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":
       form-cover "/safe-areas/sheet-form/sheet" modal sizing="form"
     sheet-nested "/safe-areas/sheet-nested":
@@ -215,6 +217,10 @@ component DuoLab:
     nav = push(nav, path("custom-cover"))
   action presentMedium:
     nav = push(nav, path("medium-cover"))
+  action openFittedScreen:
+    nav = push(nav, path("sheet-fitted"))
+  action presentFitted:
+    nav = push(nav, path("fitted-cover"))
   action openFormScreen:
     nav = push(nav, path("sheet-form"))
   action presentForm:
@@ -519,6 +525,10 @@ component DuoLab:
                 DetentScreen(routeKey=`${entry.id}`, custom=presentCustom, medium=presentMedium)
               if entry.name == "custom-cover" || entry.name == "medium-cover":
                 DetentSheet(routeKey=`${entry.id}`, custom=(entry.name == "custom-cover"), close=back)
+              if entry.name == "sheet-fitted":
+                FittedScreen(routeKey=`${entry.id}`, open=presentFitted)
+              if entry.name == "fitted-cover":
+                FittedSheet(routeKey=`${entry.id}`, viewportHeight=viewport.height, close=back)
               if entry.name == "sheet-form":
                 FormScreen(routeKey=`${entry.id}`, open=presentForm)
               if entry.name == "form-cover":
@@ -569,6 +579,7 @@ component DuoLab:
                         button "Full Screen" press=openFullScreen buttonStyle="bordered" testId="open-fullscreen"
                         button "Sheet detents" press=openDetentScreen buttonStyle="bordered" testId="open-sheet-detents"
                         button "Nested sheets" press=openNestedSheets buttonStyle="bordered" testId="open-sheet-nested"
+                        button "Fitted sheet" press=openFittedScreen buttonStyle="bordered" testId="open-sheet-fitted"
                         button "Form sheet" press=openFormScreen buttonStyle="bordered" testId="open-sheet-form"
                         button "Page sheet" press=openPageScreen buttonStyle="bordered" testId="open-sheet-page"
                         button "Status bar" press=openStatusBar buttonStyle="bordered" testId="open-status-bar"

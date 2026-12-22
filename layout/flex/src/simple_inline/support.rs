@@ -202,8 +202,8 @@ impl SimpleItem {
     // The leaf's min-content width is not measured yet: `nat_min_w` is zero and
     // `min_content_main` holds no automatic minimum until a shrinking line fills it.
     item_flag!(obs_flags, 3, min_deferred, set_min_deferred);
-    // A content-sized item laid out at its maximum: its flex base size, which a shrinking
-    // line weighs, is unknown.
+    // A content-sized item held at its maximum: its flex base size is unknown. A shrinking
+    // line that weighs it declines; a growing one freezes it (CSS Flexbox 1 §9.7 step 2).
     item_flag!(obs_flags, 4, base_clamped, set_base_clamped);
     // A content-sized item whose subtree reads its main size once that size is definite:
     // its probe resolved those lengths against an indefinite size, so it is laid out again.
@@ -384,7 +384,7 @@ pub(super) fn resolve_line_flex(
         let f = factor(if growing { it.grow } else { it.shrink });
         let frozen = f == 0.
             || if growing {
-                it.base > it.hypothetical
+                it.base > it.hypothetical || it.base_clamped()
             } else {
                 it.base < it.hypothetical
             };

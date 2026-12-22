@@ -4799,6 +4799,11 @@ dismissal against the picker window itself.
     replace a task marker. Keep the selection and restore the full
     source, including check marks, on undo. Reuse the field's
     captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
+  - Offer **Increase indent** and **Decrease indent** on Format.
+    Apply the shared indentation command to the lines touched by the
+    selection. Keep Tab for focus navigation. [Check both directions
+    and undo](../host/windows/editor/tests/tsf.rs) on a partial
+    selection across checked and unchecked tasks.
   - In Markdown documents, add next and previous heading to Search.
     Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
     its line and wrap once. Ignore key repeats. Use the [shared heading

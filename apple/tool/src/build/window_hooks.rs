@@ -1071,16 +1071,12 @@ public func exactUIKitGroupedInsets(
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }
-        if self.field && self.scroll {
-            out.push_str(
-                r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
-  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
-}
-"#,
-            );
-        }
         if self.field || self.fold_env || self.native_views {
             swift_sources! { out;
+                self.field && self.scroll && self.viewport => [r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
+  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
+}
+"#];
                 self.keyboard_geometry => [r#"@MainActor func prepareKeyboardHost(_ screen: ScreenController) {
   KeyboardHost.ensure(on: screen) { view in
     guard let session = view.session else { return }
