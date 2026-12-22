@@ -62,6 +62,7 @@ impl Sources for Document {
     const ROOT_GRID: Option<&'static str> = super::ROOT_GRID;
     const TEXT_EXPORT: bool = true;
     const INPUTS: usize = super::INPUTS;
+    const FIND_KEYS: bool = super::FIND_KEYS;
     const CTRL_ENTER: Option<(&'static str, &'static str)> = super::CTRL_ENTER;
     const NAMES: &'static [&'static str] = super::SOURCES;
     const MANIFEST: Option<&'static str> = Some(super::MANIFEST);

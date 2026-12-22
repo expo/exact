@@ -180,8 +180,9 @@ Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
 When neither slider has focus, Left and Right skip ten seconds.
-The timeline and buttons work while paused too. Player
-aims for the start or the last full second near the ends. The decoder
+Each skip starts from the time on the screen, even if the decoder
+is still catching up. The timeline and buttons work while paused too.
+Player aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
@@ -275,8 +276,9 @@ the absolute position in seconds. Leave the control unavailable until
 a positive duration arrives. A seek never starts playback. The position
 reported by `timeupdate` can move backward after a seek. After the last
 pending seek lands, expect a position even if the displayed second
-did not change. Player keeps just the latest timeline adjustment while
-waiting for this event.
+did not change. Player keeps the latest target while waiting for this
+event. Use the displayed target for relative skips so that two quick
+presses advance twice.
 
 ```text
   action back:
@@ -574,7 +576,9 @@ whole conversation, including text beyond the previews. It ignores
 case. The count beside the field is the number of matching messages.
 Above the selected message, see a passage and its position among the
 matches in that message. Press Enter in the field or choose **Next**
-to see the next passage. At the last match, both wrap to the first.
+to see the next passage within this message. Press F3 to continue
+through all matching messages or Shift+F3 to go back, even while
+typing in Search. Both directions wrap within the current results.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -644,6 +648,17 @@ Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To select a rectangle, click one corner and Shift-click the other.
+Keep holding Shift to move the second corner with a click or arrow
+key. Press Escape to keep only the active cell. After Find or
+**Go to**, Escape returns to your previous selection instead.
+
+To select by address, press Ctrl+F, type `D2` or `B2:D4` and choose
+**Go to**. With the keyboard, press Tab and then Enter. The last
+cell in the address becomes active, even when you enter a range in
+reverse. Both ends must be in the table. Press Escape in the grid
+to return. Pressing Enter in Find still searches for the text.
+
 To find a formula, start with the grid in [Market.tsv](../../apps/sheet/Market.tsv).
 Press F5 to show formulas. Press Ctrl+F, type `b2*` and press Enter.
 D2 should be selected. Find searches the text shown in cells, including
@@ -655,9 +670,10 @@ after a miss. F3 and Shift+F3 also work in either editor. While an
 input method is composing text, finish the composition first.
 
 Escape in the grid restores the selection you had before searching.
-If you had a draft, **Back to** also takes you there. Click a cell or
-move with the arrows to choose a new destination. Only applying the
-draft changes the table.
+If you had a draft, **Back to** also takes you there. Extending the
+range with Shift keeps the draft at its original cell. Click a cell
+or move with the arrows without Shift to choose a new destination.
+Only applying the draft changes the table.
 
 To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
 Select B2 and hold Shift while pressing Down four times. Choose
@@ -723,7 +739,9 @@ Fill down copies the top row of the selection into the rows below.
 It works in either selection direction and across columns, including
 columns outside the view. Empty cells clear the cells below them.
 In formulas, `A2` and `$A2` advance by one row per step. `A$2` and
-`$A$2` stay fixed. A reference beyond the table gives `#REF!`.
+`$A$2` stay fixed. For example, filling `=SUM(C1000:E1000)` down
+one row gives `=SUM(C1001:E1001)`. A reference beyond the table
+gives `#REF!`.
 The command leaves the input alone. Press Ctrl+Z once to undo the fill.
 
 For a monthly forecast, put the months across row 1, quantities in row 2
@@ -993,8 +1011,20 @@ units. A KiB is 1,024 bytes. For a range of files, the count includes
 a combined size, rounded once. A folder or unavailable item in the
 range hides the total. Refresh the page to check for size changes.
 
-To copy a list of names, select a row with an arrow. Hold Shift and
-press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+To copy a list of names, click a file or select a row with an arrow.
+Hold Shift and click the last row. A folder joins the selection
+without opening. Keep holding Shift and click another row to move
+the same end, or press Up, Down, Home or End.
+
+Ctrl-click to add or remove a single row. Ctrl+Shift-click adds
+the rows from the anchor through the clicked row. Ctrl-click
+sets the anchor to the active row.
+Use Ctrl+Shift with Up, Down, Home or End to add rows from the
+keyboard. Shift alone starts a range from the anchor and drops
+any other rows. Removing the active row makes the first remaining
+row active. Toggling individual rows requires a pointer.
+
+Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
 choose **Copy names** or press Ctrl+C. Paste into a text editor to
 see one name per line in list order. Clipboard history can keep a
@@ -1063,6 +1093,15 @@ arrows can share a frame, even when they change direction. In Sheet,
 three Rights and a Down from A1 select D2. With the grid focused,
 Home or End can also pair with one arrow. A field, a competing
 shortcut, a focus change or a request ends the sequence.
+
+For horizontal movement without a grid, enable `paired-arrows` and set
+`Sources::ROOT_HORIZONTAL` to true. [Player](../../apps/player/app.contract)
+handles plain Left and Right in a single permanent root listener. Check
+the modifiers and repeat flag, update the target synchronously and call
+`preventDefault()` for each handled step. Keep the same navigation
+scope and focus throughout, including when nothing has focus. Leave
+shortcut bindings off those two keys. A focused slider takes its own
+steps. Up to four adjacent key presses can share one frame.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -1155,6 +1194,25 @@ must assign the argument directly to the bound state, before any reset.
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
 
+For one permanent single-line search field, set `inputmode="search"`
+and `const FIND_KEYS: bool = true;` in the display's `Sources`
+implementation. Leave `PICKER_SHORTCUT` unset. Handle F3 in Contract
+`keydown` and use `event.shiftKey` for direction as in
+[Chat history](../../apps/chat/app.contract). Move the result cursor
+without setting focus. This keeps the caret in Search. The text
+service gets the key first. A change of focus or draft revision
+cancels a pending command.
+
+For a primary click, a `press` action can take a `MouseEvent` after
+its bound arguments. In [Files](../../apps/files/app.contract),
+`press=choose(item, i)` calls
+`action choose(item: Entry, index: number, event: MouseEvent)`.
+Use `event.shiftKey` to extend the selection and `event.ctrlKey`
+to add or remove rows. The other modifiers are `altKey` and `metaKey`.
+`clientX` and `clientY` locate the release in layout pixels from
+the top left of the client area. Keyboard activation supplies false
+modifiers and zero coordinates. Windows does not supply a click count.
+
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
 Give each field its own string and input action. Place both in fixed,
@@ -1180,8 +1238,10 @@ line breaks. A button's `aria-keyshortcuts` applies across the window.
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
-action. After assigning the input, you can set other local states to
-number, boolean or string literals. Keep those states transient.
+action. After assigning the input, you can reset other transient
+state with number, boolean or string literals or an empty list.
+For example, Files clears selected keys with `subset = []`.
+Write the reset directly. Calls and computed lists are rejected.
 
 Windows runs your input action for each edit in order. During fast
 typing it can draw the result of several edits together. Enter and
@@ -1254,11 +1314,16 @@ two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
 
 Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
 Pick a local folder of Markdown notes. Notes reads only the top level.
-It lists names in order and accepts up to 32 entries with a `.md`
-extension, including `.MD`. If there are more entries or no readable
-notes, use **Choose files** to pick individual notes. You can also
-start with individual files by pressing Ctrl+Shift+F in the editor
-or choosing **Search → Find in notes**.
+With up to 32 Markdown names (including `.MD`), you can search
+names and saved text. In a larger folder, search names only.
+Press Enter to review the selected name, then Enter again to open
+the current file with that name. It may have changed since you
+chose the folder. The list fits up to 8,192 names and 1 MiB of
+UTF-8 including four bytes per name.
+
+Use **Choose files** to search the text of up to 32 individual
+notes in a larger folder. From the editor, press Ctrl+Shift+F or
+choose **Search → Find in notes** to start with individual files.
 
 To start a note from the folder results, press Ctrl+N or choose
 **New note**. This also works in an empty folder. The command is
@@ -1267,25 +1332,27 @@ closes. Check the folder in the save dialog and choose an unused
 name. Cancelling leaves the folder unchanged.
 
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
-or `.\Notes.exe --find-notes` for individual files. Either way, search
+or `.\Notes.exe --find-notes` for individual files. Text search
 reads saved copies once. It skips unreadable files, invalid UTF-8
-and files over 16 KiB. Close the search window and repeat to pick up
-changes on disk.
+and files over 16 KiB. In a larger folder, name search reads no text
+until you open one file. That file can use the full 16 MiB editor
+limit. Both limits include any UTF-8 byte order mark. Repeat the
+search to refresh the list.
 
 Press Ctrl+F and type part of a name or a phrase on one line. Press
 Enter in the search field to move to the results. Use Up, Down, Home
 and End. Press Enter again to open the first matching line, or the
 start of the file for a name match.
 
-To read the saved copy first, choose **Preview** or press Ctrl+R
+In text search, choose **Preview** or press Ctrl+R
 from the results. Left and Right visit matches in this note. Page Up
 and Page Down scroll the text without changing the chosen match.
 Press Escape to return to the results with that line selected.
 Editing the search starts over at the first result.
 
-**Open note** in either view starts the editor at the chosen line.
-An open editor keeps its lock. If another window holds the lock or
-the file changed, the search closes without opening a replacement.
+From a text result or preview, **Open note** starts the editor
+at the chosen line. If another editor holds the lock or the file
+changed, the search closes without opening a replacement.
 Close the other editor and search again.
 
 The optional `note-search` feature packages the
@@ -1324,6 +1391,11 @@ A dot before the file name means a save is pending. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
+
+Folder search skips the temporary files from a save. A `.md.pending`
+file may be incomplete. If Notes reports another edit in a
+`.md.previous` file, close the editor and copy that file to an
+unused `.md` name to compare the versions.
 
 To start another version, choose **File → Save As** or press
 Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
