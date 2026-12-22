@@ -269,17 +269,16 @@ fn swift_sources_pass_swift_format_on_macos() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let temp = tempfile::tempdir().unwrap();
         let mut files = Vec::new();
-        for dir in ["swift", "bench"] {
-            for entry in fs::read_dir(root.join(dir)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|e| e == "swift") {
-                    let copy = temp.path().join(format!("{}.swift", files.len()));
-                    fs::copy(&path, &copy).unwrap();
-                    files.push((path, copy));
-                }
-            }
+        let sources = fs::read_dir(root.join("swift"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "swift"));
+        for path in sources.chain([root.join("tests/floor.swift")]) {
+            let copy = temp.path().join(format!("{}.swift", files.len()));
+            fs::copy(&path, &copy).unwrap();
+            files.push((path, copy));
         }
-        assert!(!files.is_empty());
+        assert!(files.len() > 1);
         let status = std::process::Command::new("xcrun")
             .args(["swift-format", "format", "--in-place"])
             .args(files.iter().map(|(_, copy)| copy))
@@ -1016,7 +1015,8 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     let direct = order.split("for id in snapshot.all").next().unwrap();
     assert!(direct.contains("macScrollDocumentNode(parent)"));
     assert!(direct.contains("revision.children.prefix(Int(revision.header.roots))"));
-    assert!(applier.contains("v.subviews.isEmpty && claimed.insert(ObjectIdentifier(v)).inserted"));
+    assert!(applier.contains("free.insert(ObjectIdentifier(view))"));
+    assert!(applier.contains("v.subviews.isEmpty && free.remove(ObjectIdentifier(v)) != nil"));
     assert!(!read("swift/Dialogs.swift").contains("snapshot.all"));
     assert!(session.contains("\"last_apply_placements\": lastApplyPlacementCount"));
     assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));

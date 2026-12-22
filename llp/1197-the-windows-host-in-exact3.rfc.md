@@ -530,6 +530,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   guarantee. Keep operations that need a warning across restarts
   on their own path under LLP 1231.000 D16.
   Show the selected model and the draft before asking for confirmation.
+  Focus the messages on review. Reset their scroll position when
+  the reader adds or removes the prior pair. Escape returns to the
+  draft without sending. Key **Send once** by the review revision.
+  Changing the pair, streaming or taskbar flash cancels a held press.
+  [Check the outgoing messages and keyboard navigation](../host/windows/tests/loopback.rs).
   Editing cancels review. Start each review with just the new user
   message. Allow one explicit addition of the last complete exchange
   with the selected model. Show the prior question, assistant reply
@@ -581,7 +586,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   preview. Apply the same file limits to that pair. Require a new
   save press after changing the selection. [Check the saved messages
   and an oversized latest reply](../host/windows/tests/loopback.rs).
-  Reopening the preview starts with all retained pairs.
+  Put the messages in the tab order. Escape cancels the preview
+  and returns focus to **Export chat**. Reopening the preview starts
+  with all retained pairs.
   Cancel the preview on edit or model change. Prepare the
   [offline conversation](../apps/local-chat/app.ts) on the verified
   script worker while the preview is open. Keep the GET and POST on
@@ -907,10 +914,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
   - Offer to sum two or more selected cells in one column or row.
     Name the destination immediately below or to the right. Require
-    empty source text there and an empty draft. Keep fill, copy and
-    revision warnings visible. Insert the formula as one undoable
-    edit and reveal its cell. [Check both directions and a late
+    an empty draft. Within the table, require an empty destination.
+    At an edge, offer to add one row or column under the paste limits.
+    Keep fill, copy and revision warnings visible. A change of range
+    or destination requires a fresh press. Insert the formula and
+    any added cells as one edit. Reveal the selected row after the
+    new dimensions arrive. Undo returns to the adjacent source cell
+    when removing a row or column. [Check both directions and a late
     click after typing](../host/windows/tests/sheet/history.rs).
+    [Check the new edge, size limits and a change of selection during
+    a press](../host/windows/tests/sheet/find.rs).
   - Within one calculation, retain at most one completed summary
     per pair of column endpoints. Reuse it for an equal rectangle
     or extend it down from the same first row. Visit new cells in
@@ -5153,6 +5166,12 @@ to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
+
+In lists of notes, files, tracks, messages and models, author
+`text-align="start"` on the button that contains the row. This
+keeps titles and excerpts aligned when labels inherit the button's
+default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
+after loading the folder.
 
 Keep up to 32 recent DirectWrite layouts per window for labels of at most
 256 UTF-8 bytes each. A scroll can reuse a label when the source text,
