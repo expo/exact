@@ -618,6 +618,17 @@ The list keeps stable message numbers across filters. Enable
 to bring an offscreen row into view. Use a fixed row height for exact
 placement. The host uses estimates until it measures other rows.
 
+To move keyboard focus to a virtualized row, give its button a
+unique id that matches the string key. Reveal the row first.
+
+```text
+    scrollIntoView("entries", item.id, block="nearest")
+    focus(item.id)
+```
+
+When the button mounts, the display tries the focus request once
+more. Scrolling elsewhere or moving focus cancels the request.
+
 ## Calculate a table
 
 [Sheet](../../apps/sheet/app.contract) opens a local TSV or CSV file.
