@@ -206,6 +206,25 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let url = URL(string: direct + "/0")!
     let pixels = CGSize(width: 40, height: 20)
     var cancelled = 0
+    // A disk hit can reach main between the last cancellation and its posted check.
+    let sample = try Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("sample.png"))
+    for stale in [false, true] {
+      let saved = URL(string: prefix + (stale ? "/stale-gap" : "/fresh-gap"))!
+      let response = HTTPURLResponse(
+        url: saved, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"]
+      )
+      loader.diskCache.storeSync(saved, response: response, data: sample)
+      guard let entry = loader.diskCache.lookup(saved) else { throw URLError(.cannotOpenFile) }
+      let waiting = ImageLoader.Flight()
+      loader.flights[saved] = waiting
+      let leaving = loader.load(saved, pixels: pixels, fit: 2) { _ in cancelled += 1 }
+      loader.cancel(saved, leaving)
+      loader.acceptHit(saved, waiting, entry, stale: stale)
+      guard loader.flights[saved] == nil else {
+        throw NSError(domain: "an empty disk hit stranded the next subscriber", code: 1)
+      }
+      try await load(saved)
+    }
     let ticket = loader.load(url, pixels: pixels, fit: 2) { _ in cancelled += 1 }
     try awaitRequests(direct, count: 1)
     loader.cancel(url, ticket)
