@@ -174,17 +174,35 @@ impl Port {
         let Some(field) = self.controls().find(|c| c.hwnd.0 == msg.hwnd) else {
             return Ok(false);
         };
-        #[cfg(feature = "paired-fields")]
-        let shortcut = if msg.message == WM_KEYDOWN
-            && self.children[1].get().is_some()
-            && matches!(VIRTUAL_KEY(msg.wParam as u16), VK_F | VK_F3 | VK_ESCAPE)
-            && !field.store().is_composing()
-        {
+        #[cfg(any(feature = "picker-result", feature = "paired-fields"))]
+        let eligible = self.children.get(1).is_some_and(|c| c.get().is_some())
+            && matches!(VIRTUAL_KEY(msg.wParam as u16), VK_F | VK_F3 | VK_ESCAPE);
+        #[cfg(feature = "picker-result")]
+        let eligible = eligible
+            || self
+                .targets
+                .picker
+                .is_some_and(|(letter, _)| msg.wParam == letter.to_ascii_uppercase() as usize);
+        #[cfg(any(feature = "picker-result", feature = "paired-fields"))]
+        let shortcut = if msg.message == WM_KEYDOWN && eligible && !field.store().is_composing() {
             let held = super::modifiers();
             super::keys::name(msg.message, msg.wParam as u16, held).and_then(|name| {
                 self.targets
                     .field_shortcut(field.id, name, held, msg.lParam & (1 << 30) != 0)
             })
+        } else {
+            None
+        };
+        // A text service may end composition without consuming the key.
+        let find = if self.find_keys
+            && msg.message == WM_KEYDOWN
+            && msg.wParam == usize::from(VK_F3.0)
+            && msg.lParam & (1 << 30) == 0
+            && msg.lParam as u16 == 1
+            && field.store().submit_target().is_some()
+        {
+            let held = super::modifiers();
+            (!held.control && !held.alt && !held.meta).then_some((held.shift, field.revision.get()))
         } else {
             None
         };
@@ -200,7 +218,15 @@ impl Port {
         )? {
             return Ok(true);
         }
-        #[cfg(feature = "paired-fields")]
+        if let Some((back, shown)) = find {
+            if field.prepare_command(self)? {
+                if let Some((id, revision)) = field.store().submit_target() {
+                    self.post_field(self.targets.find_again(id, shown, revision, back))?;
+                }
+            }
+            return Ok(true);
+        }
+        #[cfg(any(feature = "picker-result", feature = "paired-fields"))]
         if let Some(message) = shortcut {
             if field.prepare_command(self)? {
                 self.post_field(message)?;

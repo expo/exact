@@ -228,3 +228,22 @@ fn seeded_title_keeps_clear_of_back_without_drifting() {
     assert_eq!(title(140), Rect::new(80, 0, 60, LINE_HEIGHT));
     assert!(title(80).is_empty());
 }
+
+#[test]
+fn seeded_ground_owns_the_received_pixels() {
+    let pixels = vec![34, 51, 68, 255, 17, 34, 51, 255];
+    let source = pixels.as_ptr();
+    let Ground::Image(image) = Ground::new(Background::Pixels(pixels), (2, 1)).unwrap() else {
+        panic!("different colors require an image");
+    };
+    image
+        .with_data(|data| assert_eq!(data.as_ptr(), source))
+        .unwrap();
+    let solid = Background::Pixels(vec![80, 90, 100, 255]);
+    assert!(matches!(
+        Ground::new(solid, (2, 1)),
+        Ok(Ground::Solid([80, 90, 100, 255]))
+    ));
+    let short = Background::Pixels(vec![1; 7]);
+    assert!(Ground::new(short, (2, 1)).is_err());
+}

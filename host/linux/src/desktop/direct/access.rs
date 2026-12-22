@@ -303,18 +303,12 @@ impl Model {
             .as_ref()
             .and_then(|b| b.requests.try_recv().ok())
         {
-            // Reconcile row identities before resolving a request from a previous
-            // viewport. A button that has scrolled out cannot accept the action.
-            if self.dirty || self.access_deadline().is_some() {
+            // Activation needs the tree for the current frame. Reconcile pending
+            // row changes before resolving an action by its original identity.
+            if request.is_none() || self.dirty || self.access_deadline().is_some() {
                 self.publish_access(false);
             }
-            let Some(r) = request else {
-                self.passive_scroll = false;
-                if self.frame.size != (0, 0) {
-                    self.dirty = true;
-                }
-                continue;
-            };
+            let Some(r) = request else { continue };
             if r.target_tree != TreeId::ROOT {
                 continue;
             }
@@ -342,10 +336,8 @@ impl Model {
                     self.keyboard_focus = true;
                     self.focus(Some(hit));
                     if let Some(e) = self.editor.as_mut().filter(|e| e.target == t) {
-                        e.cancel_mark();
-                        e.anchor = anchor;
-                        e.cursor = cursor;
-                        self.dirty = true;
+                        self.dirty |= e.cancel_mark();
+                        self.dirty |= e.select(anchor, cursor);
                     }
                 }
                 (Request::Focus, _, _) => {

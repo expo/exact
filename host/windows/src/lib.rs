@@ -233,13 +233,19 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
     const ROOT_ARROWS: bool = false;
-    /// A permanent root moves one grid cursor synchronously. Use the
-    /// focus target's id to pair Home or End with an arrow in this grid.
+    /// A permanent root handles plain Left and Right synchronously.
+    /// Each step must preserve focus and the navigation scope.
+    #[cfg(feature = "paired-arrows")]
+    const ROOT_HORIZONTAL: bool = false;
+    /// A permanent root moves one grid cursor synchronously. Name its
+    /// focus target to group plain arrows or pair Home or End with one arrow.
     #[cfg(feature = "paired-arrows")]
     const ROOT_GRID: Option<&'static str> = None;
     /// Open a confirmed folder in a new window. Runs on a worker thread.
     #[cfg(feature = "folder-drop")]
     const OPEN_FOLDER: Option<fn(&std::path::Path) -> Result<(), String>> = None;
+    /// One unshifted Ctrl+letter and the only picker result it may return.
+    const PICKER_SHORTCUT: Option<&'static (char, &'static str)> = None;
     const NAMES: &'static [&'static str];
     /// Root state for consent and root derive for successful completion.
     #[cfg(feature = "post-attention")]
@@ -264,6 +270,12 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Number of permanent native editors. Two requires paired-fields.
     #[cfg(feature = "fields")]
     const INPUTS: usize = Self::SINGLE_INPUT as usize;
+    /// Offer F3 and Shift+F3 to the root from one permanent search input.
+    #[cfg(feature = "fields")]
+    const FIND_KEYS: bool = false;
+    /// Bind Ctrl+Enter in one textarea to a button by their Contract ids.
+    #[cfg(feature = "fields")]
+    const CTRL_ENTER: Option<(&'static str, &'static str)> = None;
     /// Route Windows play, pause, toggle, previous and next commands to this audio window.
     #[cfg(feature = "player")]
     const MEDIA_KEYS: bool = false;
@@ -467,21 +479,7 @@ impl Program {
 
     fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
         #[cfg(feature = "paired-arrows")]
-        if C::ROOT_ARROWS || C::ROOT_GRID.is_some() {
-            let key = exact_plan::EventKind::Key;
-            let mut listeners = exact_core_plan::native_tables::listeners(&plan, key);
-            if !listeners.next().is_some_and(|(_, node)| {
-                node.parent.is_none()
-                    && node.arm.is_none()
-                    && node.node_type == NodeType::View as u8
-            }) || listeners.next().is_some()
-                || plan.handlers.iter().filter(|h| h.event == key).count() != 1
-            {
-                return Err(
-                    "Root arrows need one keydown listener on a permanent root view".into(),
-                );
-            }
-        }
+        wheel::check_arrows::<C>(&plan)?;
         #[cfg(feature = "picture-preview")]
         let pictures = !C::NAMES.is_empty() && _calls.preview().is_some();
         #[cfg(not(feature = "picture-preview"))]
@@ -746,6 +744,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(feature = "picker-result")]
+    picker: Option<&'static (char, &'static str)>,
     #[cfg(all(windows, feature = "post-attention"))]
     attention: Option<Arc<std::sync::Mutex<win32::attention::Attention>>>,
     #[cfg(all(windows, feature = "player"))]
@@ -782,6 +782,9 @@ pub struct Message {
     window: Targets,
     version: u64,
 }
+
+#[cfg(feature = "picker-result")]
+mod picker;
 
 impl Targets {
     pub fn capture(&self, input: Input) -> Message {
@@ -925,7 +928,12 @@ impl<C: Sources> Display<C> {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let program = Program::checked(plan, "/", &calls)?;
-        Self::start(&program, calls, pixels, dpi, Targets::default(), wake)
+        let targets = Targets {
+            #[cfg(feature = "picker-result")]
+            picker: C::PICKER_SHORTCUT,
+            ..Default::default()
+        };
+        Self::start(&program, calls, pixels, dpi, targets, wake)
     }
 
     fn start(

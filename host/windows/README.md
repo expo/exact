@@ -149,10 +149,13 @@ and blocks new writers until you close it. Renaming a file or putting a
 different file at the same path leaves playback on the original file.
 Avoid junctions, symbolic links and files stored only in the cloud.
 
-To open a saved order, choose one UTF-8 `.m3u8` file **together with**
-all the tracks it lists. In the picker, hold Ctrl to add individual
-files. The playlist only orders the selected tracks. In PowerShell,
-pass the tracks and playlist in any order.
+To open a saved order, choose one UTF-8 `.m3u8` file. Review the track
+names, then press Ctrl+O or click **Choose tracks**. In the next picker,
+select all the listed files. Hold Ctrl to add individual files.
+Player reads only the files you select and starts paused.
+
+To skip review, select the playlist and its tracks together. In
+PowerShell, pass the tracks and playlist in any order.
 
 ```powershell
 .\target\release\exact-player.exe Morning.wav Evening.mp3 Mix.m3u8
@@ -177,8 +180,9 @@ Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
 When neither slider has focus, Left and Right skip ten seconds.
-The timeline and buttons work while paused too. Player
-aims for the start or the last full second near the ends. The decoder
+Each skip starts from the time on the screen, even if the decoder
+is still catching up. The timeline and buttons work while paused too.
+Player aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
@@ -224,7 +228,7 @@ order.
 
 To keep this order, choose **Save playlist** and enter a new
 `.m3u8` name. Only the filenames in their current order go into the
-file. To reopen, select the new playlist and its tracks together.
+file. To reopen, choose the new playlist and select its tracks.
 If the tracks have duplicate names or a filename the playlist cannot
 represent, you can still play them. Use unique, plain filenames to
 enable saving. Close the window to discard unsaved changes.
@@ -272,8 +276,9 @@ the absolute position in seconds. Leave the control unavailable until
 a positive duration arrives. A seek never starts playback. The position
 reported by `timeupdate` can move backward after a seek. After the last
 pending seek lands, expect a position even if the displayed second
-did not change. Player keeps just the latest timeline adjustment while
-waiting for this event.
+did not change. Player keeps the latest target while waiting for this
+event. Use the displayed target for relative skips so that two quick
+presses advance twice.
 
 ```text
   action back:
@@ -376,10 +381,15 @@ When the first part fits, new lines stay in view as the answer grows.
 Scroll up to read earlier lines. Return to the bottom or focus the
 reply and press End to follow again. A long first part opens at the top.
 
-After a complete reply, choose **New message** to clear the sent
-text and focus the editor. Ctrl+Z restores it. The exchange stays
-visible. This action disappears if you edit the draft, browse an
-earlier reply or start another review.
+After a complete reply, choose **New message** in the reading pane.
+This clears the sent text and focuses the editor. Ctrl+Z restores
+the text. The exchange stays visible. The command disappears if
+you edit the draft, browse an earlier reply or start another review.
+
+To revise a past question, select it in **History** and choose
+**Read question**, then **Use in draft**. The draft must be empty
+or still hold the untouched message from the latest complete exchange.
+Ctrl+Z restores the draft. Reusing a question sends nothing.
 
 For a follow-up, write a new message and choose **Review**, then
 **Include previous exchange**. Check the three messages in order.
@@ -566,7 +576,9 @@ whole conversation, including text beyond the previews. It ignores
 case. The count beside the field is the number of matching messages.
 Above the selected message, see a passage and its position among the
 matches in that message. Press Enter in the field or choose **Next**
-to see the next passage. At the last match, both wrap to the first.
+to see the next passage within this message. Press F3 to continue
+through all matching messages or Shift+F3 to go back, even while
+typing in Search. Both directions wrap within the current results.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -631,8 +643,8 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 
 Choose one local TSV or CSV file, or pass its path at launch.
 For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
-Select B2 and enter `=20+20` in **New value or formula**. Press Tab
-and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
+Select B2 and enter `=20+20` in **New value or formula**. Press
+Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
@@ -673,7 +685,9 @@ Inside the input, Delete edits the draft.
 
 To change one number in a formula, select D2 and press F2 or click
 **Edit**. The draft now shows `=B2*C2`. Type `+1` at the end. Press
-Tab and Enter to apply the change. The selected cell changes only
+Ctrl+Enter in the draft to apply it and return to the grid. Enter
+alone starts another row. Use the buttons to clear a cell, apply
+only whitespace or expand the table. The selected cell changes only
 when you apply the draft. To load another cell, first apply or clear
 any different text you typed. In the grid, Escape reduces a range
 to one cell.
@@ -759,7 +773,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 512 rows, 26 columns and
+one step. The table must still fit in 1,024 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -834,10 +848,11 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 512 rows, 26 columns and 6,144 cells.
+The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
 Count every row at the width of the widest row. A table can span
-12 columns at 512 rows or all 26 columns at 236 rows. Press End to
-reach the last cell even when its column starts outside the view.
+six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
+at 236 rows. Press End to reach the last cell even when its column
+starts outside the view.
 Omit null characters. The original file stays unchanged.
 Each change recalculates every formula. For example, if you edit
 K512 and the first formula is in L512, the worker returns just row
@@ -950,7 +965,12 @@ Each result shows the first matching line number and an excerpt.
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
 Preview reads the file again, so its contents may have changed.
-Press Enter in the field to switch back to searching names.
+Choose **Expand** or press Ctrl+Enter to jump to the first line
+that still matches. Press F3 or Shift+F3 to move between matching
+lines in this copy. Both wrap. A line with several matches counts
+once. If the phrase is gone, the reader shows the current text
+and says so. Escape returns to the list. Press Enter in the field
+to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
@@ -1038,13 +1058,24 @@ step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
-the id of its focus target. [Sheet](../../apps/sheet/app.contract)
-uses `selection`. Its root updates the cursor synchronously, so
-End followed by Left selects the cell beside the last one even
-when both keys arrive on the same frame. Each handler must keep
-the same grid and focus target. The display checks the queue once.
-It can take two identical arrows or Home or End followed by an
-arrow. A field or a competing shortcut keeps ordinary dispatch.
+the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
+uses `selection`. Update the cursor synchronously in the root
+handler, focus the target and call `preventDefault()` on every
+move. With no focus yet, the first arrow can establish it if the
+display shows just one eligible target. Up to four adjacent plain
+arrows can share a frame, even when they change direction. In Sheet,
+three Rights and a Down from A1 select D2. With the grid focused,
+Home or End can also pair with one arrow. A field, a competing
+shortcut, a focus change or a request ends the sequence.
+
+For horizontal movement without a grid, enable `paired-arrows` and set
+`Sources::ROOT_HORIZONTAL` to true. [Player](../../apps/player/app.contract)
+handles plain Left and Right in a single permanent root listener. Check
+the modifiers and repeat flag, update the target synchronously and call
+`preventDefault()` for each handled step. Keep the same navigation
+scope and focus throughout, including when nothing has focus. Leave
+shortcut bindings off those two keys. A focused slider takes its own
+steps. Up to four adjacent key presses can share one frame.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -1137,6 +1168,15 @@ must assign the argument directly to the bound state, before any reset.
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
 
+For one permanent single-line search field, set `inputmode="search"`
+and `const FIND_KEYS: bool = true;` in the display's `Sources`
+implementation. Leave `PICKER_SHORTCUT` unset. Handle F3 in Contract
+`keydown` and use `event.shiftKey` for direction as in
+[Chat history](../../apps/chat/app.contract). Move the result cursor
+without setting focus. This keeps the caret in Search. The text
+service gets the key first. A change of focus or draft revision
+cancels a pending command.
+
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
 Give each field its own string and input action. Place both in fixed,
@@ -1144,6 +1184,20 @@ separate areas outside any scrolling or conditional content. Each
 keeps its own text selection and undo history. In
 [Sheet](../../apps/sheet/app.contract), Enter in the single-line
 Find field runs a search without editing the multiline draft.
+
+To give one textarea a Ctrl+Enter command, set the following constant
+in `Sources`. The first id names the textarea. The second names a
+button with a press action.
+
+```rust
+const CTRL_ENTER: Option<(&'static str, &'static str)> = Some(("draft", "commit"));
+```
+
+Use Contract `id` on both controls. Assign the button id only while
+the action is appropriate. For example, Sheet removes the binding
+when the draft becomes empty. The key acts only in the named editor
+and requires a single enabled target. It leaves Enter available for
+line breaks. A button's `aria-keyshortcuts` applies across the window.
 
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
@@ -1228,6 +1282,12 @@ notes, use **Choose files** to pick individual notes. You can also
 start with individual files by pressing Ctrl+Shift+F in the editor
 or choosing **Search → Find in notes**.
 
+To start a note from the folder results, press Ctrl+N or choose
+**New note**. This also works in an empty folder. The command is
+available below 32 Markdown files, including skipped files. Search
+closes. Check the folder in the save dialog and choose an unused
+name. Cancelling leaves the folder unchanged.
+
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Either way, search
 reads saved copies once. It skips unreadable files, invalid UTF-8
@@ -1259,6 +1319,13 @@ the chosen key and call `close()`. Treat a missing result as cancellation.
 Validate the returned key against the original choices before using it.
 The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
 
+Pointer release, Enter and Space can return any offered key. To add
+one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
+letter and the only key the shortcut may return. In Notes the binding
+is `Some(&('n', "new"))`. The [New note button](../../apps/notes/document/search.contract)
+declares `aria-keyshortcuts="Control+N"` and returns `"new"`.
+A focused input and its text service get the key first.
+
 ### Edit and save
 
 Use UTF-8 with or without a byte order mark. Notes keeps an existing
@@ -1279,6 +1346,11 @@ A dot before the file name means a save is pending. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
+
+Folder search skips the temporary files from a save. A `.md.pending`
+file may be incomplete. If Notes reports another edit in a
+`.md.previous` file, close the editor and copy that file to an
+unused `.md` name to compare the versions.
 
 To start another version, choose **File → Save As** or press
 Ctrl+Shift+S. Give the note an unused `.md` name. Check the title
