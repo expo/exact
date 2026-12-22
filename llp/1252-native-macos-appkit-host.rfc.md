@@ -494,7 +494,10 @@ For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws t
 
 Check paragraph selection geometry on both delivery paths (LLP 1258.001
 D3.1). In `selection_commands_on_appkit`, expose just the middle of three
-lines. Select All must report all 12 UTF-16 units and one visible rectangle.
+lines. End the first line with a paragraph break and the second with a
+line separator (U+2028). TextKit can then lay out the hidden last line
+with the visible one. Select All must report all 12 UTF-16 units and
+one visible rectangle.
 Selecting the emoji on the hidden first line must report its two UTF-16
 units and no rectangles.
 

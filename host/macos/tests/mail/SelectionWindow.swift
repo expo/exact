@@ -138,7 +138,7 @@ extension ExactMacAppDelegate {
     excerpt.contentView.scroll(to: NSPoint(x: 0, y: 26))
     reader.textLayoutManager?.textViewportLayoutController.layoutViewport()
     reader.selectAll(nil)
-    until("read all") { text("reading") == "a🌊z\nmid\nend" }
+    until("read all") { text("reading") == "a🌊z\nmid\u{2028}end" }
     guard text("fragments") == "0:12:1" else {
       fatalError("expected only the middle line, got \(text("fragments") ?? "-")")
     }
