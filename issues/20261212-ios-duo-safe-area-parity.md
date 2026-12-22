@@ -189,6 +189,23 @@ UIKit at each sampled commit during both changes. Run
 `cargo test -p exact-apple-tool --test navigation_phase system_bars_follow -- --ignored`.
 Physical device checks remain open.
 
+## Controller insets on 2026-12-22 (C11, C41)
+
+Open Combinations → Controller insets. The page reads each controller by
+kind and displays its position and raw insets. In the three-entry fixture,
+navigation and tab are entries 2 and 3. The app also has a tab slot. On
+the iOS 27.2 SE simulator, More adds a second navigation controller.
+The nearest navigation controller was entry 2 and the tab controller was
+entry 5. Both top insets went from 20 points to zero and back. Their
+bottom insets stayed at 83 and zero respectively.
+
+On the Duo simulator the tab controller was entry 4. With the status bar
+hidden, its right inset changed from zero on the inner display to 84 on
+the cover and back to zero at 130 and 180 degrees. The navigation
+controller kept 84 points throughout. Check both controllers separately
+while folding. All four content edges and both pairs of layout probes
+held across the change. A device run remains open.
+
 ## Scroll Policies on 2026-12-18 (C40)
 
 Run `cargo test -p exact-apple-tool --test navigation_phase duo_scroll -- --include-ignored`.
