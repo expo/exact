@@ -1,4 +1,4 @@
-use super::{LayoutPan, SwiftFiles, SwiftHooks};
+use super::{SwiftFiles, SwiftHooks};
 use std::path::{Path, PathBuf};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
@@ -216,12 +216,11 @@ impl SwiftHooks {
         sources: &mut Vec<PathBuf>,
     ) {
         let root = crate::root();
-        sources.swift(self.layout_pan != LayoutPan::None, "transform/LayoutPan");
-        sources.swift(self.pan_selection, "transform/PanSelection");
-        sources.swift(
-            self.layout_pan == LayoutPan::Axis,
-            "transform/AxisLayoutPan",
-        );
+        if let Some(pan) = self.layout_pan {
+            sources.swift(true, "transform/LayoutPan");
+            sources.swift(pan.axis, "transform/AxisLayoutPan");
+            sources.swift(pan.selection, "transform/PanSelection");
+        }
         if self.ibex_carrier {
             header.push_str(IBEX_CARRIER_C_HEADER);
             sources.push(root.join("apple/swift/IbexCarrier.swift"));

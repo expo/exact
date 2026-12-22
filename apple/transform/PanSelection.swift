@@ -1,31 +1,25 @@
 import UIKit
 
-// Remember the touched input once. UIKit can select a word after touch-down
-// or take over a drag that the card has already started.
 @MainActor struct PanSelection {
+  // Capture the input at touch-down. A long press can change its range before the first move.
   private weak var input: UITextInput?
+  var active: Bool { input?.selectedTextRange?.isEmpty == false }
 
   init() {}
 
   init(_ pan: LayoutPan, at touched: UIView?) {
-    guard let handle = pan.view else { return }
+    let handle = pan.view
     var current = touched
     while let view = current, view !== handle {
-      if let text = view as? UITextView {
-        if text.isSelectable && !text.isEditable { input = text }
-        return
-      }
-      if let text = view as? UITextInput {
-        if view.interactions.contains(where: {
-          ($0 as? UITextInteraction)?.textInteractionMode == .nonEditable
-        }) {
-          input = text
-        }
-        return
-      }
       current = view.superview
+      guard let text = view as? UITextInput else { continue }
+      let readOnly =
+        (view as? UITextView).map { $0.isSelectable && !$0.isEditable }
+        ?? view.interactions.contains {
+          ($0 as? UITextInteraction)?.textInteractionMode == .nonEditable
+        }
+      if readOnly { input = text }
+      return
     }
   }
-
-  var active: Bool { input?.selectedTextRange?.isEmpty == false }
 }

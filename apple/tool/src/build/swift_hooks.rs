@@ -195,8 +195,6 @@ impl SwiftHooks {
     ) {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
-        self.pan_selection = self.layout_pan != LayoutPan::None
-            && (reloadable || exact_core_plan::uses_text_selection(plan));
         self.window_host = navigation;
         self.shortcuts = reloadable || selection::shortcuts(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -293,29 +291,22 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum LayoutPan {
-    #[default]
-    None,
-    Standard,
-    Axis,
+#[derive(Clone, Copy)]
+pub(super) struct LayoutPan {
+    axis: bool,
+    selection: bool,
 }
 
 impl LayoutPan {
-    pub(super) fn for_plan(plan: &exact_plan::Plan) -> Self {
+    pub(super) fn for_plan(plan: &exact_plan::Plan, reloadable: bool) -> Option<Self> {
         use exact_core_plan::presentation;
-        if !presentation::hears_pan(plan) {
-            return Self::None;
-        }
-        // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        if presentation::resolve(plan)
-            .iter()
-            .any(|(_, row)| row.touch & 6 == 6)
-        {
-            Self::Axis
-        } else {
-            Self::Standard
-        }
+        presentation::hears_pan(plan).then(|| Self {
+            // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
+            axis: presentation::resolve(plan)
+                .iter()
+                .any(|(_, row)| row.touch & 6 == 6),
+            selection: reloadable || exact_core_plan::uses_text_selection(plan),
+        })
     }
 }
 
@@ -446,8 +437,7 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     pub gestures: bool,
     pub gesture_commits: bool,
-    pub layout_pan: LayoutPan,
-    pub pan_selection: bool,
+    pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub account_view: bool,
     pub in_app_abi: bool,
@@ -968,7 +958,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func closeBoxShadowHost(_ view: SessionView) { view.detachBoxShadowHost() }\n"];
         }
         if self.transform {
-            gesture_hooks::emit_pan(out, self.layout_pan, self.pan_selection);
+            gesture_hooks::emit_pan(out, self.layout_pan);
             out.push_str(
                 "@MainActor @inline(__always) func applyTransformOnlyHook(_ view: SessionView, _ revision: SceneRevision, _ tables: UInt64, _ whole: Bool) -> Bool { view.tryApplyTransformOnly(revision, tables: tables, whole: whole) }\n\
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\

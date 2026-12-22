@@ -51,7 +51,7 @@ fn a_pan_without_styles_selects_input_and_the_uikit_scroll_policy() {
     let mut wired = String::new();
     SwiftHooks {
         transform: true,
-        layout_pan: LayoutPan::for_plan(&plan),
+        layout_pan: LayoutPan::for_plan(&plan, false),
         ..Default::default()
     }
     .emit(&mut wired);
@@ -121,10 +121,9 @@ fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
         .unwrap();
         let mut hooks = SwiftHooks {
             transform: crate::selection::uses_box_transforms(&plan),
-            layout_pan: LayoutPan::for_plan(&plan),
+            layout_pan: LayoutPan::for_plan(&plan, false),
             ..Default::default()
         };
-        hooks.configure_window_hosts(&plan, false, false, false, false, false);
         let mut sources = Vec::new();
         hooks.attach_optional_bridges(&crate::root(), false, &mut String::new(), &mut sources);
         let mut links = String::new();
