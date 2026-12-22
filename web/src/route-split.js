@@ -26,7 +26,7 @@ function routeSplitWidth(){
   return cw>0?cw:0;
 }
 function routeSplitCleanup(){if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}routeSplitHostEl=null;routeSplitMeasuredW=null;}
-/*split-resize{*/const routeSplitUserW=new Map();let routeSplitRail=null;
+/*split-resize{*/const routeSplitUserW=new Map(),routeSplitKept=new WeakMap();let routeSplitRail=null;
 function routeSplitStorageKey(name){return routeSplitKeyPrefix+(typeof routeEmbedStorageKey==='string'&&routeEmbedStorageKey?routeEmbedStorageKey+':':'')+name;}
 function routeSplitLoadW(name,defW){
   if(routeSplitUserW.has(name))return routeSplitUserW.get(name);
@@ -40,7 +40,8 @@ function routeSplitSaveW(name,w){
   try{localStorage.setItem(routeSplitStorageKey(name),String(Math.round(w)));}catch{}
 }
 function routeSplitRestore(node){
-  for(const [name,value]of node._splitWidths??[])node.style.setProperty(name,value);
+  const kept=routeSplitKept.get(node);
+  if(kept)for(const [name,value]of kept)node.style.setProperty(name,value);
 }
 function routeSplitClamp(pref,spec,w,otherSum){
   const lo=spec[2],hi=Math.max(lo,Math.min(spec[3],w-otherSum-240));
@@ -316,7 +317,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   routeSplitShown=routeSplitPanes.length>0;
   /*split-resize{*/if(host){
     for(const node of [host,...routeSplitNodes.keys()])
-      node._splitWidths=['--exact-col-offset','--exact-col-width','--exact-detail-offset'].map(name=>[name,node.style.getPropertyValue(name)]);
+      routeSplitKept.set(node,['--exact-col-offset','--exact-col-width','--exact-detail-offset'].map(name=>[name,node.style.getPropertyValue(name)]));
     routeSplitSyncRail(host,activeCols,w,fold,modal);
   }/*}else{*//*}split-resize*/
 }
