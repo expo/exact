@@ -167,12 +167,17 @@ function formula(
     if (!decimal.test(token)) throw "#ERROR!"
     return Number(token)
   }
+  function factor(depth: number, evaluate: boolean): number {
+    let value = atom(depth, evaluate)
+    while (take("%")) value /= 100
+    return value
+  }
   function product(depth: number, evaluate: boolean): number {
-    let n = atom(depth, evaluate)
+    let n = factor(depth, evaluate)
     while (true) {
-      if (take("*")) n *= atom(depth, evaluate)
+      if (take("*")) n *= factor(depth, evaluate)
       else if (take("/")) {
-        const d = atom(depth, evaluate)
+        const d = factor(depth, evaluate)
         if (evaluate && d === 0) throw "#DIV/0!"
         if (evaluate) n /= d
       } else return n

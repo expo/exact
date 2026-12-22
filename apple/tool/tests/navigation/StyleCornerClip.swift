@@ -53,7 +53,7 @@ struct ExactScenePaint {
   var bottom_left_y: Float = 0
 }
 enum SceneTable: UInt32 {
-  case scrollpolicy, chrome
+  case scrollpolicy, chrome, authored
   case paintorder, cliprect, slop, textcolour, paint
 }
 enum SceneFlag {
@@ -66,7 +66,11 @@ struct ExactSceneNode {
   var flags: UInt32
   var frame: CGRect
 }
+enum SceneRole { case none, list }
 final class Snapshot {
+  var routeChildren: [UInt32] = []
+  var list: UInt32?
+  func role(_ id: UInt32) -> SceneRole { id == list ? .list : .none }
   var policy: ExactSceneScrollPolicy?
   var nodes: [UInt32: ExactSceneNode] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
@@ -81,10 +85,13 @@ final class Snapshot {
     }
   }
   func parent(_ id: UInt32) -> Int64 { -1 }
-  func children(_ id: UInt32) -> [UInt32] { [] }
+  func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
 }
 final class SessionView: UIView {
   func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
+  var entryByNode: [UInt32: (node: UInt32, modal_group: UInt32)] = [:]
+  struct Modals { var order: [UInt32] = [] }
+  var modals = Modals()
   var viewportCover = false
   var bar = ExactSceneChrome()
   func chrome(_ route: UInt32) -> ExactSceneChrome? { route == 7 ? bar : nil }
@@ -94,8 +101,10 @@ final class SessionView: UIView {
   var paintCache: [ObjectIdentifier: LayerPaint] = [:]
   var inkCache: [UInt64: UIColor] = [:]
   var paintOrderNodes = Set<UInt32>()
+  var snappedRoute: CGRect?
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
-    snapshot?.node(id).map { (self, $0.frame) }
+    if id == 7, let snappedRoute { return (self, snappedRoute) }
+    return snapshot?.node(id).map { (self, $0.frame) }
   }
   func takePooledLayer() -> CALayer? { nil }
   func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }
@@ -296,12 +305,15 @@ final class SceneContent: UIView {
 struct ExactSceneChrome {
   var node: UInt32 = 7
   var scroll: UInt32 = 11
+  var header: UInt32 = 8
   var bar: UInt32 = 1
   var mode: UInt32 = 0
   var large: UInt32 = 1
 }
 struct ExactSceneScrollPolicy {}
 struct Revision {
+  var nodes: [Change] = []
+  var roles: [Change] = []
   var chrome: [ExactSceneChrome] = []
   var clips: [Change] = []
   var paints: [Change] = []
@@ -417,7 +429,84 @@ extension StyleCornerClipMain {
     page.view = parent
     page.modalPresentationStyle = .pageSheet
     check(place(small) == small, "sheet list moved outside the controller safe area")
+    snapshot.list = 11
+    for cover in [false, true] {
+      host.viewportCover = cover
+      check(place(small) == full, "sheet list tracked the collapsed safe top")
+      snapshot.nodes[11]?.frame = frame
+      snapshot.clips[11]?.height = 657
+      parent.top = 153
+      check(place(frame) == full, "sheet list tracked the expanded safe top")
+      snapshot.nodes[11]?.frame = small
+      snapshot.clips[11]?.height = 709
+      parent.top = 101
+      snapshot.policy = ExactSceneScrollPolicy()
+      check(place(small) == small, "sheet ignored the authored scroll policy")
+      snapshot.policy = nil
+    }
+    let box = SceneBox(frame: small)
+    box.tag = 7
+    host.views[7] = box
+    parent.addSubview(box)
+    box.addSubview(scroll)
+    host.entryByNode[7] = (7, 1)
+    host.modals.order = [1]
+    snapshot.routeChildren = [8, 11]
+    snapshot.nodes[7] = ExactSceneNode(node: 7, flags: 0, frame: small)
+    snapshot.nodes[11]?.frame = box.bounds
+    func mounted(_ extends: Bool, _ reason: String) {
+      let list = CGRect(origin: .zero, size: small.size)
+      box.frame = host.titleBacking(7, parent, small)
+      scroll.frame = host.titleBacking(11, box, list)
+      host.clip(11, scroll)
+      check(box.frame == (extends ? full : small) && scroll.frame == box.bounds, reason)
+      check(!extends || scroll.layer.mask == nil, "sheet retained its short list mask")
+    }
+    mounted(true, "sheet route and its list moved with the title")
+    host.snappedRoute = small
+    snapshot.nodes[7]?.frame.origin.y += 0.01
+    mounted(true, "route and list used different pixel rounding")
+    snapshot.nodes[7]?.frame = small
+    host.snappedRoute = nil
+    snapshot.routeChildren.append(12)
+    mounted(false, "sheet moved a sibling under the bar")
+    snapshot.routeChildren.removeLast()
+    snapshot.policy = ExactSceneScrollPolicy()
+    mounted(false, "sheet extended a list with authored insets")
+    snapshot.policy = nil
+    snapshot.clips[11]?.height = 300
+    mounted(false, "sheet lost a partial list clip")
+    snapshot.clips[11]?.height = 709
+    check(
+      Set(frames(Revision(scroll_policies: [.init(node: 11)]))) == [7, 11],
+      "sheet policy did not move both views")
+    check(
+      Set(frames(Revision(nodes: [.init(node: 7)]))) == [7, 11],
+      "sheet children did not update both views")
+    snapshot.paints[7] = ExactScenePaint(top_left_x: 16)
+    mounted(false, "sheet lost its rounded container")
+    snapshot.paints[7] = nil
+    snapshot.clips[7] = ExactSceneClipRect(width: 390, height: 300)
+    mounted(false, "sheet lost its route clip")
+    snapshot.clips[7] = nil
+    mounted(true, "sheet did not return to native adjustment")
+    check(frames(Revision()).isEmpty, "an idle sheet moved its list")
+    check(
+      Set(frames(Revision(chrome: [ExactSceneChrome(large: 0)]))) == [7, 11],
+      "hiding the large title left an extended route")
+    check(
+      Set(frames(Revision(roles: [.init(node: 11)]))) == [7, 11],
+      "sheet list role missed its route")
+    check(
+      Set(frames(Revision(paints: [.init(node: 7)]))) == [7, 11],
+      "changing route corners missed the list")
+    parent.addSubview(scroll)
+    host.modals.order = []
+    snapshot.nodes[11]?.frame = small
     page.modalPresentationStyle = .fullScreen
+    check(place(small) == small, "covered full screen list extended twice")
+    host.viewportCover = false
+    snapshot.list = nil
     check(place(small) == full, "full screen list stopped below the large title")
     parent.top = 60
     check(place(small) == small, "authored gap was removed")

@@ -818,9 +818,21 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     for (name, anchor, replacement, expected) in [
         (
             "lost_title",
-            "return CGRect(x: rect.minX, y: 0, width: rect.width, height: edge)",
-            "return rect",
+            "return CGRect(x: original.minX, y: 0, width: original.width, height: edge)",
+            "return original",
             "selected list stopped below the large title",
+        ),
+        (
+            "short_sheet",
+            "sheet ? snapshot?.role(id) == .list : !viewportCover",
+            "!sheet && !viewportCover",
+            "sheet list tracked the collapsed safe top",
+        ),
+        (
+            "sheet_sibling",
+            "snapshot.children(route).filter({ $0 != row.header }) == [id]",
+            "true",
+            "sheet moved a sibling under the bar",
         ),
         (
             "short_clip",
@@ -842,8 +854,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "ignored_gap",
-            "!viewportCover, rect.minY == parent.safeAreaInsets.top,",
-            "!viewportCover,",
+            "rect.minY == parent.safeAreaInsets.top,",
+            "true,",
             "authored gap was removed",
         ),
         (
@@ -1302,6 +1314,11 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     let sim = acquire_simulator();
     for (name, before, after) in [
         ("positive", "", ""),
+        (
+            "sheet",
+            "return .systemGroupedBackground",
+            "return .systemBackground",
+        ),
         (
             "ground",
             "fill = .systemGroupedBackground",

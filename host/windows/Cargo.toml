@@ -135,7 +135,7 @@ paired-fields = ["fields"]
 sheet = ["paired-fields", "paired-arrows", "new-document", "range-text", "script-file", "list-seek", "text-export", "before-unload"]
 list-seek = ["display/list-seek"]
 shortcut-menu = ["display/shortcut-menu"]
-chat = ["file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
+chat = ["button-access", "file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
 embedded-pictures = ["picture-preview", "dep:base64"]
 picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image", "display/smooth-pictures"]
 local-photos = ["picture-preview", "exact-linux-api/local-photos"]
@@ -152,6 +152,7 @@ script-file = [
 folder-drop = ["windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 paired-arrows = ["display/paired-arrows"]
 files = [
+    "button-access",
     "file-picker",
     "paired-arrows",
     "folder-drop",
@@ -198,6 +199,9 @@ exact-js-ts-build = { path = "../../js/ts-build", optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Direct3D_Fxc"] }
+
+[target.'cfg(all(windows, exact_markdown_labels))'.dependencies]
+base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 tempfile = { version = "3", optional = true }

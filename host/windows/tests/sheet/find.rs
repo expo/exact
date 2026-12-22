@@ -598,3 +598,57 @@ fn seeded_find_from_the_draft_and_escape_from_a_miss() {
     app.deliver(next, show).unwrap();
     at(&app, "A1", "1 of 2");
 }
+
+#[test]
+fn seeded_column_totals_share_one_edit_and_require_every_destination() {
+    let data = "Day\tSales\tCosts\nMon\t12\t5\nTue\t9\t4";
+    for last in ["", "\nTotal\t\t", "\nTotal\t\t0", "\nTotal\t=1-1\t"] {
+        let source = format!("{data}{last}");
+        let (mut app, rx) = open_with_wake(&source);
+        click(&mut app, "C3");
+        key(&mut app, "ArrowUp", true);
+        key(&mut app, "ArrowLeft", true);
+        assert_eq!(app.host.text("range").as_deref(), Some("B2:C3"));
+        if last.ends_with('0') || last.contains('=') {
+            assert!(app.host.find("sum").is_none());
+            assert_eq!(export(&mut app), source);
+            continue;
+        }
+        click(&mut app, "sum");
+        settle(&mut app, &rx);
+        at(&app, "B4", "Values");
+        assert_eq!(app.host.text("value-B4").as_deref(), Some("21"));
+        assert_eq!(app.host.text("value-C4").as_deref(), Some("9"));
+        let label = if last.is_empty() { "" } else { "Total" };
+        let expected = format!("{data}\n{label}\t=SUM(B2:B3)\t=SUM(C2:C3)");
+        assert_eq!(export(&mut app), expected);
+        click(&mut app, "undo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), source);
+        click(&mut app, "redo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), expected);
+    }
+}
+
+#[test]
+fn seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
+    let mut single = open("2");
+    click(&mut single, "column-A");
+    assert!(single.host.find("sum").is_none());
+
+    let row = "2\t".repeat(25) + "2";
+    let (mut app, rx) = open_with_wake(&format!("{row}\n{row}"));
+    click(&mut app, "all");
+    assert!(app.host.find("Z2").is_none());
+    click(&mut app, "sum");
+    settle(&mut app, &rx);
+    at(&app, "A3", "Values");
+    let formulas = ('A'..='Z')
+        .map(|c| format!("=SUM({c}1:{c}2)"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        export(&mut app).lines().last().unwrap(),
+        formulas.join("\t")
+    );
+}

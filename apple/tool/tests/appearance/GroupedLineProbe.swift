@@ -179,10 +179,25 @@ final class SessionView: UIView {
     host.snapshot = scene
     var paint = ExactScenePaint()
     precondition(groupedColours(host, 1, paint).0 == nil)
+    precondition(groupedSheetGround(host, 1) == nil)
     scene.marks[1] = 32
+    let content = UIView()
+    content.backgroundColor = groupedSheetGround(host, 1)
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      for level in [UIUserInterfaceLevel.base, .elevated] {
+        let traits = UITraitCollection(traitsFrom: [
+          UITraitCollection(userInterfaceStyle: style),
+          UITraitCollection(userInterfaceLevel: level),
+        ])
+        precondition(
+          content.backgroundColor?.resolvedColor(with: traits)
+            == UIColor.systemGroupedBackground.resolvedColor(with: traits))
+      }
+    }
     let (ground, none) = groupedColours(host, 1, paint)
     precondition(ground == .systemGroupedBackground && none == nil)
     scene.marks[1] = 64 | 128
+    precondition(groupedSheetGround(host, 1) == nil)
     let (surface, edge) = groupedColours(host, 1, paint)
     precondition(surface == .secondarySystemGroupedBackground && edge == .separator)
     paint.background_light = 0
