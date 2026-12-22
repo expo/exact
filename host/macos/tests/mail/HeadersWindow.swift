@@ -80,6 +80,25 @@ extension ExactMacAppDelegate {
     move(60)
     check("first", 60)
     expectFront("first", 0xe4ec_f8ff)
+    let initial = list.sectionHeaders.bindings
+    precondition(initial > 0)
+    for height: CGFloat in [209, 150] {
+      precondition(host.performAccessiblePress(find("expand")!))
+      wait { list.frame.height == height }
+      check("first", 60)
+      expectFront("first", 0xe4ec_f8ff)
+      let extra = list.sectionHeaders.bindings - initial
+      if extra != 0 { fatalError("list height alone caused \(extra) header rebuilds") }
+    }
+    for color: UInt32 in [0xfde4_d9ff, 0xe4ec_f8ff] {
+      precondition(host.performAccessiblePress(find("tint")!))
+      wait {
+        let paint: ExactScenePaint? = snapshot.row(list.nodeId, .paint)
+        return paint?.background_light == color
+      }
+      check("first", 60)
+      expectFront("first", color)
+    }
     let second = slot("second")
     check("second", second.minY)
     toggle(false)
