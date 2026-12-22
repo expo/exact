@@ -245,6 +245,7 @@ fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
     let sunken = "class=(on ? Sunken : Flat)";
     let raised = "class=(on ? Raised : Flat)";
     let motion = r#"animation="away 1s linear infinite""#;
+    let optional = "class=(on ? Still : Flat)";
     let exit = r#"-exact-exit-animation="away 1s linear""#;
     for (shadow, animation, reloadable, expected) in [
         ("", motion, false, false),
@@ -255,6 +256,13 @@ fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
         (sunken, motion, false, false),
         (raised, motion, false, true),
         (outer, exit, false, false),
+        (outer, optional, false, false),
+        (
+            "box-shadow=\"0 4px 12px #000000\":\n      column width=8 height=8",
+            motion,
+            false,
+            false,
+        ),
         ("", "", true, true),
     ] {
         let plan = contract::compile(&format!(
@@ -264,6 +272,8 @@ style Sunken:
   box-shadow="inset 0 4px 12px #000000"
 style Raised:
   box-shadow="0 4px 12px #000000"
+style Still:
+  animation="none"
 style Flat:
   opacity=1
 component App:

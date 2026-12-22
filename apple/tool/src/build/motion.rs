@@ -56,24 +56,25 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
     }
 }
 
-/// An entry animation can run beside an outer shadow. An exit fades one snapshot
-/// that already holds the shadows.
+/// One element can play an entry animation and paint an outer shadow. An exit
+/// animates only its snapshot, never the shadow layers.
 pub(super) fn keyframe_shadows(plan: &exact_plan::Plan) -> bool {
-    use exact_core_plan::{binding_closed_values, BindingKey};
+    use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
     use exact_kernel_style::style::BoxShadows;
     use exact_plan::Value;
     use exact_schema::StyleId;
-    let mut animations = exact_core_link::animation_bindings(plan);
-    animations.any(|id| plan.binding(id).is_style(StyleId::Animation))
-        && plan.bindings.iter().any(|b| {
-            b.is_style(StyleId::BoxShadow)
-                && binding_closed_values(plan, &b, |v| {
-                    if matches!(v, Value::Option(None)) {
-                        return Some(());
-                    }
-                    let shadows = BoxShadows::parse(v.as_str()?)?;
-                    shadows.shadows().iter().all(|s| s.inset).then_some(())
-                })
-                .is_none()
-        })
+    let inset = |s: &str| BoxShadows::parse(s).is_some_and(|b| b.shadows().iter().all(|s| s.inset));
+    let still = |s: &str| matches!(s.trim(), "" | "none");
+    plan.nodes.iter().any(|node| {
+        let can_show = |style, absent: &dyn Fn(&str) -> bool| {
+            node_bindings(plan, &node).any(|b| {
+                let closed = binding_closed_values(plan, &b, |v| {
+                    let absent = matches!(v, Value::Option(None)) || v.as_str().is_some_and(absent);
+                    absent.then_some(())
+                });
+                b.is_style(style) && closed.is_none()
+            })
+        };
+        can_show(StyleId::Animation, &still) && can_show(StyleId::BoxShadow, &inset)
+    })
 }
