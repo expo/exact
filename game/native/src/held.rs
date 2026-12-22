@@ -292,10 +292,10 @@ impl Display for () {
 /// picture is drawn on the GPU when a screenshot or a report asks for it. A world
 /// that stays paused is refused with how to resume it.
 ///
-/// The result is in memory. Pass it to [`write()`], as the command line does.
-/// `write` writes the command's `screenshot`, `report`, `frames` and `save` files,
-/// keeps the world in the game's store if it has one, and returns the text that
-/// `hash` asks for:
+/// Returns the [`World`] and [`Drawn`] in memory. To write the requested
+/// `screenshot`, `report`, `frames` and `save` files, pass both to [`write()`]
+/// as the command line does. This also saves the world in the game's store
+/// if configured and returns the text for `hash`.
 ///
 /// ```
 /// use exact_game_native::{held, Command};
@@ -312,6 +312,7 @@ impl Display for () {
 /// let save = std::env::temp_dir().join(format!("held-run-{}.save", std::process::id()));
 /// let command = Command { ticks: 30, save: Some(save.clone()), ..Command::default() };
 /// let (mut world, drawn) = held::run(&options, &command)?;
+/// assert!(!save.exists());
 /// held::write(&command, &mut world, &drawn)?;
 ///
 /// let resume = Command { load: Some(save.clone()), ..Command::default() };
@@ -320,6 +321,9 @@ impl Display for () {
 /// # std::fs::remove_file(save).map_err(|e| e.to_string())
 /// # }
 /// ```
+///
+/// In a grouped inspection (`--capture-at`), `run` writes the earlier
+/// screenshots and reports as it goes. Call `write` for the final shot.
 #[cfg(feature = "wgpu")]
 pub fn run<G: Game>(options: &Options<G>, command: &Command) -> Result<(World, Drawn), String> {
     run_with::<crate::Wgpu, G>(options, command)
@@ -900,8 +904,8 @@ pub fn png(pixels: &[u8], [width, height]: [u32; 2], flipped: bool) -> Vec<u8> {
     out
 }
 
-/// Writes what a held command asks for, from what `run` or a variant of it
-/// returned; returns what goes to standard output.
+/// Writes the files requested by `command` and returns the text for standard
+/// output. Pass the world and result from the same held run.
 pub fn write(command: &Command, world: &mut World, drawn: &Drawn) -> Result<String, String> {
     write_with(
         command,
