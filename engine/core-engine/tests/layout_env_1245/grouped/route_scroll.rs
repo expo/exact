@@ -543,23 +543,26 @@ component App:
 #[test]
 fn grouped_list_closes_after_the_last_section() {
     let choice = "class=(flush ? Flush : Normal)";
-    for (column, style, attrs, footer, end) in [
-        (Column::Ios, "grouped", "", "", 37.33),
-        (Column::Ios, "inset-grouped", "", "", 37.33),
+    let computed = "class=(flush ? Partial : Normal)";
+    for (column, style, attrs, footer, stops) in [
+        (Column::Ios, "grouped", "", "", &[37.33][..]),
+        (Column::Ios, "inset-grouped", "", "", &[37.33]),
         (
             Column::Ios,
             "grouped",
             "",
             "footer:\n              text \"Last\"",
-            20.,
+            &[20.],
         ),
-        (Column::Ios, "plain", "", "", 0.),
-        (Column::Ios, "grouped", "padding-bottom=4", "", 21.33),
-        (Column::Ios, "grouped", "padding=6", "", 23.33),
-        (Column::Ios, "grouped", "class=Flush", "", 17.33),
-        (Column::Ios, "grouped", choice, "", 37.33),
-        (Column::Web, "grouped", "", "", 17.33),
-        (Column::Mac, "grouped", "", "", 10.),
+        (Column::Ios, "plain", "", "", &[0.]),
+        (Column::Ios, "grouped", "padding-bottom=4", "", &[21.33]),
+        (Column::Ios, "grouped", "padding=6", "", &[23.33]),
+        (Column::Ios, "grouped", "class=Flush", "", &[17.33]),
+        (Column::Ios, "grouped", choice, "", &[37.33, 17.33, 37.33]),
+        (Column::Ios, "grouped", computed, "", &[37.33, 29.33, 37.33]),
+        (Column::Mac, "grouped", computed, "", &[10., 22., 10.]),
+        (Column::Web, "grouped", "", "", &[17.33]),
+        (Column::Mac, "grouped", "", "", &[10.]),
     ] {
         let source = format!(
             r#"
@@ -567,6 +570,8 @@ style Flush:
   padding-bottom=0
 style Normal:
   background-color="white"
+style Partial = Normal with:
+  padding-bottom=(6 + 6)
 component App:
   state flush = false
   action toggle:
@@ -586,15 +591,14 @@ component App:
         inputs.column = column;
         // The shared loader parses literals. Exercise the column-aware parser
         // for bound values and check the Apple products in tier2_selected.
-        let mut engine = if column == Column::Ios && attrs != choice {
+        let mut engine = if column == Column::Ios && stops.len() == 1 {
             uikit(&plan, inputs)
         } else {
             CoreEngine::new(&plan, 1, inputs).unwrap()
         };
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
-        let stops = [end, 17.33, end];
-        for (step, expected) in stops.into_iter().enumerate() {
+        for (step, &expected) in stops.iter().enumerate() {
             if step != 0 {
                 press_toggle(&mut engine);
             }
@@ -608,9 +612,6 @@ component App:
                 (gap - expected).abs() < 0.01,
                 "{style} {attrs} {footer} {gap} expected {expected}"
             );
-            if attrs != choice {
-                break;
-            }
         }
     }
 }

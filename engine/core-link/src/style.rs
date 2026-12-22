@@ -1164,8 +1164,8 @@ pub(super) fn open_roles(
     Some(())
 }
 
-/// A class choice can return a literal inset on one arm and compute a
-/// number on the other. The scalar fallback cannot parse the literal.
+/// A numeric padding expression can share a class choice with a local
+/// inset or a platform length. The scalar fallback cannot read those names.
 /// Emit only strings returned directly, never operands of a predicate.
 pub(super) fn open_padding(
     plan: &Plan,
@@ -1174,6 +1174,7 @@ pub(super) fn open_padding(
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
 ) -> Option<()> {
     use exact_plan::{Opcode, StrId};
+    use StyleValue::{Inset, Length, Math};
     let property = StyleId::from_bit(binding.id.into()).and_then(super::style_operand);
     if property.and_then(|p| p.padding_side()).is_none() {
         return Some(());
@@ -1186,7 +1187,7 @@ pub(super) fn open_padding(
             continue;
         }
         let value = Value::str(plan.str(StrId(args[0] as u32)));
-        if let Some(d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))) =
+        if let Some(d @ Declaration::Set(Math(_) | Inset(_) | Length(_))) =
             parse(plan, binding, &value)
         {
             arm(&value, d)?;

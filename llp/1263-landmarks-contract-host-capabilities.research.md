@@ -1013,6 +1013,12 @@ In a window and a sheet on iOS 27.2, compare one row with 32. Measure from the f
 Push the 32-row grouped list from R126 and scroll to the end. Omitting the closing space placed row 32 at 597½ points on the SE and 565⅔ on the open Duo. With the list default from LLP 1245.000 S3 the release build and the table both placed it at 577½ and 545⅔. Cancel Back at the end and check the same row again. Reverse by 86 points and check row 30 at 549½ and 517⅔. Count the space once even with repeated sections and leave authored padding in control.
 
 
+### R128. What if only one class computes the closing space?
+
+Use the release list from R127. Let the first class omit bottom padding. Derive the second from it with `padding-bottom=(6 + 6)`. When the linker kept only inset expressions alongside a computed number, it lost the first class’s fixed length. The app built, but the list did not appear in the accessibility tree within five seconds of opening it on either simulator.
+
+Keep the fixed length when the choice returns it. Scroll to the end, switch classes, then switch back. After each switch drag to the end again. Row 32 moved from 577½ to 585½ and back on the SE and from 545⅔ to 553⅔ and back on the open Duo. In the Mac layout test the gap after the last card went from 10 to 22 points and back. The extra 20 points belong to iOS alone.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
