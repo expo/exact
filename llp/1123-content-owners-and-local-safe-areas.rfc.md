@@ -106,6 +106,13 @@ remaining overlap. A 34-point bottom band inside 200 points of docked
 overlap requires 200 points in total. An undocked keyboard is an
 occluding rectangle for reveal. It cannot reserve an entire edge.
 
+During an interactive Back transition the docked guide can move to the
+side with the outgoing controller. When an editor in the same window has
+focus and the reported keyboard still spans that window, use the live
+guide’s vertical extent. Release the space when focus leaves the session
+or the notification moves offscreen. The viewport, fold and local guide
+readers use the same rectangle (LLP 1263.002 D2).
+
 ### D8 — Margins and readable content
 
 Read the target view’s resolved margins and readable guide. Keep
