@@ -297,8 +297,62 @@ fn seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
 }
 
 #[test]
+fn seeded_preview_copy_uses_only_the_visible_file_snapshot() {
+    let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
+    let path = root.path().join("Trip.md");
+    let text = "朝\t🚆\r\nnotes\n";
+    fs::write(&path, format!("\u{feff}{text}")).unwrap();
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    let chord = Held {
+        shift: true,
+        ..ctrl
+    };
+    let buttons = app.targets().watch_buttons();
+    key(&mut app, "Home", plain);
+    assert!(app.host.find("copy-text").is_none());
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    let shown = buttons.current();
+    let button = shown
+        .iter()
+        .find(|b| b.name == "Copy text of Trip.md")
+        .unwrap();
+    assert_eq!(button.shortcuts, "Control+Shift+C");
+    fs::write(&path, "changed").unwrap();
+    key(&mut app, "c", ctrl);
+    assert_eq!(copies.try_recv().unwrap(), "Trip.md");
+    key(&mut app, "c", chord);
+    assert_eq!(copies.try_recv().unwrap(), text);
+    key(&mut app, "Enter", ctrl);
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), text);
+    key(&mut app, "Escape", plain);
+    let queued = buttons.invoke(button.id).unwrap();
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    app.deliver(queued, |f, _| Ok(f)).unwrap();
+    assert!(copies.try_recv().is_err());
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), "changed");
+    for bytes in [b"".as_slice(), b"\0"] {
+        key(&mut app, "Escape", plain);
+        fs::write(&path, bytes).unwrap();
+        key(&mut app, "Enter", plain);
+        settle(&mut app, &wait);
+        assert!(app.host.find("copy-text").is_none());
+        key(&mut app, "c", chord);
+        assert!(copies.try_recv().is_err());
+    }
+}
+
+#[test]
 fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
-    let (root, mut app, _, wait) = listing(&["Trip.md".into()]);
+    let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
     let path = root.path().join("Trip.md");
     fs::write(&path, "Ferry at noon").unwrap();
     let (face, shown) = app.input_face().unwrap();
@@ -323,23 +377,38 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     key(&mut app, "Home", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
-    fs::write(&path, "Bridge only").unwrap();
-    key(&mut app, "Enter", ctrl);
-    let check = |app: &Display<DirectoryCalls>, place: &str, line: &str, text: &str| {
-        assert_eq!(app.host.text("match-position").as_deref(), Some(place));
-        assert_eq!(app.host.focus(), app.host.find("reader"));
-        assert_eq!(app.host.text(line).as_deref(), Some(text));
-        let port = app.host.presented().unwrap().scrollers[0];
+    let first = ("1 of 2 · Line 71", 71, "朝 FERRY or Ferry");
+    let last = ("2 of 2 · Line 134", 134, "Last ferry");
+    let hit = |app: &Display<DirectoryCalls>, compact, (place, line, text): (&str, usize, &str)| {
+        let (label, focus) = if compact {
+            ("preview-match", "preview")
+        } else {
+            ("match-position", "reader")
+        };
+        assert_eq!(app.host.text(label).as_deref(), Some(place));
+        assert_eq!(app.host.focus(), app.host.find(focus));
+        assert_eq!(
+            app.host.text(&format!("reader-line-{line}")).as_deref(),
+            Some(text)
+        );
+        let reader = app.host.find("reader").unwrap();
+        let ports = &app.host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|p| p.node == reader).unwrap();
         assert!(port.offset > 0.);
+        if compact {
+            assert_eq!(port.port.h, 3 * 26);
+        }
         port.offset
     };
-    let first = check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    let preview = hit(&app, true, first);
+    fs::write(&path, "Bridge only").unwrap();
+    key(&mut app, "Enter", ctrl);
+    let start = hit(&app, false, first);
+    assert_eq!(start, preview);
     key(&mut app, "F3", plain);
-    let last = check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
-    assert!(last > first);
+    assert!(hit(&app, false, last) > start);
     key(&mut app, "F3", plain);
-    check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    hit(&app, false, first);
     key(
         &mut app,
         "F3",
@@ -348,13 +417,20 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
             ..plain
         },
     );
-    check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
+    hit(&app, false, last);
     key(&mut app, "Escape", plain);
-    assert_eq!(app.host.focus(), app.host.find("preview"));
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
+    settle(&mut app, &wait);
+    hit(&app, true, last);
+    key(&mut app, "Enter", ctrl);
+    hit(&app, false, last);
+    key(&mut app, "Escape", plain);
     key(&mut app, "Escape", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    assert_eq!(
+        app.host.text("preview-match").as_deref(),
+        Some("No match in this copy")
+    );
     press(&mut app, "expand");
     assert_eq!(
         app.host.text("match-position").as_deref(),
@@ -367,9 +443,16 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     fs::write(&path, format!("{}Ferry", "\n".repeat(TEXT_BYTES - 5))).unwrap();
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    let end = ("1 of 1 · Line 12284", 12284, "Ferry");
+    hit(&app, true, end);
     key(&mut app, "Enter", ctrl);
-    check(&app, "1 of 1 · Line 12284", "line-12284", "Ferry");
-    assert!(app.host.find("line-1").is_none());
+    hit(&app, false, end);
+    assert!(app.host.find("reader-line-1").is_none());
+    press(&mut app, "copy-text");
+    assert_eq!(
+        copies.try_recv().unwrap(),
+        fs::read_to_string(path).unwrap()
+    );
 }
 
 #[test]
