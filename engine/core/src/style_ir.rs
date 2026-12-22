@@ -348,7 +348,7 @@ impl StylePropId {
             Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
             p if p.border_width_side().is_some() => {
                 matches!(v, Hairline)
-                    || matches!(v, Factor(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
+                    || matches!(v, Factor(bits) | OverlayWidth(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
             }
             p if p.border_style_side().is_some() => matches!(v, Keyword(0..=5)),
             Self::ALIGN_SELF => matches!(v, Keyword(0..=8)),
@@ -446,6 +446,8 @@ pub enum StyleValue {
     HeadingWeight,
     /// One physical pixel in the host display grid (LLP 1115.000 D10.3).
     Hairline,
+    /// A separator painted inside the box without taking space from its children.
+    OverlayWidth(u32),
     /// A template in the session layout driver’s selected table.
     GridColumns(u32),
     Integer(u32),
@@ -926,6 +928,7 @@ pub struct ComputedStyle {
     pub overflow: [u16; 2],
     pub border: StyleValue,
     pub border_style: [u8; 4],
+    pub overlay_edges: u8,
     pub border_width: [u32; 4],
     /// Literal RGBA or a one-based schema ordinal when the text has role ink.
     pub color: u32,
@@ -970,6 +973,7 @@ impl Default for ComputedStyle {
             border: StyleValue::Length(0),
             border_style: [0; 4],
             border_width: [3.0f32.to_bits(); 4],
+            overlay_edges: 0,
             color: 0x000000ff,
             dark: 0,
             font_size: 16 * 64,
@@ -1026,9 +1030,17 @@ impl ComputedStyle {
         })
     }
 
+    pub fn layout_border(&self) -> [f32; 4] {
+        self.border_widths(self.overlay_edges)
+    }
+
     pub fn painted_border(&self) -> [f32; 4] {
+        self.border_widths(0)
+    }
+
+    fn border_widths(&self, excluded: u8) -> [f32; 4] {
         core::array::from_fn(|i| {
-            if self.border_style[i] >= 2 {
+            if self.border_style[i] >= 2 && excluded & (1 << i) == 0 {
                 f32::from_bits(self.border_width[i])
             } else {
                 0.
@@ -1128,6 +1140,7 @@ impl ComputedStyle {
             && self.align_content == other.align_content
             && self.gap == other.gap
             && self.border_style == other.border_style
+            && self.overlay_edges == other.overlay_edges
             && self.border_width == other.border_width
             && self.border == other.border
             && self.display == other.display

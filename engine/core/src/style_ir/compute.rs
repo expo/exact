@@ -138,7 +138,11 @@ impl StyleSite {
                         relative |= 1 << i;
                         continue;
                     }
-                    let v = if let StyleValue::LengthRamp(id) = v {
+                    let v = if let StyleValue::OverlayWidth(width) = v {
+                        style.overlay_edges |=
+                            1 << prop.border_width_side().ok_or(MalformedStyle)?;
+                        StyleValue::Factor(width)
+                    } else if let StyleValue::LengthRamp(id) = v {
                         style.named = true;
                         StyleValue::Points(column.length(id, body)?.to_bits())
                     } else if let StyleValue::Rem(bits) = v {

@@ -126,6 +126,7 @@ impl CoreLayoutDriver {
             let mut port = None;
             let mut local = None;
             let mut first = false;
+            let mut opening = None;
             if !state.containers.is_empty() {
                 let mut inline = [(slot, None); 16];
                 let mut len = 0usize;
@@ -133,7 +134,7 @@ impl CoreLayoutDriver {
                 while let Some(id) = at {
                     slices.charge().await;
                     if let Some(&known) = cache.get(&id) {
-                        (query, port, local, first) = known;
+                        (query, port, local, first, opening) = known;
                         break;
                     }
                     let declared = state.containers.get(&id).copied();
@@ -159,8 +160,10 @@ impl CoreLayoutDriver {
                         // Only a fitted height can inherit through a nearer pane.
                         let owner = state.owners.get(&id);
                         query.minimum_margins = owner.and_then(|o| {
-                            o.minimum_margins.map(|[l, r]| [l, r, o.first_section_top])
+                            o.minimum_margins
+                                .map(|[l, r]| [l, r, OwnerBlock::GROUPED_GAP])
                         });
+                        opening = None;
                         local = owner.filter(|o| o.minimum_margins.is_some());
                         first = local
                             .is_some_and(|o| o.first_section_top == 0 && o.title_scroll.is_none());
@@ -173,16 +176,33 @@ impl CoreLayoutDriver {
                             first = self.first_content_child(node);
                         }
                         if node.kind == LayoutKind::Scroll {
-                            if let Some(margins) = &mut query.minimum_margins {
-                                margins[2] = owner.section_top(id, first);
+                            // Repeated sections share a style. Only the first one in layout
+                            // can take the opening gap, even after a keyed insertion.
+                            opening = None;
+                            let top = owner.section_top(id, first);
+                            if top != OwnerBlock::GROUPED_GAP {
+                                let tree = self.job.tree();
+                                let key = node.key.ok_or(CoreFault::StaleSlot)?;
+                                for &child in tree.children(key) {
+                                    if tree.style(child).display != Display::None {
+                                        opening = self.key_to_slot.find(&child).map(|&s| (s, top));
+                                        break;
+                                    }
+                                    slices.charge().await;
+                                }
                             }
                             first = false;
                             port = owner.grouped_card_floor.map(|_| id);
                         }
                     }
                     if cache_ancestors {
-                        cache.insert(id, (query, port, local, first));
+                        cache.insert(id, (query, port, local, first, opening));
                     }
+                }
+            }
+            if let (Some((section, top)), Some(margins)) = (opening, &mut query.minimum_margins) {
+                if section == slot {
+                    margins[2] = top;
                 }
             }
             if let (Some(list), Some([left, right, top])) = (port, query.minimum_margins) {

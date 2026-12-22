@@ -942,6 +942,14 @@ Set the XCTest drag velocity to 360. Each path produced the same visible outcome
 
 For a drop check, confirm that a drag began before attributing a missing item to the receiver. Preserve the native menu’s tracking after a long hold (LLP 1263.003 D1). The times above describe these gestures on this simulator. UIKit chooses when to open the menu.
 
+### R120. Which row takes the opening gap after insertion?
+
+Start a grouped table and a grouped collection list with two headerless sections of one row each. Insert a section at index zero without animation, then delete it. Repeat with both inset styles, a large visible title and a hidden bar on the SE and open Duo simulators with iOS 27.2. Across 48 readings the first row started at zero under the large title and at 35 points with the bar hidden. Each later gap measured 35 points.
+
+An opening margin attached only to the first section in source order put the first repeated row 35 points too low. Resolve the position in the mounted list instead (LLP 1245.000 S3). In `opening_gap_follows_the_first_visible_section` skip a hidden section, toggle a section before 64 repeated ones and retain the final authored margin. Move the safe edge by eight points after each change. The move requires at most four layout child visits and no host measurements.
+
+Check the rows as well as the sections. The native full-width card occupied 52 points including one point at either end for the separators. Reserving those points again put two 52-point rows at 75 and 164 in the SE window. With the separators inside the card (LLP 1263.004 D5), the release app put them at 74 and 161 on the SE and 82 and 169 on the open Duo. Inserting a leading row moved both down by 87 points. Deleting it restored the original pixels on each display.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

@@ -67,10 +67,12 @@ impl OwnerBlock {
         self
     }
 
+    pub const GROUPED_GAP: i32 = 35 * 64;
+
     /// Only the title scroller omits the ordinary grouped section gap (LLP 1263 R115).
     pub fn section_top(&self, port: SlotId, automatic: bool) -> i32 {
         if self.first_section_top == 0 && !self.title_scroll.map_or(automatic, |id| id == port) {
-            35 * 64
+            Self::GROUPED_GAP
         } else {
             self.first_section_top
         }
