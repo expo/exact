@@ -4,6 +4,8 @@ The test reads label and textarea frames from the scene after JNI measurement.
 It checks the baseline intervals and the last line against Android’s layouts
 with Poppins Regular and the system sans face. Each density has line heights
 that round in both directions. The tight case checks the final descent.
+The frame must cover the full layout. When drawing the label, only the
+first row below it may have antialiasing under half coverage.
 
 Run from the repository root on an arm64 emulator. Set `POPPINS` to the
 regular TTF with a line gap of 100 units per 1,000. Set `ANDROID_HOME`,

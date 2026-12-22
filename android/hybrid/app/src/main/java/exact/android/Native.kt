@@ -1,5 +1,6 @@
 package exact.android
 
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.SpannableString
@@ -372,6 +373,19 @@ open class TextMeasurer(
         return builder.build()
     }
 
+    // A positive canvas translation can put descenders outside a frame that fits
+    // the layout. Check the last line's ink only when rounded advances use up that space.
+    private fun StaticLayout.drawnHeightPx(lineHeight: Float, shiftPx: Float): Int {
+        val target = lineHeight * density
+        if (lineCount <= 1 || shiftPx <= 0f || linePitchPx(lineHeight, density) <= target) return height
+        val frame = (ceil(lineCount * lineHeight) * density).roundToInt()
+        if (frame < height || frame >= height + shiftPx) return height
+        val last = lineCount - 1
+        val bounds = Rect()
+        paint.getTextBounds(text, getLineStart(last), getLineVisibleEnd(last), bounds)
+        return maxOf(height, (getLineBaseline(last) + shiftPx).roundToInt() + bounds.bottom)
+    }
+
     protected fun measureLines(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
     ) {
@@ -384,20 +398,21 @@ open class TextMeasurer(
             if (lw > widest) widest = lw
         }
         val firstBaseline = if (layout.lineCount > 0) layout.getLineBaseline(0) else 0
+        val styled = content is Spanned
+        val shift = lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
         multilineMetrics(
             widest,
-            layout.height,
+            if (styled || maxLines < 0) layout.height else layout.drawnHeightPx(lineHeight, shift),
             layout.lineCount,
             firstBaseline,
             fm.ascent,
             fm.descent,
             lineHeight,
-            content is Spanned,
+            styled,
             density,
             out,
         )
         if (TEXT_BOX && maxLines < 0 && layout.lineCount > 0) {
-            val shift = lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
             out[1] = (layout.getLineBaseline(layout.lineCount - 1) + shift) / density
             out[2] = clampBaseline((firstBaseline + shift) / density, out[1])
         }
