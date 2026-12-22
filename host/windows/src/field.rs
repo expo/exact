@@ -141,7 +141,7 @@ impl Entry {
             .as_ref()
             .and_then(|p| p.input_mode.as_deref());
         let initial = host.field_text(node);
-        let face = Face::project(
+        let mut face = Face::project(
             snap,
             meta,
             node,
@@ -149,6 +149,9 @@ impl Entry {
             Arc::from(initial),
             mode.map(Keyboard::parse).transpose()?,
         );
+        if face.multiline {
+            face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
+        }
         let max = face
             .max_length
             .filter(|n| (1..=4096).contains(n))
@@ -219,7 +222,13 @@ impl Entry {
             Event::Route(_, input) => return self.route(host, input),
             Event::Submit(_, _, revision) => {
                 if self.face.submit && self.focused(host) && revision == self.accepted {
-                    host.submit(field.node)?;
+                    if self.face.multiline {
+                        if let Some((_, id)) = C::CTRL_ENTER {
+                            press_button(host, id)?;
+                        }
+                    } else {
+                        host.submit(field.node)?;
+                    }
                 }
                 return Ok(());
             }
@@ -245,6 +254,20 @@ impl Entry {
         self.accepted = edit.revision;
         Ok(())
     }
+}
+
+fn press_button<C: Sources>(host: &mut Host<C>, id: &str) -> Result<(), String> {
+    let Some(frame) = host.presented() else {
+        return Ok(());
+    };
+    let mut matches = frame.controls.iter().filter_map(|control| {
+        let meta = host.companion().nodes.get(&control.node)?;
+        (meta.has_press && meta.id.as_deref() == Some(id)).then_some(control.node)
+    });
+    if let (Some(node), None) = (matches.next(), matches.next()) {
+        host.press(node)?;
+    }
+    Ok(())
 }
 
 impl Targets {
