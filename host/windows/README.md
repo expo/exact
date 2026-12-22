@@ -123,6 +123,14 @@ by `reviewVersion`. Changing the messages or delivery options retires the
 old button. An earlier request to invoke it cannot send the revised draft.
 The draft field keeps its native identity.
 
+Use `aria-keyshortcuts` to expose keyboard commands through
+[AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
+The property keeps the authored spelling and the space between
+alternatives. For example, [Player](../../apps/player/app.contract)
+declares `Space MediaPlayPause` on Play. A client can read the keys
+separately from the name. In Files, look for `F5` on Refresh and
+`Control+C` on Copy name after selecting a file.
+
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
@@ -1066,6 +1074,12 @@ column letters to browse without moving the selection. Choose **Show**
 and the cell address to return. For example, from A1 press Shift+Right
 six times to select A1 through G1. The grid shows B through G. Copy
 includes A1 even though it is out of view.
+
+For a table with column names in row 1, choose **Headers**.
+Each letter stays visible beside its heading as you scroll. A blank
+heading leaves the letter alone. A formula shows its result even in
+formula view. Choose **Letters** to hide the headings. Row 1 still
+belongs to the table. Leave it out of a sort selection.
 
 Choose **Wider** to read three columns at a time. Choose **Compact**
 to return to six. Both views bring the active column back into view

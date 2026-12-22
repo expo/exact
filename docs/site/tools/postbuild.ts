@@ -113,6 +113,10 @@ const latestPages = pages.filter(p => !isArchived(p));
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const htmlOf = (path: string) => (path === '/' ? 'index.html' : `${path.slice(1)}/index.html`);
 const mdPath = (p: string) => `${p === '/' ? '/index' : p}.md`;
+const withSection = (to: string, address: (path: string) => string) => {
+  const [path, section] = to.split('#');
+  return section ? `${address(path)}#${section}` : address(path);
+};
 const mdUrl = (p: Page) => `${ORIGIN}${mdPath(p.path)}`;
 
 const archivedRootRedirects = archivedVersions.flatMap(v => [
@@ -132,10 +136,11 @@ writeFileSync(join(DIST, '_redirects'), `${rules.join('\n')}\n`);
 for (const [from, to] of Object.entries(redirects)) {
   const dir = join(DIST, from.slice(1));
   mkdirSync(dir, { recursive: true });
-  const href = esc(ORIGIN + to);
+  const href = esc(ORIGIN + to.split('#')[0]);
+  const refresh = esc(withSection(to, path => `${path}?from=${encodeURIComponent(from)}`));
   writeFileSync(
     join(dir, 'index.html'),
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="${href}"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${esc(`${to}?from=${encodeURIComponent(from)}`)}"></head><body><a href="${esc(to)}">This page has moved.</a></body></html>\n`
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="${href}"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${refresh}"></head><body><a href="${esc(to)}">This page has moved.</a></body></html>\n`
   );
 }
 
