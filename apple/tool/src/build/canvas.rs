@@ -15,6 +15,8 @@ pub(super) struct Configuration {
     pub(super) images: bool,
     pub(super) clock: bool,
     pub(super) markdown: bool,
+    pub(super) app_http: bool,
+    pub(super) button_hints: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -92,29 +94,18 @@ impl Configuration {
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
             markdown: crate::selection::markdown_labels(plan),
+            app_http: false,
+            button_hints: crate::selection::button_hints(plan),
         }
     }
 
-    fn rust_flags(self, host: Host, development: bool) -> String {
-        let markdown = self.markdown || matches!(host, Host::Resident(_));
-        let mut flags = prebuilt::Recipe::new(host.kind()).rust_flags(development, markdown);
-        flags.pop();
-        for (selected, flag) in [
-            (
-                matches!(host, Host::Standalone { app_http: true, .. }),
-                "exact_app_http",
-            ),
-            (self.images, "exact_canvas_images"),
-            (self.field_events, "exact_canvas_field_events"),
-            (self.field_keys, "exact_key_routes"),
-            (self.clock, "exact_canvas_seek"),
-        ] {
-            if selected {
-                flags.push_str(&format!(",'--cfg','{flag}'"));
-            }
+    fn rust_flags(mut self, host: Host, development: bool) -> String {
+        self.app_http = matches!(host, Host::Standalone { app_http: true, .. });
+        if matches!(host, Host::Resident(_)) {
+            self.markdown = true;
+            self.button_hints = true;
         }
-        flags.push(']');
-        flags
+        prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
     }
 }
 
