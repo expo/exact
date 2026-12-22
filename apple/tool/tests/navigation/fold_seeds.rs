@@ -577,7 +577,6 @@ pub fn animated_scroll_seeds(
     .map(|(name, old, new, expected)| (compile(name, old, new), expected, false))
 }
 
-/// Compile each W1 seeded mutation of `FoldHost.swift` and `ContentOwners.swift`.
 pub fn compile_seeds(
     tmp: &Path,
     fold_src: &str,
@@ -925,6 +924,12 @@ pub fn compile_seeds(
             "return frontSheet(host) === content",
             "return true",
             "acknowledgement accepted a detached sheet",
+        ),
+        (
+            "ignore_prior_title",
+            "if mode == .automatic,",
+            "if false,",
+            "automatic title lost the inline gap",
         ),
         (
             "window_depth",

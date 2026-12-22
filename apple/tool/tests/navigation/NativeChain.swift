@@ -935,6 +935,20 @@ extension FoldHostProbeMain {
     } else {
       check(gap() == 35, "an inline title suppressed the opening gap")
     }
+    let inlineGap = gap()
+    let middle = UIViewController()
+    let last = UIViewController()
+    nav.setViewControllers([page, middle, last], animated: false)
+    func inheritedGap() -> Float { controllerMargins(last, 0, 0).first_section_top }
+    check(inheritedGap() == inlineGap, "automatic title lost the inline gap")
+    middle.navigationItem.largeTitleDisplayMode = .always
+    check(inheritedGap() == 0, "automatic title skipped the nearer large title")
+    middle.navigationItem.largeTitleDisplayMode = .automatic
+    page.navigationItem.largeTitleDisplayMode = .automatic
+    check(inheritedGap() == 0, "automatic root lost the bar preference")
+    last.navigationItem.largeTitleDisplayMode = .never
+    check(gap() == 0, "a later title changed the root gap")
+    nav.setViewControllers([page], animated: false)
     let split = UISplitViewController(style: .doubleColumn)
     if #available(iOS 17.0, *) { split.traitOverrides.horizontalSizeClass = .regular }
     split.setViewController(nav, for: .primary)
