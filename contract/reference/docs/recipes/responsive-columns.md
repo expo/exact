@@ -19,7 +19,7 @@ type Task = {
 component Board:
   state tasks = [Task(id="1", title="Write the brief", column="todo"), Task(id="2", title="Review the plan", column="doing")]
   action add():
-    tasks = tasks.concat([Task(id="3", title="New", column="todo")])
+    tasks = tasks.concat([Task(id=`${tasks.length + 1}`, title="New", column="todo")])
   view:
     scroll height="100%":
       row flex-wrap="wrap" align-items="center" gap=8 padding=16:
@@ -43,6 +43,12 @@ test "three columns sit side by side on a wide window":
 test "they stack on a phone":
   size 390x844
   expect layout "column-done" left == 16
+
+test "adding two tasks gives each one its own row":
+  tap "add-task"
+  tap "add-task"
+  expect tree has "task-3"
+  expect tree has "task-4"
 ```
 
 - `flex="1 1 280px"`: as many 280-point columns as fit share the width; a phone
