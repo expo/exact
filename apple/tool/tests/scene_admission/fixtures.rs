@@ -265,7 +265,15 @@ fn move_row_before_reusing_its_container() -> Result<()> {
 #[test]
 #[ignore = "changes a material and recycles its ancestor on UIKit"]
 fn material_children_follow_recycled_containers() -> Result<()> {
-    let source = contract_source("material-row", include_str!("material-row.contract"))?;
+    let source = contract_source(
+        "material-row",
+        concat!(
+            include_str!("material-row.contract"),
+            r#"      button appearance="none" press=toggle width=200 height=80 backgroundMaterial=(open ? "glass" : "none"):
+        button "Inner" press=toggle width=100 height=44
+"#
+        ),
+    )?;
     check_products(
         "material-row",
         &source,
@@ -278,6 +286,11 @@ fn material_children_follow_recycled_containers() -> Result<()> {
                 &["--material-row"],
                 None,
             )?;
+            let hits = &tree["innerHits"];
+            let detached = &tree["detached"];
+            if *hits != json!([true, true, true]) || *detached != false {
+                return Err(format!("inner hits {hits}, detached sibling {detached}").into());
+            }
             let changes = &tree["materialChanges"];
             if *changes != 2 {
                 return Err(format!("verified {changes} of two material changes").into());
