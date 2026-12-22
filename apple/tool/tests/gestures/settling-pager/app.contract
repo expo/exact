@@ -4,7 +4,7 @@ component App:
       Pager(name="paged", stop="always", lines=20, resizes=false)
       Pager(name="snapped", stop="normal", lines=20, resizes=false)
       Pager(name="short", stop="always", lines=1, resizes=false)
-      Pager(name="resized", stop="always", lines=20, resizes=true)
+      Pager(name="resized", stop="normal", lines=20, resizes=true)
       Pager(name="diagonal", stop="always", lines=20, resizes=false)
       Pager(name="sideways", stop="always", lines=20, resizes=false)
 
@@ -16,9 +16,9 @@ component Pager(name: string, stop: string, lines: number, resizes: bool):
   state ends = 0
   action moved(left: number, top: number, e: ScrollEvent):
     x = left
+  action grabbed:
+    caught = x
   action pulled(left: number, top: number, e: ScrollEvent):
-    if y == 0:
-      caught = x
     if top > y:
       y = top
     if top > 40:
@@ -32,7 +32,7 @@ component Pager(name: string, stop: string, lines: number, resizes: bool):
         row height=80:
           for page in range(6) key=page:
             column width=(pulling && resizes ? 300 : 360) height=80 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop=(stop == "always" ? "always" : "normal"):
-              scroll height=80 keyboardDismissMode="on-drag" scroll=pulled:
+              scroll height=80 keyboardDismissMode="on-drag" scrolldragstart=grabbed scroll=pulled:
                 column:
                   for line in range(lines) key=line:
                     row height=44:

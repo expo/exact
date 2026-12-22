@@ -37,7 +37,7 @@ fn a_list_keeps_a_drag_that_starts_while_its_pager_settles() -> Result<()> {
                     .expect_err("the seeded pager keeps the drag")
                     .to_string();
                 assert!(
-                    refusal.contains("the list did not move: paged:"),
+                    refusal.contains("the list did not take the drag: paged:"),
                     "{refusal}"
                 );
             }

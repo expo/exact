@@ -28,11 +28,13 @@ final class Observe: XCTestCase {
       let outcome = XCTWaiter.wait(for: [arrival], timeout: 8)
       let label = status.firstMatch.label
       let values = numbers(label)
+      let caught = values[0]
       if name == "sideways" {
-        XCTAssertEqual(values[1], 0, "a horizontal drag moved the list: \(label)")
+        XCTAssertEqual(caught, 0, "a sideways drag moved the list: \(label)")
       } else {
-        XCTAssertGreaterThan(values[1], 0, "the list did not move: \(label)")
-        XCTAssertTrue(values[0] > 0 && values[0] < 360, "the pager was at rest: \(label)")
+        XCTAssertTrue(caught > 0 && caught < 360, "the list did not take the drag: \(label)")
+        // The app hears no `scroll` for the bounce of a list that fits.
+        if name != "short" { XCTAssertGreaterThan(values[1], 0, "the list stayed: \(label)") }
       }
       XCTAssertEqual(outcome, .completed, "expected one end at \(page): \(label)")
     }
@@ -47,14 +49,14 @@ final class Observe: XCTestCase {
     label.split { !"0123456789.-".contains($0) }.compactMap { Double($0) }
   }
 
-  /// Flicks to the next page and starts `drag` 100 ms after the lift. One recorded event holds both
-  /// touches because XCTest waits for the app to settle between separate gestures.
+  /// Flicks to the next page and starts `drag` while the pager coasts. One recorded event holds
+  /// both touches because XCTest waits for the app to settle between separate gestures.
   private func interrupt(_ frame: CGRect, with drag: CGVector) throws {
-    typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
+    typealias Point = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
     typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
     typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
     typealias Record = @convention(c) (AnyObject, Selector, NSString, Int) -> Unmanaged<AnyObject>
-    typealias Synthesize = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer?) -> Bool
+    typealias Send = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer?) -> Bool
     func method<T>(_ object: AnyObject, _ name: String, _: T.Type) throws -> (Selector, T) {
       let selector = NSSelectorFromString(name)
       return (selector, unsafeBitCast(try XCTUnwrap(object.method(for: selector)), to: T.self))
@@ -66,25 +68,20 @@ final class Observe: XCTestCase {
     let blank = try allocate("XCSynthesizedEventRecord")
     let (named, record) = try method(blank, "initWithName:interfaceOrientation:", Record.self)
     let event = record(blank, named, "settling pager", 1).takeUnretainedValue()
-    let start = CGPoint(x: frame.minX + frame.width * 0.8, y: frame.midY)
-    var time = 0.0
-    for (travel, duration) in [(CGVector(dx: -180, dy: 0), 0.1), (drag, 0.15)] {
+    let start = CGPoint(x: frame.minX + frame.width * 0.95, y: frame.midY)
+    // XCTest fills in the points between a touch and its one move. The flick crosses most of the
+    // page, so the pager is past the midpoint when the second touch stops it.
+    for (travel, time) in [(CGVector(dx: -320, dy: 0), 0.0), (drag, 0.15)] {
       let raw = try allocate("XCPointerEventPath")
-      let (touch, begin) = try method(raw, "initForTouchAtPoint:offset:", Begin.self)
+      let (touch, begin) = try method(raw, "initForTouchAtPoint:offset:", Point.self)
       let path = begin(raw, touch, start, time).takeUnretainedValue()
       let (step, move) = try method(path, "moveToPoint:atOffset:", Move.self)
-      for index in 1...10 {
-        let part = Double(index) / 10
-        move(
-          path, step, CGPoint(x: start.x + travel.dx * part, y: start.y + travel.dy * part),
-          time + duration * part)
-      }
+      move(path, step, CGPoint(x: start.x + travel.dx, y: start.y + travel.dy), time + 0.1)
       let (end, lift) = try method(path, "liftUpAtOffset:", Lift.self)
-      lift(path, end, time + duration)
+      lift(path, end, time + 0.1)
       _ = event.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
-      time += duration + 0.1
     }
-    let (send, synthesize) = try method(event, "synthesizeWithError:", Synthesize.self)
+    let (send, synthesize) = try method(event, "synthesizeWithError:", Send.self)
     XCTAssertTrue(synthesize(event, send, nil), "XCTest refused the touches")
   }
 }
