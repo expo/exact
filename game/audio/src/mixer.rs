@@ -127,7 +127,8 @@ pub struct Rendered {
 }
 
 impl Rendered {
-    /// A bus's levels, tick by tick.
+    /// A bus's levels, tick by tick. For its samples, see
+    /// [one bus alone](Mixer#one-bus-alone).
     ///
     /// # Panics
     /// When the bus is not registered.
@@ -241,6 +242,88 @@ impl Clock {
 /// render by key. It renders into a buffer of its own and swaps it with the one the
 /// caller hands it, so after the first render of a given size into each buffer it
 /// is handed, rendering allocates nothing.
+///
+/// # One bus alone
+///
+/// A render holds the full mix's samples and each bus's levels. To hear what one bus
+/// adds to the mix, play the same batches on a second mixer, with the sounds of each
+/// other bus moved to a muted bus of its own. All sounds still play there, so each
+/// starts, changes and ends as it does in the mix, or finds no free slot. The master
+/// bus needs a muted bus too, for the sounds played on it directly. One muted bus for
+/// all the others would not do: a voice that moves between two of them ramps its gain
+/// anew in the mix.
+///
+/// ```
+/// use exact_game_audio::{AudioCommand, AudioKind, Batch, BusId, Gain, Mixer, Rendered, Stream};
+/// use exact_game_core::Tick;
+/// # use exact_game_audio::{Audio, Noise, Envelope, Pitch, Play, SoundId, Source, PLAY};
+/// # use exact_game_core::CueKey;
+/// # let hiss = Source::Noise(Noise { seconds: 0.1, envelope: Envelope::default() });
+/// # let bank = Audio::new().bus("effects").bus("music").sound("hiss", hiss);
+/// # let play = |n, bus| AudioCommand::at(Tick(0), AudioKind::Play {
+/// #     key: CueKey { tick: Tick(0), kind: PLAY.id, source: None, n },
+/// #     play: Play { sound: SoundId::named("hiss"), bus, gain: Gain::new(0.2),
+/// #         pitch: Pitch::UNITY, place: None },
+/// # });
+/// # let hits = [play(0, EFFECTS), play(1, BusId::named("music")), play(2, BusId::MASTER)];
+/// # let batches = [Stream::begin(1, Tick(0), 48_000, 60).batch(hits)];
+///
+/// const EFFECTS: BusId = BusId::named("effects");
+///
+/// // Each other bus, the master included, and the name of its muted bus.
+/// let others: Vec<(BusId, String)> = bank.buses()
+///     .filter(|(bus, _)| *bus != EFFECTS)
+///     .map(|(bus, name)| (bus, format!("muted {name}")))
+///     .collect();
+/// let with_muted = others.iter().fold(bank.clone(), |bank, (_, name)| bank.bus(name));
+/// let mut full = Mixer::new(48_000, &bank);
+/// let mut alone = Mixer::new(48_000, &with_muted);
+///
+/// // A bus's gain ramps over one tick, so mute them in an earlier history, whose
+/// // number is below the game's.
+/// let mutes = others.iter().map(|(_, name)| AudioKind::BusGain {
+///     bus: BusId::named(name),
+///     gain: Gain::ZERO,
+/// });
+/// let mut before = Stream::begin(0, Tick(0), 48_000, 60);
+/// let muting = before.batch(mutes.map(|kind| AudioCommand::at(Tick(0), kind)));
+/// alone.push(&muting).unwrap();
+/// alone.render(Tick(0)..Tick(1), 60, &mut Rendered::default()).unwrap();
+///
+/// let only_effects = |batch: &Batch| {
+///     let mut batch = batch.clone();
+///     for command in &mut batch.commands {
+///         let bus = match &mut command.kind {
+///             AudioKind::Play { play, .. } => &mut play.bus,
+///             AudioKind::Start { voice, .. } | AudioKind::Change { voice, .. } => &mut voice.bus,
+///             _ => continue,
+///         };
+///         if let Some((_, name)) = others.iter().find(|(other, _)| other == bus) {
+///             *bus = BusId::named(name);
+///         }
+///     }
+///     batch
+/// };
+/// for batch in &batches {
+///     full.push(batch).unwrap();
+///     alone.push(&only_effects(batch)).unwrap();
+/// }
+///
+/// let (mut mix, mut effects) = (Rendered::default(), Rendered::default());
+/// full.render_unclamped(Tick(0)..Tick(6), 60, &mut mix).unwrap();
+/// alone.render_unclamped(Tick(0)..Tick(6), 60, &mut effects).unwrap();
+/// assert_eq!(effects.samples.len(), mix.samples.len());
+/// assert_eq!(effects.master(), mix.bus(EFFECTS));
+/// ```
+///
+/// Make the same renders and shifts between the same pushes on both mixers: a late
+/// command applies where the next render begins. The two renders' samples then line up
+/// frame by frame. [`Rendered::first`] and the frames of each [`Span`] are later on the
+/// second mixer by the length of the tick that muted the buses.
+///
+/// The master's gain applies to both. With it at unity, the samples are the bus's
+/// before that gain. Use [`Mixer::render_unclamped`] for them: [`Mixer::render`] would
+/// clamp the bus as if it were the whole mix.
 pub struct Mixer {
     rate: u32,
     /// The boundary fade, in samples.
