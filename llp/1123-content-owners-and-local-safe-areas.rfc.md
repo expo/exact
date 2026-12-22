@@ -190,8 +190,9 @@ and the screen’s safe area (LLP 1263.000 D2).
 
 Use browser environment values at the document and inherited custom
 properties for local overrides. An explicit `0px` stops inheritance
-on that edge. A sibling still reads its own ancestors. CSS publication
-alone cannot establish automatic measurement of a presented dialog.
+on that edge. A sibling still reads its own ancestors. A modal dialog or
+open popover takes viewport defaults even inside a cleared parent.
+A detented route sheet follows its placement (LLP 1263.000 D2).
 On other hosts use their reported system bars and occlusions. A known
 unobstructed edge is zero. Leave an unavailable measurement absent.
 
