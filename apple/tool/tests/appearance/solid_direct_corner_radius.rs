@@ -255,9 +255,7 @@ struct SolidDirectCornerMain {
 fn opacity_composites_box_paint_and_contents_once() {
     let temp = tempfile::tempdir().unwrap();
     let harness = temp.path().join("Probe.swift");
-    let (link, _) = include_str!("../../../swift/Href.swift")
-        .split_once("final class LinkTextControl")
-        .unwrap();
+    let link = include_str!("../../../controls/LinkFeedbackControl.swift");
     let reorder = include_str!("../../../motion/AppleReorder.swift");
     let preview = &reorder[reorder
         .find("@MainActor final class ReorderPreview")
@@ -270,7 +268,7 @@ fn opacity_composites_box_paint_and_contents_once() {
         "SceneControlBase = LinkFeedbackControl",
     );
     let probe = include_str!("OpacityProbe.swift");
-    fs::write(&harness, format!("{link}{host}{preview}}}\n{probe}")).unwrap();
+    fs::write(&harness, format!("{link}\n{host}{preview}}}\n{probe}")).unwrap();
     let bin = temp.path().join("opacity");
     compile_scene_with_defines(
         &[
