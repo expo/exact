@@ -326,7 +326,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub launch_marks: bool,
     pub launch_link: bool,
     pub multiple_scenes: bool,
-    pub resident: Option<(&'a str, &'a Path, ResidentKind)>,
+    pub resident: Option<&'a prebuilt::Recipe>,
     pub canvas_product: Option<&'a canvas::CanvasProduct>,
     pub origin: Option<&'a origin::Origin>,
     pub probe: Option<origin_product::Probe<'a>>,
@@ -421,7 +421,7 @@ pub(super) fn compile_and_link(
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }
-    if ctx.resident.is_some_and(|(_, _, kind)| kind.calls()) {
+    if ctx.resident.is_some_and(|recipe| recipe.kind.calls()) {
         sources.push(root().join("apple/development/AppCalls.swift"));
         bridge += &format!(
             "#include \"{}\"\n",
@@ -534,14 +534,8 @@ pub(super) fn compile_and_link(
     for directory in [ctx.out.to_path_buf(), root().join("apple/include")] {
         args.extend(["-I".into(), directory.display().to_string()]);
     }
-    let ordinary_resident = ctx.resident.filter(|(_, _, kind)| !kind.draws());
-    let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
-    if let Some((_, _, kind)) = ordinary_resident {
-        let recipe = if transport {
-            prebuilt::Recipe::simulator_pack()
-        } else {
-            prebuilt::Recipe::new(kind)
-        };
+    let ordinary_resident = ctx.resident.filter(|recipe| !recipe.kind.draws());
+    if let Some(recipe) = ordinary_resident {
         args.extend(recipe.ordinary_swift_flags());
     }
     if let Some(canvas) = ctx.canvas_product {
@@ -597,14 +591,15 @@ pub(super) fn compile_and_link(
             args.extend(strings(&["-Xlinker", "-no_function_starts"]));
         }
     }
-    if let Some((_, _, kind)) = ctx.resident.filter(|(_, _, kind)| kind.draws()) {
+    if let Some(recipe) = ctx.resident.filter(|recipe| recipe.kind.draws()) {
         args.extend(
             ctx.canvas_product
                 .expect("resident Canvas product")
                 .configuration
-                .resident_swift_defines(kind),
+                .resident_swift_defines(recipe.kind),
         );
     } else if per_app {
+        let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
         let lifecycle = ctx.own.config.wakelock || ctx.own.config.orientationlock;
         args.extend(swift_defines([

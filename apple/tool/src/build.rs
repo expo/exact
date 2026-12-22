@@ -251,7 +251,7 @@ fn build_at(
     (app, source): (&str, &Path),
     transport: bool,
     unused: bool,
-    resident: Option<(&str, &Path, ResidentKind)>,
+    resident: Option<(&str, &Path, &prebuilt::Recipe)>,
     action: BuildAction<'_>,
     selected_canvas: Option<&canvas::CanvasProduct>,
 ) -> Result<Option<Product>> {
@@ -486,6 +486,7 @@ fn build_at(
         resident.map(|(id, _, _)| id),
         probe.map(|p| p.name),
     );
+    let resident = resident.map(|(_, _, recipe)| recipe);
     let is_resident = resident.is_some();
     let mut flags = swift_link::SwiftFlags {
         scene_admission: is_resident,
@@ -1187,12 +1188,12 @@ fn build_at(
         own.select_plan_updates(own.config.delivery_check || is_resident);
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         sources.swift(hooks.test_identifiers, "swift/TestIdentifiers");
-        let ordinary_resident = resident.is_some_and(|(_, _, kind)| !kind.draws());
+        let ordinary_resident = resident.is_some_and(|recipe| !recipe.kind.draws());
         hooks = swift_hooks::SwiftHooks {
             appearance,
             typography,
             button_face: native_hints,
-            field_input: flags.field_input || resident.is_some_and(|(_, _, kind)| kind.draws()),
+            field_input: flags.field_input || resident.is_some_and(|recipe| recipe.kind.draws()),
             textarea,
             markdown,
             vectors,

@@ -315,7 +315,7 @@ pub(super) fn prepare_for(
         ("host", &root().join("apple/development/app.contract")),
         recipe.live_transport,
         false,
-        Some(("host", &work, kind)),
+        Some(("host", &work, &recipe)),
         BuildAction::RecordSwift {
             selection: &mut swift,
             archive: Some(&archive),

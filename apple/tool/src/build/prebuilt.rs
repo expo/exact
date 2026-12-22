@@ -120,7 +120,7 @@ impl ResidentKind {
 }
 
 pub(super) struct Recipe {
-    kind: ResidentKind,
+    pub(super) kind: ResidentKind,
     pub(super) live_transport: bool,
 }
 
@@ -132,12 +132,10 @@ impl Recipe {
         }
     }
 
-    pub(super) fn simulator_pack() -> Self {
-        Self {
-            kind: ResidentKind::Core,
-            live_transport: true,
-        }
-    }
+    pub(super) const SIMULATOR_PACK: Self = Self {
+        kind: ResidentKind::Core,
+        live_transport: true,
+    };
 
     pub(super) fn archive(&self) -> &'static str {
         match self.kind {
@@ -653,6 +651,7 @@ pub(super) fn stamp_with<'a>(
         Some(plan_started.elapsed().as_millis() as u64),
     );
     plan_step.inputs.extend(input);
+    let recipe = Recipe::new(kind);
     let prepared = if kind.draws() {
         stage("compile")?;
         let host = output.path.join("canvas-host");
@@ -680,7 +679,7 @@ pub(super) fn stamp_with<'a>(
             ("host", &root().join("apple/development/app.contract")),
             false,
             false,
-            Some(("host", &host, kind)),
+            Some(("host", &host, &recipe)),
             BuildAction::RecordSwift {
                 selection: &mut swift_selection,
                 archive: None,
@@ -688,7 +687,6 @@ pub(super) fn stamp_with<'a>(
             Some(&canvas),
         )?;
         let canvas_link_ms = canvas_link_started.elapsed().as_millis() as u64;
-        let recipe = Recipe::new(kind);
         let identity = recipe.key(|path| fs::read(path))?;
         let key =
             digest(&fs::read(host.join("Hello.app/Hello")).map_err(|error| error.to_string())?);
@@ -717,7 +715,7 @@ pub(super) fn stamp_with<'a>(
             ],
         }
     } else {
-        prepare_for(Recipe::new(kind), &mut stage)?
+        prepare_for(recipe, &mut stage)?
     };
     let mut steps = Vec::with_capacity(5);
     steps.push(plan_step);
