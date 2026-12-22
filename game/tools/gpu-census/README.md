@@ -38,9 +38,10 @@ follow a game's catalogue, so they are captured from each game.
 
 `fixtures/places.mjs` classifies every bin, example and page target of the game workspace
 from `cargo metadata`: each place names the games it builds and the census case that
-registers their producers, or builds no game. A package or target the table does not name
-is refused. Games' labels in the ledgers come from that table. Engine packages' examples
-and binaries are pages of those crates' own checks.
+registers their producers, or builds no game. A game whose producers are private to its
+example is named in `unreachable` and gets no bundle. A package or target the table does
+not name is refused. Games' labels in the ledgers come from that table. Engine packages'
+examples and binaries are pages of those crates' own checks.
 
 Easel and Plant Life are baked as their windows are: each game's `description` example,
 then the scene check, into the temporary directory. Plant Life's art is written by its
@@ -310,9 +311,9 @@ A new case needs two lines: an entry `<cfg>: '<case>'` in `fixtures` in
 against it as `game`, and a `#[cfg(<cfg>)]` call of the game's producers in
 `fixtures/guest.rs` through its public path (for a page game, `WebGame::producers`). The
 labels and cases come from the table and the package from the case; the producers' path
-is the part no metadata holds. A game whose producers are not public cannot be driven; it
-waits on the engine making them public. A game whose producers read baked assets bakes
-them as Easel's and Plant Life's are, in `fixtures/record.mjs`.
+is the part no metadata holds. A game whose producers are not public cannot be driven:
+name its target in `unreachable`. A game whose producers read baked assets bakes them
+as Easel's and Plant Life's are, in `fixtures/record.mjs`.
 
 **A mount format.** Capture each case once more on a mount that states it: `record` in
 `fixtures/frame.rs` writes a launch's frame and its `.mount`, and `read` in
