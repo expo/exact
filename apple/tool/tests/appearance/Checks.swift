@@ -306,7 +306,6 @@ final class AppearanceChecks {
     private func checkNestedDrag(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
       let pager = TestRail(frame: pages.bounds)
       pager.tag = pages.tag
-      pager.contentSize = pages.contentSize
       let list = SnapScroll(frame: pager.bounds)
       list.contentSize = CGSize(width: 100, height: 300)
       pager.addSubview(list)
@@ -318,27 +317,62 @@ final class AppearanceChecks {
           pan, shouldRecognizeSimultaneouslyWith: pager.panGestureRecognizer) == true
       }
       func x(_ value: CGFloat) -> CGFloat { reverse ? 400 - value : value }
-      pager.contentOffset.x = x(0)
-      MainActor.assumeIsolated { beginSnapDrag(host, pager) }
-      check(!sharesPan(), "a fresh page drag stays exclusive")
-      pager.contentOffset.x = x(40)
-      var stop = CGPoint(x: x(100), y: 0)
-      host.scrollViewWillEndDragging(pager, withVelocity: .zero, targetContentOffset: &stop)
-      pager.contentOffset.x = x(80)
-      pager.coasting = true
-      pager.caught = true
-      MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+      func interrupt() {
+        pager.coasting = false
+        pager.caught = false
+        pager.destination = nil
+        pager.bounds.size = pages.bounds.size
+        pager.contentSize = pages.contentSize
+        pager.contentOffset.x = x(0)
+        MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+        pager.contentOffset.x = x(40)
+        var stop = CGPoint(x: x(100), y: 0)
+        host.scrollViewWillEndDragging(pager, withVelocity: .zero, targetContentOffset: &stop)
+        pager.contentOffset.x = x(80)
+        pager.coasting = true
+        pager.caught = true
+        MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+      }
+      func release(_ projected: CGFloat, dx: CGFloat = 0) -> CGFloat {
+        let pan = list.panGestureRecognizer
+        pan.setTranslation(CGPoint(x: dx, y: -12), in: list)
+        MainActor.assumeIsolated { beginSnapDrag(host, list) }
+        var target = CGPoint(x: projected, y: 0)
+        host.scrollViewWillEndDragging(
+          pager, withVelocity: CGPoint(x: -dx, y: 0), targetContentOffset: &target)
+        return pager.destination?.x ?? target.x
+      }
+
+      interrupt()
       list.contentSize.width = 300
       check(!sharesPan(), "a two-axis scroller keeps normal pan arbitration")
       list.contentSize.width = 100
       check(sharesPan(), "list pan survives page touch at \(x(80))")
-      MainActor.assumeIsolated { beginSnapDrag(host, list) }
-      check(pager.destination == stop, "resume page at \(x(100))")
+      check(release(x(100)) == x(100), "resume page at \(x(100))")
       check(observer.ends == 0 && pager.delegate === observer, "no completion between pages")
-      check(!pager.isPagingEnabled, "no second page animation")
+      check(pager.destination == nil && pager.isPagingEnabled, "one native page settle")
       pager.coasting = false
       MainActor.assumeIsolated { beginSnapDrag(host, pager) }
+      check(!sharesPan(), "a fresh page drag stays exclusive")
       check(pager.isPagingEnabled, "the next flick uses native paging")
+
+      guard !reverse else { return }
+      // UIKit supplies the projection at lift. No earlier stop may replace it.
+      for dx: CGFloat in [-12, 12] {
+        interrupt()
+        let expected: CGFloat = dx < 0 ? 200 : 0
+        check(sharesPan() && release(expected, dx: dx) == expected, "diagonal to \(expected)")
+      }
+      interrupt()
+      pager.setContentOffset(CGPoint(x: 300, y: 0), animated: false)
+      check(sharesPan() && release(300) == 300, "jump to page three")
+      interrupt()
+      pager.bounds.size.width = 150
+      pager.contentSize.width = 750
+      check(sharesPan() && release(150) == 150, "resized page")
+      interrupt()
+      pager.contentSize.width = 400
+      check(sharesPan() && release(100) == 100 && pager.destination == nil, "page count changed")
     }
 
     private func checkNarrowRail(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
@@ -361,6 +395,10 @@ final class AppearanceChecks {
       check(flick(60) == x(100), "a fresh drag starts at the current offset")
       check(flick(90, interrupting: true) == x(200), "interrupted flick advances past \(x(100))")
       check(flick(200) == x(300), "a drag at the stop advances once")
+      rail.contentInset = UIEdgeInsets(top: 0, left: 130, bottom: 0, right: 100)
+      var proposed = CGPoint(x: 85, y: 0)
+      host.scrollViewWillEndDragging(rail, withVelocity: .zero, targetContentOffset: &proposed)
+      check(proposed.x == 85, "overlapping insets leave no room to snap")
     }
   #endif
 

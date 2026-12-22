@@ -101,14 +101,14 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                         "stage 0 page at 300.0 expected 200.0",
                         "stage 0 interrupted flick advances past 100.0",
                         "stage 0 interrupted flick advances past 200.0",
-                        "stage 0 resume page at 100.0",
-                        "stage 0 resume page at 300.0",
+                        "stage 0 list pan survives page touch at 80.0",
+                        "stage 0 list pan survives page touch at 320.0",
                     ] {
                         assert!(failures.iter().any(|failure| failure == wrong), "{row}");
                     }
                 }
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 179, "{row}");
+                    assert_eq!(row["comparisons"], 186, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(

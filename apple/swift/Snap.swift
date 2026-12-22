@@ -5,43 +5,15 @@ class SnapScroll: SnapScrollBase {
   var snapSettle: (release: CGPoint, target: CGPoint)?
 
   #if !os(tvOS)
-    private weak var interruptedPager: SnapScroll?
-
-    // A coasting pager can begin its pan at touch-down. Keep the list's pan
-    // eligible until the finger moves and UIKit can tell which axis to scroll.
+    // A coasting pager can claim the touch before the list knows its direction.
     @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
     func sharesPagePan(_ gesture: UIGestureRecognizer, _ other: UIGestureRecognizer) -> Bool {
       guard gesture === panGestureRecognizer, let pager = other.view as? SnapScroll,
         other === pager.panGestureRecognizer, pager.isPagingEnabled, pager.isDecelerating,
-        pager.snapSettle != nil, maximumZoomScale == 1, isDescendant(of: pager)
+        maximumZoomScale == 1, isDescendant(of: pager)
       else { return false }
-      let inset = adjustedContentInset
-      guard contentSize.width + inset.left + inset.right <= bounds.width + 0.5,
-        contentSize.height + inset.top + inset.bottom > bounds.height
-      else { return false }
-      interruptedPager = pager
-      return true
-    }
-
-    fileprivate func resumePage() {
-      guard let pager = interruptedPager else { return }
-      interruptedPager = nil
-      guard pager.isDragging, pager.isPagingEnabled, let stop = pager.snapSettle?.target,
-        abs(stop.x - pager.contentOffset.x) > 0.5, isDescendant(of: pager)
-      else { return }
-      pager.snapSettle = nil
-      pager.snapDragOrigin = nil
-      // Cancelling the pan and replacing deceleration can both report an end
-      // synchronously. Only the animation's arrival completes this swipe.
-      let delegate = pager.delegate
-      pager.delegate = nil
-      defer { pager.delegate = delegate }
-      // Otherwise UIKit adds a second settling motion after the animation.
-      // The next drag selects paging again from the current snap areas.
-      pager.isPagingEnabled = false
-      pager.panGestureRecognizer.isEnabled = false
-      pager.panGestureRecognizer.isEnabled = true
-      pager.setContentOffset(stop, animated: true)
+      let port = bounds.inset(by: adjustedContentInset).size
+      return contentSize.width <= port.width + 0.5 && contentSize.height > port.height
     }
   #endif
 }
@@ -65,9 +37,9 @@ class SnapScroll: SnapScrollBase {
     origin.x = resume(release.x, origin.x, target.x)
     origin.y = resume(release.y, origin.y, target.y)
   }
+  view.snapSettle = nil
   view.snapDragOrigin = origin
   #if !os(tvOS)
-    view.resumePage()
     let id = UInt32(clamping: scroll.tag)
     let inset = scroll.adjustedContentInset
     var pages = false
@@ -82,12 +54,7 @@ class SnapScroll: SnapScrollBase {
           id, port, width: scroll.bounds.width, content: scroll.contentSize.width)
     }
     if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
-    // Keep the projected page until the nested list or a new flick wins.
-    if pages, view.isDecelerating, view.panGestureRecognizer.translation(in: view) == .zero {
-      return
-    }
   #endif
-  view.snapSettle = nil
 }
 
 extension SessionView {
@@ -101,30 +68,23 @@ extension SessionView {
     guard let s = snapshot, let port: ExactSceneSnapPort = s.row(id, .snapport) else {
       return
     }
-    defer {
-      if view?.snapDragOrigin != nil {
-        view?.snapSettle = (scroll.contentOffset, target.pointee)
-      }
-      finishDeleteSwipe(self, scroll, &target.pointee.x)
-    }
+    defer { finishDeleteSwipe(self, scroll, &target.pointee.x) }
     // UIKit projects from the interrupted destination. A second clamp
     // from the fractional drag origin would consume the previous page twice.
     #if !os(tvOS)
       guard !scroll.isPagingEnabled else { return }
     #endif
-    let size = scroll.bounds.size
-    let inset = scroll.adjustedContentInset
-    let credit = reorderCredit(self, id)
+    let box = CGRect(origin: .zero, size: scroll.bounds.size).inset(by: scroll.adjustedContentInset)
     let range = CGRect(
-      x: -inset.left, y: -inset.top,
-      width: max(0, scroll.contentSize.width - size.width + inset.left + inset.right),
-      height: max(0, scroll.contentSize.height - size.height + inset.top + inset.bottom))
-    let visible = CGRect(
-      x: inset.left + credit.left, y: inset.top + credit.top,
-      width: max(0, size.width - inset.left - inset.right - credit.left - credit.right),
-      height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
+      x: -box.origin.x, y: -box.origin.y,
+      width: max(0, scroll.contentSize.width - box.size.width),
+      height: max(0, scroll.contentSize.height - box.size.height))
+    let visible = box.inset(by: reorderCredit(self, id))
     target.pointee = s.snapAreas.target(
       id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)
+    if view?.snapDragOrigin != nil {
+      view?.snapSettle = (scroll.contentOffset, target.pointee)
+    }
   }
 }
 

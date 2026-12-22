@@ -2180,6 +2180,15 @@
         "css-snap"
       ],
       "infrastructure": false,
+      "find": "      let port = bounds.inset(by: adjustedContentInset).size\n",
+      "replace": "      #if DEVELOPMENT\n        if argument(\"--applier-seed\") == \"css-snap\" { return false }\n      #endif\n      let port = bounds.inset(by: adjustedContentInset).size\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "css-snap"
+      ],
+      "infrastructure": false,
       "find": "    if view?.snapDragOrigin != nil {\n",
       "replace": "    if view?.snapDragOrigin != nil && !seeded(\"css-snap\") {\n"
     },
