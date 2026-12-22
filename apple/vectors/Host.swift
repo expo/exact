@@ -68,7 +68,7 @@ final class VectorCatalogue {
     guard at == data.count else { throw VectorRecordError.truncated }
   }
 }
-final class SceneVectorView: UIView, BoundsClipping {
+final class SceneVectorView: UIView {
   struct RuntimeOverlayKey: Equatable {
     let gradTop: UInt32
     let gradBottom: UInt32

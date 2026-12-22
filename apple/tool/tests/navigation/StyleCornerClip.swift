@@ -186,7 +186,8 @@ struct StyleCornerClipMain {
     )
 
     // 3. SceneBox with ClipRect and border-radius=20:
-    //    applies rounded CAShapeLayer mask excluding outer corner (1, 1) and rejecting hitTest at corner!
+    //    clips with its rounded layer bounds, with no mask's offscreen pass, and rejects hitTest at
+    //    the cut corner!
     let box = SceneBox(frame: CGRect(x: 0, y: 100, width: 120, height: 80))
     box.host = host
     box.tag = 2
@@ -204,17 +205,9 @@ struct StyleCornerClipMain {
     host.style(2)
     box.frame = frame
 
-    guard let boxMask = box.layer.mask as? CAShapeLayer, let boxPath = boxMask.path else {
-      check(false, "rounded clipped SceneBox must install a CAShapeLayer clip mask")
-      return
-    }
     check(
-      !boxPath.contains(CGPoint(x: 1, y: 1)),
-      "rounded SceneBox clip mask must exclude clipped corner (1,1)"
-    )
-    check(
-      boxPath.contains(CGPoint(x: 60, y: 40)),
-      "rounded SceneBox clip mask must include interior (60,40)"
+      box.layer.mask == nil && box.layer.masksToBounds && box.layer.cornerRadius == 20,
+      "rounded clipped SceneBox must clip with its rounded layer bounds, not a mask"
     )
     check(
       box.hitTest(CGPoint(x: 1, y: 1), with: nil) == nil,

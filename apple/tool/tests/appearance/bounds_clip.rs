@@ -1,3 +1,5 @@
+#![cfg(target_os = "macos")]
+
 //! A clip that is the whole box of a box or vector view, with square corners or one circular
 //! radius, clips with the layer's bounds: a shape mask would cost Core Animation an offscreen pass
 //! on every frame the view moves.
@@ -70,6 +72,16 @@ fn whole_box_clip_uses_the_layer_bounds() {
     scene.paints[1] = paint([(15, 15), (0, 0), (15, 15), (0, 0)])
     host.style(1)
     bounded(15, [.layerMinXMinYCorner, .layerMaxXMaxYCorner], "two corners")
+    // A tap in a cut corner reaches no child; one in a square corner or inside does.
+    let child = UIControl(frame: box.bounds)
+    box.addSubview(child)
+    for (point, hits) in [
+      (CGPoint(x: 1, y: 1), false), (CGPoint(x: 119, y: 1), true), (CGPoint(x: 60, y: 40), true),
+    ] where (box.hitTest(point, with: nil) === child) != hits {
+      fputs("cut corner hit: \(point)", stderr)
+      exit(5)
+    }
+    child.removeFromSuperview()
     scene.paints[1] = paint([(10, 10), (20, 20), (10, 10), (10, 10)])
     host.style(1)
     shaped("unequal radii")
@@ -117,8 +129,8 @@ fn whole_box_clip_uses_the_layer_bounds() {
     );
     let source = fs::read_to_string(style).unwrap();
     let seeded = source.replacen(
-        "if view is BoundsClipping,\n      let corners",
-        "if view is UILabel,\n      let corners",
+        "let whole = boundsClipping ?",
+        "let whole = view is UILabel ?",
         1,
     );
     assert_ne!(source, seeded);
@@ -128,4 +140,11 @@ fn whole_box_clip_uses_the_layer_bounds() {
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(run.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&run.stderr).contains("whole-box clip kept a shape mask"));
+    let seeded = source.replacen("?? inBoundsClipCutout(view.layer, point)", "?? false", 1);
+    assert_ne!(source, seeded);
+    fs::write(&path, seeded).unwrap();
+    compile_swift(&[&path, &harness], &bin, true);
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(run.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&run.stderr).contains("cut corner hit"));
 }

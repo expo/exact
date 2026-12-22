@@ -76,6 +76,7 @@ func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
           using: mask.fillRule == .evenOdd ? .evenOdd : .winding)
       else { return nil }
     }
+    if inBoundsClipCutout(v.layer, window.convert(centre, to: v)) { return nil }
     at = v.superview
   }
   return covered(view, centre, window, work) ? nil : centre
