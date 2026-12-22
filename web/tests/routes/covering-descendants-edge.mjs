@@ -105,7 +105,7 @@ component Detail
     homeHits: number
     bumpDetail: action
   view
-    column inert=(detailHits == 3) opacity=(homeHits == 0 ? 1 : 0.5)
+    column inert=(detailHits == 3 && homeHits != 1) opacity=(homeHits == 2 ? 0.5 : 1)
       button press=bumpDetail width=220 height=72 testId="detail-btn"
         text \`\${detailHits}\` testId="detail-hits"
       input blur=bumpDetail aria-label="Name" testId="field"
@@ -189,8 +189,8 @@ export function coveringDescendantEdgeTests({
     await fixtureReady(page, pane + ' click', `${node(pane + '-hits')}.textContent==='${hits}'`);
   }
 
-  // Each press writes the pane's `inert` before the split commits: first with
-  // the same style, then with a new one.
+  // The pane becomes inert with the same style, is released, then becomes inert
+  // again with a new style. Each turn writes `inert` before the split commits.
   async function checkResized(page, label) {
     const strip = node('strip');
     const state = () => page.evaluate(`(() => {
@@ -207,9 +207,10 @@ export function coveringDescendantEdgeTests({
     assert.deepEqual(await state(), { left, opacity: '1' },
       `${label} blur and disabling the pane keep the strip in place`);
     assert.equal(await page.evaluate(`${node('detail-hits')}.textContent`), '3', `${label} both blur and click ran`);
-    assert.ok((await clickCenter(page, node('home-btn'))).inside);
-    assert.deepEqual(await state(), { left, opacity: '0.5' },
-      `${label} a new style on the inert pane keeps the strip in place`);
+    for (const [opacity, change] of [['1', 'releasing the pane'], ['0.5', 'disabling it again with a new style']]) {
+      assert.ok((await clickCenter(page, node('home-btn'))).inside);
+      assert.deepEqual(await state(), { left, opacity }, `${label} ${change} keeps the strip in place`);
+    }
   }
 
   for (const mode of modes) {
@@ -280,7 +281,7 @@ export function coveringDescendantEdgeTests({
 
           await size(page, 640);
           await visit(page, 'go-back', '/');
-          await checkBack(page, 'home', '2');
+          await checkBack(page, 'home', '3');
         },
       });
 
