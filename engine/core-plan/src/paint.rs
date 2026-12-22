@@ -12,6 +12,7 @@ use exact_core::{CoreFault, CoreSession, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 pub use crate::paint_field::PaintField;
+use {PaintField as F, PaintValue as V};
 
 pub fn field(name: &str) -> Option<PaintField> {
     crate::paint_field::field::<{ cfg!(any(not(exact_core_product), exact_vectors)) }>(name)
@@ -243,8 +244,8 @@ macro_rules! scalar {
     ($fn:ident => $out:ident, $field:ident, $value:ident, $decode:expr) => {
         pub fn $fn(bits: u32) -> Self {
             Self::new(
-                PaintField::$field,
-                PaintValue::$value(bits),
+                F::$field,
+                V::$value(bits),
                 |out, [bits, _], _, _| out.$out = ($decode)(bits),
             )
         }
@@ -254,11 +255,9 @@ macro_rules! scalar {
 macro_rules! pair {
     ($name:ident, $field:ident, $decode:expr) => {
         pub fn $name(pair: [u32; 2]) -> Self {
-            Self::new(
-                PaintField::$field,
-                PaintValue::Pair(pair),
-                |out, pair, _, _| out.$name = ($decode)(pair),
-            )
+            Self::new(F::$field, V::Pair(pair), |out, pair, _, _| {
+                out.$name = ($decode)(pair)
+            })
         }
     };
 }
@@ -266,7 +265,7 @@ macro_rules! pair {
 macro_rules! corner {
     ($name:ident, $value:ident, $apply:expr) => {
         pub fn $name(i: u8, n: u32) -> Self {
-            Self::new(PaintField::Corner(i), PaintValue::$value(n), $apply)
+            Self::new(F::Corner(i), V::$value(n), $apply)
         }
     };
 }
@@ -275,20 +274,20 @@ macro_rules! paint_color {
     ($name:ident, $field:ident, $color:ident $(, $none:ident)?) => {
         pub fn $name(color: $color) -> Self {
             let (value, apply): (PaintValue, Apply) = match color {
-                $($color::$none => (PaintValue::None, |p, _, _, _| {
+                $($color::$none => (V::None, |p, _, _, _| {
                     p.$name = Some($color::$none)
                 }),)?
-                $color::Current => (PaintValue::Current, |p, _, _, _| {
+                $color::Current => (V::Current, |p, _, _, _| {
                     p.$name = Some($color::Current)
                 }),
-                $color::Pair(pair) => (PaintValue::Pair(pair), |p, pair, _, _| {
+                $color::Pair(pair) => (V::Pair(pair), |p, pair, _, _| {
                     p.$name = Some($color::Pair(pair))
                 }),
-                $color::Role(role) => (PaintValue::Role(role), |p, v, _, _| {
+                $color::Role(role) => (V::Role(role), |p, v, _, _| {
                     p.$name = Some($color::Role(v[0] as u8))
                 }),
             };
-            Self::new(PaintField::$field, value, apply)
+            Self::new(F::$field, value, apply)
         }
     };
 }
@@ -325,18 +324,16 @@ impl PaintOp {
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
 
     pub fn z_index(value: Option<i32>) -> Self {
-        Self::new(
-            PaintField::ZIndex,
-            PaintValue::Index(value),
-            |out, [bits, present], _, _| out.z_index = (present != 0).then_some(bits as i32),
-        )
+        Self::new(F::ZIndex, V::Index(value), |out, [bits, present], _, _| {
+            out.z_index = (present != 0).then_some(bits as i32)
+        })
     }
 
     #[cfg(any(not(exact_core_product), exact_vectors))]
     pub fn vector_metric(index: u8, bits: u32) -> Self {
         Self::new(
-            PaintField::VectorMetric(index),
-            PaintValue::Points(bits),
+            F::VectorMetric(index),
+            V::Points(bits),
             |out, [bits, _], [i, _], _| out.vector_metrics[i as usize] = f32::from_bits(bits),
         )
     }
@@ -351,31 +348,25 @@ impl PaintOp {
     paint_color!(tint, Tint, Tint);
 
     pub fn border(side: u8, pair: [u32; 2]) -> Self {
-        Self::new(
-            PaintField::Border(side),
-            PaintValue::Pair(pair),
-            |o, p, [s, _], _| o.borders[s as usize] = Some(p),
-        )
+        Self::new(F::Border(side), V::Pair(pair), |o, p, [s, _], _| {
+            o.borders[s as usize] = Some(p)
+        })
     }
     /// A literal link keeps the pair of a role the platform draws in the accent,
     /// so a host can still follow the tint of the view it paints.
     pub fn accent_background(pair: [u32; 2]) -> Self {
-        Self::new(
-            PaintField::Background,
-            PaintValue::Accent(pair),
-            |out, pair, _, _| {
-                out.background = pair;
-                #[cfg(exact_native)]
-                {
-                    out.accent |= 1;
-                }
-            },
-        )
+        Self::new(F::Background, V::Accent(pair), |out, pair, _, _| {
+            out.background = pair;
+            #[cfg(exact_native)]
+            {
+                out.accent |= 1;
+            }
+        })
     }
     pub fn accent_border(side: u8, pair: [u32; 2]) -> Self {
         Self::new(
-            PaintField::Border(side),
-            PaintValue::Accent(pair),
+            F::Border(side),
+            V::Accent(pair),
             |out, pair, [side, _], _| {
                 out.borders[side as usize] = Some(pair);
                 #[cfg(exact_native)]
@@ -386,17 +377,13 @@ impl PaintOp {
         )
     }
     pub fn border_current(side: u8) -> Self {
-        Self::new(
-            PaintField::Border(side),
-            PaintValue::Current,
-            |out, _, [s, _], _| {
-                out.borders[s as usize] = None;
-                out.roles[s as usize + 1] = 0;
-            },
-        )
+        Self::new(F::Border(side), V::Current, |out, _, [s, _], _| {
+            out.borders[s as usize] = None;
+            out.roles[s as usize + 1] = 0;
+        })
     }
     pub fn role(field: PaintField, role: u8) -> Self {
-        Self::new(field, PaintValue::Role(role), |out, d, [s, _], _| {
+        Self::new(field, V::Role(role), |out, d, [s, _], _| {
             out.roles[s as usize] = d[0] as u8
         })
     }
@@ -419,8 +406,8 @@ impl PaintOp {
         let valid = n >= 0. && (n * exact_core::style_ir::range::FONT_SIZE_END).is_finite();
         valid.then(|| {
             Self::new(
-                PaintField::Corner(i),
-                PaintValue::Rem(n.to_bits()),
+                F::Corner(i),
+                V::Rem(n.to_bits()),
                 |out, [n, _], [i, _], basis| {
                     out.corners[i as usize] =
                         [basis.core.body_font().points() * f32::from_bits(n); 2];
@@ -430,14 +417,14 @@ impl PaintOp {
         })
     }
     pub fn clear_rotation() -> Self {
-        Self::new(PaintField::Rotate, PaintValue::None, |out, _, _, _| {
+        Self::new(F::Rotate, V::None, |out, _, _, _| {
             out.rotation = Some(Rotation::Clear)
         })
     }
     pub fn rotation(axis: [u32; 3], degrees: u32) -> Self {
         Self::new(
-            PaintField::Rotate,
-            PaintValue::Rotation(axis, degrees),
+            F::Rotate,
+            V::Rotation(axis, degrees),
             |out, [x, y], [z, angle], _| {
                 out.rotation = Some(Rotation::Axis(
                     [x, y, z].map(f32::from_bits),
@@ -448,8 +435,8 @@ impl PaintOp {
     }
     pub fn transform_origin(bits: [u32; 2], percent: u8) -> Self {
         Self::new(
-            PaintField::TransformOrigin,
-            PaintValue::Origin(bits, percent),
+            F::TransformOrigin,
+            V::Origin(bits, percent),
             |out, bits, [percent, _], basis| {
                 out.scale_origin = Some(core::array::from_fn(|i| {
                     let size = basis.size[i];
@@ -466,35 +453,33 @@ impl PaintOp {
     }
     pub fn skip_transition(layout: bool) -> Self {
         Self::new(
-            PaintField::Transition,
-            PaintValue::Fit(layout.into()),
+            F::Transition,
+            V::Fit(layout.into()),
             |out, [layout, _], _, _| out.skip_transition[usize::from(layout != 0)] = true,
         )
     }
     pub fn accent_color(accent: ScopeColor) -> Self {
         let (value, apply): (PaintValue, Apply) = match accent {
-            ScopeColor::Auto => (PaintValue::None, |p, _, _, _| {
+            ScopeColor::Auto => (V::None, |p, _, _, _| {
                 p.accent_color = Some(ScopeColor::Auto)
             }),
-            ScopeColor::Inherit => (PaintValue::Current, |p, _, _, _| {
+            ScopeColor::Inherit => (V::Current, |p, _, _, _| {
                 p.accent_color = Some(ScopeColor::Inherit)
             }),
-            ScopeColor::Pair(pair) => (PaintValue::Pair(pair), |p, v, _, _| {
+            ScopeColor::Pair(pair) => (V::Pair(pair), |p, v, _, _| {
                 p.accent_color = Some(ScopeColor::Pair(v))
             }),
         };
-        Self::new(PaintField::AccentColor, value, apply)
+        Self::new(F::AccentColor, value, apply)
     }
     pub fn caret_color(pair: Option<[u32; 2]>) -> Self {
         let (value, apply): (_, Apply) = match pair {
-            Some(p) => (PaintValue::Pair(p), |o, p, _, _| {
+            Some(p) => (V::Pair(p), |o, p, _, _| {
                 o.caret_color = Some(ScopeColor::Pair(p))
             }),
-            None => (PaintValue::None, |o, _, _, _| {
-                o.caret_color = Some(ScopeColor::Auto)
-            }),
+            None => (V::None, |o, _, _, _| o.caret_color = Some(ScopeColor::Auto)),
         };
-        Self::new(PaintField::CaretColor, value, apply)
+        Self::new(F::CaretColor, value, apply)
     }
 }
 
@@ -528,16 +513,15 @@ enum Source {
 pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
     use crate::vocab::StyleId;
     match ordinal {
-        x if x == StyleId::Translate as u16 => Some(PaintField::Translate),
-        x if x == StyleId::TranslatePercent as u16 => Some(PaintField::TranslatePercent),
-        x if x == StyleId::TranslateZ as u16 => Some(PaintField::TranslateZ),
+        x if x == StyleId::Translate as u16 => Some(F::Translate),
+        x if x == StyleId::TranslatePercent as u16 => Some(F::TranslatePercent),
+        x if x == StyleId::TranslateZ as u16 => Some(F::TranslateZ),
         _ => None,
     }
 }
 
 impl Op {
     fn from(declaration: Declaration) -> Option<Self> {
-        use {PaintField as F, PaintValue as V};
         match declaration {
             Declaration::Paint(op) => {
                 let mut detail = match op.field {
@@ -904,7 +888,7 @@ impl PaintRows {
         journal: Option<(&mut Vec<String>, u32)>,
     ) -> Result<(), CoreFault> {
         let clear = |turn: &mut Turn<'_>| {
-            if kind == PaintField::TranslateZ {
+            if kind == F::TranslateZ {
                 turn.clear_style_choice(site, ordinal)
             } else {
                 turn.clear_style_choice_pair(site, ordinal)
@@ -921,14 +905,10 @@ impl PaintRows {
                 return clear(turn);
             }
             if let Some((px, pct, z)) = crate::computed::parse_translate_parts_open(text) {
-                if kind == PaintField::TranslateZ {
+                if kind == F::TranslateZ {
                     return turn.set_style_choice(site, ordinal, z.to_bits());
                 }
-                let pair = if kind == PaintField::Translate {
-                    px
-                } else {
-                    pct
-                };
+                let pair = if kind == F::Translate { px } else { pct };
                 return turn.set_style_choice_pair(site, ordinal, pair.map(f32::to_bits));
             }
         }
@@ -937,7 +917,7 @@ impl PaintRows {
         }
         let Some(decl) = (self.parse)(plan, binding, value) else {
             value.as_str().ok_or(CoreFault::InvalidPlan)?;
-            if let (PaintField::Translate, Some((journal, view))) = (kind, journal) {
+            if let (F::Translate, Some((journal, view))) = (kind, journal) {
                 journal.push(format!("view {view}: invalid translate value; unset"));
             }
             return clear(turn);
@@ -945,12 +925,10 @@ impl PaintRows {
         match decl {
             Declaration::Clear => clear(turn),
             Declaration::Paint(op) if op.field == kind => match op.value {
-                PaintValue::Pair(pair) if kind != PaintField::TranslateZ => {
+                V::Pair(pair) if kind != F::TranslateZ => {
                     turn.set_style_choice_pair(site, ordinal, pair)
                 }
-                PaintValue::Points(z) if kind == PaintField::TranslateZ => {
-                    turn.set_style_choice(site, ordinal, z)
-                }
+                V::Points(z) if kind == F::TranslateZ => turn.set_style_choice(site, ordinal, z),
                 _ => Err(CoreFault::InvalidPlan),
             },
             _ => Err(CoreFault::InvalidPlan),
@@ -1128,7 +1106,7 @@ fn read<'a, const BOUND: bool>(
                 };
                 op
             }
-            Source::Translate(o, PaintField::TranslateZ) if BOUND => {
+            Source::Translate(o, F::TranslateZ) if BOUND => {
                 if let Some(bits) = props.style_choice(o) {
                     out.translate_z = Some(f32::from_bits(bits));
                 }
@@ -1136,7 +1114,7 @@ fn read<'a, const BOUND: bool>(
             }
             Source::Translate(o, kind) if BOUND => {
                 if let Some(v) = props.style_choice_pair(o).map(|p| p.map(f32::from_bits)) {
-                    if kind == PaintField::Translate {
+                    if kind == F::Translate {
                         out.translate = Some(v);
                     } else {
                         out.translate_percent = Some(v);
