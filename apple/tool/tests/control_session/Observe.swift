@@ -169,8 +169,9 @@ final class ControlSession: XCTestCase {
             XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)
             page.tap()
             for (label, expected, seedValue) in [
-                ("Unread literal", "Initial", "InitialX"),
-                ("Unread unbound", "", "X"),
+                ("Unread literal", "InitialX", "InitialX"),
+                ("Unread unbound", "X", "X"),
+                ("Unread computed", "0", "0X"),
                 ("Authored editable", "InitialX", "InitialX"),
             ] {
                 let field = app.textFields[label]

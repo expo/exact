@@ -19,7 +19,7 @@ extension ExactMacAppDelegate {
       let deadline = Date().addingTimeInterval(10)
       while !ready() {
         if Date() > deadline {
-          let fields = ["draft", "shown", "fixed"]
+          let fields = ["free", "literal", "area", "secret", "copies", "draft", "shown", "fixed"]
           fatalError("\(label): \(fields.map { "\($0)=\(shown($0))" }) keys=\(text("keys"))")
         }
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
@@ -39,14 +39,17 @@ extension ExactMacAppDelegate {
       guard host.performAccessiblePress(find(button)!) else { fatalError("press \(button)") }
       turns += 1
       until("turn \(turns)") {
-        text("turns") == "\(turns)" && editor("draft").frame.width == CGFloat(180 + turns)
+        text("turns") == "\(turns)" && editor("free").frame.width == CGFloat(180 + turns)
       }
     }
-    until("mounted fields") { find("turn") != nil && host.views[find("draft")!] != nil }
+    until("mounted fields") { find("turn") != nil && host.views[find("free")!] != nil }
     if !window.isKeyWindow { window.becomeKey() }
 
     var keys = ""
-    for (name, start) in [("draft", "held")] {
+    for (name, start) in [
+      ("free", ""), ("literal", "set"), ("area", ""), ("secret", ""), ("copies", ""),
+      ("draft", "held"),
+    ] {
       precondition(shown(name) == start)
       let view = editor(name)
       guard view.acceptsFirstResponder, window.makeFirstResponder(view) else {
@@ -71,5 +74,6 @@ extension ExactMacAppDelegate {
     // A new bound value replaces the draft of an editable field.
     turn("swap")
     until("a new binding") { shown("draft") == "swapped" && shown("shown") == "swapped" }
+    precondition(shown("free") == "ab" && shown("literal") == "ab" && text("keys") == keys)
   }
 }

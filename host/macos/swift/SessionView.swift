@@ -12,8 +12,10 @@ func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
 }
 
 func macFieldAllowsEditing(_ flags: UInt32) -> Bool {
+  // A computed value with no reader is display-only (LLP 1172.011.000 D5).
   return flags & SceneFlag.fieldReadonly == 0
-    && (macFieldHasReader(flags) || flags & SceneFlag.fieldEditable != 0)
+    && (macFieldHasReader(flags) || flags & SceneFlag.fieldEditable != 0
+      || flags & SceneFlag.fieldComputed == 0)
 }
 
 func macFieldHasReader(_ flags: UInt32) -> Bool {
