@@ -12,6 +12,7 @@ pub(crate) struct Viewport {
     pub pixels: (i32, i32),
     pub dpi: u32,
     pub text_scale: f32,
+    pub dark: bool,
     pub offset: i32,
     #[cfg(windows)]
     pub contrast: Option<exact_windows_editor::tsf::Contrast>,
@@ -65,6 +66,12 @@ impl Queue {
             },
             rx,
         )
+    }
+
+    #[cfg(feature = "field-drop")]
+    pub fn accepts_drop(&self) -> bool {
+        // A bounded insert fits in an empty backlog even if the channel is full.
+        self.waiting.is_empty()
     }
 
     fn offer(&self, event: Event) -> Result<Option<Event>, &'static str> {

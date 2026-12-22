@@ -43,9 +43,7 @@ impl Store {
                 .ok_or("cannot locate the Apple catalogue store; set EXACT_APPLE_CATALOGUE_CACHE")?
                 .join("exact3/apple-catalogue-v1")
         };
-        if !root.is_absolute() {
-            return Err("set EXACT_APPLE_CATALOGUE_CACHE to an absolute path".into());
-        }
+        reject_if!(!root.is_absolute() => "set EXACT_APPLE_CATALOGUE_CACHE to an absolute path");
         Ok(Self::new(root, MAX_BYTES))
     }
 
@@ -78,9 +76,7 @@ impl Store {
     }
 
     fn attempt<T>(&self, work: impl FnOnce() -> io::Result<T>) -> Option<T> {
-        if self.disabled.is_completed() {
-            return None;
-        }
+        return_if!(self.disabled.is_completed() => None);
         match work() {
             Ok(value) => Some(value),
             Err(error) => {
@@ -101,9 +97,7 @@ impl Store {
 
     fn read_entry(&self, entry: &Path, destination: &Path) -> io::Result<bool> {
         let _store = lock(&self.root.join("store.lock"))?;
-        if !entry.try_exists()? {
-            return Ok(false);
-        }
+        return_if!(!entry.try_exists()? => Ok(false));
         if check(entry)?.is_some() {
             transfer(&entry.join(ARCHIVE), destination)?;
             return Ok(true);
@@ -117,9 +111,7 @@ impl Store {
 
     fn install(&self, entry: &Path, archive: &Path, checksum: &str) -> io::Result<()> {
         let size = fs::metadata(archive)?.len();
-        if size > self.bytes {
-            return Ok(());
-        }
+        return_if!(size > self.bytes => Ok(()));
         let pending = self.root.join(".pending");
         remove_if_present(&pending)?;
         fs::create_dir(&pending)?;
@@ -194,19 +186,12 @@ impl Publication<'_> {
     }
 
     pub(super) fn commit(&self, key: &str, archive: &Path) -> Result<()> {
-        if self.builder.is_none() {
-            return Ok(());
-        }
-        let Some(_lock) = self
+        return_if!(self.builder.is_none() => Ok(()));
+        let_or_return!(Some(_lock) = self
             .store
-            .attempt(|| lock(&self.store.root.join("store.lock")))
-        else {
-            return Ok(());
-        };
+            .attempt(|| lock(&self.store.root.join("store.lock"))) => Ok(()));
         let entry = self.store.root.join(key);
-        let Some(before) = self.store.attempt(|| check(&entry)) else {
-            return Ok(());
-        };
+        let_or_return!(Some(before) = self.store.attempt(|| check(&entry)) => Ok(()));
         let after = digest(archive).map_err(|error| {
             format!("check staged Apple archive {}: {error}", archive.display())
         })?;
@@ -251,9 +236,7 @@ fn check(entry: &Path) -> io::Result<Option<String>> {
         let record = fs::read(entry.join(CHECKSUM))?;
         let mut fields = record.splitn(2, |&byte| byte == b'\n');
         let key = entry.file_name().unwrap().as_encoded_bytes();
-        if fields.next() != Some(key) {
-            return Ok(None);
-        }
+        return_if!(fields.next() != Some(key) => Ok(None));
         let actual = digest(&entry.join(ARCHIVE))?;
         Ok((fields.next() == Some(actual.as_bytes())).then_some(actual))
     };
@@ -269,9 +252,7 @@ fn digest(path: &Path) -> io::Result<String> {
     let mut buffer = [0; 128 * 1024];
     loop {
         let size = file.read(&mut buffer)?;
-        if size == 0 {
-            return Ok(format!("{:x}", hash.finalize()));
-        }
+        return_if!(size == 0 => Ok(format!("{:x}", hash.finalize())));
         hash.update(&buffer[..size]);
     }
 }

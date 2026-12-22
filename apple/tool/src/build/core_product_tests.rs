@@ -4,6 +4,33 @@ use super::*;
 mod recipes;
 use recipes::{recipe, recipe_with_options};
 
+impl Selected {
+    pub(in crate::build) fn select_plan_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        app_dir: &Path,
+        flags: (bool, bool, bool),
+    ) -> Result<()> {
+        self.packages = native_views::local::ios(plan, app_dir)?;
+        self.configure_plan_providers(plan, manifest, flags)
+    }
+}
+
+pub(in crate::build) fn command(
+    out: &Path,
+    options: Options,
+    selected: (&str, &str),
+    product: &Selected,
+) -> Result<(std::process::Command, Vec<String>)> {
+    let plan = product.ios_plan(
+        options.development,
+        (selected.0, catalogue::target(options.simulator), selected.1),
+        false,
+    );
+    archive_command(out, &plan, product.links.as_deref())
+}
+
 #[test]
 fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
     use publication::{identifier, manifest_id};
@@ -332,11 +359,13 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_native",
         "exact_scene_admission",
         "exact_apple_markdown",
+        "exact_advisory",
         "exact_vectors",
         "exact_vector_images",
         "exact_canvas_images",
         "exact_bound_path",
         "exact_file_input",
+        "exact_file_cancel",
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
@@ -351,14 +380,16 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "inputs",
         &["exact_host_appkit"],
     );
+    assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
     assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
+    assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
     assert!(
         mac.iter().any(|arg| arg.contains("exact_bound_path")),
         "{mac:?}"
     );
     assert!(
         !mac.iter()
-            .any(|arg| arg.contains("exact_file_input") || arg.contains("exact_key_routes")),
+            .any(|arg| arg.contains("exact_file_") || arg.contains("exact_key_routes")),
         "{mac:?}"
     );
     let mac_plain = dynamic_recipe(
@@ -480,7 +511,7 @@ fn neither_publisher_of_prebuilt_archives_builds_the_core_product() {
         let recipe = prebuilt::Recipe::new(kind);
         for development in [false, true] {
             let flags = [
-                recipe.rust_flags(development, true),
+                recipe.rust_flags(development, None),
                 recipe.archive().to_owned(),
             ];
             assert!(!names(&flags), "{flags:?}");
@@ -822,6 +853,9 @@ fn register(
             &mut registry,
         )
         .unwrap();
+    if let Some(keys) = &product.bodies {
+        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), keys);
+    }
     (header, registry)
 }
 
@@ -1173,7 +1207,6 @@ fn button_metrics_admit_supported_uikit_faces() {
             exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
             assert_eq!(
                 button_metrics::content(&plan)
-                    .unwrap()
                     .titles
                     .into_keys()
                     .collect::<std::collections::BTreeSet<_>>(),
@@ -1223,7 +1256,6 @@ fn button_metrics_admit_supported_uikit_faces() {
     crate::admit_ios_plan(&plain, dir.path(), false).unwrap();
     assert_eq!(
         button_metrics::content(&plain)
-            .unwrap()
             .titles
             .into_keys()
             .collect::<std::collections::BTreeSet<_>>(),
@@ -1314,7 +1346,6 @@ fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
     let manifest = contract::Manifest::read(dir.path()).unwrap();
     assert!(button_metrics::target_error(&open, &manifest).is_none());
     assert!(!button_metrics::content(&open)
-        .unwrap()
         .titles
         .get(&(1, 4))
         .is_some_and(|words| words.contains("Start")));
@@ -1429,32 +1460,34 @@ fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
 }
 
 #[test]
-fn inline_control_geometry_is_selected_only_for_interactive_paragraphs() {
-    for (body, expected) in [
-        (
-            "    text:\n      text \"go\" href=\"https://example.com/\"",
-            true,
-        ),
-        (
-            "    text:\n      text \"go\" press=go role=\"button\"",
-            true,
-        ),
-        ("    text \"Hello\"", false),
-        ("    text:\n      text \"plain\"", false),
-        ("    text \"go\" href=\"https://example.com/\"", false),
-        (
-            "    column:\n      text:\n        text \"plain\"\n      text \"go\" href=\"https://example.com/\"",
-            false,
-        ),
+fn text_controls_select_only_the_presenter_that_draws_the_words() {
+    let button = r#"text "go" press=go role="button""#;
+    let link = r#"text "go" href="https://example.com/""#;
+    let linked = format!("text:\n        {link}");
+    let paragraph = |run| format!("text:\n      {run}");
+    let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    for (body, inline, standalone) in [
+        (button.to_owned(), false, true),
+        (link.to_owned(), false, true),
+        (r#"text "Hello""#.to_owned(), false, false),
+        (paragraph(r#"text "plain""#), false, false),
+        (paragraph(link), true, false),
+        (paragraph(button), true, false),
+        (siblings("text:\n        text \"plain\"", link), false, true),
+        (siblings(button, &linked), true, true),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n{body}\n"
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    {body}\n"
         ))
         .unwrap();
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
-            for name in ["InlineControls.swift", "TextSelectionLayout.swift"] {
+            for (name, expected) in [
+                ("InlineControls.swift", inline),
+                ("TextSelectionLayout.swift", inline),
+                ("TextControl.swift", standalone),
+            ] {
                 assert_eq!(
                     sources.iter().filter(|path| path.ends_with(name)).count(),
                     usize::from(expected || reloadable),

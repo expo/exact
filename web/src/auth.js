@@ -401,7 +401,7 @@ function accountSource(){
     try{
       await put(file);
       accountStill(gen);
-      if(typeof file.move==='function'){await file.move(name);placed=true;}
+      if(typeof file.move==='function'){await file.move(part.dir,name);placed=true;}
       else{
         placed=prior===null;
         await put(await part.dir.getFileHandle(name,{create:true}));

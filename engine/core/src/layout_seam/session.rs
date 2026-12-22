@@ -132,6 +132,7 @@ impl LayoutRow {
             && style.position == 2
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
+        let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
         LayoutOutput {
             precise: None,
             #[cfg(exact_typography)]
@@ -141,11 +142,8 @@ impl LayoutRow {
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | (u8::from(style.position == 3) << 4)
                 | (u8::from(sticky_top) << 5)
-                | if pinned_bottom {
-                    LayoutOutput::PINNED_BOTTOM
-                } else {
-                    0
-                },
+                | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
+                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
             relative: style.relative,
             parent: self.parent,
             rect: self.rect,
@@ -196,7 +194,7 @@ impl LayoutRow {
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
             snap: style.snap(),
-            scroll_flags: self.scroll_flags(),
+            edge_flags: self.edge_flags(style),
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }
@@ -374,6 +372,8 @@ pub struct TextSource {
     buttons: Option<Rc<ButtonMetrics>>,
     #[cfg(exact_switch_control)]
     pub switch_size: Option<[i32; 2]>,
+    #[cfg(all(exact_host_appkit, exact_select_control))]
+    pub popup_font: BodyFont,
 }
 
 impl TextSource {
@@ -508,13 +508,10 @@ impl SessionInputs {
             ..Self::from(id)
         })
     }
-    /// A session with every link: the border reader and the named styles' reader.
     pub fn session(self) -> CoreSession {
         self.with_links(Some(read_border), Some(named::NAMED_STYLES))
     }
-    /// A session with the links its product selected: the border reader where its plan
-    /// declares a border style, and the named styles' reader where it can name a text
-    /// style.
+    /// Link only the readers for the plan's borders and named text styles.
     pub fn with_links(
         self,
         borders: Option<BorderReader>,
@@ -528,14 +525,15 @@ impl SessionInputs {
             result.layout.markdown_runs = self.markdown_runs;
         }
         result.layout.border_grid = self.border_grid;
+        let platform = |f| Rc::new(HostText::Platform(points::PlatformText(f)));
         result.layout_links.text = TextSource {
-            host: self
-                .measure
-                .map(|f| Rc::new(HostText::Platform(points::PlatformText(f)))),
+            host: self.measure.map(platform),
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]
             switch_size: self.switch_size,
+            #[cfg(all(exact_host_appkit, exact_select_control))]
+            popup_font: self.body,
         };
         result.layout_links.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
@@ -769,8 +767,8 @@ impl CoreSession {
         Ok(())
     }
 
-    /// The menu shows a value when an option lacks a label or the selection has no match.
-    #[cfg(exact_select_control)]
+    /// UIKit can show a raw value. AppKit always presents a menu item.
+    #[cfg(all(exact_select_control, not(exact_host_appkit)))]
     pub(crate) fn reserve_select_value(
         &mut self,
         id: SlotId,
@@ -1036,6 +1034,10 @@ impl Turn<'_> {
                 s.layout.edit(id, j)?.kind = kind;
                 if let Some(driver) = s.layout_links.driver.as_mut() {
                     driver.set_kind(id, kind)?;
+                }
+                // A computed href can change the alignment inherited by the label.
+                if off == LayoutKind::ButtonBox {
+                    s.layout.restyle(id, j, &mut s.layout_links.driver)?;
                 }
                 s.layout
                     .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;

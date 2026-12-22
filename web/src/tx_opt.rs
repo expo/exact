@@ -1,9 +1,9 @@
 //! Specialize initial documents and sibling modules for a shared route session.
-use crate::control_emission::pick;
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::{active, plan::Plan};
 use exact_plan::{bytecode::Instruction, Opcode, Operand, Stdlib};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Drawing arguments participate in binding dependencies. The delivery and
 /// cold patch predicates below still keep the drawing hooks in the runtime.
@@ -263,11 +263,7 @@ fn mutation_row(
             exact_plan::MutationMode::Queue => "queue",
             _ => "parallel",
         });
-        let refs = refresh
-            .iter()
-            .map(|r| r.resource.0.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
+        let refs = crate::resource::comma(refresh.iter().map(|r| r.resource.0));
         format!(
             "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},pending:false,failure:null,active:[],waiting:[],then:{then_fn},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
         )
@@ -296,10 +292,7 @@ pub(crate) fn emit_cold_boot(
 pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == exact_kernel_style::NodeType::List as u8
-            && crate::plan::bindings(plan, &n).any(|b| {
-                b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_kernel_style::PropId::Virtualized as u16
-            })
+            && crate::plan::first_prop(plan, &n, exact_kernel_style::PropId::Virtualized).is_some()
     })
 }
 
@@ -318,56 +311,46 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
 
 /// The transactional cold patch skips binding the original readers and references.
 pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -> bool {
-    let scope_ok = plan.facts.tx_split || !census.split_regions && fast_scopes(plan);
-    // A parameter shell or a path shared by several queries can open
-    // with different row values from the ones in its static markup.
-    let reads_url = !census.literal_regions
-        && plan
-            .facts
-            .cold_region
-            .as_ref()
-            .is_some_and(|cold| cold.has_url);
-    scope_ok
-        && !reads_url
+    let facts = &plan.facts;
+    (facts.tx_split || !census.split_regions && fast_scopes(plan))
+        && (census.literal_regions || facts.cold_region.as_ref().is_none_or(|cold| !cold.has_url))
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
 }
 
+/// Whether a cold `tx_split` document can leave out the rows of its static subtrees.
+/// The cold patch is the only one that reads such a row. Any other patch needs the full rows,
+/// so this must hold before the view is printed. A template in `regions/<hash>.js` builds its
+/// nodes and always needs the full rows.
+pub(crate) fn keeps_static(plan: &Plan, census: &crate::census::Census) -> bool {
+    plan.facts.tx_split
+        && !census.development
+        && !census.region_template
+        && plan.resources.is_empty()
+        && !crate::list_window::enabled(plan)
+        && !crate::resource::range_rows::own_patch(plan)
+        && cold_rows(plan, census)
+        && cold_patch_eligible(plan, census)
+        && plan.view_nodes().all(|(id, _)| {
+            crate::mode::attached_children(plan, exact_plan::NodesId(id as u32)).is_empty()
+        })
+}
+
 /// True when node `id` in a cold `tx_split` document is a maximal static-pure subtree whose
 /// entire ancestry from the cold route root is unconditionally mounted.
-/// Never fires inside `regions/<hash>.js` sibling/constructible templates (`region_template`).
-pub(crate) fn is_unconditional_static_keep(
-    plan: &Plan,
-    id: usize,
-    development: bool,
-    region_template: bool,
-) -> bool {
-    // Windowed lists hydrate through the ordinary patcher, which needs full rows.
-    if !plan.facts.tx_split
-        || development
-        || region_template
-        || !plan.resources.is_empty()
-        || crate::list_window::enabled(plan)
-    {
+pub(crate) fn is_unconditional_static_keep(plan: &Plan, id: usize) -> bool {
+    if !plan.facts.keeps_static.get() {
         return false;
     }
     let node = plan.node(exact_plan::NodesId(id as u32));
-    // Never elide the root node itself (carries navigate handler and route outlet).
-    if node.parent.is_none() && node.arm.is_none() {
-        return false;
-    }
-    // 1. Verify entire ancestry from cold route root is unconditionally mounted
-    // (only baked route arms allowed; never inside dynamic When/Match/Each).
-    if plan
-        .arm_path(node.arm)
-        .any(|(_, id)| plan.route_arm(id.0).is_none())
-    {
-        return false;
-    }
-    // 2. Verify entire subtree below `id` is static-pure (no state/resource/mutation reads,
-    // no handlers, no controls, no <head> metadata, no dynamic regions).
-    subtree_static_pure(plan, id, false)
+    // The root carries the navigate handler and route outlet. Below it only
+    // baked route arms guarantee that the subtree stays mounted.
+    (node.parent.is_some() || node.arm.is_some())
+        && plan
+            .arm_path(node.arm)
+            .all(|(_, id)| plan.route_arm(id.0).is_some())
+        && subtree_static_pure(plan, id, false)
 }
 
 // Both route folding and cold subtree selection require stable inputs.
@@ -448,27 +431,20 @@ fn children_static_pure(
             .all(|(id, _)| region_static_pure(plan, id, allow_local_item))
 }
 
+// A kept subtree has no mutable inputs, handlers, controls, head metadata or dynamic regions.
 fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
-    use exact_kernel_style::NodeType;
-    let node = plan.node(exact_plan::NodesId(id as u32));
+    use exact_kernel_style::NodeType::{self, Canvas, Control, Head, NativeView, Video};
     let node_id = exact_plan::NodesId(id as u32);
-    if matches!(
-        NodeType::from_wire(node.node_type),
-        Some(
-            NodeType::Head
-                | NodeType::Canvas
-                | NodeType::Control
-                | NodeType::Video
-                | NodeType::NativeView
-        )
-    ) {
-        return false;
-    }
-    if node.handlers.len > 0 || crate::control::row_kind(plan, id, &node) != 0 {
-        return false;
-    }
-    if crate::list_window::pitch(plan, node_id).is_some()
+    let node = plan.node(node_id);
+    let kind = NodeType::from_wire(node.node_type);
+    if matches!(kind, Some(Head | Canvas | Control | Video | NativeView))
+        || node.handlers.len > 0
+        || crate::control::row_kind(plan, id, &node) != 0
+        || crate::list_window::pitch(plan, node_id).is_some()
         || crate::mode::has_pin(plan, node_id)
+        || crate::projection::props::artwork::role_inputs(plan, node_id)
+            .next()
+            .is_some()
         || crate::routes::split::pane(plan, id)
         || crate::resource::navigation_shell(plan, node_id)
     {
@@ -505,8 +481,7 @@ pub(crate) fn defer_nav_eligible(
     census: &crate::census::Census,
     startup: bool,
 ) -> bool {
-    plan.facts.tx_split
-        && !plan.facts.route_options.stack_hash
+    !plan.facts.route_options.stack_hash
         && !census.development
         && !startup
         && census.embed.is_none()
@@ -570,11 +545,7 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
     } else {
         String::new()
     };
-    let restore_router = if expanded {
-        "routeShape(start.router)"
-    } else {
-        "start.router"
-    };
+    let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
     let url_encode = if plan
         .routes
         .iter()
@@ -860,7 +831,7 @@ pub(crate) fn literal_url_map_json(plan: &Plan) -> String {
 pub(crate) fn prune_constant_record_fields(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
-    folded: &mut std::collections::BTreeMap<u32, String>,
+    folded: &mut BTreeMap<u32, String>,
     js_value: fn(&exact_plan::Value) -> Option<String>,
 ) {
     if !plan.facts.tx_split || plan.facts.route_arms.is_none() || folded.is_empty() {
@@ -885,13 +856,9 @@ pub(crate) fn prune_constant_record_fields(
     }
 
     let mut seen_derives = BTreeSet::new();
-    let mut used_fields: std::collections::BTreeMap<u32, BTreeSet<usize>> =
-        std::collections::BTreeMap::new();
+    let mut used_fields = BTreeMap::<u32, BTreeSet<usize>>::new();
     let mut escaped = BTreeSet::new();
-    let mut cursor = 0usize;
-    while cursor < queue.len() {
-        let code = queue[cursor];
-        cursor += 1;
+    while let Some(code) = queue.pop() {
         let Ok(ops) = crate::plan::decode(plan, code) else {
             return;
         };
@@ -900,61 +867,43 @@ pub(crate) fn prune_constant_record_fields(
                 continue;
             }
             let did = ins.args[0] as u32;
-            if folded.contains_key(&did) {
-                match ops.get(idx + 1) {
-                    Some(next) if next.op == Opcode::Field => {
-                        used_fields
-                            .entry(did)
-                            .or_default()
-                            .insert(next.args[0] as usize);
-                    }
-                    _ => {
-                        escaped.insert(did);
-                    }
+            if !folded.contains_key(&did) {
+                if seen_derives.insert(did) {
+                    queue.extend(plan.derives.get(did as usize).map(|d| d.body));
                 }
-            } else if seen_derives.insert(did) {
-                if let Some(d) = plan.derives.get(did as usize) {
-                    queue.push(d.body);
-                }
+            } else if let Some(next) = ops.get(idx + 1).filter(|op| op.op == Opcode::Field) {
+                let field = next.args[0] as usize;
+                used_fields.entry(did).or_default().insert(field);
+            } else {
+                escaped.insert(did);
             }
         }
     }
 
-    let ids: Vec<u32> = folded.keys().copied().collect();
-    for did in ids {
+    use exact_plan::Value;
+    for (did, used) in used_fields {
         if escaped.contains(&did) {
             continue;
         }
-        let Some(used) = used_fields.get(&did) else {
-            continue;
-        };
-        if used.is_empty() {
-            continue;
-        }
         let name = plan.str(plan.derives[did as usize].name);
-        let Some(exact_plan::Value::Record(fields)) = runner.derive(name) else {
+        let Some(Value::Record(fields)) = runner.derive(name) else {
             continue;
         };
-        if fields.len() < 2 || used.len() >= fields.len() {
+        if used.len() >= fields.len() {
             continue;
         }
-        let pruned = exact_plan::Value::Record(
-            fields
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    if used.contains(&i) {
-                        v.clone()
-                    } else {
-                        exact_plan::Value::Number(0.0)
-                    }
-                })
-                .collect(),
-        );
-        if let Some(lit) = js_value(&pruned) {
-            if folded.get(&did).is_some_and(|prev| lit.len() < prev.len()) {
-                folded.insert(did, lit);
+        let fields = fields.iter().enumerate().map(|(i, value)| {
+            if used.contains(&i) {
+                value.clone()
+            } else {
+                Value::Number(0.0)
             }
+        });
+        let literal = folded.get_mut(&did).unwrap();
+        if let Some(shorter) =
+            js_value(&Value::Record(fields.collect())).filter(|s| s.len() < literal.len())
+        {
+            *literal = shorter;
         }
     }
 }

@@ -356,21 +356,14 @@ pub(super) fn select(
 ) -> crate::RegionLinks {
     if crate::lists::enabled(p, parent) {
         if let Some(k) = link.kept.as_mut() {
-            k.fns = FNS
+            k.fns = &FNS;
         }
     }
     link
 }
 const FNS: rows::Fns = rows::Fns {
     whole: |program, p, region, scope, previous, writes, live| {
-        let site = SoleSite {
-            region,
-            path: "/0".into(),
-            node: String::new(),
-            frames: Vec::new(),
-            context: Context::default(),
-            call: None,
-        };
+        let site = SoleSite::root(region);
         let (nodes, list) = List::new(
             Rc::new(site),
             program,
@@ -385,9 +378,8 @@ const FNS: rows::Fns = rows::Fns {
     },
     placed: |stored, turn, parent| list_mut(stored).prime(turn, parent),
     turn: |stored, program, p, turn, parent, scope, changed, previous, writes| {
-        let patch = list(stored).stage(
-            None, program, p, turn, parent, scope, changed, previous, writes,
-        )?;
+        let patch =
+            list(stored).stage(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(Some(Box::new(patch)))
     },
     install: |stored, patch, live| {
@@ -395,7 +387,6 @@ const FNS: rows::Fns = rows::Fns {
     },
     staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
     reads_any: |stored, cells| list(stored).reads_any(cells),
-    reads_index: rows::reads_index,
     #[cfg(test)]
     rendered: |patch| {
         patch
@@ -659,7 +650,6 @@ impl List {
 
     fn stage(
         &self,
-        site: Option<SoleSite>,
         program: &rows::Program<'_>,
         p: &Plan,
         turn: &mut Turn<'_>,
@@ -669,10 +659,8 @@ impl List {
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
     ) -> Result<Patch, rows::Failure> {
-        let site = site.map(Rc::new);
-        let active = site.as_ref().unwrap_or(&self.site);
-        within(&active.frames, scope, |scope| {
-            let p_list = self.prepare(site.clone(), program, p, scope, changed, writes)?;
+        within(&self.site.frames, scope, |scope| {
+            let p_list = self.prepare(None, program, p, scope, changed, writes)?;
             let (win, ec) = (p_list.next.children()?, p_list.enclosing_changed);
             let realized = p_list.next.realize(
                 win, self, program, p, scope, changed, previous, writes, ec, MAX_STRING,

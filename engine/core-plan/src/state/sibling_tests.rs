@@ -52,13 +52,10 @@ fn compare([fast, full]: &mut [Session; 2]) {
         })
     };
     assert_eq!(take(fast), take(full));
-    let region = full.state.as_mut().unwrap().region.as_mut().unwrap();
-    region.reads.invalidate();
-    if let Some((kept, _)) = &mut region.rows {
-        // A sole keyed subject can bypass the forest via a row patch.
-        // Make the control rebuild the occurrences on every affected turn.
-        kept.fns.turn = |_, _, _, _, _, _, _, _, _| Ok(None);
-    }
+    // Invalidate the reads and bypass the sole keyed subject's row patch.
+    let state = full.state.as_mut().unwrap();
+    state.region.as_mut().unwrap().reads.invalidate();
+    state.force_whole = true;
 }
 
 /// The control visits every node. Check the difference as well as the encoded

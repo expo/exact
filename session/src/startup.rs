@@ -217,12 +217,13 @@ fn process(
     let carried = if !calls(&engine, &app) {
         None
     } else if let Some(module) = carriers.module {
-        let carrier = carried::module_carrier(&app, compiled.plan().encode(), module)?;
+        let carrier = module(&app, compiled.plan())?;
         carried::arm_session(&carrier, begun.tell.clone());
         Some(carrier)
     } else {
         let tell = begun.tell.clone();
-        Some(match build.worker(&app, compiled.plan(), &map)? {
+        let worker = build.worker(&app, compiled.plan(), &map, begun.test_faults.as_ref())?;
+        Some(match worker {
             Some(worker) => carried::inline_carrier(worker, tell),
             None => carry((carriers.process)(&app), tell),
         })
@@ -280,7 +281,7 @@ impl<'a> SuitePlan<'a> {
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
         let (plan, map) = self.compiled().ok_or("missing suite plan")?;
         map.admit_hostless_calls()?;
-        self.build.worker(app, plan, map)
+        self.build.worker(app, plan, map, None)
     }
 
     pub(super) fn new(shared: bool, build: Option<crate::cli::AppBuilder>) -> Self {

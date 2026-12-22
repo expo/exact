@@ -636,7 +636,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         }
         let node = self.independent(row.id)?;
         let published = &self.scene.item(node)?.node;
-        let hidden = kind == Kind::Box && site.node_type == NodeType::Text as u8;
+        let hidden = publication::hidden_label(kind, site);
         let disabled = carried && p.flag(PropId::Disabled as u16) == Some(true);
         if self.last.keyed.holds(node)
             || parent.map(|p| self.view.numbers.held(p)) != self.scene.parent(node).map(Some)
@@ -672,21 +672,10 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             if !same_href || interactive != effect.is_none_or(|(r, _)| r.interactive != 0) {
                 return None;
             }
-            #[cfg(target_os = "ios")]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && kind == Kind::Text
-                && site.press
-                && (p.role() == Some(exact_scene::Role::Button as u32)
-                    && parent
-                        .and_then(|id| sites.site(self.core, id))
-                        .is_some_and(|(k, _)| k == Kind::Text))
-                    != (published.flags & flag::PRESSABLE != 0)
-            {
-                return None;
-            }
             if let Some(nav) = &self.last.nav {
                 let update =
-                    crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
+                    crate::native::Navigation::extract(node, row, (kind, site), &sites.plan, None)
+                        .ok()?;
                 if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {
                     return None;
                 }

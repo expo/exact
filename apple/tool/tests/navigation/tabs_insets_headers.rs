@@ -171,19 +171,87 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
     let nav_src = fs::read_to_string(&nav_path).map_err(|e| e.to_string())?;
     let chrome_src =
         fs::read_to_string(r.join("apple/swift/Chrome.swift")).map_err(|e| e.to_string())?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let helpers = super::applier_helpers::extract_applier_animation_helpers(include_str!(
+        "../../../swift/Applier.swift"
+    ));
+    let animation = tmp.path().join("Animation.swift");
+    fs::write(&animation, helpers).map_err(|e| e.to_string())?;
     let files = [
         nav_path.clone(),
         r.join("apple/swift/Chrome.swift"),
         r.join("apple/swift/ModalPresent.swift"),
         r.join("apple/tool/tests/navigation/PrePushAndInsetProbe.swift"),
+        r.join("apple/tool/tests/navigation/BackTransition.swift"),
+        r.join("apple/swift/SplitHost.swift"),
+        animation,
     ];
     let defines = ["NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "VIEWPORT"];
-    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let bin = tmp.path().join("pre_push_probe");
     let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
     compile_sim_swift(&sdk, &refs, &defines, &bin)?;
 
     let seeds = [
+        (
+            "late-pushed-title",
+            "if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
+            "",
+            "pushed title was configured after the transition began",
+        ),
+        (
+            "late-restored-title",
+            "projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)",
+            "let _ = page",
+            "restored title was configured after installation",
+        ),
+        (
+            "replace-sheet-root",
+            "nav.pushViewController(root, animated: false)",
+            "nav.setViewControllers([root], animated: false)",
+            "a fresh sheet replaced its first controller",
+        ),
+        (
+            "force-sheet-layout",
+            "if layout { nav.view.layoutIfNeeded() }",
+            "nav.view.layoutIfNeeded()",
+            "sheet laid out at the provisional window size",
+        ),
+        (
+            "skip-sheet-layout",
+            "if layout { nav.view.layoutIfNeeded() }",
+            "if column { nav.view.layoutIfNeeded() }",
+            "attached sheet skipped bar layout",
+        ),
+        (
+            "borrow-window-inset",
+            "return modals.reportedBounds[entry.modal_group] == nil",
+            "return false",
+            "sheet borrowed the window overlap",
+        ),
+        (
+            "ignore-sheet-bounds",
+            "return modals.reportedBounds[entry.modal_group] == nil",
+            "return true",
+            "ignored reported sheet bounds",
+        ),
+        (
+            "fixed-split-bar",
+            "resizingColumns(view),",
+            "true,",
+            "fixed split push changed detail placement",
+        ),
+        (
+            "resized-split-bar",
+            "resizingColumns(view),",
+            "false,",
+            "resized detail kept the empty stack's bar",
+        ),
+        (
+            "clipped-detail",
+            "whole.intersection(window.union(content))",
+            "whole.union(window.intersection(content))",
+            "detail clipping reduced the window width",
+        ),
         (
             "drop-pre-push-items",
             "applyChromeBarItems(destination, routeNode: entry.node, chrome: row, in: snapshot)",
@@ -234,8 +302,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "skip-unanimated-back",
-            "guard !installing else { return }\n    let stack = popStack(nav)",
-            "guard animated, !installing else { return }\n    let stack = popStack(nav)",
+            "let stack = installing ? nil : popStack(nav)",
+            "let stack = installing || !animated ? nil : popStack(nav)",
             "unanimated Back missed the destination bar",
         ),
         (
@@ -377,6 +445,18 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "inactive tab root must not gain routeBackAction",
         ),
         (
+            "scan-outlet-entries",
+            "entryByNode[outlet] == nil ? placement(outlet) : nil",
+            "snapshot?.entries.contains(where: { $0.node == outlet }) == true ? nil : placement(outlet)",
+            "outlet layout copied the route table",
+        ),
+        (
+            "remeasure-route-outlet",
+            "host.navigation.keys where host.entryByNode[outlet] == nil",
+            "host.navigation.keys",
+            "resize measured a route as its own outlet",
+        ),
+        (
             "fixed-outlet",
             "frame == CGRect(origin: .zero, size: previous)",
             "false",
@@ -407,10 +487,13 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "containersOnly layout must skip non-container outlet relayout",
         ),
     ];
+    let split_src = fs::read_to_string(&files[5]).map_err(|e| e.to_string())?;
     let mut mutants = Vec::new();
     for (name, old, new, failure) in seeds {
         let (index, source) = if chrome_src.contains(old) {
             (1, &chrome_src)
+        } else if split_src.contains(old) {
+            (5, &split_src)
         } else {
             (0, &nav_src)
         };

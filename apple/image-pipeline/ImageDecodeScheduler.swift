@@ -127,6 +127,7 @@ enum ImagePriority: Int, Comparable {
   case lookahead = 2
   case nearby = 3
   case visible = 4
+  static let overscan: CGFloat = 600
 
   static func < (lhs: ImagePriority, rhs: ImagePriority) -> Bool {
     lhs.rawValue < rhs.rawValue
@@ -210,10 +211,9 @@ final class ImageDecodeScheduler: @unchecked Sendable {
     work: @escaping () -> Void
   ) -> UUID {
     let id = UUID()
-    let b = priority.rawValue
-    lock.lock()
-    append(Job(id: id, isCancelled: isCancelled, run: work), to: b)
-    lock.unlock()
+    lock.withLock {
+      append(Job(id: id, isCancelled: isCancelled, run: work), to: priority.rawValue)
+    }
     drain()
     return id
   }
@@ -239,9 +239,7 @@ final class ImageDecodeScheduler: @unchecked Sendable {
   }
 
   func cancel(_ id: UUID) {
-    lock.lock()
-    let cancelled = remove(id)
-    lock.unlock()
+    let cancelled = lock.withLock { remove(id) }
     withExtendedLifetime(cancelled) {}
   }
 
@@ -251,40 +249,28 @@ final class ImageDecodeScheduler: @unchecked Sendable {
     lock.unlock()
   }
 
-  private func drain() {
-    while true {
-      lock.lock()
-      guard active < maxConcurrent else {
-        lock.unlock()
-        return
+  private func nextJob() -> Job? {
+    guard active < maxConcurrent else { return nil }
+    for b in buckets.indices.reversed() {
+      while let slot = buckets[b].popLast() {
+        guard let job = slot else { continue }
+        locations.removeValue(forKey: job.id)
+        if job.isCancelled() { continue }
+        active += 1
+        return job
       }
-      var nextJob: Job?
-      for b in buckets.indices.reversed() {
-        while let slot = buckets[b].popLast() {
-          guard let candidate = slot else { continue }
-          locations.removeValue(forKey: candidate.id)
-          if !candidate.isCancelled() {
-            nextJob = candidate
-            break
-          }
-        }
-        if nextJob != nil { break }
-      }
-      guard let job = nextJob else {
-        lock.unlock()
-        return
-      }
-      active += 1
-      lock.unlock()
+    }
+    return nil
+  }
 
+  private func drain() {
+    while let job = lock.withLock({ nextJob() }) {
       queue.async { [weak self] in
         if !job.isCancelled() {
           job.run()
         }
         guard let self else { return }
-        self.lock.lock()
-        self.active -= 1
-        self.lock.unlock()
+        self.lock.withLock { self.active -= 1 }
         self.drain()
       }
     }
@@ -295,8 +281,8 @@ final class ImageDecodeScheduler: @unchecked Sendable {
 func classifyImagePriority(frame: CGRect, contentRect: CGRect, inWindow: Bool) -> ImagePriority {
   guard inWindow else { return .behind }
   if contentRect.insetBy(dx: -40, dy: -40).intersects(frame) { return .visible }
-  if contentRect.insetBy(dx: -300, dy: -600).intersects(frame) { return .lookahead }
-  return .behind
+  return contentRect.insetBy(dx: -300, dy: -ImagePriority.overscan).intersects(frame)
+    ? .lookahead : .behind
 }
 
 /// Bounded per-session remote image failure backoff (`LLP 1240.005` D2, `P11`, `P12`, `P13`).
@@ -327,13 +313,9 @@ struct ImageFailureBackoff {
       }
     }
     let nextAttempts = (entries[url]?.attempts ?? 0) + 1
-    let delay: Double
-    if statusCode == 404 || statusCode == 410 {
-      delay = 30.0
-    } else {
-      let shift = min(nextAttempts - 1, 4)
-      delay = min(30.0, Double(2 << shift))
-    }
+    let missing = statusCode == 404 || statusCode == 410
+    let shift = min(nextAttempts - 1, 4)
+    let delay = missing ? 30.0 : min(30.0, Double(2 << shift))
     entries[url] = Entry(attempts: nextAttempts, retryAfter: now + delay)
   }
 
@@ -380,79 +362,109 @@ func parseImageRetryAfterDelay(
 
 extension ImageLoader.Flight {
   func isCancelled() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return cancelled
+    lock.withLock { cancelled }
   }
 
   func livePriority() -> ImagePriority? {
-    lock.lock()
-    defer { lock.unlock() }
-    return cancelled ? nil : trackedPriority
+    lock.withLock { cancelled ? nil : trackedPriority }
   }
 
   func currentRevalidating() -> ImageDiskCache.CachedEntry? {
-    lock.lock()
-    defer { lock.unlock() }
-    return revalidating
+    lock.withLock { revalidating }
   }
 
   func attachTaskIfLive(
     revalidating: ImageDiskCache.CachedEntry?,
     make: (ImagePriority) -> URLSessionDataTask
   ) -> URLSessionDataTask? {
-    lock.lock()
-    guard !cancelled else {
-      lock.unlock()
-      return nil
+    lock.withLock {
+      guard !cancelled else { return nil }
+      let task = make(trackedPriority)
+      self.task = task
+      self.revalidating = revalidating
+      return task
     }
-    let t = make(trackedPriority)
-    self.task = t
-    self.revalidating = revalidating
-    lock.unlock()
-    return t
   }
 
   func clearTask() {
-    lock.lock()
-    task = nil
-    lock.unlock()
+    lock.withLock { task = nil }
   }
 
-  /// Preserves an in-flight download when it has already been dispatched so high-latency /
-  /// lossy scroll-past does not cancel and re-download the same URL from scratch.
-  /// Bounded by `maxDetached` to keep socket slots free for newly visible rows.
-  func shouldPreserveInFlight(activeDetached: Int, maxDetached: Int = 12) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !cancelled, let t = task, t.state == .running else { return false }
-    guard activeDetached < maxDetached else { return false }
-    return true
+  func isDownloading() -> Bool {
+    lock.withLock { !cancelled && task?.state == .running }
   }
 
   func receivedByteCount() -> Int64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return task?.countOfBytesReceived ?? 0
+    lock.withLock { task?.countOfBytesReceived ?? 0 }
   }
 
   func cancelAndTakeTask() -> URLSessionDataTask? {
-    lock.lock()
-    cancelled = true
-    let t = task
-    task = nil
-    lock.unlock()
-    return t
+    lock.withLock {
+      cancelled = true
+      defer { task = nil }
+      return task
+    }
   }
 }
 
 extension ImageLoader {
-  func detachedFlightCount() -> Int {
-    flights.values.reduce(0) { $0 + ($1.detached ? 1 : 0) }
+  func clearNearbyImages() {
+    lastLookahead = nil
+    nearby.replace([], start: nil, cancel: cancel)
+  }
+
+  typealias NearbyPhoto = (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)
+
+  // The same list can report many offsets in one revision. Ask the scene for URLs only
+  // on the first eligible report in that direction or when checking an older ticket.
+  func scanNearby(
+    list: UInt32, revision: UInt64, delta: Double, height: CGFloat, retainOnly: Bool,
+    slow: (host: String?, deadline: TimeInterval),
+    find: (String?, Bool) -> (NearbyPhoto, [String])?
+  ) {
+    guard slow.deadline > ProcessInfo.processInfo.systemUptime, abs(delta) < height / 4 else {
+      if lastLookahead?.list == list { clearNearbyImages() }
+      return
+    }
+    let forward = delta > 0
+    if let last = lastLookahead, last == (list, revision, forward) { return }
+    if !retainOnly { lastLookahead = (list, revision, forward) }
+    guard let (spec, sources) = find(slow.host, forward) else {
+      return nearby.replace([], start: nil, cancel: cancel)
+    }
+    let urls = sources.compactMap { nearbyImageURL($0, from: spec.url) }
+    nearby.replace(
+      urls,
+      start: retainOnly
+        ? nil
+        : { url, done in
+          self.load(url, pixels: spec.pixels, fit: spec.fit, scale: spec.scale, priority: .nearby) {
+            _ in done()
+          }
+        }, cancel: cancel)
+  }
+
+  private static let detachedLimit = 12
+
+  private func discardFlight(_ url: URL, _ flight: Flight) {
+    flight.cancelAndTakeTask()?.cancel()
+    if let jobId = flight.decodeJobId { scheduler.cancel(jobId) }
+    flights.removeValue(forKey: url)
+  }
+
+  func releaseUnusedFlight(_ url: URL, _ flight: Flight, keeping demand: Demand?) {
+    // Only an active download can fill the cache. Skip the count for queued or finished work.
+    guard let demand, !flight.noStore, flight.isDownloading(),
+      flights.values.reduce(0, { $0 + ($1.detached ? 1 : 0) }) < Self.detachedLimit
+    else { return discardFlight(url, flight) }
+    flight.detachedDemand = Demand(
+      pixels: demand.pixels, fit: demand.fit, scale: demand.scale, priority: .prefetch
+    ) { _ in }
+    refreshPriority(flight)
   }
 
   /// Evicts least-progressed detached background flights when a visible row needs a socket slot.
-  func evictDetachedFlightIfNeeded(maxDetached: Int) {
+  func evictDetachedFlightIfNeeded() {
     var count = 0
     var victim: (URL, Flight, Int64)?
     for (url, flight) in flights where flight.detached {
@@ -460,10 +472,21 @@ extension ImageLoader {
       let bytes = flight.receivedByteCount()
       if victim == nil || bytes < victim!.2 { victim = (url, flight, bytes) }
     }
-    guard count >= maxDetached, let (url, flight, _) = victim else { return }
-    flight.cancelAndTakeTask()?.cancel()
-    if let jobId = flight.decodeJobId { scheduler.cancel(jobId) }
-    flights.removeValue(forKey: url)
+    guard count >= Self.detachedLimit, let (url, flight, _) = victim else { return }
+    discardFlight(url, flight)
+  }
+
+  func acceptHit(_ url: URL, _ flight: Flight, _ entry: ImageDiskCache.CachedEntry, stale: Bool) {
+    guard flights[url] === flight else { return }
+    guard !flight.demands.isEmpty else {
+      // The lookup is over. A later subscriber needs a new lookup, even during cancellation.
+      flights.removeValue(forKey: url)
+      return
+    }
+    flight.fromDisk = true
+    flight.data = entry.data
+    decodeNext(url, flight)
+    if stale { revalidateBackground(url, existing: entry) }
   }
 
   /// Off-main disk lookup and deadlock-free off-main cache-miss dispatch (`LLP 1240.005` D1).
@@ -474,25 +497,13 @@ extension ImageLoader {
       var revalidating: ImageDiskCache.CachedEntry?
       if let disk {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        switch self.diskCache.freshness(disk.meta, nowWallMs: nowMs, inSessionDelivered: inSession)
-        {
-        case .fresh:
-          DispatchQueue.main.async {
-            guard self.flights[url] === flight, !flight.demands.isEmpty else { return }
-            flight.fromDisk = true
-            flight.data = disk.data
-            self.decodeNext(url, flight)
+        let state = self.diskCache.freshness(
+          disk.meta, nowWallMs: nowMs, inSessionDelivered: inSession)
+        switch state {
+        case .fresh, .staleWhileRevalidate:
+          return DispatchQueue.main.async {
+            self.acceptHit(url, flight, disk, stale: state == .staleWhileRevalidate)
           }
-          return
-        case .staleWhileRevalidate:
-          DispatchQueue.main.async {
-            guard self.flights[url] === flight, !flight.demands.isEmpty else { return }
-            flight.fromDisk = true
-            flight.data = disk.data
-            self.decodeNext(url, flight)
-            self.revalidateBackground(url, existing: disk)
-          }
-          return
         case .revalidate:
           revalidating = disk
         case .expired:
@@ -699,8 +710,8 @@ extension ImageLoader {
           for: url, statusCode: response?.statusCode, now: ProcessInfo.processInfo.systemUptime)
       }
       self.flights.removeValue(forKey: url)
-      flight.demands.values.forEach {
-        $0.done(
+      for demand in flight.demands.values {
+        demand.done(
           .failure(
             error ?? flight.statusError ?? NSError(domain: "image has no bytes", code: 1)))
       }
@@ -739,41 +750,33 @@ extension ImageLoader {
             break
           }
         }
-        let task = self.session.dataTask(
-          with: ImageDiskCache.makeRequest(url, revalidating: revalidating))
-        task.priority = priority.taskPriority
-        self.delegate.register(task) { [weak self] data, response, error in
-          guard let self else { return }
-          defer { DispatchQueue.main.async { self.prefetching.remove(url) } }
-          guard error == nil, let http = response else { return }
-          if http.statusCode == 304, let rev = revalidating {
-            self.diskCache.refreshMetadata(url, existing: rev, response: http)
-            return
-          }
-          guard let data, !data.isEmpty, (200..<300).contains(http.statusCode) else { return }
-          self.scheduler.enqueue(priority: priority) {
-            if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
-              != nil
-            {
-              self.diskCache.store(url, response: http, data: data)
-            }
-          }
+        self.refreshCache(url, existing: revalidating, priority: priority) { loader in
+          DispatchQueue.main.async { loader.prefetching.remove(url) }
         }
-        task.resume()
       }
     }
   }
 
   func revalidateBackground(_ url: URL, existing: ImageDiskCache.CachedEntry) {
+    refreshCache(url, existing: existing, priority: .prefetch)
+  }
+
+  private func refreshCache(
+    _ url: URL, existing: ImageDiskCache.CachedEntry?, priority: ImagePriority,
+    finish: ((ImageLoader) -> Void)? = nil
+  ) {
     let task = session.dataTask(with: ImageDiskCache.makeRequest(url, revalidating: existing))
-    task.priority = ImagePriority.prefetch.taskPriority
+    task.priority = priority.taskPriority
     delegate.register(task) { [weak self] data, response, error in
-      guard let self, error == nil, let http = response else { return }
-      if http.statusCode == 304 {
+      guard let self else { return }
+      defer { finish?(self) }
+      guard error == nil, let http = response else { return }
+      if http.statusCode == 304, let existing {
         self.diskCache.refreshMetadata(url, existing: existing, response: http)
       } else if (200..<300).contains(http.statusCode), let data, !data.isEmpty {
-        self.scheduler.enqueue(priority: .prefetch) {
-          if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
+        self.scheduler.enqueue(priority: priority) {
+          if (try? ImageDiskCache.decodeRemote(
+            data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
             != nil
           {
             self.diskCache.store(url, response: http, data: data)
@@ -782,6 +785,23 @@ extension ImageLoader {
       }
     }
     task.resume()
+  }
+
+  func refreshPriority(_ flight: Flight) {
+    let nextPriority = flight.demands.values.lazy.map(\.priority).max() ?? .prefetch
+    flight.lock.lock()
+    let promoted = nextPriority >= .nearby && nextPriority > flight.trackedPriority
+    flight.trackedPriority = nextPriority
+    let task = flight.task
+    flight.lock.unlock()
+    task?.priority = nextPriority.taskPriority
+    // A promotion can open a slot without waiting for a fetch to finish.
+    if promoted && task == nil {
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.drainNetworkFetches() }
+    }
+    if let jobId = flight.decodeJobId {
+      scheduler.updatePriority(jobId, to: nextPriority)
+    }
   }
 
   func updatePriority(_ url: URL, _ ticket: UUID, to priority: ImagePriority) {

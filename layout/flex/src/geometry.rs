@@ -204,7 +204,7 @@ impl Container {
                     inner[a] = Some(metrics.clamp(a, v) - metrics.edges[a]);
                     definite[a] = definite[1 - a];
                     ratio_axis = Some(a);
-                } else if a == 0 && s.display == Display::Flex {
+                } else if a == 0 && s.display == Display::Flex && !space.orthogonal_flow {
                     if let Available::Definite(offer) = space.available[a] {
                         let inline = if space.ignore_own_size[1] {
                             offer
@@ -269,6 +269,16 @@ impl Container {
             writing: s.writing,
             text_orientation: s.text_orientation,
         })
+    }
+    /// Whether this is a column as wide as its widest item, whose width its items' heights
+    /// can depend on. A wrapping column finds its intrinsic width by a layout, which cannot
+    /// ask for it.
+    pub fn fits_widest_item(&self, s: &BoxStyle, space: &ConstraintSpace) -> bool {
+        self.main == 1
+            && self.inner[0].is_none()
+            && space.available[0] == Available::MaxContent
+            && s.flex_wrap == FlexWrap::Nowrap
+            && s.writing.mode == WritingMode::HorizontalTb
     }
     pub fn used_inner(&self, axis: usize, content: U) -> U {
         let target = self.inner[axis].unwrap_or_else(|| {

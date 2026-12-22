@@ -10,6 +10,7 @@
 -keep class exact.android.ExactFoldBridge {
     public *;
 }
+-keep class exact.android.ChildOrder
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.ExactActivity {
     public *;
@@ -37,10 +38,16 @@
     public static native <methods>;
     public static <methods>;
 }
+-keep class exact.android.images.ImageNative {
+    public static native <methods>;
+}
 -keep class exact.android.PlacementNative {
     public static native <methods>;
 }
 -keep class exact.android.LayoutNative {
+    public static native <methods>;
+}
+-keep class exact.android.PopoverNative {
     public static native <methods>;
 }
 -keep class exact.android.DialogNative {

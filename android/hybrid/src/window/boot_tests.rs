@@ -556,3 +556,83 @@ fn root_settings_and_clock_belong_to_the_opening_window() {
     );
     assert!(!first.refresh_wall_clock(clock, 0));
 }
+
+#[test]
+fn style_refusal_names_the_action_and_repair_without_echoing_values() {
+    for (property, repair) in [
+        ("animation", "closed choice"),
+        ("background-image", "closed choice"),
+        ("border-width-top", "1px"),
+        ("z-index", "integer"),
+    ] {
+        let reason = format!("Invalid `{property}` binding 7 on testId \"private\".");
+        let line = crate::style_warning("show", &reason).unwrap();
+        assert!(line.starts_with("show refused."));
+        assert!(line.contains(property.trim_end_matches("-top")));
+        assert!(line.contains(repair));
+        assert!(!line.contains("private"));
+        if repair == "closed choice" {
+            let missing = format!(r#"{{"{property}.unreadable": 2}}"#);
+            let warning = crate::style_warning("launch", &missing).unwrap();
+            assert!(warning.starts_with("launch refused."));
+            assert!(warning.contains(property) && warning.contains(repair));
+        }
+    }
+    let line = crate::style_warning("a\r\n\0b", "Invalid `z-index` binding 1").unwrap();
+    assert!(!line.contains(['\n', '\r', '\0']));
+    assert!(crate::style_warning("launch", "style-binding.computed").is_none());
+    assert!(crate::style_warning("show", "Invalid `width` binding 7").is_none());
+}
+
+#[test]
+fn a_self_moving_inset_warns_on_the_refused_turn() {
+    use exact_engine_api::{Answered, Engine, Question, SafeAreaInsets};
+    let plan = contract::compile(
+        r#"component App:
+  state visible = false
+  action show:
+    visible = true
+  view:
+    main width="100%" height="100%" position="relative" viewport-fit="cover":
+      button "Show" testId="show" press=show
+      if visible:
+        view position="absolute" top="var(--exact-safe-area-inset-top)" width=80 height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    let window = Viewport {
+        width: 402.,
+        height: 874.,
+        font: 16.,
+    };
+    let bars = SafeAreaInsets {
+        top: 62.,
+        ..Default::default()
+    };
+    let mut session = Session::boot(&plan, 1, window, bars, crate::FixedMeasure).unwrap();
+    let mut sample = session.engine.viewport_sample();
+    sample.safe_area = bars;
+    session.engine.resize_with_sample(sample);
+    session.take_and_acknowledge_delta().unwrap();
+    let Answered::Node(Some(node)) = session
+        .engine
+        .sync(Question::Find {
+            test_id: "show".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing button");
+    };
+    let snapshot = session.snapshot();
+    let generation = snapshot.item(node).unwrap().node.generation;
+    let index = session.engine.next_turn_index();
+    assert!(!session.press(snapshot.header.revision, node, generation, 0));
+    assert_eq!(
+        session.engine.refusal(index),
+        Some("layout.unstable-insets")
+    );
+    let warning = crate::turn_warning(&session.engine, index).unwrap();
+    assert!(warning.starts_with("show refused."));
+    assert!(warning.contains("inset") && warning.contains("padding"));
+}

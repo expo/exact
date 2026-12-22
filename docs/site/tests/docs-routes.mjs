@@ -14,7 +14,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     }
     const cards = page.getByTestId('explore-grid').getByRole('link');
     expect(await cards.evaluateAll(links => links.map(a => a.pathname))).toEqual([
-      '/docs/start', '/docs/start-site', '/docs/learn/contract-for-humans', '/docs/learn/games', '/docs/modules', '/docs/reference/cli',
+      '/docs/start', '/docs/start-site', '/docs/learn/contract-for-humans', '/docs/packages', '/docs/learn/testing', '/docs/learn/games',
     ]);
     expect(await page.getByTestId('for-agents').locator('a[href="/docs/agents#markdown-pages"]').isVisible()).toBe(true);
     await page.getByTestId('all-agent-resources').click();
@@ -112,11 +112,14 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['/start-here', '/docs/start'],
       ['/start', '/docs/start'],
       ['/recipes/website', '/docs/start-site'],
+      ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ]) {
       await visit(page, from);
       await page.getByTestId('redirected').waitFor();
-      expect([from, new URL(page.url()).pathname]).toEqual([from, to]);
+      const { pathname, hash } = new URL(page.url());
+      expect([from, pathname + hash]).toEqual([from, to]);
       expect(await page.getByTestId('redirected').innerText()).toContain(from);
+      if (hash) await headingInView(page, `h-${hash.slice(1)}`);
     }
   }));
 
@@ -127,6 +130,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['diagnostics', 'sessionno-target', '/sessions'],
       ['compiler-diagnostics', 'type-unknown-name', '/types'],
       ['cli', 'build-for-the-web', ''],
+      ['web', 'box-shadows', '/lengths-and-paint'],
     ]) {
       const path = `/docs/reference/${guide}`;
       const suffix = `?source=bookmark#${anchor}`;
@@ -134,6 +138,19 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       const { pathname, search, hash } = new URL(page.url());
       expect(pathname + search + hash).toBe(path + group + suffix);
       await headingInView(page, `h-${anchor}`);
+    }
+  }));
+
+  test('a bookmark to a section that became a page opens that page and keeps the query', () => withPage({}, async page => {
+    for (const [guide, anchor, section] of [
+      ['learn/games', '14-a-page', 'a-page'],
+      ['learn/games-3d', 'light-a-native-view', 'light-a-native-view'],
+      ['modules', 'build-a-widget', 'build-a-widget'],
+      ['reference/web', 'refusals', 'refusals'],
+    ]) {
+      await visit(page, `/docs/${guide}?source=bookmark#${anchor}`);
+      await page.waitForURL(`**/docs/${guide}/${section}?source=bookmark`);
+      expect(new URL(page.url()).hash).toBe('');
     }
   }));
 
@@ -152,10 +169,15 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     const origin = getOrigin();
     expect((await call('get_page_markdown', { path: '/recipes/website', section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
     expect((await call('get_page_markdown', { path: `${site.origin || origin}/recipes/website.md`, section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
+    expect((await call('get_page_markdown', { path: '/docs/recipes/foldables', section: 'foldables' })).value).toStartWith('# Styles, fonts and icons\n## Foldables');
     expect((await call('get_page_markdown', { path: '/docs', section: '' })).value).toStartWith('# Exact Documentation');
     expect(JSON.parse((await call('get_page_info', { path: '/recipes/website' })).value)).toMatchObject({
       path: '/docs/start-site',
       title: 'Build a website',
+    });
+    expect(JSON.parse((await call('get_page_info', { path: '/docs/recipes/foldables' })).value)).toMatchObject({
+      path: '/docs/learn/styles',
+      title: 'Styles, fonts and icons',
     });
     expect(JSON.parse((await call('get_page_info', { path: '/docs/' })).value)).toMatchObject({
       path: '/docs',

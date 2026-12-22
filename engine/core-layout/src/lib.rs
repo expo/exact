@@ -871,6 +871,10 @@ impl LayoutDriver for CoreLayoutDriver {
         debug_assert!(self.text_saved.is_empty());
     }
 
+    fn settle(&mut self) {
+        self.job.settle();
+    }
+
     fn commit(&mut self) -> bool {
         self.commit_step(&mut Budget::new(1))
     }
@@ -1085,6 +1089,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
+                || exact_core::style_ir::ANDROID_IMAGE_SIZES
+                    && kind == LayoutKind::Image
+                    && meta.style.needs_image_size() != style.needs_image_size()
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {
@@ -1244,6 +1251,11 @@ impl LayoutDriver for CoreLayoutDriver {
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_text_runs");
         self.set_slot_text_runs(id, runs)
+    }
+
+    #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
+    fn button_symbol_missing(&self, id: SlotId) -> bool {
+        self.intrinsic.get(&id) == Some(&(0., 0.))
     }
 
     fn set_intrinsic_size(

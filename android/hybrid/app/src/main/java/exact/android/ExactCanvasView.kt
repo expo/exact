@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -35,7 +36,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // A scroll the view applies itself, before the session hears of it: native fields move.
     private val onLocalScroll: () -> Unit,
-) : View(context) {
+) : ViewGroup(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) = gestures.releaseSettlement(id, wireKind)
@@ -117,7 +118,7 @@ class ExactCanvasView(
         onScrollAction = ::applyScrollStep,
     )
 
-    private val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
+    internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
     private val edges = ScrollEdges(context)
@@ -147,7 +148,19 @@ class ExactCanvasView(
     private var lastGesturesVersion: Int = -1
     private var scrollReportInFlight: Boolean = false
 
+    // Give the ripple its own display list so its frames can reuse the recorded scene.
+    private val rippleLayer = object : View(context) {
+        override fun onDraw(canvas: Canvas) = drawPressRipple(canvas)
+    }
+    private val ripple = PressRipple(rippleLayer, density)
+    private val rippleCorners = FloatArray(4)
+    private var rippleNodeId = 0
+    private var rippleNodeGen = 0
+
     init {
+        setWillNotDraw(false)
+        rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(rippleLayer)
         isFocusable = true
         isFocusableInTouchMode = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -650,11 +663,6 @@ class ExactCanvasView(
         }
     }
 
-    private val ripple = PressRipple(this, density)
-    private val rippleCorners = FloatArray(4)
-    private var rippleNodeId = 0
-    private var rippleNodeGen = 0
-
     private var predictiveBack: PredictiveBackController? = null
     private var pbRender: ExactPredictiveBackRenderer? = null
     internal var onPredictiveBackTransformChanged: ((ExactPredictiveBack.StackFrame?, Int, Float, Float) -> Unit)? = null
@@ -671,6 +679,35 @@ class ExactCanvasView(
     private fun videoClearPaint(): Paint = clearVideoPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
     }.also { clearVideoPaint = it }
+
+    private var fullPageId = 0
+    private var fullPageMount = 0L
+    private var fullPageHeight = 0
+
+    private fun drawBelowPage(canvas: Canvas, page: SceneNode) {
+        if (page.kind != KIND_BOX || page.isCovered || page.isDialogRoot ||
+            page.opacity < 1f || page.bgColor ushr 24 != 255 ||
+            page.shownX != 0f || page.shownY != 0f || (page.shownWidth * density).roundToInt() != width ||
+            page.radiusTL > 0f || page.radiusTR > 0f || page.radiusBL > 0f || page.radiusBR > 0f ||
+            page.animatingLayout || scene.columnOf(page.id) != null || scene.transforms.hasTransform(page.id) ||
+            gestures.transformFor(page.id) != null ||
+            (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(page.id))
+        ) {
+            fullPageId = 0
+            return
+        }
+        val bottom = (page.shownHeight * density).roundToInt()
+        if (bottom >= height) {
+            fullPageId = page.id
+            fullPageMount = page.mountedAt
+            fullPageHeight = height
+        } else if (bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height) {
+            val save = canvas.save()
+            canvas.clipRect(0, bottom, width, height)
+            canvas.drawColor(page.bgColor)
+            canvas.restoreToCount(save)
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
         if (gestures.isAnimating()) ax.markGeometryStale()
@@ -705,6 +742,7 @@ class ExactCanvasView(
             } else {
                 for (rootId in scene.roots) {
                     val root = scene.nodes[rootId] ?: continue
+                    if (rootId == scene.roots[0] && drawPbFrame == null) drawBelowPage(canvas, root)
                     drawNode(canvas, root, canCache = true, cacheDepth = 0)
                 }
                 if (ExactPredictiveBack.ENABLED) {
@@ -724,7 +762,6 @@ class ExactCanvasView(
                     childCacheDepth = 1,
                 )
             }
-            drawPressRipple(canvas)
         } finally {
             drawPbFrame = null
         }
@@ -994,23 +1031,21 @@ class ExactCanvasView(
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
-            // Shape at the committed width once. Only the visible bounds change on a frame.
-            val edges = node.fieldHints
-            val textWidth = (node.width - (edges?.left ?: 0f) - (edges?.right ?: 0f)).coerceAtLeast(0f) * density
-            val clipped = node.animatingLayout || (node.singleLine && !node.ellipsize)
-            if (clipped || edges != null) canvas.save()
-            if (clipped) canvas.clipRect(0f, 0f, wPx, hPx)
-            if (edges != null) canvas.translate(edges.left * density, edges.top * density)
-            if (!scene.tier2.draw(canvas, node, density, isDarkMode)) {
+            canvas.drawLabel(node, density, wPx, hPx, drawGlyphs = {
+                scene.tier2.draw(canvas, node, density, isDarkMode)
+            }) { textWidth ->
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
                 }
             }
-            if (clipped || edges != null) canvas.restore()
         }
 
         if (node.isScrollable) {
+            // Clip the stretched viewport on the parent canvas so its corners stay fixed.
+            val clipSave = if (hasRadius && node.clipEnabled) {
+                canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
+            } else -1
             val more = edges.draw(canvas, node.id == activeScrollId, wPx, hPx) { target ->
                 val scSave = target.save()
                 target.clipRect(0f, 0f, wPx, hPx)
@@ -1047,6 +1082,7 @@ class ExactCanvasView(
                 if (scene.editableIds.isNotEmpty()) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
                 target.restoreToCount(scSave)
             }
+            if (clipSave >= 0) canvas.restoreToCount(clipSave)
             if (more) postInvalidateOnAnimation()
         } else if (node.children.isNotEmpty() && node.kind != KIND_SVG) {
             val clipSave = if (node.clipEnabled) {
@@ -1361,7 +1397,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    private fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
+    internal fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
         hitTestScene(
             scene,
             renderRootOverride,
@@ -1400,7 +1436,7 @@ class ExactCanvasView(
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
+        ripple.layout()
         if (changed) ax.markGeometryStale()
         if (right > left && bottom > top) {
             ax.onLaidOut()

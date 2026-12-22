@@ -16,7 +16,7 @@ impl StyleTarget {
         let Self(site, field, forms, view, binding) = self;
         let value = value.ok_or(CoreFault::TypeMismatch)?;
         let result = forms.publish(plan, paint, turn, *site, *field, value, journal, *view);
-        if result == Err(CoreFault::MalformedStyle) {
+        if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
             refused.set(Some(*binding));
         }
         result
@@ -615,6 +615,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
                         let kept = match (&region.rows, &program) {
+                            #[cfg(test)]
+                            _ if state.force_whole => None,
                             (Some((k, rows)), Some(program)) => (k.fns.turn)(
                                 rows.as_ref(),
                                 program,

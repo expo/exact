@@ -146,6 +146,21 @@ extension ExactMacAppDelegate {
       move(end)
       return end
     }
+    // The same final offset can follow a bounce or a swipe through a row.
+    for pixels: CGFloat in [2, -1] {
+      roundTrip { end in
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: port)
+        precondition(port.isLiveScrolling)
+        let y = end + pixels * clipView.scrollPixel
+        move(y)
+        precondition(abs(clipView.scrollPosition.y - y) < 0.01)
+        move(end)
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: port)
+        until({ !port.isLiveScrolling }, "inspector did not settle")
+        return pixels > 0 ? 2100 : end
+      }
+    }
     move(0)
     press("smaller")
     verify(0.5)
@@ -155,5 +170,67 @@ extension ExactMacAppDelegate {
     verify(0.5)
     press("reset")
     verify(1)
+
+    let root = NSView(frame: host.frame)
+    window.contentView = root
+    window.styleMask.remove(.fullSizeContentView)
+    host.frame = root.bounds.insetBy(dx: 40, dy: 100)
+    root.addSubview(host)
+    root.additionalSafeAreaInsets.top = 130
+    let detail = view("detail")!
+    let body = detail.superview as! AppRoutePane
+    body.additionalSafeAreaInsets = .init(top: 4, left: 11, bottom: 8, right: 3)
+    let frame = host.frame
+    // Only the portion below the first 100 window points reaches the session.
+    func checkFit(_ cover: Bool, zoom: CGFloat, offset: CGFloat) {
+      var diagnostics = ""
+      let pixel = 1 / (window.backingScaleFactor * zoom)
+      func matches(_ page: NSView, _ owner: AppRoutePane) -> Bool {
+        let edge = cover ? owner.bounds : owner.safeAreaRect
+        let rect = page.frame
+        return page.superview === owner
+          && abs(rect.minX - edge.minX) <= pixel && abs(rect.maxX - edge.maxX) <= pixel
+          && abs(rect.minY - edge.minY) <= pixel && abs(rect.maxY - edge.maxY) <= pixel
+      }
+      until(
+        {
+          let top = port.flippedDoc.convert(CGPoint.zero, to: pane).y
+          let fit = host.session.map { exact_session_viewport_cover($0) }
+          let raw = find("reported").flatMap { host.snapshot?.text($0) } ?? ""
+          let windowTop = root.additionalSafeAreaInsets.top
+          let sessionTop = max(0, windowTop - 100)
+          let splitTop = sessionTop / zoom
+          let expected = [
+            splitTop + pane.additionalSafeAreaInsets.top, splitTop, 0, sessionTop, windowTop,
+          ].map {
+            String(Int($0.rounded()))
+          }.joined(separator: ",")
+          diagnostics =
+            "fit \(String(describing: fit)) wanted \(cover) zoom \(host.pageZoom.factor) raw \(raw) expected \(expected) detail \(detail.frame) in \(body.safeAreaRect) inspector \(panel.frame) in \(pane.safeAreaRect) clip \(clipView.contentInsets) row \(top) offset \(clipView.scrollPosition.y)"
+          return fit == cover && host.pageZoom.factor == zoom && raw == expected
+            && panel.window === window && detail.window === window && port === view("items")
+            && matches(panel, pane) && matches(detail, body)
+            && abs(clipView.scrollPosition.y - offset) <= pixel
+            && abs(top + offset - pane.safeAreaRect.minY) <= pixel
+            && !host.routeSheets.probePending
+        }, diagnostics)
+      precondition(host.frame == frame && !window.styleMask.contains(.fullSizeContentView))
+    }
+    checkFit(true, zoom: 1, offset: 0)
+    press("cover")
+    checkFit(false, zoom: 1, offset: 0)
+    move(240)
+    checkFit(false, zoom: 1, offset: 240)
+    press("larger")
+    checkFit(false, zoom: 1.25, offset: 240)
+    // Both smaller insets stop above the session. The window reading must still change.
+    for edge: CGFloat in [70, 28, 130] {
+      root.additionalSafeAreaInsets.top = edge
+      checkFit(false, zoom: 1.25, offset: 240)
+    }
+    for cover in [true, false] {
+      press("cover")
+      checkFit(cover, zoom: 1.25, offset: 240)
+    }
   }
 }

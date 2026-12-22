@@ -37,11 +37,10 @@ pub(crate) fn collect_native_props(
                 if let Ok(map) =
                     serde_json::from_str::<std::collections::BTreeMap<String, String>>(raw)
                 {
-                    let fields = map
-                        .into_iter()
-                        .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v)))
-                        .collect::<Vec<_>>()
-                        .join(",");
+                    let fields = crate::resource::comma(
+                        map.into_iter()
+                            .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v))),
+                    );
                     return Ok(format!("({{{fields}}})"));
                 }
             }
@@ -369,10 +368,8 @@ pub(crate) fn guard_resource_turn(
     mut runtime: String,
     finite: bool,
 ) -> Checked<String> {
-    let values = (0..crate::resource::slots(plan).len())
-        .map(|i| format!("s{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
+    let values =
+        crate::resource::comma((0..crate::resource::slots(plan).len()).map(|i| format!("s{i}")));
     js.push_str(&format!(
         "const read=()=>[{values}],restore=v=>{{[{values}]=v}};"
     ));
@@ -388,7 +385,9 @@ pub(crate) fn guard_resource_turn(
     } else {
         js.push_str(turn);
     }
-    let mark_failed = "resource.pending=false;resource.failed=true;resource.failure=['error',turn.error.message,'']";
+    let handled =
+        crate::resource::sources::handle_length(plan, "resources.indexOf(resource)", false);
+    let mark_failed = format!("{handled}resource.pending=false;resource.failed=true;resource.failure=['error',turn.error.message,'']");
     let fail = format!("const fail=()=>{{{mark_failed}}};turn(fail)==='CommitRefused'&&fail()");
     let recover = if plan.resources.is_empty() {
         format!("{{{fail}}}return verdict;")

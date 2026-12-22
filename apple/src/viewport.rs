@@ -20,25 +20,22 @@ pub fn host_viewport(width: f32, height: f32, font: f32) -> Viewport {
 }
 
 impl<E: Engine> SessionState<E> {
+    /// An idle measurement can still drain a queued input before its callback.
     #[doc(hidden)]
-    pub fn record_resize_with_insets(&mut self, result: Result<Verdict, String>) -> i32 {
-        match result.and_then(|verdict| match verdict {
-            Verdict::Accepted => Ok(1),
-            Verdict::Idle => Ok(0),
-            verdict => Err(format!(
-                "viewport update {verdict:?}; supply finite dimensions and insets and check viewport resources"
-            )),
-        }) {
-            Ok(0) => 0,
-            Ok(status) => {
+    pub fn report_layout(&mut self, report: impl FnOnce(&mut E) -> Verdict) -> i32 {
+        let error = match self.run_recorded(|loaded| report(&mut loaded.engine)) {
+            Ok((Verdict::Idle, false)) => return 0,
+            Ok((Verdict::Accepted | Verdict::Idle, _)) => {
                 self.record(Ok(()));
-                status
+                return 1;
             }
-            Err(error) => {
-                self.record(Err(error));
-                -1
-            }
-        }
+            Ok((verdict, _)) => format!(
+                "viewport update {verdict:?}; supply finite dimensions and insets and check viewport resources"
+            ),
+            Err(error) => error,
+        };
+        self.record(Err(error));
+        -1
     }
 }
 
@@ -119,8 +116,7 @@ macro_rules! appkit_inset_entry {
                 return -1;
             };
             let s = &mut *raw.cast::<$session>();
-            let result = s.engine().map(|e| e.engine.$method(owner, $($arg),+));
-            s.record_resize_with_insets(result)
+            s.report_layout(|engine| engine.$method(owner, $($arg),+))
         }
     )+};
     ($prefix:literal, $session:ty) => {
@@ -167,10 +163,7 @@ macro_rules! appkit_inset_entry {
             window: exact_engine_api::WindowInsets,
         ) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            let result = s
-                .engine()
-                .map(|e| e.engine.resize_with_window_insets(viewport, insets, window));
-            s.record_resize_with_insets(result)
+            s.report_layout(|engine| engine.resize_with_window_insets(viewport, insets, window))
         }
     };
 }
@@ -323,21 +316,41 @@ scroll_geometry_entries!(
     cfg_attr(not(feature = "captured-archive"), no_mangle)
 );
 
+#[repr(C)]
+pub struct ReservedRegions {
+    rows: *const exact_core_plan::ReservedRegion,
+    count: usize,
+}
+
+/// # Safety
+/// Non-null inputs are readable for the duration of the returned report.
+pub unsafe fn native_report<'a>(
+    chain: *const crate::NativeBand,
+    count: usize,
+    regions: *const ReservedRegions,
+) -> Option<exact_core_plan::NativeReport<'a>> {
+    unsafe fn rows<'a, T>(ptr: *const T, count: usize) -> Option<&'a [T]> {
+        if count == 0 {
+            Some(&[])
+        } else if ptr.is_null() || count > isize::MAX as usize / size_of::<T>() {
+            None
+        } else {
+            Some(core::slice::from_raw_parts(ptr, count))
+        }
+    }
+    Some(exact_core_plan::NativeReport {
+        bands: rows(chain, count)?,
+        reserved: match regions.as_ref() {
+            Some(list) => Some(rows(list.rows, list.count)?),
+            None => None,
+        },
+    })
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! document_chain_entry {
-    (@bands $chain:ident, $count:ident) => {
-        if $count == 0 {
-            Some(&[][..])
-        } else if $chain.is_null()
-            || $count > isize::MAX as usize / ::core::mem::size_of::<$crate::NativeBand>()
-        {
-            None
-        } else {
-            Some(::core::slice::from_raw_parts($chain, $count))
-        }
-    };
-    ($session:ty, $export:meta) => {
+    ($session:ty, $export:meta, $native:meta) => {
         /// # Safety
         /// The session is exclusive. The sample and all count entries are readable during the call.
         #[$export]
@@ -348,15 +361,30 @@ macro_rules! document_chain_entry {
             chain: *const $crate::NativeBand,
             count: usize,
         ) -> i32 {
+            exact_session_resize_native(raw, sample, gap, chain, count, ::core::ptr::null())
+        }
+
+        /// # Safety
+        /// The session is exclusive. The sample and all count entries are readable during the call.
+        #[$native]
+        pub unsafe extern "C" fn exact_session_resize_native(
+            raw: *mut c_void,
+            sample: *const $crate::ViewportSample,
+            gap: f32,
+            chain: *const $crate::NativeBand,
+            count: usize,
+            reserved: *const $crate::ReservedRegions,
+        ) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            let result = if sample.is_null() {
-                None
-            } else {
-                $crate::document_chain_entry!(@bands chain, count)
-            }
-            .ok_or_else(|| "supply a viewport sample and its document hierarchy".into())
-            .and_then(|bands| s.engine().map(|e| e.engine.resize_placed_chain(*sample, gap, bands)));
-            s.record_resize_with_insets(result)
+            let Some((sample, bands)) = sample.as_ref().and_then(|sample| {
+                $crate::native_report(chain, count, reserved).map(|bands| (sample, bands))
+            }) else {
+                s.record(Err(
+                    "supply a viewport sample and its document hierarchy".into()
+                ));
+                return -1;
+            };
+            s.report_layout(|engine| engine.resize_native(*sample, gap, bands))
         }
     };
 }
@@ -435,8 +463,7 @@ macro_rules! viewport_entries {
         #[$export]
         pub unsafe extern "C" fn $name(raw: *mut c_void, $($arg: $ty),+) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            let result = s.engine().map(|e| e.engine.$method($($value),+));
-            s.record_resize_with_insets(result)
+            s.report_layout(|engine| engine.$method($($value),+))
         }
     };
     ($prefix:literal, $engine:ty) => {
@@ -514,7 +541,8 @@ macro_rules! viewport_entries {
 
         $crate::document_chain_entry!(
             $session,
-            cfg_attr($export, export_name = concat!($prefix, "resize_placed_chain"))
+            cfg_attr($export, export_name = concat!($prefix, "resize_placed_chain")),
+            cfg_attr($export, export_name = concat!($prefix, "resize_native"))
         );
 
         $crate::viewport_entries!(@update $session,
@@ -542,15 +570,14 @@ macro_rules! viewport_entries {
             gap: f32,
         ) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            let result = if sample.is_null() {
-                Err(
+            let Some(sample) = sample.as_ref() else {
+                s.record(Err(
                     "viewport sample pointer must be non-null; pass a valid ExactViewportSample"
                         .into(),
-                )
-            } else {
-                s.engine().map(|e| e.engine.resize_placed(*sample, gap))
+                ));
+                return -1;
             };
-            s.record_resize_with_insets(result)
+            s.report_layout(|engine| engine.resize_placed(*sample, gap))
         }
 
         $crate::viewport_entries!(@update $session,

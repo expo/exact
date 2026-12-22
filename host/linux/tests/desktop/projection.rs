@@ -640,6 +640,8 @@ fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        opening: None,
+        open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),
@@ -902,7 +904,7 @@ fn seeded_first_font_is_prepared_only_for_text_and_fields() {
     let font = text::Font {
         row: 27.,
         round: true,
-        description: "Sans 11".into(),
+        theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
     for (child, expected) in [
         ("view(width=10, height=10)", false),

@@ -65,6 +65,31 @@ final class WalkKeyboard {
     func editField(_ host: SessionView, named label: String = "Edit") -> UITextField? {
       host.views.values.first { $0.accessibilityLabel == label } as? UITextField
     }
+    func observeEcho(
+      _ h: SessionView, _ edit: UITextField, _ checkpoint: Int, refocus: String?
+    ) throws {
+      if let route = refocus {
+        let left =
+          route == "blur"
+          ? edit.resignFirstResponder()
+          : editField(h, named: route)?.becomeFirstResponder() == true
+        guard left, !edit.isFirstResponder, edit.becomeFirstResponder() else {
+          throw NSError(domain: "echo walk could not refocus the editor", code: 1)
+        }
+        edit.selectedTextRange = edit.textRange(
+          from: edit.endOfDocument, to: edit.endOfDocument)
+      }
+      walk[checkpoint]["beforeEcho"] = edit.text
+      walk[checkpoint]["postedBeforeEcho"] = h.postedRuns
+      DispatchQueue.main.async {
+        self.walk[checkpoint]["firstAnswerEditor"] = edit.text
+        self.walk[checkpoint]["firstAnswerModel"] = h.views.values.compactMap {
+          ($0 as? UILabel)?.text
+        }
+        .first { $0.hasPrefix("Model:") }
+      }
+    }
+
     func selection(_ field: UITextField) -> [Int] {
       guard let range = field.selectedTextRange else { return [] }
       return [
@@ -191,7 +216,7 @@ final class WalkKeyboard {
           }), let text = field.text, h.fieldValues[id] == text,
           h.acknowledgement == nil, h.postedRuns == 0, h.dirtyFields[id] == nil
         else { throw NSError(domain: "the two Returns need acknowledged edits", code: 1) }
-        if step["hold-first-field"] == "yes" { h.dirtyFields[id] = text }
+        if step["hold-first-field"] == "yes" { h.dirtyFields[id] = (text, .input) }
         walk[walk.count - 1]["heldFirstFieldEdit"] = h.dirtyFields[id] != nil
         if let later = step["second-return-buffer"] {
           field.text = later
@@ -257,3 +282,243 @@ final class WalkKeyboard {
     #endif
   }
 #endif
+
+extension FrameObserver {
+  @MainActor func sampleSheetMotion(
+    _ layer: CALayer, _ window: UIWindow, _ host: SessionView,
+    _ guide: CGRect, _ frame: CGRect, scroll: CGFloat?, trackPage: Bool
+  ) {
+    let checkpoint = walk.count - 1
+    if let scroll {
+      let peak = walk[checkpoint]["peakSheetScrollY"] as? CGFloat ?? 0
+      walk[checkpoint]["peakSheetScrollY"] = max(peak, abs(scroll))
+    }
+    var sample = [rect(guide), rect(frame)]
+    if trackPage, let screen = window.layer.presentation() {
+      sample.append(rect(layer.convert(layer.bounds, to: screen)))
+      sample.append(rect(host.bounds))
+    }
+    var samples = walk[checkpoint]["sheetFrames"] as? [[[Double]]] ?? []
+    if sample != samples.last {
+      samples.append(sample)
+      walk[checkpoint]["sheetFrames"] = samples
+    }
+  }
+
+  @MainActor func walkSheetAccess(_ host: SessionView, _ sheet: UIViewController?) -> [[String]] {
+    func buttons(_ root: NSObject) -> [String] {
+      if root.accessibilityElementsHidden { return [] }
+      if root.isAccessibilityElement {
+        guard root.accessibilityTraits.contains(.button), let label = root.accessibilityLabel else {
+          return []
+        }
+        return [label]
+      }
+      return (root.accessibilityElements ?? []).compactMap { $0 as? NSObject }.flatMap(buttons)
+    }
+    let page = (sheet as? UINavigationController)?.topViewController?.viewIfLoaded
+    return [buttons(host), page.map(buttons) ?? []]
+  }
+
+  @MainActor private func regionActivity(_ owner: UIView?) -> [String] {
+    #if compiler(>=6.4)
+      if #available(iOS 27.1, *), let owner {
+        var readings: [String] = []
+        for (kind, name) in [
+          (UIView.ReservedRegion.Kind.division, "division"), (.occlusion, "occlusion"),
+        ] {
+          for region in owner.reservedRegions(kind: kind, options: .includeInactive) {
+            readings.append(name + (region.isActive ? " active" : " inactive"))
+          }
+        }
+        return readings.sorted()
+      }
+    #endif
+    return ["Unavailable"]
+  }
+
+  @MainActor func pressBarItem(_ name: String, _ nav: UINavigationController?) throws {
+    guard let items = nav?.topViewController?.navigationItem.rightBarButtonItems,
+      let item = items.first(where: { $0.title == name && $0.isEnabled }),
+      let action = item.primaryAction
+    else { throw NSError(domain: "missing trailing bar action: \(name)", code: 1) }
+    action.performWithSender(item, target: nil)
+  }
+
+  @MainActor func moveWalkScroll(
+    _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
+  ) {
+    if let value = step["scroll"], let scroll {
+      let inset = scroll.adjustedContentInset
+      let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+      if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
+        scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+      }
+    }
+    if let edge = step["rail"],
+      let rail = h.views.first(where: { h.testIdentifier($0.key) == "carousel-rail" })?.value
+        as? UIScrollView
+    {
+      let inset = rail.adjustedContentInset
+      let end = rail.contentSize.width + inset.right - rail.bounds.width
+      rail.contentOffset.x = edge == "end" ? end : -inset.left
+    }
+  }
+
+  @MainActor func readWalkFields(
+    _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
+    into reading: inout [String: Any]
+  ) throws {
+    if steps.first?["check-strip"] != nil {
+      for (key, view) in h.views {
+        guard let id = h.testIdentifier(key), view.window === window else { continue }
+        switch id {
+        case "strip-scroll", "carousel-rail":
+          guard let port = view as? UIScrollView else { continue }
+          let inset = port.adjustedContentInset
+          reading[id] =
+            [
+              "frame": rect(port.convert(port.bounds, to: window)),
+              "sides": [inset.left, inset.right], "x": port.contentOffset.x,
+              "accessible": rect(port.accessibilityFrame),
+              "automatic": port.contentInsetAdjustmentBehavior == .automatic,
+            ] as [String: Any]
+        case "carousel-name-0", "carousel-name-11":
+          let frame = view.convert(view.bounds, to: window)
+          let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
+          if let rail = h.views.first(where: { h.testIdentifier($0.key) == "carousel-rail" })?.value
+          {
+            reading[id] = hit?.isDescendant(of: rail) == true
+          }
+        case "strip-row", "carousel-card-0", "carousel-card-11":
+          reading[id] = rect(view.convert(view.bounds, to: window))
+        default: break
+        }
+      }
+    }
+    if steps.first?["check-vertical"] != nil, #available(iOS 27.1, *),
+      let page = h.navigation.values.first(where: {
+        $0.viewIfLoaded?.window === window && !$0.view.isHidden
+      })?.topViewController
+    {
+      if walk.isEmpty {
+        // A phone without a vertical bar can keep automatic for every request.
+        let reference = UINavigationItem()
+        let choices: [UIVerticalBarCompressionBehavior] = [
+          .automatic, .prefersBarItems, .prefersTabBar,
+        ]
+        reading["nativeCompression"] = choices.map {
+          reference.verticalBarCompressionBehavior = $0
+          return reference.verticalBarCompressionBehavior.rawValue
+        }
+      }
+      reading["verticalDisabled"] = page.preferredVerticalBarBehavior == .disabled
+      reading["compression"] = page.navigationItem.verticalBarCompressionBehavior.rawValue
+      reading["verticalEdge"] = page.traitCollection.verticalBarEdge.rawValue
+    }
+    if steps.first?["check-toolbar"] != nil,
+      let nav = h.navigation.values.first(where: {
+        $0.viewIfLoaded?.window === window && !$0.view.isHidden
+      })
+    {
+      reading["toolbarHidden"] = nav.isToolbarHidden
+      reading["tools"] = nav.topViewController?.toolbarItems?.map { $0.title ?? "" }
+    }
+    if steps.first?["check-search"] != nil,
+      let nav = h.navigation.values.first(where: {
+        $0.viewIfLoaded?.window === window && !$0.view.isHidden
+      }),
+      let search = nav.topViewController?.navigationItem.searchController
+    {
+      let field = search.searchBar.searchTextField
+      if field.window === window {
+        reading["searchField"] = rect(field.convert(field.bounds, to: window))
+      }
+    }
+    if steps.first?["check-controllers"] != nil,
+      let page = h.navigation.values.first?.topViewController
+    {
+      let parents = Array(sequence(first: page, next: { $0.parent }))
+      func controller(_ target: UIViewController?) -> [String: Any]? {
+        guard let target, let index = parents.firstIndex(where: { $0 === target }),
+          let edges = target.viewIfLoaded?.safeAreaInsets
+        else { return nil }
+        return [
+          "entry": index + 1,
+          "insets": [edges.top, edges.right, edges.bottom, edges.left],
+        ]
+      }
+      reading["navigation"] = controller(page.navigationController)
+      reading["tab"] = controller(page.tabBarController)
+    }
+    if steps.first?["check-sheet-access"] != nil {
+      let sheet = window.rootViewController?.presentedViewController as? UINavigationController
+      reading["pageRegions"] = regionActivity(
+        h.navigation.values.first?.topViewController?.viewIfLoaded)
+      reading["sheetRegions"] = regionActivity(sheet?.topViewController?.viewIfLoaded)
+    }
+    if let field = h.views.values.compactMap({ $0 as? UITextField }).first(where: {
+      $0.window === window
+    }) {
+      let owner = h.navigation.first { field.isDescendant(of: $0.value.view) }
+      let shows = walkKeyboard?.shows ?? 0
+      let hides = walkKeyboard?.hides ?? 0
+      reading["field"] = [
+        "focused": field.isFirstResponder, "outlet": owner?.key ?? 0,
+        "ownerBranch": owner?.value.view.superview.map { String(describing: type(of: $0)) } ?? "",
+        "keyboard": shows > hides, "keyboardShows": shows, "keyboardHides": hides,
+      ]
+    }
+    #if FIELD
+      if let edit = editField(h) {
+        reading["edit"] = [
+          "text": edit.text ?? "", "marked": edit.markedTextRange != nil,
+          "selection": selection(edit), "enabled": edit.isEnabled,
+          "focused": edit.isFirstResponder, "secure": edit.isSecureTextEntry,
+        ]
+        if let probe = FieldWriteProbe.attached(to: edit) {
+          reading["fieldWrites"] = probe.writes
+          if walkNext > 0 && steps[walkNext - 1]["probe-field-writes"] != nil {
+            reading["retainedFields"] = h.views.values.filter { $0 is UITextField }.count
+          }
+        }
+        reading["editNode"] = edit.tag
+        if let node = h.snapshot?.node(edit.tag) {
+          reading["editGeneration"] = node.generation
+          reading["editReadonly"] = node.flags & SceneFlag.fieldReadonly != 0
+        }
+        #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
+          if walkNext > 0, steps[walkNext - 1]["refocus-before-ack"] != nil {
+            reading["refocusedDraftRetained"] =
+              h.changeDrafts[UInt32(clamping: edit.tag)]?.original == edit.text
+          }
+        #endif
+        if walkNext > 0, steps[walkNext - 1]["reconcile-selection"] != nil {
+          reading["compositionStillHeld"] = h.composingFields[UInt32(clamping: edit.tag)] != nil
+        }
+        reading["mirroredEdit"] = h.views.values.first(where: {
+          $0.accessibilityLabel == "Mirror"
+        })
+        .flatMap { ($0 as? UITextField)?.text }
+      }
+    #endif
+
+    #if DEVELOPMENT
+      if walkNext > 0, steps[walkNext - 1]["field-turns"] != nil {
+        reading["fieldTurns"] = try turns(h)
+      }
+      if walkNext > 0, let secret = steps[walkNext - 1]["edit-secure-field"] {
+        let rows = try turns(h)
+        let encoded = try JSONSerialization.data(withJSONObject: rows)
+        let captured = String(decoding: encoded, as: UTF8.self)
+        let octets = secret.utf8.map(String.init).joined(separator: ",")
+        reading["secureCapture"] =
+          !rows.isEmpty && !captured.contains(secret) && !captured.contains(octets)
+      }
+      if walk.count > 0, steps[walk.count - 1]["field-generation"] != nil {
+        let previous = walk[walk.count - 1]["turnsBefore"] as! Int
+        reading["editTurns"] = Array(try turns(h).dropFirst(previous))
+      }
+    #endif
+  }
+}
