@@ -820,6 +820,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - **Stop at end** applies to the current playback only. On completion,
+    show the finished track and pause before repeating or advancing.
+    Preserve the repeat setting. Tie the control to the playback session
+    so a held command cannot follow a track change. Reordering preserves
+    the request. Replacing the track, a playback error or completion
+    clears it. [Check audio, video, reordering, cancellation and replay](../host/windows/tests/player/commands.rs).
   - With `Sources::MEDIA_VOLUME`, admit `volume` and `muted` on audio and
     video. Clamp volume to 0 through 1. Publish zero while muted and
     preserve the authored level. Send changes even when no pixels

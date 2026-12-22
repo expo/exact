@@ -367,6 +367,13 @@ you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
 
+To finish the current track and stop, choose **Stop at end** or press
+Ctrl+Shift+R. **Cancel stop** or the same shortcut restores normal
+playback. A scheduled stop survives pausing and reordering the queue.
+It takes priority over Repeat once. Press Play to replay the finished
+track with your previous Repeat setting. Changing tracks or a playback
+error clears the scheduled stop.
+
 Choose **Move** beside a track. **First** and **Last** send it to
 either end of the queue. **Up** and **Down** move it one place.
 Choose **Done** or press Escape to hide the controls. Each move
