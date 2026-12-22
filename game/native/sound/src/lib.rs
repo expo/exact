@@ -181,6 +181,11 @@ impl Heard {
 
     /// As [`Heard::new`], on `recording` and the held clock, which renders only the
     /// ticks that arrived.
+    ///
+    /// To record a part, set [`Tape::keep`] and pass clones of the world's reader
+    /// and the recorder. Use `world.read` with that reader to call [`Consume::take`]
+    /// before the first tick and after each tick. [`Tape::new_play`] marks the
+    /// frames to skip when joining this part to the previous one.
     pub fn held(audio: &Audio, reader: Reader, recording: Recorder) -> Heard {
         let output = Box::new(recording.clone());
         let recording = Some(recording);
@@ -260,21 +265,6 @@ impl Heard {
         while recording.call(HELD_BLOCK, &mut |_| {}) && self.counts.player(Count::Idle) == idle {}
     }
 
-    /// Marks a recording's new play, after its first batch: the ticks from `end` on.
-    /// The frames before it are computed, as a paused player has yet to render them.
-    fn mark(&self, end: u64) {
-        let (Some(recording), Some(queue)) = (&self.recording, &self.queue) else {
-            return;
-        };
-        if let (Some(rate), None) = (queue.rate, queue.link.refused.get()) {
-            let last = end.checked_sub(1).filter(|_| !self.is(Seed::Unmarked));
-            let frames = last.map_or(0, |t| tick_length(Tick(t), rate, self.hz) as u64);
-            let tick = Tick(end);
-            let mut tape = recording.tape();
-            tape.new_play.get_or_insert(NewPlay { tick, frames });
-        }
-    }
-
     /// Closes the output and the stream: the next open begins a history.
     fn close(&mut self) {
         self.output.close();
@@ -321,7 +311,11 @@ impl Heard {
     /// begins a history.
     fn hand(&mut self, end: u64, paused: bool) {
         let gap = self.is(Seed::Gap);
-        let Some(queue @ Queue { rate: Some(_), .. }) = &mut self.queue else {
+        let unmarked = self.is(Seed::Unmarked);
+        let Some(queue) = &mut self.queue else {
+            return;
+        };
+        let Some(rate) = queue.rate else {
             return;
         };
         while queue.back.recv().is_some() {}
@@ -336,13 +330,22 @@ impl Heard {
             false => false,
         };
         if sent {
+            // The first batch always carries the history command. A paused
+            // world repeats its last tick only when it resumes.
+            if let (0, Some(recording)) = (queue.commands, &self.recording) {
+                let last = end.checked_sub(1).filter(|_| !unmarked);
+                let frames = last.map_or(0, |t| tick_length(Tick(t), rate, self.hz) as u64);
+                recording.tape().pending = Some(NewPlay {
+                    tick: Tick(end),
+                    frames,
+                });
+            }
             queue.commands += n;
             self.counts.handed(n);
-            self.play_out();
-            return self.mark(end);
+            return self.play_out();
         }
         self.counts.count(Event::Full);
-        if let (false, Some(rate)) = (gap, queue.rate) {
+        if !gap {
             self.sound.open(rate);
         }
     }

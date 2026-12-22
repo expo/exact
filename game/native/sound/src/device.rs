@@ -50,14 +50,14 @@ pub trait Output {
     fn wake_by(&mut self, wake: Wake);
 }
 
-/// Where a recording's new play begins. A history first renders the last completed
-/// tick again: a run from a save at tick 30 repeats tick 29, and a new game nothing.
+/// A recording from a save at tick 30 repeats tick 29 before new play begins.
+/// A recording from tick zero has no repeat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewPlay {
-    /// The first new tick: the save's own, unless the output opened later.
+    /// The first new tick, which matches the save unless the output opened late.
     pub tick: Tick,
-    /// The repeated tick's length. When [`Tape::keep`] was set before the first
-    /// batch, new play begins at `kept[frames * channels]`.
+    /// Frames to skip at the start of a recording. A paused world can have
+    /// fewer frames in [`Tape::kept`] until it resumes.
     pub frames: u64,
 }
 
@@ -76,10 +76,12 @@ pub struct Tape {
     /// Keep what each call's player rendered, of each call's frames.
     pub keep: bool,
     pub kept: Vec<f32>,
-    /// Where new play begins, once a batch has been sent and not refused. Only
-    /// [`Heard`](crate::Heard) on the held clock sets it, for its first batch. A
-    /// load or a rewind during the recording repeats another tick, unmarked.
+    /// Where new play begins once the held player accepts its first batch.
+    /// A load or rewind during the recording leaves this mark in place.
     pub new_play: Option<NewPlay>,
+    /// An output that opens during suspension can queue a batch before the
+    /// player can accept or refuse it.
+    pub(crate) pending: Option<NewPlay>,
     /// A callback whose output closed: it is still asked for frames until the
     /// next open completes, as a stream runs until its thread stops it.
     closing: Option<Callback>,
@@ -128,6 +130,7 @@ impl Recorder {
             tape.closing = None;
             let opened = make(format).map(|callback| {
                 if generation == tape.generation {
+                    tape.pending = None;
                     tape.callback = Some(callback);
                 }
                 format
@@ -149,6 +152,8 @@ impl Recorder {
             asked,
             keep,
             kept,
+            pending,
+            new_play,
             buffer,
             ..
         } = &mut *tape
@@ -163,6 +168,12 @@ impl Recorder {
         let rendered = |c: &Callback| c.player().counter(crate::Count::Frames) as usize;
         let before = rendered(callback);
         callback.fill(buffer);
+        if pending.is_some() && callback.taken != 0 {
+            if new_play.is_none() && callback.player().refused.is_none() {
+                *new_play = *pending;
+            }
+            *pending = None;
+        }
         *asked += frames as u64;
         if *keep {
             // The held clock renders the ticks that arrived, then hands out silence

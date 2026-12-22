@@ -6,7 +6,7 @@ use common::*;
 use exact_game_audio::{Audio, Samples, Source};
 use exact_game_core::{data, InputEvent, InputKind, Player};
 use exact_game_native::{Consume, World};
-use exact_game_native_sound::{Format, Heard, Recorder, Seed};
+use exact_game_native_sound::{Count, Format, Heard, Recorder, Seed};
 use exact_game_session::Reader;
 use exact_game_web_sounding::{sounds, Args};
 
@@ -109,15 +109,15 @@ fn joined(format: Format, seed: Option<Seed>) -> Check {
         let mut part = Recording::new(&bank, &save_at(from)?, format)?;
         part.heard.seed = seed;
         part.run(to - from)?;
-        let new = part.recorder.tape().new_play;
-        let new = new.ok_or("a recording marks no new play")?;
+        let tape = part.recorder.tape();
+        let new = tape.new_play.ok_or("a recording marks no new play")?;
         let first = |tick: u64| tick * u64::from(format.rate) / 60;
         let repeated = first(from) - first(from.saturating_sub(1));
         ensure!(
             (new.tick.0, new.frames) == (from, repeated),
             "a recording from tick {from} marks {new:?}, after {repeated} repeated frames"
         );
-        joined.extend_from_slice(&part.recorder.tape().kept[new.frames as usize * channels..]);
+        joined.extend_from_slice(&tape.kept[new.frames as usize * channels..]);
     }
     ensure!(
         whole.iter().any(|x| x.abs() > 0.01) && joined == whole,
@@ -203,5 +203,33 @@ fn the_first_batch_a_player_takes_marks_new_play() -> Check {
     let mut refused = Recording::new(&Audio::new(), &save, stereo(48_000))?;
     refused.run(1)?;
     ensure!(refused.new_play().is_none(), "{:?}", refused.new_play());
+    Ok(())
+}
+
+#[test]
+fn a_suspended_output_waits_for_the_player_to_accept_the_batch() -> Check {
+    let save = save_at(20)?;
+    for (bank, expected) in [(sounds(), Some((20, 800))), (Audio::new(), None)] {
+        let mut part = Recording::new(&bank, &save, stereo(48_000))?;
+        part.recorder.tape().deferred = true;
+        part.serve()?;
+        part.heard.suspend(true);
+        part.recorder.complete();
+        part.serve()?;
+        ensure!(
+            part.new_play().is_none(),
+            "marked a queued batch while suspended: {:?}",
+            part.new_play()
+        );
+        part.heard.suspend(false);
+        part.world.session.advance(1)?;
+        part.serve()?;
+        let refusals = part.heard.counts().player(Count::Refusals);
+        ensure!(
+            part.new_play() == expected && refusals == u64::from(expected.is_none()),
+            "on resume expected {expected:?}, got {:?} with {refusals} refusals",
+            part.new_play()
+        );
+    }
     Ok(())
 }
