@@ -348,8 +348,9 @@ can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
 For video, choose **Expand** or press Ctrl+E to hide the queue.
-Press F11 to fill the monitor, even while paused. The timeline,
-volume and playback controls stay available. Press Escape once
+Press F11 to fill the monitor, even while paused. The video can
+use the extra space. The timeline, volume and playback controls
+stay together near the centre. Press Escape once
 to restore the window. Press it again or choose **Show queue**
 to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
