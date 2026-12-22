@@ -605,10 +605,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   from the latest complete exchange. Bind the press to that view.
   Replace the draft in one reversible edit. Keep the original exchange
   intact. Require a fresh review and send press.
-  Offer separate presses to copy or save the displayed assistant
-  text alone. Bind the buttons to the displayed pair so a held press
-  cannot cross a change of reply. Exclude pending and incomplete
-  replies and the review screen. Require the respective output grant
+  Open each answer as received. For replies of at most 4,096 UTF-16
+  units that allow copying, offer the Markdown label (D3). Keep the same limit as the draft so the whole reply
+  fits within the Notes reader's tested 16 KiB input. Return focus
+  to the reading pane. Leave partial and incomplete streams in
+  source form. Changing the part or exchange restores source.
+  Offer separate presses to copy or save the original assistant
+  text alone. In the formatted view label the copy action **Copy
+  source**. Bind the buttons to the pair and view so a held press
+  cannot cross a change of reply or formatting. Exclude pending and
+  incomplete replies and the review screen. Require the respective output grant
   in the same packaged manifest. Suggest a fixed Markdown filename.
   Refuse nulls and replies over 20,000 UTF-16 units so the whole
   answer fits the 64 KiB output limit even at three bytes per unit.
