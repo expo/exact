@@ -1145,7 +1145,12 @@ fn solve_simple_flex_items(
             if final_cross == it.prebuilt_size[b] && !became_definite {
                 continue;
             }
-            let child_space = child_layout_space(space.env, m, it, true, Some(final_cross));
+            // A column item's height was measured at its own max-content width. At the line's
+            // width its content can be shorter, which changes the line: `None` leaves it.
+            let content_height =
+                b == 0 && !it.basis_definite() && it.prebuilt_size[1] == it.target + it.edges[1];
+            let child_space =
+                child_layout_space(space.env, m, it, !content_height, Some(final_cross));
             let child_id = resolve_flex_child_container(
                 it,
                 idx,
@@ -1160,7 +1165,7 @@ fn solve_simple_flex_items(
             )?;
             let (sz, ov, bl, pr, oof_empty) =
                 prebuilt_info(ctx.arena, child_id, tree.style(it.node));
-            if !oof_empty {
+            if !oof_empty || (content_height && sz[1] != it.prebuilt_size[1]) {
                 ctx.arena.release(child_id);
                 return None;
             }

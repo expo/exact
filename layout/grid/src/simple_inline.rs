@@ -482,6 +482,7 @@ pub(crate) fn try_answer_cold_grid(
             it.safe,
             [(area_x, col_w), (0, LayoutUnit::ZERO)],
             true,
+            None,
             calc,
         )?;
         if it.has_kids {
@@ -567,6 +568,11 @@ pub(crate) fn try_answer_cold_grid(
         let row_h = rows[row_i].base;
 
         let area = [(area_x, col_w), (row_y, row_h)];
+        let measured_x = match it.nat {
+            ItemNat::Container { probe_fixed_x, .. } => Some(probe_fixed_x),
+            ItemNat::Childless { fixed_x, .. } => Some(fixed_x),
+            _ => None,
+        };
         let mut fgeo = simple_item_geometry(
             (&geom, s),
             (cs, it.is_leaf),
@@ -574,6 +580,7 @@ pub(crate) fn try_answer_cold_grid(
             it.safe,
             area,
             false,
+            measured_x,
             calc,
         )?;
         let slot = prev.map(|pf| (pf, idx));
