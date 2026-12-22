@@ -364,7 +364,6 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
-    fs::remove_file(android.join("LocalAccessibilityHitKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
@@ -390,7 +389,6 @@ object PlainStubParityTest {
                 "FieldCommandsStubKt",
                 "ListRevealsStubKt",
                 "RoundedClipsStubKt",
-                "LocalAccessibilityHitKt",
                 "outsideRoundedClip",
                 "TRACK_OVERFLOW",
                 "SceneOverflowStubKt",
@@ -436,6 +434,8 @@ object PlainStubParityTest {
     }
     for facade in [
         "exact/android/ExactNativeViewHostStubKt.class",
+        "exact/android/InlineControlsStubKt.class",
+        "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/GrowingFieldStubKt.class",

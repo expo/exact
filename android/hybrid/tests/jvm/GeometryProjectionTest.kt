@@ -73,7 +73,6 @@ private fun checkClippedTextButton() {
     }
     scene.nodes[1] = port
     scene.nodes[2] = SceneNode(2).apply {
-        kind = KIND_TEXT
         parentId = 1
         y = 40f
         width = 100f

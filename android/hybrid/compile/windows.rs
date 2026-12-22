@@ -17,8 +17,9 @@ pub(crate) struct Features {
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
+    inline_controls: bool,
     decoration: bool,
-    pub rounded_clips: bool,
+    rounded_clips: bool,
     gradients: bool,
     tier2: bool,
     colours: bool,
@@ -75,6 +76,7 @@ impl Features {
             gradients: link::plan_uses_gradient(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
+            inline_controls: link::plan_uses_inline_controls(plan),
             decoration,
             colours,
             material,
@@ -121,6 +123,14 @@ impl Features {
         if self.paragraphs {
             sources.retain(|p| !p.ends_with("ParagraphStub.kt"));
             sources.push(src.join("paragraph/Paragraph.kt"));
+        }
+        if self.inline_controls {
+            sources.retain(|p| !p.ends_with("InlineControlsStub.kt"));
+            sources.push(src.join("paragraph/InlineControls.kt"));
+        }
+        if self.inline_controls || self.rounded_clips {
+            sources.retain(|p| !p.ends_with("VirtualHitTestStub.kt"));
+            sources.push(src.join("geometry/VirtualHitTest.kt"));
         }
         if self.decoration {
             sources.retain(|p| !p.ends_with("TextDecorationStub.kt"));

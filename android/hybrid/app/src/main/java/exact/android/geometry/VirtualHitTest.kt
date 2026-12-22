@@ -6,7 +6,7 @@ import kotlin.math.sin
 
 private const val AX_PAINTED_OVERLAY_SENTINEL = Int.MIN_VALUE + 2
 
-internal fun hitVirtualAtLocalPoint(
+internal fun hitVirtualAtWithTransforms(
     scene: SceneState,
     xDp: Float,
     yDp: Float,
@@ -25,7 +25,7 @@ internal fun hitVirtualAtLocalPoint(
         if (scene.isEffectivelyAxHidden(renderRootOverride)) return hostId
         val root = scene.nodes[renderRootOverride] ?: return hostId
         val colX = scene.columnOf(renderRootOverride)?.colX ?: 0f
-        val hit = hitVirtualNodeAtLocalPoint(
+        val hit = hitVirtualNode(
             scene = scene,
             node = root,
             localX = xDp + root.shownX + colX + scene.transforms.dx(root),
@@ -46,7 +46,7 @@ internal fun hitVirtualAtLocalPoint(
     var paintedOverlaySeen = false
     for (i in scene.roots.size - 1 downTo 0) {
         val root = scene.nodes[scene.roots[i]] ?: continue
-        val hit = hitVirtualNodeAtLocalPoint(
+        val hit = hitVirtualNode(
             scene = scene,
             node = root,
             localX = xDp,
@@ -78,7 +78,7 @@ internal fun hitVirtualAtLocalPoint(
     return hostId
 }
 
-private fun hitVirtualNodeAtLocalPoint(
+private fun hitVirtualNode(
     scene: SceneState,
     node: SceneNode,
     localX: Float,
@@ -146,9 +146,13 @@ private fun hitVirtualNodeAtLocalPoint(
     }
     var paintedOverlaySeen = false
     if (!clipped) {
+        if (INLINE_CONTROLS && inOwnBounds && node.kind == KIND_TEXT && node.children.isNotEmpty() &&
+            !node.inert && !node.isPointerNone
+        ) scene.inlineHit(node, nx, ny, accessible = true)?.let { return it.first.id }
         for (i in node.children.size - 1 downTo 0) {
+            if (INLINE_CONTROLS && node.kind == KIND_TEXT) break
             val child = scene.nodes[node.children[i]] ?: continue
-            val childHit = hitVirtualNodeAtLocalPoint(
+            val childHit = hitVirtualNode(
                 scene = scene,
                 node = child,
                 localX = childX,

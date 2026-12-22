@@ -419,8 +419,8 @@ private fun checkBoxClips(context: Context) {
     val changing = SceneState().apply {
         roots = intArrayOf(1)
         nodes[1] = SceneNode(1).apply {
-            width = 64f
-            height = 64f
+            width = 100f
+            height = 100f
             clipEnabled = true
             clipW = width
             clipH = height
@@ -429,18 +429,26 @@ private fun checkBoxClips(context: Context) {
         nodes[2] = SceneNode(2).apply {
             parentId = 1
             kind = KIND_TEXT
+            width = 60f
+            height = 12f
+            fontSize = 9f
+            children = intArrayOf(3)
+        }
+        nodes[3] = SceneNode(3).apply {
+            parentId = 2
+            kind = KIND_TEXT
             role = ROLE_BUTTON
             flags = FLAG_PRESSABLE
-            width = 8f
-            height = 8f
+            text = "X"
+            fontSize = 9f
         }
     }
     val changingView = canvas(changing)
-    changingView.layout(0, 0, px(64), px(64))
+    changingView.layout(0, 0, px(100), px(100))
     val changingAx = changingView.accessibilityNodeProvider as CanvasAccessibility
-    check(changingAx.createAccessibilityNodeInfo(2) != null)
+    check(changingAx.createAccessibilityNodeInfo(3) != null)
     // A paint delta can reveal or hide a button without changing either box.
-    for (radius in listOf(32f, 0f)) {
+    for (radius in listOf(50f, 0f)) {
         val delta = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
         delta.putLong(changing.revision + 1).putInt(changing.generation).put(0)
         delta.putInt(changing.roots.size)
@@ -455,8 +463,11 @@ private fun checkBoxClips(context: Context) {
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
         val visible = radius == 0f
-        check((changingAx.createAccessibilityNodeInfo(2) != null) == visible)
-        check(changingAx.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
+        check(changingAx.createAccessibilityNodeInfo(2) != null)
+        check((changingAx.createAccessibilityNodeInfo(3) != null) == visible)
+        check((changingAx.getVirtualViewAt(3f * density, 5f * density) == 3) == visible)
+        check((hitTestScene(changing, 0, { null }, 3f, 5f).pressableId == 3) == visible)
+        check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
     }
 
     // The row fits the port but the item overflows it by more than the culling margin.
