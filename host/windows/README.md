@@ -1585,13 +1585,17 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar,note-search
-Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
-cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
-.\target\release\Notes.exe
+cargo build --release -p exact-windows-form --features format-bar,note-search --bin exact-notes
+.\target\release\exact-notes.exe
 ```
 
-Keep the executable and plan together. Choose up to eight local
+You can copy `exact-notes.exe` on its own and rename it to `Notes.exe`.
+It includes the editor and search plans. It ignores any `Notes.plan`
+left by a previous version. For a portable upgrade, close all Notes
+windows before switching executables. Keep your notes outside the
+download folder.
+
+Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
