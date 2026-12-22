@@ -296,6 +296,7 @@ class SceneState : PlacementOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
+    internal val backdrops = ExactBackdropBlur()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
@@ -438,6 +439,7 @@ class SceneState : PlacementOwner() {
         vectorClearHook?.invoke()
         transforms.clear()
         if (EXACT_GRADIENTS_ENABLED && hardReset) gradients.clear()
+        if (EXACT_BACKDROP_BLUR_ENABLED && hardReset) backdrops.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
@@ -1220,6 +1222,7 @@ class SceneState : PlacementOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        if (EXACT_BACKDROP_BLUR_ENABLED) backdrops.applyTail(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)

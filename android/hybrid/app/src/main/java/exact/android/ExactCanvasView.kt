@@ -703,6 +703,7 @@ class ExactCanvasView(
                     canvas.restoreToCount(save)
                 }
             } else {
+                if (EXACT_BACKDROP_BLUR_ENABLED) scene.backdrops.prepare(scene, width, height, density, drawPbFrame == null, ::drawBehind)
                 for (rootId in scene.roots) {
                     val root = scene.nodes[rootId] ?: continue
                     drawNode(canvas, root, canCache = true, cacheDepth = 0)
@@ -727,6 +728,19 @@ class ExactCanvasView(
             drawPressRipple(canvas)
         } finally {
             drawPbFrame = null
+        }
+    }
+
+    // A progressive-blur box's backdrop: the roots in paint order, up to the box [stop].
+    private var backdropStop = 0
+    private var backdropReached = false
+    private fun drawBehind(canvas: Canvas, stop: Int) {
+        backdropStop = stop
+        backdropReached = false
+        try {
+            for (rootId in scene.roots) drawNode(canvas, scene.nodes[rootId] ?: continue, canCache = true)
+        } finally {
+            backdropStop = 0
         }
     }
 
@@ -772,6 +786,10 @@ class ExactCanvasView(
         allowDialogRoot: Boolean = false,
         suppressVideoPunch: Boolean = false,
     ) {
+        if (EXACT_BACKDROP_BLUR_ENABLED && backdropStop != 0) {
+            if (node.id == backdropStop) backdropReached = true
+            if (backdropReached) return
+        }
         val pbFrame = if (ExactPredictiveBack.ENABLED) drawPbFrame else null
         val pb = if (ExactPredictiveBack.ENABLED && pbFrame != null) predictiveBack else null
         val isIncomingPreview = ExactPredictiveBack.ENABLED && pb != null && pb.isIncomingNode(node.id)
@@ -804,6 +822,7 @@ class ExactCanvasView(
             !scene.scrollAncestors.contains(node.id) &&
             !scene.gestureAncestors.contains(node.id) &&
             !scene.isOverflowAncestor(node.id) &&
+            !(EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.blocksCache(node.id)) &&
             (pb == null || !pb.isBypassCacheNode(node.id)) &&
             !isOverlayLeaf &&
             node.kind != KIND_SVG &&
@@ -970,6 +989,7 @@ class ExactCanvasView(
         val shouldPunch = !suppressVideoPunch && wPx > 0f && hPx > 0f &&
             ((node.kind == KIND_VIDEO && renderRootOverride == 0) ||
                 (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW))
+        if (EXACT_BACKDROP_BLUR_ENABLED && backdropStop == 0) scene.backdrops.draw(canvas, node.id)
         if (shouldPunch) {
             punchVideoShape(canvas, node, wPx, hPx)
         } else if ((node.bgColor != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))) && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
@@ -1011,7 +1031,7 @@ class ExactCanvasView(
         }
 
         if (node.isScrollable) {
-            val more = edges.draw(canvas, node.id == activeScrollId, wPx, hPx) { target ->
+            val more = edges.draw(canvas, node.id == activeScrollId && backdropStop == 0, wPx, hPx) { target ->
                 val scSave = target.save()
                 target.clipRect(0f, 0f, wPx, hPx)
                 val scrollX = node.scrollX

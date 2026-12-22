@@ -1,0 +1,19 @@
+@file:Suppress("NOTHING_TO_INLINE", "UNUSED_PARAMETER")
+
+package exact.android
+
+import android.graphics.Canvas
+import java.nio.ByteBuffer
+
+internal const val EXACT_BACKDROP_BLUR_ENABLED: Boolean = false
+
+internal class ExactBackdropBlur {
+    inline fun clear() {}
+    inline fun applyTail(buf: ByteBuffer, whole: Boolean): Boolean = false
+    inline fun blocksCache(id: Int): Boolean = false
+    inline fun prepare(
+        scene: SceneState, viewW: Int, viewH: Int, density: Float, live: Boolean,
+        drawBehind: (Canvas, Int) -> Unit,
+    ) {}
+    inline fun draw(canvas: Canvas, id: Int) {}
+}
